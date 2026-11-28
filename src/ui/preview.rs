@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 193] = [
+const SCENES: [&str; 196] = [
     "desktop",
     "typography",
     "icons",
@@ -239,6 +239,10 @@ const SCENES: [&str; 193] = [
     // Réglages → Thème → Surfaces (MLG-336) : matériau et transparence de
     // chaque surface, le dock en verre clair.
     "reglages-surfaces",
+    // Coup d'œil (MLG-362) : un code coloré, une image, la fiche d'un dossier.
+    "coup-doeil-texte",
+    "coup-doeil-image",
+    "coup-doeil-dossier",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -1584,6 +1588,35 @@ impl Preview {
             })
         } else {
             None
+        };
+        // Coup d'œil (MLG-362) : l'aperçu est lu aussitôt (les scènes
+        // n'exécutent pas les tâches), sur des fichiers du dépôt.
+        self.app.quicklook = {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            let path = match scene {
+                "coup-doeil-texte" => Some(root.join("src/control.rs")),
+                "coup-doeil-image" => Some(root.join("assets/wizard/bar-island.jpg")),
+                "coup-doeil-dossier" => Some(root.join("assets/wizard")),
+                _ => None,
+            };
+            path.map(|p| {
+                let theme = self.app.cfg.general.icon_theme.clone();
+                let content = super::quicklook::load(&p, theme.as_deref(), true);
+                let now = std::time::Instant::now();
+                super::quicklook::QuickLook {
+                    win: Id::unique(),
+                    paths: vec![p.clone(), root.join("Cargo.toml")],
+                    index: 0,
+                    content: Some(content),
+                    opening: super::Fade {
+                        from: 1.0,
+                        to: 1.0,
+                        start: now,
+                        dur: std::time::Duration::ZERO,
+                    },
+                    anim_start: now,
+                }
+            })
         };
         // L'affichage à l'écran n'appartient qu'à sa scène.
         if SCENES[self.scene] != "osd" {
@@ -4363,6 +4396,15 @@ impl Preview {
         if self.app.force_quit.is_some() {
             layers.push(
                 container(self.app.view_force_quit())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into(),
+            );
+        }
+        // Coup d'œil (MLG-362) : carte du calque overlay, au-dessus.
+        if self.app.quicklook.is_some() {
+            layers.push(
+                container(self.app.view_quicklook())
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .into(),

@@ -123,6 +123,8 @@ Commandes :
   assistant         ouvre ou referme l'assistant (tiroir LYRA), sans changer le mode
   search            ouvre ou referme le lanceur avec recherche (toutes les applications)
   files             ouvre ou referme la recherche de fichiers (loupe du dock, :f)
+  quicklook <chemin>…
+                    Coup d'œil : aperçu du premier fichier ; Espace ou Échap referme, les flèches passent au suivant, Entrée ouvre
   apps              ouvre ou referme la grille des applications (plein écran, catégories)
   overview          vue d'ensemble des fenêtres (overview_command, sinon le sélecteur)
   notifications [list | dnd [on [1h|soir] | off] | clear]

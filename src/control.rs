@@ -51,6 +51,9 @@ pub enum Command {
     /// Ouvre la boîte « Forcer à quitter », ou la referme (raccourci
     /// `keys.force_quit`, HIG ENT-10).
     ForceQuit,
+    /// Coup d'œil (MLG-362) : aperçu du premier chemin, les suivants en
+    /// voisins (chemins absolus).
+    QuickLook(Vec<String>),
     /// Bascule l'accès clavier complet (raccourci `keys.keyboard_access`,
     /// HIG ENT-01) et l'annonce à l'écran.
     KeyboardAccess,
@@ -127,6 +130,14 @@ impl Command {
                 Command::Focus(m[6..].trim().to_string())
             }
             "force-quit" => Command::ForceQuit,
+            // Les chemins voyagent en tableau JSON : une requête tient sur une ligne.
+            m if m.starts_with("quicklook ") => {
+                let paths: Vec<String> = serde_json::from_str(&m[10..]).ok()?;
+                if paths.is_empty() {
+                    return None;
+                }
+                Command::QuickLook(paths)
+            }
             "keyboard-access" => Command::KeyboardAccess,
             m if m.starts_with("settings ") => Command::Settings(m[9..].trim().to_string()),
             m if m.starts_with("menu ") && m.len() > 5 => Command::Menu(m[5..].trim().to_string()),
@@ -162,6 +173,10 @@ impl Command {
                 serde_json::to_string(t).unwrap_or_else(|_| "\"\"".into())
             ),
             Command::Notifications(a) => format!("notifications {a}"),
+            Command::QuickLook(p) => format!(
+                "quicklook {}",
+                serde_json::to_string(p).unwrap_or_else(|_| "[]".into())
+            ),
             Command::Mymfa(a) => format!("mymfa {a}"),
             Command::Defaults(a) => format!("defaults {a}"),
             Command::Panorama(a) => format!("panorama {a}"),
@@ -197,6 +212,7 @@ impl Command {
             Command::ToggleSettings => "toggle-settings",
             Command::Focus(_) => "focus",
             Command::ForceQuit => "force-quit",
+            Command::QuickLook(_) => "quicklook",
             Command::KeyboardAccess => "keyboard-access",
             Command::Menu(_) => "menu",
             Command::Assistant => "assistant",
@@ -494,6 +510,11 @@ mod tests {
         // HIG ENT-10 : la boîte « Forcer à quitter ».
         assert_eq!(Command::parse("force-quit\n"), Some(Command::ForceQuit));
         assert_eq!(Command::parse("force-quit apps\n"), None);
+        // Coup d'œil : chemins en JSON, espaces et retours compris.
+        let q = Command::QuickLook(vec!["/a b/c.png".into(), "/d\ne".into()]);
+        assert_eq!(Command::parse(&q.to_line()), Some(q));
+        assert_eq!(Command::parse("quicklook []"), None);
+        assert_eq!(Command::parse("quicklook /a"), None);
         assert_eq!(
             Command::parse("menu network"),
             Some(Command::Menu("network".into()))

@@ -48,6 +48,7 @@ pub(crate) mod plugins;
 pub mod polkit;
 pub mod preview;
 mod problem;
+mod quicklook;
 mod screens_off;
 mod search;
 mod selectable;
@@ -315,6 +316,8 @@ pub enum Msg {
     Switcher(switcher::SwMsg),
     /// Boîte « Forcer à quitter » (HIG ENT-10).
     ForceQuit(force_quit::FqMsg),
+    /// Coup d'œil sur un fichier (MLG-362).
+    QuickLook(quicklook::QlMsg),
     /// Répétition d'Entrée maintenue : sans effet dans la boîte « Forcer à
     /// quitter », un appui ordinaire partout ailleurs.
     EnterRepeat(Id),
@@ -619,6 +622,8 @@ pub struct App {
     switcher: Option<switcher::Switcher>,
     /// Boîte « Forcer à quitter » ouverte (HIG ENT-10).
     force_quit: Option<force_quit::ForceQuit>,
+    /// Coup d'œil ouvert (MLG-362).
+    quicklook: Option<quicklook::QuickLook>,
     /// Écran « Espaces de travail » ouvert (organisation des fenêtres).
     overview: Option<overview::Overview>,
     /// Menu contextuel d'une icône du bureau ouvert.
@@ -1199,6 +1204,7 @@ impl App {
             icon_menu: None,
             switcher: None,
             force_quit: None,
+            quicklook: None,
             overview: None,
             ws_geos: Vec::new(),
             window_geos: Vec::new(),
@@ -2128,6 +2134,7 @@ impl App {
             || self.search.is_some()
             || self.switcher.is_some()
             || self.force_quit.is_some()
+            || self.quicklook.is_some()
             || self.overview.is_some()
             || self.wizard.is_some()
             || self.mfa_dialog.is_some()
@@ -2946,6 +2953,11 @@ impl App {
                 .overview
                 .as_ref()
                 .is_some_and(|o| o.animating(Instant::now()))
+            // Entrée du Coup d'œil (MLG-362).
+            || self
+                .quicklook
+                .as_ref()
+                .is_some_and(|q| !q.opening.done(Instant::now()))
     }
 
     /// Millisecondes d'un fondu de survol ou de fermeture : celles réglées, dans
@@ -4575,6 +4587,10 @@ impl App {
                 control::Command::Switch(back) => self.switch_windows(back),
                 // Boîte « Forcer à quitter » (HIG ENT-10) : ouvre, ou referme.
                 control::Command::ForceQuit => self.force_quit_toggle(),
+                // Coup d'œil (MLG-362) : le premier chemin, les autres en voisins.
+                control::Command::QuickLook(paths) => {
+                    self.quicklook_open(paths.into_iter().map(PathBuf::from).collect(), 0)
+                }
                 // Accès clavier complet (HIG ENT-01) : bascule, enregistre, annonce.
                 control::Command::KeyboardAccess => self.keyboard_access_toggle(),
                 control::Command::Wizard => self.open_wizard(),
@@ -5301,8 +5317,11 @@ impl App {
             Msg::GridMenu(id) => self.open_grid_menu(id),
             Msg::Switcher(m) => self.switcher_update(m),
             Msg::ForceQuit(m) => self.force_quit_update(m),
+            Msg::QuickLook(m) => self.quicklook_update(m),
             Msg::EnterRepeat(id) => {
-                if self.force_quit.as_ref().is_some_and(|f| f.win == id) {
+                if self.force_quit.as_ref().is_some_and(|f| f.win == id)
+                    || self.quicklook.as_ref().is_some_and(|q| q.win == id)
+                {
                     Task::none()
                 } else {
                     self.update_inner(Msg::Key(
@@ -6069,6 +6088,10 @@ impl App {
                     self.force_quit = None;
                     return Task::none();
                 }
+                if self.quicklook.as_ref().is_some_and(|q| q.win == id) {
+                    self.quicklook = None;
+                    return Task::none();
+                }
                 if self
                     .icon_menu
                     .as_ref()
@@ -6238,6 +6261,26 @@ impl App {
                         }
                         keyboard::Key::Named(Named::ArrowUp) => {
                             self.force_quit_update(force_quit::FqMsg::Move(false))
+                        }
+                        _ => Task::none(),
+                    };
+                }
+                // Coup d'œil (MLG-362) : Espace ou Échap referme, Entrée ouvre,
+                // les flèches passent au fichier voisin.
+                if self.quicklook.as_ref().is_some_and(|q| q.win == id) {
+                    use keyboard::key::Named;
+                    return match key {
+                        keyboard::Key::Named(Named::Escape | Named::Space) => {
+                            self.quicklook_update(quicklook::QlMsg::Close)
+                        }
+                        keyboard::Key::Named(Named::Enter) => {
+                            self.quicklook_update(quicklook::QlMsg::Open)
+                        }
+                        keyboard::Key::Named(Named::ArrowRight | Named::ArrowDown) => {
+                            self.quicklook_update(quicklook::QlMsg::Move(1))
+                        }
+                        keyboard::Key::Named(Named::ArrowLeft | Named::ArrowUp) => {
+                            self.quicklook_update(quicklook::QlMsg::Move(-1))
                         }
                         _ => Task::none(),
                     };
@@ -6639,6 +6682,13 @@ impl App {
         // Échéance des bulles : seulement s'il y en a une qui expire (une bulle
         // persistante ne réveillait plus rien d'autre, deux fois par seconde
         // indéfiniment — MLG-136).
+        // Image animée du Coup d'œil (MLG-362), hors mouvement réduit.
+        if self.quicklook_animating() {
+            subs.push(
+                iced::time::every(quicklook::ANIM_TICK)
+                    .map(|_| Msg::QuickLook(quicklook::QlMsg::Tick)),
+            );
+        }
         if self.toasts.list.iter().any(|t| t.lifetime().is_some()) {
             subs.push(
                 iced::time::every(Duration::from_millis(500))
@@ -6909,6 +6959,9 @@ impl App {
         }
         if self.force_quit.as_ref().is_some_and(|f| f.win == id) {
             return self.view_force_quit();
+        }
+        if self.quicklook.as_ref().is_some_and(|q| q.win == id) {
+            return self.view_quicklook();
         }
         if self.overview.as_ref().is_some_and(|o| o.win == id) {
             return kinetic::probe(self.view_overview(), id);
@@ -7256,6 +7309,7 @@ fn msg_name(m: &Msg) -> &'static str {
         Msg::GridMenu(..) => "GridMenu",
         Msg::Switcher(..) => "Switcher",
         Msg::ForceQuit(..) => "ForceQuit",
+        Msg::QuickLook(..) => "QuickLook",
         Msg::EnterRepeat(..) => "EnterRepeat",
         Msg::CalendarMonth(..) => "CalendarMonth",
         Msg::MenuRefreshed(..) => "MenuRefreshed",
@@ -8557,6 +8611,34 @@ mod regression_tests {
         assert!(app.cfg.general.keyboard_access);
         assert_eq!(app.settings.keyboard_access, Some(true));
         assert!(app.osd.as_ref().is_some_and(|o| o.note.is_some()));
+    }
+
+    /// MLG-362 : `hyprdesk quicklook` ouvre la carte sur le premier chemin ;
+    /// les flèches passent au voisin (bornées aux extrémités), un aperçu
+    /// arrivé pour un autre chemin est jeté, Espace referme.
+    #[test]
+    fn coup_d_oeil() {
+        let mut app = app();
+        let paths = vec!["/a.txt".to_string(), "/b.txt".to_string()];
+        let _ = app.update_inner(Msg::Control(control::Command::QuickLook(paths)));
+        let win = app.quicklook.as_ref().map(|q| q.win).unwrap();
+        assert!(app.listens_to_events());
+        let key = |n| keyboard::Key::Named(n);
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::ArrowLeft)));
+        assert_eq!(app.quicklook.as_ref().unwrap().index, 0);
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::ArrowRight)));
+        assert_eq!(app.quicklook.as_ref().unwrap().index, 1);
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::ArrowDown)));
+        assert_eq!(app.quicklook.as_ref().unwrap().index, 1);
+        // L'aperçu du premier chemin arrive trop tard : jeté.
+        let late = quicklook::load(std::path::Path::new("/a.txt"), None, true);
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Loaded(Box::new(late))));
+        assert!(app.quicklook.as_ref().unwrap().content.is_none());
+        let now = quicklook::load(std::path::Path::new("/b.txt"), None, true);
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Loaded(Box::new(now))));
+        assert!(app.quicklook.as_ref().unwrap().content.is_some());
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::Space)));
+        assert!(app.quicklook.is_none());
     }
 
     /// HIG ENT-10 : la boîte « Forcer à quitter » choisit l'application active,

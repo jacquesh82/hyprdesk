@@ -704,6 +704,19 @@ impl MimeDb {
     }
 }
 
+/// Type MIME d'un fichier d'après son nom (base du système), pour le Coup
+/// d'œil (MLG-362).
+pub fn mime_type(p: &Path) -> Option<String> {
+    mime_db().type_of(p).map(String::from)
+}
+
+/// Image d'un fichier ou d'un dossier telle que le bureau la montre (thème
+/// d'icônes, sinon application par défaut). Lit des fichiers : hors du fil
+/// de l'interface.
+pub fn file_image(p: &Path, theme: Option<&str>, size: u16) -> Option<PathBuf> {
+    path_image(p, theme, size).0
+}
+
 /// Base MIME du système, lue une fois.
 fn mime_db() -> &'static MimeDb {
     static DB: std::sync::OnceLock<MimeDb> = std::sync::OnceLock::new();

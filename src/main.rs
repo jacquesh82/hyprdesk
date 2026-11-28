@@ -1731,6 +1731,29 @@ fn main() -> ExitCode {
             println!("{}", i18n::tr_lines(SNIPPET));
             ExitCode::SUCCESS
         }
+        // Coup d'œil (MLG-362) : aperçu des chemins donnés, le premier montré.
+        "quicklook" if args.len() >= 2 => {
+            let mut paths = Vec::new();
+            for a in &args[1..] {
+                match std::fs::canonicalize(a) {
+                    Ok(p) => paths.push(p.to_string_lossy().into_owned()),
+                    Err(e) => {
+                        eprintln!(
+                            "{}",
+                            hyprdesk::tr!("hyprdesk quicklook : {a} : {e}", a = a, e = e)
+                        );
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            match control::send(control::Command::QuickLook(paths)) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{}", hyprdesk::tr!("hyprdesk : {e}", e = e));
+                    ExitCode::FAILURE
+                }
+            }
+        }
         // Index de fichiers : démon + client (recherche :f du lanceur).
         "index" => index_cli(&args[1..]),
         other => match control::Command::parse(&args.join(" ")) {

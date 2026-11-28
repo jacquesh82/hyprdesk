@@ -1,0 +1,812 @@
+//! Coup d'œil (MLG-362, `hyprdesk quicklook <chemin>…`) : la carte d'aperçu
+//! d'un fichier, centrée sur l'écran actif, sur le calque overlay, clavier
+//! exclusif — comme « Forcer à quitter ». Espace ou Échap la referme, les
+//! flèches passent au fichier voisin de la liste d'origine, Entrée ouvre.
+//! Ce qu'elle montre d'un chemin se décide dans `crate::quicklook`, et se lit
+//! hors du fil de l'interface ; un type sans aperçu a sa fiche (grande
+//! icône, nom, taille, date, emplacement) : jamais une carte vide.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::quicklook::{self as ql, Kind, Tok};
+use crate::ui::tokens::Shown as _;
+use iced::widget::{button, column, container, image, row, scrollable, svg, text};
+use iced::window::Id;
+use iced::{Alignment, Border, Color, Element, Font, Length, Shadow, Task, Vector};
+use iced_layershell::reexport::{
+    Anchor as LsAnchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
+};
+
+use super::{App, Fade, Msg, color};
+
+pub const NAMESPACE: &str = "hyprdesk-quicklook";
+const WIDTH: f32 = 820.0;
+const HEIGHT: f32 = 620.0;
+/// Marge de la surface autour de la carte, pour son ombre et son entrée.
+const SHADOW: f32 = 24.0;
+/// Côté au-delà duquel une image est réduite avant d'être montrée.
+const IMG_MAX: u32 = 1600;
+/// Pixels au-delà desquels une image n'est pas décodée.
+const IMG_MAX_PIXELS: u64 = 80_000_000;
+/// Images d'une animation gardées au plus, et leur poids total.
+const ANIM_MAX_FRAMES: usize = 400;
+const ANIM_MAX_BYTES: usize = 160 * 1024 * 1024;
+/// Côté des images d'une animation (réduites pour tenir en mémoire).
+const ANIM_SIDE: u32 = 760;
+/// Taille de la grande icône de la fiche.
+const ICON: u16 = 128;
+/// Cadence de l'horloge d'une image animée.
+pub const ANIM_TICK: Duration = Duration::from_millis(40);
+
+/// La carte ouverte.
+pub struct QuickLook {
+    pub win: Id,
+    /// Liste d'origine (résultats de `:f`, icônes du bureau…) : les flèches
+    /// y passent au voisin.
+    pub paths: Vec<PathBuf>,
+    pub index: usize,
+    /// Aperçu lu, celui de `paths[index]` ou du précédent tant que le
+    /// nouveau n'est pas là (pas d'éclair de carte vide entre deux).
+    pub content: Option<Content>,
+    /// Entrée de la carte : fondu, et léger glissé hors mouvement réduit.
+    pub opening: Fade,
+    /// Début de l'animation de l'image montrée.
+    pub anim_start: Instant,
+}
+
+/// Ce que la carte montre d'un chemin.
+#[derive(Debug, Clone)]
+pub struct Content {
+    pub path: PathBuf,
+    pub kind: Kind,
+    pub name: String,
+    pub size: Option<u64>,
+    pub modified: Option<String>,
+    /// Dossier qui le contient, `~` pour le dossier personnel.
+    pub location: String,
+    /// Grande icône de la fiche (thème d'icônes).
+    pub icon: Option<PathBuf>,
+    pub body: Body,
+    /// Ce qui manque à un aperçu complet (outil absent, image illisible).
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Body {
+    Image(image::Handle),
+    /// Images d'une animation et leur durée.
+    Frames(Arc<Vec<(image::Handle, Duration)>>),
+    Vector(svg::Handle),
+    Text {
+        lines: Arc<Vec<Vec<(Tok, String)>>>,
+        more: bool,
+    },
+    Dir(ql::DirStats),
+    /// La fiche seule.
+    Facts,
+    /// Le chemin n'existe plus.
+    Missing,
+}
+
+#[derive(Debug, Clone)]
+pub enum QlMsg {
+    Loaded(Box<Content>),
+    /// Fichier voisin : -1 précédent, +1 suivant.
+    Move(isize),
+    /// Entrée ou « Ouvrir » : l'application par défaut, puis la carte se ferme.
+    Open,
+    /// Espace, Échap.
+    Close,
+    /// Horloge d'une image animée.
+    Tick,
+}
+
+fn tilde(p: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => p.display().to_string(),
+    }
+}
+
+fn date(t: std::time::SystemTime) -> String {
+    let d: chrono::DateTime<chrono::Local> = t.into();
+    d.format_localized("%-d %B %Y, %H:%M", crate::lock::locale())
+        .to_string()
+}
+
+/// Lit l'aperçu d'un chemin (hors du fil de l'interface). `still` : mouvement
+/// réduit, une image animée reste sur sa première image.
+pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let location = path.parent().map(tilde).unwrap_or_default();
+    let mut c = Content {
+        path: path.to_path_buf(),
+        kind: Kind::Other,
+        name,
+        size: None,
+        modified: None,
+        location,
+        icon: None,
+        body: Body::Facts,
+        note: None,
+    };
+    let Ok(meta) = std::fs::metadata(path) else {
+        c.body = Body::Missing;
+        c.icon = crate::launch::lookup_icon("text-x-generic", icon_theme, ICON);
+        return c;
+    };
+    c.modified = meta.modified().ok().map(date);
+    if meta.is_file() {
+        c.size = Some(meta.len());
+    }
+    let mime = (!meta.is_dir())
+        .then(|| crate::launch::mime_type(path))
+        .flatten();
+    c.kind = ql::kind_of(&c.name, mime.as_deref(), meta.is_dir()).unwrap_or_else(|| {
+        if meta.is_file() {
+            ql::sniff(&head(path))
+        } else {
+            Kind::Other
+        }
+    });
+    c.body = match c.kind {
+        Kind::Image { animated } => {
+            let frames = (animated && !still).then(|| frames(path)).flatten();
+            match frames {
+                Some(f) => Body::Frames(Arc::new(f)),
+                None => match still_image(path) {
+                    Some(h) => Body::Image(h),
+                    None => {
+                        c.note = Some(crate::i18n::tr("Image illisible.").to_string());
+                        Body::Facts
+                    }
+                },
+            }
+        }
+        Kind::Vector => Body::Vector(svg::Handle::from_path(path)),
+        Kind::Text(s) if meta.is_file() => match ql::read_text(path) {
+            Some((lines, more)) => {
+                let mut in_block = false;
+                let lines = lines
+                    .iter()
+                    .map(|l| ql::highlight(l, s, &mut in_block))
+                    .collect();
+                Body::Text {
+                    lines: Arc::new(lines),
+                    more,
+                }
+            }
+            None => Body::Facts,
+        },
+        Kind::Dir => Body::Dir(ql::dir_stats(
+            path,
+            200_000,
+            Instant::now() + Duration::from_millis(1500),
+        )),
+        _ => Body::Facts,
+    };
+    if matches!(c.body, Body::Facts | Body::Dir(_)) {
+        c.icon = crate::launch::file_image(path, icon_theme, ICON);
+    }
+    c
+}
+
+/// Les 4 premiers Kio d'un fichier ordinaire.
+fn head(path: &Path) -> Vec<u8> {
+    use std::io::Read;
+    let mut buf = Vec::with_capacity(4096);
+    if let Ok(f) = std::fs::File::open(path) {
+        let _ = f.take(4096).read_to_end(&mut buf);
+    }
+    buf
+}
+
+/// Une image fixe, réduite à [`IMG_MAX`] de côté.
+fn still_image(path: &Path) -> Option<image::Handle> {
+    let (w, h) = ::image::image_dimensions(path).ok()?;
+    if u64::from(w) * u64::from(h) > IMG_MAX_PIXELS {
+        return None;
+    }
+    let img = ::image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    let img = if w > IMG_MAX || h > IMG_MAX {
+        img.thumbnail(IMG_MAX, IMG_MAX)
+    } else {
+        img
+    };
+    let rgba = img.to_rgba8();
+    Some(image::Handle::from_rgba(
+        rgba.width(),
+        rgba.height(),
+        rgba.into_raw(),
+    ))
+}
+
+/// Les images d'un GIF ou d'un WebP animé, réduites ; `None` : une seule
+/// image (à montrer fixe), ou illisible.
+fn frames(path: &Path) -> Option<Vec<(image::Handle, Duration)>> {
+    use ::image::AnimationDecoder;
+    let f = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    let decoded: ::image::Frames = match ext.as_str() {
+        "gif" => ::image::codecs::gif::GifDecoder::new(f).ok()?.into_frames(),
+        "webp" => {
+            let d = ::image::codecs::webp::WebPDecoder::new(f).ok()?;
+            if !d.has_animation() {
+                return None;
+            }
+            d.into_frames()
+        }
+        _ => return None,
+    };
+    let mut out = Vec::new();
+    let mut bytes = 0usize;
+    for fr in decoded.take(ANIM_MAX_FRAMES) {
+        let fr = fr.ok()?;
+        let (n, d) = fr.delay().numer_denom_ms();
+        let ms = n.checked_div(d).unwrap_or(100);
+        // Comme les navigateurs : une durée de 10 ms ou moins vaut 100 ms.
+        let delay = Duration::from_millis(if ms <= 10 { 100 } else { u64::from(ms) });
+        let buf = fr.into_buffer();
+        let buf = if buf.width() > ANIM_SIDE || buf.height() > ANIM_SIDE {
+            let (w, h) = fit(buf.width(), buf.height(), ANIM_SIDE);
+            ::image::imageops::resize(&buf, w, h, ::image::imageops::FilterType::Triangle)
+        } else {
+            buf
+        };
+        bytes += buf.as_raw().len();
+        if bytes > ANIM_MAX_BYTES {
+            break;
+        }
+        out.push((
+            image::Handle::from_rgba(buf.width(), buf.height(), buf.into_raw()),
+            delay,
+        ));
+    }
+    (out.len() > 1).then_some(out)
+}
+
+/// Dimensions réduites pour tenir dans `side` × `side`, proportions gardées.
+fn fit(w: u32, h: u32, side: u32) -> (u32, u32) {
+    if w >= h {
+        (side, (h * side / w.max(1)).max(1))
+    } else {
+        ((w * side / h.max(1)).max(1), side)
+    }
+}
+
+/// Image d'une animation à montrer `elapsed` après son début (en boucle).
+pub fn frame_at(delays: &[Duration], elapsed: Duration) -> usize {
+    let total: Duration = delays.iter().sum();
+    if total.is_zero() || delays.is_empty() {
+        return 0;
+    }
+    let mut t = Duration::from_nanos((elapsed.as_nanos() % total.as_nanos()) as u64);
+    for (i, d) in delays.iter().enumerate() {
+        if t < *d {
+            return i;
+        }
+        t -= *d;
+    }
+    delays.len() - 1
+}
+
+impl App {
+    /// `hyprdesk quicklook <chemin>…` : ouvre la carte sur le premier chemin
+    /// (les autres sont ses voisins), ou la reprend s'il y en a une. Le
+    /// commutateur et « Forcer à quitter » se referment : deux cartes à
+    /// clavier exclusif ne se superposent pas.
+    pub(super) fn quicklook_open(&mut self, paths: Vec<PathBuf>, index: usize) -> Task<Msg> {
+        if paths.is_empty() {
+            return Task::none();
+        }
+        let index = index.min(paths.len() - 1);
+        if let Some(q) = self.quicklook.as_mut() {
+            q.paths = paths;
+            q.index = index;
+            return self.quicklook_load();
+        }
+        let win = Id::unique();
+        let now = Instant::now();
+        self.quicklook = Some(QuickLook {
+            win,
+            paths,
+            index,
+            content: None,
+            opening: Fade {
+                from: 0.0,
+                to: 1.0,
+                start: now,
+                dur: crate::ui::tokens::duration(180),
+            },
+            anim_start: now,
+        });
+        Task::batch([
+            self.close_switcher(),
+            self.close_force_quit(),
+            Task::done(Msg::NewLayerShell {
+                settings: NewLayerShellSettings {
+                    size: Some((
+                        (WIDTH + 2.0 * SHADOW) as u32,
+                        (HEIGHT + 2.0 * SHADOW) as u32,
+                    )),
+                    layer: Layer::Overlay,
+                    anchor: LsAnchor::empty(),
+                    exclusive_zone: Some(-1),
+                    keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                    output_option: OutputOption::Active,
+                    namespace: Some(NAMESPACE.into()),
+                    ..Default::default()
+                },
+                id: win,
+            }),
+            self.quicklook_load(),
+        ])
+    }
+
+    /// Lit l'aperçu du chemin choisi, hors du fil de l'interface.
+    fn quicklook_load(&mut self) -> Task<Msg> {
+        let Some(path) = self
+            .quicklook
+            .as_ref()
+            .and_then(|q| q.paths.get(q.index))
+            .cloned()
+        else {
+            return Task::none();
+        };
+        let theme = self.cfg.general.icon_theme.clone();
+        let still = crate::ui::tokens::motion().reduced;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || load(&path, theme.as_deref(), still))
+                    .await
+                    .ok()
+            },
+            |c| match c {
+                Some(c) => Msg::QuickLook(QlMsg::Loaded(Box::new(c))),
+                None => Msg::Noop,
+            },
+        )
+    }
+
+    pub(super) fn close_quicklook(&mut self) -> Task<Msg> {
+        match self.quicklook.take() {
+            Some(q) => iced::window::close(q.win),
+            None => Task::none(),
+        }
+    }
+
+    /// Une image animée est montrée, mouvement non réduit : l'horloge tourne.
+    pub(super) fn quicklook_animating(&self) -> bool {
+        self.quicklook
+            .as_ref()
+            .is_some_and(|q| matches!(q.content.as_ref().map(|c| &c.body), Some(Body::Frames(_))))
+            && !crate::ui::tokens::motion().reduced
+    }
+
+    pub(super) fn quicklook_update(&mut self, m: QlMsg) -> Task<Msg> {
+        match m {
+            QlMsg::Loaded(c) => {
+                if let Some(q) = self.quicklook.as_mut()
+                    && q.paths.get(q.index) == Some(&c.path)
+                {
+                    q.content = Some(*c);
+                    q.anim_start = Instant::now();
+                }
+                Task::none()
+            }
+            QlMsg::Move(d) => {
+                let Some(q) = self.quicklook.as_mut() else {
+                    return Task::none();
+                };
+                let to = ql::neighbor(q.paths.len(), q.index, d);
+                if to == q.index {
+                    return Task::none();
+                }
+                q.index = to;
+                self.quicklook_load()
+            }
+            QlMsg::Open => {
+                let path = self
+                    .quicklook
+                    .as_ref()
+                    .and_then(|q| q.paths.get(q.index))
+                    .cloned();
+                let close = self.close_quicklook();
+                match path {
+                    Some(p) => Task::batch([
+                        close,
+                        Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    crate::launch::open_path_checked(&p)
+                                })
+                                .await
+                                .unwrap_or(Err("tâche interrompue".into()))
+                            },
+                            |r| {
+                                if let Err(e) = r {
+                                    // L'échec est montré, pas seulement
+                                    // journalisé (HIG PAT-11).
+                                    tracing::warn!("{}", crate::tr!("ouverture : {e}", e = e));
+                                    crate::hypr::notify(
+                                        0,
+                                        8000,
+                                        &crate::tr!("Ouverture impossible : {e}", e = e),
+                                    );
+                                }
+                                Msg::Noop
+                            },
+                        ),
+                    ]),
+                    None => close,
+                }
+            }
+            QlMsg::Close => self.close_quicklook(),
+            // Rien à changer : le rendu suivant choisit l'image du moment.
+            QlMsg::Tick => Task::none(),
+        }
+    }
+
+    pub(in crate::ui) fn view_quicklook(&self) -> Element<'_, Msg> {
+        let Some(q) = &self.quicklook else {
+            return iced::widget::Space::new().into();
+        };
+        let now = Instant::now();
+        let a = q.opening.value(now).clamp(0.0, 1.0);
+        let th = &self.cfg.general.theme;
+        let fg = color(th.fg, a);
+        let dim = Color { a: 0.6 * a, ..fg };
+        let accent = color(th.accent, a);
+        let bg = color(
+            th.bg,
+            th.shown(crate::config::Place::Menus).opacity.max(0.97) * a,
+        );
+        let ts = crate::ui::tokens::ts;
+        let path = q.paths.get(q.index);
+        let c = q
+            .content
+            .as_ref()
+            // Le chemin a changé : l'ancien aperçu reste, estompé, jusqu'au nouveau.
+            .map(|c| (c, Some(&c.path) == path));
+        let name = c.map_or_else(
+            || {
+                path.and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            },
+            |(c, _)| c.name.clone(),
+        );
+        let mut head = row![
+            text(name)
+                .font(self.title_font())
+                .size(ts(15.0))
+                .color(fg)
+                .width(Length::Fill)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+        if q.paths.len() > 1 {
+            head = head.push(
+                text(format!("{} / {}", q.index + 1, q.paths.len()))
+                    .font(self.font)
+                    .size(ts(12.0))
+                    .color(dim),
+            );
+        }
+        head = head.push(
+            button(crate::i18n::text("Ouvrir").font(self.font).size(ts(13.0)))
+                .padding([6, 14])
+                .style(button::primary)
+                .on_press(Msg::QuickLook(QlMsg::Open)),
+        );
+        let fresh = c.is_none_or(|(_, f)| f);
+        let body: Element<'_, Msg> = match c {
+            None => container(
+                crate::i18n::text("Lecture…")
+                    .font(self.font)
+                    .size(ts(13.0))
+                    .color(dim),
+            )
+            .center(Length::Fill)
+            .into(),
+            Some((c, _)) => {
+                self.quicklook_body(q, c, fg, dim, accent, if fresh { a } else { 0.5 * a })
+            }
+        };
+        let facts = c.map(|(c, _)| facts_line(c)).unwrap_or_default();
+        let mut foot = column![
+            text(facts)
+                .font(self.font)
+                .size(ts(12.0))
+                .color(dim)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+        ]
+        .spacing(4);
+        if let Some(note) = c.and_then(|(c, _)| c.note.clone()) {
+            foot = foot.push(text(note).font(self.font).size(ts(12.0)).color(accent));
+        }
+        let card = container(
+            column![head, container(body).height(Length::Fill), foot]
+                .spacing(12)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .padding(18)
+        .width(WIDTH)
+        .height(HEIGHT)
+        .style(move |_| container::Style {
+            background: Some(bg.into()),
+            border: Border::default()
+                .rounded(super::design::RADIUS)
+                .width(1)
+                .color(Color { a: 0.12 * a, ..fg }),
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45 * a),
+                offset: Vector::new(0.0, 10.0),
+                blur_radius: 24.0,
+            },
+            text_color: Some(fg),
+            ..Default::default()
+        });
+        let card = super::glass::over(card, crate::config::Place::Menus, super::design::RADIUS, fg);
+        // Entrée : la carte monte de quelques pixels en se dévoilant ; en
+        // mouvement réduit, le fondu seul.
+        let rise = if crate::ui::tokens::motion().reduced {
+            0.0
+        } else {
+            (1.0 - a) * 14.0
+        };
+        container(container(card).padding(iced::Padding {
+            top: rise,
+            bottom: 0.0,
+            left: 0.0,
+            right: 0.0,
+        }))
+        .padding(SHADOW)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .into()
+    }
+
+    fn quicklook_body<'a>(
+        &'a self,
+        q: &'a QuickLook,
+        c: &'a Content,
+        fg: Color,
+        dim: Color,
+        accent: Color,
+        a: f32,
+    ) -> Element<'a, Msg> {
+        let ts = crate::ui::tokens::ts;
+        let picture = |h: image::Handle| -> Element<'a, Msg> {
+            container(
+                image(h)
+                    .content_fit(iced::ContentFit::ScaleDown)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .opacity(a)
+                    .border_radius(super::design::SMALL_RADIUS),
+            )
+            .center(Length::Fill)
+            .into()
+        };
+        match &c.body {
+            Body::Image(h) => picture(h.clone()),
+            Body::Frames(f) => {
+                let delays: Vec<Duration> = f.iter().map(|(_, d)| *d).collect();
+                let i = if crate::ui::tokens::motion().reduced {
+                    0
+                } else {
+                    frame_at(&delays, q.anim_start.elapsed())
+                };
+                picture(f[i].0.clone())
+            }
+            Body::Vector(h) => container(
+                svg(h.clone())
+                    .content_fit(iced::ContentFit::Contain)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .opacity(a),
+            )
+            .center(Length::Fill)
+            .into(),
+            Body::Text { lines, more } => {
+                let mono = Font::MONOSPACE;
+                let comment = Color { a: 0.5 * a, ..fg };
+                let string = super::design::mix(accent, fg, 0.45);
+                let number = super::design::mix(accent, fg, 0.2);
+                let mut col = column![].spacing(1);
+                for l in lines.iter() {
+                    let spans: Vec<iced::widget::text::Span<'a, (), Font>> = l
+                        .iter()
+                        .map(|(t, s)| {
+                            let (c, f) = match t {
+                                Tok::Plain => (fg, mono),
+                                Tok::Comment => (comment, mono),
+                                Tok::Str => (string, mono),
+                                Tok::Number => (number, mono),
+                                Tok::Keyword => (
+                                    accent,
+                                    Font {
+                                        weight: iced::font::Weight::Bold,
+                                        ..mono
+                                    },
+                                ),
+                            };
+                            iced::widget::span(s.as_str()).color(c).font(f)
+                        })
+                        .collect();
+                    col = col.push(
+                        iced::widget::rich_text(spans)
+                            .size(ts(12.0))
+                            .font(mono)
+                            .wrapping(iced::widget::text::Wrapping::None),
+                    );
+                }
+                if *more {
+                    col = col.push(
+                        crate::i18n::text("… la suite dans l'application.")
+                            .font(self.font)
+                            .size(ts(12.0))
+                            .color(dim),
+                    );
+                }
+                scrollable(container(col).padding([4, 6]))
+                    .direction(scrollable::Direction::Both {
+                        vertical: scrollable::Scrollbar::default(),
+                        horizontal: scrollable::Scrollbar::default(),
+                    })
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            }
+            Body::Dir(st) => self.quicklook_sheet(c, Some(dir_line(st)), fg, dim, a),
+            Body::Facts => self.quicklook_sheet(c, None, fg, dim, a),
+            Body::Missing => self.quicklook_sheet(
+                c,
+                Some(crate::i18n::tr("Introuvable : déplacé ou supprimé ?").to_string()),
+                fg,
+                dim,
+                a,
+            ),
+        }
+    }
+
+    /// La fiche : grande icône, nom, ce qu'on sait du chemin.
+    fn quicklook_sheet<'a>(
+        &'a self,
+        c: &'a Content,
+        line: Option<String>,
+        fg: Color,
+        dim: Color,
+        a: f32,
+    ) -> Element<'a, Msg> {
+        let ts = crate::ui::tokens::ts;
+        let icon: Element<'a, Msg> = match &c.icon {
+            Some(p) if p.extension().is_some_and(|e| e == "svg") => svg(svg::Handle::from_path(p))
+                .width(f32::from(ICON))
+                .height(f32::from(ICON))
+                .opacity(a)
+                .into(),
+            Some(p) => image(image::Handle::from_path(p))
+                .width(f32::from(ICON))
+                .height(f32::from(ICON))
+                .opacity(a)
+                .into(),
+            // Aucune image au thème : la pastille de repli, jamais un vide.
+            None => {
+                let th = &self.cfg.general.theme;
+                let accent = color(th.accent, a);
+                crate::ui::icons::fallback_icon(
+                    &c.name,
+                    f32::from(ICON),
+                    accent,
+                    super::design::on_accent(accent, fg, color(th.bg, 1.0)),
+                    self.title_font(),
+                )
+            }
+        };
+        let mut col = column![
+            icon,
+            text(c.name.clone())
+                .font(self.title_font())
+                .size(ts(17.0))
+                .color(fg)
+                .align_x(Alignment::Center)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        ]
+        .spacing(10)
+        .align_x(Alignment::Center);
+        if let Some(l) = line {
+            col = col.push(text(l).font(self.font).size(ts(13.0)).color(dim));
+        }
+        container(col).center(Length::Fill).into()
+    }
+}
+
+/// Pied de la carte : taille, date, emplacement.
+fn facts_line(c: &Content) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(s) = c.size {
+        parts.push(super::context::human_size(s));
+    }
+    if let Some(d) = &c.modified {
+        parts.push(crate::tr!("modifié le {d}", d = d));
+    }
+    if !c.location.is_empty() {
+        parts.push(c.location.clone());
+    }
+    parts.join(" · ")
+}
+
+/// Ce que la fiche dit d'un dossier.
+fn dir_line(st: &ql::DirStats) -> String {
+    let items = if st.items == 1 {
+        crate::tr!("1 élément").to_string()
+    } else {
+        crate::tr!("{n} éléments", n = st.items)
+    };
+    let size = super::context::human_size(st.size);
+    if st.complete {
+        crate::tr!("{items} · {size}", items = items, size = size)
+    } else {
+        crate::tr!("{items} · au moins {size}", items = items, size = size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_d_une_animation_selon_le_temps() {
+        let d = [Duration::from_millis(100), Duration::from_millis(50)];
+        assert_eq!(frame_at(&d, Duration::from_millis(0)), 0);
+        assert_eq!(frame_at(&d, Duration::from_millis(99)), 0);
+        assert_eq!(frame_at(&d, Duration::from_millis(100)), 1);
+        // En boucle.
+        assert_eq!(frame_at(&d, Duration::from_millis(160)), 0);
+        assert_eq!(frame_at(&[], Duration::from_millis(5)), 0);
+    }
+
+    #[test]
+    fn reduction_proportionnelle() {
+        assert_eq!(fit(1520, 760, 760), (760, 380));
+        assert_eq!(fit(100, 400, 200), (50, 200));
+    }
+
+    #[test]
+    fn fiche_d_un_chemin_disparu_et_d_un_dossier() {
+        let c = load(Path::new("/nonexistent/hyprdesk-ql"), None, true);
+        assert!(matches!(c.body, Body::Missing));
+        assert_eq!(c.name, "hyprdesk-ql");
+        let dir = std::env::temp_dir().join(format!("hyprdesk-qlui-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.rs"), "fn main() {}\n").unwrap();
+        let c = load(&dir, None, true);
+        assert!(matches!(c.body, Body::Dir(ql::DirStats { items: 1, .. })));
+        let c = load(&dir.join("a.rs"), None, true);
+        assert!(matches!(&c.body, Body::Text { lines, more: false } if lines.len() == 1));
+        assert_eq!(c.size, Some(13));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
