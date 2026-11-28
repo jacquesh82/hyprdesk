@@ -6409,6 +6409,10 @@ impl App {
                         keyboard::Key::Named(Named::Escape | Named::Space) => {
                             self.quicklook_update(quicklook::QlMsg::Close)
                         }
+                        // Ctrl + Entrée : afficher dans le dossier (MLG-369).
+                        keyboard::Key::Named(Named::Enter) if self.mods.control() => {
+                            self.quicklook_update(quicklook::QlMsg::Reveal)
+                        }
                         keyboard::Key::Named(Named::Enter) => {
                             self.quicklook_update(quicklook::QlMsg::Open)
                         }

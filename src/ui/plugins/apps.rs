@@ -38,6 +38,8 @@ pub struct State {
     pub custom: HashMap<String, String>,
     /// État du dialogue de fichiers (portail, implémentations, signets).
     pub dialog: Option<filedialog::Etat>,
+    /// Gestionnaire de fichiers relié au bureau (MLG-369).
+    pub fm: Option<crate::filemanager::Etat>,
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +54,11 @@ pub enum Msg {
     /// Choix du dialogue de fichiers (`None` : celui de chaque application).
     Dialog(Option<Backend>),
     DialogLoaded(filedialog::Etat),
+    FmLoaded(crate::filemanager::Etat),
+    /// Pose « Coup d'œil » dans le menu du gestionnaire choisi.
+    FmPose,
+    /// Aucun gestionnaire : Thunar s'installe dans un terminal.
+    FmInstall,
 }
 
 /// Choix d'une liste : valeur enregistrée, libellé affiché.
@@ -79,6 +86,21 @@ pub fn load_dialog(value: String) -> Task<UiMsg> {
             .unwrap_or_default()
         },
         |e| wrap(Msg::DialogLoaded(e)),
+    )
+}
+
+/// Relevé du gestionnaire de fichiers (MLG-369), hors du fil de l'interface.
+pub fn load_fm(
+    cfg: std::sync::Arc<crate::config::Config>,
+    apps: std::sync::Arc<Vec<crate::launch::AppInfo>>,
+) -> Task<UiMsg> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || crate::filemanager::etat(&cfg, &apps))
+                .await
+                .unwrap_or_default()
+        },
+        |e| wrap(Msg::FmLoaded(e)),
     )
 }
 
@@ -223,8 +245,85 @@ impl App {
                 ),
             );
         }
+        col = col.push(self.file_manager_section());
         col = col.push(self.file_dialog_section());
         col.into()
+    }
+
+    /// Section « Gestionnaire de fichiers » (MLG-369) : ce qui relie le
+    /// gestionnaire choisi au bureau, et l'installation s'il n'y en a aucun.
+    fn file_manager_section(&self) -> Element<'_, UiMsg> {
+        let dim = self.ink().dim;
+        let fg = self.ink().fg;
+        let etat = self.panel.as_ref().and_then(|p| p.apps.fm.as_ref());
+        let mut status = column![].spacing(2);
+        let mut actions = row![].spacing(10);
+        match etat {
+            Some(e) => {
+                for (ok, line) in crate::filemanager::lines(e) {
+                    status = status.push(
+                        text(format!("{} {line}", if ok { "✓" } else { "✗" }))
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(12.0))
+                            .color(if ok { dim } else { fg }),
+                    );
+                }
+                let kind = e.id.as_deref().map(crate::filemanager::Kind::of);
+                if !e.any_installed {
+                    actions = actions.push(
+                        self.focusable(
+                            button(
+                                text("Installer Thunar")
+                                    .font(self.font)
+                                    .size(crate::ui::tokens::ts(12.0)),
+                            )
+                            .padding([4, 8])
+                            .style(button::primary)
+                            .on_press(wrap(Msg::FmInstall)),
+                        ),
+                    );
+                } else if e.action.is_none()
+                    && kind.is_some_and(|k| k != crate::filemanager::Kind::Other)
+                {
+                    actions = actions.push(
+                        self.focusable(
+                            button(
+                                text("Ajouter « Coup d'œil » à son menu")
+                                    .font(self.font)
+                                    .size(crate::ui::tokens::ts(12.0)),
+                            )
+                            .padding([4, 8])
+                            .style(button::secondary)
+                            .on_press(wrap(Msg::FmPose)),
+                        ),
+                    );
+                }
+            }
+            None => {
+                status = status.push(
+                    text(crate::i18n::tr("Relevé du gestionnaire…"))
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0))
+                        .color(dim),
+                );
+            }
+        }
+        column![
+            self.section("Gestionnaire de fichiers"),
+            text(
+                "Celui choisi pour « Fichiers » est relié au bureau : « Afficher dans le dossier » \
+                 depuis la recherche de fichiers (Ctrl+Entrée), le Coup d'œil et les icônes du bureau ; \
+                 « Coup d'œil » dans son menu contextuel. Ses fichiers touchés sont d'abord copiés \
+                 (.avant-hyprdesk.bak)."
+            )
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
+            status,
+            actions,
+        ]
+        .spacing(10)
+        .into()
     }
 
     /// Section « Dialogue de fichiers » : le choix, puis l'état du portail,
@@ -308,6 +407,64 @@ impl App {
 
     pub(in crate::ui) fn apps_update(&mut self, msg: Msg) -> Task<UiMsg> {
         match msg {
+            Msg::FmLoaded(e) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.apps.fm = Some(e);
+                }
+                Task::none()
+            }
+            Msg::FmPose => {
+                let apps = self.settings.apps.clone();
+                let cfg = self.cfg.clone();
+                let list = self.apps.clone();
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || crate::filemanager::settle(&apps))
+                            .await
+                            .map_err(|e| e.to_string())
+                            .and_then(|r| r)
+                    },
+                    |res| {
+                        match res {
+                            Ok(Some(m)) => crate::hypr::notify(1, 6000, &format!("hyprdesk : {m}")),
+                            Ok(None) => {}
+                            Err(e) => {
+                                tracing::warn!(
+                                    "{}",
+                                    crate::tr!("gestionnaire de fichiers : {e}", e = e)
+                                );
+                                crate::hypr::notify(3, 5000, &format!("hyprdesk : {e}"));
+                            }
+                        }
+                        UiMsg::Noop
+                    },
+                )
+                .chain(load_fm(cfg, list))
+            }
+            Msg::FmInstall => {
+                let Some(argv) = crate::filemanager::install_argv(crate::launch::executable) else {
+                    crate::hypr::notify(
+                        1,
+                        6000,
+                        crate::i18n::tr(
+                            "hyprdesk : installez un gestionnaire de fichiers (Thunar) avec celui de la distribution",
+                        ),
+                    );
+                    return Task::none();
+                };
+                let quoted: Vec<String> = argv.iter().map(|a| crate::launch::sh_quote(a)).collect();
+                // Le terminal reste ouvert après l'installation, le temps de lire.
+                let script = format!(
+                    "{}; printf '\\n%s' {}; read -r _",
+                    quoted.join(" "),
+                    crate::launch::sh_quote(crate::i18n::tr("Entrée pour fermer"))
+                );
+                let cmd = crate::launch::in_terminal(
+                    &self.cfg.general.terminal,
+                    &format!("sh -c {}", crate::launch::sh_quote(&script)),
+                );
+                self.run_from_desktop(cmd, false)
+            }
             Msg::DialogLoaded(e) => {
                 if let Some(p) = self.panel.as_mut() {
                     p.apps.dialog = Some(e);
@@ -411,6 +568,10 @@ impl App {
                     },
                 )
                 .chain(load_system());
+                // Le gestionnaire de fichiers choisi reçoit « Coup d'œil » (MLG-369).
+                if r == "files" {
+                    return Task::batch([saved, system, self.update_inner(wrap(Msg::FmPose))]);
+                }
                 Task::batch([saved, system])
             }
         }

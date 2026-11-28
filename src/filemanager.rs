@@ -1,0 +1,815 @@
+//! Gestionnaire de fichiers intégré (MLG-369) : hyprdesk n'écrit pas de
+//! Finder, il relie au bureau celui qui est choisi (rôle « Fichiers » de
+//! `crate::apps`, type `inode/directory`).
+//!
+//! - **Afficher dans le dossier** : le dossier du fichier s'ouvre dans le
+//!   gestionnaire, le fichier sélectionné — Thunar par son interface
+//!   `org.xfce.FileManager` (`DisplayFolderAndSelect`), Nautilus et Dolphin
+//!   par `--select`. Un gestionnaire inconnu ouvre le dossier, sans
+//!   sélection (le nom `org.freedesktop.FileManager1` est revendiqué par
+//!   plusieurs gestionnaires installés ensemble : l'activer ouvrirait l'un
+//!   d'eux au hasard, pas celui qui est choisi).
+//! - **Coup d'œil dans son menu** : une action « Coup d'œil »
+//!   (`hyprdesk quicklook %F`) posée dans le gestionnaire choisi — action
+//!   personnalisée de Thunar (`uca.xml`, copié d'abord en
+//!   `.avant-hyprdesk.bak`), script Nautilus, menu de service Dolphin,
+//!   action Nemo. Posée au démarrage du démon et au choix du gestionnaire.
+//! - **État** : ce qui est relié, le thème qui le suit, les signets et les
+//!   volumes de sa barre latérale (`gvfs` pour les gestionnaires GTK), dans
+//!   Réglages → Applications et `hyprdesk doctor`.
+//!
+//! Service du cœur, comme le Coup d'œil : la recherche de fichiers, le
+//! Coup d'œil et les icônes du bureau l'appellent.
+
+use std::path::{Path, PathBuf};
+
+/// Suffixe de la copie d'un fichier d'une autre application.
+const BAK: &str = ".avant-hyprdesk.bak";
+/// Identifiant de l'action posée dans `uca.xml` de Thunar.
+const UCA_ID: &str = "hyprdesk-quicklook";
+/// Nom des fichiers posés pour Dolphin et Nemo.
+const FILE_ID: &str = "hyprdesk-quicklook";
+
+/// Gestionnaire de fichiers connu, d'après son entrée `.desktop`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Thunar,
+    Nautilus,
+    Dolphin,
+    Nemo,
+    /// Un autre : le dossier s'ouvre, sans sélection ni action.
+    Other,
+}
+
+impl Kind {
+    /// D'après l'identifiant `.desktop` (`thunar`, `org.gnome.Nautilus`…).
+    pub fn of(desktop_id: &str) -> Self {
+        let id = desktop_id.trim_end_matches(".desktop").to_ascii_lowercase();
+        let last = id.rsplit('.').next().unwrap_or(&id);
+        match last {
+            "thunar" => Self::Thunar,
+            "nautilus" => Self::Nautilus,
+            "dolphin" => Self::Dolphin,
+            "nemo" => Self::Nemo,
+            _ => Self::Other,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Thunar => "Thunar",
+            Self::Nautilus => "Nautilus",
+            Self::Dolphin => "Dolphin",
+            Self::Nemo => "Nemo",
+            Self::Other => "",
+        }
+    }
+
+    /// Bâti sur GTK : sa barre latérale lit les signets GTK et doit à gvfs
+    /// ses volumes montés.
+    pub fn gtk(self) -> bool {
+        matches!(self, Self::Thunar | Self::Nautilus | Self::Nemo)
+    }
+}
+
+/// Comment montrer un fichier dans le gestionnaire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reveal {
+    /// Thunar : `DisplayFolderAndSelect(dossier, nom, écran, démarrage)`.
+    Xfce { folder_uri: String, name: String },
+    /// Commande du gestionnaire (`nautilus --select <chemin>`).
+    Command(Vec<String>),
+    /// Le dossier s'ouvre, sans sélection.
+    OpenFolder(PathBuf),
+}
+
+/// Plan pour montrer `path` (fichier ou dossier) dans le gestionnaire
+/// `kind` ; `program` : le programme de son entrée (`nautilus`). La racine,
+/// sans dossier parent, s'ouvre elle-même.
+pub fn reveal_plan(kind: Kind, program: &str, path: &Path) -> Reveal {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Reveal::OpenFolder(path.to_path_buf());
+    };
+    match kind {
+        Kind::Thunar => Reveal::Xfce {
+            folder_uri: crate::filechooser::file_uri(parent),
+            name: name.to_string_lossy().into_owned(),
+        },
+        Kind::Nautilus | Kind::Dolphin => Reveal::Command(vec![
+            program.to_string(),
+            "--select".into(),
+            path.display().to_string(),
+        ]),
+        Kind::Nemo | Kind::Other => Reveal::OpenFolder(parent.to_path_buf()),
+    }
+}
+
+/// Le gestionnaire choisi : réglage du rôle « Fichiers », sinon celui du
+/// système (`inode/directory`).
+pub fn chosen(apps: &std::collections::BTreeMap<String, String>) -> Option<String> {
+    apps.get("files")
+        .cloned()
+        .or_else(|| crate::apps::role("files").and_then(crate::apps::system_default))
+        .map(|v| v.trim_end_matches(".desktop").to_string())
+}
+
+/// Programme de l'entrée `.desktop` `id` (premier mot de son `Exec`) ; à
+/// défaut, l'identifiant lui-même (une commande).
+fn program_of(id: &str) -> String {
+    crate::launch::find_desktop_file(id)
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|s| crate::launch::parse_desktop_entry(&s, ""))
+        .and_then(|e| crate::launch::exec_program(&e.exec))
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// Montre `path` dans le gestionnaire choisi, le fichier sélectionné. À
+/// appeler hors du fil de l'interface (appel au bus borné à 3 s).
+pub fn reveal(
+    apps: &std::collections::BTreeMap<String, String>,
+    path: &Path,
+) -> Result<(), String> {
+    let id = chosen(apps).unwrap_or_default();
+    let kind = Kind::of(&id);
+    let plan = reveal_plan(kind, &program_of(&id), path);
+    run(plan)
+}
+
+fn run(plan: Reveal) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    match plan {
+        Reveal::Xfce { folder_uri, name } => {
+            let ok = Command::new("busctl")
+                .args(["--user", "--timeout=3", "call"])
+                .args([
+                    "org.xfce.FileManager",
+                    "/org/xfce/FileManager",
+                    "org.xfce.FileManager",
+                    "DisplayFolderAndSelect",
+                    "ssss",
+                    &folder_uri,
+                    &name,
+                    "",
+                    "",
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if ok {
+                return Ok(());
+            }
+            // Sans busctl, ou Thunar injoignable : le dossier, sans sélection.
+            match crate::filechooser::path_of_uri(&folder_uri) {
+                Some(dir) => crate::launch::open_path_checked(&dir),
+                None => Err(folder_uri),
+            }
+        }
+        Reveal::Command(argv) => {
+            let (prog, args) = argv.split_first().ok_or("commande vide")?;
+            Command::new("setsid")
+                .arg("-f")
+                .arg(prog)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map_err(|e| format!("{prog} : {e}"))
+                .and_then(|s| {
+                    s.success()
+                        .then_some(())
+                        .ok_or_else(|| format!("{prog} : {s}"))
+                })
+        }
+        Reveal::OpenFolder(dir) => crate::launch::open_path_checked(&dir),
+    }
+}
+
+// -- Action « Coup d'œil » dans le menu du gestionnaire -------------------------
+
+/// Dossiers où vivent les actions des gestionnaires.
+#[derive(Debug, Clone)]
+pub struct Roots {
+    /// `$XDG_CONFIG_HOME` (`~/.config`).
+    pub config: PathBuf,
+    /// `$XDG_DATA_HOME` (`~/.local/share`).
+    pub data: PathBuf,
+}
+
+impl Roots {
+    pub fn from_env() -> Self {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let var = |k: &str, d: &str| {
+            std::env::var_os(k)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| home.join(d))
+        };
+        Self {
+            config: var("XDG_CONFIG_HOME", ".config"),
+            data: var("XDG_DATA_HOME", ".local/share"),
+        }
+    }
+}
+
+/// Fichier qui porte l'action de `kind` ; `label` : nom du menu (le nom du
+/// script, pour Nautilus).
+pub fn action_file(kind: Kind, roots: &Roots, label: &str) -> Option<PathBuf> {
+    Some(match kind {
+        Kind::Thunar => roots.config.join("Thunar/uca.xml"),
+        Kind::Nautilus => roots.data.join("nautilus/scripts").join(label),
+        Kind::Dolphin => roots
+            .data
+            .join("kio/servicemenus")
+            .join(format!("{FILE_ID}.desktop")),
+        Kind::Nemo => roots
+            .data
+            .join("nemo/actions")
+            .join(format!("{FILE_ID}.nemo_action")),
+        Kind::Other => return None,
+    })
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// `exe` pour une ligne `Exec` : entre guillemets s'il le faut.
+fn exec_word(exe: &str) -> String {
+    if exe
+        .chars()
+        .any(|c| c.is_whitespace() || "\"'\\$`".contains(c))
+    {
+        format!(
+            "\"{}\"",
+            exe.replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('$', "\\$")
+                .replace('`', "\\`")
+        )
+    } else {
+        exe.to_string()
+    }
+}
+
+/// Bloc `<action>` de Thunar : tous les fichiers et dossiers, `%F`.
+pub fn uca_action(exe: &str, label: &str, description: &str) -> String {
+    format!(
+        "<action>\n\t<icon>image-x-generic</icon>\n\t<name>{}</name>\n\t<submenu></submenu>\n\t\
+         <unique-id>{UCA_ID}</unique-id>\n\t<command>{} quicklook %F</command>\n\t\
+         <description>{}</description>\n\t<range></range>\n\t<patterns>*</patterns>\n\t\
+         <directories/>\n\t<audio-files/>\n\t<image-files/>\n\t<other-files/>\n\t\
+         <text-files/>\n\t<video-files/>\n</action>\n",
+        xml_escape(label),
+        xml_escape(&crate::launch::sh_quote(exe)),
+        xml_escape(description),
+    )
+}
+
+/// `uca.xml` avec l'action de hyprdesk : remplacée si elle y est (le
+/// chemin du binaire suit), sinon ajoutée avant `</actions>` ; un fichier
+/// vide ou sans `</actions>` devient un fichier neuf. Les autres actions
+/// restent à l'octet près.
+pub fn uca_with(xml: &str, action: &str) -> String {
+    let marker = format!("<unique-id>{UCA_ID}</unique-id>");
+    if let Some(at) = xml.find(&marker)
+        && let Some(start) = xml[..at].rfind("<action>")
+        && let Some(end) = xml[at..]
+            .find("</action>")
+            .map(|e| at + e + "</action>".len())
+    {
+        let end = if xml[end..].starts_with('\n') {
+            end + 1
+        } else {
+            end
+        };
+        return format!("{}{action}{}", &xml[..start], &xml[end..]);
+    }
+    match xml.rfind("</actions>") {
+        Some(close) => format!("{}{action}{}", &xml[..close], &xml[close..]),
+        None => {
+            format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<actions>\n{action}</actions>\n")
+        }
+    }
+}
+
+/// Script Nautilus : les chemins de la sélection (une ligne chacun), sinon
+/// les noms reçus (dossier courant).
+pub fn nautilus_script(exe: &str) -> String {
+    let exe = crate::launch::sh_quote(exe);
+    format!(
+        "#!/bin/sh\n# Posé par hyprdesk (MLG-369) : Coup d'œil sur la sélection.\n\
+         if [ -n \"$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS\" ]; then\n\
+         \tIFS='\n'\n\tset -f\n\
+         \texec {exe} quicklook $NAUTILUS_SCRIPT_SELECTED_FILE_PATHS\n\
+         fi\nexec {exe} quicklook \"$@\"\n"
+    )
+}
+
+/// Menu de service Dolphin (KIO) : tous les types, `%F`.
+pub fn dolphin_servicemenu(exe: &str, label: &str) -> String {
+    format!(
+        "# Posé par hyprdesk (MLG-369).\n[Desktop Entry]\nType=Service\n\
+         MimeType=all/all;\nActions=quicklook;\nX-KDE-Priority=TopLevel\n\n\
+         [Desktop Action quicklook]\nName={label}\nIcon=image-x-generic\n\
+         Exec={} quicklook %F\n",
+        exec_word(exe)
+    )
+}
+
+/// Action Nemo : une sélection, tout type.
+pub fn nemo_action(exe: &str, label: &str, description: &str) -> String {
+    format!(
+        "# Posé par hyprdesk (MLG-369).\n[Nemo Action]\nName={label}\n\
+         Comment={description}\nExec={} quicklook %F\nIcon-Name=image-x-generic\n\
+         Selection=notnone\nExtensions=any;\n",
+        exec_word(exe)
+    )
+}
+
+/// Ce que la pose a fait.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Posed {
+    /// Action neuve dans ce fichier.
+    Created(PathBuf),
+    /// Déjà là ; mise à jour (chemin du binaire) ou inchangée.
+    Kept(PathBuf),
+}
+
+fn bak_of(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(BAK);
+    PathBuf::from(s)
+}
+
+/// Pose l'action « Coup d'œil » dans le gestionnaire `kind`. `exe` : le
+/// binaire de hyprdesk. Un fichier d'une autre application (`uca.xml`, ou
+/// un fichier du même nom qui n'est pas le nôtre) est copié une fois en
+/// `.avant-hyprdesk.bak` avant d'être écrit. `None` : gestionnaire sans
+/// action connue.
+pub fn pose_action(kind: Kind, roots: &Roots, exe: &str) -> Result<Option<Posed>, String> {
+    let label = crate::i18n::tr("Coup d'œil");
+    let description = crate::i18n::tr("Aperçu du fichier par hyprdesk (Espace)");
+    let Some(path) = action_file(kind, roots, label) else {
+        return Ok(None);
+    };
+    let old = std::fs::read_to_string(&path).ok();
+    let next = match kind {
+        Kind::Thunar => uca_with(
+            old.as_deref().unwrap_or(""),
+            &uca_action(exe, label, description),
+        ),
+        Kind::Nautilus => nautilus_script(exe),
+        Kind::Dolphin => dolphin_servicemenu(exe, label),
+        Kind::Nemo => nemo_action(exe, label, description),
+        Kind::Other => return Ok(None),
+    };
+    let ours = |s: &str| s.contains(UCA_ID) || s.contains("Posé par hyprdesk (MLG-369)");
+    let existed = old.as_deref().is_some_and(ours);
+    if old.as_deref() != Some(next.as_str()) {
+        // Le fichier d'une autre application est gardé tel qu'il était.
+        if let Some(o) = &old
+            && (kind == Kind::Thunar || !ours(o))
+        {
+            let bak = bak_of(&path);
+            if !bak.exists() {
+                std::fs::write(&bak, o).map_err(|e| format!("{} : {e}", bak.display()))?;
+            }
+        }
+        crate::apptheme::write_if_changed(&path, &next)?;
+    }
+    // Nautilus lance un script exécutable ; KIO (KF6) n'offre qu'un menu de
+    // service exécutable.
+    if matches!(kind, Kind::Nautilus | Kind::Dolphin) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(Some(if existed {
+        Posed::Kept(path)
+    } else {
+        Posed::Created(path)
+    }))
+}
+
+/// L'action est posée pour `kind` (fichier présent et porteur de l'action).
+pub fn action_posed(kind: Kind, roots: &Roots) -> Option<PathBuf> {
+    let path = action_file(kind, roots, crate::i18n::tr("Coup d'œil"))?;
+    let s = std::fs::read_to_string(&path).ok()?;
+    (s.contains(UCA_ID) || s.contains("Posé par hyprdesk (MLG-369)")).then_some(path)
+}
+
+/// Au démarrage du démon : l'action suit le gestionnaire choisi et le
+/// binaire en place. Rend le message à montrer quand elle vient d'être posée.
+pub fn settle(apps: &std::collections::BTreeMap<String, String>) -> Result<Option<String>, String> {
+    let Some(id) = chosen(apps) else {
+        return Ok(None);
+    };
+    let kind = Kind::of(&id);
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "hyprdesk".into());
+    Ok(match pose_action(kind, &Roots::from_env(), &exe)? {
+        Some(Posed::Created(_)) => Some(crate::tr!(
+            "« Coup d'œil » ajouté au menu contextuel de {m}",
+            m = kind.label()
+        )),
+        _ => None,
+    })
+}
+
+// -- État : Réglages → Applications, doctor -------------------------------------
+
+/// `~/…` pour un chemin du dossier personnel.
+fn tilde(p: &Path) -> String {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    match p.strip_prefix(&home) {
+        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        _ => p.display().to_string(),
+    }
+}
+
+/// Signets GTK (`~/.config/gtk-3.0/bookmarks`) : la barre latérale des
+/// gestionnaires GTK les montre.
+pub fn gtk_bookmarks(roots: &Roots) -> usize {
+    std::fs::read_to_string(roots.config.join("gtk-3.0/bookmarks"))
+        .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+        .unwrap_or(0)
+}
+
+/// gvfs est là (volumes montés et corbeille des gestionnaires GTK).
+pub fn has_gvfs() -> bool {
+    [
+        "/usr/lib/gvfs/gvfsd",
+        "/usr/libexec/gvfsd",
+        "/usr/lib/gvfsd",
+    ]
+    .iter()
+    .any(|p| Path::new(p).exists())
+}
+
+/// Relevé du gestionnaire choisi.
+#[derive(Debug, Clone, Default)]
+pub struct Etat {
+    /// Identifiant de l'entrée choisie (`thunar`), aucun s'il n'y en a pas.
+    pub id: Option<String>,
+    /// Un gestionnaire est installé (catégorie `FileManager` ou type
+    /// `inode/directory`).
+    pub any_installed: bool,
+    pub action: Option<PathBuf>,
+    pub bookmarks: usize,
+    pub gvfs: bool,
+    /// Le thème des applications couvre sa boîte à outils (GTK ou Qt).
+    pub themed: bool,
+}
+
+/// Relevé (fichiers seulement, sans appel au bus).
+pub fn etat(cfg: &crate::config::Config, apps: &[crate::launch::AppInfo]) -> Etat {
+    let roots = Roots::from_env();
+    let id = chosen(&cfg.general.apps);
+    let kind = id.as_deref().map(Kind::of).unwrap_or(Kind::Other);
+    let any_installed =
+        crate::apps::role("files").is_some_and(|r| !crate::apps::candidates(r, apps).is_empty());
+    let target = if kind == Kind::Dolphin { "qt" } else { "gtk" };
+    Etat {
+        id,
+        any_installed,
+        action: action_posed(kind, &roots),
+        bookmarks: gtk_bookmarks(&roots),
+        gvfs: has_gvfs(),
+        themed: cfg.plugin_on(crate::apptheme::PLUGIN)
+            && cfg.general.app_themes.iter().any(|t| t == target),
+    }
+}
+
+/// Lignes d'état (vrai : en ordre), pour Réglages et doctor.
+pub fn lines(e: &Etat) -> Vec<(bool, String)> {
+    use crate::i18n::tr;
+    let Some(id) = &e.id else {
+        return vec![(
+            false,
+            if e.any_installed {
+                tr("Aucun gestionnaire de fichiers choisi : « Fichiers » ci-dessus").to_string()
+            } else {
+                tr("Aucun gestionnaire de fichiers installé : Thunar est proposé").to_string()
+            },
+        )];
+    };
+    let kind = Kind::of(id);
+    let name = if kind == Kind::Other {
+        id.as_str()
+    } else {
+        kind.label()
+    };
+    let mut out = Vec::new();
+    out.push(match kind {
+        Kind::Thunar | Kind::Nautilus | Kind::Dolphin => (
+            true,
+            crate::tr!(
+                "Afficher dans le dossier : {m} ouvre le dossier, le fichier sélectionné",
+                m = name
+            ),
+        ),
+        _ => (
+            false,
+            crate::tr!(
+                "Afficher dans le dossier : {m} ouvre le dossier, sans sélection",
+                m = name
+            ),
+        ),
+    });
+    out.push(match (&e.action, kind) {
+        (_, Kind::Other) => (
+            false,
+            crate::tr!("Coup d'œil : pas d'action connue pour {m}", m = name),
+        ),
+        (Some(p), _) => (
+            true,
+            crate::tr!(
+                "Coup d'œil dans le menu contextuel de {m} ({p})",
+                m = name,
+                p = tilde(p)
+            ),
+        ),
+        (None, _) => (
+            false,
+            crate::tr!(
+                "Coup d'œil : action absente du menu de {m} (posée au prochain démarrage)",
+                m = name
+            ),
+        ),
+    });
+    let toolkit = if kind == Kind::Dolphin { "Qt" } else { "GTK" };
+    out.push(if e.themed {
+        (
+            true,
+            crate::tr!("Thème : suit le thème {t} des applications", t = toolkit),
+        )
+    } else {
+        (
+            false,
+            crate::tr!(
+                "Thème : cible {t} coupée (Réglages → Modules du thème)",
+                t = toolkit
+            ),
+        )
+    });
+    if kind.gtk() {
+        out.push((
+            true,
+            crate::tr!(
+                "Barre latérale : {n} signet(s) GTK, partagés avec le dialogue de fichiers",
+                n = e.bookmarks
+            ),
+        ));
+        out.push(if e.gvfs {
+            (
+                true,
+                tr("Barre latérale : volumes montés (gvfs)").to_string(),
+            )
+        } else {
+            (
+                false,
+                tr("Barre latérale : gvfs absent, ni volumes montés ni corbeille (paquet gvfs)")
+                    .to_string(),
+            )
+        });
+    }
+    out
+}
+
+/// Bloc de `hyprdesk doctor`.
+pub fn rapport(e: &Etat) -> String {
+    let mut s = crate::i18n::tr("Gestionnaire de fichiers").to_string();
+    for (ok, l) in lines(e) {
+        s.push_str(&format!("\n  {} {l}", if ok { "✓" } else { "✗" }));
+    }
+    s
+}
+
+/// Commande qui installe un gestionnaire (Thunar et gvfs) avec celui de la
+/// distribution ; `None` sans gestionnaire de paquets connu.
+pub fn install_argv(has: impl Fn(&str) -> bool) -> Option<Vec<String>> {
+    let argv: &[&str] = if has("pacman") {
+        &["sudo", "pacman", "-S", "--needed", "thunar", "gvfs"]
+    } else if has("apt-get") {
+        &["sudo", "apt-get", "install", "thunar", "gvfs"]
+    } else if has("dnf") {
+        &["sudo", "dnf", "install", "Thunar", "gvfs"]
+    } else {
+        return None;
+    };
+    Some(argv.iter().map(|a| a.to_string()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gestionnaire_d_apres_son_entree() {
+        assert_eq!(Kind::of("thunar"), Kind::Thunar);
+        assert_eq!(Kind::of("org.xfce.Thunar.desktop"), Kind::Thunar);
+        assert_eq!(Kind::of("org.gnome.Nautilus"), Kind::Nautilus);
+        assert_eq!(Kind::of("org.kde.dolphin"), Kind::Dolphin);
+        assert_eq!(Kind::of("nemo"), Kind::Nemo);
+        assert_eq!(Kind::of("pcmanfm"), Kind::Other);
+        assert!(Kind::Thunar.gtk() && !Kind::Dolphin.gtk());
+    }
+
+    #[test]
+    fn plan_pour_afficher_dans_le_dossier() {
+        let p = Path::new("/home/moi/Mes images/chat.png");
+        assert_eq!(
+            reveal_plan(Kind::Thunar, "thunar", p),
+            Reveal::Xfce {
+                folder_uri: "file:///home/moi/Mes%20images".into(),
+                name: "chat.png".into(),
+            }
+        );
+        assert_eq!(
+            reveal_plan(Kind::Nautilus, "nautilus", p),
+            Reveal::Command(vec![
+                "nautilus".into(),
+                "--select".into(),
+                "/home/moi/Mes images/chat.png".into()
+            ])
+        );
+        assert_eq!(
+            reveal_plan(Kind::Dolphin, "dolphin", p),
+            Reveal::Command(vec![
+                "dolphin".into(),
+                "--select".into(),
+                "/home/moi/Mes images/chat.png".into()
+            ])
+        );
+        // Inconnu : le dossier seul ; la racine s'ouvre elle-même.
+        assert_eq!(
+            reveal_plan(Kind::Other, "pcmanfm", p),
+            Reveal::OpenFolder("/home/moi/Mes images".into())
+        );
+        assert_eq!(
+            reveal_plan(Kind::Thunar, "thunar", Path::new("/")),
+            Reveal::OpenFolder("/".into())
+        );
+        // Un dossier est sélectionné dans son parent.
+        assert_eq!(
+            reveal_plan(Kind::Thunar, "thunar", Path::new("/home/moi/Projets")),
+            Reveal::Xfce {
+                folder_uri: "file:///home/moi".into(),
+                name: "Projets".into(),
+            }
+        );
+    }
+
+    const UCA: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<actions>\n<action>\n\t<icon>utilities-terminal</icon>\n\t<name>Open Terminal Here</name>\n\t<unique-id>1772390230213352-1</unique-id>\n\t<command>exo-open --working-directory %f --launch TerminalEmulator</command>\n\t<directories/>\n</action>\n</actions>\n";
+
+    #[test]
+    fn action_thunar_ajoutee_puis_mise_a_jour() {
+        let a = uca_action("/usr/bin/hyprdesk", "Coup d'œil", "Aperçu");
+        assert!(a.contains("<command>'/usr/bin/hyprdesk' quicklook %F</command>"));
+        let once = uca_with(UCA, &a);
+        // L'action d'avant reste à l'octet près, la nôtre la suit.
+        assert!(once.starts_with(&UCA[..UCA.find("</actions>").unwrap()]));
+        assert!(once.ends_with("</action>\n</actions>\n"));
+        assert_eq!(
+            once.matches("<unique-id>hyprdesk-quicklook</unique-id>")
+                .count(),
+            1
+        );
+        // Reposée : rien ne change ; binaire déplacé : la commande suit.
+        assert_eq!(uca_with(&once, &a), once);
+        let b = uca_action("/home/moi/.local/bin/hyprdesk", "Coup d'œil", "Aperçu");
+        let moved = uca_with(&once, &b);
+        assert_eq!(moved.matches("<action>").count(), 2);
+        assert!(moved.contains("'/home/moi/.local/bin/hyprdesk' quicklook %F"));
+        assert!(!moved.contains("'/usr/bin/hyprdesk'"));
+        assert!(moved.contains("Open Terminal Here"));
+    }
+
+    #[test]
+    fn action_thunar_dans_un_fichier_neuf_et_echappee() {
+        let a = uca_action("/opt/a&b/hyprdesk", "A <b>", "x");
+        assert!(a.contains("<name>A &lt;b&gt;</name>"));
+        assert!(a.contains("'/opt/a&amp;b/hyprdesk'"));
+        let neuf = uca_with("", &a);
+        assert!(neuf.starts_with("<?xml"));
+        assert!(neuf.contains("<actions>\n<action>"));
+        assert!(neuf.ends_with("</actions>\n"));
+    }
+
+    #[test]
+    fn script_nautilus_menu_dolphin_et_action_nemo() {
+        let s = nautilus_script("/usr/bin/hyprdesk");
+        assert!(s.starts_with("#!/bin/sh\n"));
+        assert!(
+            s.contains("exec '/usr/bin/hyprdesk' quicklook $NAUTILUS_SCRIPT_SELECTED_FILE_PATHS")
+        );
+        assert!(s.contains("exec '/usr/bin/hyprdesk' quicklook \"$@\""));
+        let d = dolphin_servicemenu("/usr/bin/hyprdesk", "Coup d'œil");
+        assert!(d.contains("Type=Service\n"));
+        assert!(d.contains("MimeType=all/all;\n"));
+        assert!(d.contains("Name=Coup d'œil\n"));
+        assert!(d.contains("Exec=/usr/bin/hyprdesk quicklook %F\n"));
+        let d = dolphin_servicemenu("/home/moi/mon bin/hyprdesk", "x");
+        assert!(d.contains("Exec=\"/home/moi/mon bin/hyprdesk\" quicklook %F\n"));
+        let n = nemo_action("/usr/bin/hyprdesk", "Coup d'œil", "Aperçu");
+        assert!(n.contains("[Nemo Action]\n"));
+        assert!(n.contains("Exec=/usr/bin/hyprdesk quicklook %F\n"));
+        assert!(n.contains("Selection=notnone\n"));
+    }
+
+    fn roots(tag: &str) -> Roots {
+        let base =
+            std::env::temp_dir().join(format!("hyprdesk-filemanager-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        Roots {
+            config: base.join("config"),
+            data: base.join("data"),
+        }
+    }
+
+    #[test]
+    fn pose_dans_thunar_garde_une_copie() {
+        let r = roots("thunar");
+        let uca = r.config.join("Thunar/uca.xml");
+        std::fs::create_dir_all(uca.parent().unwrap()).unwrap();
+        std::fs::write(&uca, UCA).unwrap();
+        let p = pose_action(Kind::Thunar, &r, "/usr/bin/hyprdesk").unwrap();
+        assert_eq!(p, Some(Posed::Created(uca.clone())));
+        assert_eq!(std::fs::read_to_string(bak_of(&uca)).unwrap(), UCA);
+        assert!(action_posed(Kind::Thunar, &r).is_some());
+        // Deuxième pose : rien de neuf, la copie reste celle d'avant hyprdesk.
+        let p = pose_action(Kind::Thunar, &r, "/home/moi/.local/bin/hyprdesk").unwrap();
+        assert_eq!(p, Some(Posed::Kept(uca.clone())));
+        assert_eq!(std::fs::read_to_string(bak_of(&uca)).unwrap(), UCA);
+        let now = std::fs::read_to_string(&uca).unwrap();
+        assert!(now.contains("Open Terminal Here"));
+        assert!(now.contains("'/home/moi/.local/bin/hyprdesk' quicklook %F"));
+        assert!(action_posed(Kind::Nautilus, &r).is_none());
+        let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
+    }
+
+    #[test]
+    fn pose_d_un_script_executable_et_gestionnaire_inconnu() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = roots("nautilus");
+        let Some(Posed::Created(p)) = pose_action(Kind::Nautilus, &r, "/usr/bin/hyprdesk").unwrap()
+        else {
+            panic!("script attendu");
+        };
+        assert!(p.starts_with(r.data.join("nautilus/scripts")));
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o111,
+            0o111
+        );
+        // Aucune copie pour un fichier qui est le nôtre.
+        assert!(!bak_of(&p).exists());
+        assert_eq!(
+            pose_action(Kind::Other, &r, "/usr/bin/hyprdesk").unwrap(),
+            None
+        );
+        let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
+    }
+
+    #[test]
+    fn lignes_d_etat() {
+        let none = Etat::default();
+        let l = lines(&none);
+        assert_eq!(l.len(), 1);
+        assert!(!l[0].0 && l[0].1.contains("Thunar"));
+        let e = Etat {
+            id: Some("thunar".into()),
+            any_installed: true,
+            action: Some("/x/uca.xml".into()),
+            bookmarks: 3,
+            gvfs: false,
+            themed: true,
+        };
+        let l = lines(&e);
+        assert!(l[0].0 && l[0].1.contains("sélectionné"));
+        assert!(l[1].0 && l[1].1.contains("Thunar"));
+        assert!(l[2].0 && l[2].1.contains("GTK"));
+        assert!(l.iter().any(|(ok, t)| !ok && t.contains("gvfs")));
+        let d = Etat {
+            id: Some("org.kde.dolphin".into()),
+            ..e
+        };
+        let l = lines(&d);
+        assert!(l[2].1.contains("Qt"));
+        assert!(!l.iter().any(|(_, t)| t.contains("gvfs")));
+        assert!(rapport(&d).starts_with("Gestionnaire de fichiers\n  ✓ "));
+    }
+
+    #[test]
+    fn installation_proposee_selon_la_distribution() {
+        let arch = install_argv(|p| p == "pacman").unwrap();
+        assert_eq!(arch.join(" "), "sudo pacman -S --needed thunar gvfs");
+        let deb = install_argv(|p| p == "apt-get").unwrap();
+        assert_eq!(deb.join(" "), "sudo apt-get install thunar gvfs");
+        assert!(install_argv(|_| false).is_none());
+    }
+}

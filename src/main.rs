@@ -289,6 +289,17 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             {
                 tracing::warn!("{}", hyprdesk::tr!("mise à l'échelle : {e}", e = e));
             }
+            // Coup d'œil dans le menu du gestionnaire de fichiers (MLG-369).
+            match hyprdesk::filemanager::settle(&c.general.apps) {
+                Ok(Some(m)) => {
+                    tracing::info!("{m}");
+                    hypr::notify(1, 10000, &hyprdesk::tr!("hyprdesk : {m}", m = m));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!("{}", hyprdesk::tr!("gestionnaire de fichiers : {e}", e = e))
+                }
+            }
             let roots = filedialog::Roots::from_env();
             let setting = filedialog::choice(&c.general.file_dialog);
             for r in [
@@ -1776,6 +1787,12 @@ fn main() -> ExitCode {
                 .map(|c| c.general.file_dialog)
                 .unwrap_or_default();
             println!("\n{}", hyprdesk::filedialog::rapport(&dialog));
+            // gestionnaire de fichiers (MLG-369) : Afficher dans le dossier, Coup d'œil, barre latérale
+            if let Ok(c) = config::lua::load_settings_only(&config_path) {
+                let apps = hyprdesk::launch::installed_apps();
+                let e = hyprdesk::filemanager::etat(&c, &apps);
+                println!("\n{}", hyprdesk::filemanager::rapport(&e));
+            }
             // rendu du texte (MLG-371) : ce qui est posé, ce qui l'emporte
             let rendu = config::lua::load_settings_only(&config_path)
                 .map(|c| c.general.font_rendering)
@@ -1827,6 +1844,30 @@ fn main() -> ExitCode {
             }
             match control::send(control::Command::QuickLook(paths)) {
                 Ok(_) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{}", hyprdesk::tr!("hyprdesk : {e}", e = e));
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        // Afficher dans le dossier (MLG-369) : le gestionnaire choisi, le
+        // fichier sélectionné.
+        "reveal" if args.len() == 2 => {
+            let path = match std::fs::canonicalize(&args[1]) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!(
+                        "{}",
+                        hyprdesk::tr!("hyprdesk reveal : {a} : {e}", a = args[1], e = e)
+                    );
+                    return ExitCode::FAILURE;
+                }
+            };
+            let apps = config::lua::load_settings_only(&config_path)
+                .map(|c| c.general.apps)
+                .unwrap_or_default();
+            match hyprdesk::filemanager::reveal(&apps, &path) {
+                Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("{}", hyprdesk::tr!("hyprdesk : {e}", e = e));
                     ExitCode::FAILURE

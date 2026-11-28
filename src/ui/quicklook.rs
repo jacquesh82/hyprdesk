@@ -124,6 +124,9 @@ pub enum QlMsg {
     OpenWith(String),
     /// Commande prête (`Exec` de l'application, avec le fichier).
     Run(String),
+    /// Ctrl + Entrée ou « Afficher dans le dossier » : le gestionnaire de
+    /// fichiers, le fichier sélectionné (MLG-369), puis la carte se ferme.
+    Reveal,
 }
 
 fn tilde(p: &Path) -> String {
@@ -475,6 +478,31 @@ impl App {
         )
     }
 
+    /// Afficher dans le dossier (MLG-369) : le gestionnaire de fichiers
+    /// choisi ouvre le dossier de `path`, le fichier sélectionné ; l'échec
+    /// est montré.
+    pub(super) fn reveal_path(&self, path: PathBuf) -> Task<Msg> {
+        let apps = self.cfg.general.apps.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || crate::filemanager::reveal(&apps, &path))
+                    .await
+                    .unwrap_or(Err("tâche interrompue".into()))
+            },
+            |r| {
+                if let Err(e) = r {
+                    tracing::warn!("{}", crate::tr!("afficher dans le dossier : {e}", e = e));
+                    crate::hypr::notify(
+                        0,
+                        8000,
+                        &crate::tr!("Affichage dans le dossier impossible : {e}", e = e),
+                    );
+                }
+                Msg::Noop
+            },
+        )
+    }
+
     pub(super) fn close_quicklook(&mut self) -> Task<Msg> {
         match self.quicklook.take() {
             // La recherche de `:f` reprend la saisie là où elle était.
@@ -660,6 +688,18 @@ impl App {
                 Task::batch([close, open])
             }
             QlMsg::Run(cmd) => self.run_from_desktop(cmd, false),
+            QlMsg::Reveal => {
+                let path = self
+                    .quicklook
+                    .as_ref()
+                    .and_then(|q| q.paths.get(q.index))
+                    .cloned();
+                let close = self.close_quicklook();
+                match path {
+                    Some(p) => Task::batch([close, self.reveal_path(p)]),
+                    None => close,
+                }
+            }
             // Rien à changer : le rendu suivant choisit l'image du moment.
             QlMsg::Tick => Task::none(),
         }
@@ -712,6 +752,16 @@ impl App {
                     .color(dim),
             );
         }
+        head = head.push(
+            button(
+                crate::i18n::text("Afficher dans le dossier")
+                    .font(self.font)
+                    .size(ts(13.0)),
+            )
+            .padding([6, 14])
+            .style(button::secondary)
+            .on_press(Msg::QuickLook(QlMsg::Reveal)),
+        );
         head = head.push(
             button(
                 crate::i18n::text("Ouvrir avec…")

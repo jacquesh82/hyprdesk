@@ -1481,6 +1481,14 @@ impl App {
                     return Task::none();
                 };
                 let close = self.close_search();
+                // Ctrl + Entrée : afficher dans le dossier (MLG-369).
+                if self.mods.control() {
+                    if self.preview {
+                        return close;
+                    }
+                    let reveal = self.reveal_path(std::path::PathBuf::from(&hit.path));
+                    return Task::batch([close, reveal]);
+                }
                 let ouvre = Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
@@ -2261,9 +2269,9 @@ impl App {
                 .filter(|(p, _)| selected && *p == h.path)
                 .map(|(_, a)| {
                     let hint = if s.in_list {
-                        tr("Espace : Coup d'œil")
+                        tr("Espace : Coup d'œil · Ctrl+Entrée : dans le dossier")
                     } else {
-                        tr("Maj+Espace : Coup d'œil")
+                        tr("Maj+Espace : Coup d'œil · Ctrl+Entrée : dans le dossier")
                     };
                     self.file_preview_row(a, h.mtime, dim, hint)
                 });

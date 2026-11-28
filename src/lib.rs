@@ -34,6 +34,7 @@ pub mod expose;
 pub mod filechooser;
 pub mod filedialog;
 pub mod fileindex;
+pub mod filemanager;
 pub mod fonts;
 pub mod fx;
 pub mod genfiles;
@@ -134,7 +135,8 @@ Commandes :
   search            ouvre ou referme le lanceur avec recherche (toutes les applications)
   files             ouvre ou referme la recherche de fichiers (loupe du dock, :f)
   quicklook <chemin>…
-                    Coup d'œil : aperçu du premier fichier ; Espace ou Échap referme, les flèches passent au suivant, Entrée ouvre ; la même commande referme
+                    Coup d'œil : aperçu du premier fichier ; Espace ou Échap referme, les flèches passent au suivant, Entrée ouvre, Ctrl + Entrée affiche dans le dossier ; la même commande referme
+  reveal <chemin>   Afficher dans le dossier : le gestionnaire de fichiers choisi ouvre le dossier, le fichier sélectionné
   apps              ouvre ou referme la grille des applications (plein écran, catégories)
   overview          vue d'ensemble des fenêtres (overview_command, sinon le sélecteur)
   expose [all]      Exposé : les fenêtres de l'espace en vignettes (all : tous les espaces) ;

@@ -789,6 +789,7 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
         "apps" => Task::batch([
             apps::load_system(),
             apps::load_dialog(app.cfg.general.file_dialog.clone()),
+            apps::load_fm(app.cfg.clone(), app.apps.clone()),
         ]),
         "widgets" => app.widgets_tip(),
         "animations" => animations::load_current(),

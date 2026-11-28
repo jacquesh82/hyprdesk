@@ -64,6 +64,13 @@ Chacun tient dans son dossier, rangé de la même façon :
   (`ffmpegthumbnailer` ou `ffmpeg`), son (`ffprobe`), dossier ; un outil absent
   ramène la fiche et le dit (carte et `hyprdesk doctor`). Aussi Espace sur une
   icône du bureau, et `hyprdesk quicklook <chemin>…`.
+  **Afficher dans le dossier** (MLG-369, service du cœur `src/filemanager.rs`) :
+  Ctrl+Entrée sur un résultat de `:f` ou dans le Coup d'œil, son bouton, et le
+  menu d'une icône du bureau ouvrent le dossier dans le gestionnaire choisi
+  (rôle « Fichiers »), le fichier sélectionné ; `hyprdesk reveal <chemin>`.
+  Le gestionnaire reçoit aussi « Coup d'œil » dans son menu contextuel (action
+  Thunar, script Nautilus, menu de service Dolphin, action Nemo), état dans
+  Réglages → Applications et `hyprdesk doctor`.
 - **Panorama** : `surface/` (pages, gestes, tuiles dans `surface/modules/`),
   `design.rs` et `modules.rs` (onglets de Réglages) ; logique dans
   `src/panorama/` (voir [PANORAMA.md](PANORAMA.md)).

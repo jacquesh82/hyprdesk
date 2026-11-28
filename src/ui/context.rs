@@ -297,6 +297,7 @@ pub enum CMsg {
     Open,
     /// Coup d'œil sur le fichier de l'icône (MLG-362), comme la touche Espace.
     QuickLook,
+    /// Afficher dans le dossier (MLG-369), l'icône sélectionnée.
     OpenFolder,
     Rename,
     RenameInput(String),
@@ -882,9 +883,10 @@ impl App {
                         .detail(Some(tr("Espace")))
                         .into(),
                     );
+                    // MLG-369 : le gestionnaire de fichiers, l'icône sélectionnée.
                     open.push(
                         Item::new(
-                            tr("Ouvrir le dossier"),
+                            tr("Afficher dans le dossier"),
                             "folder-open-symbolic",
                             CMsg::OpenFolder,
                         )
@@ -1666,18 +1668,8 @@ impl App {
             }
             CMsg::OpenFolder => {
                 let close = self.close_icon_menu();
-                let dir = path
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .map(Path::to_path_buf);
-                let open = match dir {
-                    Some(d) => self.run_from_desktop(
-                        format!(
-                            "xdg-open {}",
-                            crate::launch::sh_quote(&d.display().to_string())
-                        ),
-                        true,
-                    ),
+                let open = match path {
+                    Some(p) => self.reveal_path(p.to_path_buf()),
                     None => Task::none(),
                 };
                 Task::batch([close, open])
