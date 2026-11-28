@@ -47,9 +47,16 @@ contents:
       mode: 0644
   # Session « hyprdesk » (MLG-381) : DesktopNames=hyprdesk;Hyprland, d'où
   # XDG_CURRENT_DESKTOP=hyprdesk:Hyprland dans la session. scripts/install.sh
-  # pose la même copie dans ~/.local/share quand le paquet ne l'a pas fait.
+  # pose la même copie quand le paquet ne l'a pas fait.
   - src: assets/hyprdesk.desktop
     dst: /usr/share/wayland-sessions/hyprdesk.desktop
+    file_info:
+      mode: 0644
+  # Préférences du portail pour le bureau hyprdesk (MLG-382) : capture et
+  # raccourcis globaux à hyprland, le reste à gtk ; le choix du dialogue de
+  # fichiers (Réglages → Applications) écrit la copie de l'utilisateur.
+  - src: assets/hyprdesk-portals.conf
+    dst: /usr/share/xdg-desktop-portal/hyprdesk-portals.conf
     file_info:
       mode: 0644
   # Pile PAM du verrouillage (MLG-153) : /etc/pam.d/hyprdesk-lock, fichier de

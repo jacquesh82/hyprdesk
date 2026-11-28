@@ -10,6 +10,15 @@ and this project adheres to
 
 ### Added
 
+- **Portal preferences for the hyprdesk desktop**:
+  `/usr/share/xdg-desktop-portal/hyprdesk-portals.conf` ships with the
+  package (or is installed by `scripts/install.sh`): screen capture and
+  global shortcuts stay with hyprland, everything else with gtk. The
+  file-dialog choice of Settings → Applications now writes the user's
+  `hyprdesk-portals.conf` — the value previously written to
+  `hyprland-portals.conf` moves over at daemon start and Hyprland's own file
+  is left alone — and `hyprdesk doctor` says which preferences file the
+  portal really reads.
 - **hyprdesk declared as a desktop (XDG)**: a “hyprdesk” session joins
   `/usr/share/wayland-sessions` — shipped by the package, or installed by
   `scripts/install.sh` — declaring the `hyprdesk;Hyprland` desktops. At

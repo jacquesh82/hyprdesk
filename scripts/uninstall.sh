@@ -209,6 +209,20 @@ if [[ -e /usr/share/wayland-sessions/hyprdesk.desktop ]]; then
                      "“hyprdesk” session not removed: sudo rm /usr/share/wayland-sessions/hyprdesk.desktop")"
     fi
 fi
+# Les préférences du portail de hyprdesk retirées (MLG-382) : le portail
+# reprend ses choix par défaut ; la copie de l'utilisateur part avec
+# ~/.config/xdg-desktop-portal (section Fichiers).
+if [[ -e /usr/share/xdg-desktop-portal/hyprdesk-portals.conf ]]; then
+    if [[ "$DRY" == 1 ]]; then
+        hd_info "$(t "ferait :" "would:") sudo rm /usr/share/xdg-desktop-portal/hyprdesk-portals.conf"
+    elif hd_sudo_ready "$(t "retirer les préférences du portail" "remove the portal preferences")" \
+        && hyprdesk_root rm -f /usr/share/xdg-desktop-portal/hyprdesk-portals.conf; then
+        hd_ok "$(t "préférences du portail retirées" "portal preferences removed")"
+    else
+        hd_warn "$(t "préférences du portail non retirées : sudo rm /usr/share/xdg-desktop-portal/hyprdesk-portals.conf" \
+                     "portal preferences not removed: sudo rm /usr/share/xdg-desktop-portal/hyprdesk-portals.conf")"
+    fi
+fi
 
 # -- 2. myMFA et LYRA (demandés) ----------------------------------------------------------
 if [[ "$MYMFA" == 1 ]]; then

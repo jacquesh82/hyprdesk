@@ -243,6 +243,17 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
         Ok(None) => {}
         Err(e) => tracing::warn!("{e}"),
     }
+    // Dialogue de fichiers : la valeur des versions d'avant part de
+    // hyprland-portals.conf vers hyprdesk-portals.conf (MLG-382), que le
+    // portail lit pour le bureau hyprdesk.
+    match filedialog::reprise(&filedialog::Roots::from_env()) {
+        Ok(Some(m)) => {
+            tracing::info!("{m}");
+            hypr::notify(1, 10000, &hyprdesk::tr!("hyprdesk : {m}", m = m));
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!("{e}"),
+    }
     // Réglages de Hyprland tenus par hyprdesk : repris de hyprland.lua (lignes
     // commentées), écrits dans les fichiers générés (MLG-139). Vérifié par
     // Hyprland : tout est rendu tel quel s'il signale une erreur nouvelle.

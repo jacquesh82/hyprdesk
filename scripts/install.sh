@@ -367,6 +367,24 @@ else
     fi
 fi
 
+# -- Préférences du portail ---------------------------------------------------------------
+# Le bureau hyprdesk a ses préférences de portail (MLG-382) : capture et
+# raccourcis globaux à hyprland, le reste à gtk ; la copie de l'utilisateur
+# (choix du dialogue de fichiers, Réglages → Applications) l'emporte sur elle.
+if [[ -e /usr/share/xdg-desktop-portal/hyprdesk-portals.conf ]]; then
+    hd_ok "$(t "préférences du portail déjà posées par le paquet" "portal preferences already installed by the package")"
+else
+    mkdir -p /usr/share/xdg-desktop-portal 2>/dev/null || true
+    if hd_sudo_ready "$(t "poser les préférences du portail de hyprdesk" "install hyprdesk's portal preferences")" \
+        && hd_run "$(t "préférences du portail" "portal preferences") (/usr/share/xdg-desktop-portal)" \
+            hyprdesk_root install -o root -g root -m0644 assets/hyprdesk-portals.conf /usr/share/xdg-desktop-portal/hyprdesk-portals.conf; then
+        hd_ok "$(t "capture et raccourcis globaux à hyprland, le reste à gtk" "capture and global shortcuts to hyprland, the rest to gtk")"
+    else
+        hd_warn "$(t "préférences du portail non posées : à refaire avec le paquet" \
+                     "portal preferences not installed: again with the package")"
+    fi
+fi
+
 # -- Configuration ---------------------------------------------------------------------
 # Les chemins « ~/.config/… » sont affichés tels quels : tilde volontaire.
 # shellcheck disable=SC2088
