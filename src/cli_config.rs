@@ -589,6 +589,15 @@ pub static KEYS: &[Key] = keys![
                 tracing::warn!("{}", crate::tr!("dialogue de fichiers : {e}", e = e));
             }
         };
+    "install_mode", "desktop", "full | hyprland — mode d'installation retenu par scripts/install.sh : bureau complet (écran de connexion hyprdesk, session « hyprdesk ») ou dans Hyprland (session et gestionnaire de connexion gardés) ; se change en relançant l'installation",
+        |c| c.general.install_mode.clone(),
+        |s, v, c| {
+            let m = crate::install_plan::Mode::parse(v)
+                .ok_or_else(|| crate::tr!("« {v} » : full ou hyprland", v = v.to_string()))?;
+            s.install_mode = Some(m.id().to_string());
+            Ok(())
+        },
+        |s| s.install_mode = None;
     "worker_threads", "performance", "0..64 — fils d'exécution de l'interface (défaut 4 ; 0 : un par cœur) ; pris en compte à la relance",
         |c| c.general.worker_threads.to_string(),
         |s, v, c| {

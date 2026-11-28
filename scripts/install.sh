@@ -27,12 +27,24 @@
 # /usr/bin/hyprdesk (paquet) ou, en compilation, la copie installée en root
 # dans /usr/local/bin.
 #
-# Par défaut, l'installation s'en tient au bureau : l'écran de connexion, LYRA et
-# myMFA ne s'installent que demandés (cochés dans l'assistant, ou --greeter,
-# --lyra, --mymfa) ; LYRA ou myMFA déjà présents sont gardés et suivis.
+# Deux modes (MLG-423), retenus dans la configuration (install_mode) et
+# changeables en relançant l'installation : « bureau complet » (full : écran
+# de connexion hyprdesk par greetd, session « hyprdesk » dans
+# wayland-sessions) ou « dans Hyprland » (hyprland : la session Hyprland et
+# le gestionnaire de connexion restent). Dans les deux, hyprdesk démarre par
+# hyprland.lua et tient dialogue de fichiers, applications par défaut et
+# portails. LYRA et myMFA ne s'installent que demandés (cochés dans
+# l'assistant, ou --lyra, --mymfa) ; déjà présents, ils sont gardés et suivis.
+# Choix et étapes : scripts/install-plan.sh, source unique des interfaces.
 # Désinstallation : ./scripts/uninstall.sh.
 #
+#   --mode full|hyprland     bureau complet, ou dans Hyprland (sans : le mode
+#                            retenu, sinon full si l'écran de connexion de
+#                            hyprdesk est déjà là, sinon hyprland)
 #   --defaults               choix par défaut, sans assistant
+#   --no-gui                 assistant au terminal même sous Wayland
+#   --plan                   imprime les choix et les étapes (format de
+#                            scripts/install-plan.sh) sans rien modifier
 #   --lang fr|en|auto        langue de hyprdesk et de ces messages (sans : la langue
 #                            de hyprdesk ne change pas, messages dans celle du système)
 #   --keyboard L[:V[:O]]     clavier de la session (inputs.lua), ex. fr:azerty
@@ -41,8 +53,9 @@
 #   --no-autostart           ne pas ajouter le démarrage à la connexion
 #   --no-lock-key            ne pas poser SUPER + L -> hyprdesk lock
 #   --remove-hyprpaper       retirer hyprpaper de l'autostart (hyprdesk dessine le fond)
-#   --greeter | --no-greeter remplacer GDM (SDDM…) par l'écran de hyprdesk, ou non
-#                            (sans l'un ni l'autre : inchangé)
+#   --greeter                comme --mode full
+#   --no-greeter             l'écran de connexion n'est pas touché cette fois,
+#                            quel que soit le mode (update.sh)
 #   --optional-deps ask|all|none
 #                            dépendances facultatives absentes (veille, captures,
 #                            écran de connexion…) : proposées à l'étape dédiée
@@ -87,7 +100,13 @@ SYSTEM_KEYBOARD=0
 AUTOSTART=1
 LOCK_KEY=1
 REMOVE_HYPRPAPER=0
-GREETER=no
+GREETER=""
+MODE=""
+MODE_FROM=""
+PLAN_ONLY=0
+NO_GUI=0
+REMOVE_HYPRPAPER_SET=0
+GREETER_KEEP=0
 OPT_DEPS=""
 LYRA=auto
 MYMFA=auto
@@ -105,9 +124,12 @@ while [ $# -gt 0 ]; do
         --from-source) FROM_SOURCE=1 ;;
         --no-autostart) AUTOSTART=0 ;;
         --no-lock-key) LOCK_KEY=0 ;;
-        --remove-hyprpaper) REMOVE_HYPRPAPER=1 ;;
+        --remove-hyprpaper) REMOVE_HYPRPAPER=1; REMOVE_HYPRPAPER_SET=1 ;;
+        --mode) MODE="${2:?--mode full|hyprland}"; MODE_FROM=explicit; shift ;;
         --greeter) GREETER=yes ;;
-        --no-greeter) GREETER=no ;;
+        --no-greeter) GREETER=no; GREETER_KEEP=1 ;;
+        --plan) PLAN_ONLY=1 ;;
+        --no-gui) NO_GUI=1 ;;
         --optional-deps) OPT_DEPS="${2:?--optional-deps ask|all|none}"; shift ;;
         --lyra) LYRA=1 ;;
         --no-lyra) LYRA=0 ;;
@@ -117,12 +139,17 @@ while [ $# -gt 0 ]; do
         --fingerprint) FINGERPRINT=1 ;;
         --no-fingerprint) FINGERPRINT=0 ;;
         --verbose) export HYPRDESK_VERBOSE=1 ;;
-        -h|--help) sed -n '7,65p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '7,81p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2 ;;
     esac
     shift
 done
 case "$LANG_CHOICE" in ""|fr|en|auto) ;; *) echo "--lang : fr, en ou auto" >&2; exit 2 ;; esac
+case "$MODE" in ""|full|hyprland) ;; *) echo "--mode : full ou hyprland" >&2; exit 2 ;; esac
+if [[ "$GREETER" == yes ]]; then
+    [[ "$MODE" == hyprland ]] && { echo "--greeter et --mode hyprland : contradictoires / contradictory" >&2; exit 2; }
+    MODE=full MODE_FROM=explicit
+fi
 # Sans option, au terminal : l'assistant pose les questions, puis relance
 # ce script avec les options choisies (scripts/wizard.sh, qui ne revient pas).
 if [[ "$ARGC" == 0 ]] && [[ -t 0 && -t 1 ]] && [[ "${HYPRDESK_WIZARD:-1}" != 0 ]]; then
@@ -147,7 +174,28 @@ source scripts/deps.sh
 source scripts/versions.sh
 # shellcheck source=release.sh disable=SC1091
 source scripts/release.sh
+# shellcheck source=install-plan.sh disable=SC1091
+source scripts/install-plan.sh
 t() { hyprdesk_t "$@"; }
+
+# Environnement de la session transmis à systemd avant d'y lancer un service :
+# WAYLAND_DISPLAY et HYPRLAND_INSTANCE_SIGNATURE du terminal ;
+# XDG_CURRENT_DESKTOP seulement s'il nomme hyprdesk. Sinon c'est celui dont
+# le terminal a hérité (« Hyprland », d'avant env.lua) : celui de systemd,
+# posé par env.lua ou réparé par le démon (MLG-421), fait foi.
+import_session_env() {
+    local vars=(WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE) d="${XDG_CURRENT_DESKTOP:-}"
+    case ":${d,,}:" in *:hyprdesk:*) vars+=(XDG_CURRENT_DESKTOP) ;; esac
+    systemctl --user import-environment "${vars[@]}" 2>/dev/null || true
+}
+
+# Mode d'installation (MLG-423) et, d'après lui, l'écran de connexion :
+# bureau complet → celui de hyprdesk ; dans Hyprland → celui en place.
+# --no-greeter : pas touché cette fois, quel que soit le mode.
+plan_mode_resolve
+if [[ -z "$GREETER" ]]; then
+    [[ "$MODE" == full ]] && GREETER=yes || GREETER=no
+fi
 
 BIN_DIR="$HOME/.local/bin"
 BIN="$BIN_DIR/hyprdesk"
@@ -173,21 +221,18 @@ backup() {
     BACKUPS+=("$HYPR_CONF.avant-hyprdesk-$1.bak")
 }
 
-# Nombre d'étapes, selon les options.
-HD_STEP_TOTAL=10
-[[ -n "$LANG_CHOICE" ]] && HD_STEP_TOTAL=$((HD_STEP_TOTAL + 1))
-[[ -n "$KEYBOARD" ]] && HD_STEP_TOTAL=$((HD_STEP_TOTAL + 1))
-[[ "$AUTOSTART" == 1 ]] && HD_STEP_TOTAL=$((HD_STEP_TOTAL + 1))
-[[ "$LOCK_KEY" == 1 ]] && HD_STEP_TOTAL=$((HD_STEP_TOTAL + 1))
-[[ "$REMOVE_HYPRPAPER" == 1 ]] && HD_STEP_TOTAL=$((HD_STEP_TOTAL + 1))
-[[ "$LYRA" == 1 ]] && HD_STEP_TOTAL=$((HD_STEP_TOTAL + 1))
-[[ "$MYMFA" == 1 ]] && HD_STEP_TOTAL=$((HD_STEP_TOTAL + 1))
-[[ "$HYPRBARS" == 1 ]] && HD_STEP_TOTAL=$((HD_STEP_TOTAL + 1))
 # Empreinte : seulement si un lecteur est là (auto : oui).
 FP_READER="$(hyprdesk_fingerprint_reader 2>/dev/null || true)"
 [[ "$FINGERPRINT" == auto ]] && { [[ -n "$FP_READER" ]] && FINGERPRINT=1 || FINGERPRINT=0; }
 [[ "$FINGERPRINT" == 1 && -z "$FP_READER" ]] && FINGERPRINT=0
-[[ "$FINGERPRINT" == 1 ]] && HD_STEP_TOTAL=$((HD_STEP_TOTAL + 1))
+# Nombre d'étapes : celles du modèle qui ont lieu avec ces options.
+HD_STEP_TOTAL="$(plan_step_count)"
+
+# --plan : les choix et les étapes, pour l'assistant iced ; rien n'est modifié.
+if [[ "$PLAN_ONLY" == 1 ]]; then
+    plan_print
+    exit 0
+fi
 
 # LYRA : sources, et place à prévoir pour la compiler si elle manque.
 LYRA_REPO="${HYPRDESK_LYRA_REPO:-https://github.com/jacquesh82/mindlog.hyprland_tools}"
@@ -218,6 +263,7 @@ on_error() {
     local rc=$? line="$1"
     trap - ERR
     set +e
+    hd_event fail "$HD_STEP_N" "$HD_STEP_NAME" "$line"
     printf '\e[?25h'
     local lines=(
         "$C_RED$C_BOLD$I_KO $(t "Installation arrêtée" "Install stopped") — $(t "étape" "step") $HD_STEP_N/$HD_STEP_TOTAL : $HD_STEP_NAME$C_RESET"
@@ -249,7 +295,7 @@ hyprdesk_deps
 # requis pour hyprdesk), vérifié avant sudo. --from-source : compilation du
 # dépôt en l'état.
 if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
-    hd_step "🦀" "Compilation" "Build" \
+    plan_step build \
         "cargo build --release : 3 à 10 min la première fois, quelques secondes ensuite." \
         "cargo build --release: 3 to 10 min the first time, a few seconds afterwards."
     HD_HINT="$(t "lisez l'erreur ci-dessus ; une bibliothèque de développement absente se règle en relançant sans --no-deps" \
@@ -275,7 +321,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
         fi
     fi
 else
-    hd_step "🏷" "Release" "Release" \
+    plan_step release \
         "Le paquet précompilé de la version de ce dépôt, téléchargé depuis GitHub et vérifié." \
         "The prebuilt package of this repository's version, downloaded from GitHub and verified."
     HD_HINT="$(t "rejoignable ? réseau, ou install_nightly_build.sh pour compiler le dépôt" \
@@ -302,7 +348,7 @@ else
 fi
 
 # -- Police ----------------------------------------------------------------------------
-hd_step "🔤" "Police Mindlog" "Mindlog font" \
+plan_step font \
     "Les icônes de la barre et des Réglages ; dans $FONT_DIR." "Bar and Settings icons; into $FONT_DIR."
 mkdir -p "$FONT_DIR"
 install -m644 assets/fonts/mindlog/*.ttf assets/fonts/mindlog/OFL.txt "$FONT_DIR/"
@@ -316,7 +362,7 @@ fi
 # ~/.local/bin. Compilation : ~/.local/bin/hyprdesk, pour la session
 # seulement (jamais lancé en root, MLG-152).
 [[ "${FROM_SOURCE:-0}" == 1 ]] || BIN=/usr/bin/hyprdesk
-hd_step "📥" "Binaire" "Binary" "$BIN" "$BIN"
+plan_step binary "$BIN" "$BIN"
 HD_HINT="$(t "vérifiez que $BIN_DIR est accessible en écriture" "check that $BIN_DIR is writable")"
 mkdir -p "$BIN_DIR"
 if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
@@ -349,21 +395,22 @@ hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
 # en tirent XDG_CURRENT_DESKTOP=hyprdesk:Hyprland, Hyprland ne posant la variable
 # que si elle manque. Dossier système : c'est là que le greeter de hyprdesk
 # (compte « greeter ») comme GDM/SDDM lisent les sessions ; le paquet pose la
-# même copie.
-if [[ -e /usr/share/wayland-sessions/hyprdesk.desktop ]]; then
-    hd_ok "$(t "session « hyprdesk » déjà posée par le paquet" "“hyprdesk” session already installed by the package")"
-else
-    hd_step "🖥" "Session" "Session" \
+# même copie. Bureau complet seulement (MLG-423) : dans Hyprland, la session
+# de l'utilisateur reste, et env.lua nomme hyprdesk dans XDG_CURRENT_DESKTOP.
+if [[ "$MODE" == full ]]; then
+    plan_step session \
         "la session « hyprdesk » déclarée dans /usr/share/wayland-sessions, bureaux hyprdesk:Hyprland." \
         "the “hyprdesk” session declared in /usr/share/wayland-sessions, hyprdesk:Hyprland desktops."
-    if hd_sudo_ready "$(t "déclarer la session « hyprdesk »" "declare the “hyprdesk” session")" \
+    if [[ -e /usr/share/wayland-sessions/hyprdesk.desktop ]]; then
+        hd_ok "$(t "session « hyprdesk » déjà posée par le paquet" "“hyprdesk” session already installed by the package")"
+    elif hd_sudo_ready "$(t "déclarer la session « hyprdesk »" "declare the “hyprdesk” session")" \
         && hd_run "$(t "session « hyprdesk »" "“hyprdesk” session") (/usr/share/wayland-sessions)" \
             hyprdesk_root install -o root -g root -m0644 assets/hyprdesk.desktop /usr/share/wayland-sessions/hyprdesk.desktop; then
         hd_ok "$(t "bureaux hyprdesk;Hyprland : XDG_CURRENT_DESKTOP en tiendra compte à la prochaine connexion" \
                     "hyprdesk;Hyprland desktops: XDG_CURRENT_DESKTOP will follow at next login")"
     else
-        hd_warn "$(t "session « hyprdesk » non posée : XDG_CURRENT_DESKTOP reste Hyprland, à refaire avec le paquet" \
-                     "“hyprdesk” session not installed: XDG_CURRENT_DESKTOP stays Hyprland, again with the package")"
+        hd_warn "$(t "session « hyprdesk » non posée : env.lua nomme tout de même hyprdesk dans XDG_CURRENT_DESKTOP ; à refaire avec le paquet" \
+                     "“hyprdesk” session not installed: env.lua still names hyprdesk in XDG_CURRENT_DESKTOP; again with the package")"
     fi
 fi
 
@@ -388,7 +435,7 @@ fi
 # -- Configuration ---------------------------------------------------------------------
 # Les chemins « ~/.config/… » sont affichés tels quels : tilde volontaire.
 # shellcheck disable=SC2088
-hd_step "🛠" "Configuration" "Configuration" \
+plan_step config \
     "configuration de départ créée s'il n'y en a pas (hyprdesk.lua commenté, bureau dans les Réglages) ; une configuration existante est gardée." \
     "starting configuration created if there is none (commented hyprdesk.lua, desktop in Settings); an existing configuration is kept."
 HD_HINT="$(t "hyprdesk check signale une erreur dans ~/.config/hypr/hyprdesk.lua : corrigez la ligne indiquée dans le journal" \
@@ -396,10 +443,17 @@ HD_HINT="$(t "hyprdesk check signale une erreur dans ~/.config/hypr/hyprdesk.lua
 hd_run "$(t "configuration de départ" "starter configuration")" "$BIN" init
 hd_run "$(t "définitions pour l'éditeur (stubs Lua)" "editor definitions (Lua stubs)")" "$BIN" stubs
 hd_run "$(t "configuration vérifiée" "configuration checked")" "$BIN" check
+# Mode retenu : doctor et Réglages le montrent ; relancer l'installation le change.
+if "$BIN" config set install_mode "$MODE" >>"$HD_LOG" 2>&1; then
+    hd_ok "$(t "mode :" "mode:") $(plan_mode_label "$MODE")"
+else
+    hd_note "$(t "mode $(plan_mode_label "$MODE") non retenu : ce binaire ne connaît pas encore install_mode (release antérieure)" \
+                 "$(plan_mode_label "$MODE") mode not kept: this binary does not know install_mode yet (older release)")"
+fi
 
 # -- LYRA --------------------------------------------------------------------------------
 if [[ "$LYRA" == 1 ]]; then
-    hd_step "🤖" "LYRA, l'assistante IA" "LYRA, the AI assistant" \
+    plan_step lyra \
         "Le tiroir IA du dock, « Demander à LYRA », SmartUI. Compilée depuis GitHub : 3 à 8 min la première fois." \
         "The dock's AI drawer, “Ask LYRA”, SmartUI. Built from GitHub: 3 to 8 min the first time."
     HD_HINT="$(t "LYRA n'a pas pu s'installer : relancez, ou installez sans elle (--no-lyra) ; hyprdesk marche sans, seules les fonctions IA restent coupées" \
@@ -445,7 +499,7 @@ if [[ "$LYRA" == 1 ]]; then
             systemctl --user daemon-reload
             systemctl --user enable hyprpanel.service >/dev/null 2>&1 || true
             if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
-                systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP 2>/dev/null || true
+                import_session_env
                 systemctl --user start hyprpanel.service 2>/dev/null || true
             fi
             hd_ok "$(t "service de LYRA (hyprpanel) : démarre avec hyprdesk" "LYRA service (hyprpanel): starts with hyprdesk")"
@@ -521,7 +575,7 @@ pam_dir() {
 }
 [[ "$MYMFA" == 1 ]] || hd_log_note "myMFA : non demandé (--mymfa pour l'installer)"
 if [[ "$MYMFA" == 1 ]]; then
-    hd_step "🔑" "myMFA, le trousseau" "myMFA, the keyring" \
+    plan_step mymfa \
         "Mots de passe et codes 2FA dans le lanceur (:mdp, :2fa), coffre ouvert à la connexion." \
         "Passwords and 2FA codes in the launcher (:mdp, :2fa), vault opened at login."
     if mymfa_ready && mymfa_answers; then
@@ -630,7 +684,7 @@ hyprbars_so() {
     done
 }
 if [[ "$HYPRBARS" == 1 ]]; then
-    hd_step "🪟" "Hyprbars, les barres de titre" "Hyprbars, the title bars" \
+    plan_step hyprbars \
         "Barres de titre des fenêtres en plein bureau (plugin Hyprland compilé par hyprpm, 2 à 5 min)." \
         "Window title bars in full desktop (Hyprland plugin built by hyprpm, 2 to 5 min)."
     if [[ -n "$(hyprbars_so)" ]]; then
@@ -711,13 +765,13 @@ if [[ "$HYPRBARS" == 1 ]]; then
 fi
 
 if [[ -n "$LANG_CHOICE" ]]; then
-    hd_step "🌍" "Langue" "Language"
+    plan_step language
     "$BIN" config set language "$LANG_CHOICE" >>"$HD_LOG" 2>&1
     hd_ok "$(t "hyprdesk en :" "hyprdesk in:") $LANG_CHOICE"
 fi
 
 if [[ -n "$KEYBOARD" ]]; then
-    hd_step "⌨" "Clavier" "Keyboard" \
+    plan_step keyboard \
         "inputs.lua, chargé par hyprland.lua." "inputs.lua, loaded by hyprland.lua."
     HD_HINT="$(t "disposition ou variante inconnue : localectl list-x11-keymap-layouts (et -variants <disposition>)" \
                  "unknown layout or variant: localectl list-x11-keymap-layouts (and -variants <layout>)")"
@@ -744,7 +798,7 @@ if [[ -n "$KEYBOARD" ]]; then
 fi
 
 # -- Dépendances facultatives ----------------------------------------------------------
-hd_step "🩺" "Dépendances facultatives" "Optional dependencies" \
+plan_step optional \
     "Une absente rend seulement sa fonction inopérante ; celles des dépôts peuvent être installées ici." \
     "A missing one only disables its feature; those in the repositories can be installed here."
 PM="$(hyprdesk_pm)"
@@ -837,7 +891,7 @@ fi
     && hd_note "$I_DOT $(t "fonctions encore inopérantes : leurs dépendances restent dans « Ce qu'il reste à faire »" "features still off: their dependencies stay in “What is left to do”")"
 
 # -- Service ---------------------------------------------------------------------------
-hd_step "🔁" "Service systemd utilisateur" "systemd user service" \
+plan_step service \
     "hyprdesk.service, relancé s'il s'arrête." "hyprdesk.service, restarted if it stops."
 HD_HINT="$(t "le service ne démarre pas : journalctl --user -u hyprdesk -n 50" "the service does not start: journalctl --user -u hyprdesk -n 50")"
 mkdir -p "$UNIT_DIR"
@@ -852,7 +906,7 @@ else
     chmod 644 "$UNIT_DIR/hyprdesk.service"
 fi
 if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-    systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP 2>/dev/null || true
+    import_session_env
 fi
 # Surcharges locales (relance, environnement…) : jamais écrasées ici.
 mkdir -p "$UNIT_DIR/hyprdesk.service.d"
@@ -864,7 +918,7 @@ hd_ok "$(t "service installé et activé" "service installed and enabled")"
 # Le socle du backend (MLG-384) : hyprdesk-portal tient le nom du backend sur
 # le bus de session, démarré avec le service de hyprdesk (Wants=) ou activé
 # par D-Bus ; redémarrer ou mettre à jour le démon ne le coupe pas.
-hd_step "🧩" "Backend de portail" "Portal backend" \
+plan_step portal \
     "hyprdesk-portal tient le nom du backend ; les interfaces servies par hyprdesk s'y branchent." \
     "hyprdesk-portal holds the backend name; hyprdesk's portal interfaces plug into it."
 # L'unit systemd utilisateur, ExecStart sur le binaire en place.
@@ -931,7 +985,7 @@ fi
 START_MARK="hyprdesk : démarrage à la connexion"
 START_CMD="hl.exec_cmd(\"sh -c 'systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP; systemctl --user start hyprdesk.service'\")"
 if [[ "$AUTOSTART" == 1 ]]; then
-    hd_step "🚀" "Démarrage à la connexion" "Start at login" \
+    plan_step autostart \
         "Une ligne dans hyprland.lua, sans dépendre de graphical-session.target." \
         "One line in hyprland.lua, without depending on graphical-session.target."
     if [[ ! -f "$HYPR_CONF" ]]; then
@@ -976,7 +1030,7 @@ LOCK_TARGET="$HYPR_CONF"
 # Raccourci SUPER + L : « mainMod .. " + L" » ou « "SUPER + L" ».
 LOCK_KEY_RE='hl\.bind\((mainMod[[:space:]]*\.\.[[:space:]]*"[[:space:]]*\+[[:space:]]*L"|"SUPER[[:space:]]*\+[[:space:]]*L")'
 if [[ "$LOCK_KEY" == 1 ]]; then
-    hd_step "🔐" "Raccourci de verrouillage (SUPER + L)" "Lock shortcut (SUPER + L)"
+    plan_step lockkey
     if [[ ! -f "$HYPR_CONF" ]]; then
         hd_warn "$(t "hyprland.lua absent ; à ajouter :" "hyprland.lua missing; to add:")"
         hd_cmd "hl.bind(\"SUPER + L\", hl.dsp.exec_cmd(\"$LOCK_CMD\"))"
@@ -999,7 +1053,7 @@ if [[ "$LOCK_KEY" == 1 ]]; then
 fi
 
 if [[ "$REMOVE_HYPRPAPER" == 1 ]]; then
-    hd_step "🖼" "hyprpaper retiré de l'autostart" "hyprpaper removed from autostart" \
+    plan_step hyprpaper \
         "hyprdesk dessine lui-même le fond d'écran." "hyprdesk draws the wallpaper itself."
     DONE_PAPER=0
     if [[ -f "$HYPR_CONF" ]] && grep -qE '^[[:space:]]*hl\.exec_cmd\(.*hyprpaper' "$HYPR_CONF"; then
@@ -1017,9 +1071,15 @@ if [[ "$REMOVE_HYPRPAPER" == 1 ]]; then
 fi
 
 # -- Écran de connexion ----------------------------------------------------------------
-hd_step "🚪" "Écran de connexion" "Login screen" \
-    "Facultatif : l'écran de hyprdesk (greetd) à la place de GDM, SDDM…" \
-    "Optional: the hyprdesk screen (greetd) instead of GDM, SDDM…"
+if [[ "$MODE" == full ]]; then
+    plan_step greeter \
+        "Bureau complet : l'écran de hyprdesk (greetd) à la place de GDM, SDDM…" \
+        "Full desktop: the hyprdesk screen (greetd) instead of GDM, SDDM…"
+else
+    plan_step greeter \
+        "Dans Hyprland : le gestionnaire de connexion en place reste." \
+        "Inside Hyprland: the current login manager stays."
+fi
 DM_UNIT=""
 if [[ -L /etc/systemd/system/display-manager.service ]]; then
     DM_UNIT="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
@@ -1028,8 +1088,26 @@ greeter_ours() {
     [[ "$DM_UNIT" == "greetd.service" ]] && "$BIN" greeter setup status 2>/dev/null | grep -q "hyprdesk"
 }
 GREETER_NEW=0
+GREETER_RESTORED=0
 GREETER_WHY=""
-if greeter_ours; then
+if greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit && "$GREETER_KEEP" != 1 ]]; then
+    # Passage au mode « dans Hyprland » : le gestionnaire d'avant revient
+    # (greeter setup restore ne coupe greetd qu'une fois l'autre activé).
+    GREETER=no
+    ROOT_BIN="$(hyprdesk_root_bin || true)"
+    if [[ -n "$ROOT_BIN" ]] && hd_sudo_ready "$(t "rendre le gestionnaire de connexion d'avant" "give back the previous login manager")" \
+        && hd_run "$(t "retour au gestionnaire de connexion d'avant" "back to the previous login manager")" \
+            hyprdesk_root "$ROOT_BIN" greeter setup restore; then
+        DM_UNIT=""
+        [[ -L /etc/systemd/system/display-manager.service ]] \
+            && DM_UNIT="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
+        GREETER_RESTORED=1
+        hd_ok "$(t "rendu :" "given back:") ${DM_UNIT:-?} $(t "(au prochain démarrage)" "(at next boot)")"
+    else
+        hd_warn "$(t "l'écran de hyprdesk reste en place (voir le journal) ; à la main : sudo hyprdesk greeter setup restore" \
+                     "the hyprdesk login screen stays (see the log); by hand: sudo hyprdesk greeter setup restore")"
+    fi
+elif greeter_ours; then
     hd_ok "$(t "déjà l'écran de hyprdesk (greetd)" "already the hyprdesk login screen (greetd)")"
     GREETER=no
 elif [[ "$GREETER_READY" == 0 && "$GREETER_INSTALLABLE" == 0 ]]; then
@@ -1084,7 +1162,7 @@ fi
 # -- Empreinte digitale (MLG-214) ------------------------------------------------------
 FP_TODO=""
 if [[ "$FINGERPRINT" == 1 ]]; then
-    hd_step "👆" "Empreinte digitale" "Fingerprint" \
+    plan_step fingerprint \
         "Lecteur détecté : fprintd installé, déverrouillage au doigt (le mot de passe marche toujours)." \
         "Reader detected: fprintd installed, unlock with a finger (the password still works)."
     hd_ok "$(t "lecteur :" "reader:") $FP_READER"
@@ -1252,6 +1330,9 @@ fi
 if [[ "$GREETER_NEW" == 1 ]]; then
     todo "$(t "redémarrez pour voir l'écran de connexion de hyprdesk" "reboot to see the hyprdesk login screen")" "systemctl reboot"
 fi
+if [[ "$GREETER_RESTORED" == 1 ]]; then
+    todo "$(t "redémarrez pour retrouver votre gestionnaire de connexion" "reboot to get your login manager back")" "systemctl reboot"
+fi
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
     *)
@@ -1276,7 +1357,7 @@ if ((${#OPT_MANUAL[@]} > 0)); then
     fi
 fi
 if [[ "$GREETER" == no ]] && ! greeter_ours && [[ -z "$GREETER_WHY" ]]; then
-    optional "$(t "écran de connexion de hyprdesk" "hyprdesk login screen")" "./scripts/install.sh --greeter"
+    optional "$(t "bureau complet : écran de connexion de hyprdesk, session « hyprdesk »" "full desktop: hyprdesk login screen, “hyprdesk” session")" "./scripts/install.sh --mode full"
 fi
 if [[ "$LYRA" == 1 ]] && ! command -v claude >/dev/null 2>&1 && ! command -v codex >/dev/null 2>&1 && ! command -v zcode >/dev/null 2>&1; then
     optional "$(t "LYRA : un abonnement Claude Code, Codex ou Zcode, puis Réglages → IA" "LYRA: a Claude Code, Codex or Zcode subscription, then Settings → AI")" "npm install -g @anthropic-ai/claude-code && claude"
@@ -1330,16 +1411,19 @@ printf '%s\n' "${ORIG_ARGS[@]}" > "$STATE_DIR/install-options"
 
 # Verdict.
 if ((FAILED > 0)); then
+    hd_event end failed
     hd_panel "$C_RED" \
         "$C_RED$C_BOLD$I_KO $(t "hyprdesk n'est pas encore fonctionnel : $FAILED point(s) essentiel(s) en échec" "hyprdesk is not working yet: $FAILED essential check(s) failed")$C_RESET" \
         "$(t "suivez « Ce qu'il reste à faire » ci-dessus ; journal :" "follow “What is left to do” above; log:") $HD_LOG"
     echo
     exit 1
 elif ((${#TODO[@]} > 0)); then
+    hd_event end todo
     hd_panel "$C_YELLOW" \
         "$C_YELLOW$C_BOLD$I_WARN $(t "hyprdesk est installé : encore ${#TODO[@]} action(s) pour qu'il tourne" "hyprdesk is installed: ${#TODO[@]} action(s) left before it runs")$C_RESET" \
         "$(t "voir « Ce qu'il reste à faire » ci-dessus" "see “What is left to do” above")"
 else
+    hd_event end ok
     hd_panel "$C_GREEN" \
         "$C_GREEN$C_BOLD$I_OK $(t "hyprdesk est installé et fonctionne" "hyprdesk is installed and running")$C_RESET" \
         "$(t "Réglages : SUPER + SHIFT + D, ou le bouton du dock" "Settings: SUPER + SHIFT + D, or the dock button")"

@@ -56,6 +56,7 @@ pub mod hyprwrite;
 pub mod i18n;
 pub mod idle;
 pub mod inputs;
+pub mod install_plan;
 pub mod keymap;
 pub mod launch;
 pub mod layout;

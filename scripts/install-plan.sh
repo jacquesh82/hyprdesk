@@ -1,0 +1,388 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034,SC1111
+# (SC2034 : PLAN_* lues par install.sh et wizard.sh, qui sourcent ce fichier ;
+#  SC1111 : “ ” typographiques des traductions anglaises.)
+# Modèle de l'installation (MLG-423) : les choix et les étapes, source unique
+# des deux interfaces. Sourcé par scripts/install.sh après deps.sh (hyprdesk_t,
+# hyprdesk_pm, sondes) ; on ne lance pas ce fichier soi-même.
+#
+#   - l'assistant texte (scripts/wizard.sh) en tire ses questions, leurs
+#     valeurs par défaut et son récapitulatif ;
+#   - install.sh en tire le nombre, l'ordre et le titre de ses étapes
+#     (plan_step <id>) ;
+#   - « install.sh --plan [options] » l'imprime, sans rien modifier, pour
+#     l'assistant iced (src/install_plan.rs, qui lit le même format).
+#
+# Format de --plan : une ligne par élément, champs séparés par une tabulation.
+#   plan    1
+#   choice  <id> <type> <état> <valeur> <option> <libellé> <détail>
+#   option  <id du choix> <valeur> <état> <libellé> <détail>
+#   step    <id> <icône> <libellé>
+# <type> : enum (une valeur parmi les lignes option), bool (1 ou 0), text
+# (texte libre, lignes option = suggestions). <état> : offered (question
+# posée), kept (déjà en place, pas de question), unavailable (pas proposé,
+# le détail dit pourquoi). <option> : ce que le choix donne à install.sh —
+# « --x » suivi de la valeur (enum, text), « <si oui>|<si non> » (bool, un
+# côté peut être vide).
+
+PLAN_FORMAT=1
+
+# -- Mode d'installation ------------------------------------------------------------
+# full : bureau complet (écran de connexion hyprdesk par greetd, session
+# « hyprdesk » dans wayland-sessions) ; hyprland : dans la session Hyprland de
+# l'utilisateur, son gestionnaire de connexion gardé. Dans les deux, hyprdesk
+# démarre par hyprland.lua et tient dialogue de fichiers, applications par
+# défaut et portails (MLG-421).
+
+# Binaire hyprdesk déjà là (sondes : mode retenu, écran de connexion).
+plan_bin() {
+    command -v hyprdesk 2>/dev/null || { [[ -x "$HOME/.local/bin/hyprdesk" ]] && echo "$HOME/.local/bin/hyprdesk"; } || true
+}
+
+# Mode retenu dans la configuration (clé install_mode), vide sinon : binaire
+# absent ou d'avant MLG-423.
+plan_mode_retained() {
+    local b v
+    b="$(plan_bin)"
+    [[ -n "$b" ]] || return 0
+    v="$("$b" config get install_mode 2>/dev/null | head -1 | tr -d '[:space:]')" || true
+    case "$v" in full|hyprland) echo "$v" ;; esac
+}
+
+# Vrai si l'écran de connexion de hyprdesk (greetd) est en place.
+plan_greeter_ours() {
+    local dm b
+    [[ -L /etc/systemd/system/display-manager.service ]] || return 1
+    dm="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
+    [[ "$dm" == greetd.service ]] || return 1
+    b="$(plan_bin)"
+    [[ -n "$b" ]] && "$b" greeter setup status 2>/dev/null | grep -q hyprdesk
+}
+
+# plan_mode_resolve : MODE (explicite, sinon retenu, sinon « full » si l'écran
+# de hyprdesk est déjà là, sinon « hyprland ») et MODE_FROM (explicit, retained,
+# greeter, default).
+plan_mode_resolve() {
+    if [[ -n "${MODE:-}" ]]; then
+        MODE_FROM="${MODE_FROM:-explicit}"
+        return 0
+    fi
+    MODE="$(plan_mode_retained)"
+    if [[ -n "$MODE" ]]; then
+        MODE_FROM=retained
+    elif plan_greeter_ours; then
+        MODE=full MODE_FROM=greeter
+    else
+        MODE=hyprland MODE_FROM=default
+    fi
+}
+
+plan_mode_label() {
+    case "$1" in
+        full) hyprdesk_t "Bureau complet" "Full desktop" ;;
+        hyprland) hyprdesk_t "Dans Hyprland" "Inside Hyprland" ;;
+    esac
+}
+plan_mode_detail() {
+    case "$1" in
+        full) hyprdesk_t "écran de connexion hyprdesk (greetd), session « hyprdesk », hyprdesk par défaut pour les services du bureau" \
+                         "hyprdesk login screen (greetd), “hyprdesk” session, hyprdesk by default for desktop services" ;;
+        hyprland) hyprdesk_t "votre session Hyprland et votre gestionnaire de connexion restent ; hyprdesk démarre depuis hyprland.lua" \
+                             "your Hyprland session and login manager stay; hyprdesk starts from hyprland.lua" ;;
+    esac
+}
+
+# -- Sondes ------------------------------------------------------------------------
+# plan_probe : ce qui est déjà là ou proposable, sans rien modifier.
+#   PLAN_KB_CURRENT        clavier en vigueur (Hyprland, sinon localectl, sinon us)
+#   PLAN_DM                gestionnaire de connexion en place (GDM, SDDM…), vide sinon
+#   PLAN_GREETER           ours | ready | installable | unavailable
+#   PLAN_GREETER_WHY       raison quand il n'est pas proposable
+#   PLAN_HAS_LYRA, PLAN_HAS_MYMFA, PLAN_HAS_HYPRBARS, PLAN_HAS_HYPRPAPER   0 | 1
+#   PLAN_FP_READER         nom du lecteur d'empreintes, vide sans lecteur
+plan_probe() {
+    local l v f pm
+    PLAN_KB_CURRENT=""
+    if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+        l="$(hyprctl -j getoption input:kb_layout 2>/dev/null | sed -n 's/.*"str": *"\([^"]*\)".*/\1/p')"
+        v="$(hyprctl -j getoption input:kb_variant 2>/dev/null | sed -n 's/.*"str": *"\([^"]*\)".*/\1/p')"
+        [[ -n "$l" && "$l" != "[[EMPTY]]" ]] && PLAN_KB_CURRENT="$l${v:+:$v}"
+        PLAN_KB_CURRENT="${PLAN_KB_CURRENT//\[\[EMPTY\]\]/}"
+    fi
+    if [[ -z "$PLAN_KB_CURRENT" ]] && command -v localectl >/dev/null 2>&1; then
+        l="$(localectl status 2>/dev/null | sed -n 's/.*X11 Layout: *//p')"
+        v="$(localectl status 2>/dev/null | sed -n 's/.*X11 Variant: *//p')"
+        [[ -n "$l" ]] && PLAN_KB_CURRENT="$l${v:+:$v}"
+    fi
+    PLAN_KB_CURRENT="${PLAN_KB_CURRENT:-us}"
+
+    PLAN_DM=""
+    [[ -L /etc/systemd/system/display-manager.service ]] \
+        && PLAN_DM="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)" .service)"
+    case "$PLAN_DM" in gdm) PLAN_DM=GDM ;; sddm) PLAN_DM=SDDM ;; lightdm) PLAN_DM=LightDM ;; esac
+    PLAN_GREETER_WHY=""
+    pm="$(hyprdesk_pm)"
+    if plan_greeter_ours; then
+        PLAN_GREETER=ours
+    elif command -v greetd >/dev/null 2>&1 && command -v cage >/dev/null 2>&1; then
+        PLAN_GREETER=ready
+    elif [[ -n "$pm" ]] && hyprdesk_pkg_available "$pm" greetd && hyprdesk_pkg_available "$pm" cage; then
+        PLAN_GREETER=installable
+    else
+        PLAN_GREETER=unavailable
+        PLAN_GREETER_WHY="$(hyprdesk_t "greetd ou cage absent, et pas dans les dépôts de ${pm:-la distribution}" \
+                                       "greetd or cage missing, and not in the ${pm:-distribution} repositories")"
+    fi
+
+    PLAN_HAS_LYRA=0
+    { command -v hyprpanel-chat >/dev/null 2>&1 || [[ -x "$HOME/.local/bin/hyprpanel-chat" ]]; } && PLAN_HAS_LYRA=1
+    PLAN_HAS_MYMFA=0
+    { command -v mymfa >/dev/null 2>&1 || [[ -x "$HOME/.local/bin/mymfa" ]]; } && PLAN_HAS_MYMFA=1
+    PLAN_HAS_HYPRBARS=0
+    for f in /var/cache/hyprpm/"${USER:-$(id -un)}"/hyprland-plugins/hyprbars.so /usr/lib/hyprland/plugins/hyprbars.so; do
+        [[ -f "$f" ]] && { PLAN_HAS_HYPRBARS=1; break; }
+    done
+    PLAN_HAS_HYPRPAPER=0
+    { grep -qE '^[[:space:]]*hl\.exec_cmd\(.*hyprpaper' "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua" 2>/dev/null \
+        || systemctl --user is-enabled hyprpaper.service >/dev/null 2>&1; } && PLAN_HAS_HYPRPAPER=1
+    PLAN_FP_READER="$(hyprdesk_fingerprint_reader 2>/dev/null || true)"
+    PLAN_PROBED=1
+}
+
+# Dispositions de clavier proposées (valeur, libellé), l'actuelle en tête.
+plan_keyboards() {
+    local cur="$1" k l
+    printf '%s\t%s\n' "$cur" "$(hyprdesk_t "Actuel" "Current") : $cur"
+    while IFS='|' read -r k l; do
+        [[ "$k" == "$cur" ]] || printf '%s\t%s\n' "$k" "$l"
+    done <<'KB'
+fr|Français (AZERTY)
+fr:oss|Français (AZERTY, variante OSS)
+fr:bepo|Français (BÉPO)
+be|Belge (AZERTY)
+ch:fr|Suisse romand
+ca:fr|Canadien français
+us|English (US, QWERTY)
+us:intl|English (US, international)
+gb|English (UK)
+de|Deutsch (QWERTZ)
+es|Español
+it|Italiano
+KB
+}
+
+# -- Sortie ------------------------------------------------------------------------
+# Un champ : sans tabulation ni fin de ligne.
+plan_field() {
+    local s="${1//$'\t'/ }"
+    printf '%s' "${s//$'\n'/ }"
+}
+plan_line() {
+    local out="" a first=1
+    for a in "$@"; do
+        if [[ "$first" == 1 ]]; then first=0; else out+=$'\t'; fi
+        out+="$(plan_field "$a")"
+    done
+    printf '%s\n' "$out"
+}
+
+# plan_bool <variable> : 1 ou 0 d'après sa valeur (1, auto compté non).
+plan_b() { [[ "${1:-0}" == 1 ]] && echo 1 || echo 0; }
+
+# plan_choices : les choix, valeurs d'après les options déjà lues (install.sh
+# les a posées : MODE, LANG_CHOICE, KEYBOARD, LYRA…), sondes faites.
+plan_choices() {
+    [[ "${PLAN_PROBED:-0}" == 1 ]] || plan_probe
+    local state detail v k l
+    # Mode.
+    plan_line choice mode enum offered "$MODE" --mode \
+        "$(hyprdesk_t "Mode d'installation" "Install mode")" \
+        "$(hyprdesk_t "changeable en relançant l'installation" "can be changed by running the install again")"
+    state=offered detail="$(plan_mode_detail full)"
+    if [[ "$PLAN_GREETER" == unavailable ]]; then
+        state=unavailable detail="$PLAN_GREETER_WHY"
+    elif [[ "$PLAN_GREETER" == installable ]]; then
+        detail+="$(hyprdesk_t " (installe greetd et cage)" " (installs greetd and cage)")"
+    elif [[ "$PLAN_GREETER" == ours ]]; then
+        detail+="$(hyprdesk_t " (déjà en place)" " (already set)")"
+    fi
+    [[ -n "$PLAN_DM" && "$PLAN_GREETER" != ours && "$state" == offered ]] \
+        && detail+="$(hyprdesk_t " ; remplace $PLAN_DM" "; replaces $PLAN_DM")"
+    plan_line option mode full "$state" "$(plan_mode_label full)" "$detail"
+    detail="$(plan_mode_detail hyprland)"
+    [[ "$PLAN_GREETER" == ours ]] \
+        && detail+="$(hyprdesk_t " ; l'écran de hyprdesk rend la place au gestionnaire de connexion d'avant" "; the hyprdesk screen gives way to the previous login manager")"
+    plan_line option mode hyprland offered "$(plan_mode_label hyprland)" "$detail"
+    # Langue.
+    v="${LANG_CHOICE:-$UI}"
+    plan_line choice lang enum offered "$v" --lang "$(hyprdesk_t "Langue" "Language")" ""
+    plan_line option lang fr offered "Français" ""
+    plan_line option lang en offered "English" ""
+    plan_line option lang auto offered "$(hyprdesk_t "Langue du système" "System language")" ""
+    # Clavier.
+    plan_line choice keyboard text offered "${KEYBOARD:-$PLAN_KB_CURRENT}" --keyboard \
+        "$(hyprdesk_t "Clavier de la session (et de l'écran de connexion)" "Session keyboard (and login screen)")" \
+        "$(hyprdesk_t "disposition[:variante] xkb, ex. pt, de:nodeadkeys" "xkb layout[:variant], e.g. pt, de:nodeadkeys")"
+    while IFS=$'\t' read -r k l; do
+        plan_line option keyboard "$k" offered "$l" ""
+    done < <(plan_keyboards "${KEYBOARD:-$PLAN_KB_CURRENT}")
+    plan_line choice syskb bool offered "$(plan_b "$SYSTEM_KEYBOARD")" "--system-keyboard|" \
+        "$(hyprdesk_t "Même clavier pour le système (TTY, autre écran de connexion)" "Same keyboard system-wide (TTY, other login screens)")" ""
+    # Composants facultatifs.
+    if [[ "$PLAN_HAS_LYRA" == 1 ]]; then state=kept v=1 detail="$(hyprdesk_t "déjà installée" "already installed")"
+    else state=offered v="$(plan_b "$LYRA")" detail="$(hyprdesk_t "compilée depuis GitHub, 3 à 8 min" "built from GitHub, 3 to 8 min")"; fi
+    plan_line choice lyra bool "$state" "$v" "--lyra|--no-lyra" \
+        "$(hyprdesk_t "LYRA, l'assistante IA" "LYRA, the AI assistant")" "$detail"
+    if [[ "$PLAN_HAS_MYMFA" == 1 ]]; then state=kept v=1 detail="$(hyprdesk_t "déjà installé" "already installed")"
+    else state=offered v="$(plan_b "$MYMFA")" detail="$(hyprdesk_t "dépôt public GitHub" "public GitHub repository")"; fi
+    plan_line choice mymfa bool "$state" "$v" "--mymfa|--no-mymfa" \
+        "$(hyprdesk_t "myMFA, le trousseau (mots de passe, codes 2FA)" "myMFA, the keyring (passwords, 2FA codes)")" "$detail"
+    if [[ "$PLAN_HAS_HYPRBARS" == 1 ]]; then state=kept v=1 detail="$(hyprdesk_t "déjà installé" "already installed")"
+    else state=offered v="$(plan_b "$HYPRBARS")" detail="$(hyprdesk_t "plugin Hyprland, hyprpm, 2 à 5 min" "Hyprland plugin, hyprpm, 2 to 5 min")"; fi
+    plan_line choice hyprbars bool "$state" "$v" "|--no-hyprbars" \
+        "$(hyprdesk_t "Hyprbars, barres de titre en plein bureau" "Hyprbars, title bars in full desktop")" "$detail"
+    if [[ -n "$PLAN_FP_READER" ]]; then
+        v=1
+        [[ "$FINGERPRINT" == 0 ]] && v=0
+        plan_line choice fingerprint bool offered "$v" "--fingerprint|--no-fingerprint" \
+            "$(hyprdesk_t "Déverrouiller au doigt" "Unlock with a finger")" \
+            "$(hyprdesk_t "$PLAN_FP_READER : installe fprintd, enregistre un doigt" "$PLAN_FP_READER: installs fprintd, enrolls a finger")"
+    else
+        plan_line choice fingerprint bool unavailable 0 "--fingerprint|--no-fingerprint" \
+            "$(hyprdesk_t "Déverrouiller au doigt" "Unlock with a finger")" \
+            "$(hyprdesk_t "aucun lecteur détecté" "no reader detected")"
+    fi
+    # Réglages de l'installation.
+    plan_line choice deps bool offered "$([[ "${HYPRDESK_NO_DEPS:-0}" == 1 ]] && echo 0 || echo 1)" "|--no-deps" \
+        "$(hyprdesk_t "Installer les prérequis manquants (paquets, Rust récente)" "Install missing prerequisites (packages, recent Rust)")" ""
+    plan_line choice optional_deps enum offered "${OPT_DEPS:-ask}" --optional-deps \
+        "$(hyprdesk_t "Dépendances facultatives absentes (veille, captures, Bluetooth…)" "Missing optional dependencies (idle, screenshots, Bluetooth…)")" ""
+    plan_line option optional_deps ask offered "$(hyprdesk_t "Proposées à leur étape" "Offered at their step")" ""
+    plan_line option optional_deps all offered "$(hyprdesk_t "Toutes installées" "All installed")" ""
+    plan_line option optional_deps none offered "$(hyprdesk_t "Laissées de côté" "Left out")" ""
+    plan_line choice autostart bool offered "$(plan_b "$AUTOSTART")" "|--no-autostart" \
+        "$(hyprdesk_t "Démarrer hyprdesk à la connexion" "Start hyprdesk at login")" ""
+    plan_line choice lockkey bool offered "$(plan_b "$LOCK_KEY")" "|--no-lock-key" \
+        "$(hyprdesk_t "SUPER + L verrouille avec hyprdesk" "SUPER + L locks with hyprdesk")" ""
+    v="$(plan_b "$REMOVE_HYPRPAPER")"
+    [[ "$REMOVE_HYPRPAPER_SET" == 0 ]] && v="$PLAN_HAS_HYPRPAPER"
+    plan_line choice hyprpaper bool offered "$v" "--remove-hyprpaper|" \
+        "$(hyprdesk_t "Retirer hyprpaper (hyprdesk dessine le fond)" "Remove hyprpaper (hyprdesk draws the wallpaper)")" ""
+}
+
+# plan_args_for <type> <option> <valeur> : les options de install.sh pour une
+# réponse, une par ligne (même règle que Choice::args_for de src/install_plan.rs).
+plan_args_for() {
+    local on off a
+    case "$1" in
+        bool)
+            on="${2%%|*}" off="${2#*|}"
+            [[ "$2" == *"|"* ]] || off=""
+            if [[ "$3" == 1 ]]; then a="$on"; else a="$off"; fi
+            [[ -n "$a" ]] && printf '%s\n' "$a"
+            ;;
+        *) [[ -n "$2" && -n "$3" ]] && printf '%s\n%s\n' "$2" "$3" ;;
+    esac
+    return 0
+}
+
+# Le plan des choix lu ligne à ligne : champs séparés par \037 (une tabulation
+# dans IFS fusionnerait les champs vides).
+# plan_choice <id> : PC_KIND, PC_STATE, PC_VALUE, PC_ARG, PC_LABEL, PC_DETAIL
+# d'après PLAN_TEXT (sortie de plan_choices) ; faux si le choix manque.
+plan_choice() {
+    local t id k st v a l d
+    while IFS=$'\037' read -r t id k st v a l d; do
+        if [[ "$t" == choice && "$id" == "$1" ]]; then
+            PC_KIND="$k" PC_STATE="$st" PC_VALUE="$v" PC_ARG="$a" PC_LABEL="$l" PC_DETAIL="$d"
+            return 0
+        fi
+    done < <(printf '%s\n' "$PLAN_TEXT" | tr '\t' '\037')
+    return 1
+}
+# plan_options <id> : « valeur\037état\037libellé\037détail » de ses options.
+plan_options() {
+    printf '%s\n' "$PLAN_TEXT" | tr '\t' '\037' | awk -F '\037' -v id="$1" \
+        '$1 == "option" && $2 == id { print $3 "\037" $4 "\037" $5 "\037" $6 }'
+}
+
+# -- Étapes ------------------------------------------------------------------------
+# id|icône|titre fr|titre en, dans l'ordre d'install.sh.
+PLAN_STEPS="preflight|🔎|Contrôles préalables|Preflight checks
+deps|📦|Prérequis de construction|Build prerequisites
+build|🦀|Compilation|Build
+release|🏷|Release|Release
+font|🔤|Police Mindlog|Mindlog font
+binary|📥|Binaire|Binary
+session|🖥|Session|Session
+config|🛠|Configuration|Configuration
+lyra|🤖|LYRA, l'assistante IA|LYRA, the AI assistant
+mymfa|🔑|myMFA, le trousseau|myMFA, the keyring
+hyprbars|🪟|Hyprbars, les barres de titre|Hyprbars, the title bars
+language|🌍|Langue|Language
+keyboard|⌨|Clavier|Keyboard
+optional|🩺|Dépendances facultatives|Optional dependencies
+service|🔁|Service systemd utilisateur|systemd user service
+portal|🧩|Backend de portail|Portal backend
+autostart|🚀|Démarrage à la connexion|Start at login
+lockkey|🔐|Raccourci de verrouillage (SUPER + L)|Lock shortcut (SUPER + L)
+hyprpaper|🖼|hyprpaper retiré de l'autostart|hyprpaper removed from autostart
+greeter|🚪|Écran de connexion|Login screen
+fingerprint|👆|Empreinte digitale|Fingerprint"
+
+# plan_step_on <id> : vrai si l'étape a lieu avec les options lues.
+plan_step_on() {
+    case "$1" in
+        build) [[ "${FROM_SOURCE:-0}" == 1 ]] ;;
+        release) [[ "${FROM_SOURCE:-0}" != 1 ]] ;;
+        session) [[ "$MODE" == full ]] ;;
+        lyra) [[ "$LYRA" == 1 ]] ;;
+        mymfa) [[ "$MYMFA" == 1 ]] ;;
+        hyprbars) [[ "$HYPRBARS" == 1 ]] ;;
+        language) [[ -n "$LANG_CHOICE" ]] ;;
+        keyboard) [[ -n "$KEYBOARD" ]] ;;
+        autostart) [[ "$AUTOSTART" == 1 ]] ;;
+        lockkey) [[ "$LOCK_KEY" == 1 ]] ;;
+        hyprpaper) [[ "$REMOVE_HYPRPAPER" == 1 ]] ;;
+        fingerprint) [[ "$FINGERPRINT" == 1 ]] ;;
+        *) return 0 ;;
+    esac
+}
+
+# plan_steps : « id|icône|titre » des étapes qui auront lieu, dans l'ordre.
+plan_steps() {
+    local id icon fr en
+    while IFS='|' read -r id icon fr en; do
+        if plan_step_on "$id"; then
+            printf '%s|%s|%s\n' "$id" "$icon" "$(hyprdesk_t "$fr" "$en")"
+        fi
+    done <<< "$PLAN_STEPS"
+}
+
+# plan_step_count : nombre d'étapes (HD_STEP_TOTAL d'install.sh).
+plan_step_count() { plan_steps | wc -l | tr -d ' '; }
+
+# plan_step <id> [<détail fr> <détail en>] : ouvre l'étape (hd_step) avec
+# l'icône et le titre du modèle.
+plan_step() {
+    local id icon fr en
+    while IFS='|' read -r id icon fr en; do
+        if [[ "$id" == "$1" ]]; then
+            shift
+            HD_STEP_ID="$id"
+            hd_step "$icon" "$fr" "$en" "$@"
+            return 0
+        fi
+    done <<< "$PLAN_STEPS"
+    hd_step "•" "$1" "$1"
+}
+
+# plan_print : le plan complet, au format décrit en tête.
+plan_print() {
+    local id icon label
+    plan_line plan "$PLAN_FORMAT"
+    plan_choices
+    while IFS='|' read -r id icon label; do
+        plan_line step "$id" "$icon" "$label"
+    done < <(plan_steps)
+}

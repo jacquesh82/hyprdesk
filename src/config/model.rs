@@ -2023,6 +2023,9 @@ pub struct General {
     /// Dialogue de fichiers de toutes les applications (`gtk`, `kde`,
     /// `gnome` ; vide : celui de chacune), `crate::filedialog`.
     pub file_dialog: String,
+    /// Mode d'installation retenu par `scripts/install.sh` (`full`,
+    /// `hyprland` ; vide : non retenu), `crate::install_plan`.
+    pub install_mode: String,
     /// Fils d'exécution de l'interface (0 : un par cœur ; à la relance).
     pub worker_threads: u16,
     /// Layouts de Hyprland réglés dans hyprdesk (paquet « Layouts »).
@@ -2126,6 +2129,7 @@ impl Default for General {
             gpu: Default::default(),
             hyprland_gpu: String::new(),
             file_dialog: String::new(),
+            install_mode: String::new(),
             worker_threads: crate::render::DEFAULT_WORKERS,
             tiling: Default::default(),
             fx: Default::default(),

@@ -115,7 +115,7 @@ hd_rep() { local s="" i; for ((i = 0; i < $2; i++)); do s+="$1"; done; printf '%
 
 hd_ok()   { printf '  %s%s%s %s\n' "$C_GREEN" "$I_OK" "$C_RESET" "$*"; }
 hd_ko()   { printf '  %s%s%s %s%s%s\n' "$C_RED" "$I_KO" "$C_RESET" "$C_BOLD" "$*" "$C_RESET"; }
-hd_warn() { printf '  %s%s%s %s\n' "$C_YELLOW" "$I_WARN" "$C_RESET" "$*"; }
+hd_warn() { printf '  %s%s%s %s\n' "$C_YELLOW" "$I_WARN" "$C_RESET" "$*"; hd_event warn "$*"; }
 hd_info() { printf '  %s%s%s %s\n' "$C_CYAN" "$I_INFO" "$C_RESET" "$*"; }
 hd_note() { printf '    %s%s%s\n' "$C_GREY" "$*" "$C_RESET"; }
 # Piste de correction, sous un ✖ ou un ⚠.
@@ -123,6 +123,21 @@ hd_hint() { printf '      %s%s%s %s\n' "$C_YELLOW" "$I_HINT" "$C_RESET" "$*"; }
 # Commande à copier.
 hd_cmd()  { printf '      %s$%s %s%s%s\n' "$C_GREY" "$C_RESET" "$C_BOLD" "$*" "$C_RESET"; }
 # Message d'erreur sur la sortie d'erreur.
+# hd_event <genre> [<champ>…] : une ligne, champs séparés par une tabulation,
+# ajoutée au fichier HYPRDESK_INSTALL_EVENTS quand l'assistant iced conduit
+# l'installation (MLG-423 ; rien sinon). Genres : log <journal> ; step <id>
+# <n> <total> <titre> ; warn <texte> ; fail <n> <titre> <ligne> ; end <verdict>
+# (ok, todo, failed).
+hd_event() {
+    [[ -n "${HYPRDESK_INSTALL_EVENTS:-}" ]] || return 0
+    local IFS=$'\t' a out=()
+    for a in "$@"; do
+        a="${a//$'\t'/ }"
+        out+=("${a//$'\n'/ }")
+    done
+    printf '%s\n' "${out[*]}" >> "$HYPRDESK_INSTALL_EVENTS" 2>/dev/null || true
+}
+
 hd_die_line() { printf '%s%s %s%s\n' "$C_RED$C_BOLD" "$I_KO" "$*" "$C_RESET" >&2; }
 
 # hd_banner <titre> [sous-titre…] : bandeau d'ouverture.
@@ -158,6 +173,8 @@ hd_step() {
     HD_STEP_N=$((HD_STEP_N + 1))
     HD_STEP_NAME="$title"
     HD_HINT=""
+    hd_event step "${HD_STEP_ID:-}" "$HD_STEP_N" "$HD_STEP_TOTAL" "$title"
+    HD_STEP_ID=""
     if ((HD_STEP_TOTAL > 0)); then
         counter="$(printf '%2d/%d' "$HD_STEP_N" "$HD_STEP_TOTAL")"
         printf '\n%s%s %s%s %s  %s%s %s%s\n' "$C_ACCENT$C_BOLD" "$I_STEP" "$counter" "$C_RESET" \
@@ -199,6 +216,7 @@ hd_log_init() {
         HD_LOG="$dir/install-$(date +%Y%m%d-%H%M%S).log"
     fi
     touch "$HD_LOG"
+    hd_event log "$HD_LOG"
     export HD_LOG
 }
 

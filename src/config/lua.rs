@@ -777,6 +777,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "gpu",
             "hyprland_gpu",
             "file_dialog",
+            "install_mode",
             "worker_threads",
             "layout",
             "layout_workspaces",
@@ -1317,6 +1318,17 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             )));
         }
         g.file_dialog = s.to_string();
+    }
+    if let Some(s) = opt_string(t, "install_mode", CTX)? {
+        let s = s.trim();
+        if !crate::install_plan::valid(s) {
+            return Err(err(crate::tr!(
+                "{CTX} : install_mode « {s} » inconnu (full, hyprland, ou vide)",
+                CTX = CTX,
+                s = s.to_string()
+            )));
+        }
+        g.install_mode = s.to_ascii_lowercase();
     }
     if let Some(s) = opt_string(t, "app_scaling", CTX)? {
         if crate::scaling::Setting::parse(&s).is_none() {

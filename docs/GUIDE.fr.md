@@ -84,11 +84,13 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 
 | Option | Ce qu'elle contrôle |
 | --- | --- |
+| `--mode full\|hyprland` | bureau complet (écran de connexion hyprdesk par greetd, session « hyprdesk ») ou dans Hyprland (votre session Hyprland et votre gestionnaire de connexion restent). Sans elle : le mode retenu à la dernière installation, sinon `full` si l'écran de connexion de hyprdesk est déjà là, sinon `hyprland`. Retenu dans la configuration (`install_mode`) ; relancer l'installation le change (revenir à `hyprland` rend le gestionnaire de connexion d'avant) |
 | `--defaults` | choix par défaut, sans assistant |
+| `--plan` | imprime les choix et les étapes (format de `scripts/install-plan.sh`) sans rien modifier |
 | `--lang fr\|en\|auto` | langue de l'interface et de l'installateur |
 | `--keyboard fr:azerty` | clavier de la session, `disposition[:variante[:options]]` |
 | `--system-keyboard` | applique la même disposition à tout le système |
-| `--greeter` / `--no-greeter` | remplace le gestionnaire de connexion par l'écran greetd, qui utilise cage (non, sauf demandé) |
+| `--greeter` / `--no-greeter` | `--greeter` vaut `--mode full` ; `--no-greeter` laisse l'écran de connexion tel quel cette fois, quel que soit le mode |
 | `--optional-deps ask\|all\|none` | comment traiter les dépendances facultatives |
 | `--lyra` / `--no-lyra` | installe l'assistante LYRA, ou non (non, sauf demandée ; gardée si déjà là) |
 | `--mymfa` / `--no-mymfa` | installe le trousseau myMFA, l'intégration Secret Service et le module PAM, ou non (non, sauf demandé ; gardé si déjà là) |

@@ -6,9 +6,11 @@
 # Assistant d'installation de hyprdesk, sourcé par scripts/install.sh lancé
 # sans option au terminal (on ne lance pas ce fichier soi-même).
 #
-# 5 étapes : langue, contrôles préalables, clavier, options, récapitulatif ;
-# puis install.sh est relancé avec les options choisies : ses étapes
-# numérotées, le bilan et ce qu'il reste à faire.
+# 6 étapes : langue, contrôles préalables, mode, clavier, options,
+# récapitulatif ; puis install.sh est relancé avec les options choisies : ses
+# étapes numérotées, le bilan et ce qu'il reste à faire. Questions, valeurs
+# par défaut et options passées à install.sh viennent du modèle
+# (scripts/install-plan.sh), le même que celui de l'assistant iced.
 #
 # Interface : whiptail s'il est là (paquet libnewt / whiptail / newt), aux
 # couleurs de hyprdesk ; sinon questions au terminal, en couleur. Un critère
@@ -22,13 +24,15 @@ export UI
 HYPRDESK_ROOT="$PWD"
 # shellcheck source=deps.sh disable=SC1091
 source scripts/deps.sh
+# shellcheck source=install-plan.sh disable=SC1091
+source scripts/install-plan.sh
 t() { hyprdesk_t "$@"; }
 
 TUI=0
 command -v whiptail >/dev/null 2>&1 && [[ "${HYPRDESK_INSTALLER_TUI:-1}" != 0 ]] && TUI=1
 TITLE=" hyprdesk "
 WIZ_N=0
-WIZ_TOTAL=5
+WIZ_TOTAL=6
 WIZ_NAME=""
 
 # Couleurs de whiptail : fond sombre, accent violet de hyprdesk.
@@ -170,16 +174,28 @@ quit() {
 # -- 1. Langue -----------------------------------------------------------------------
 if [[ "$TUI" == 0 ]]; then
     hd_banner "hyprdesk · $(t "assistant d'installation" "setup assistant")" \
-        "$(t "5 questions, puis l'installation. Rien n'est modifié avant la confirmation." \
-             "5 questions, then the install. Nothing is changed before you confirm.")"
+        "$(t "6 questions, puis l'installation. Rien n'est modifié avant la confirmation." \
+             "6 questions, then the install. Nothing is changed before you confirm.")"
 fi
+# Le modèle : mode retenu ou déduit, sondes (rien n'est modifié).
+plan_mode_resolve
+plan_probe
+# items_of <id> : « valeur libellé » des options proposées d'un choix.
+items_of() {
+    local v st l d
+    while IFS=$'\037' read -r v st l d; do
+        [[ "$st" == offered ]] && printf '%s\n%s\n' "$v" "$l"
+    done < <(plan_options "$1")
+}
+PLAN_TEXT="$(plan_choices)"
+plan_choice lang
+mapfile -t ITEMS < <(items_of lang)
 wiz "Langue" "Language"
-LANG_CHOICE="$(menu "Langue / Language" "$UI" \
-    fr "Français" \
-    en "English" \
-    auto "Langue du système / System language")" || quit
+LANG_CHOICE="$(menu "Langue / Language" "$UI" "${ITEMS[@]}")" || quit
 case "$LANG_CHOICE" in fr) UI=fr ;; en) UI=en ;; esac
 WIZ_NAME="$(t "Langue" "Language")"
+# Libellés du modèle dans la langue choisie.
+PLAN_TEXT="$(plan_choices)"
 
 # -- 2. Contrôles préalables : rien ne va plus loin si un critère de base manque ------
 wiz "Contrôles préalables" "Preflight checks"
@@ -187,17 +203,19 @@ WELCOME="$(t "Bienvenue ! Cet assistant installe hyprdesk, le bureau pour Hyprla
 
 $(t "  1. Langue                  ✔
   2. Contrôles préalables    ← maintenant
-  3. Clavier
-  4. Options
-  5. Récapitulatif, puis installation (5 à 10 min la première fois)" \
+  3. Mode : bureau complet, ou dans Hyprland
+  4. Clavier
+  5. Options
+  6. Récapitulatif, puis installation (5 à 10 min la première fois)" \
 "  1. Language                ✔
   2. Preflight checks        ← now
-  3. Keyboard
-  4. Options
-  5. Summary, then install (5 to 10 min the first time)")
+  3. Mode: full desktop, or inside Hyprland
+  4. Keyboard
+  5. Options
+  6. Summary, then install (5 to 10 min the first time)")
 
-$(t "Rien n'est modifié avant votre confirmation à l'étape 5. À la fin, un bilan
-dit ce qui marche et ce qu'il reste à faire." "Nothing is changed before you confirm at step 5. At the end, a report
+$(t "Rien n'est modifié avant votre confirmation à l'étape 6. À la fin, un bilan
+dit ce qui marche et ce qu'il reste à faire." "Nothing is changed before you confirm at step 6. At the end, a report
 says what works and what is left to do.")
 
 $(t "Essai sans risque : avant de toucher à quoi que ce soit, l'installation
@@ -252,130 +270,70 @@ fi
 if [[ "$TUI" == 1 ]]; then
     message "$REPORT
 
-$(t "Tout est en ordre. Suivant : le clavier." "All good. Next: the keyboard.")" || quit
+$(t "Tout est en ordre. Suivant : le mode d'installation." "All good. Next: the install mode.")" || quit
 fi
 
-# -- 3. Clavier ---------------------------------------------------------------------
-wiz "Clavier" "Keyboard"
-# Celui en vigueur : Hyprland s'il répond, sinon localectl.
-CURRENT=""
-if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
-    L="$(hyprctl -j getoption input:kb_layout 2>/dev/null | sed -n 's/.*"str": *"\([^"]*\)".*/\1/p')"
-    V="$(hyprctl -j getoption input:kb_variant 2>/dev/null | sed -n 's/.*"str": *"\([^"]*\)".*/\1/p')"
-    [[ -n "$L" && "$L" != "[[EMPTY]]" ]] && CURRENT="$L${V:+:$V}"
-    CURRENT="${CURRENT//\[\[EMPTY\]\]/}"
-fi
-if [[ -z "$CURRENT" ]] && command -v localectl >/dev/null 2>&1; then
-    L="$(localectl status 2>/dev/null | sed -n 's/.*X11 Layout: *//p')"
-    V="$(localectl status 2>/dev/null | sed -n 's/.*X11 Variant: *//p')"
-    [[ -n "$L" ]] && CURRENT="$L${V:+:$V}"
-fi
-CURRENT="${CURRENT:-us}"
-# Dispositions proposées ; l'actuelle en tête, sans doublon.
-KB_ITEMS=("$CURRENT" "$(t "Actuel" "Current") : $CURRENT")
-add_kb() { [[ "$1" == "$CURRENT" ]] || KB_ITEMS+=("$1" "$2"); }
-add_kb fr "Français (AZERTY)"
-add_kb fr:oss "Français (AZERTY, variante OSS)"
-add_kb fr:bepo "Français (BÉPO)"
-add_kb be "Belge (AZERTY)"
-add_kb ch:fr "Suisse romand"
-add_kb ca:fr "Canadien français"
-add_kb us "English (US, QWERTY)"
-add_kb us:intl "English (US, international)"
-add_kb gb "English (UK)"
-add_kb de "Deutsch (QWERTZ)"
-add_kb es "Español"
-add_kb it "Italiano"
-KB_ITEMS+=(other "$(t "Autre…" "Other…")")
-KEYBOARD="$(menu "$(t "Clavier de la session (et de l'écran de connexion)" "Session keyboard (and login screen)")" "$CURRENT" "${KB_ITEMS[@]}")" || quit
-if [[ "$KEYBOARD" == other ]]; then
-    KEYBOARD="$(input "$(t "Disposition[:variante] xkb (ex. pt, de:nodeadkeys)" "xkb layout[:variant] (e.g. pt, de:nodeadkeys)")" "$CURRENT")" || quit
-fi
-
-# -- 4. Options ----------------------------------------------------------------------
-wiz "Options" "Options"
-HYPR_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua"
-HAS_HYPRPAPER=off
-{ grep -qE '^[[:space:]]*hl\.exec_cmd\(.*hyprpaper' "$HYPR_CONF" 2>/dev/null \
-    || systemctl --user is-enabled hyprpaper.service >/dev/null 2>&1; } && HAS_HYPRPAPER=on
-DM=""
-[[ -L /etc/systemd/system/display-manager.service ]] \
-    && DM="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)" .service)"
-GREETER_ITEM=(greeter "" off)
-GREETER_STATE=""   # récapitulatif quand l'option n'est pas proposée
-PM="$(hyprdesk_pm)"
-# Écran de hyprdesk déjà en place : rien à proposer.
-if [[ "$DM" == greetd ]] && command -v hyprdesk >/dev/null 2>&1 \
-    && hyprdesk greeter setup status 2>/dev/null | grep -q hyprdesk; then
-    GREETER_ITEM=()
-    GREETER_STATE="$(t "déjà en place" "already set")"
-else
-    case "$DM" in gdm) DM=GDM ;; sddm) DM=SDDM ;; lightdm) DM=LightDM ;; esac
-    GREETER_ITEM[1]="$(t "Remplacer ${DM:-le gestionnaire de connexion} par l'écran de hyprdesk" "Replace ${DM:-the display manager} with the hyprdesk login screen")"
-    # Il lui faut greetd et cage : présents, sinon installables depuis les dépôts.
-    if ! { command -v greetd >/dev/null 2>&1 && command -v cage >/dev/null 2>&1; }; then
-        if [[ -n "$PM" ]] && hyprdesk_pkg_available "$PM" greetd && hyprdesk_pkg_available "$PM" cage; then
-            GREETER_ITEM[1]+="$(t " (installe greetd et cage)" " (installs greetd and cage)")"
-        else
-            GREETER_ITEM=()
-            GREETER_STATE="$(t "non proposé (greetd ou cage absent des dépôts)" "not offered (greetd or cage not in the repositories)")"
-        fi
+# -- 3. Mode d'installation ---------------------------------------------------------
+wiz "Mode d'installation" "Install mode"
+plan_choice mode
+MODE_TEXT="$PC_LABEL ($PC_DETAIL)"
+MODE_ITEMS=()
+MODE_DEFAULT=hyprland
+while IFS=$'\037' read -r v st l d; do
+    if [[ "$st" == offered ]]; then
+        MODE_ITEMS+=("$v" "$l")
+        [[ "$v" == "$PC_VALUE" ]] && MODE_DEFAULT="$v"
+        MODE_TEXT+="
+  · $l : $d"
+    else
+        MODE_TEXT+="
+  · $l : $(t "non proposé" "not offered") ($d)"
     fi
+done < <(plan_options mode)
+MODE="$(menu "$MODE_TEXT" "$MODE_DEFAULT" "${MODE_ITEMS[@]}")" || quit
+MODE_FROM=explicit
+
+# -- 4. Clavier ---------------------------------------------------------------------
+wiz "Clavier" "Keyboard"
+plan_choice keyboard
+KB_TEXT="$PC_LABEL"
+KB_HELP="$PC_DETAIL"
+CURRENT="$PC_VALUE"
+mapfile -t KB_ITEMS < <(items_of keyboard)
+KB_ITEMS+=(other "$(t "Autre…" "Other…")")
+KEYBOARD="$(menu "$KB_TEXT" "$CURRENT" "${KB_ITEMS[@]}")" || quit
+if [[ "$KEYBOARD" == other ]]; then
+    KEYBOARD="$(input "$KB_HELP" "$CURRENT")" || quit
 fi
-# LYRA : proposée (décochée : installation minimale) si elle n'est pas déjà là.
-LYRA_ITEM=(lyra "$(t "Installer LYRA, l'assistante IA (compilée depuis GitHub, 3 à 8 min)" "Install LYRA, the AI assistant (built from GitHub, 3 to 8 min)")" off)
-LYRA_STATE=""
-if command -v hyprpanel-chat >/dev/null 2>&1 || [[ -x "$HOME/.local/bin/hyprpanel-chat" ]]; then
-    LYRA_ITEM=()
-    LYRA_STATE="$(t "déjà installée" "already installed")"
-fi
-# myMFA : proposé (décoché : installation minimale) s'il n'est pas déjà là.
-MYMFA_ITEM=(mymfa "$(t "Installer myMFA, le trousseau (mots de passe, codes 2FA ; dépôt public GitHub)" "Install myMFA, the keyring (passwords, 2FA codes; public GitHub repository)")" off)
-MYMFA_STATE=""
-if command -v mymfa >/dev/null 2>&1 || [[ -x "$HOME/.local/bin/mymfa" ]]; then
-    MYMFA_ITEM=()
-    MYMFA_STATE="$(t "déjà installé" "already installed")"
-fi
-# Hyprbars : proposé (coché) s'il n'est pas déjà là.
-HYPRBARS_ITEM=(hyprbars "$(t "Installer Hyprbars, barres de titre en plein bureau (plugin Hyprland, hyprpm, 2 à 5 min)" "Install Hyprbars, title bars in full desktop (Hyprland plugin, hyprpm, 2 to 5 min)")" on)
-HYPRBARS_STATE=""
-for f in /var/cache/hyprpm/"$USER"/hyprland-plugins/hyprbars.so /usr/lib/hyprland/plugins/hyprbars.so; do
-    [[ -f "$f" ]] && { HYPRBARS_ITEM=(); HYPRBARS_STATE="$(t "déjà installé" "already installed")"; break; }
-done
-# Empreinte : proposée (cochée) seulement si un lecteur est détecté.
-FP_ITEM=()
-FP_STATE="$(t "aucun lecteur détecté" "no reader detected")"
-FP_NAME="$(hyprdesk_fingerprint_reader 2>/dev/null || true)"
-if [[ -n "$FP_NAME" ]]; then
-    FP_ITEM=(fingerprint "$(t "Déverrouiller au doigt ($FP_NAME : installe fprintd, enregistre un doigt)" "Unlock with a finger ($FP_NAME: installs fprintd, enrolls a finger)")" on)
-fi
+
+# -- 5. Options ----------------------------------------------------------------------
+# Les oui/non du modèle : proposés cochés ou non d'après leur valeur par
+# défaut ; ceux déjà en place ou indisponibles vont au récapitulatif.
+wiz "Options" "Options"
+BOOL_IDS=()
+CHECK_ITEMS=()
+while IFS=$'\037' read -r tp id k st v a l d; do
+    [[ "$tp" == choice && "$k" == bool ]] || continue
+    BOOL_IDS+=("$id")
+    [[ "$st" == offered ]] || continue
+    CHECK_ITEMS+=("$id" "$l${d:+ ($d)}" "$([[ "$v" == 1 ]] && echo on || echo off)")
+done < <(printf '%s\n' "$PLAN_TEXT" | tr '\t' '\037')
 OPTIONS="$(checklist "$(t "Options à activer (espace : cocher, Entrée : suivant)" "Options to enable (space: toggle, Enter: next)")" \
-    "${LYRA_ITEM[@]}" \
-    "${MYMFA_ITEM[@]}" \
-    "${HYPRBARS_ITEM[@]}" \
-    "${FP_ITEM[@]}" \
-    deps "$(t "Installer les prérequis manquants (paquets, Rust récente)" "Install missing prerequisites (packages, recent Rust)")" on \
-    autostart "$(t "Démarrer hyprdesk à la connexion" "Start hyprdesk at login")" on \
-    lockkey "$(t "SUPER + L verrouille avec hyprdesk" "SUPER + L locks with hyprdesk")" on \
-    hyprpaper "$(t "Retirer hyprpaper (hyprdesk dessine le fond)" "Remove hyprpaper (hyprdesk draws the wallpaper)")" "$HAS_HYPRPAPER" \
-    syskb "$(t "Même clavier pour le système (TTY, autre écran de connexion)" "Same keyboard system-wide (TTY, other login screens)")" off \
-    "${GREETER_ITEM[@]}")" || quit
+    "${CHECK_ITEMS[@]}")" || quit
 has() { [[ " $OPTIONS " == *" $1 "* ]]; }
 
-# -- 5. Récapitulatif ------------------------------------------------------------
+# -- 6. Récapitulatif ------------------------------------------------------------
 wiz "Récapitulatif" "Summary"
-ARGS=(--lang "$LANG_CHOICE" --keyboard "$KEYBOARD")
-yes_no() { if has "$1"; then t "oui" "yes"; else t "non" "no"; fi; }
-has deps || ARGS+=(--no-deps)
-has autostart || ARGS+=(--no-autostart)
-has lockkey || ARGS+=(--no-lock-key)
-has hyprpaper && ARGS+=(--remove-hyprpaper)
-has syskb && ARGS+=(--system-keyboard)
-if has greeter; then ARGS+=(--greeter); else ARGS+=(--no-greeter); fi
-if [[ ${#LYRA_ITEM[@]} -gt 0 ]]; then has lyra && ARGS+=(--lyra) || ARGS+=(--no-lyra); fi
-if [[ ${#MYMFA_ITEM[@]} -gt 0 ]]; then has mymfa && ARGS+=(--mymfa) || ARGS+=(--no-mymfa); fi
-[[ ${#HYPRBARS_ITEM[@]} -eq 0 ]] || has hyprbars || ARGS+=(--no-hyprbars)
-if [[ ${#FP_ITEM[@]} -gt 0 ]]; then has fingerprint && ARGS+=(--fingerprint) || ARGS+=(--no-fingerprint); fi
+# Options de install.sh : celles du modèle pour chaque réponse.
+ARGS=()
+add_args() { local x; while IFS= read -r x; do [[ -n "$x" ]] && ARGS+=("$x"); done < <(plan_args_for "$@"); }
+plan_choice mode && add_args enum "$PC_ARG" "$MODE"
+plan_choice lang && add_args enum "$PC_ARG" "$LANG_CHOICE"
+plan_choice keyboard && add_args text "$PC_ARG" "$KEYBOARD"
+for id in "${BOOL_IDS[@]}"; do
+    plan_choice "$id" && [[ "$PC_STATE" == offered ]] || continue
+    if has "$id"; then add_args bool "$PC_ARG" 1; else add_args bool "$PC_ARG" 0; fi
+done
 # Où l'état d'origine est (ou sera) gardé ; déjà là : celui d'une installation précédente.
 ORIGINE_DIR_SHOWN="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk/origine"
 if [[ -f "$ORIGINE_DIR_SHOWN/manifest" ]]; then
@@ -384,33 +342,37 @@ else
     ORIGINE_DIR_SHOWN="${ORIGINE_DIR_SHOWN/#$HOME/\~}"
 fi
 # Colonnes alignées en caractères (printf et ${#x} peuvent compter des octets).
-row() { local n=$((28 - $(hd_strlen "$1"))); ((n < 1)) && n=1; printf '  %s%*s%s\n' "$1" "$n" "" "$2"; }
+row() { local n=$((34 - $(hd_strlen "$1"))); ((n < 1)) && n=1; printf '  %s%*s%s\n' "$1" "$n" "" "$2"; }
+ROWS="$(row "$(t "Mode" "Mode")" "$(plan_mode_label "$MODE")")
+$(row "$(t "Langue" "Language")" "$LANG_CHOICE")
+$(row "$(t "Clavier" "Keyboard")" "$KEYBOARD")"
+for id in "${BOOL_IDS[@]}"; do
+    plan_choice "$id" || continue
+    case "$PC_STATE" in
+        offered) if has "$id"; then V="$(t "oui" "yes")"; else V="$(t "non" "no")"; fi ;;
+        *) V="$PC_DETAIL" ;;
+    esac
+    # Libellé court : avant la virgule ou la parenthèse.
+    L="${PC_LABEL%%,*}"; L="${L%% (*}"
+    ROWS+="
+$(row "$L" "$V")"
+done
 SUMMARY="$(t "Contrôles préalables : tout est en ordre ✔" "Preflight checks: all good ✔")
 
-$(row "$(t "Langue" "Language")" "$LANG_CHOICE")
-$(row "LYRA" "$( [[ ${#LYRA_ITEM[@]} -eq 0 ]] && echo "$LYRA_STATE" || yes_no lyra)")
-$(row "myMFA" "$( [[ ${#MYMFA_ITEM[@]} -eq 0 ]] && echo "$MYMFA_STATE" || yes_no mymfa)")
-$(row "Hyprbars" "$( [[ ${#HYPRBARS_ITEM[@]} -eq 0 ]] && echo "$HYPRBARS_STATE" || yes_no hyprbars)")
-$(row "$(t "Empreinte digitale" "Fingerprint")" "$( [[ ${#FP_ITEM[@]} -eq 0 ]] && echo "$FP_STATE" || yes_no fingerprint)")
-$(row "$(t "Clavier" "Keyboard")" "$KEYBOARD")
-$(row "$(t "Prérequis manquants" "Missing prerequisites")" "$(yes_no deps)")
-$(row "$(t "Démarrage à la connexion" "Start at login")" "$(yes_no autostart)")
-$(row "SUPER + L" "$(yes_no lockkey)")
-$(row "$(t "Retirer hyprpaper" "Remove hyprpaper")" "$(yes_no hyprpaper)")
-$(row "$(t "Clavier du système" "System keyboard")" "$(yes_no syskb)")
-$(row "$(t "Écran de connexion" "Login screen")" "$( [[ ${#GREETER_ITEM[@]} -eq 0 ]] && echo "$GREETER_STATE" || yes_no greeter)")
+$ROWS
 
 $(t "Ensuite : compilation et installation en étapes numérotées (5 à 10 min la
 première fois). L'étape « Dépendances facultatives » propose d'installer celles
 qui manquent (veille, captures, Bluetooth…), puis un bilan dit ce qu'il reste
 à faire. sudo est demandé pour les paquets, le clavier du système et l'écran
-de connexion.
+de connexion. Le mode se change en relançant l'installation.
 
 Sauvegarde avant toute modification (${ORIGINE_DIR_SHOWN}) ; marche
 arrière à tout moment : ./scripts/uninstall.sh --restore (essai : --dry-run)." "Then: build and install in numbered steps (5 to 10 min the first time).
 The “Optional dependencies” step offers to install the missing ones (idle,
 screenshots, Bluetooth…), then a report says what is left to do. sudo is asked
-for packages, the system keyboard and the login screen.
+for packages, the system keyboard and the login screen. The mode is changed
+by running the install again.
 
 Backed up before any change (${ORIGINE_DIR_SHOWN}); go back at any
 time: ./scripts/uninstall.sh --restore (try first: --dry-run).")"

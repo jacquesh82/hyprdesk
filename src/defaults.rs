@@ -186,9 +186,11 @@ components! {
 #[allow(dead_code)] // relu par le test de couverture
 pub const SPLIT_FIELDS: &[&str] = &["hypr", "plugin_options"];
 
-/// Champs de l'interface elle-même : aucune remise n'y touche.
+/// Champs de l'interface elle-même, ou retenus par l'installation
+/// (`install_mode`, que seul `scripts/install.sh` change) : aucune remise
+/// n'y touche.
 #[allow(dead_code)] // relu par le test de couverture
-pub const KEPT_FIELDS: &[&str] = &["advanced_settings", "tour_seen"];
+pub const KEPT_FIELDS: &[&str] = &["advanced_settings", "tour_seen", "install_mode"];
 
 /// Options de Hyprland (`hypr`) de chaque composant, par groupe des Réglages
 /// (`hyprset::GROUPS`). Une option sans groupe va à Configuration.

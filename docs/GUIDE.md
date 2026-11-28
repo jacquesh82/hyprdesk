@@ -81,11 +81,13 @@ The installer can install missing build dependencies and use rustup in
 
 | Option | What it controls |
 | --- | --- |
+| `--mode full\|hyprland` | Full desktop (hyprdesk login screen through greetd, “hyprdesk” session) or inside Hyprland (your Hyprland session and login manager stay). Without it: the mode kept by the last install, else `full` if the hyprdesk login screen is already there, else `hyprland`. Kept in the configuration (`install_mode`); run the install again to change it (going back to `hyprland` gives back the previous login manager) |
 | `--defaults` | Use the default choices without the setup assistant |
+| `--plan` | Print the choices and steps (format of `scripts/install-plan.sh`) without changing anything |
 | `--lang fr\|en\|auto` | Choose the interface and installer language |
 | `--keyboard fr:azerty` | Set the session keyboard using `layout[:variant[:options]]` |
 | `--system-keyboard` | Apply the same layout system-wide |
-| `--greeter` / `--no-greeter` | Replace your display manager with the greetd login screen, which uses cage (off unless asked) |
+| `--greeter` / `--no-greeter` | `--greeter` is `--mode full`; `--no-greeter` leaves the login screen untouched this time, whatever the mode |
 | `--optional-deps ask\|all\|none` | Choose how to handle optional dependencies |
 | `--lyra` / `--no-lyra` | Install the LYRA assistant, or not (off unless asked; kept if already installed) |
 | `--mymfa` / `--no-mymfa` | Install the myMFA keyring, its Secret Service integration, and PAM module, or not (off unless asked; kept if already installed) |

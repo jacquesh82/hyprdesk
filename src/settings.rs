@@ -362,6 +362,8 @@ pub struct Settings {
     pub hyprland_gpu: Option<String>,
     /// Dialogue de fichiers (`file_dialog = "gtk" | "kde" | "gnome" | "hyprdesk"`).
     pub file_dialog: Option<String>,
+    /// Mode d'installation (`install_mode = "full" | "hyprland"`).
+    pub install_mode: Option<String>,
     /// Rendu du texte (`font_rendering = "doux"`, `crate::textrender`).
     pub font_rendering: Option<String>,
     /// Mise à l'échelle des applications (`app_scaling = "system"`, `crate::scaling`).
@@ -655,6 +657,7 @@ impl Settings {
             gpu: has("gpu").then_some(g.gpu),
             hyprland_gpu: has("hyprland_gpu").then(|| g.hyprland_gpu.clone()),
             file_dialog: has("file_dialog").then(|| g.file_dialog.clone()),
+            install_mode: has("install_mode").then(|| g.install_mode.clone()),
             font_rendering: has("font_rendering").then(|| g.font_rendering.clone()),
             app_scaling: has("app_scaling").then(|| g.app_scaling.clone()),
             worker_threads: has("worker_threads").then_some(g.worker_threads),
@@ -967,6 +970,7 @@ impl Settings {
         set!(gpu, "gpu", g.gpu);
         set!(hyprland_gpu, "hyprland_gpu", g.hyprland_gpu);
         set!(file_dialog, "file_dialog", g.file_dialog);
+        set!(install_mode, "install_mode", g.install_mode);
         set!(font_rendering, "font_rendering", g.font_rendering);
         set!(app_scaling, "app_scaling", g.app_scaling);
         set!(worker_threads, "worker_threads", g.worker_threads);
@@ -1541,6 +1545,9 @@ impl Settings {
         }
         if let Some(v) = self.file_dialog.as_ref().filter(|v| !v.is_empty()) {
             cfg.push(format!("file_dialog = {}", q(v)));
+        }
+        if let Some(v) = self.install_mode.as_ref().filter(|v| !v.is_empty()) {
+            cfg.push(format!("install_mode = {}", q(v)));
         }
         if let Some(v) = self.font_rendering.as_ref().filter(|v| !v.is_empty()) {
             cfg.push(format!("font_rendering = {}", q(v)));
@@ -3476,7 +3483,7 @@ fn section_of(key: &str) -> usize {
             "app_scaling" => 7,
             "apps" | "file_dialog" | "autostart" | "assistant_mode" | "ai_services" | "ai_use" => 7,
             "clipboard_history" | "advanced_settings" | "tour_seen" | "plugin_options"
-            | "update_commands" | "disabled_plugins" => 9,
+            | "update_commands" | "disabled_plugins" | "install_mode" => 9,
             _ => 0,
         }
     }
