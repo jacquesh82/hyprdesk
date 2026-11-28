@@ -105,7 +105,8 @@ garde le sien) restent tels quels. Le socle
 `hyprdesk-portal` sert l'interface sous le nom du backend et passe chaque
 appel au démon (nom privé `today.mindlog.hyprdesk.FileChooser`), qui montre
 la carte (`src/filechooser/`, logique et service ; `src/ui/filechooser.rs`,
-carte overlay) ; démon absent ou carte non ouverte : la demande part à gtk.
+fenêtre de dialogue, voir plus bas) ; démon absent ou carte non ouverte : la
+demande part à gtk.
 Une carte à la fois : la demande d'une autre application passe à la suite,
 celle de la même application remplace la sienne ; une demande abandonnée
 (`Request.Close`, ou l'application qui quitte le bus) ferme sa carte
@@ -117,6 +118,38 @@ filtres de l'application, dont celui qu'elle demande reste choisi ; la
 réponse porte le filtre choisi (`current_filter`, MLG-414). Le
 fichier système `hyprdesk.portal` qui la déclare vient avec le paquet ;
 Réglages et `hyprdesk doctor` disent son état.
+
+**Dialogues du portail** (cœur, `src/portal_fenetre.rs` ; pas un plugin,
+MLG-434) : chaque dialogue que hyprdesk sert pour le portail (FileChooser
+dans le démon, Wallpaper et Background dans le socle `hyprdesk-portal`, et
+ceux à venir) est une vraie fenêtre `xdg_toplevel`, pas un calque : Hyprland
+la déplace (Alt + glisser, `movewindow`), elle flotte, porte la bordure, les
+coins et l'ombre de toute fenêtre. Classe unique `hyprdesk-dialog`, une seule
+règle de fenêtre (`règle_lua` : flottante, centrée), posée par le processus
+qui ouvre le dialogue. Rattachée à la fenêtre de l'application quand le
+portail donne `parent_window = "wayland:<handle>"` (handle importé par
+xdg-foreign v2, `zxdg_importer_v2`) et alors modale pour elle seule
+(xdg-dialog v1, `xdg_wm_dialog_v1`) : les autres fenêtres restent
+utilisables. Centrée sur l'application (par pid, sinon par `app_id`, sur
+l'espace de travail du dialogue), puis focalisée (`hl.dsp.focus`) : Échap,
+Entrée et la saisie lui reviennent. Fermée par Hyprland, elle répond
+« annulé » ; `Request.Close` et le départ de l'application du bus la
+ferment. Un dialogue à venir naît de la même façon, dans iced_layershell
+(vendoré : `parent_handle`, `modal`) qui ouvre ses fenêtres xdg à côté de
+ses calques :
+
+```rust
+let réglages = portal_fenetre::réglages(&titre, taille, &Parent::parse(&parent_window));
+std::thread::spawn(move || {
+    portal_fenetre::poser_règle();
+    portal_fenetre::centrer(&titre, taille, &demandeur);
+});
+Task::done(Msg::NewBaseWindow { settings: réglages, id })
+```
+
+`hyprdesk doctor` (section « Dialogues du portail ») dit si le compositeur
+annonce xdg-foreign v2 et xdg-dialog v1 ; sans eux le dialogue s'ouvre
+quand même, sans parent ou sans modalité.
 
 **Menu global** (cœur, registrar `com.canonical.AppMenu.Registrar` ; pas
 un plugin) : `hd.bar({ global_menu = "auto" | true | false })`, Réglages →

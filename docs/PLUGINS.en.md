@@ -118,6 +118,36 @@ portal preferences it writes hand the wallpaper and sleep inhibition to
 tray, the polkit agent, the Secret Service, the portal interfaces, the
 global menu, AT-SPI, default applications and XDG autostart.
 
+**Portal dialogs** (core, `src/portal_fenetre.rs`; not a plugin, MLG-434):
+every dialog hyprdesk serves for the portal (FileChooser in the daemon,
+Wallpaper and Background in the `hyprdesk-portal` host, and those to come)
+is a real `xdg_toplevel` window, not a layer: Hyprland moves it (Alt + drag,
+`movewindow`), it floats and gets the border, corners and shadow of any
+window. One class, `hyprdesk-dialog`, one window rule (`règle_lua`:
+floating, centered), set by the process that opens the dialog. It is
+attached to the app's window when the portal gives
+`parent_window = "wayland:<handle>"` (handle imported through xdg-foreign v2,
+`zxdg_importer_v2`), and then modal for that app only (xdg-dialog v1,
+`xdg_wm_dialog_v1`): other windows stay usable. Centered on the app (by pid,
+else by `app_id`, on the dialog's workspace), then focused (`hl.dsp.focus`):
+Escape, Enter and typing go to it. Closed by Hyprland, it answers
+"cancelled"; `Request.Close` and the app leaving the bus close it. A new
+dialog is born the same way, through iced_layershell (vendored:
+`parent_handle`, `modal`), which opens its xdg windows next to its layers:
+
+```rust
+let settings = portal_fenetre::réglages(&title, size, &Parent::parse(&parent_window));
+std::thread::spawn(move || {
+    portal_fenetre::poser_règle();
+    portal_fenetre::centrer(&title, size, &requester);
+});
+Task::done(Msg::NewBaseWindow { settings, id })
+```
+
+`hyprdesk doctor` ("Portal dialogs" section) says whether the compositor
+offers xdg-foreign v2 and xdg-dialog v1; without them the dialog still
+opens, without a parent or without modality.
+
 ## 1. Settings packages
 
 ### Contract

@@ -1995,6 +1995,8 @@ fn main() -> ExitCode {
                 .map(|c| c.general.file_dialog)
                 .unwrap_or_default();
             println!("\n{}", hyprdesk::filedialog::rapport(&dialog));
+            // dialogues du portail en fenêtres (MLG-434) : xdg-foreign, xdg-dialog
+            println!("\n{}", hyprdesk::portal_fenetre::rapport());
             // gestionnaire de fichiers (MLG-369) : Afficher dans le dossier, Coup d'œil, barre latérale
             if let Ok(c) = config::lua::load_settings_only(&config_path) {
                 let apps = hyprdesk::launch::installed_apps();

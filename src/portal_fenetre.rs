@@ -207,10 +207,21 @@ pub fn adresse_du_dialogue(clients: &Value, pid: u32, titre: &str) -> Option<Str
         .and_then(|c| c["address"].as_str().map(str::to_string))
 }
 
+/// Le dispatcher qui donne le clavier à la fenêtre `adresse`.
+pub fn focaliser_lua(adresse: &str) -> String {
+    format!(
+        "hl.dsp.focus({{ window = \"address:{}\" }})",
+        hyprpanel_core::ipc::lua_escape(adresse)
+    )
+}
+
 /// Centre le dialogue `titre` de ce processus sur la fenêtre de
-/// l'application (bloquant, à lancer dans un fil) : attend que la fenêtre
-/// paraisse (2 s au plus), puis la déplace. Sans fenêtre de l'application
-/// trouvée, le dialogue reste où la règle l'a mis (centré sur l'écran).
+/// l'application et lui donne le clavier (bloquant, à lancer dans un fil) :
+/// attend que la fenêtre paraisse (2 s au plus), puis la déplace. Sans
+/// fenêtre de l'application trouvée, le dialogue reste où la règle l'a mis
+/// (centré sur l'écran). Le clavier lui est donné dans les deux cas : sans
+/// cela, il restait parfois à la fenêtre sous la souris (`follow_mouse`),
+/// Échap et la saisie allaient ailleurs (mesuré à l'étape 3).
 pub fn centrer(titre: &str, taille: (u32, u32), demandeur: &Demandeur) {
     use hyprpanel_core::ipc;
     let pid = std::process::id();
@@ -222,16 +233,20 @@ pub fn centrer(titre: &str, taille: (u32, u32), demandeur: &Demandeur) {
         let Some(adresse) = adresse_du_dialogue(&clients, pid, titre) else {
             continue;
         };
-        let Some(coin) = place(&clients, &adresse, taille, demandeur) else {
-            tracing::debug!(
+        match place(&clients, &adresse, taille, demandeur) {
+            Some(coin) => {
+                if let Err(e) = ipc::dispatch(&déplacer_lua(&adresse, coin)) {
+                    tracing::debug!("dialogue {titre} : non déplacé : {e}");
+                }
+            }
+            None => tracing::debug!(
                 "dialogue {titre} : fenêtre de {} introuvable sur son espace de travail, \
                  laissé au centre de l'écran",
                 demandeur.app_id
-            );
-            return;
-        };
-        if let Err(e) = ipc::dispatch(&déplacer_lua(&adresse, coin)) {
-            tracing::debug!("dialogue {titre} : non déplacé : {e}");
+            ),
+        }
+        if let Err(e) = ipc::dispatch(&focaliser_lua(&adresse)) {
+            tracing::debug!("dialogue {titre} : clavier non donné : {e}");
         }
         return;
     }
@@ -262,9 +277,120 @@ pub fn place(
     géométrie_de(&voisines, &demandeur.app_id, demandeur.pid).map(|g| centre_sur(g, taille))
 }
 
+/// Les protocoles du compositeur dont un dialogue a besoin : sans le premier,
+/// il n'est pas rattaché à la fenêtre de l'application ; sans le second, il
+/// n'est pas modal pour elle. Il s'ouvre dans les deux cas.
+pub const PROTOCOLES: [&str; 2] = ["zxdg_importer_v2", "xdg_wm_dialog_v1"];
+
+/// Les lignes de la section de `hyprdesk doctor`, d'après les interfaces
+/// que le compositeur annonce (`Err` : compositeur injoignable).
+pub fn lignes(globaux: Result<&[String], &str>) -> Vec<(bool, String)> {
+    let globaux = match globaux {
+        Ok(g) => g,
+        Err(e) => {
+            return vec![(
+                false,
+                crate::tr!("compositeur Wayland injoignable : {e}", e = e),
+            )];
+        }
+    };
+    let a = |i: &str| globaux.iter().any(|g| g == i);
+    let mut v = vec![if a(PROTOCOLES[0]) {
+        (
+            true,
+            crate::i18n::tr(
+                "rattachés à la fenêtre de l'application (xdg-foreign v2, zxdg_importer_v2)",
+            )
+            .to_string(),
+        )
+    } else {
+        (
+            false,
+            crate::i18n::tr(
+                "xdg-foreign v2 absent du compositeur : dialogues sans parent, centrés sur l'application par hyprdesk",
+            )
+            .to_string(),
+        )
+    }];
+    v.push(if a(PROTOCOLES[1]) {
+        (
+            true,
+            crate::i18n::tr("modaux pour l'application seule (xdg-dialog v1, xdg_wm_dialog_v1)")
+                .to_string(),
+        )
+    } else {
+        (
+            false,
+            crate::i18n::tr(
+                "xdg-dialog v1 absent du compositeur : dialogues non modaux, l'application reste cliquable",
+            )
+            .to_string(),
+        )
+    });
+    v
+}
+
+/// Les interfaces que le compositeur annonce (registre Wayland).
+pub fn globaux_du_compositeur() -> Result<Vec<String>, String> {
+    use wayland_client::protocol::wl_registry;
+    use wayland_client::{Connection, Dispatch, QueueHandle};
+    struct Globaux(Vec<String>);
+    impl Dispatch<wl_registry::WlRegistry, ()> for Globaux {
+        fn event(
+            state: &mut Self,
+            _: &wl_registry::WlRegistry,
+            event: wl_registry::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let wl_registry::Event::Global { interface, .. } = event {
+                state.0.push(interface);
+            }
+        }
+    }
+    let conn = Connection::connect_to_env().map_err(|e| e.to_string())?;
+    let mut queue = conn.new_event_queue::<Globaux>();
+    conn.display().get_registry(&queue.handle(), ());
+    let mut st = Globaux(Vec::new());
+    queue.roundtrip(&mut st).map_err(|e| e.to_string())?;
+    Ok(st.0)
+}
+
+/// Section « Dialogues du portail » de `hyprdesk doctor`.
+pub fn rapport() -> String {
+    let globaux = globaux_du_compositeur();
+    let mut s = crate::i18n::tr("Dialogues du portail (fenêtres) :").to_string();
+    for (ok, l) in lignes(globaux.as_deref().map_err(String::as_str)) {
+        s += &format!("\n  {} {l}", if ok { "✓" } else { "✗" });
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doctor_des_dialogues() {
+        let tous: Vec<String> = ["wl_compositor", "zxdg_importer_v2", "xdg_wm_dialog_v1"]
+            .map(String::from)
+            .to_vec();
+        let l = lignes(Ok(&tous));
+        assert_eq!(l.len(), 2);
+        assert!(l.iter().all(|(ok, _)| *ok));
+        // Un seul des deux : l'autre dit ce qui manque et ce qu'il en coûte.
+        let sans_dialog: Vec<String> = vec!["zxdg_importer_v2".into()];
+        let l = lignes(Ok(&sans_dialog));
+        assert!(l[0].0 && !l[1].0);
+        assert!(l[1].1.contains("xdg-dialog v1"));
+        let l = lignes(Ok(&[]));
+        assert!(!l[0].0 && l[0].1.contains("xdg-foreign v2"));
+        // Injoignable : une ligne, la raison.
+        let l = lignes(Err("pas de WAYLAND_DISPLAY"));
+        assert_eq!(l.len(), 1);
+        assert!(!l[0].0 && l[0].1.contains("pas de WAYLAND_DISPLAY"));
+    }
 
     #[test]
     fn parent_du_portail() {
@@ -357,6 +483,10 @@ mod tests {
         assert_eq!(
             déplacer_lua("0xabc", (300, 300)),
             "hl.dsp.window.move({ x = 300, y = 300, window = \"address:0xabc\" })"
+        );
+        assert_eq!(
+            focaliser_lua("0xabc"),
+            "hl.dsp.focus({ window = \"address:0xabc\" })"
         );
     }
 

@@ -74,6 +74,9 @@ pub struct Listing {
 /// La carte ouverte.
 pub struct FileChooser {
     pub win: Id,
+    /// Le champ a pris le focus à la première entrée du clavier dans la
+    /// fenêtre (MLG-434) ; ensuite iced le garde d'une prise à l'autre.
+    pub field_ready: bool,
     /// Numéro de la demande chez le service (`Event::Close`).
     pub id: u64,
     pub req: Request,
@@ -453,6 +456,7 @@ impl FileChooser {
         FileChooser {
             win,
             id,
+            field_ready: false,
             choices: req.choices.clone(),
             req,
             reply,

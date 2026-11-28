@@ -358,6 +358,8 @@ pub enum Msg {
     Key(Id, keyboard::Key),
     /// Une surface a perdu le clavier (le dock ouvert au clavier le rend).
     KeyboardLeft(Id),
+    /// Une surface a reçu le clavier (le dialogue de fichiers focalise son champ).
+    KeyboardEntered(Id),
     IconPress(Id, usize),
     /// Clic sur un widget, réglages ouverts : sélection et début de glissé.
     WidgetPress(Id, String),
@@ -1133,6 +1135,7 @@ fn listen(event: Event, _status: iced::event::Status, id: Id) -> Option<Msg> {
         Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) => Some(Msg::Key(id, key)),
         Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Msg::Modifiers(m)),
         Event::Window(iced::window::Event::Unfocused) => Some(Msg::KeyboardLeft(id)),
+        Event::Window(iced::window::Event::Focused) => Some(Msg::KeyboardEntered(id)),
         _ => None,
     }
 }
@@ -6363,6 +6366,23 @@ impl App {
                     }
                     let used = self.tip_used("reglages-glisser-widget");
                     Task::batch([used, self.panel_update(PanelMsg::Commit)])
+                } else {
+                    Task::none()
+                }
+            }
+            Msg::KeyboardEntered(id) => {
+                // La fenêtre du dialogue de fichiers reçoit le clavier pour
+                // la première fois (MLG-434) : son champ le prend (la demande
+                // faite à l'ouverture arrive avant que la fenêtre existe).
+                // Une fois seulement : un clic qui la reprend plus tard
+                // garde le curseur là où il l'a posé.
+                if let Some(f) = self
+                    .filechooser
+                    .as_mut()
+                    .filter(|f| f.win == id && !f.field_ready)
+                {
+                    f.field_ready = true;
+                    iced::widget::operation::focus(filechooser::INPUT_ID)
                 } else {
                     Task::none()
                 }
