@@ -260,10 +260,10 @@ pub fn shot(s: Shot, config_path: &Path) -> std::io::Result<()> {
         .arg("-A")
         .arg(format!("text={text_action}"))
         .arg(crate::i18n::tr("Capture enregistrée"))
-        .arg(crate::tr!(
-            "{f} — copiée dans le presse-papiers",
-            f = file.display()
-        ))
+        // Une ligne de corps : plus long (le chemin entier), il repoussait
+        // les boutons hors de la bulle, qui a une hauteur fixe. L'image est
+        // l'icône de la bulle, « Ouvrir » l'ouvre.
+        .arg(crate::i18n::tr("Copiée dans le presse-papiers"))
         .output()?;
     match String::from_utf8_lossy(&out.stdout).trim() {
         "open" => {

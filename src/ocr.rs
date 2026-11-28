@@ -310,9 +310,9 @@ pub fn copy_text_of(image: &Path, config_path: &Path) -> std::io::Result<()> {
             let mut body = if text.is_empty() {
                 crate::i18n::tr("Aucun texte reconnu dans la zone.").to_string()
             } else if missing.is_empty() {
-                preview(&text, 110)
+                preview(&text, 80)
             } else {
-                preview(&text, 50)
+                preview(&text, 38)
             };
             if !missing.is_empty() {
                 body.push('\n');
@@ -378,15 +378,19 @@ pub fn propose_install(config_path: &Path, langs: &[&str], data_only: bool) {
         );
         return;
     };
-    let line = argv.join(" ");
+    // Les paquets seuls (après `install`, `-S --needed`…) : la commande
+    // entière passe sur deux lignes et repousse le bouton hors de la carte.
+    let pkgs: Vec<&str> = argv
+        .iter()
+        .skip_while(|a| !a.starts_with("tesseract"))
+        .map(String::as_str)
+        .collect();
+    let line = crate::tr!("Paquets : {p}", p = pkgs.join(" "));
     let out = Command::new("notify-send")
         .args(["-a", "hyprdesk", "-i", "dialog-information", "-A"])
         .arg(format!("install={}", crate::i18n::tr("Installer")))
         .arg(summary)
-        .arg(crate::tr!(
-            "La lecture du texte demande tesseract et les données de votre langue. Commande : {c}",
-            c = line
-        ))
+        .arg(&line)
         .output();
     let clicked = out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "install");
     if clicked {

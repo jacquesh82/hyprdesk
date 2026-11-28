@@ -1561,10 +1561,10 @@
 "Copier le texte (installer tesseract)" = "Copy text (install tesseract)"
 "Copier le texte d'une zone" = "Copy text from an area"
 "Ctrl+Impr" = "Ctrl+Print"
+"Paquets : {p}" = "Packages: {p}"
 "Entrée pour fermer" = "Enter to close"
 "Installer tesseract (lecture du texte)…" = "Install tesseract (text recognition)…"
 "La lecture du texte demande tesseract et les données de votre langue : installez-les avec le gestionnaire de paquets de la distribution." = "Text recognition needs tesseract and the data for your language: install them with your distribution's package manager."
-"La lecture du texte demande tesseract et les données de votre langue. Commande : {c}" = "Text recognition needs tesseract and the data for your language. Command: {c}"
 "Texte copié" = "Text copied"
 "Texte en direct" = "Live Text"
 "Texte en direct : aucune langue installée" = "Live Text: no language installed"
@@ -1827,7 +1827,7 @@
 "▸ {n} étape(s) technique(s) — en cours…" = "▸ {n} technical step(s) — running…"
 "▾ Masquer les détails ({n} étape(s))" = "▾ Hide the details ({n} step(s))"
 "Capture enregistrée" = "Screenshot saved"
-"{f} — copiée dans le presse-papiers" = "{f} — copied to the clipboard"
+"Copiée dans le presse-papiers" = "Copied to the clipboard"
 
 # Raccourcis : recherche, fenêtres (MLG-7, MLG-22).
 "raccourci | none — lanceur avec recherche (toutes les applications)" = "shortcut | none — launcher with search (all applications)"
