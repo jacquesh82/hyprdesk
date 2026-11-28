@@ -1,8 +1,10 @@
 //! Dialogue de fichiers unique (MLG-368) : un même dialogue d'ouverture et
 //! d'enregistrement pour toutes les applications, celui d'une implémentation
 //! du portail `xdg-desktop-portal` (FileChooser) choisie dans Réglages →
-//! Applications (`file_dialog = "gtk" | "kde" | "gnome"`, vide : chaque
-//! application garde le sien).
+//! Applications (`file_dialog = "gtk" | "kde" | "gnome" | "hyprdesk"`, vide :
+//! chaque application garde le sien). « hyprdesk » est la carte de hyprdesk
+//! (MLG-380, `filechooser`) : le portail l'appelle par le socle
+//! `hyprdesk-portal`, avec gtk en repli (`hyprdesk;gtk`).
 //!
 //! Ce que le choix pose :
 //!
@@ -89,10 +91,17 @@ pub enum Backend {
     Gtk,
     Kde,
     Gnome,
+    /// La carte de hyprdesk (MLG-380), servie par le socle `hyprdesk-portal`.
+    Hyprdesk,
 }
 
 impl Backend {
-    pub const ALL: [Backend; 3] = [Backend::Gtk, Backend::Kde, Backend::Gnome];
+    pub const ALL: [Backend; 4] = [
+        Backend::Gtk,
+        Backend::Kde,
+        Backend::Gnome,
+        Backend::Hyprdesk,
+    ];
 
     /// Valeur de `file_dialog`, et nom du fichier `<id>.portal`.
     pub fn id(self) -> &'static str {
@@ -100,6 +109,7 @@ impl Backend {
             Backend::Gtk => "gtk",
             Backend::Kde => "kde",
             Backend::Gnome => "gnome",
+            Backend::Hyprdesk => crate::filechooser::PORTAL_ID,
         }
     }
 
@@ -108,6 +118,7 @@ impl Backend {
             Backend::Gtk => "GTK",
             Backend::Kde => "KDE",
             Backend::Gnome => "GNOME",
+            Backend::Hyprdesk => "hyprdesk",
         }
     }
 
@@ -117,6 +128,17 @@ impl Backend {
             Backend::Gtk => "xdg-desktop-portal-gtk",
             Backend::Kde => "xdg-desktop-portal-kde",
             Backend::Gnome => "xdg-desktop-portal-gnome",
+            Backend::Hyprdesk => "hyprdesk",
+        }
+    }
+
+    /// Ce que la ligne du dialogue des préférences du portail désigne : la
+    /// carte de hyprdesk a gtk en repli (portail sans `hyprdesk.portal` qui
+    /// la déclare), les autres sont seules.
+    pub fn conf_value(self) -> &'static str {
+        match self {
+            Backend::Hyprdesk => "hyprdesk;gtk",
+            b => b.id(),
         }
     }
 
@@ -313,6 +335,16 @@ pub fn verdict(
 /// La raison d'un refus, à dire (Réglages, `config set`, `doctor`).
 pub fn refus_texte(b: Backend, r: Refus, desktops: &[String]) -> String {
     match r {
+        // Le `.portal` du système (geste root du paquet) ne la déclare pas
+        // encore : la carte vient avec la release qui le pose.
+        Refus::NonInstalle if b == Backend::Hyprdesk => crate::i18n::tr(
+            "dialogue hyprdesk : prêt, attend la prochaine version de hyprdesk (le fichier système hyprdesk.portal ne le déclare pas encore)",
+        )
+        .to_string(),
+        Refus::Muet if b == Backend::Hyprdesk => crate::i18n::tr(
+            "dialogue hyprdesk : hyprdesk-portal ne répond pas sur le bus (réinstallation ?)",
+        )
+        .to_string(),
         Refus::NonInstalle => crate::tr!(
             "dialogue {l} : non installé (paquet {p})",
             l = b.label(),
@@ -499,7 +531,7 @@ fn portail_en_cours() -> Option<Vec<(String, String)>> {
 /// fichier en place, ou celui du système), la ligne du dialogue remplacée ou
 /// ajoutée en tête de `[preferred]`. Rejouée sur son résultat, ne change rien.
 pub fn portals_conf(base: &str, b: Backend) -> String {
-    let line = format!("{FILECHOOSER}={}", b.id());
+    let line = format!("{FILECHOOSER}={}", b.conf_value());
     let mut out = vec![MARK.to_string()];
     let mut section = String::new();
     let mut placed = false;
@@ -611,7 +643,7 @@ pub fn accorder(roots: &Roots, setting: Option<Backend>) -> Result<Option<String
         return Ok(None);
     }
     let dit = texte.as_deref().and_then(chosen_in_conf);
-    if dit.as_deref() == setting.map(Backend::id) {
+    if dit.as_deref() == setting.map(Backend::conf_value) {
         return Ok(None);
     }
     let changed = match setting {
@@ -1214,6 +1246,19 @@ pub fn socle_responds() -> bool {
     .is_some()
 }
 
+/// La carte du dialogue de hyprdesk répond : le démon tient son nom privé
+/// (MLG-380) ; sinon le socle passe les demandes à gtk.
+pub fn carte_responds() -> bool {
+    busctl(&[
+        "call",
+        crate::filechooser::UI_BUS_NAME,
+        "/org/freedesktop/portal/desktop",
+        "org.freedesktop.DBus.Peer",
+        "Ping",
+    ])
+    .is_some()
+}
+
 /// Lignes d'état (Réglages et `doctor`) : le portail, le dialogue choisi,
 /// ceux qui ne servent pas le dialogue ici (grisés), Qt et les signets.
 pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
@@ -1227,7 +1272,9 @@ pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
             false,
             crate::tr!(
                 "portail : ne répond pas — paquet xdg-desktop-portal, et une implémentation ({p0})",
-                p0 = Backend::ALL.map(|b| b.package()).join(", ")
+                p0 = [Backend::Gtk, Backend::Kde, Backend::Gnome]
+                    .map(|b| b.package())
+                    .join(", ")
             ),
         ),
     });
@@ -1251,7 +1298,7 @@ pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
         }
         Some(b) => match e.verdict(b) {
             Err(r) => out.push((false, refus_texte(b, r, &e.desktops))),
-            Ok(()) if e.in_conf.as_deref() != Some(b.id()) => out.push((
+            Ok(()) if e.in_conf.as_deref() != Some(b.conf_value()) => out.push((
                 false,
                 crate::tr!(
                     "dialogue {l} : pas encore posé dans hyprdesk-portals.conf (choisissez-le de nouveau)",
@@ -1268,6 +1315,13 @@ pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
         {
             out.push((true, refus_texte(x, r, &e.desktops)));
         }
+    }
+    // La carte de hyprdesk, pas encore déclarée au portail : dite aussi.
+    if b != Some(Backend::Hyprdesk) && !e.installed.contains(&Backend::Hyprdesk) {
+        out.push((
+            true,
+            refus_texte(Backend::Hyprdesk, Refus::NonInstalle, &e.desktops),
+        ));
     }
     let Some(b) = b else {
         return out;
@@ -1431,6 +1485,25 @@ pub fn rapport(value: &str) -> String {
             )
         )
     };
+    // La carte de hyprdesk choisie : le démon la sert-il (MLG-380) ?
+    if b == Some(Backend::Hyprdesk) {
+        s += &if carte_responds() {
+            format!(
+                "\n  ✓ {}",
+                crate::tr!(
+                    "carte du dialogue : le démon tient {n}",
+                    n = crate::filechooser::UI_BUS_NAME
+                )
+            )
+        } else {
+            format!(
+                "\n  ✗ {}",
+                crate::i18n::tr(
+                    "carte du dialogue : le démon ne répond pas, les demandes partent à gtk"
+                )
+            )
+        };
+    }
     s
 }
 
@@ -1753,6 +1826,68 @@ org.freedesktop.impl.portal.Settings interface -         -            -\n\
             l.iter().any(|(ok, t)| !ok && t.contains("hors de GNOME")),
             "{l:?}"
         );
+    }
+
+    #[test]
+    fn la_carte_de_hyprdesk() {
+        // Valeur de `file_dialog` et ligne des préférences : gtk en repli.
+        assert_eq!(choice("hyprdesk"), Some(Backend::Hyprdesk));
+        let c = portals_conf(SYSTEM, Backend::Hyprdesk);
+        assert!(c.contains(&format!("{FILECHOOSER}=hyprdesk;gtk\n")), "{c}");
+        assert_eq!(portals_conf(&c, Backend::Hyprdesk), c);
+        assert_eq!(chosen_in_conf(&c).as_deref(), Some("hyprdesk;gtk"));
+        // Le portail la prend quand son `.portal` la déclare, sinon gtk.
+        let gtk = Portail::lire(
+            "gtk",
+            "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.gtk\nInterfaces=org.freedesktop.impl.portal.FileChooser;\n",
+        );
+        let avant = Portail::lire(
+            "hyprdesk",
+            "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.hyprdesk\nInterfaces=org.freedesktop.impl.portal.Wallpaper;\n",
+        );
+        let apres = Portail::lire("hyprdesk", &crate::filechooser::portal_file());
+        let d = vec!["hyprdesk".to_string()];
+        let ps = [gtk.clone(), avant];
+        assert_eq!(
+            backend_du_portail(Some(&c), &ps, &d).map(|p| p.nom.as_str()),
+            Some("gtk")
+        );
+        let ps = [gtk, apres];
+        assert_eq!(
+            backend_du_portail(Some(&c), &ps, &d).map(|p| p.nom.as_str()),
+            Some("hyprdesk")
+        );
+        // Pas encore déclarée (geste root avant release) : dite sous le
+        // choix, grisée, quel que soit le choix.
+        let e = Etat {
+            installed: vec![Backend::Gtk],
+            verdicts: vec![(Backend::Gtk, Ok(()))],
+            in_conf: Some("gtk".into()),
+            ..Etat::default()
+        };
+        let attend = |l: &[(bool, String)]| {
+            l.iter()
+                .any(|(ok, t)| *ok && t.contains("hyprdesk") && t.contains("prochaine version"))
+        };
+        assert!(attend(&lines(&e, None)), "{:?}", lines(&e, None));
+        assert!(attend(&lines(&e, Some(Backend::Gtk))));
+        // Choisie et posée : en place, sans la ligne d'attente.
+        let e = Etat {
+            installed: vec![Backend::Gtk, Backend::Hyprdesk],
+            verdicts: vec![(Backend::Gtk, Ok(())), (Backend::Hyprdesk, Ok(()))],
+            in_conf: Some("hyprdesk;gtk".into()),
+            ..Etat::default()
+        };
+        let l = lines(&e, Some(Backend::Hyprdesk));
+        assert!(
+            l.iter()
+                .any(|(ok, t)| *ok && t.contains("hyprdesk") && t.contains("en place")),
+            "{l:?}"
+        );
+        assert!(!attend(&l));
+        // Choisie, socle muet : la raison est la sienne.
+        let t = refus_texte(Backend::Hyprdesk, Refus::Muet, &d);
+        assert!(t.contains("hyprdesk-portal"), "{t}");
     }
 
     #[test]

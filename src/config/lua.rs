@@ -1311,7 +1311,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
         let s = s.trim();
         if !s.is_empty() && crate::filedialog::choice(s).is_none() {
             return Err(err(crate::tr!(
-                "{CTX} : file_dialog « {s} » inconnu (gtk, kde, gnome, ou vide)",
+                "{CTX} : file_dialog « {s} » inconnu (gtk, kde, gnome, hyprdesk, ou vide)",
                 CTX = CTX,
                 s = s.to_string()
             )));

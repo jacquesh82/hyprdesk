@@ -555,7 +555,7 @@ pub static KEYS: &[Key] = keys![
             Ok(())
         },
         |s| s.hyprland_gpu = None;
-    "file_dialog", "apps", "gtk | kde | gnome | none — dialogue d'ouverture et d'enregistrement de toutes les applications (portail FileChooser) ; none : celui de chacune",
+    "file_dialog", "apps", "gtk | kde | gnome | hyprdesk | none — dialogue d'ouverture et d'enregistrement de toutes les applications (portail FileChooser) ; none : celui de chacune",
         |c| if c.general.file_dialog.is_empty() { "none".into() } else { c.general.file_dialog.clone() },
         |s, v, c| {
             let v = v.trim();
@@ -563,7 +563,7 @@ pub static KEYS: &[Key] = keys![
                 None
             } else {
                 Some(crate::filedialog::choice(v).ok_or_else(|| {
-                    crate::tr!("« {v} » : gtk, kde, gnome ou none", v = v.to_string())
+                    crate::tr!("« {v} » : gtk, kde, gnome, hyprdesk ou none", v = v.to_string())
                 })?)
             };
             // Une implémentation qui ne servirait pas le dialogue (GNOME

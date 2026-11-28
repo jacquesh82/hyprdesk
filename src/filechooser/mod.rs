@@ -775,12 +775,13 @@ pub fn mounts(mountinfo: &str, user: &str) -> Vec<Mount> {
 
 /// Texte de `/usr/share/xdg-desktop-portal/portals/hyprdesk.portal`. Le nom
 /// du backend et son `UseIn` ; les interfaces servies s'y ajoutent avec leurs
-/// tickets (Wallpaper avec FDO.5, MLG-385), chacune en même temps que le
-/// socle saura y répondre.
+/// tickets (Wallpaper avec FDO.5, MLG-385 ; FileChooser, MLG-380), chacune en
+/// même temps que le socle saura y répondre.
 pub fn portal_file() -> String {
     format!(
-        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};\nUseIn=hyprdesk;Hyprland\n",
-        crate::portal_socle::WALLPAPER
+        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};{};\nUseIn=hyprdesk;Hyprland\n",
+        crate::portal_socle::WALLPAPER,
+        crate::filedialog::FILECHOOSER
     )
 }
 
@@ -1193,11 +1194,14 @@ mod tests {
         let p = portal_file();
         assert!(p.contains(&format!("DBusName={BUS_NAME}\n")));
         assert!(p.contains("UseIn=hyprdesk;Hyprland\n"));
-        // Les interfaces servies : le Wallpaper (FDO.5, MLG-385) — la
-        // FileChooser reste pour PREM16, le socle ne la sert pas.
+        // Les interfaces servies : le Wallpaper (FDO.5, MLG-385) et le
+        // dialogue de fichiers (MLG-380), passé par le socle à la carte.
         assert_eq!(
             crate::filedialog::portal_interfaces(&p),
-            vec![crate::portal_socle::WALLPAPER]
+            vec![
+                crate::portal_socle::WALLPAPER,
+                crate::filedialog::FILECHOOSER
+            ]
         );
         // Le service D-Bus activé : le socle, plus le démon.
         let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

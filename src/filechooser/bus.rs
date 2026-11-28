@@ -1,12 +1,17 @@
 //! Service D-Bus du dialogue de fichiers hyprdesk (MLG-380) : le socle
 //! `hyprdesk-portal` (MLG-384) tient [`BUS_NAME`] et sert
 //! `org.freedesktop.impl.portal.FileChooser` à [`OBJECT_PATH`], que
-//! `xdg-desktop-portal` appelle quand `file_dialog = "hyprdesk"`.
+//! `xdg-desktop-portal` appelle quand `file_dialog = "hyprdesk"`
+//! ([`servir_au_socle`]). Le socle ne dessine rien : il passe chaque appel
+//! tel quel au démon, qui sert la même interface sous le nom privé
+//! [`UI_BUS_NAME`](super::UI_BUS_NAME) ([`start`]), et à gtk si le démon ne
+//! répond pas.
 //!
-//! Chaque appel :
+//! Chaque appel, dans le démon :
 //!
 //! 1. publie l'objet `org.freedesktop.impl.portal.Request` au chemin
-//!    `handle` reçu (sa méthode `Close` : l'application renonce) ;
+//!    `handle` reçu (sa méthode `Close` : l'application renonce ; le socle
+//!    publie le sien et y passe le `Close` reçu) ;
 //! 2. confie la demande à l'interface ([`Event::Ask`]) avec un
 //!    [`Responder`] ; l'interface dit qu'elle a ouvert la carte
 //!    ([`Responder::shown`]), puis répond ([`Responder::send`]) ;
@@ -227,6 +232,10 @@ fn reply_of(a: Answer, asked_choices: &[Choice], asked_filters: &[Filter]) -> Re
 /// L'implémentation servie.
 pub struct Chooser {
     broker: Broker,
+    /// Le socle : chaque appel passe tel quel à ce nom (la carte du démon,
+    /// [`UI_BUS_NAME`](super::UI_BUS_NAME)), à gtk s'il ne répond pas.
+    /// `None` : le démon, qui montre la carte.
+    via: Option<&'static str>,
 }
 
 impl Chooser {
@@ -242,31 +251,51 @@ impl Chooser {
         title: String,
         options: HashMap<String, OwnedValue>,
     ) -> Reply {
-        let req = Request::parse(method, &app_id, &parent_window, &title, &options);
-        let close_rx = match crate::portal_socle::publier_request(server, &handle.as_ref()).await {
-            Ok(rx) => rx,
-            Err(e) => {
-                tracing::warn!("dialogue de fichiers : objet Request {handle} : {e}");
-                // La demande continue sans objet Request : l'application ne
-                // peut pas renoncer, elle attend la réponse.
-                tokio::sync::oneshot::channel().1
-            }
-        };
-        let reply = match self.broker.ask(req, close_rx).await {
-            Outcome::Done(r) => r,
-            Outcome::Relay(close) => {
-                relay(
+        // Sans objet Request, le canal reste ouvert (`garde`) : la demande
+        // continue, l'application ne peut pas renoncer, elle attend la réponse.
+        let (garde, close_rx) =
+            match crate::portal_socle::publier_request(server, &handle.as_ref()).await {
+                Ok(rx) => (None, rx),
+                Err(e) => {
+                    tracing::warn!("dialogue de fichiers : objet Request {handle} : {e}");
+                    let (tx, rx) = oneshot::channel();
+                    (Some(tx), rx)
+                }
+            };
+        let args = (app_id.as_str(), parent_window.as_str(), title.as_str());
+        let reply = match self.via {
+            Some(via) => {
+                forward(
                     conn,
+                    via,
                     method,
                     handle.as_ref(),
-                    (&app_id, &parent_window, &title),
+                    args,
                     &options,
-                    close,
+                    fermeture(close_rx),
                 )
                 .await
             }
+            None => {
+                let req = Request::parse(method, &app_id, &parent_window, &title, &options);
+                match self.broker.ask(req, close_rx).await {
+                    Outcome::Done(r) => r,
+                    Outcome::Relay(close) => {
+                        relay(
+                            conn,
+                            method,
+                            handle.as_ref(),
+                            args,
+                            &options,
+                            fermeture(close),
+                        )
+                        .await
+                    }
+                }
+            }
         };
         crate::portal_socle::retirer_request(server, &handle.as_ref()).await;
+        drop(garde);
         reply
     }
 }
@@ -355,44 +384,94 @@ impl Chooser {
     }
 }
 
-/// Relaie l'appel à l'implémentation gtk ; un `Close` de l'application est
-/// relayé aussi. Une erreur (gtk absent…) : fin « autre », journalisée.
-async fn relay(
+/// `Close` de l'application, en futur qui ne finit jamais si l'objet
+/// `Request` part sans lui : un futur fini ne se repolle pas, et l'appel
+/// passe parfois à deux implémentations de suite (le démon, puis gtk).
+pub type Fermeture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+fn fermeture(rx: oneshot::Receiver<()>) -> Fermeture {
+    Box::pin(async move {
+        if rx.await.is_err() {
+            std::future::pending::<()>().await
+        }
+    })
+}
+
+/// Passe l'appel tel quel à l'implémentation `bus` (même objet, même
+/// interface) ; un `Close` de l'application lui est passé aussi (fin
+/// « autre »). Rend l'erreur du bus si elle ne répond pas.
+async fn call_impl(
     conn: &zbus::Connection,
+    bus: &str,
     method: Method,
-    handle: ObjectPath<'_>,
+    handle: &ObjectPath<'_>,
     (app_id, parent_window, title): (&str, &str, &str),
     options: &HashMap<String, OwnedValue>,
-    close: oneshot::Receiver<()>,
-) -> Reply {
-    let gtk = Backend::Gtk.bus_name();
-    let body = (&handle, app_id, parent_window, title, options);
+    close: &mut Fermeture,
+) -> zbus::Result<Reply> {
+    let body = (handle, app_id, parent_window, title, options);
     let call = conn.call_method(
-        Some(gtk.as_str()),
+        Some(bus),
         OBJECT_PATH,
         Some(FILECHOOSER),
         method.name(),
         &body,
     );
     tokio::select! {
-        r = call => match r.and_then(|m| m.body().deserialize::<Reply>()) {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::warn!("dialogue de fichiers : relais à {gtk} : {e}");
-                (RESPONSE_OTHER, HashMap::new())
-            }
-        },
-        Ok(()) = close => {
+        r = call => r.and_then(|m| m.body().deserialize::<Reply>()),
+        () = close => {
             let _ = conn
                 .call_method(
-                    Some(gtk.as_str()),
-                    &handle,
+                    Some(bus),
+                    handle,
                     Some("org.freedesktop.impl.portal.Request"),
                     "Close",
                     &(),
                 )
                 .await;
+            Ok((RESPONSE_OTHER, HashMap::new()))
+        }
+    }
+}
+
+/// Relaie l'appel à l'implémentation gtk ; un `Close` de l'application est
+/// relayé aussi. Une erreur (gtk absent…) : fin « autre », journalisée.
+async fn relay(
+    conn: &zbus::Connection,
+    method: Method,
+    handle: ObjectPath<'_>,
+    args: (&str, &str, &str),
+    options: &HashMap<String, OwnedValue>,
+    mut close: Fermeture,
+) -> Reply {
+    let gtk = Backend::Gtk.bus_name();
+    match call_impl(conn, &gtk, method, &handle, args, options, &mut close).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!("dialogue de fichiers : relais à {gtk} : {e}");
             (RESPONSE_OTHER, HashMap::new())
+        }
+    }
+}
+
+/// Le socle passe l'appel à la carte du démon (`via`), qui répond, ou
+/// relaie elle-même à gtk si elle ne s'ouvre pas ; démon absent (arrêté,
+/// en redémarrage) : l'appel part à gtk — le dialogue de GTK plutôt
+/// qu'aucun.
+async fn forward(
+    conn: &zbus::Connection,
+    via: &str,
+    method: Method,
+    handle: ObjectPath<'_>,
+    args: (&str, &str, &str),
+    options: &HashMap<String, OwnedValue>,
+    mut close: Fermeture,
+) -> Reply {
+    match call_impl(conn, via, method, &handle, args, options, &mut close).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::info!("dialogue de fichiers : carte du démon absente ({e}) : relais à gtk");
+            relay(conn, method, handle, args, options, close).await
         }
     }
 }
@@ -426,6 +505,7 @@ pub async fn start(
 ) -> zbus::Result<bool> {
     let chooser = Chooser {
         broker: Broker::new(ui),
+        via: None,
     };
     conn.object_server().at(OBJECT_PATH, chooser).await?;
     use zbus::fdo::RequestNameReply;
@@ -438,6 +518,18 @@ pub async fn start(
             Ok(false)
         }
     }
+}
+
+/// Le socle `hyprdesk-portal` sert le dialogue sous le nom du backend
+/// (qu'il prend lui-même) : chaque appel passe à la carte du démon
+/// ([`UI_BUS_NAME`](super::UI_BUS_NAME)), à gtk sans elle.
+pub async fn servir_au_socle(conn: &zbus::Connection) -> zbus::Result<()> {
+    let chooser = Chooser {
+        broker: Broker::new(None),
+        via: Some(super::UI_BUS_NAME),
+    };
+    conn.object_server().at(OBJECT_PATH, chooser).await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -666,6 +758,80 @@ mod tests {
             )
             .await;
         assert!(left.is_err());
+    }
+
+    #[tokio::test]
+    async fn fermeture_de_l_application() {
+        // `Close` reçu : le futur finit.
+        let (tx, rx) = oneshot::channel();
+        let mut f = fermeture(rx);
+        tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(1), &mut f)
+            .await
+            .expect("Close reçu");
+        // Objet Request parti sans `Close` : ne finit jamais, et se repolle
+        // sans paniquer (l'appel passe au démon, puis à gtk).
+        let (tx, rx) = oneshot::channel::<()>();
+        drop(tx);
+        let mut f = fermeture(rx);
+        for _ in 0..2 {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(20), &mut f)
+                    .await
+                    .is_err()
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn le_socle_passe_au_demon() {
+        // Le démon sous son nom privé ; sa carte annule.
+        let demon = zbus::Connection::session().await.unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        assert!(
+            start(&demon, Some(tx), crate::filechooser::UI_BUS_NAME)
+                .await
+                .unwrap()
+        );
+        tokio::spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                if let Event::Ask { reply, .. } = ev {
+                    reply.shown();
+                    reply.send(Answer::Cancelled);
+                }
+            }
+        });
+        // Le socle sous le nom du backend.
+        let socle = zbus::Connection::session().await.unwrap();
+        servir_au_socle(&socle).await.unwrap();
+        assert_eq!(
+            crate::portal_socle::prendre_le_nom(&socle).await.unwrap(),
+            zbus::fdo::RequestNameReply::PrimaryOwner
+        );
+        // Le portail appelle le backend : la réponse vient de la carte.
+        let portal = zbus::Connection::session().await.unwrap();
+        let handle = ObjectPath::try_from("/org/freedesktop/portal/desktop/request/1_3/t").unwrap();
+        let opts: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+        let r = tokio::time::timeout(
+            Duration::from_secs(10),
+            portal.call_method(
+                Some(BUS_NAME),
+                OBJECT_PATH,
+                Some(FILECHOOSER),
+                "OpenFile",
+                &(&handle, "app", "", "Titre", opts),
+            ),
+        )
+        .await
+        .expect("OpenFile sans réponse")
+        .unwrap()
+        .body()
+        .deserialize::<Reply>()
+        .unwrap();
+        assert_eq!(r.0, RESPONSE_CANCELLED);
+        // Le relais à gtk (démon absent) n'est pas essayé : le bus privé
+        // activerait `xdg-desktop-portal-gtk`.
     }
 
     #[test]

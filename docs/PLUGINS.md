@@ -95,6 +95,17 @@ fenêtres de l'espace en vignettes sans recouvrement (`src/expose.rs`, logique ;
 manque, dit au pied et dans `hyprdesk doctor`) ; frappe qui filtre, flèches,
 Entrée, glisser sur un espace de la rangée du haut pour y envoyer la fenêtre.
 
+**Dialogue de fichiers hyprdesk** (cœur, implémentation FileChooser du
+portail ; pas un plugin) : Réglages → Applications → Dialogue de fichiers,
+`file_dialog = "hyprdesk"` (préférences du portail `hyprdesk;gtk`). Le socle
+`hyprdesk-portal` sert l'interface sous le nom du backend et passe chaque
+appel au démon (nom privé `today.mindlog.hyprdesk.FileChooser`), qui montre
+la carte (`src/filechooser/`, logique et service ; `src/ui/filechooser.rs`,
+carte overlay) ; démon absent ou carte non ouverte : la demande part à gtk.
+Espace ouvre le Coup d'œil, Ctrl + F cherche dans l'index des fichiers. Le
+fichier système `hyprdesk.portal` qui la déclare vient avec le paquet ;
+Réglages et `hyprdesk doctor` disent son état.
+
 **Emoji et symboles** (cœur, mode `:e` du lanceur ; pas un plugin) :
 `hyprdesk characters`, `keys.characters` (SUPER + CTRL + Space), menu
 « hyprdesk » de la barre. Grille par catégorie avec les récents, recherche

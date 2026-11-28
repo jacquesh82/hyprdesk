@@ -355,7 +355,7 @@ pub struct Settings {
     pub gpu: Option<crate::render::Gpu>,
     /// Carte de rendu de Hyprland (`hyprland_gpu = "0000:01:00.0"`).
     pub hyprland_gpu: Option<String>,
-    /// Dialogue de fichiers (`file_dialog = "gtk" | "kde" | "gnome"`).
+    /// Dialogue de fichiers (`file_dialog = "gtk" | "kde" | "gnome" | "hyprdesk"`).
     pub file_dialog: Option<String>,
     /// Rendu du texte (`font_rendering = "doux"`, `crate::textrender`).
     pub font_rendering: Option<String>,

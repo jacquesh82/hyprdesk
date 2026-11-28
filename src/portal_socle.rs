@@ -28,7 +28,8 @@ pub const BUS_NAME: &str = crate::filechooser::BUS_NAME;
 /// Le chemin que le portail appelle.
 pub const OBJECT_PATH: &str = crate::filechooser::OBJECT_PATH;
 /// L'interface du portail servie par le socle (FDO.5, MLG-385) : poser un
-/// fond d'écran. La FileChooser reste pour PREM16, le socle ne la sert pas.
+/// fond d'écran. Le socle sert aussi le dialogue de fichiers (MLG-380,
+/// [`crate::filedialog::FILECHOOSER`]), qu'il passe à la carte du démon.
 pub const WALLPAPER: &str = "org.freedesktop.impl.portal.Wallpaper";
 
 /// Prend le nom du backend : primaire, ou en file derrière le démon de
@@ -191,10 +192,16 @@ pub async fn service() -> ExitCode {
         tracing::error!("portail : service wallpaper : {e}");
         return ExitCode::FAILURE;
     }
+    // Le dialogue de fichiers (MLG-380) : chaque appel passe à la carte du
+    // démon, à gtk sans elle.
+    if let Err(e) = crate::filechooser::bus::servir_au_socle(&conn).await {
+        tracing::error!("portail : service filechooser : {e}");
+        return ExitCode::FAILURE;
+    }
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper"
+                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser"
             );
         }
         Ok(RequestNameReply::InQueue) => {
