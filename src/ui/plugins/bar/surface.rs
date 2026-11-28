@@ -2154,7 +2154,7 @@ impl App {
         super::menus::live_titles(self)
             .into_iter()
             .map(|(key, label, request)| {
-                let open = self.bar_menu_open(id, key);
+                let open = self.bar_menu_open(id, &key);
                 let fg = if open && style == crate::config::BarStyle::Continuite {
                     crate::ui::plugins::bar::style::continuite::selected_ink(&pal, 1.0)
                 } else {
@@ -2190,16 +2190,16 @@ impl App {
                 // Clic droit sur « Fenêtres » : le menu du clic gauche, sous la
                 // même clé — un contenu, une carte (HIG ENT-07).
                 let right = (actionable && matches!(request, Request::Windows))
-                    .then(|| Msg::OpenPopover(id, key.into(), request.clone()));
+                    .then(|| Msg::OpenPopover(id, key.clone(), request.clone()));
                 // Un menu de la barre ouvert : le survol d'un autre titre
                 // ouvre le sien, sans clic, comme sur macOS.
-                let slide = (actionable && self.bar_menu_slides(id, key))
-                    .then(|| Msg::OpenPopover(id, key.into(), request.clone()));
+                let slide = (actionable && self.bar_menu_slides(id, &key))
+                    .then(|| Msg::OpenPopover(id, key.clone(), request.clone()));
                 let module = self.module(
                     s,
                     1.0,
                     title,
-                    actionable.then(|| Msg::OpenPopover(id, key.into(), request)),
+                    actionable.then(|| Msg::OpenPopover(id, key.clone(), request)),
                     right,
                     None,
                     None,
@@ -2212,7 +2212,7 @@ impl App {
                         None => module,
                     },
                     id,
-                    key.into(),
+                    key,
                     self.bar_duration(t.hover),
                 )
             })
@@ -2268,6 +2268,8 @@ impl App {
                 .active_window
                 .as_ref()
                 .is_some_and(|(c, _)| !c.is_empty()),
+            // Un menu exporté (MLG-367) : grisé si l'application l'a grisé.
+            Request::Global { id, .. } => self.global_title_live(*id),
             _ => true,
         }
     }

@@ -155,6 +155,7 @@ mod tests {
         app.bar_surfaces.clear();
         std::sync::Arc::make_mut(&mut app.cfg).bar = Some(crate::config::BarDef {
             shape: Default::default(),
+            global_menu: false,
             monitors: None,
             position: crate::config::BarPosition::Top,
             height: 40,

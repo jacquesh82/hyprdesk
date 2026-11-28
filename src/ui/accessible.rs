@@ -671,12 +671,14 @@ impl App {
             let Some(bar) = bar else {
                 return Task::none();
             };
-            let title = crate::ui::plugins::bar::menus::titles()
+            // Titres vivants : ceux du menu exporté par l'application active
+            // compris (MLG-367).
+            let title = crate::ui::plugins::bar::menus::live_titles(self)
                 .into_iter()
                 .find(|(key, ..)| *key == rest);
             if let Some((key, _, request)) = title {
                 return if self.bar_title_live(&request) {
-                    Task::done(Msg::OpenPopover(bar, key.into(), request))
+                    Task::done(Msg::OpenPopover(bar, key, request))
                 } else {
                     Task::none()
                 };

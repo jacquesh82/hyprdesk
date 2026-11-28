@@ -403,6 +403,158 @@ impl Handle {
     }
 }
 
+impl Drop for Handle {
+    /// Abandon sans `stop` (abonnement de l'interface retiré) : la veille
+    /// des départs s'arrête, et la connexion, refermée avec la dernière de
+    /// ses copies, rend le nom.
+    fn drop(&mut self) {
+        self.watch.abort();
+    }
+}
+
+/// Table du registrar vue par l'interface : la lire ne retient pas le nom.
+pub type Shared = Arc<Mutex<Registry>>;
+
+/// Ce que le registrar dit à l'interface.
+#[derive(Debug, Clone)]
+pub enum Notice {
+    /// Nom pris : la table des inscriptions.
+    Ready(Shared),
+    /// Une inscription a changé.
+    Changed,
+    /// Un autre programme tient déjà le registrar.
+    Taken(Owner),
+    /// Bus de session injoignable.
+    Failed(String),
+}
+
+/// Registrar du démon, tant que l'abonnement vit (réglage
+/// `bar.global_menu` activé) : le nom est pris à l'ouverture et rendu quand
+/// l'abonnement est retiré.
+pub fn stream() -> impl iced::futures::Stream<Item = Notice> {
+    use iced::futures::SinkExt;
+    iced::stream::channel(
+        16,
+        async move |mut out: iced::futures::channel::mpsc::Sender<Notice>| {
+            let conn = match zbus::Connection::session().await {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = out.send(Notice::Failed(e.to_string())).await;
+                    return;
+                }
+            };
+            let mut h = match start(conn.clone()).await {
+                Ok(Some(h)) => h,
+                Ok(None) => {
+                    let _ = out.send(Notice::Taken(owner(&conn).await)).await;
+                    return;
+                }
+                Err(e) => {
+                    tracing::warn!("{}", crate::tr!("menu global : {e}", e = e));
+                    let _ = out.send(Notice::Failed(e.to_string())).await;
+                    return;
+                }
+            };
+            drop(conn);
+            tracing::info!(
+                "{}",
+                crate::i18n::tr("menu global : registrar tenu par hyprdesk")
+            );
+            if out.send(Notice::Ready(h.registry.clone())).await.is_err() {
+                return;
+            }
+            while let Some(ev) = h.events.recv().await {
+                let n = match ev {
+                    Event::Changed => Notice::Changed,
+                };
+                if out.send(n).await.is_err() {
+                    break;
+                }
+            }
+        },
+    )
+}
+
+/// Connexion des lectures de menus, distincte de celle qui tient le nom :
+/// la garder ne retient pas le registrar.
+static QUERY: tokio::sync::OnceCell<zbus::Connection> = tokio::sync::OnceCell::const_new();
+
+async fn query_bus() -> Result<&'static zbus::Connection, String> {
+    QUERY
+        .get_or_try_init(zbus::Connection::session)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Menu exporté de la fenêtre active, tel que la barre le montre.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Menu {
+    /// Classe de la fenêtre lue : la barre ne le montre que pour elle.
+    pub class: String,
+    pub service: String,
+    pub path: String,
+    pub titles: Vec<TopMenu>,
+}
+
+/// Menu inscrit par le processus de la fenêtre active, et ses titres ; rien
+/// sans inscription, sans titre ou si l'application ne répond pas.
+pub async fn read_active(registry: Shared) -> Option<Menu> {
+    if lock(&registry).is_empty() {
+        return None;
+    }
+    let (class, pid) = crate::hypr::active_window_pid_async().await?;
+    let (service, path) = lock(&registry)
+        .for_pid(pid)
+        .map(|i| (i.service.clone(), i.path.clone()))?;
+    let conn = query_bus().await.ok()?;
+    let titles = match titles(conn, &service, &path).await {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::debug!("{}", crate::tr!("menu global : {e}", e = e));
+            return None;
+        }
+    };
+    (!titles.is_empty()).then_some(Menu {
+        class,
+        service,
+        path,
+        titles,
+    })
+}
+
+/// Entrées du sous-menu `id` (un titre de la barre), coches et grisés relus.
+pub async fn entries(
+    service: &str,
+    path: &str,
+    id: i32,
+) -> Result<Vec<crate::config::MenuEntry>, String> {
+    crate::tray::submenu(query_bus().await?, service, path, id).await
+}
+
+/// Clic sur l'entrée `id` : l'application agit.
+pub async fn activate(service: &str, path: &str, id: i32) {
+    if let Ok(conn) = query_bus().await {
+        crate::tray::clicked(conn, service, path, id).await;
+    }
+}
+
+/// Emplacements du module GTK 3 qui exporte le menu des applications GTK 3
+/// (`appmenu-gtk-module`, paquet `appmenu-gtk-module` ou `libappmenu-gtk3`).
+const GTK3_MODULE: &[&str] = &[
+    "/usr/lib/gtk-3.0/modules/libappmenu-gtk-module.so",
+    "/usr/lib64/gtk-3.0/modules/libappmenu-gtk-module.so",
+    "/usr/lib/x86_64-linux-gnu/gtk-3.0/modules/libappmenu-gtk-module.so",
+    "/usr/lib/aarch64-linux-gnu/gtk-3.0/modules/libappmenu-gtk-module.so",
+];
+
+/// Module GTK 3 du menu global installé : sans lui, les applications GTK 3
+/// gardent leur menu dans leur fenêtre.
+pub fn gtk3_module_installed() -> bool {
+    GTK3_MODULE
+        .iter()
+        .any(|p| std::path::Path::new(p).is_file())
+}
+
 /// Qui tient le registrar dans la session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Owner {
@@ -438,6 +590,83 @@ pub async fn owner(conn: &zbus::Connection) -> Owner {
     let name = zbus::names::BusName::try_from(NAME).expect("nom du registrar valide");
     let pid = dbus.get_connection_unix_process_id(name).await.ok();
     owner_from(pid, pid.and_then(process_name))
+}
+
+/// Section de `hyprdesk doctor` (MLG-367) : le réglage, qui tient le
+/// registrar, les fenêtres inscrites, le module GTK 3.
+pub async fn rapport(enabled: bool) -> String {
+    let conn = zbus::Connection::session().await.ok();
+    let (owner, windows) = match &conn {
+        Some(c) => {
+            let o = owner(c).await;
+            let n = if o == Owner::Free {
+                None
+            } else {
+                registered_windows(c).await
+            };
+            (Some(o), n)
+        }
+        None => (None, None),
+    };
+    render_rapport(enabled, owner.as_ref(), windows, gtk3_module_installed())
+}
+
+/// Fenêtres inscrites auprès du registrar en place (`GetMenus`).
+async fn registered_windows(conn: &zbus::Connection) -> Option<usize> {
+    let reply = conn
+        .call_method(Some(NAME), PATH, Some(NAME), "GetMenus", &())
+        .await
+        .ok()?;
+    let menus: Vec<(u32, String, OwnedObjectPath)> = reply.body().deserialize().ok()?;
+    Some(menus.len())
+}
+
+/// Texte de la section de `doctor` pour un état relevé ; `owner` absent : bus
+/// de session injoignable.
+pub fn render_rapport(
+    enabled: bool,
+    owner: Option<&Owner>,
+    windows: Option<usize>,
+    gtk3: bool,
+) -> String {
+    let tr = |s: &str| crate::i18n::tr(s).to_string();
+    let mut out = vec![format!(
+        "{} {}",
+        tr("Menu global (Réglages → Barre) :"),
+        if enabled {
+            tr("activé")
+        } else {
+            tr("désactivé")
+        }
+    )];
+    let registrar = match (owner, enabled) {
+        (None, _) => tr("bus de session injoignable"),
+        (Some(Owner::Hyprdesk), _) => crate::tr!(
+            "tenu par hyprdesk — {n} fenêtre(s) inscrite(s)",
+            n = windows.unwrap_or(0)
+        )
+        .to_string(),
+        (Some(Owner::Other(name)), true) => crate::tr!(
+            "tenu par {name} : hyprdesk ne montre pas ses menus",
+            name = name.as_deref().unwrap_or("?")
+        )
+        .to_string(),
+        (Some(Owner::Other(name)), false) => {
+            crate::tr!("tenu par {name}", name = name.as_deref().unwrap_or("?")).to_string()
+        }
+        (Some(Owner::Free), true) => tr("libre : le démon hyprdesk ne le tient pas (arrêté ?)"),
+        (Some(Owner::Free), false) => tr("libre : les applications Qt gardent leur barre de menus"),
+    };
+    out.push(format!("  {} {registrar}", tr("registrar :")));
+    out.push(format!(
+        "  GTK 3 : {}",
+        if gtk3 {
+            tr("appmenu-gtk-module installé")
+        } else {
+            tr("appmenu-gtk-module absent — les applications GTK 3 gardent leur menu dans leur fenêtre")
+        }
+    ));
+    out.join("\n")
 }
 
 /// Titres du premier niveau du menu `(service, path)`, lus à l'application
@@ -762,6 +991,48 @@ mod tests {
         // Réglage coupé : le nom est rendu.
         h.stop().await;
         assert_eq!(owner(&shell).await, Owner::Free);
+
+        // Abonnement retiré sans `stop` : la connexion abandonnée rend le nom.
+        let gone = zbus::Connection::session().await.unwrap();
+        let h = start(gone.clone()).await.unwrap().expect("nom libre");
+        assert_eq!(
+            owner(&shell).await,
+            owner_from(Some(std::process::id()), process_name(std::process::id()))
+        );
+        drop((h, gone));
+        let mut free = false;
+        for _ in 0..50 {
+            if owner(&shell).await == Owner::Free {
+                free = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(free, "nom gardé après l'abandon du registrar");
+    }
+
+    #[test]
+    fn rapport_du_doctor() {
+        let r = render_rapport(true, Some(&Owner::Hyprdesk), Some(2), true);
+        assert!(r.lines().next().unwrap().ends_with("activé"), "{r}");
+        assert!(r.contains("hyprdesk") && r.contains('2'), "{r}");
+        assert!(r.contains("appmenu-gtk-module installé"), "{r}");
+        let r = render_rapport(
+            true,
+            Some(&Owner::Other(Some("plasmashell".into()))),
+            None,
+            false,
+        );
+        assert!(r.contains("plasmashell") && r.contains("absent"), "{r}");
+        let r = render_rapport(false, Some(&Owner::Free), None, false);
+        assert!(r.contains("désactivé") && r.contains("Qt"), "{r}");
+        assert!(render_rapport(true, None, None, true).contains("injoignable"));
+        assert_eq!(
+            render_rapport(true, Some(&Owner::Free), None, true)
+                .lines()
+                .count(),
+            3
+        );
     }
 
     #[test]

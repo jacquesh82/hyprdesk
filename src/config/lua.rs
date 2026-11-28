@@ -2275,6 +2275,7 @@ fn hd_bar(lua: &Lua, b: &mut Builder, v: Value) -> mlua::Result<()> {
             "convex",
             "opacity",
             "shape",
+            "global_menu",
         ],
         CTX,
     )?;
@@ -2470,6 +2471,7 @@ fn hd_bar(lua: &Lua, b: &mut Builder, v: Value) -> mlua::Result<()> {
         colors,
         convex,
         shape,
+        global_menu: opt_bool(&t, "global_menu", CTX)?.unwrap_or(false),
     });
     Ok(())
 }

@@ -64,6 +64,13 @@ pub enum Request {
     Shell,
     /// Menu de l'application active, au nom de l'application (MLG-366).
     App,
+    /// Un menu exporté par l'application active (Fichier, Édition…) : le
+    /// sous-menu `id` de son menu dbusmenu (MLG-367).
+    Global {
+        service: String,
+        path: String,
+        id: i32,
+    },
     /// Menu « Aide », en dernier des titres de la barre (HIG MENU-05).
     Help,
     /// Vue étendue de la bulle qui occupe la pilule Island : son corps, ses
@@ -1130,6 +1137,12 @@ pub enum MenuSource {
     /// Menu de l'application active (`bar::appmenu`, MLG-366) : l'application
     /// lue à l'ouverture.
     App(Box<super::appmenu::Target>),
+    /// Menu exporté par l'application active (MLG-367) : un clic lui envoie
+    /// l'entrée choisie.
+    Global {
+        service: String,
+        path: String,
+    },
     /// Fin du Silence : l'action de l'entrée est son rang (`toasts::silence_command`).
     Silence,
     /// Menu contextuel d'un module de barre : les commandes du module
@@ -2238,6 +2251,7 @@ impl App {
                     | MenuSource::Windows { .. }
                     | MenuSource::Silence
                     | MenuSource::App(_)
+                    | MenuSource::Global { .. }
                     | MenuSource::Module => Task::none(),
                 };
                 Task::batch([t, self.close_popover()])
@@ -2533,6 +2547,10 @@ impl App {
             }
             MenuSource::Tray { bus, menu_path } => Task::perform(
                 async move { crate::tray::menu_event(&bus, &menu_path, action as i32).await },
+                |_| Msg::Noop,
+            ),
+            MenuSource::Global { service, path } => Task::perform(
+                async move { crate::globalmenu::activate(&service, &path, action as i32).await },
                 |_| Msg::Noop,
             ),
             MenuSource::Window { address } => Task::perform(

@@ -4,6 +4,7 @@
 //! - `surface` : la barre posée sur chaque écran (zones, modules, actions) ;
 //! - `layout` : mesure des modules, centrage et débordement ;
 //! - `menus` : menus du shell, toujours en tête de la barre ;
+//! - `globalmenu` : menus exportés par l'application active (registrar du cœur) ;
 //! - `motion` : mouvement local pendant le geste ;
 //! - `style` : rendus complets choisis par `hd.bar({ style = … })` ;
 //! - `popover` : menus déroulants qui descendent sous un module ;
@@ -13,6 +14,7 @@
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
 pub(in crate::ui) mod appmenu;
+pub(in crate::ui) mod globalmenu;
 pub(in crate::ui) mod keyboard;
 pub(in crate::ui) mod layout;
 pub(in crate::ui) mod menus;
@@ -127,6 +129,8 @@ pub enum Msg {
     Commit,
     /// Barre compacte : auto (écrans étroits ou verticaux), toujours, jamais.
     Compact(crate::config::BarCompact),
+    /// Menu global (MLG-367) : les menus exportés par l'application active.
+    GlobalMenu(bool),
     /// Éditer les modules des écrans verticaux (zones 3..=5) plutôt que l'ordinaire.
     EditPortrait(bool),
     /// Écrans verticaux : revenir aux mêmes modules que les autres.
@@ -663,6 +667,25 @@ impl App {
                     .vertical_spacing(8),
                 ),
             );
+            // Menu global (MLG-367) : la mise en garde dit pourquoi il est
+            // coupé par défaut ; l'état dit qui tient le registrar.
+            col = col.push(self.field(
+                "Menus de l'application dans la barre",
+                crate::i18n::tr("Fichier, Édition… des applications qui exportent leur menu (Qt, GTK 3, X11). Les applications Qt cachent alors leur propre barre de menus."),
+                self.focusable(
+                    self.toggle(b.global_menu)
+                        .on_toggle(|v| wrap(Msg::GlobalMenu(v))),
+                ),
+            ));
+            if b.global_menu {
+                let (state, tone) = self.global_menu_status();
+                col = col.push(
+                    text(state)
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0))
+                        .color(if tone { warn } else { dim }),
+                );
+            }
             return col.into();
         }
         let portrait = self.panel.as_ref().is_some_and(|p| p.bar.portrait);
@@ -991,6 +1014,13 @@ impl App {
                     .bar
                     .get_or_insert_with(Default::default)
                     .compact = c;
+                self.commit_reload()
+            }
+            Msg::GlobalMenu(v) => {
+                self.settings
+                    .bar
+                    .get_or_insert_with(Default::default)
+                    .global_menu = v;
                 self.commit_reload()
             }
             Msg::Margin(m) => {

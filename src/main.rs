@@ -1803,6 +1803,12 @@ fn main() -> ExitCode {
                 .map(|c| (c.general.app_scaling, c.general.hypr.env))
                 .unwrap_or_default();
             println!("\n{}", hyprdesk::scaling::rapport(&echelle, &env));
+            // menu global (MLG-367) : réglage, registrar, module GTK 3
+            let menu_global = config::lua::load_settings_only(&config_path)
+                .ok()
+                .and_then(|c| c.bar.map(|b| b.global_menu))
+                .unwrap_or(false);
+            println!("\n{}", block_on(hyprdesk::globalmenu::rapport(menu_global)));
             if doctor::essential_missing(&list) {
                 ExitCode::FAILURE
             } else {

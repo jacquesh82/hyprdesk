@@ -55,18 +55,27 @@ pub(in crate::ui) const APP: &str = "menus:app";
 
 /// Titres des menus tels que la barre les montre : le menu de l'application
 /// prend le nom de l'application de la fenêtre active (MLG-366), et se
-/// retire sans fenêtre active ; les autres, leur libellé traduit.
-pub(in crate::ui) fn live_titles(app: &App) -> Vec<(&'static str, String, popover::Request)> {
-    titles()
-        .into_iter()
-        .filter_map(|(key, label, request)| {
-            if key != APP {
-                return Some((key, crate::i18n::tr(label).to_string(), request));
-            }
-            let (class, _) = app.active_window.as_ref().filter(|(c, _)| !c.is_empty())?;
-            Some((key, super::appmenu::title(class, &app.apps), request))
-        })
-        .collect()
+/// retire sans fenêtre active ; les menus que l'application exporte
+/// (Fichier, Édition…, MLG-367) le suivent ; les autres, leur libellé
+/// traduit.
+pub(in crate::ui) fn live_titles(app: &App) -> Vec<(String, String, popover::Request)> {
+    let mut out = Vec::new();
+    for (key, label, request) in titles() {
+        if key != APP {
+            out.push((key.to_string(), crate::i18n::tr(label).to_string(), request));
+            continue;
+        }
+        let Some((class, _)) = app.active_window.as_ref().filter(|(c, _)| !c.is_empty()) else {
+            continue;
+        };
+        out.push((
+            key.to_string(),
+            super::appmenu::title(class, &app.apps),
+            request,
+        ));
+        out.extend(super::globalmenu::titles(app));
+    }
+    out
 }
 
 /// Titres des menus, dans l'ordre de la barre : clef d'ancre de la carte,

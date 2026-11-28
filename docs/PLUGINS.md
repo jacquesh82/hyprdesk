@@ -106,6 +106,20 @@ Espace ouvre le Coup d'œil, Ctrl + F cherche dans l'index des fichiers. Le
 fichier système `hyprdesk.portal` qui la déclare vient avec le paquet ;
 Réglages et `hyprdesk doctor` disent son état.
 
+**Menu global** (cœur, registrar `com.canonical.AppMenu.Registrar` ; pas
+un plugin) : `hd.bar({ global_menu = true })`, Réglages → Barre → Général,
+`config set bar.global_menu on` (désactivé par défaut : une application Qt
+qui voit le registrar cache sa propre barre de menus). Le démon tient le
+nom tant que le réglage est activé et le rend quand il est coupé
+(`src/globalmenu.rs`, table des inscriptions, menu d'une fenêtre par le
+processus de l'application) ; la barre montre, après le menu de
+l'application active, les titres du premier niveau de son menu exporté et
+leur carte, lue par le client dbusmenu de la zone de notification
+(`src/tray.rs`), raccourcis à droite (`src/ui/plugins/bar/globalmenu.rs`).
+`hyprdesk menu global:<id>` ouvre un titre. `hyprdesk doctor` dit qui tient
+le registrar, les fenêtres inscrites et l'absence de `appmenu-gtk-module`
+(GTK 3).
+
 **Emoji et symboles** (cœur, mode `:e` du lanceur ; pas un plugin) :
 `hyprdesk characters`, `keys.characters` (SUPER + CTRL + Space), menu
 « hyprdesk » de la barre. Grille par catégorie avec les récents, recherche

@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 206] = [
+const SCENES: [&str; 207] = [
     "desktop",
     "typography",
     "icons",
@@ -122,6 +122,7 @@ const SCENES: [&str; 206] = [
     "bar-menu-workspaces",
     "bar-menu-window",
     "bar-menu-help",
+    "bar-menu-global",
     "bar-bottom",
     "bar-overflow",
     "bar-majs-progression",
@@ -522,6 +523,7 @@ impl Preview {
         cfg.widgets.push(controls);
         cfg.bar = Some(BarDef {
             shape: Default::default(),
+            global_menu: false,
             monitors: None,
             position: BarPosition::Top,
             height: 44,
@@ -3041,6 +3043,69 @@ impl Preview {
                     popover::Kind::Menu {
                         entries: super::plugins::bar::menus::help_entries(),
                         source: popover::MenuSource::Shell,
+                    },
+                );
+            }
+            // Menu global (MLG-367) : l'application active exporte son menu ;
+            // ses titres suivent le menu de l'application, « Fichier » est
+            // ouvert (raccourcis à droite, une coche, une entrée grisée).
+            // Même idiome : contenu posé tel que le client dbusmenu le rend,
+            // ancre provisoire.
+            if SCENES[self.scene] == "bar-menu-global" {
+                if let Some(b) = Arc::make_mut(&mut self.app.cfg).bar.as_mut() {
+                    b.global_menu = true;
+                }
+                self.app.active_window = Some(("kate".into(), "notes.md — Kate".into()));
+                self.app.global_registry = Some(Default::default());
+                let top = |id: i32, label: &str| crate::globalmenu::TopMenu {
+                    id,
+                    label: crate::i18n::tr(label).into(),
+                    enabled: true,
+                };
+                self.app.global_menu = Some(crate::globalmenu::Menu {
+                    class: "kate".into(),
+                    service: ":1.42".into(),
+                    path: "/MenuBar/1".into(),
+                    titles: vec![
+                        top(1, "Fichier"),
+                        top(2, "Édition"),
+                        top(3, "Affichage"),
+                        top(4, "Outils"),
+                    ],
+                });
+                let item = |label: &str, detail: &str, checked, enabled, action| {
+                    crate::config::MenuEntry::Item {
+                        label: crate::i18n::tr(label).into(),
+                        detail: (!detail.is_empty()).then(|| detail.to_string()),
+                        icon: None,
+                        checked,
+                        enabled,
+                        action: Some(action),
+                        confirm: None,
+                    }
+                };
+                let entries = vec![
+                    item("Nouveau", "Ctrl+N", None, true, 10),
+                    item("Ouvrir…", "Ctrl+O", None, true, 11),
+                    item("Enregistrer", "Ctrl+S", None, false, 12),
+                    crate::config::MenuEntry::Separator,
+                    item("Barre d'état", "", Some(true), true, 13),
+                    crate::config::MenuEntry::Separator,
+                    item("Quitter", "Ctrl+Q", None, true, 14),
+                ];
+                self.app.bar_anchors.insert(
+                    (self.bar, "menus:global:1".into()),
+                    iced::Rectangle::new(iced::Point::new(96.0, 0.0), Size::new(64.0, 44.0)),
+                );
+                let _ = self.app.open_popover(
+                    self.bar,
+                    "menus:global:1".into(),
+                    popover::Kind::Menu {
+                        entries,
+                        source: popover::MenuSource::Global {
+                            service: ":1.42".into(),
+                            path: "/MenuBar/1".into(),
+                        },
                     },
                 );
             }

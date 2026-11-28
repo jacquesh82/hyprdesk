@@ -100,6 +100,23 @@ pub async fn active_window_async() -> Option<(String, String)> {
     .flatten()
 }
 
+/// Classe et processus de la fenêtre active (`hyprctl activewindow`) : le
+/// menu global retrouve par lui le menu inscrit (MLG-367).
+pub async fn active_window_pid_async() -> Option<(String, u32)> {
+    tokio::task::spawn_blocking(|| parse_active_pid(&ipc::query_json("activewindow").ok()?))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Classe et processus de la réponse de `activewindow` ; rien sans fenêtre
+/// (objet vide) ni processus.
+pub fn parse_active_pid(v: &Value) -> Option<(String, u32)> {
+    let class = v["class"].as_str().filter(|c| !c.is_empty())?;
+    let pid = v["pid"].as_u64().filter(|p| *p > 0)?;
+    Some((class.to_string(), u32::try_from(pid).ok()?))
+}
+
 /// `activewindow>>classe,titre` (le titre peut contenir des virgules).
 pub fn parse_active_window(payload: &str) -> Option<(String, String)> {
     let (class, title) = payload.split_once(',')?;
@@ -3178,6 +3195,19 @@ mod tests {
             Some(("kitty".into(), "vim a, b".into()))
         );
         assert_eq!(parse_active_window(","), None);
+    }
+
+    #[test]
+    fn processus_de_la_fenetre_active() {
+        let v: Value =
+            serde_json::from_str(r#"{"class":"org.kde.kate","title":"x","pid":4242}"#).unwrap();
+        assert_eq!(parse_active_pid(&v), Some(("org.kde.kate".into(), 4242)));
+        // Sans fenêtre active, Hyprland répond un objet vide.
+        assert_eq!(parse_active_pid(&serde_json::json!({})), None);
+        assert_eq!(
+            parse_active_pid(&serde_json::json!({"class":"kitty","pid":-1})),
+            None
+        );
     }
 
     #[test]

@@ -1199,6 +1199,11 @@ pub struct BarDef {
     /// Forme, dimensions internes, visibilité, relations aux fenêtres
     /// (MLG-277).
     pub shape: BarShape,
+    /// Menu global (MLG-367) : hyprdesk tient le registrar
+    /// `com.canonical.AppMenu.Registrar` et la barre montre les menus que
+    /// l'application active y exporte. Désactivé par défaut : une application
+    /// Qt qui voit le registrar cache sa propre barre de menus.
+    pub global_menu: bool,
 }
 
 /// Longueur de la barre le long de son bord.

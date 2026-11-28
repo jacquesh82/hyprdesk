@@ -53,6 +53,9 @@ pub struct BarSettings {
     pub convex: crate::config::ConvexDef,
     /// Forme de la barre (MLG-277).
     pub shape: crate::config::BarShape,
+    /// Menu global (MLG-367) : hyprdesk tient le registrar, la barre montre
+    /// les menus exportés par l'application active.
+    pub global_menu: bool,
 }
 
 impl crate::config::BarStyle {
@@ -90,6 +93,7 @@ impl Default for BarSettings {
             colors: Default::default(),
             convex: Default::default(),
             shape: Default::default(),
+            global_menu: false,
         }
     }
 }
@@ -430,6 +434,7 @@ impl BarSettings {
                 colors: b.colors.clone(),
                 convex: b.convex,
                 shape: b.shape,
+                global_menu: b.global_menu,
             },
         }
     }
@@ -1928,6 +1933,9 @@ impl Settings {
                 if b.compact != crate::config::BarCompact::Auto {
                     f.push(format!("compact = {}", q(b.compact.as_str())));
                 }
+                if b.global_menu {
+                    f.push("global_menu = true".into());
+                }
                 let slots: Vec<String> = crate::config::BAR_COLOR_SLOTS
                     .iter()
                     .filter_map(|(k, _)| Some(format!("{k} = {}", q(&b.colors.slot(k)?.to_text()))))
@@ -2973,6 +2981,7 @@ mod tests {
         };
         s.bar.as_mut().unwrap().position = BarPosition::Bottom;
         s.bar.as_mut().unwrap().compact = crate::config::BarCompact::Always;
+        s.bar.as_mut().unwrap().global_menu = true;
         s.bar
             .as_mut()
             .unwrap()

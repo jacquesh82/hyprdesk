@@ -335,6 +335,10 @@ pub enum Msg {
     BarOrganize,
     /// Calendrier : mois suivant (+1), précédent (-1), en cours (0).
     CalendarMonth(i32),
+    /// Registrar du menu global (MLG-367) : nom pris, inscription changée…
+    GlobalMenu(crate::globalmenu::Notice),
+    /// Menu exporté par l'application active, relu (MLG-367).
+    GlobalMenuRead(Option<crate::globalmenu::Menu>),
     /// Menu du tray relu pendant qu'il est ouvert (clé du popover, entrées).
     MenuRefreshed(String, Vec<config::MenuEntry>),
     /// Touches de modification (relâcher Alt valide le sélecteur de fenêtres).
@@ -680,6 +684,12 @@ pub struct App {
     /// redevient visible ou ferme, elle sort de là.
     urgent: HashSet<String>,
     active_window: Option<(String, String)>,
+    /// Menu global (MLG-367) : la table du registrar tenu par le démon
+    /// (réglage `bar.global_menu`), le menu exporté par l'application
+    /// active, le programme qui tient le registrar à la place de hyprdesk.
+    global_registry: Option<crate::globalmenu::Shared>,
+    global_menu: Option<crate::globalmenu::Menu>,
+    global_taken: Option<crate::globalmenu::Owner>,
     /// Arbre d'accessibilité de la page des Réglages (HIG ACC-01) : ouvert
     /// le temps d'un dessin de la page pour l'arbre, ses primitives y
     /// déposent leurs nœuds ; fermé (`None`) pendant le dessin de l'écran.
@@ -1243,6 +1253,9 @@ impl App {
             bar_preview: None,
             workspaces: Vec::new(),
             active_window: None,
+            global_registry: None,
+            global_menu: None,
+            global_taken: None,
             a11y_collect: Default::default(),
             volume: None,
             screens_off: None,
@@ -2669,12 +2682,14 @@ impl App {
         let Some(bar_id) = self.focused_bar() else {
             return Task::none();
         };
-        // Titres des menus (module `menus`) : `hyprdesk menu windows`.
-        if let Some((key, _, request)) = plugins::bar::menus::titles()
+        // Titres des menus (module `menus`) : `hyprdesk menu windows`, et
+        // ceux du menu exporté par l'application active : `hyprdesk menu
+        // global:<id>` (MLG-367).
+        if let Some((key, _, request)) = plugins::bar::menus::live_titles(self)
             .into_iter()
             .find(|(k, ..)| *k == kind || k.strip_prefix("menus:") == Some(kind))
         {
-            return Task::done(Msg::OpenPopover(bar_id, key.into(), request));
+            return Task::done(Msg::OpenPopover(bar_id, key, request));
         }
         let items: Vec<config::BarItem> = self
             .cfg
@@ -4460,6 +4475,8 @@ impl App {
             // État de Hyprland inchangé (titre de fenêtre, rafale déjà vue).
             Msg::Hypr(hypr::Update::ActiveWindow(w)) if *w == self.active_window => Damage::None,
             Msg::Hypr(hypr::Update::Workspaces(l)) if *l == self.workspaces => Damage::None,
+            Msg::GlobalMenuRead(m) if *m == self.global_menu => Damage::None,
+            Msg::GlobalMenu(crate::globalmenu::Notice::Changed) => Damage::None,
             Msg::WidgetValue(generation, id, v)
                 if *generation != self.widget_generation || self.values.get(id) == Some(v) =>
             {
@@ -4747,6 +4764,8 @@ impl App {
             }
             Msg::Hypr(hypr::Update::ActiveWindow(w)) => {
                 self.active_window = w;
+                // Menu global : celui de la nouvelle fenêtre active (MLG-367).
+                let global = self.global_menu_refresh();
                 // Focus qui suit la souris en plein bureau : Hyprland ne met au
                 // premier plan qu'au clic ; la fenêtre survolée qui prend le
                 // focus passe devant ici. Chaque événement compte : deux
@@ -4756,14 +4775,23 @@ impl App {
                     && self.focus_applied.is_some()
                     && self.cfg.general.desktop_focus.mode == crate::config::FocusMode::Mouse
                 {
-                    return Task::perform(
-                        async {
-                            let _ = tokio::task::spawn_blocking(crate::desktop_focus::raise_active)
-                                .await;
-                        },
-                        |_| Msg::Noop,
-                    );
+                    return Task::batch([
+                        global,
+                        Task::perform(
+                            async {
+                                let _ =
+                                    tokio::task::spawn_blocking(crate::desktop_focus::raise_active)
+                                        .await;
+                            },
+                            |_| Msg::Noop,
+                        ),
+                    ]);
                 }
+                global
+            }
+            Msg::GlobalMenu(n) => self.global_menu_notice(n),
+            Msg::GlobalMenuRead(m) => {
+                self.global_menu = m;
                 Task::none()
             }
             Msg::Hypr(hypr::Update::Urgent(addr)) => {
@@ -5737,6 +5765,11 @@ impl App {
                                 None => Msg::Noop,
                             },
                         )
+                    }
+                    // Menu exporté par l'application active (MLG-367) : le
+                    // sous-menu lu à l'application à chaque ouverture.
+                    popover::Request::Global { service, path, id } => {
+                        self.global_menu_open(request, bar_id, key, service, path, id)
                     }
                     // Menu contextuel d'un module de barre (HIG ENT-07) : les
                     // commandes du module, lues à l'ouverture ; hors d'un
@@ -6813,6 +6846,12 @@ impl App {
         {
             subs.push(Subscription::run(crate::panorama::cast::stream).map(Msg::Control));
         }
+        // Menu global (MLG-367) : le registrar tenu tant que le réglage est
+        // activé, que la barre soit affichée ou non ; l'abonnement retiré, le
+        // nom est rendu.
+        if self.global_menu_enabled() {
+            subs.push(Subscription::run(crate::globalmenu::stream).map(Msg::GlobalMenu));
+        }
         // Webradio : niveaux du son pour la barre « flux vocal ».
         if self.panorama.radio.is_some() {
             subs.push(
@@ -7499,6 +7538,8 @@ fn msg_name(m: &Msg) -> &'static str {
         Msg::EnterRepeat(..) => "EnterRepeat",
         Msg::CalendarMonth(..) => "CalendarMonth",
         Msg::MenuRefreshed(..) => "MenuRefreshed",
+        Msg::GlobalMenu(..) => "GlobalMenu",
+        Msg::GlobalMenuRead(..) => "GlobalMenuRead",
         Msg::Modifiers(..) => "Modifiers",
         Msg::WidgetValue(..) => "WidgetValue",
         Msg::Cursor(..) => "Cursor",
@@ -8653,6 +8694,7 @@ mod regression_tests {
         app.monitors = vec![tall, wide];
         Arc::make_mut(&mut app.cfg).bar = Some(config::BarDef {
             shape: Default::default(),
+            global_menu: false,
             monitors: None,
             position: config::BarPosition::Top,
             height: 40,

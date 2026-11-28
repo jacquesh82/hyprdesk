@@ -996,6 +996,10 @@ pub static KEYS: &[Key] = keys![
         |c| c.bar.as_ref().map(|b| b.compact.as_str().to_string()).unwrap_or_default(),
         |s, v, c| { bar(s, c).compact = choice(v, crate::config::BarCompact::parse, "auto, always, never")?; Ok(()) },
         |s| { if let Some(b) = s.bar.as_mut() { b.compact = Default::default(); } };
+    "bar.global_menu", "bar", "on | off — menu global : les menus exportés par l'application active dans la barre (les applications Qt cachent alors leur barre de menus)",
+        |c| c.bar.as_ref().map(|b| on_off(b.global_menu)).unwrap_or_default(),
+        |s, v, c| { bar(s, c).global_menu = parse_bool(v)?; Ok(()) },
+        |s| { if let Some(b) = s.bar.as_mut() { b.global_menu = false; } };
     "bar.convex.frame_width", "bar", "0..20 — épaisseur du cadre Convex (px)",
         |c| c.bar.as_ref().map(|b| b.convex.frame_width.to_string()).unwrap_or_default(),
         |s,v,c| { bar(s,c).convex.frame_width=number(v,0u16,20)?; Ok(()) },
