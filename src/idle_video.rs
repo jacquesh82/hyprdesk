@@ -23,12 +23,20 @@ use std::collections::HashMap;
 
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
-use crate::widgets::media::{percent_decode, player_props, players, MPRIS_PREFIX};
+use crate::widgets::media::{MPRIS_PREFIX, percent_decode, player_props, players};
 
 /// Lecteurs qui ne jouent que des vidéos (d'après le nom court de leur bus :
 /// `org.mpris.MediaPlayer2.mpv` → `mpv`).
 pub const LECTEURS_VIDÉO: &[&str] = &[
-    "mpv", "vlc", "celluloid", "smplayer", "haruna", "totem", "kodi", "dragon", "mpc-qt",
+    "mpv",
+    "vlc",
+    "celluloid",
+    "smplayer",
+    "haruna",
+    "totem",
+    "kodi",
+    "dragon",
+    "mpc-qt",
 ];
 
 /// Navigateurs : leur MPRIS dit « Playing » pour une vidéo comme pour une
@@ -37,8 +45,16 @@ pub const LECTEURS_VIDÉO: &[&str] = &[
 /// musique dédiée garde son lecteur et son nom de bus dédiés, qu'on ne
 /// compte pas. Le réglage `idle_video` coupe la retenue si elle gêne.
 pub const NAVIGATEURS: &[&str] = &[
-    "brave", "chrome", "chromium", "firefox", "epiphany", "vivaldi", "msedge", "opera",
-    "qutebrowser", "falkon",
+    "brave",
+    "chrome",
+    "chromium",
+    "firefox",
+    "epiphany",
+    "vivaldi",
+    "msedge",
+    "opera",
+    "qutebrowser",
+    "falkon",
 ];
 
 /// Miroir des lecteurs (`playerctl`), qui répète les métadonnées du lecteur
@@ -185,12 +201,10 @@ mod tests {
         let mut p = HashMap::new();
         p.insert("PlaybackStatus".into(), OwnedValue::from(Str::from(statut)));
         if let Some(u) = url {
-            let m: HashMap<String, OwnedValue> = [(
-                "xesam:url".to_string(),
-                OwnedValue::from(Str::from(u)),
-            )]
-            .into_iter()
-            .collect();
+            let m: HashMap<String, OwnedValue> =
+                [("xesam:url".to_string(), OwnedValue::from(Str::from(u)))]
+                    .into_iter()
+                    .collect();
             p.insert("Metadata".into(), OwnedValue::from(m));
         }
         p
@@ -224,7 +238,10 @@ mod tests {
     fn navigateur_retient() {
         let p = props("Playing", None);
         assert!(lecture_de("org.mpris.MediaPlayer2.brave", &p));
-        assert!(lecture_de("org.mpris.MediaPlayer2.firefox.instance_1_23", &p));
+        assert!(lecture_de(
+            "org.mpris.MediaPlayer2.firefox.instance_1_23",
+            &p
+        ));
     }
 
     #[test]
@@ -238,7 +255,9 @@ mod tests {
     fn adresse_fichier_vidéo_reconnue() {
         assert!(adresse_vidéo("file:///home/j/Films/le%20film.mkv"));
         assert!(adresse_vidéo("file:///v/vid.MP4"));
-        assert!(adresse_vidéo("https://exemple.tld/v/video.webm?token=1#t=3"));
+        assert!(adresse_vidéo(
+            "https://exemple.tld/v/video.webm?token=1#t=3"
+        ));
         assert!(!adresse_vidéo("file:///home/j/Musique/air.flac"));
         assert!(!adresse_vidéo("https://exemple.tld/radio/stream"));
         assert!(!adresse_vidéo("file:///home/j/sans.extension"));
@@ -260,7 +279,9 @@ mod tests {
     fn trace_de_navigateur_reconnue() {
         // Le cas réel : Brave joue, playerctld répète — sans adresse, mais
         // avec le chemin de trace du navigateur.
-        assert!(trace_navigateur("/com/brave/MediaPlayer2/TrackList/TrackF22A"));
+        assert!(trace_navigateur(
+            "/com/brave/MediaPlayer2/TrackList/TrackF22A"
+        ));
         assert!(trace_navigateur("/org/chromium/MediaSession/1"));
         assert!(!trace_navigateur("/com/spotify/track/9"));
         assert!(!trace_navigateur("/org/mpris/MediaPlayer2/mpv"));

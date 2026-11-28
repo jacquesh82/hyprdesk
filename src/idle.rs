@@ -79,25 +79,23 @@ pub fn conf(c: &IdleCfg, lock: &str, video: Option<&str>, video_lock: Option<&st
          }}\n",
         on = dpms("enable"),
     );
-    let mut listener = |retien: Option<&str>,
-                        timeout: u32,
-                        on_timeout: String,
-                        on_resume: Option<String>| {
-        if timeout == 0 {
-            return;
-        }
-        out.push_str(&format!("\nlistener {{\n    timeout = {timeout}\n"));
-        if let Some(condition) = retien {
-            out.push_str(&format!(
-                "    condition_cmd = {condition}\n    condition_retry = {REPRISE}\n"
-            ));
-        }
-        out.push_str(&format!("    on-timeout = {on_timeout}\n"));
-        if let Some(r) = on_resume {
-            out.push_str(&format!("    on-resume = {r}\n"));
-        }
-        out.push_str("}\n");
-    };
+    let mut listener =
+        |retien: Option<&str>, timeout: u32, on_timeout: String, on_resume: Option<String>| {
+            if timeout == 0 {
+                return;
+            }
+            out.push_str(&format!("\nlistener {{\n    timeout = {timeout}\n"));
+            if let Some(condition) = retien {
+                out.push_str(&format!(
+                    "    condition_cmd = {condition}\n    condition_retry = {REPRISE}\n"
+                ));
+            }
+            out.push_str(&format!("    on-timeout = {on_timeout}\n"));
+            if let Some(r) = on_resume {
+                out.push_str(&format!("    on-resume = {r}\n"));
+            }
+            out.push_str("}\n");
+        };
     // Assombrir : luminosité de l'écran réduite (brightnessctl), puis rendue.
     listener(
         video,
@@ -249,7 +247,12 @@ mod tests {
             ..Default::default()
         };
         let video = "! '/opt/hyprdesk bin/hyprdesk-idle-video'";
-        let s = conf(&c, "'/opt/hyprdesk bin/hyprdesk-lock'", Some(video), Some(video));
+        let s = conf(
+            &c,
+            "'/opt/hyprdesk bin/hyprdesk-lock'",
+            Some(video),
+            Some(video),
+        );
         assert!(s.contains("lock_cmd = '/opt/hyprdesk bin/hyprdesk-lock'\n"));
         assert!(s.contains("before_sleep_cmd = loginctl lock-session"));
         // La veille attend que le verrou soit affiché sur chaque écran.
@@ -318,10 +321,7 @@ mod tests {
             "{s}"
         );
         let sans = conf(&c, "'lock'", None, None);
-        assert!(
-            !sans.contains("condition_cmd"),
-            "réglage coupé : {sans}"
-        );
+        assert!(!sans.contains("condition_cmd"), "réglage coupé : {sans}");
     }
 
     #[test]
