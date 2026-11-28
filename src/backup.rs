@@ -1,0 +1,1372 @@
+//! Sauvegarde des données façon Time Machine (MLG-374) : le dossier
+//! personnel copié par `restic` vers un disque externe, un dossier ou un
+//! serveur SFTP, à l'heure ou chaque jour.
+//!
+//! Service du cœur : la page Réglages → Sauvegarde et le module de barre ne
+//! font que lire son état et le commander.
+//!
+//! - **Destination** : un chemin ou `sftp:utilisateur@hôte:/chemin`. Un chemin
+//!   sous `/run/media`, `/media` ou `/mnt` est un disque amovible : tant qu'il
+//!   n'est pas monté, la sauvegarde attend son retour sans se dire en échec.
+//! - **Mot de passe** du dépôt (chiffré par restic) : dans le trousseau
+//!   (Secret Service, `secret-tool`, attributs `service=hyprdesk-backup` et
+//!   `repository=repo-<empreinte>`), lu par restic au moyen de
+//!   `RESTIC_PASSWORD_COMMAND`. Jamais écrit en clair.
+//! - **Planification** : minuteur systemd utilisateur `hyprdesk-backup.timer`
+//!   (`Persistent=true`), qui lance `hyprdesk backup run`.
+//! - **Rétention** : après chaque copie, `forget --prune` garde des copies
+//!   horaires, quotidiennes et hebdomadaires (24, 30 et 52 par défaut).
+//! - **Exclusions** : caches (`~/.cache` et tout dossier marqué
+//!   `CACHEDIR.TAG`, dont les `target/` de cargo), corbeille, `node_modules`,
+//!   environnements Python, stockage des conteneurs, tout dossier qui
+//!   contient `.nobackup`, plus celles de l'utilisateur.
+//! - **État** : `$XDG_STATE_HOME/hyprdesk/backup/state.json` (en cours et sa
+//!   progression, dernière réussite, dernier échec, attente du disque).
+//!
+//! Ce fichier tient d'abord la logique pure : arguments et environnement de
+//! restic, lecture de ses sorties `--json` et de ses codes de sortie, état et
+//! résumé, unités systemd, nom d'un élément restauré.
+
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, FixedOffset, TimeZone};
+use serde::{Deserialize, Serialize};
+
+/// Étiquette des instantanés de hyprdesk (les autres ne sont pas touchés).
+pub const TAG: &str = "hyprdesk";
+/// Service des entrées du trousseau.
+pub const KEYRING_SERVICE: &str = "hyprdesk-backup";
+/// Nom des unités systemd (`.service`, `.timer`).
+pub const UNIT: &str = "hyprdesk-backup";
+/// Marque d'un dossier à ne pas sauvegarder.
+pub const NOBACKUP: &str = ".nobackup";
+
+/// Racines des disques amovibles.
+const REMOVABLE_ROOTS: &[&str] = &["/run/media/", "/media/", "/mnt/"];
+
+/// Exclusions par défaut : `~/` est le dossier personnel, un motif sans `/`
+/// vaut à toute profondeur (règle de restic).
+pub const DEFAULT_EXCLUDES: &[&str] = &[
+    "~/.cache",
+    "~/.local/share/Trash",
+    "~/.local/state/hyprdesk/backup",
+    "~/.local/share/containers/storage",
+    "~/.local/share/Steam/steamapps",
+    "~/.var/app/*/cache",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+];
+
+// ---------------------------------------------------------------------------
+// Destination
+
+/// Où va la sauvegarde.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    /// Disque amovible (chemin sous `/run/media`, `/media`, `/mnt`).
+    Disk(PathBuf),
+    /// Dossier local.
+    Folder(PathBuf),
+    /// Serveur SFTP : `sftp:utilisateur@hôte:/chemin`.
+    Sftp(String),
+}
+
+/// La destination peut-elle recevoir une copie maintenant ?
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Availability {
+    Ready,
+    /// Disque amovible non monté : on attend son retour.
+    DiskAbsent,
+    /// Serveur distant : on ne le saura qu'en essayant.
+    Remote,
+}
+
+impl Destination {
+    /// Destination d'un réglage (`None` : aucune, la sauvegarde est coupée).
+    /// `~/` est le dossier personnel.
+    pub fn parse(s: &str, home: &Path) -> Option<Destination> {
+        let s = s.trim();
+        if s.is_empty() {
+            return None;
+        }
+        if let Some(rest) = s.strip_prefix("sftp:") {
+            return (!rest.is_empty()).then(|| Destination::Sftp(s.to_string()));
+        }
+        let p = expand(s, home);
+        if !p.is_absolute() {
+            return None;
+        }
+        let text = p.to_string_lossy();
+        if REMOVABLE_ROOTS.iter().any(|r| text.starts_with(r)) {
+            Some(Destination::Disk(p))
+        } else {
+            Some(Destination::Folder(p))
+        }
+    }
+
+    /// Dépôt au sens de restic (`RESTIC_REPOSITORY`).
+    pub fn repository(&self) -> String {
+        match self {
+            Destination::Disk(p) | Destination::Folder(p) => p.to_string_lossy().into_owned(),
+            Destination::Sftp(s) => s.clone(),
+        }
+    }
+
+    pub fn removable(&self) -> bool {
+        matches!(self, Destination::Disk(_))
+    }
+
+    /// Disponibilité d'après les montages (`/proc/self/mounts`).
+    pub fn availability(&self, mounts: &str) -> Availability {
+        match self {
+            Destination::Sftp(_) => Availability::Remote,
+            Destination::Folder(_) => Availability::Ready,
+            Destination::Disk(p) => match mount_of(p, mounts) {
+                Some(m) if REMOVABLE_ROOTS.iter().any(|r| m.starts_with(r)) => Availability::Ready,
+                _ => Availability::DiskAbsent,
+            },
+        }
+    }
+}
+
+/// `~` et `~/…` vers le dossier personnel.
+pub fn expand(s: &str, home: &Path) -> PathBuf {
+    if s == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = s.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(s)
+    }
+}
+
+/// Champ de `/proc/self/mounts` (espaces et autres écrits `\040`…).
+fn unescape_mount(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\'
+            && i + 3 < b.len()
+            && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
+        {
+            let v = (b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0');
+            out.push(v);
+            i += 4;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Point de montage qui porte `path` : le plus long qui en est un préfixe.
+pub fn mount_of(path: &Path, mounts: &str) -> Option<String> {
+    mounts
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .map(unescape_mount)
+        .filter(|m| path.starts_with(m))
+        .max_by_key(|m| m.len())
+}
+
+// ---------------------------------------------------------------------------
+// Réglages
+
+/// Fréquence des copies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Schedule {
+    /// À la demande seulement.
+    Off,
+    #[default]
+    Hourly,
+    Daily,
+}
+
+impl Schedule {
+    pub const ALL: &[&str] = &["off", "hourly", "daily"];
+
+    pub fn parse(s: &str) -> Option<Schedule> {
+        match s.trim() {
+            "off" => Some(Schedule::Off),
+            "hourly" => Some(Schedule::Hourly),
+            "daily" => Some(Schedule::Daily),
+            _ => None,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Schedule::Off => "off",
+            Schedule::Hourly => "hourly",
+            Schedule::Daily => "daily",
+        }
+    }
+
+    /// Intervalle entre deux copies (secondes).
+    pub fn period(self) -> Option<i64> {
+        match self {
+            Schedule::Off => None,
+            Schedule::Hourly => Some(3600),
+            Schedule::Daily => Some(86_400),
+        }
+    }
+
+    /// `OnCalendar=` du minuteur.
+    pub fn on_calendar(self) -> Option<&'static str> {
+        match self {
+            Schedule::Off => None,
+            Schedule::Hourly => Some("hourly"),
+            Schedule::Daily => Some("daily"),
+        }
+    }
+}
+
+/// Rétention : nombre de copies gardées par période.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keep {
+    pub hourly: u32,
+    pub daily: u32,
+    pub weekly: u32,
+}
+
+impl Default for Keep {
+    fn default() -> Self {
+        Keep {
+            hourly: 24,
+            daily: 30,
+            weekly: 52,
+        }
+    }
+}
+
+/// Réglages de la sauvegarde.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Options {
+    /// Chemin ou `sftp:…` ; vide : aucune sauvegarde.
+    pub destination: String,
+    /// Dossiers sauvegardés ; vide : le dossier personnel.
+    pub sources: Vec<String>,
+    /// Exclusions de l'utilisateur, en plus de `DEFAULT_EXCLUDES`.
+    pub exclude: Vec<String>,
+    pub schedule: Schedule,
+    pub keep: Keep,
+}
+
+/// Liste d'un réglage texte : séparée par des virgules ou des retours.
+pub fn split_list(s: &str) -> Vec<String> {
+    s.split([',', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+impl Options {
+    pub fn destination(&self, home: &Path) -> Option<Destination> {
+        Destination::parse(&self.destination, home)
+    }
+
+    /// Dossiers à copier, chemins absolus (le dossier personnel par défaut).
+    pub fn source_paths(&self, home: &Path) -> Vec<PathBuf> {
+        let v: Vec<PathBuf> = self
+            .sources
+            .iter()
+            .map(|s| expand(s.trim(), home))
+            .filter(|p| p.is_absolute())
+            .collect();
+        if v.is_empty() {
+            vec![home.to_path_buf()]
+        } else {
+            v
+        }
+    }
+
+    /// Contenu du fichier d'exclusions (`--exclude-file`), une ligne par motif.
+    pub fn exclude_file(&self, home: &Path) -> String {
+        let mut out = String::from("# Écrit par hyprdesk (sauvegarde) : refait à chaque copie.\n");
+        let mut seen: Vec<String> = Vec::new();
+        for e in DEFAULT_EXCLUDES
+            .iter()
+            .map(|s| s.to_string())
+            .chain(self.exclude.iter().cloned())
+        {
+            let e = e.trim();
+            if e.is_empty() {
+                continue;
+            }
+            let line = if e == "~" || e.starts_with("~/") {
+                expand(e, home).to_string_lossy().into_owned()
+            } else {
+                e.to_string()
+            };
+            if !seen.contains(&line) {
+                out.push_str(&line);
+                out.push('\n');
+                seen.push(line);
+            }
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Arguments et environnement de restic
+
+pub fn init_args() -> Vec<String> {
+    vec!["init".into(), "--json".into()]
+}
+
+/// `restic backup` : sources, étiquette, exclusions.
+pub fn backup_args(o: &Options, home: &Path, exclude_file: &Path) -> Vec<String> {
+    let mut v: Vec<String> = [
+        "backup",
+        "--json",
+        "--tag",
+        TAG,
+        "--exclude-caches",
+        "--exclude-if-present",
+        NOBACKUP,
+        "--exclude-file",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    v.push(exclude_file.to_string_lossy().into_owned());
+    v.extend(
+        o.source_paths(home)
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned()),
+    );
+    v
+}
+
+/// `restic forget --prune` selon la rétention (au moins la dernière copie).
+pub fn forget_args(k: Keep) -> Vec<String> {
+    let mut v: Vec<String> = ["forget", "--json", "--tag", TAG]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    for (flag, n) in [
+        ("--keep-hourly", k.hourly),
+        ("--keep-daily", k.daily),
+        ("--keep-weekly", k.weekly),
+    ] {
+        if n > 0 {
+            v.push(flag.into());
+            v.push(n.to_string());
+        }
+    }
+    if k.hourly == 0 && k.daily == 0 && k.weekly == 0 {
+        v.push("--keep-last".into());
+        v.push("1".into());
+    }
+    v.push("--prune".into());
+    v
+}
+
+pub fn snapshots_args() -> Vec<String> {
+    ["snapshots", "--json", "--tag", TAG]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Contenu d'un dossier d'un instantané (le dossier et ses enfants directs).
+pub fn ls_args(snapshot: &str, dir: &Path) -> Vec<String> {
+    vec![
+        "ls".into(),
+        "--json".into(),
+        snapshot.into(),
+        dir.to_string_lossy().into_owned(),
+    ]
+}
+
+/// Restaure `path` de l'instantané sous `target` (chemin complet recréé).
+pub fn restore_args(snapshot: &str, path: &Path, target: &Path) -> Vec<String> {
+    vec![
+        "restore".into(),
+        "--json".into(),
+        snapshot.into(),
+        "--target".into(),
+        target.to_string_lossy().into_owned(),
+        "--include".into(),
+        path.to_string_lossy().into_owned(),
+    ]
+}
+
+/// Empreinte stable d'un dépôt (FNV-1a 64 bits) : attribut du trousseau
+/// sans caractère à protéger dans `RESTIC_PASSWORD_COMMAND`.
+pub fn fingerprint(repo: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in repo.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("repo-{h:016x}")
+}
+
+/// Attributs de l'entrée du trousseau d'un dépôt.
+pub fn keyring_attrs(repo: &str) -> [String; 4] {
+    [
+        "service".into(),
+        KEYRING_SERVICE.into(),
+        "repository".into(),
+        fingerprint(repo),
+    ]
+}
+
+/// Commande qui donne le mot de passe à restic.
+pub fn password_command(repo: &str) -> String {
+    format!("secret-tool lookup {}", keyring_attrs(repo).join(" "))
+}
+
+/// Environnement de restic pour ce dépôt (progression toutes les 2 s).
+pub fn env(repo: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("RESTIC_REPOSITORY", repo.to_string()),
+        ("RESTIC_PASSWORD_COMMAND", password_command(repo)),
+        ("RESTIC_PROGRESS_FPS", "0.5".into()),
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Sorties de restic
+
+/// Bilan d'une copie (`message_type = summary`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BackupSummary {
+    pub snapshot_id: String,
+    pub files_new: u64,
+    pub files_changed: u64,
+    pub files_unmodified: u64,
+    pub data_added: u64,
+    pub total_files: u64,
+    pub total_bytes: u64,
+    pub duration: f64,
+}
+
+/// Une ligne de `restic backup --json`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Status {
+        /// 0 à 1.
+        percent: f64,
+        files_done: u64,
+        total_files: u64,
+        bytes_done: u64,
+        total_bytes: u64,
+        seconds_remaining: Option<u64>,
+    },
+    /// Fichier illisible : la copie continue.
+    Error {
+        item: String,
+        message: String,
+    },
+    Summary(BackupSummary),
+    /// Erreur fatale (`exit_error`).
+    Exit {
+        code: i32,
+        message: String,
+    },
+    Other,
+}
+
+fn u(v: &serde_json::Value, k: &str) -> u64 {
+    v.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0)
+}
+
+fn s(v: &serde_json::Value, k: &str) -> String {
+    v.get(k)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Lit une ligne de `restic … --json` (`None` : pas du JSON).
+pub fn parse_event(line: &str) -> Option<Event> {
+    let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    Some(match v.get("message_type").and_then(|t| t.as_str()) {
+        Some("status") => Event::Status {
+            percent: v
+                .get("percent_done")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0),
+            files_done: u(&v, "files_done"),
+            total_files: u(&v, "total_files"),
+            bytes_done: u(&v, "bytes_done"),
+            total_bytes: u(&v, "total_bytes"),
+            seconds_remaining: v.get("seconds_remaining").and_then(|x| x.as_u64()),
+        },
+        Some("error") => Event::Error {
+            item: s(&v, "item"),
+            message: v
+                .get("error")
+                .map(|e| s(e, "message"))
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| s(&v, "message")),
+        },
+        Some("summary") => Event::Summary(BackupSummary {
+            snapshot_id: s(&v, "snapshot_id"),
+            files_new: u(&v, "files_new"),
+            files_changed: u(&v, "files_changed"),
+            files_unmodified: u(&v, "files_unmodified"),
+            data_added: u(&v, "data_added"),
+            total_files: u(&v, "total_files_processed"),
+            total_bytes: u(&v, "total_bytes_processed"),
+            duration: v
+                .get("total_duration")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0),
+        }),
+        Some("exit_error") => Event::Exit {
+            code: v.get("code").and_then(|c| c.as_i64()).unwrap_or(1) as i32,
+            message: s(&v, "message"),
+        },
+        _ => Event::Other,
+    })
+}
+
+/// Un instantané du dépôt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    pub id: String,
+    pub short_id: String,
+    pub time: DateTime<FixedOffset>,
+    pub paths: Vec<String>,
+    pub hostname: String,
+    pub files: u64,
+    pub bytes: u64,
+}
+
+/// `restic snapshots --json`, du plus ancien au plus récent.
+pub fn parse_snapshots(json: &str) -> Vec<Snapshot> {
+    let Ok(serde_json::Value::Array(list)) = serde_json::from_str(json.trim()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Snapshot> = list
+        .iter()
+        .filter_map(|v| {
+            let time = DateTime::parse_from_rfc3339(v.get("time")?.as_str()?).ok()?;
+            let summary = v.get("summary");
+            Some(Snapshot {
+                id: s(v, "id"),
+                short_id: s(v, "short_id"),
+                time,
+                paths: v
+                    .get("paths")
+                    .and_then(|p| p.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                hostname: s(v, "hostname"),
+                files: summary.map_or(0, |x| u(x, "total_files_processed")),
+                bytes: summary.map_or(0, |x| u(x, "total_bytes_processed")),
+            })
+        })
+        .collect();
+    out.sort_by_key(|s| s.time);
+    out
+}
+
+/// Nature d'un élément d'un instantané.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeKind {
+    File,
+    Dir,
+    Symlink,
+    Other,
+}
+
+/// Un élément d'un instantané (`restic ls --json`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    pub name: String,
+    pub kind: NodeKind,
+    pub path: PathBuf,
+    pub size: u64,
+    pub mtime: Option<DateTime<FixedOffset>>,
+}
+
+/// Nœuds de `restic ls --json` (la ligne de l'instantané est sautée).
+pub fn parse_ls(ndjson: &str) -> Vec<Node> {
+    ndjson
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l.trim()).ok())
+        .filter(|v| v.get("struct_type").and_then(|t| t.as_str()) == Some("node"))
+        .map(|v| Node {
+            name: s(&v, "name"),
+            kind: match v.get("type").and_then(|t| t.as_str()) {
+                Some("file") => NodeKind::File,
+                Some("dir") => NodeKind::Dir,
+                Some("symlink") => NodeKind::Symlink,
+                _ => NodeKind::Other,
+            },
+            path: PathBuf::from(s(&v, "path")),
+            size: u(&v, "size"),
+            mtime: v
+                .get("mtime")
+                .and_then(|t| t.as_str())
+                .and_then(|t| DateTime::parse_from_rfc3339(t).ok()),
+        })
+        .collect()
+}
+
+/// Enfants directs de `dir`, dossiers d'abord puis par nom.
+pub fn children<'a>(nodes: &'a [Node], dir: &Path) -> Vec<&'a Node> {
+    let mut v: Vec<&Node> = nodes
+        .iter()
+        .filter(|n| n.path.parent() == Some(dir))
+        .collect();
+    v.sort_by(|a, b| {
+        (a.kind != NodeKind::Dir, a.name.to_lowercase())
+            .cmp(&(b.kind != NodeKind::Dir, b.name.to_lowercase()))
+    });
+    v
+}
+
+/// Sens d'un code de sortie de restic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    Ok,
+    /// Copie faite, mais des fichiers n'ont pas pu être lus.
+    Partial,
+    NoRepository,
+    Locked,
+    WrongPassword,
+    Interrupted,
+    Fatal(i32),
+}
+
+impl Exit {
+    pub fn of(code: Option<i32>) -> Exit {
+        match code {
+            Some(0) => Exit::Ok,
+            Some(3) => Exit::Partial,
+            Some(10) => Exit::NoRepository,
+            Some(11) => Exit::Locked,
+            Some(12) => Exit::WrongPassword,
+            Some(130) | None => Exit::Interrupted,
+            Some(c) => Exit::Fatal(c),
+        }
+    }
+
+    /// Une copie a été écrite.
+    pub fn saved(self) -> bool {
+        matches!(self, Exit::Ok | Exit::Partial)
+    }
+
+    /// Ce qu'on dit à l'utilisateur (`detail` : message de restic).
+    pub fn message(self, detail: &str) -> String {
+        let detail = detail
+            .trim()
+            .trim_start_matches("Fatal:")
+            .trim()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        match self {
+            Exit::Ok => crate::i18n::tr("Sauvegarde faite").to_string(),
+            Exit::Partial => {
+                crate::i18n::tr("Sauvegarde faite, mais des fichiers n'ont pas pu être lus")
+                    .to_string()
+            }
+            Exit::NoRepository => crate::i18n::tr(
+                "Aucun dépôt à cette destination : créez-le dans Réglages → Sauvegarde",
+            )
+            .to_string(),
+            Exit::Locked => crate::i18n::tr(
+                "Dépôt occupé par une autre sauvegarde ; nouvel essai à la prochaine heure",
+            )
+            .to_string(),
+            Exit::WrongPassword => crate::i18n::tr(
+                "Mot de passe du dépôt refusé : celui du trousseau ne correspond pas",
+            )
+            .to_string(),
+            Exit::Interrupted => crate::i18n::tr("Sauvegarde interrompue").to_string(),
+            Exit::Fatal(_) if !detail.is_empty() => {
+                crate::tr!("Échec de la sauvegarde : {e}", e = detail)
+            }
+            Exit::Fatal(c) => crate::tr!("Échec de la sauvegarde (code {c})", c = c),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// État
+
+/// Copie en cours.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Running {
+    pub pid: u32,
+    /// Horodatage Unix du début.
+    pub started: i64,
+    /// 0 à 1.
+    #[serde(default)]
+    pub percent: f64,
+}
+
+/// Dernier échec.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Failure {
+    pub at: i64,
+    pub message: String,
+}
+
+/// État partagé par la barre, les Réglages et `doctor` (`state.json`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<Running>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_success: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_snapshot: Option<String>,
+    /// Octets ajoutés au dépôt par la dernière copie.
+    #[serde(default)]
+    pub last_added: u64,
+    /// Fichiers illisibles à la dernière copie.
+    #[serde(default)]
+    pub last_unreadable: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_failure: Option<Failure>,
+    /// Dernière copie sautée faute de disque.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<i64>,
+}
+
+impl State {
+    pub fn parse(json: &str) -> State {
+        serde_json::from_str(json).unwrap_or_default()
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".into())
+    }
+}
+
+/// Ce que la barre et les Réglages disent de la sauvegarde.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Summary {
+    /// Aucune destination choisie.
+    Unconfigured,
+    Running {
+        percent: f64,
+    },
+    /// Le dernier essai a échoué.
+    Failed {
+        at: i64,
+        message: String,
+    },
+    /// Disque absent depuis la dernière copie.
+    Waiting {
+        last: Option<i64>,
+    },
+    /// Jamais sauvegardé.
+    Never,
+    /// Dernière copie plus vieille que deux périodes.
+    Late {
+        last: i64,
+    },
+    UpToDate {
+        last: i64,
+    },
+}
+
+/// Résumé de l'état ; `alive` dit si le processus d'une copie tourne encore
+/// (sinon elle a été interrompue sans finir d'écrire l'état).
+pub fn summarize(
+    st: &State,
+    configured: bool,
+    schedule: Schedule,
+    now: i64,
+    alive: impl Fn(u32) -> bool,
+) -> Summary {
+    if !configured {
+        return Summary::Unconfigured;
+    }
+    if let Some(r) = &st.running
+        && alive(r.pid)
+    {
+        return Summary::Running { percent: r.percent };
+    }
+    let last = st.last_success;
+    if let Some(f) = &st.last_failure
+        && last.is_none_or(|l| f.at > l)
+    {
+        return Summary::Failed {
+            at: f.at,
+            message: f.message.clone(),
+        };
+    }
+    if let Some(w) = st.waiting
+        && last.is_none_or(|l| w > l)
+    {
+        return Summary::Waiting { last };
+    }
+    let Some(last) = last else {
+        return Summary::Never;
+    };
+    match schedule.period() {
+        Some(p) if now - last > 2 * p => Summary::Late { last },
+        _ => Summary::UpToDate { last },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unités systemd
+
+/// Argument d'`ExecStart=` : `%` doublé, guillemets si nécessaire.
+fn exec_arg(s: &str) -> String {
+    let s = s.replace('%', "%%");
+    if s.chars()
+        .any(|c| c.is_whitespace() || c == '"' || c == '\\' || c == '\'')
+    {
+        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        s
+    }
+}
+
+/// `hyprdesk-backup.service` : une copie, en priorité basse.
+pub fn service_unit(exe: &str) -> String {
+    format!(
+        "# Écrit par hyprdesk (Réglages → Sauvegarde) : refait quand la sauvegarde change.\n\
+         [Unit]\n\
+         Description=hyprdesk : sauvegarde des données (restic)\n\
+         \n\
+         [Service]\n\
+         Type=oneshot\n\
+         ExecStart={} backup run --scheduled\n\
+         Nice=10\n\
+         IOSchedulingClass=idle\n",
+        exec_arg(exe)
+    )
+}
+
+/// `hyprdesk-backup.timer` (`None` : pas de minuteur, copies à la demande).
+pub fn timer_unit(s: Schedule) -> Option<String> {
+    let cal = s.on_calendar()?;
+    Some(format!(
+        "# Écrit par hyprdesk (Réglages → Sauvegarde) : refait quand la sauvegarde change.\n\
+         [Unit]\n\
+         Description=hyprdesk : sauvegarde des données ({id})\n\
+         \n\
+         [Timer]\n\
+         OnCalendar={cal}\n\
+         Persistent=true\n\
+         RandomizedDelaySec=2min\n\
+         \n\
+         [Install]\n\
+         WantedBy=timers.target\n",
+        id = s.id()
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// Mot de passe et restauration
+
+/// Lettres d'un mot de passe tiré au hasard (sans 0/O, 1/l/I).
+const ALPHABET: &[u8] = b"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/// Mot de passe de dépôt : 6 groupes de 5 lettres (environ 175 bits).
+pub fn generate_password(rng: &mut impl rand::Rng) -> String {
+    (0..6)
+        .map(|_| {
+            (0..5)
+                .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// Nom d'un élément restauré à côté de l'original, jamais par-dessus :
+/// « rapport (sauvegarde du 2026-11-28 18h04).pdf », numéroté s'il existe déjà.
+pub fn restore_name<Tz: TimeZone>(
+    original: &Path,
+    is_dir: bool,
+    when: &DateTime<Tz>,
+    exists: impl Fn(&Path) -> bool,
+) -> PathBuf
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let name = original
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // Extension gardée pour un fichier (pas pour « .bashrc » ni un dossier).
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if !is_dir && i > 0 => (name[..i].to_string(), name[i..].to_string()),
+        _ => (name.clone(), String::new()),
+    };
+    let date = when.format("%Y-%m-%d %Hh%M").to_string();
+    let label = crate::tr!("sauvegarde du {d}", d = date);
+    let parent = original.parent().unwrap_or(Path::new("/"));
+    let mut n = 1;
+    loop {
+        let suffix = if n == 1 {
+            format!(" ({label})")
+        } else {
+            format!(" ({label}, {n})")
+        };
+        let p = parent.join(format!("{stem}{suffix}{ext}"));
+        if !exists(&p) {
+            return p;
+        }
+        n += 1;
+    }
+}
+
+/// Dossier de l'état : `$XDG_STATE_HOME/hyprdesk/backup`.
+pub fn state_dir() -> PathBuf {
+    crate::history::state_dir()
+        .parent()
+        .map(|p| p.join("backup"))
+        .unwrap_or_else(|| PathBuf::from("backup"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MOUNTS: &str = "/dev/nvme0n1p2 / ext4 rw,relatime 0 0\n\
+        tmpfs /run tmpfs rw 0 0\n\
+        /dev/sdb1 /run/media/jacques/Mon\\040Disque exfat rw 0 0\n\
+        /dev/sdc1 /mnt/sauve ext4 rw 0 0\n";
+
+    fn home() -> PathBuf {
+        PathBuf::from("/home/u")
+    }
+
+    #[test]
+    fn destinations() {
+        let h = home();
+        assert_eq!(Destination::parse("  ", &h), None);
+        assert_eq!(Destination::parse("relatif/x", &h), None);
+        assert_eq!(Destination::parse("sftp:", &h), None);
+        assert_eq!(
+            Destination::parse("sftp:u@nas:/srv/sauve", &h),
+            Some(Destination::Sftp("sftp:u@nas:/srv/sauve".into()))
+        );
+        assert_eq!(
+            Destination::parse("~/Sauvegardes", &h),
+            Some(Destination::Folder("/home/u/Sauvegardes".into()))
+        );
+        let d = Destination::parse("/run/media/jacques/Mon Disque/hyprdesk", &h).unwrap();
+        assert!(d.removable());
+        assert_eq!(d.repository(), "/run/media/jacques/Mon Disque/hyprdesk");
+        assert!(Destination::parse("/media/x/y", &h).unwrap().removable());
+        assert!(!Destination::parse("/srv/x", &h).unwrap().removable());
+    }
+
+    #[test]
+    fn disque_monte_ou_absent() {
+        let h = home();
+        let d = Destination::parse("/run/media/jacques/Mon Disque/hyprdesk", &h).unwrap();
+        assert_eq!(d.availability(MOUNTS), Availability::Ready);
+        let absent = Destination::parse("/run/media/jacques/Autre/hyprdesk", &h).unwrap();
+        // Seul « / » (ou /run) le porte : le disque n'est pas là.
+        assert_eq!(absent.availability(MOUNTS), Availability::DiskAbsent);
+        let mnt = Destination::parse("/mnt/sauve/repo", &h).unwrap();
+        assert_eq!(mnt.availability(MOUNTS), Availability::Ready);
+        assert_eq!(
+            Destination::parse("/mnt/rien", &h)
+                .unwrap()
+                .availability(MOUNTS),
+            Availability::DiskAbsent
+        );
+        assert_eq!(
+            Destination::parse("/srv/x", &h)
+                .unwrap()
+                .availability(MOUNTS),
+            Availability::Ready
+        );
+        assert_eq!(
+            Destination::parse("sftp:a@b:/c", &h)
+                .unwrap()
+                .availability(MOUNTS),
+            Availability::Remote
+        );
+        assert_eq!(
+            mount_of(Path::new("/run/media/jacques/Mon Disque/a"), MOUNTS).as_deref(),
+            Some("/run/media/jacques/Mon Disque")
+        );
+        // Préfixe de chemin, pas de texte : « /mnt/sauvegarde » n'est pas « /mnt/sauve ».
+        assert_eq!(
+            mount_of(Path::new("/mnt/sauvegarde"), MOUNTS).as_deref(),
+            Some("/")
+        );
+    }
+
+    #[test]
+    fn frequences() {
+        for id in Schedule::ALL {
+            assert_eq!(Schedule::parse(id).unwrap().id(), *id);
+        }
+        assert_eq!(Schedule::parse("weekly"), None);
+        assert_eq!(Schedule::default(), Schedule::Hourly);
+        assert_eq!(Schedule::Off.period(), None);
+        assert_eq!(Schedule::Daily.period(), Some(86_400));
+    }
+
+    #[test]
+    fn sources_et_exclusions() {
+        let h = home();
+        let mut o = Options::default();
+        assert_eq!(o.source_paths(&h), vec![h.clone()]);
+        o.sources = split_list("~/Documents, /srv/photos,\nrelatif, ");
+        assert_eq!(
+            o.source_paths(&h),
+            vec![
+                PathBuf::from("/home/u/Documents"),
+                PathBuf::from("/srv/photos")
+            ]
+        );
+        o.exclude = split_list("~/Vidéos, *.iso, node_modules");
+        let f = o.exclude_file(&h);
+        let lines: Vec<&str> = f.lines().skip(1).collect();
+        assert!(lines.contains(&"/home/u/.cache"));
+        assert!(lines.contains(&"/home/u/.local/state/hyprdesk/backup"));
+        assert!(lines.contains(&"/home/u/Vidéos"));
+        assert!(lines.contains(&"*.iso"));
+        // Pas de doublon (node_modules est déjà par défaut).
+        assert_eq!(lines.iter().filter(|l| **l == "node_modules").count(), 1);
+        assert!(f.starts_with('#'));
+    }
+
+    #[test]
+    fn arguments_de_restic() {
+        let h = home();
+        let o = Options::default();
+        let a = backup_args(&o, &h, Path::new("/s/exclude"));
+        assert_eq!(&a[..2], &["backup", "--json"]);
+        assert!(a.windows(2).any(|w| w == ["--tag", TAG]));
+        assert!(a.contains(&"--exclude-caches".to_string()));
+        assert!(
+            a.windows(2)
+                .any(|w| w == ["--exclude-if-present", NOBACKUP])
+        );
+        assert!(a.windows(2).any(|w| w == ["--exclude-file", "/s/exclude"]));
+        assert_eq!(a.last().map(String::as_str), Some("/home/u"));
+
+        let f = forget_args(Keep::default());
+        assert!(f.windows(2).any(|w| w == ["--keep-hourly", "24"]));
+        assert!(f.windows(2).any(|w| w == ["--keep-daily", "30"]));
+        assert!(f.windows(2).any(|w| w == ["--keep-weekly", "52"]));
+        assert!(f.windows(2).any(|w| w == ["--tag", TAG]));
+        assert_eq!(f.last().map(String::as_str), Some("--prune"));
+        let none = forget_args(Keep {
+            hourly: 0,
+            daily: 0,
+            weekly: 0,
+        });
+        assert!(none.windows(2).any(|w| w == ["--keep-last", "1"]));
+        let some = forget_args(Keep {
+            hourly: 0,
+            daily: 7,
+            weekly: 0,
+        });
+        assert!(
+            !some
+                .iter()
+                .any(|a| a == "--keep-hourly" || a == "--keep-last")
+        );
+
+        assert_eq!(
+            ls_args("abcd", Path::new("/home/u/Docs")),
+            ["ls", "--json", "abcd", "/home/u/Docs"]
+        );
+        assert_eq!(
+            restore_args("abcd", Path::new("/home/u/a b.txt"), Path::new("/t")),
+            [
+                "restore",
+                "--json",
+                "abcd",
+                "--target",
+                "/t",
+                "--include",
+                "/home/u/a b.txt"
+            ]
+        );
+        assert_eq!(snapshots_args()[0], "snapshots");
+        assert_eq!(init_args(), ["init", "--json"]);
+    }
+
+    #[test]
+    fn mot_de_passe_par_le_trousseau() {
+        let repo = "/run/media/jacques/Mon Disque/it's";
+        let fp = fingerprint(repo);
+        assert_eq!(fp, fingerprint(repo));
+        assert_ne!(fp, fingerprint("/run/media/jacques/Autre"));
+        assert!(fp.starts_with("repo-") && fp.len() == 21);
+        let cmd = password_command(repo);
+        assert_eq!(
+            cmd,
+            format!("secret-tool lookup service {KEYRING_SERVICE} repository {fp}")
+        );
+        // Rien à protéger : aucune espace ni guillemet venu du chemin.
+        assert!(!cmd.contains('\'') && !cmd.contains("Disque"));
+        let e = env(repo);
+        assert!(e.contains(&("RESTIC_REPOSITORY", repo.to_string())));
+        assert!(e.contains(&("RESTIC_PASSWORD_COMMAND", cmd)));
+        assert!(!e.iter().any(|(k, _)| *k == "RESTIC_PASSWORD"));
+    }
+
+    #[test]
+    fn lignes_de_backup_json() {
+        // Relevées sur restic 0.20.0.
+        let sum = r#"{"message_type":"summary","files_new":2,"files_changed":1,"files_unmodified":5,"dirs_new":2,"dirs_changed":0,"dirs_unmodified":0,"data_blobs":2,"tree_blobs":3,"data_added":1504,"data_added_packed":1148,"total_files_processed":8,"total_bytes_processed":4,"total_duration":0.72,"backup_start":"2026-11-28T18:04:46.741519215+01:00","backup_end":"2026-11-28T18:04:47.461745746+01:00","snapshot_id":"a46aa8f4"}"#;
+        assert_eq!(
+            parse_event(sum),
+            Some(Event::Summary(BackupSummary {
+                snapshot_id: "a46aa8f4".into(),
+                files_new: 2,
+                files_changed: 1,
+                files_unmodified: 5,
+                data_added: 1504,
+                total_files: 8,
+                total_bytes: 4,
+                duration: 0.72,
+            }))
+        );
+        let st = r#"{"message_type":"status","percent_done":0.25,"total_files":100,"files_done":25,"total_bytes":4000,"bytes_done":1000,"seconds_remaining":30}"#;
+        assert_eq!(
+            parse_event(st),
+            Some(Event::Status {
+                percent: 0.25,
+                files_done: 25,
+                total_files: 100,
+                bytes_done: 1000,
+                total_bytes: 4000,
+                seconds_remaining: Some(30),
+            })
+        );
+        let err = r#"{"message_type":"error","error":{"message":"open /home/u/x: permission denied"},"during":"archival","item":"/home/u/x"}"#;
+        assert_eq!(
+            parse_event(err),
+            Some(Event::Error {
+                item: "/home/u/x".into(),
+                message: "open /home/u/x: permission denied".into()
+            })
+        );
+        let exit = r#"{"message_type":"exit_error","code":12,"message":"Fatal: wrong password or no key found"}"#;
+        assert_eq!(
+            parse_event(exit),
+            Some(Event::Exit {
+                code: 12,
+                message: "Fatal: wrong password or no key found".into()
+            })
+        );
+        assert_eq!(
+            parse_event(r#"{"message_type":"verbose_status"}"#),
+            Some(Event::Other)
+        );
+        assert_eq!(parse_event("Fatal: pas du JSON"), None);
+    }
+
+    #[test]
+    fn instantanes() {
+        let json = r#"[{"time":"2026-11-28T18:04:46.741519215+01:00","paths":["/home/u"],"hostname":"fractal","tags":["hyprdesk"],"summary":{"total_files_processed":8,"total_bytes_processed":4096},"id":"a46aa8f46b7b","short_id":"a46aa8f4"},
+            {"time":"2026-11-27T09:00:00+01:00","paths":["/home/u"],"hostname":"fractal","id":"0011","short_id":"0011"},
+            {"time":"pas une date","id":"x"}]"#;
+        let s = parse_snapshots(json);
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].short_id, "0011");
+        assert_eq!(s[0].files, 0);
+        assert_eq!(s[1].id, "a46aa8f46b7b");
+        assert_eq!(s[1].files, 8);
+        assert_eq!(s[1].bytes, 4096);
+        assert_eq!(s[1].paths, vec!["/home/u".to_string()]);
+        assert_eq!(s[1].hostname, "fractal");
+        assert!(parse_snapshots("null").is_empty());
+        assert!(parse_snapshots("").is_empty());
+    }
+
+    #[test]
+    fn contenu_d_un_dossier() {
+        let out = r#"{"time":"2026-11-28T18:04:46+01:00","paths":["/home/u/src"],"id":"a4","short_id":"a4","message_type":"snapshot","struct_type":"snapshot"}
+{"name":"src","type":"dir","path":"/home/u/src","mtime":"2026-11-28T18:04:43.710254866+01:00","message_type":"node","struct_type":"node"}
+{"name":"b.txt","type":"file","path":"/home/u/src/b.txt","size":2,"mtime":"2026-11-28T18:04:43.71+01:00","message_type":"node","struct_type":"node"}
+{"name":"Sub","type":"dir","path":"/home/u/src/Sub","message_type":"node","struct_type":"node"}
+{"name":"a.txt","type":"file","path":"/home/u/src/a.txt","size":7,"message_type":"node","struct_type":"node"}
+{"name":"lien","type":"symlink","path":"/home/u/src/lien","message_type":"node","struct_type":"node"}
+{"name":"c.txt","type":"file","path":"/home/u/src/Sub/c.txt","size":1,"message_type":"node","struct_type":"node"}"#;
+        let nodes = parse_ls(out);
+        assert_eq!(nodes.len(), 6);
+        assert_eq!(nodes[1].size, 2);
+        assert!(nodes[1].mtime.is_some());
+        let c = children(&nodes, Path::new("/home/u/src"));
+        let names: Vec<&str> = c.iter().map(|n| n.name.as_str()).collect();
+        // Le dossier lui-même et le petit-enfant sont écartés ; dossiers d'abord.
+        assert_eq!(names, ["Sub", "a.txt", "b.txt", "lien"]);
+        assert_eq!(c[3].kind, NodeKind::Symlink);
+    }
+
+    #[test]
+    fn codes_de_sortie() {
+        assert_eq!(Exit::of(Some(0)), Exit::Ok);
+        assert_eq!(Exit::of(Some(3)), Exit::Partial);
+        assert!(Exit::of(Some(3)).saved());
+        assert_eq!(Exit::of(Some(10)), Exit::NoRepository);
+        assert_eq!(Exit::of(Some(11)), Exit::Locked);
+        assert_eq!(Exit::of(Some(12)), Exit::WrongPassword);
+        assert_eq!(Exit::of(None), Exit::Interrupted);
+        assert_eq!(Exit::of(Some(1)), Exit::Fatal(1));
+        assert!(!Exit::of(Some(1)).saved());
+        let m = Exit::Fatal(1).message("Fatal: unable to open repository at sftp:x\nsuite");
+        assert!(m.ends_with("unable to open repository at sftp:x"), "{m}");
+        assert!(Exit::Fatal(7).message("").contains('7'));
+        assert!(!Exit::WrongPassword.message("").is_empty());
+    }
+
+    #[test]
+    fn etat_et_resume() {
+        let now = 1_000_000;
+        let alive = |_: u32| true;
+        let dead = |_: u32| false;
+        let mut st = State::default();
+        assert_eq!(
+            summarize(&st, false, Schedule::Hourly, now, alive),
+            Summary::Unconfigured
+        );
+        assert_eq!(
+            summarize(&st, true, Schedule::Hourly, now, alive),
+            Summary::Never
+        );
+        st.last_success = Some(now - 600);
+        assert_eq!(
+            summarize(&st, true, Schedule::Hourly, now, alive),
+            Summary::UpToDate { last: now - 600 }
+        );
+        st.last_success = Some(now - 3 * 3600);
+        assert_eq!(
+            summarize(&st, true, Schedule::Hourly, now, alive),
+            Summary::Late {
+                last: now - 3 * 3600
+            }
+        );
+        // Quotidien : trois heures, c'est à jour ; à la demande, jamais en retard.
+        assert!(matches!(
+            summarize(&st, true, Schedule::Daily, now, alive),
+            Summary::UpToDate { .. }
+        ));
+        st.last_success = Some(now - 30 * 86_400);
+        assert!(matches!(
+            summarize(&st, true, Schedule::Off, now, alive),
+            Summary::UpToDate { .. }
+        ));
+        // Disque absent après la dernière copie.
+        st.waiting = Some(now - 10);
+        assert_eq!(
+            summarize(&st, true, Schedule::Hourly, now, alive),
+            Summary::Waiting {
+                last: Some(now - 30 * 86_400)
+            }
+        );
+        // Un échec plus récent l'emporte.
+        st.last_failure = Some(Failure {
+            at: now - 5,
+            message: "x".into(),
+        });
+        assert!(matches!(
+            summarize(&st, true, Schedule::Hourly, now, alive),
+            Summary::Failed { at, .. } if at == now - 5
+        ));
+        // Une réussite après l'échec l'efface.
+        st.last_success = Some(now - 1);
+        assert!(matches!(
+            summarize(&st, true, Schedule::Hourly, now, alive),
+            Summary::UpToDate { .. }
+        ));
+        // En cours, si le processus vit encore.
+        st.running = Some(Running {
+            pid: 42,
+            started: now - 30,
+            percent: 0.4,
+        });
+        assert_eq!(
+            summarize(&st, true, Schedule::Hourly, now, alive),
+            Summary::Running { percent: 0.4 }
+        );
+        assert!(matches!(
+            summarize(&st, true, Schedule::Hourly, now, dead),
+            Summary::UpToDate { .. }
+        ));
+        // Aller-retour JSON, fichier illisible ou ancien sans tout champ.
+        assert_eq!(State::parse(&st.to_json()), st);
+        assert_eq!(State::parse("{ cassé"), State::default());
+        assert_eq!(State::parse(r#"{"last_success": 5}"#).last_success, Some(5));
+    }
+
+    #[test]
+    fn unites_systemd() {
+        let s = service_unit("/home/u/.local/bin/hyprdesk");
+        assert!(s.contains("ExecStart=/home/u/.local/bin/hyprdesk backup run --scheduled\n"));
+        assert!(s.contains("Type=oneshot"));
+        assert!(s.contains("IOSchedulingClass=idle"));
+        let q = service_unit("/opt/mon dossier/100%/hyprdesk");
+        assert!(
+            q.contains("ExecStart=\"/opt/mon dossier/100%%/hyprdesk\" backup run"),
+            "{q}"
+        );
+        assert_eq!(timer_unit(Schedule::Off), None);
+        let t = timer_unit(Schedule::Hourly).unwrap();
+        assert!(t.contains("OnCalendar=hourly\n"));
+        assert!(t.contains("Persistent=true"));
+        assert!(t.contains("WantedBy=timers.target"));
+        assert!(
+            timer_unit(Schedule::Daily)
+                .unwrap()
+                .contains("OnCalendar=daily\n")
+        );
+    }
+
+    #[test]
+    fn mot_de_passe_tire_au_hasard() {
+        let mut rng = rand::rng();
+        let a = generate_password(&mut rng);
+        let b = generate_password(&mut rng);
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 6 * 5 + 5);
+        assert!(
+            a.split('-')
+                .all(|g| g.len() == 5 && g.bytes().all(|c| ALPHABET.contains(&c)))
+        );
+    }
+
+    #[test]
+    fn noms_de_restauration() {
+        let when = FixedOffset::east_opt(3600)
+            .unwrap()
+            .with_ymd_and_hms(2026, 11, 28, 18, 4, 0)
+            .unwrap();
+        let none = |_: &Path| false;
+        assert_eq!(
+            restore_name(Path::new("/home/u/rapport.pdf"), false, &when, none),
+            PathBuf::from("/home/u/rapport (sauvegarde du 2026-11-28 18h04).pdf")
+        );
+        assert_eq!(
+            restore_name(Path::new("/home/u/.bashrc"), false, &when, none),
+            PathBuf::from("/home/u/.bashrc (sauvegarde du 2026-11-28 18h04)")
+        );
+        assert_eq!(
+            restore_name(Path::new("/home/u/Photos.2025"), true, &when, none),
+            PathBuf::from("/home/u/Photos.2025 (sauvegarde du 2026-11-28 18h04)")
+        );
+        // Déjà là : numéroté, jamais par-dessus.
+        let taken = |p: &Path| !p.to_string_lossy().contains(", 3)");
+        assert_eq!(
+            restore_name(Path::new("/home/u/a.txt"), false, &when, taken),
+            PathBuf::from("/home/u/a (sauvegarde du 2026-11-28 18h04, 3).txt")
+        );
+    }
+}

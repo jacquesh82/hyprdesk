@@ -12,6 +12,7 @@ pub mod apps;
 pub mod apptheme;
 pub mod assistant;
 pub mod autostart;
+pub mod backup;
 pub mod bar_offer;
 pub mod binds_file;
 pub mod brightness;

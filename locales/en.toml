@@ -5509,3 +5509,14 @@
 "Index des fichiers : {m}" = "File index: {m}"
 "Recherche dans l'index : {q}" = "Searching the index: {q}"
 "Rechercher (Ctrl+F)" = "Search (Ctrl+F)"
+
+# Sauvegarde des données (MLG-374).
+"Sauvegarde faite" = "Backup done"
+"Sauvegarde faite, mais des fichiers n'ont pas pu être lus" = "Backup done, but some files could not be read"
+"Aucun dépôt à cette destination : créez-le dans Réglages → Sauvegarde" = "No repository at this destination: create it in Settings → Backup"
+"Dépôt occupé par une autre sauvegarde ; nouvel essai à la prochaine heure" = "Repository busy with another backup; trying again at the next run"
+"Mot de passe du dépôt refusé : celui du trousseau ne correspond pas" = "Repository password refused: the one in the keyring does not match"
+"Sauvegarde interrompue" = "Backup interrupted"
+"Échec de la sauvegarde : {e}" = "Backup failed: {e}"
+"Échec de la sauvegarde (code {c})" = "Backup failed (code {c})"
+"sauvegarde du {d}" = "backup of {d}"
