@@ -147,33 +147,17 @@ pub fn clean(raw: &str) -> String {
     out.join("\n")
 }
 
-/// Début du texte pour la bulle : `lines` lignes et `chars` caractères au
-/// plus, « … » quand il y a une suite.
-pub fn preview(text: &str, lines: usize, chars: usize) -> String {
-    let mut out = String::new();
-    let mut cut = false;
-    for (i, l) in text.lines().enumerate() {
-        if i == lines {
-            cut = true;
-            break;
-        }
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str(l);
+/// Début du texte pour la bulle, qui n'a que deux lignes : un seul
+/// paragraphe (lignes jointes, blancs ramenés à une espace), `chars`
+/// caractères au plus, « … » quand il y a une suite.
+pub fn preview(text: &str, chars: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= chars {
+        return flat;
     }
-    if out.chars().count() > chars {
-        out = out
-            .chars()
-            .take(chars)
-            .collect::<String>()
-            .trim_end()
-            .to_string();
-        cut = true;
-    }
-    if cut {
-        out.push('…');
-    }
+    let mut out: String = flat.chars().take(chars).collect();
+    out.truncate(out.trim_end().len());
+    out.push('…');
     out
 }
 
@@ -189,24 +173,20 @@ fn data_package(manager: &str, lang: &str) -> String {
 /// Commande d'installation de tesseract et des données des langues, selon
 /// la distribution ; gestionnaire inconnu : `None`.
 pub fn install_argv(has: impl Fn(&str) -> bool, langs: &[&str]) -> Option<Vec<String>> {
-    let (manager, mut argv): (&str, Vec<&str>) = if has("pacman") {
-        (
-            "pacman",
-            vec!["sudo", "pacman", "-S", "--needed", "tesseract"],
-        )
-    } else if has("apt-get") {
-        (
-            "apt-get",
-            vec!["sudo", "apt-get", "install", "tesseract-ocr"],
-        )
-    } else if has("dnf") {
-        ("dnf", vec!["sudo", "dnf", "install", "tesseract"])
-    } else {
-        return None;
+    let manager = manager(has)?;
+    let argv: &[&str] = match manager {
+        "apt-get" => &["sudo", "apt-get", "install", "tesseract-ocr"],
+        "dnf" => &["sudo", "dnf", "install", "tesseract"],
+        _ => &["sudo", "pacman", "-S", "--needed", "tesseract"],
     };
-    let mut out: Vec<String> = argv.drain(..).map(String::from).collect();
+    let mut out: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
     out.extend(langs.iter().map(|l| data_package(manager, l)));
     Some(out)
+}
+
+/// Gestionnaire de paquets de la distribution.
+fn manager(has: impl Fn(&str) -> bool) -> Option<&'static str> {
+    ["pacman", "apt-get", "dnf"].into_iter().find(|m| has(m))
 }
 
 /// Langues à installer : celles du système, sinon les langues par défaut.
@@ -307,11 +287,9 @@ fn notify(summary: &str, body: &str, icon: &str) {
 
 /// Note des langues du système sans données (`tesseract-data-fra`).
 fn missing_note(missing: &[&str]) -> String {
-    let pkgs: Vec<String> = missing.iter().map(|l| data_package("pacman", l)).collect();
-    crate::tr!(
-        "Langue sans données de lecture : installer {p}.",
-        p = pkgs.join(", ")
-    )
+    let m = manager(crate::launch::executable).unwrap_or("pacman");
+    let pkgs: Vec<String> = missing.iter().map(|l| data_package(m, l)).collect();
+    crate::tr!("À installer pour votre langue : {p}", p = pkgs.join(", "))
 }
 
 /// Lit le texte de l'image, le copie et le montre dans une bulle ; tesseract
@@ -327,13 +305,17 @@ pub fn copy_text_of(image: &Path, config_path: &Path) -> std::io::Result<()> {
             Ok(())
         }
         Ok(Outcome::Text(text, missing)) => {
+            // La bulle a deux lignes : le début du texte, puis la langue
+            // à installer s'il en manque une (sinon le texte continue).
             let mut body = if text.is_empty() {
                 crate::i18n::tr("Aucun texte reconnu dans la zone.").to_string()
+            } else if missing.is_empty() {
+                preview(&text, 110)
             } else {
-                preview(&text, 6, 280)
+                preview(&text, 50)
             };
             if !missing.is_empty() {
-                body.push_str("\n\n");
+                body.push('\n');
                 body.push_str(&missing_note(&missing));
             }
             if text.is_empty() {
@@ -557,10 +539,14 @@ mod tests {
 
     #[test]
     fn apercu() {
-        assert_eq!(preview("a\nb", 6, 280), "a\nb");
-        assert_eq!(preview("1\n2\n3\n4", 2, 280), "1\n2…");
-        assert_eq!(preview("abcdef ghij", 6, 7), "abcdef…");
-        assert_eq!(preview("", 6, 10), "");
+        // Lignes et paragraphes de tesseract : un seul paragraphe.
+        assert_eq!(
+            preview("& Brave\n\nWindows\n\nHelp", 110),
+            "& Brave Windows Help"
+        );
+        assert_eq!(preview("abcdef ghij", 7), "abcdef…");
+        assert_eq!(preview("abc", 3), "abc");
+        assert_eq!(preview("", 10), "");
     }
 
     #[test]
