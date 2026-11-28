@@ -1,10 +1,21 @@
 //! Coup d'œil (MLG-362, `hyprdesk quicklook <chemin>…`) : la carte d'aperçu
-//! d'un fichier, centrée sur l'écran actif, sur le calque overlay, clavier
-//! exclusif — comme « Forcer à quitter ». Espace ou Échap la referme, les
-//! flèches passent au fichier voisin de la liste d'origine, Entrée ouvre.
+//! d'un fichier. Espace ou Échap la referme, les flèches passent au fichier
+//! voisin de la liste d'origine, Entrée ouvre.
+//!
+//! C'est une vraie fenêtre (MLG-435), de la classe des dialogues
+//! (`portal_fenetre::CLASSE` : flottante, centrée), que Hyprland déplace
+//! (Alt + glisser) : centrée sur la fenêtre qui l'a ouverte (dialogue de
+//! fichiers, gestionnaire de fichiers), sinon sur l'écran actif ; elle garde
+//! sa taille et sa place d'un fichier à l'autre. Depuis le lanceur seul, elle
+//! reste un calque overlay au clavier exclusif : le lanceur est un voile
+//! plein écran au-dessus de toutes les fenêtres, qui la cacherait.
+//!
 //! Ce qu'elle montre d'un chemin se décide dans `crate::quicklook`, et se lit
-//! hors du fil de l'interface ; un type sans aperçu a sa fiche (grande
-//! icône, nom, taille, date, emplacement) : jamais une carte vide.
+//! hors du fil de l'interface ; un rendu qui dépasse 150 ms montre un
+//! indicateur (« Chargement… », « Conversion… »), un rendu périmé est ignoré,
+//! un rendu trop long abandonné pour la fiche. Un type sans aperçu a sa
+//! fiche (grande icône, nom, taille, date, emplacement) : jamais une carte
+//! vide.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -60,6 +71,10 @@ pub struct QuickLook {
     pub anim_start: Instant,
     /// Menu « Ouvrir avec… » ouvert, et l'entrée choisie au clavier.
     pub open_with: Option<Option<usize>>,
+    /// Vraie fenêtre (MLG-435) ; sinon calque overlay (depuis le lanceur).
+    pub fenetre: bool,
+    /// Rendus demandés : celui en cours (indicateur), les périmés ignorés.
+    pub rendus: ql::Rendus,
 }
 
 /// Ce que la carte montre d'un chemin.
@@ -105,14 +120,15 @@ pub enum Body {
 
 #[derive(Debug, Clone)]
 pub enum QlMsg {
-    Loaded(Box<Content>),
+    /// L'aperçu du rendu numéroté (`ql::Rendus`) est lu.
+    Loaded(u64, Box<Content>),
     /// Fichier voisin : -1 précédent, +1 suivant.
     Move(isize),
     /// Entrée ou « Ouvrir » : l'application par défaut, puis la carte se ferme.
     Open,
     /// Espace, Échap.
     Close,
-    /// Horloge d'une image animée.
+    /// Horloge d'une image animée, et de l'indicateur de rendu.
     Tick,
     /// Bouton « Ouvrir avec… » : le menu s'ouvre ou se ferme.
     OpenWithMenu,
@@ -261,6 +277,39 @@ pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
     c
 }
 
+/// La fiche seule d'un chemin (sans lire son contenu) et ce qui manque à son
+/// aperçu : un rendu abandonné (MLG-435).
+pub fn fiche(path: &Path, icon_theme: Option<&str>, note: String) -> Content {
+    let icon_theme = icon_theme.or(Some("Adwaita"));
+    let meta = std::fs::metadata(path).ok();
+    Content {
+        path: path.to_path_buf(),
+        kind: Kind::Other,
+        name: path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string()),
+        size: meta.as_ref().filter(|m| m.is_file()).map(|m| m.len()),
+        modified: meta.as_ref().and_then(|m| m.modified().ok()).map(date),
+        location: path.parent().map(tilde).unwrap_or_default(),
+        icon: crate::launch::file_image(path, icon_theme, ICON),
+        body: if meta.is_some() {
+            Body::Facts
+        } else {
+            Body::Missing
+        },
+        note: Some(note),
+        mime: None,
+        default_app: None,
+        media: None,
+    }
+}
+
+/// Titre de la fenêtre du Coup d'œil : la retrouver pour la placer.
+pub fn window_title() -> String {
+    crate::i18n::tr("Coup d'œil").to_string()
+}
+
 /// Temps laissé à un outil de vignette ou à `ffprobe`.
 const TOOL_LIMIT: Duration = Duration::from_secs(8);
 
@@ -397,10 +446,15 @@ pub fn frame_at(delays: &[Duration], elapsed: Duration) -> usize {
 
 impl App {
     /// `hyprdesk quicklook <chemin>…` : ouvre la carte sur le premier chemin
-    /// (les autres sont ses voisins), ou la reprend s'il y en a une. Le
-    /// commutateur et « Forcer à quitter » se referment : deux cartes à
-    /// clavier exclusif ne se superposent pas.
-    pub(super) fn quicklook_open(&mut self, paths: Vec<PathBuf>, index: usize) -> Task<Msg> {
+    /// (les autres sont ses voisins), ou la reprend s'il y en a une : la
+    /// fenêtre garde alors sa taille et sa place. Le commutateur et « Forcer
+    /// à quitter » se referment. `ancre` : sur quoi centrer la fenêtre.
+    pub(super) fn quicklook_open(
+        &mut self,
+        paths: Vec<PathBuf>,
+        index: usize,
+        ancre: crate::portal_fenetre::Ancre,
+    ) -> Task<Msg> {
         if paths.is_empty() {
             return Task::none();
         }
@@ -416,6 +470,9 @@ impl App {
         }
         let win = Id::unique();
         let now = Instant::now();
+        // Depuis le lanceur, un calque : son voile plein écran, au-dessus de
+        // toutes les fenêtres et au clavier exclusif, cacherait une fenêtre.
+        let fenetre = self.search.is_none();
         self.quicklook = Some(QuickLook {
             win,
             paths,
@@ -429,7 +486,35 @@ impl App {
             },
             anim_start: now,
             open_with: None,
+            fenetre,
+            rendus: ql::Rendus::default(),
         });
+        if fenetre {
+            // Une vraie fenêtre (MLG-435) : la règle des dialogues la fait
+            // flotter, centrée sur l'écran actif ; `placer` la centre sur son
+            // ancre et lui donne le clavier. Hyprland la déplace.
+            let titre = window_title();
+            let taille = (WIDTH as u32, HEIGHT as u32);
+            let settings = crate::portal_fenetre::réglages(
+                &titre,
+                taille,
+                &crate::portal_fenetre::Parent::Aucun,
+            );
+            if !cfg!(test) {
+                std::thread::spawn(move || {
+                    crate::portal_fenetre::poser_règle();
+                    crate::portal_fenetre::placer(&titre, taille, &ancre);
+                });
+            }
+            return Task::batch([
+                self.close_switcher(),
+                self.close_force_quit(),
+                Task::done(Msg::NewBaseWindow { settings, id: win }),
+                self.sync_modes(),
+                self.quicklook_load(),
+            ]);
+        }
+        let _ = ancre;
         Task::batch([
             self.close_switcher(),
             self.close_force_quit(),
@@ -453,16 +538,21 @@ impl App {
         ])
     }
 
-    /// Lit l'aperçu du chemin choisi, hors du fil de l'interface.
+    /// Lit l'aperçu du chemin choisi, hors du fil de l'interface. Un rendu
+    /// numéroté commence (le précédent devient périmé) : l'indicateur paraît
+    /// s'il dure.
     fn quicklook_load(&mut self) -> Task<Msg> {
-        let Some(path) = self
-            .quicklook
-            .as_ref()
-            .and_then(|q| q.paths.get(q.index))
-            .cloned()
-        else {
+        let Some(q) = self.quicklook.as_mut() else {
             return Task::none();
         };
+        let Some(path) = q.paths.get(q.index).cloned() else {
+            return Task::none();
+        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let n = q.rendus.commence(ql::Étape::de(&name), Instant::now());
         let theme = self.cfg.general.icon_theme.clone();
         let still = crate::ui::tokens::motion().reduced;
         Task::perform(
@@ -471,8 +561,8 @@ impl App {
                     .await
                     .ok()
             },
-            |c| match c {
-                Some(c) => Msg::QuickLook(QlMsg::Loaded(Box::new(c))),
+            move |c| match c {
+                Some(c) => Msg::QuickLook(QlMsg::Loaded(n, Box::new(c))),
                 None => Msg::Noop,
             },
         )
@@ -504,6 +594,37 @@ impl App {
     }
 
     pub(super) fn close_quicklook(&mut self) -> Task<Msg> {
+        let was_window = self.quicklook.as_ref().is_some_and(|q| q.fenetre);
+        let close = self.close_quicklook_surface();
+        if was_window {
+            // Le bureau levé reprend son clavier exclusif, s'il l'avait.
+            Task::batch([close, self.sync_modes()])
+        } else {
+            close
+        }
+    }
+
+    /// La surface du Coup d'œil est fermée (par Hyprland pour la fenêtre) :
+    /// la suite de `close_quicklook`, sans fermer de nouveau la surface.
+    pub(super) fn quicklook_closed(&mut self) -> Task<Msg> {
+        let Some(q) = self.quicklook.take() else {
+            return Task::none();
+        };
+        if !q.fenetre {
+            return Task::none();
+        }
+        if let Some(titre) = self
+            .filechooser
+            .as_ref()
+            .map(|f| super::filechooser::window_title(&f.req))
+            .filter(|_| !cfg!(test))
+        {
+            std::thread::spawn(move || crate::portal_fenetre::focaliser(&titre));
+        }
+        self.sync_modes()
+    }
+
+    fn close_quicklook_surface(&mut self) -> Task<Msg> {
         match self.quicklook.take() {
             // La recherche de `:f` reprend la saisie là où elle était.
             Some(q) if self.search.is_some() => Task::batch([
@@ -518,6 +639,7 @@ impl App {
                     .filechooser
                     .as_ref()
                     .map(|f| super::filechooser::window_title(&f.req))
+                    .filter(|_| !cfg!(test))
                 {
                     std::thread::spawn(move || crate::portal_fenetre::focaliser(&titre));
                 }
@@ -568,18 +690,31 @@ impl App {
             .collect()
     }
 
-    /// Une image animée est montrée, mouvement non réduit : l'horloge tourne.
+    /// Une image animée est montrée, mouvement non réduit, ou un rendu est
+    /// en cours (seuil et animation de l'indicateur, délai) : l'horloge tourne.
     pub(super) fn quicklook_animating(&self) -> bool {
+        let Some(q) = self.quicklook.as_ref() else {
+            return false;
+        };
+        q.rendus.en_cours.is_some()
+            || (matches!(q.content.as_ref().map(|c| &c.body), Some(Body::Frames(_)))
+                && !crate::ui::tokens::motion().reduced)
+    }
+
+    /// Titre de la fenêtre du Coup d'œil (aucun pour les autres surfaces).
+    pub(in crate::ui) fn quicklook_title(&self, id: Id) -> Option<String> {
         self.quicklook
             .as_ref()
-            .is_some_and(|q| matches!(q.content.as_ref().map(|c| &c.body), Some(Body::Frames(_))))
-            && !crate::ui::tokens::motion().reduced
+            .filter(|q| q.win == id && q.fenetre)
+            .map(|_| window_title())
     }
 
     pub(super) fn quicklook_update(&mut self, m: QlMsg) -> Task<Msg> {
         match m {
-            QlMsg::Loaded(c) => {
+            QlMsg::Loaded(n, c) => {
+                // Un rendu périmé (autre fichier, abandonné) est ignoré.
                 if let Some(q) = self.quicklook.as_mut()
+                    && q.rendus.termine(n)
                     && q.paths.get(q.index) == Some(&c.path)
                 {
                     q.content = Some(*c);
@@ -716,8 +851,22 @@ impl App {
                     None => close,
                 }
             }
-            // Rien à changer : le rendu suivant choisit l'image du moment.
-            QlMsg::Tick => Task::none(),
+            // Le rendu suivant choisit l'image du moment ; un rendu trop long
+            // est abandonné pour la fiche, avec la raison.
+            QlMsg::Tick => {
+                let theme = self.cfg.general.icon_theme.clone();
+                if let Some(q) = self.quicklook.as_mut()
+                    && q.rendus.abandonne_si_dépassé(Instant::now()).is_some()
+                    && let Some(path) = q.paths.get(q.index)
+                {
+                    let note = crate::tr!(
+                        "Aperçu abandonné : le rendu a dépassé {s} s.",
+                        s = ql::RENDU_DÉLAI.as_secs()
+                    );
+                    q.content = Some(fiche(path, theme.as_deref(), note));
+                }
+                Task::none()
+            }
         }
     }
 
@@ -726,7 +875,12 @@ impl App {
             return iced::widget::Space::new().into();
         };
         let now = Instant::now();
-        let a = q.opening.value(now).clamp(0.0, 1.0);
+        // En fenêtre, l'entrée est celle de Hyprland : pas de fondu ici.
+        let a = if q.fenetre {
+            1.0
+        } else {
+            q.opening.value(now).clamp(0.0, 1.0)
+        };
         let th = &self.cfg.general.theme;
         let fg = color(th.fg, a);
         let dim = Color { a: 0.6 * a, ..fg };
@@ -751,7 +905,7 @@ impl App {
             |(c, _)| c.name.clone(),
         );
         let mut head = row![
-            text(name)
+            text(name.clone())
                 .font(self.title_font())
                 .size(ts(15.0))
                 .color(fg)
@@ -795,16 +949,15 @@ impl App {
                 .on_press(Msg::QuickLook(QlMsg::Open)),
         );
         let fresh = c.is_none_or(|(_, f)| f);
-        let body: Element<'_, Msg> = match c {
-            None => container(
-                crate::i18n::text("Lecture…")
-                    .font(self.font)
-                    .size(ts(13.0))
-                    .color(dim),
-            )
-            .center(Length::Fill)
-            .into(),
-            Some((c, _)) => {
+        // Un rendu qui dure (MLG-435) : l'indicateur, passé le seuil ; avant
+        // lui, l'aperçu précédent estompé, ou rien (pas de clignotement).
+        let body: Element<'_, Msg> = match (q.rendus.indicateur(now), c) {
+            (Some(r), _) => self.quicklook_indicator(r, now, &name, fg, dim, accent),
+            (None, None) => iced::widget::Space::new()
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            (None, Some((c, _))) => {
                 self.quicklook_body(q, c, fg, dim, accent, if fresh { a } else { 0.5 * a })
             }
         };
@@ -864,6 +1017,21 @@ impl App {
             }
             None => inner.into(),
         };
+        if q.fenetre {
+            // La fenêtre (MLG-435) : la carte la remplit, et suit sa taille ;
+            // bordure, coins, ombre et entrée sont ceux de Hyprland, comme
+            // pour le dialogue de fichiers.
+            return container(inner)
+                .padding(18)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(bg.into()),
+                    text_color: Some(fg),
+                    ..Default::default()
+                })
+                .into();
+        }
         let card = container(inner)
             .padding(18)
             .width(WIDTH)
@@ -901,6 +1069,66 @@ impl App {
         .height(Length::Fill)
         .center_x(Length::Fill)
         .center_y(Length::Fill)
+        .into()
+    }
+
+    /// L'indicateur d'un rendu en cours : trois points à l'accent du thème
+    /// qui ondulent (fixes en mouvement réduit), le nom du fichier et ce qui
+    /// se passe.
+    fn quicklook_indicator<'a>(
+        &'a self,
+        r: ql::Rendu,
+        now: Instant,
+        name: &str,
+        fg: Color,
+        dim: Color,
+        accent: Color,
+    ) -> Element<'a, Msg> {
+        let ts = crate::ui::tokens::ts;
+        let t = now.saturating_duration_since(r.début).as_secs_f32();
+        let still = crate::ui::tokens::motion().reduced;
+        let mut dots = row![].spacing(8);
+        for i in 0..3 {
+            let k = if still {
+                0.7
+            } else {
+                0.3 + 0.7 * (0.5 + 0.5 * (t * 7.0 - i as f32 * 0.9).sin())
+            };
+            let c = Color {
+                a: accent.a * k,
+                ..accent
+            };
+            dots = dots.push(
+                container(iced::widget::Space::new().width(10).height(10)).style(move |_| {
+                    container::Style {
+                        background: Some(c.into()),
+                        border: Border::default().rounded(5),
+                        ..Default::default()
+                    }
+                }),
+            );
+        }
+        let what = match r.étape {
+            ql::Étape::Chargement => crate::i18n::tr("Chargement…"),
+            ql::Étape::Conversion => crate::i18n::tr("Conversion…"),
+        };
+        container(
+            column![
+                dots,
+                text(name.to_string())
+                    .font(self.font)
+                    .size(ts(13.0))
+                    .color(fg)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                text(what.to_string())
+                    .font(self.font)
+                    .size(ts(12.0))
+                    .color(dim),
+            ]
+            .spacing(10)
+            .align_x(Alignment::Center),
+        )
+        .center(Length::Fill)
         .into()
     }
 

@@ -1004,7 +1004,7 @@ impl App {
             .map(|h| std::path::PathBuf::from(&h.path))
             .collect();
         let index = s.selected;
-        self.quicklook_open(paths, index)
+        self.quicklook_open(paths, index, crate::portal_fenetre::Ancre::Écran)
     }
 
     /// Espace tenu pour le Coup d'œil plutôt que pour la requête : mode

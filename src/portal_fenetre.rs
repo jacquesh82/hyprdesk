@@ -295,6 +295,147 @@ pub fn place(
     géométrie_de(&voisines, &demandeur.app_id, demandeur.pid).map(|g| centre_sur(g, taille))
 }
 
+/// Sur quoi centrer une fenêtre de hyprdesk qui ne sert pas une demande du
+/// portail, comme le Coup d'œil (MLG-435).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ancre {
+    /// L'écran actif, celui du pointeur : la règle des dialogues y centre la
+    /// fenêtre, rien à déplacer (icônes du bureau, Exposé).
+    Écran,
+    /// Le dialogue de ce processus qui porte ce titre (dialogue de fichiers).
+    Dialogue(String),
+    /// La fenêtre focalisée juste avant elle sur son espace de travail :
+    /// celle qui l'a demandée (gestionnaire de fichiers, terminal).
+    Précédente,
+}
+
+/// Coin haut-gauche de la fenêtre `adresse` (de `taille`) centrée sur son
+/// ancre, gardée dans l'écran de l'ancre. L'ancre est cherchée sur l'espace
+/// de travail de la fenêtre seulement. `None` : rien à déplacer (ancre
+/// [`Ancre::Écran`], ou introuvable).
+pub fn place_sur_ancre(
+    clients: &Value,
+    monitors: &Value,
+    adresse: &str,
+    taille: (u32, u32),
+    ancre: &Ancre,
+    pid: u32,
+) -> Option<(i32, i32)> {
+    let list = clients.as_array()?;
+    let espace = |c: &Value| c["workspace"]["id"].as_i64();
+    let ici = espace(
+        list.iter()
+            .find(|c| c["address"].as_str() == Some(adresse))?,
+    )?;
+    let visibles = list.iter().filter(|c| {
+        espace(c) == Some(ici)
+            && c["address"].as_str() != Some(adresse)
+            && c["mapped"].as_bool().unwrap_or(true)
+            && !c["hidden"].as_bool().unwrap_or(false)
+    });
+    let récente = |c: &&Value| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX);
+    let choisie = match ancre {
+        Ancre::Écran => return None,
+        Ancre::Dialogue(titre) => visibles
+            .filter(|c| {
+                c["class"].as_str() == Some(CLASSE)
+                    && c["pid"].as_i64() == Some(i64::from(pid))
+                    && c["title"].as_str() == Some(titre.as_str())
+            })
+            .min_by_key(récente)?,
+        Ancre::Précédente => visibles.min_by_key(récente)?,
+    };
+    let pair = |k: &str| -> Option<(i32, i32)> {
+        let a = choisie[k].as_array()?;
+        Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))
+    };
+    let (x, y) = pair("at")?;
+    let (largeur, hauteur) = pair("size")?;
+    let coin = centre_sur(
+        Géométrie {
+            x,
+            y,
+            largeur,
+            hauteur,
+        },
+        taille,
+    );
+    Some(
+        match choisie["monitor"]
+            .as_i64()
+            .and_then(|id| écran_de(monitors, id))
+        {
+            Some(é) => dans_l_écran(coin, taille, é),
+            None => coin,
+        },
+    )
+}
+
+/// La zone (logique) de l'écran `id` de `hyprctl monitors -j` : taille en
+/// pixels divisée par l'échelle, côtés échangés quand il est tourné d'un
+/// quart de tour.
+pub fn écran_de(monitors: &Value, id: i64) -> Option<Géométrie> {
+    let m = monitors
+        .as_array()?
+        .iter()
+        .find(|m| m["id"].as_i64() == Some(id))?;
+    let scale = m["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0);
+    let (mut w, mut h) = (m["width"].as_f64()?, m["height"].as_f64()?);
+    if m["transform"].as_i64().unwrap_or(0) % 2 == 1 {
+        std::mem::swap(&mut w, &mut h);
+    }
+    Some(Géométrie {
+        x: m["x"].as_i64()? as i32,
+        y: m["y"].as_i64()? as i32,
+        largeur: (w / scale).round() as i32,
+        hauteur: (h / scale).round() as i32,
+    })
+}
+
+/// Le coin ramené pour que la fenêtre tienne dans l'écran ; plus grande que
+/// lui, elle part de son bord haut-gauche.
+pub fn dans_l_écran((x, y): (i32, i32), taille: (u32, u32), écran: Géométrie) -> (i32, i32) {
+    let borne = |v: i32, début: i32, côté: i32, t: u32| {
+        let fin = début + côté - t as i32;
+        if fin < début {
+            début
+        } else {
+            v.clamp(début, fin)
+        }
+    };
+    (
+        borne(x, écran.x, écran.largeur, taille.0),
+        borne(y, écran.y, écran.hauteur, taille.1),
+    )
+}
+
+/// Centre la fenêtre `titre` de ce processus sur son ancre et lui donne le
+/// clavier (bloquant, à lancer dans un fil) : attend qu'elle paraisse (2 s
+/// au plus), comme [`centrer`] pour les dialogues.
+pub fn placer(titre: &str, taille: (u32, u32), ancre: &Ancre) {
+    use hyprpanel_core::ipc;
+    let pid = std::process::id();
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let Ok(clients) = ipc::query_json("clients") else {
+            return;
+        };
+        let Some(adresse) = adresse_du_dialogue(&clients, pid, titre) else {
+            continue;
+        };
+        let monitors = ipc::query_json("monitors").unwrap_or(Value::Null);
+        if let Some(coin) = place_sur_ancre(&clients, &monitors, &adresse, taille, ancre, pid)
+            && let Err(e) = ipc::dispatch(&déplacer_lua(&adresse, coin))
+        {
+            tracing::debug!("fenêtre {titre} : non déplacée : {e}");
+        }
+        if let Err(e) = ipc::dispatch(&focaliser_lua(&adresse)) {
+            tracing::debug!("fenêtre {titre} : clavier non donné : {e}");
+        }
+        return;
+    }
+}
+
 /// Les protocoles du compositeur dont un dialogue a besoin : sans le premier,
 /// il n'est pas rattaché à la fenêtre de l'application ; sans le second, il
 /// n'est pas modal pour elle. Il s'ouvre dans les deux cas.
@@ -550,5 +691,62 @@ mod tests {
         // Aucune fenêtre de l'application ici, ou dialogue inconnu : rien.
         assert_eq!(place(&c, "0xd", (560, 200), &qui("kitty")), None);
         assert_eq!(place(&c, "0xz", (560, 200), &qui("brave-browser")), None);
+    }
+
+    /// MLG-435 : le Coup d'œil se centre sur le dialogue qui l'a ouvert, ou
+    /// sur la fenêtre focalisée avant lui, sur son espace de travail, gardé
+    /// dans l'écran ; sur l'écran seul, rien à déplacer.
+    #[test]
+    fn place_sur_son_ancre() {
+        let c = serde_json::json!([
+            {"class": CLASSE, "pid": 7, "title": "Coup d'œil", "address": "0xq",
+             "at": [900, 400], "size": [820, 620], "workspace": {"id": 1},
+             "monitor": 0, "focusHistoryID": 0},
+            {"class": CLASSE, "pid": 7, "title": "Ouvrir", "address": "0xd",
+             "at": [200, 100], "size": [1000, 700], "workspace": {"id": 1},
+             "monitor": 0, "focusHistoryID": 1},
+            {"class": "thunar", "pid": 9, "title": "Images", "address": "0xt",
+             "at": [2000, 900], "size": [500, 500], "workspace": {"id": 1},
+             "monitor": 0, "focusHistoryID": 2},
+            {"class": "kitty", "pid": 3, "title": "~", "address": "0xk",
+             "at": [2600, 0], "size": [800, 600], "workspace": {"id": 4},
+             "monitor": 2, "focusHistoryID": 1}
+        ]);
+        let m = serde_json::json!([
+            {"id": 0, "x": 0, "y": 0, "width": 2560, "height": 1440, "scale": 1.0, "transform": 0},
+            {"id": 2, "x": 2560, "y": 0, "width": 2560, "height": 1440, "scale": 1.0, "transform": 1}
+        ]);
+        let t = (820, 620);
+        let sur = |a: &Ancre| place_sur_ancre(&c, &m, "0xq", t, a, 7);
+        // Le dialogue de fichiers : centré sur lui.
+        assert_eq!(sur(&Ancre::Dialogue("Ouvrir".into())), Some((290, 140)));
+        assert_eq!(sur(&Ancre::Dialogue("Autre".into())), None);
+        assert_eq!(
+            place_sur_ancre(&c, &m, "0xq", t, &Ancre::Dialogue("Ouvrir".into()), 8),
+            None
+        );
+        // La précédente sur l'espace (le dialogue ici, la kitty est ailleurs).
+        assert_eq!(sur(&Ancre::Précédente), Some((290, 140)));
+        assert_eq!(sur(&Ancre::Écran), None);
+        assert_eq!(
+            place_sur_ancre(&c, &m, "0xz", t, &Ancre::Précédente, 7),
+            None
+        );
+        // Une petite fenêtre au bord : le Coup d'œil reste dans l'écran.
+        let mut c2 = c.clone();
+        c2[1]["workspace"]["id"] = 2.into();
+        let p = place_sur_ancre(&c2, &m, "0xq", t, &Ancre::Précédente, 7);
+        // (centrée sur la thunar : (1840, 840), ramenée à (1740, 820)).
+        assert_eq!(p, Some((2560 - 820, 1440 - 620)));
+        // Écran tourné et mis à l'échelle : côtés échangés, divisés.
+        let é = écran_de(&m, 2).unwrap();
+        assert_eq!((é.x, é.largeur, é.hauteur), (2560, 1440, 2560));
+        let m3 = serde_json::json!([{"id": 1, "x": 960, "y": 1440, "width": 2560,
+            "height": 720, "scale": 1.6, "transform": 0}]);
+        let é = écran_de(&m3, 1).unwrap();
+        assert_eq!((é.largeur, é.hauteur), (1600, 450));
+        assert_eq!(écran_de(&m3, 5), None);
+        // Plus grande que l'écran : depuis son bord.
+        assert_eq!(dans_l_écran((1000, 1500), (2000, 600), é), (960, 1440));
     }
 }

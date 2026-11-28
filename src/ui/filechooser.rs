@@ -1210,14 +1210,20 @@ impl App {
                 }
                 Task::none()
             }
+            // Espace : le Coup d'œil, centré sur la fenêtre du dialogue ; déjà
+            // ouvert (le dialogue a repris le clavier), Espace le referme.
             FcMsg::QuickLook => {
+                if self.quicklook.is_some() {
+                    return self.close_quicklook();
+                }
                 let shown = f.shown();
                 if shown.is_empty() {
                     return Task::none();
                 }
                 let paths: Vec<PathBuf> = shown.iter().map(|e| e.path.clone()).collect();
                 let at = f.cursor.unwrap_or(0);
-                self.quicklook_open(paths, at)
+                let ancre = crate::portal_fenetre::Ancre::Dialogue(window_title(&f.req));
+                self.quicklook_open(paths, at, ancre)
             }
             FcMsg::Search => {
                 if f.req.method != Method::Open {
@@ -1302,7 +1308,19 @@ impl App {
                     Method::Open => f.field.clear(),
                     _ => {}
                 }
-                self.filechooser_scroll()
+                // Coup d'œil ouvert : il suit la ligne choisie, à sa place.
+                let follow = self.quicklook.is_some().then(|| {
+                    let paths: Vec<PathBuf> = f.shown().iter().map(|e| e.path.clone()).collect();
+                    let ancre = crate::portal_fenetre::Ancre::Dialogue(window_title(&f.req));
+                    (paths, ancre)
+                });
+                match follow {
+                    Some((paths, ancre)) => Task::batch([
+                        self.filechooser_scroll(),
+                        self.quicklook_open(paths, to, ancre),
+                    ]),
+                    None => self.filechooser_scroll(),
+                }
             }
             Key::Named(Named::Tab) => {
                 let typed = f.field.clone();

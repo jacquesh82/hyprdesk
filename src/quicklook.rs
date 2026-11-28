@@ -916,9 +916,143 @@ pub fn neighbor(len: usize, cur: usize, delta: isize) -> usize {
     to.clamp(0, len as isize - 1) as usize
 }
 
+/// Durée en deçà de laquelle l'indicateur de rendu ne paraît pas : un
+/// fichier rapide passe sans clignotement (MLG-435).
+pub const RENDU_SEUIL: Duration = Duration::from_millis(150);
+/// Durée au-delà de laquelle un rendu est abandonné : la fiche du fichier
+/// paraît, avec la raison. Au-dessus de deux appels d'outil bornés
+/// (`ffprobe` puis la vignette, 8 s chacun).
+pub const RENDU_DÉLAI: Duration = Duration::from_secs(20);
+
+/// Ce qui se passe pendant un rendu, dit par l'indicateur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Étape {
+    /// Lecture du fichier : image, texte, dossier.
+    Chargement,
+    /// Passage par un outil : première page d'un PDF, vignette d'une vidéo.
+    Conversion,
+}
+
+impl Étape {
+    /// L'étape d'après le nom seul, sans lire le fichier (fil de
+    /// l'interface) : un PDF ou une vidéo (extensions de l'index `:f`)
+    /// passent par un outil.
+    pub fn de(name: &str) -> Étape {
+        use crate::fileindex::index::{CAT_VIDEOS, categorie_de};
+        match kind_of(name, None, false) {
+            Some(Kind::Pdf) => Étape::Conversion,
+            _ if categorie_de(name) == CAT_VIDEOS => Étape::Conversion,
+            _ => Étape::Chargement,
+        }
+    }
+}
+
+/// Un rendu demandé : son numéro, son début et son étape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rendu {
+    pub numéro: u64,
+    pub début: Instant,
+    pub étape: Étape,
+}
+
+impl Rendu {
+    /// L'indicateur paraît : le rendu dure depuis [`RENDU_SEUIL`].
+    pub fn visible(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.début) >= RENDU_SEUIL
+    }
+
+    /// Le rendu dure depuis [`RENDU_DÉLAI`] : à abandonner.
+    pub fn dépassé(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.début) >= RENDU_DÉLAI
+    }
+}
+
+/// Les rendus d'une carte : chaque demande prend un numéro nouveau, seul le
+/// dernier est attendu. Un résultat d'un autre numéro est périmé (un autre
+/// fichier a été demandé, ou le rendu a été abandonné) et ignoré.
+#[derive(Debug, Clone, Default)]
+pub struct Rendus {
+    dernier: u64,
+    pub en_cours: Option<Rendu>,
+}
+
+impl Rendus {
+    /// Un rendu commence ; le précédent, s'il courait, est abandonné.
+    pub fn commence(&mut self, étape: Étape, now: Instant) -> u64 {
+        self.dernier += 1;
+        self.en_cours = Some(Rendu {
+            numéro: self.dernier,
+            début: now,
+            étape,
+        });
+        self.dernier
+    }
+
+    /// Le résultat du rendu `numéro` arrive : vrai s'il est attendu (le
+    /// rendu est alors fini), faux s'il est périmé.
+    pub fn termine(&mut self, numéro: u64) -> bool {
+        if self.en_cours.is_some_and(|r| r.numéro == numéro) {
+            self.en_cours = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Le rendu en cours, s'il a passé [`RENDU_DÉLAI`] : abandonné (son
+    /// résultat sera ignoré) et rendu à l'appelant, qui montre la fiche.
+    pub fn abandonne_si_dépassé(&mut self, now: Instant) -> Option<Rendu> {
+        if self.en_cours.is_some_and(|r| r.dépassé(now)) {
+            self.en_cours.take()
+        } else {
+            None
+        }
+    }
+
+    /// L'indicateur à montrer maintenant : le rendu en cours, passé le seuil.
+    pub fn indicateur(&self, now: Instant) -> Option<Rendu> {
+        self.en_cours.filter(|r| r.visible(now))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MLG-435 : l'indicateur ne paraît qu'après le seuil ; un résultat
+    /// périmé (autre fichier demandé, rendu abandonné) est ignoré ; un rendu
+    /// trop long est abandonné.
+    #[test]
+    fn indicateur_de_rendu() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut r = Rendus::default();
+        assert_eq!(r.indicateur(t0), None);
+        let a = r.commence(Étape::de("rapport.pdf"), t0);
+        assert_eq!(r.en_cours.unwrap().étape, Étape::Conversion);
+        // Avant le seuil : rien ; à 150 ms : l'indicateur.
+        assert_eq!(r.indicateur(ms(149)), None);
+        assert_eq!(r.indicateur(ms(150)).map(|x| x.numéro), Some(a));
+        // Un autre fichier : le premier résultat, arrivé ensuite, est périmé.
+        let b = r.commence(Étape::de("note.txt"), ms(200));
+        assert_eq!(r.en_cours.unwrap().étape, Étape::Chargement);
+        assert_ne!(a, b);
+        assert!(!r.termine(a));
+        assert!(r.en_cours.is_some());
+        // Le seuil compte depuis le début du nouveau rendu.
+        assert_eq!(r.indicateur(ms(300)), None);
+        assert!(r.termine(b));
+        assert_eq!(r.en_cours, None);
+        assert!(!r.termine(b));
+        // Délai dépassé : abandonné, et son résultat ignoré ensuite.
+        let c = r.commence(Étape::de("film.mkv"), ms(1000));
+        assert_eq!(r.en_cours.unwrap().étape, Étape::Conversion);
+        assert_eq!(r.abandonne_si_dépassé(ms(1000) + RENDU_DÉLAI / 2), None);
+        let gone = r.abandonne_si_dépassé(ms(1000) + RENDU_DÉLAI);
+        assert_eq!(gone.map(|x| x.numéro), Some(c));
+        assert!(!r.termine(c));
+        assert_eq!(r.indicateur(ms(1000) + RENDU_DÉLAI), None);
+    }
 
     #[test]
     fn type_d_apres_le_nom_puis_le_mime() {

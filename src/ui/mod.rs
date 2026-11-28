@@ -827,7 +827,11 @@ pub fn run(config_path: PathBuf) -> Result<(), iced_layershell::Error> {
     })
     .theme(|app: &App, _| Some(app.theme.clone()))
     // Titre des fenêtres ordinaires (xdg) ; les surfaces layer-shell n'en ont pas.
-    .title(|app: &App, id| app.panorama_title(id).or_else(|| app.filechooser_title(id)))
+    .title(|app: &App, id| {
+        app.panorama_title(id)
+            .or_else(|| app.filechooser_title(id))
+            .or_else(|| app.quicklook_title(id))
+    })
     .settings(Settings {
         fonts: crate::fonts::bundled(),
         default_font: crate::fonts::DEFAULT,
@@ -2257,6 +2261,13 @@ impl App {
             && self.clients.iter().any(|c| c.workspace == m.workspace)
     }
 
+    /// Une fenêtre de hyprdesk est ouverte (dialogue de fichiers, Coup d'œil
+    /// en fenêtre, MLG-435) : un bureau levé n'y garde pas le clavier
+    /// exclusif, qui l'empêcherait d'avoir le clavier.
+    fn own_window_open(&self) -> bool {
+        self.quicklook.as_ref().is_some_and(|q| q.fenetre) || self.filechooser.is_some()
+    }
+
     /// Mode mémorisé d'un workspace (no-desktop par défaut).
     fn ws_mode(&self, ws: &str) -> DesktopMode {
         self.ws_modes
@@ -2504,6 +2515,7 @@ impl App {
             } else if *want == Launcher
                 || !self.session_windows.is_empty()
                 || self.windows_shown_on(mon)
+                || self.own_window_open()
             {
                 KeyboardInteractivity::OnDemand
             } else {
@@ -4290,7 +4302,11 @@ impl App {
                 _ => return Task::none(),
             },
         };
-        self.quicklook_open(paths.into_iter().map(|(_, p)| p).collect(), at)
+        self.quicklook_open(
+            paths.into_iter().map(|(_, p)| p).collect(),
+            at,
+            crate::portal_fenetre::Ancre::Écran,
+        )
     }
 
     fn navigate(&mut self, id: Id, key: &keyboard::Key) -> Task<Msg> {
@@ -4720,7 +4736,9 @@ impl App {
                     if self.quicklook.as_ref().is_some_and(|q| q.paths == paths) {
                         return self.close_quicklook();
                     }
-                    self.quicklook_open(paths, 0)
+                    // Centré sur la fenêtre qui le demande (gestionnaire de
+                    // fichiers, terminal), focalisée juste avant lui (MLG-435).
+                    self.quicklook_open(paths, 0, crate::portal_fenetre::Ancre::Précédente)
                 }
                 // Accès clavier complet (HIG ENT-01) : bascule, enregistre, annonce.
                 control::Command::KeyboardAccess => self.keyboard_access_toggle(),
@@ -6256,9 +6274,10 @@ impl App {
                     self.force_quit = None;
                     return Task::none();
                 }
+                // Fenêtre du Coup d'œil fermée par Hyprland (MLG-435) : comme
+                // Échap (clavier rendu au dialogue, bureau levé resynchronisé).
                 if self.quicklook.as_ref().is_some_and(|q| q.win == id) {
-                    self.quicklook = None;
-                    return Task::none();
+                    return self.quicklook_closed();
                 }
                 if let Some(t) = self.filechooser_closed(id) {
                     return t;
@@ -9030,6 +9049,26 @@ mod regression_tests {
             app.quicklook.as_ref().map(|q| (q.paths.len(), q.index)),
             Some((2, 1))
         );
+        // Le Coup d'œil est une fenêtre (MLG-435) : le dialogue peut
+        // reprendre le clavier ; ses flèches font suivre la même fenêtre,
+        // son Espace la referme.
+        let ql = app.quicklook.as_ref().map(|q| (q.win, q.fenetre)).unwrap();
+        assert!(ql.1);
+        let _ = app.update_inner(Msg::Key(win, named(Named::ArrowUp)));
+        assert_eq!(
+            app.quicklook.as_ref().map(|q| (q.win, q.index)),
+            Some((ql.0, 0))
+        );
+        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
+        assert!(app.quicklook.is_none());
+        let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
+        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
+        assert_eq!(app.quicklook.as_ref().map(|q| q.index), Some(1));
+        // Fermée par Hyprland : l'état suit.
+        let ql = app.quicklook.as_ref().map(|q| q.win).unwrap();
+        let _ = app.update_inner(Msg::Closed(ql));
+        assert!(app.quicklook.is_none());
+        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
         let _ = app.close_quicklook();
         // Un nom tapé : Espace s'écrit, pas de Coup d'œil.
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("zz".into())));
@@ -9222,13 +9261,26 @@ mod regression_tests {
         assert_eq!(app.quicklook.as_ref().unwrap().index, 1);
         let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::ArrowDown)));
         assert_eq!(app.quicklook.as_ref().unwrap().index, 1);
-        // L'aperçu du premier chemin arrive trop tard : jeté.
+        // Une vraie fenêtre hors du lanceur (MLG-435), un rendu en cours.
+        assert!(app.quicklook.as_ref().unwrap().fenetre);
+        assert_eq!(app.quicklook_title(win), Some(quicklook::window_title()));
+        let rendu = |app: &App| app.quicklook.as_ref().unwrap().rendus.en_cours;
+        let n = rendu(&app).map(|r| r.numéro).unwrap();
+        assert!(app.quicklook_animating());
+        // L'aperçu du premier chemin arrive trop tard : jeté (rendu périmé),
+        // le rendu du second reste attendu.
         let late = quicklook::load(std::path::Path::new("/a.txt"), None, true);
-        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Loaded(Box::new(late))));
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Loaded(
+            n - 1,
+            Box::new(late),
+        )));
         assert!(app.quicklook.as_ref().unwrap().content.is_none());
+        assert!(rendu(&app).is_some());
         let now = quicklook::load(std::path::Path::new("/b.txt"), None, true);
-        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Loaded(Box::new(now))));
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Loaded(n, Box::new(now))));
         assert!(app.quicklook.as_ref().unwrap().content.is_some());
+        assert!(rendu(&app).is_none());
+        assert!(!app.quicklook_animating());
         // « Ouvrir avec… » : Échap ne referme que le menu ; sans application
         // connue pour le type, une ligne grisée, que Entrée ne lance pas.
         let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::OpenWithMenu));

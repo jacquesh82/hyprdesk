@@ -63,7 +63,18 @@ Chacun tient dans son dossier, rangé de la même façon :
   applications du type. Image, texte et code, PDF (`pdftoppm`), vidéo
   (`ffmpegthumbnailer` ou `ffmpeg`), son (`ffprobe`), dossier ; un outil absent
   ramène la fiche et le dit (carte et `hyprdesk doctor`). Aussi Espace sur une
-  icône du bureau, et `hyprdesk quicklook <chemin>…`.
+  icône du bureau, et `hyprdesk quicklook <chemin>…`. Hors du lanceur, c'est
+  une vraie fenêtre (MLG-435, classe `hyprdesk-dialog`) que Hyprland déplace
+  (Alt + glisser) : centrée sur la fenêtre qui l'a demandée (dialogue de
+  fichiers ; pour la commande, celle focalisée avant, comme un gestionnaire
+  de fichiers), sinon sur l'écran actif, et gardée dans l'écran ; elle garde
+  taille et place d'un fichier à l'autre (`portal_fenetre::placer`). Depuis
+  le lanceur, elle reste une carte overlay : son voile plein écran couvre les
+  fenêtres. Un rendu qui dure plus de 150 ms montre un indicateur animé, au
+  thème, avec le nom du fichier et « Chargement… » ou « Conversion… » (PDF,
+  vidéo) ; un autre fichier ou Échap l'abandonne, un résultat périmé est
+  ignoré, un rendu de plus de 20 s rend la fiche avec la raison
+  (`quicklook::Rendus`).
   **Afficher dans le dossier** (MLG-369, service du cœur `src/filemanager.rs`) :
   Ctrl+Entrée sur un résultat de `:f` ou dans le Coup d'œil, son bouton, et le
   menu d'une icône du bureau ouvrent le dossier dans le gestionnaire choisi
@@ -113,9 +124,10 @@ celle de la même application remplace la sienne ; une demande abandonnée
 (MLG-424).
 Espace montre la ligne choisie au Coup d'œil, champ focalisé ou non (après
 un clic sur une ligne), sauf pendant une saisie (nom à enregistrer, nom tapé,
-recherche) ; le Coup d'œil, calque au-dessus de la fenêtre du dialogue, se
+recherche) ; le Coup d'œil, fenêtre centrée sur le dialogue (MLG-435), se
 referme au second Espace et rend le clavier au dialogue
-(`space_shows_quicklook`, MLG-434). Ctrl + F cherche dans l'index des fichiers. Le
+(`space_shows_quicklook`, MLG-434) ; le dialogue repris en main, ses flèches
+font suivre le Coup d'œil, son Espace le referme. Ctrl + F cherche dans l'index des fichiers. Le
 menu des types offre toujours « Tous les fichiers », Images, Documents,
 Vidéos, Sons et Archives (extensions de l'index `:f`, types MIME), après les
 filtres de l'application, dont celui qu'elle demande reste choisi ; la
