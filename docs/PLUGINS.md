@@ -50,6 +50,14 @@ Chacun tient dans son dossier, rangé de la même façon :
   bouton du dock, `keys.search`) ; le moteur de recherche (`ui/search.rs`)
   reste partagé. Sa page : Applications, Forme, Raccourci. Il fait partie du
   cœur (`CORE_PLUGINS`) : couper le dock ne le coupe pas.
+  **Coup d'œil** (mode `:f`, loupe du dock comprise) : Espace sur un résultat
+  choisi aux flèches, ou Maj+Espace à tout moment, ouvre l'aperçu du fichier
+  (carte overlay du cœur, `src/quicklook.rs` + `src/ui/quicklook.rs`) ; ←/→
+  passent au résultat voisin, Entrée ouvre, « Ouvrir avec… » liste les
+  applications du type. Image, texte et code, PDF (`pdftoppm`), vidéo
+  (`ffmpegthumbnailer` ou `ffmpeg`), son (`ffprobe`), dossier ; un outil absent
+  ramène la fiche et le dit (carte et `hyprdesk doctor`). Aussi Espace sur une
+  icône du bureau, et `hyprdesk quicklook <chemin>…`.
 - **Panorama** : `surface/` (pages, gestes, tuiles dans `surface/modules/`),
   `design.rs` et `modules.rs` (onglets de Réglages) ; logique dans
   `src/panorama/` (voir [PANORAMA.md](PANORAMA.md)).
