@@ -4606,8 +4606,14 @@ impl App {
                 // Boîte « Forcer à quitter » (HIG ENT-10) : ouvre, ou referme.
                 control::Command::ForceQuit => self.force_quit_toggle(),
                 // Coup d'œil (MLG-362) : le premier chemin, les autres en voisins.
+                // Comme « Forcer à quitter », la même commande referme la carte
+                // (fermeture sans clavier, utile aux scripts et aux essais).
                 control::Command::QuickLook(paths) => {
-                    self.quicklook_open(paths.into_iter().map(PathBuf::from).collect(), 0)
+                    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+                    if self.quicklook.as_ref().is_some_and(|q| q.paths == paths) {
+                        return self.close_quicklook();
+                    }
+                    self.quicklook_open(paths, 0)
                 }
                 // Accès clavier complet (HIG ENT-01) : bascule, enregistre, annonce.
                 control::Command::KeyboardAccess => self.keyboard_access_toggle(),
@@ -8699,6 +8705,21 @@ mod regression_tests {
                 .is_some_and(|q| q.open_with.is_none())
         );
         let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::Space)));
+        assert!(app.quicklook.is_none());
+        // La même commande rouvre, puis referme ; d'autres chemins remplacent.
+        let cmd = |p: &[&str]| {
+            Msg::Control(control::Command::QuickLook(
+                p.iter().map(|s| s.to_string()).collect(),
+            ))
+        };
+        let _ = app.update_inner(cmd(&["/a.txt", "/b.txt"]));
+        assert!(app.quicklook.is_some());
+        let _ = app.update_inner(cmd(&["/c.txt"]));
+        assert_eq!(
+            app.quicklook.as_ref().map(|q| q.paths.clone()),
+            Some(vec![PathBuf::from("/c.txt")])
+        );
+        let _ = app.update_inner(cmd(&["/c.txt"]));
         assert!(app.quicklook.is_none());
     }
 

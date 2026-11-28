@@ -5158,7 +5158,7 @@
 "Vignette indisponible : installer ffmpegthumbnailer ou ffmpeg." = "Thumbnail unavailable: install ffmpegthumbnailer or ffmpeg."
 "Durée et titre indisponibles : installer ffmpeg (ffprobe)." = "Duration and title unavailable: install ffmpeg (ffprobe)."
 "  quicklook <chemin>…" = "  quicklook <path>…"
-"                    Coup d'œil : aperçu du premier fichier ; Espace ou Échap referme, les flèches passent au suivant, Entrée ouvre" = "                    Quick Look: preview of the first file; Space or Esc closes, the arrows move to the next one, Enter opens"
+"                    Coup d'œil : aperçu du premier fichier ; Espace ou Échap referme, les flèches passent au suivant, Entrée ouvre ; la même commande referme" = "                    Quick Look: preview of the first file; Space or Esc closes, the arrows move to the next one, Enter opens; the same command closes"
 "hyprdesk quicklook : {a} : {e}" = "hyprdesk quicklook: {a}: {e}"
 "Image illisible." = "Unreadable image."
 "… la suite dans l'application." = "… the rest in the application."
