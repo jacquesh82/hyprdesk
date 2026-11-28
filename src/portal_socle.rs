@@ -10,14 +10,17 @@
 //! reçu (sa méthode `Close` : l'application renonce, la demande répond
 //! « autre »), retiré proprement à la réponse, le tout journalisé.
 
+use std::collections::HashMap;
+use std::os::unix::ffi::OsStringExt;
 use std::process::ExitCode;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::oneshot;
 use zbus::Connection;
 use zbus::fdo::RequestNameReply;
 use zbus::object_server::ObjectServer;
-use zbus::zvariant::ObjectPath;
+use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 /// Le nom du backend de hyprdesk sur le bus de session (le même que celui du
 /// dialogue de fichiers, MLG-380 : un seul backend par bureau).
@@ -166,10 +169,28 @@ pub async fn service() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Le portail Wallpaper (MLG-385) : servie sans routage tant que
+    // l'aperçu/confirmation n'est pas là (MLG-385 É2) — invisible jusqu'à lui.
+    if let Err(e) = conn
+        .object_server()
+        .at(
+            OBJECT_PATH,
+            Wallpaper {
+                fonds: dossier_fonds(),
+                binaire: binaire_hyprdesk(),
+                poser: true,
+                n: AtomicU64::new(0),
+            },
+        )
+        .await
+    {
+        tracing::error!("portail : service wallpaper : {e}");
+        return ExitCode::FAILURE;
+    }
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : aucune"
+                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper"
             );
         }
         Ok(RequestNameReply::InQueue) => {
@@ -200,6 +221,248 @@ pub async fn service() -> ExitCode {
     tracing::info!("portail : {BUS_NAME} rendu");
     let _ = conn.release_name(BUS_NAME).await;
     ExitCode::SUCCESS
+}
+
+// --- Portail Wallpaper (FDO.5, MLG-385) --------------------------------------
+
+/// Réponse du portail : posé.
+const RÉPONSE_OK: u32 = crate::filechooser::RESPONSE_OK;
+/// Réponse du portail : autre fin (image illisible, copie impossible).
+const RÉPONSE_AUTRE: u32 = crate::filechooser::RESPONSE_OTHER;
+
+/// Dossier des fonds de hyprdesk : là où le portail copie les images
+/// proposées, avant leur pose par le chemin habituel.
+pub fn dossier_fonds() -> std::path::PathBuf {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".local/share"))
+        .join("hyprdesk/fonds")
+}
+
+/// Le binaire hyprdesk de la pose : à côté du socle (compagnons installés
+/// ensemble), sinon le PATH.
+fn binaire_hyprdesk() -> std::path::PathBuf {
+    crate::companion::path("hyprdesk").unwrap_or_else(|| std::path::PathBuf::from("hyprdesk"))
+}
+
+/// Là où la demande pose le fond (`set-on` de la spec) ; défaut : le bureau.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetOn {
+    Background,
+    LockScreen,
+    Both,
+}
+
+/// `set-on` décodé des options du portail (chaîne `s`) ; défaut : le bureau.
+pub fn set_on(options: &HashMap<String, OwnedValue>) -> SetOn {
+    let Some(v) = options.get("set-on") else {
+        return SetOn::Background;
+    };
+    let Value::Str(s) = &**v else {
+        return SetOn::Background;
+    };
+    match s.as_str() {
+        "lockscreen" => SetOn::LockScreen,
+        "both" => SetOn::Both,
+        _ => SetOn::Background,
+    }
+}
+
+/// Le fichier d'une URI `file://` (décodage des `%xx`), sinon rien.
+pub fn fichier_de_l_uri(uri: &str) -> Option<std::path::PathBuf> {
+    let reste = uri.strip_prefix("file://")?;
+    if reste.is_empty() {
+        return None;
+    }
+    // Décodage des %xx, en octets (les chemins ne sont pas forcément UTF-8).
+    let octets = reste.as_bytes();
+    let mut décodés = Vec::with_capacity(octets.len());
+    let mut i = 0;
+    while i < octets.len() {
+        if octets[i] == b'%' && i + 2 < octets.len() {
+            let hex = std::str::from_utf8(&octets[i + 1..i + 3]).ok()?;
+            décodés.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            décodés.push(octets[i]);
+            i += 1;
+        }
+    }
+    Some(std::path::PathBuf::from(std::ffi::OsString::from_vec(
+        décodés,
+    )))
+}
+
+/// Le fichier copié dans le dossier des fonds : nom de fichier conservé,
+/// rendu unique (« foo.png », « foo-2.png »…). Le dossier est créé au besoin.
+pub fn copier(
+    source: &std::path::Path,
+    fonds: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(fonds).map_err(|e| format!("{} : {e}", fonds.display()))?;
+    let nom = source
+        .file_name()
+        .map(|n| n.to_owned())
+        .unwrap_or_else(|| "fond".into());
+    let (racine, extension) = {
+        let stem = std::path::Path::new(&nom)
+            .extension()
+            .map(|e| {
+                nom.to_string_lossy()
+                    .trim_end_matches(&format!(".{}", e.to_string_lossy()))
+                    .to_string()
+            })
+            .unwrap_or_else(|| nom.to_string_lossy().into_owned());
+        let ext = std::path::Path::new(&nom)
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default();
+        (stem, ext)
+    };
+    let mut cible = fonds.join(&nom);
+    let mut n = 2;
+    while cible.exists() {
+        cible = fonds.join(format!("{racine}-{n}{extension}"));
+        n += 1;
+    }
+    std::fs::copy(source, &cible).map_err(|e| format!("{} : {e}", cible.display()))?;
+    Ok(cible)
+}
+
+/// Les commandes de pose d'après `set-on` : `hyprdesk config set wallpaper`
+/// (bureau) et `lock_image` (verrouillage) — le chemin habituel, avec ses
+/// validations et son historique.
+pub fn poses(
+    binaire: &std::path::Path,
+    copie: &std::path::Path,
+    set_on: &SetOn,
+) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    if matches!(set_on, SetOn::Background | SetOn::Both) {
+        out.push(vec![
+            binaire.display().to_string(),
+            "config".into(),
+            "set".into(),
+            "wallpaper".into(),
+            copie.display().to_string(),
+        ]);
+    }
+    if matches!(set_on, SetOn::LockScreen | SetOn::Both) {
+        out.push(vec![
+            binaire.display().to_string(),
+            "config".into(),
+            "set".into(),
+            "lock_image".into(),
+            copie.display().to_string(),
+        ]);
+    }
+    out
+}
+
+/// L'implémentation du portail Wallpaper servie par le socle.
+pub struct Wallpaper {
+    /// Dossier des fonds de hyprdesk.
+    pub fonds: std::path::PathBuf,
+    /// Le binaire hyprdesk de la pose.
+    pub binaire: std::path::PathBuf,
+    /// Poser vraiment (les tests vérifient la copie sans poser).
+    pub poser: bool,
+    /// Numéro de la demande suivante, pour le journal des objets Request.
+    n: AtomicU64,
+}
+
+impl Wallpaper {
+    /// Numéro de demande, pour le journal des objets Request.
+    fn numéro(&self) -> u64 {
+        self.n.fetch_add(1, Ordering::Relaxed) + 1
+    }
+}
+
+/// L'implémentation du portail Wallpaper (la seule méthode de la spec
+/// actuelle : SetWallpaperURI).
+#[zbus::interface(name = "org.freedesktop.impl.portal.Wallpaper")]
+impl Wallpaper {
+    /// La version de l'API du portail (celle de la spec).
+    #[zbus(property)]
+    fn version(&self) -> u32 {
+        1
+    }
+
+    /// Une application propose cette image comme fond : copie dans le dossier
+    /// des fonds, pose par le chemin habituel, réponse du portail.
+    #[allow(clippy::too_many_arguments)]
+    #[zbus(name = "SetWallpaperURI")]
+    async fn set_wallpaper_uri(
+        &self,
+        handle: zbus::zvariant::OwnedObjectPath,
+        app_id: String,
+        parent_window: String,
+        uri: String,
+        options: HashMap<String, OwnedValue>,
+        #[zbus(connection)] _conn: &zbus::Connection,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> u32 {
+        let n = self.numéro();
+        let set_on = set_on(&options);
+        let aperçu = options
+            .get("show-preview")
+            .and_then(|v| match &**v {
+                Value::Bool(b) => Some(*b),
+                _ => None,
+            })
+            .unwrap_or(false);
+        tracing::info!(
+            "portail wallpaper : demande {n} de {app_id} ({set_on:?}, aperçu {aperçu}, parent {parent_window})"
+        );
+        // L'objet Request au handle reçu : l'application peut renoncer (sa
+        // fermeture est acceptée sans suite tant qu'aucune carte ne l'attend).
+        if let Err(e) = publier_request(server, &handle.as_ref()).await {
+            tracing::warn!("portail wallpaper : objet Request {handle} : {e}");
+        }
+        let réponse = match self.traiter(&uri, &set_on) {
+            Ok(()) => {
+                tracing::info!("portail wallpaper : demande {n} posée");
+                RÉPONSE_OK
+            }
+            Err(e) => {
+                tracing::warn!("portail wallpaper : demande {n} : {e}");
+                RÉPONSE_AUTRE
+            }
+        };
+        retirer_request(server, &handle.as_ref()).await;
+        réponse
+    }
+}
+
+impl Wallpaper {
+    /// Le travail de la demande : URI résolue, copie dans les fonds, pose.
+    fn traiter(&self, uri: &str, set_on: &SetOn) -> Result<(), String> {
+        let source = fichier_de_l_uri(uri).ok_or_else(|| "URI autre que file://".to_string())?;
+        if !source.is_file() {
+            return Err(format!("{} : absent", source.display()));
+        }
+        let copie = copier(&source, &self.fonds)?;
+        tracing::info!("portail wallpaper : image copiée {}", copie.display());
+        let poses = poses(&self.binaire, &copie, set_on);
+        if !self.poser {
+            return Ok(());
+        }
+        for c in &poses {
+            let ok = std::process::Command::new(&c[0])
+                .args(&c[1..])
+                .status()
+                .map_err(|e| format!("{} : {e}", c[0]))
+                .and_then(|st| {
+                    st.success()
+                        .then_some(())
+                        .ok_or_else(|| format!("{} : échec", c[0]))
+                });
+            ok?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -308,5 +571,146 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// `set-on` décodé : les trois valeurs de la spec, l'absence et le
+    /// hors-spec au bureau.
+    #[test]
+    fn set_on_décodé() {
+        let o = |set_on: Option<&str>| {
+            let mut options = HashMap::new();
+            if let Some(s) = set_on {
+                options.insert(
+                    "set-on".into(),
+                    OwnedValue::try_from(Value::from(s)).unwrap(),
+                );
+            }
+            options
+        };
+        assert_eq!(set_on(&o(Some("background"))), SetOn::Background);
+        assert_eq!(set_on(&o(Some("lockscreen"))), SetOn::LockScreen);
+        assert_eq!(set_on(&o(Some("both"))), SetOn::Both);
+        assert_eq!(set_on(&o(None)), SetOn::Background);
+        assert_eq!(set_on(&o(Some("autre"))), SetOn::Background);
+    }
+
+    /// Le fichier d'une URI `file://` : décodage des %xx, hors file:// rien.
+    #[test]
+    fn fichier_de_l_uri_testé() {
+        let f = fichier_de_l_uri("file:///home/moi/Images/vacances%20%C3%A9t%C3%A9.png").unwrap();
+        assert_eq!(
+            f,
+            std::path::PathBuf::from("/home/moi/Images/vacances été.png")
+        );
+        assert_eq!(fichier_de_l_uri("file://"), None);
+        assert_eq!(fichier_de_l_uri("https://exemple.fr/fond.png"), None);
+    }
+
+    /// La copie dans le dossier des fonds : nom conservé, rendu unique.
+    #[test]
+    fn copie_dans_les_fonds() {
+        let base = std::env::temp_dir().join(format!("hyprdesk-fonds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let fonds = base.join("fonds");
+        let source = base.join("montagne.jpg");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(&source, [0u8; 8]).unwrap();
+        let copie = copier(&source, &fonds).unwrap();
+        assert_eq!(copie, fonds.join("montagne.jpg"));
+        assert!(copie.is_file());
+        // La même source une seconde fois : rendue unique, jamais écrasée.
+        let copie2 = copier(&source, &fonds).unwrap();
+        assert_eq!(copie2, fonds.join("montagne-2.jpg"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Les commandes de pose d'après `set-on` : le bureau, le verrouillage,
+    /// les deux.
+    #[test]
+    fn poses_selon_set_on() {
+        let binaire = std::path::PathBuf::from("/usr/bin/hyprdesk");
+        let copie = std::path::PathBuf::from("~/.local/share/hyprdesk/fonds/m.png");
+        let attendu = |clé: &str| {
+            vec![
+                "/usr/bin/hyprdesk".to_string(),
+                "config".to_string(),
+                "set".to_string(),
+                clé.to_string(),
+                "~/.local/share/hyprdesk/fonds/m.png".to_string(),
+            ]
+        };
+        assert_eq!(
+            poses(&binaire, &copie, &SetOn::Background),
+            vec![attendu("wallpaper")]
+        );
+        assert_eq!(
+            poses(&binaire, &copie, &SetOn::LockScreen),
+            vec![attendu("lock_image")]
+        );
+        assert_eq!(
+            poses(&binaire, &copie, &SetOn::Both),
+            vec![attendu("wallpaper"), attendu("lock_image")]
+        );
+    }
+
+    /// L'appel complet du portail (bus) : une image copiée dans le dossier des
+    /// fonds, réponse OK, sans pose réelle (`poser = false`).
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn wallpaper_sur_le_bus() {
+        let conn = zbus::Connection::session().await.unwrap();
+        let base = std::env::temp_dir().join(format!("hyprdesk-wallpaper-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let fonds = base.join("fonds");
+        let source = base.join("image essai.png");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(&source, [1u8; 4]).unwrap();
+        let w = Wallpaper {
+            fonds: fonds.clone(),
+            binaire: std::path::PathBuf::from("hyprdesk-inexistant"),
+            poser: false,
+            n: AtomicU64::new(0),
+        };
+        conn.object_server().at(OBJECT_PATH, w).await.unwrap();
+        let handle =
+            ObjectPath::try_from("/org/freedesktop/portal/desktop/request/org_example/2").unwrap();
+        let mut options: HashMap<String, OwnedValue> = HashMap::new();
+        options.insert(
+            "set-on".into(),
+            OwnedValue::try_from(Value::from("both")).unwrap(),
+        );
+        let réponse: u32 = conn
+            .call_method(
+                Some(conn.unique_name().unwrap().as_str()),
+                OBJECT_PATH,
+                Some("org.freedesktop.impl.portal.Wallpaper"),
+                "SetWallpaperURI",
+                &(
+                    ObjectPath::try_from(handle.as_str()).unwrap(),
+                    "org.exemple.app",
+                    "",
+                    &format!(
+                        "file://{}",
+                        source.display().to_string().replace(' ', "%20")
+                    ),
+                    options,
+                ),
+            )
+            .await
+            .unwrap()
+            .body()
+            .deserialize()
+            .unwrap();
+        assert_eq!(réponse, RÉPONSE_OK);
+        // L'image copiée dans le dossier des fonds (le jeton %20 décodé).
+        assert!(fonds.join("image essai.png").is_file());
+        // L'objet Request retiré après la réponse : plus servi.
+        assert!(
+            conn.object_server()
+                .interface::<_, RequestObj>(handle.as_str())
+                .await
+                .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
