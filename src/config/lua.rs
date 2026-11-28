@@ -774,6 +774,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "renderer",
             "gpu",
             "hyprland_gpu",
+            "file_dialog",
             "worker_threads",
             "layout",
             "layout_workspaces",
@@ -1299,6 +1300,17 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             )));
         }
         g.hyprland_gpu = s.to_string();
+    }
+    if let Some(s) = opt_string(t, "file_dialog", CTX)? {
+        let s = s.trim();
+        if !s.is_empty() && crate::filedialog::choice(s).is_none() {
+            return Err(err(crate::tr!(
+                "{CTX} : file_dialog « {s} » inconnu (gtk, kde, gnome, ou vide)",
+                CTX = CTX,
+                s = s.to_string()
+            )));
+        }
+        g.file_dialog = s.to_string();
     }
     if let Some(s) = opt_string(t, "gpu", CTX)? {
         g.gpu = crate::render::Gpu::from_id(&s).ok_or_else(|| {

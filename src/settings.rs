@@ -351,6 +351,8 @@ pub struct Settings {
     pub gpu: Option<crate::render::Gpu>,
     /// Carte de rendu de Hyprland (`hyprland_gpu = "0000:01:00.0"`).
     pub hyprland_gpu: Option<String>,
+    /// Dialogue de fichiers (`file_dialog = "gtk" | "kde" | "gnome"`).
+    pub file_dialog: Option<String>,
     /// Fils d'exécution (`worker_threads = 4`, 0 : un par cœur).
     pub worker_threads: Option<u16>,
     /// Layouts (`layout`, `layout_workspaces`, `dwindle`, `master`, `scrolling`).
@@ -636,6 +638,7 @@ impl Settings {
             renderer: has("renderer").then_some(g.renderer),
             gpu: has("gpu").then_some(g.gpu),
             hyprland_gpu: has("hyprland_gpu").then(|| g.hyprland_gpu.clone()),
+            file_dialog: has("file_dialog").then(|| g.file_dialog.clone()),
             worker_threads: has("worker_threads").then_some(g.worker_threads),
             tiling: [
                 "layout",
@@ -943,6 +946,7 @@ impl Settings {
         set!(renderer, "renderer", g.renderer);
         set!(gpu, "gpu", g.gpu);
         set!(hyprland_gpu, "hyprland_gpu", g.hyprland_gpu);
+        set!(file_dialog, "file_dialog", g.file_dialog);
         set!(worker_threads, "worker_threads", g.worker_threads);
         set!(fx, "fx", g.fx);
         set!(hypr, "hypr", g.hypr);
@@ -1510,6 +1514,9 @@ impl Settings {
         }
         if let Some(v) = self.hyprland_gpu.as_ref().filter(|v| !v.is_empty()) {
             cfg.push(format!("hyprland_gpu = {}", q(v)));
+        }
+        if let Some(v) = self.file_dialog.as_ref().filter(|v| !v.is_empty()) {
+            cfg.push(format!("file_dialog = {}", q(v)));
         }
         if let Some(v) = self.worker_threads {
             cfg.push(format!("worker_threads = {v}"));
@@ -3369,7 +3376,7 @@ fn section_of(key: &str) -> usize {
             "fx" | "hypr" | "layout" | "layout_workspaces" | "dwindle" | "master" | "scrolling"
             | "hyprbars" | "hyprbars_path" => 4,
             "renderer" | "gpu" | "hyprland_gpu" | "worker_threads" => 5,
-            "apps" | "autostart" | "assistant_mode" | "ai_services" | "ai_use" => 7,
+            "apps" | "file_dialog" | "autostart" | "assistant_mode" | "ai_services" | "ai_use" => 7,
             "clipboard_history" | "advanced_settings" | "tour_seen" | "plugin_options"
             | "update_commands" | "disabled_plugins" => 9,
             _ => 0,

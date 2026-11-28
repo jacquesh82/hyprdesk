@@ -143,6 +143,16 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "xdg-desktop-portal",
+        probe: Probe::File(&[
+            "/usr/lib/xdg-desktop-portal",
+            "/usr/libexec/xdg-desktop-portal",
+        ]),
+        package: "xdg-desktop-portal",
+        feature: "Dialogue de fichiers unique pour toutes les applications (portail)",
+        essential: false,
+    },
+    Dep {
         name: "xdg-desktop-portal-gtk",
         probe: Probe::File(&["/usr/share/xdg-desktop-portal/portals/gtk.portal"]),
         package: "xdg-desktop-portal-gtk",

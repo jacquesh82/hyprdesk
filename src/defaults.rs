@@ -145,7 +145,7 @@ components! {
         index_exclude_cat, index_max_size, index_interval, index_max_watches,
         index_autostart,
     ];
-    "apps" => [apps];
+    "apps" => [apps, file_dialog];
     "autostart" => [] + [Autostart];
     "assistant" => [
         assistant_mode, ai_services, ai_use, launcher_smartui, smartui_style,

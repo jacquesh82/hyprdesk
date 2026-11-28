@@ -270,6 +270,21 @@ pub fn render_with(cfg: &Config, pack: Option<&PackHypr>) -> Vec<(&'static str, 
                         crate::render_gpu::env_lua(&cfg.general.hyprland_gpu)
                     );
                 }
+                let dialog = crate::filedialog::env_vars(
+                    crate::filedialog::choice(&cfg.general.file_dialog),
+                    |k| std::env::var(k).ok(),
+                );
+                if !dialog.is_empty() {
+                    body += &format!(
+                        "\n-- {}\n",
+                        crate::i18n::tr(
+                            "Dialogue de fichiers unique (Réglages → Applications), pour les applications lancées ensuite"
+                        )
+                    );
+                    for (k, v) in dialog {
+                        body += &format!("hl.env(\"{k}\", \"{v}\")\n");
+                    }
+                }
                 if !hypr.env.is_empty() {
                     body += &format!("\n-- {}\n", crate::i18n::tr("Variables d'environnement"));
                     for (k, v) in &hypr.env {

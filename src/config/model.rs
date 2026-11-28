@@ -1966,6 +1966,9 @@ pub struct General {
     /// Carte de rendu de Hyprland (adresse PCI, vide : son choix) ; posée
     /// par `env.lua` au démarrage de Hyprland (`crate::render_gpu`).
     pub hyprland_gpu: String,
+    /// Dialogue de fichiers de toutes les applications (`gtk`, `kde`,
+    /// `gnome` ; vide : celui de chacune), `crate::filedialog`.
+    pub file_dialog: String,
     /// Fils d'exécution de l'interface (0 : un par cœur ; à la relance).
     pub worker_threads: u16,
     /// Layouts de Hyprland réglés dans hyprdesk (paquet « Layouts »).
@@ -2066,6 +2069,7 @@ impl Default for General {
             renderer: Default::default(),
             gpu: Default::default(),
             hyprland_gpu: String::new(),
+            file_dialog: String::new(),
             worker_threads: crate::render::DEFAULT_WORKERS,
             tiling: Default::default(),
             fx: Default::default(),

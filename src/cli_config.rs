@@ -527,6 +527,29 @@ pub static KEYS: &[Key] = keys![
             Ok(())
         },
         |s| s.hyprland_gpu = None;
+    "file_dialog", "apps", "gtk | kde | gnome | none — dialogue d'ouverture et d'enregistrement de toutes les applications (portail FileChooser) ; none : celui de chacune",
+        |c| if c.general.file_dialog.is_empty() { "none".into() } else { c.general.file_dialog.clone() },
+        |s, v, c| {
+            let v = v.trim();
+            let b = if matches!(v, "none" | "") {
+                None
+            } else {
+                Some(crate::filedialog::choice(v).ok_or_else(|| {
+                    crate::tr!("« {v} » : gtk, kde, gnome ou none", v = v.to_string())
+                })?)
+            };
+            s.file_dialog = Some(b.map(|b| b.id().to_string()).unwrap_or_default());
+            // Comme depuis l'écran : les fichiers du portail, de Qt, d'Electron.
+            let qt = std::env::var("QT_QPA_PLATFORMTHEME").ok();
+            crate::filedialog::apply(&crate::filedialog::Roots::from_env(), b, qt.as_deref())
+                .map(|_| ())
+        },
+        |s| {
+            s.file_dialog = None;
+            if let Err(e) = crate::filedialog::apply(&crate::filedialog::Roots::from_env(), None, None) {
+                tracing::warn!("{}", crate::tr!("dialogue de fichiers : {e}", e = e));
+            }
+        };
     "worker_threads", "performance", "0..64 — fils d'exécution de l'interface (défaut 4 ; 0 : un par cœur) ; pris en compte à la relance",
         |c| c.general.worker_threads.to_string(),
         |s, v, c| {

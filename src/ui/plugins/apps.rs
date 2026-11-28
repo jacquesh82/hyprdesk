@@ -2,6 +2,8 @@
 //! (navigateur, terminal, fichiers, éditeur, images, vidéo, audio, PDF, mail,
 //! assistant IA). Un choix est enregistré dans `settings.lua` et devient aussi
 //! la valeur du système (`xdg-mime`, `xdg-terminals.list`). Domaine : `crate::apps`.
+//! La section « Dialogue de fichiers » choisit le dialogue d'ouverture et
+//! d'enregistrement de toutes les applications (`crate::filedialog`, MLG-368).
 //!
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
@@ -15,6 +17,7 @@ use super::super::panel::PanelMsg;
 use super::super::{App, Msg as UiMsg};
 use super::{PluginInfo, PluginMsg};
 use crate::apps::{self, ROLES};
+use crate::filedialog::{self, Backend};
 
 pub const INFO: PluginInfo = PluginInfo {
     id: "apps",
@@ -33,6 +36,8 @@ pub fn wrap(m: Msg) -> UiMsg {
 pub struct State {
     pub system: BTreeMap<String, Option<String>>,
     pub custom: HashMap<String, String>,
+    /// État du dialogue de fichiers (portail, implémentations, signets).
+    pub dialog: Option<filedialog::Etat>,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +49,9 @@ pub enum Msg {
     /// Revenir à l'application du système pour ce rôle.
     UseSystem(String),
     SystemLoaded(BTreeMap<String, Option<String>>),
+    /// Choix du dialogue de fichiers (`None` : celui de chaque application).
+    Dialog(Option<Backend>),
+    DialogLoaded(filedialog::Etat),
 }
 
 /// Choix d'une liste : valeur enregistrée, libellé affiché.
@@ -54,6 +62,34 @@ pub struct Choice {
 }
 
 impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// État du dialogue de fichiers pour `value` (`file_dialog`), relevé hors du
+/// fil de l'interface (appels au bus bornés).
+pub fn load_dialog(value: String) -> Task<UiMsg> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                filedialog::etat(&filedialog::Roots::from_env(), filedialog::choice(&value))
+            })
+            .await
+            .unwrap_or_default()
+        },
+        |e| wrap(Msg::DialogLoaded(e)),
+    )
+}
+
+/// Choix de la liste du dialogue : implémentation, ou aucune.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DialogChoice {
+    backend: Option<Backend>,
+    label: String,
+}
+
+impl std::fmt::Display for DialogChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.label)
     }
@@ -186,11 +222,130 @@ impl App {
                 ),
             );
         }
+        col = col.push(self.file_dialog_section());
         col.into()
+    }
+
+    /// Section « Dialogue de fichiers » : le choix, puis l'état du portail,
+    /// de l'implémentation choisie, de Qt et des signets.
+    fn file_dialog_section(&self) -> Element<'_, UiMsg> {
+        let dim = self.ink().dim;
+        let fg = self.ink().fg;
+        let current = filedialog::choice(&self.cfg.general.file_dialog);
+        let etat = self.panel.as_ref().and_then(|p| p.apps.dialog.as_ref());
+        let mut choices = vec![DialogChoice {
+            backend: None,
+            label: crate::i18n::tr("Celui de chaque application").to_string(),
+        }];
+        for b in Backend::ALL {
+            let installed = etat.is_some_and(|e| e.installed.contains(&b));
+            if installed || current == Some(b) {
+                choices.push(DialogChoice {
+                    backend: Some(b),
+                    label: if installed {
+                        crate::tr!("{l} (portail)", l = b.label())
+                    } else {
+                        crate::tr!("{l} (non installé)", l = b.label())
+                    },
+                });
+            }
+        }
+        let selected = choices.iter().find(|c| c.backend == current).cloned();
+        let mut status = column![].spacing(2);
+        match etat {
+            Some(e) => {
+                for (ok, line) in filedialog::lines(e, current) {
+                    status = status.push(
+                        text(format!("{} {line}", if ok { "✓" } else { "✗" }))
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(12.0))
+                            .color(if ok { dim } else { fg }),
+                    );
+                }
+            }
+            None => {
+                status = status.push(
+                    text(crate::i18n::tr("Relevé du portail…"))
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0))
+                        .color(dim),
+                );
+            }
+        }
+        column![
+            self.section("Dialogue de fichiers"),
+            text(
+                "Un seul dialogue d'ouverture et d'enregistrement pour GTK, Qt, Electron et Chromium, \
+                 celui du portail choisi. Vaut pour les applications lancées ensuite ; \
+                 les fichiers touchés sont d'abord copiés (.avant-hyprdesk.bak)."
+            )
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
+            self.field(
+                "Dialogue",
+                "file_dialog",
+                column![
+                    self.choosable(
+                        pick_list(choices, selected, |c: DialogChoice| wrap(Msg::Dialog(c.backend)))
+                            .font(self.font)
+                            .width(240)
+                    ),
+                    status,
+                ]
+                .spacing(6)
+                .width(Length::Fill),
+            ),
+        ]
+        .spacing(14)
+        .into()
     }
 
     pub(in crate::ui) fn apps_update(&mut self, msg: Msg) -> Task<UiMsg> {
         match msg {
+            Msg::DialogLoaded(e) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.apps.dialog = Some(e);
+                }
+                Task::none()
+            }
+            Msg::Dialog(b) => {
+                let value = b.map(|b| b.id().to_string()).unwrap_or_default();
+                self.settings.file_dialog = Some(value.clone());
+                let saved = self.commit();
+                let files = Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let qt = std::env::var("QT_QPA_PLATFORMTHEME").ok();
+                            filedialog::apply(&filedialog::Roots::from_env(), b, qt.as_deref())
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
+                    },
+                    |res| {
+                        match res {
+                            Ok(done) => tracing::info!(
+                                "{}",
+                                crate::tr!(
+                                    "dialogue de fichiers : {n} fichier(s) écrit(s)",
+                                    n = done.len()
+                                )
+                            ),
+                            Err(e) => {
+                                tracing::warn!(
+                                    "{}",
+                                    crate::tr!("dialogue de fichiers : {e}", e = e)
+                                );
+                                crate::hypr::notify(3, 5000, &format!("hyprdesk : {e}"));
+                            }
+                        }
+                        UiMsg::Noop
+                    },
+                )
+                .chain(load_dialog(value));
+                Task::batch([saved, files])
+            }
             Msg::SystemLoaded(m) => {
                 if let Some(p) = self.panel.as_mut() {
                     p.apps.system = m;

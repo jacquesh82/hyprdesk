@@ -1707,6 +1707,11 @@ fn main() -> ExitCode {
             // index des fichiers : orphelins et part de la limite inotify
             let (constats, usage) = fileindex::processus::constater();
             println!("\n{}", fileindex::processus::rapport(&constats, &usage));
+            // dialogue de fichiers unique (MLG-368) : portail et implémentation
+            let dialog = config::lua::load_settings_only(&config_path)
+                .map(|c| c.general.file_dialog)
+                .unwrap_or_default();
+            println!("\n{}", hyprdesk::filedialog::rapport(&dialog));
             if doctor::essential_missing(&list) {
                 ExitCode::FAILURE
             } else {
