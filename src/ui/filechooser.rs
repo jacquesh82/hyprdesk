@@ -27,19 +27,16 @@ use iced::widget::{Space, text_input};
 use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text};
 use iced::window::Id;
 use iced::{Alignment, Border, Color, Element, Length, Shadow, Task, Vector};
-use iced_layershell::reexport::{
-    Anchor as LsAnchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
-};
 
 use super::{App, Fade, Msg, color};
 use crate::filechooser::bus::{self, Answer, Event, Responder};
 use crate::filechooser::{self as fc, Choice, Entry, Method, NameError, Request};
 use crate::ui::tokens::Shown as _;
 
-pub const NAMESPACE: &str = "hyprdesk-filechooser";
 const WIDTH: f32 = 860.0;
 const HEIGHT: f32 = 560.0;
-/// Marge de la surface autour de la carte, pour son ombre et son entrée.
+/// Marge de l'aperçu autour de la carte, pour son ombre et son entrée (en
+/// fenêtre, l'ombre est celle de Hyprland).
 const SHADOW: f32 = 24.0;
 const SIDE_W: f32 = 190.0;
 /// Hauteur d'une ligne de la liste (le défilement suit la ligne choisie).
@@ -396,24 +393,6 @@ pub fn entries_of_hits(q: &str, hits: &[crate::fileindex::index::Hit]) -> Vec<En
         .collect()
 }
 
-/// L'écran de l'application qui demande : celui d'une de ses fenêtres
-/// (classe égale à l'identifiant, ou à son dernier segment, casse ignorée).
-pub fn screen_of(app_id: &str, clients: &[crate::hypr::Client]) -> Option<String> {
-    let id = app_id.trim().trim_end_matches(".desktop").to_lowercase();
-    if id.is_empty() {
-        return None;
-    }
-    let last = id.rsplit('.').next().unwrap_or(&id).to_string();
-    clients
-        .iter()
-        .filter(|c| !c.monitor.is_empty())
-        .find(|c| {
-            let class = c.class.to_lowercase();
-            class == id || class == last
-        })
-        .map(|c| c.monitor.clone())
-}
-
 /// Abonnement : tient le nom privé de la carte et relaie ses demandes. Le
 /// nom tenu par un autre démon (redémarrage) : en file, repris quand il le
 /// rend.
@@ -576,6 +555,20 @@ impl FileChooser {
             Method::Open => crate::i18n::tr("Ouvrir").to_string(),
             Method::Save | Method::SaveMany => crate::i18n::tr("Enregistrer").to_string(),
         }
+    }
+}
+
+/// Titre de la fenêtre du dialogue (MLG-434) : celui de la demande, sinon
+/// son action. Il sert aussi à retrouver la fenêtre pour la centrer.
+pub fn window_title(req: &Request) -> String {
+    let t = req.title.trim();
+    if !t.is_empty() {
+        return t.to_string();
+    }
+    match req.method {
+        Method::Open if req.directory => crate::i18n::tr("Choisir").to_string(),
+        Method::Open => crate::i18n::tr("Ouvrir").to_string(),
+        Method::Save | Method::SaveMany => crate::i18n::tr("Enregistrer").to_string(),
     }
 }
 
@@ -789,11 +782,24 @@ impl App {
             Path::is_dir,
         );
         let win = Id::unique();
-        // L'écran de l'application qui demande, sinon l'écran actif.
-        let output = match screen_of(&req.app_id, &self.clients) {
-            Some(m) => OutputOption::OutputName(m),
-            None => OutputOption::Active,
+        // Une vraie fenêtre de dialogue (MLG-434) : rattachée à la fenêtre de
+        // l'application (`parent_window`), modale pour elle seule si elle le
+        // demande ; flottante, centrée sur l'application par la règle et
+        // `portal_fenetre::centrer`, déplaçable par Hyprland.
+        let parent = crate::portal_fenetre::Parent::parse(&req.parent_window);
+        let titre = window_title(&req);
+        let taille = (WIDTH as u32, HEIGHT as u32);
+        let mut settings = crate::portal_fenetre::réglages(&titre, taille, &parent);
+        settings.modal &= req.modal;
+        let qui = crate::portal_fenetre::Demandeur {
+            parent,
+            app_id: req.app_id.clone(),
+            pid: None,
         };
+        std::thread::spawn(move || {
+            crate::portal_fenetre::poser_règle();
+            crate::portal_fenetre::centrer(&titre, taille, &qui);
+        });
         reply.shown();
         self.filechooser = Some(FileChooser::new(win, id, *req, reply, places));
         let icons: Vec<Task<Msg>> = [
@@ -815,22 +821,7 @@ impl App {
             self.close_switcher(),
             self.close_force_quit(),
             self.close_quicklook(),
-            Task::done(Msg::NewLayerShell {
-                settings: NewLayerShellSettings {
-                    size: Some((
-                        (WIDTH + 2.0 * SHADOW) as u32,
-                        (HEIGHT + 2.0 * SHADOW) as u32,
-                    )),
-                    layer: Layer::Overlay,
-                    anchor: LsAnchor::empty(),
-                    exclusive_zone: Some(-1),
-                    keyboard_interactivity: KeyboardInteractivity::Exclusive,
-                    output_option: output,
-                    namespace: Some(NAMESPACE.into()),
-                    ..Default::default()
-                },
-                id: win,
-            }),
+            Task::done(Msg::NewBaseWindow { settings, id: win }),
             self.filechooser_load(),
             iced::widget::operation::focus(INPUT_ID),
             Task::batch(icons),
@@ -1349,11 +1340,35 @@ impl App {
         }
     }
 
+    /// Titre de la fenêtre du dialogue (aucun pour les autres surfaces).
+    pub(in crate::ui) fn filechooser_title(&self, id: Id) -> Option<String> {
+        self.filechooser
+            .as_ref()
+            .filter(|f| f.win == id)
+            .map(|f| window_title(&f.req))
+    }
+
+    /// La fenêtre du dialogue (MLG-434) : la carte seule, qui la remplit.
     pub(in crate::ui) fn view_filechooser(&self) -> Element<'_, Msg> {
+        self.filechooser_card(false)
+    }
+
+    /// L'aperçu (`hyprdesk preview`) : la carte encadrée comme la fenêtre
+    /// l'est par Hyprland (coins, bordure, ombre), centrée dans sa scène.
+    pub(in crate::ui) fn view_filechooser_framed(&self) -> Element<'_, Msg> {
+        self.filechooser_card(true)
+    }
+
+    fn filechooser_card(&self, framed: bool) -> Element<'_, Msg> {
         let Some(f) = &self.filechooser else {
             return Space::new().into();
         };
-        let a = f.opening.value(Instant::now()).clamp(0.0, 1.0);
+        // En fenêtre, l'entrée est celle de Hyprland : pas de fondu ici.
+        let a = if framed {
+            f.opening.value(Instant::now()).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         let th = &self.cfg.general.theme;
         let fg = color(th.fg, a);
         let dim = Color { a: 0.6 * a, ..fg };
@@ -1755,6 +1770,21 @@ impl App {
             inner = inner.push(text(n.clone()).font(self.font).size(ts(12.0)).color(accent));
         }
         inner = inner.push(foot);
+        if !framed {
+            // La fenêtre du dialogue (MLG-434) : la carte la remplit ; la
+            // bordure, les coins, l'ombre et l'entrée sont ceux de Hyprland,
+            // comme pour toute fenêtre.
+            return container(inner.width(Length::Fill).height(Length::Fill))
+                .padding(18)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(bg.into()),
+                    text_color: Some(fg),
+                    ..Default::default()
+                })
+                .into();
+        }
         let card = container(inner.width(Length::Fill).height(Length::Fill))
             .padding(18)
             .width(WIDTH)
@@ -1963,28 +1993,39 @@ mod tests {
 
     #[test]
     fn ecran_de_l_application() {
-        let c = |class: &str, monitor: &str| crate::hypr::Client {
-            address: "0x1".into(),
-            class: class.into(),
-            title: String::new(),
-            workspace: "1".into(),
-            monitor: monitor.into(),
+        // La fenêtre de l'application qui demande, où le dialogue se centre
+        // (MLG-434, `portal_fenetre::géométrie_de` ; l'écran d'un calque
+        // n'est plus à choisir) : classe égale à l'identifiant, ou à son
+        // dernier segment, casse ignorée.
+        let c = |class: &str, x: i32| {
+            serde_json::json!({"class": class, "pid": 1, "at": [x, 0], "size": [800, 600],
+                "focusHistoryID": 0, "mapped": true, "hidden": false})
         };
-        let clients = [
-            c("foot", "DP-1"),
-            c("firefox", "DP-2"),
-            c("org.gnome.TextEditor", "HDMI-A-1"),
-        ];
-        assert_eq!(
-            screen_of("org.mozilla.firefox", &clients).as_deref(),
-            Some("DP-2")
-        );
-        assert_eq!(
-            screen_of("org.gnome.TextEditor.desktop", &clients).as_deref(),
-            Some("HDMI-A-1")
-        );
-        assert_eq!(screen_of("", &clients), None);
-        assert_eq!(screen_of("org.inconnu.App", &clients), None);
+        let clients = serde_json::json!([
+            c("foot", 0),
+            c("firefox", 2560),
+            c("org.gnome.TextEditor", 960)
+        ]);
+        let x =
+            |app_id: &str| crate::portal_fenetre::géométrie_de(&clients, app_id, None).map(|g| g.x);
+        assert_eq!(x("org.mozilla.firefox"), Some(2560));
+        assert_eq!(x("org.gnome.TextEditor.desktop"), Some(960));
+        assert_eq!(x(""), None);
+        assert_eq!(x("org.inconnu.App"), None);
+    }
+
+    #[test]
+    fn titre_de_la_fenetre() {
+        use crate::i18n::tr;
+        let vide = std::collections::HashMap::new();
+        let mut r = Request::parse(Method::Open, "app", "", "", &vide);
+        assert_eq!(window_title(&r), tr("Ouvrir"));
+        r.directory = true;
+        assert_eq!(window_title(&r), tr("Choisir"));
+        r.title = "  Importer des photos ".into();
+        assert_eq!(window_title(&r), "Importer des photos");
+        let r = Request::parse(Method::Save, "app", "", "", &vide);
+        assert_eq!(window_title(&r), tr("Enregistrer"));
     }
 
     #[test]

@@ -4805,7 +4805,7 @@ impl Preview {
         // Dialogue de fichiers (MLG-380) : carte du calque overlay, au-dessus.
         if self.app.filechooser.is_some() {
             layers.push(
-                container(self.app.view_filechooser())
+                container(self.app.view_filechooser_framed())
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .into(),

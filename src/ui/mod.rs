@@ -825,7 +825,7 @@ pub fn run(config_path: PathBuf) -> Result<(), iced_layershell::Error> {
     })
     .theme(|app: &App, _| Some(app.theme.clone()))
     // Titre des fenêtres ordinaires (xdg) ; les surfaces layer-shell n'en ont pas.
-    .title(|app: &App, id| app.panorama_title(id))
+    .title(|app: &App, id| app.panorama_title(id).or_else(|| app.filechooser_title(id)))
     .settings(Settings {
         fonts: crate::fonts::bundled(),
         default_font: crate::fonts::DEFAULT,
