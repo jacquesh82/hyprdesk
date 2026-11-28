@@ -566,7 +566,12 @@ pub fn mpv_args(path: &Path) -> Vec<String> {
 /// mpv de l'utilisateur restent.
 pub fn stop_players() {
     let _ = std::process::Command::new("pkill")
-        .args(["-f", "title=hyprdesk-greeter-video"])
+        .args([
+            "-u",
+            &crate::procfs::uid_arg(),
+            "-f",
+            "title=hyprdesk-greeter-video",
+        ])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

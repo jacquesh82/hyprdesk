@@ -99,14 +99,20 @@ pub fn foreign_watcher() -> Option<u32> {
         .into_iter()
         .find(|(d, _)| d.name == COMPONENT)
         .and_then(|(_, s)| s.pid);
-    std::fs::read_dir("/proc")
-        .ok()?
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|pid| Some(*pid) != ours)
-        .find(|pid| {
-            std::fs::read_to_string(format!("/proc/{pid}/cmdline")).is_ok_and(|c| is_watcher(&c))
+    foreign_watcher_in(&crate::procfs::mine(), ours)
+}
+
+/// Le veilleur étranger parmi `procs` — ceux de l'utilisateur : le cliphist
+/// d'un autre compte n'enregistre pas les copies de cette session (MLG-379).
+fn foreign_watcher_in(procs: &[crate::procfs::Proc], ours: Option<u32>) -> Option<u32> {
+    procs
+        .iter()
+        .filter(|p| Some(p.pid) != ours)
+        .find(|p| {
+            p.cmdline()
+                .is_some_and(|c| is_watcher(&String::from_utf8_lossy(&c)))
         })
+        .map(|p| p.pid)
 }
 
 /// Vide l'historique de cliphist (bloquant).
@@ -158,6 +164,27 @@ pub fn copy(e: &Entry) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn veilleur_d_un_autre_compte_ignore() {
+        use crate::procfs::{fake::FakeProc, of_user_in};
+        let f = FakeProc::new("cliphist");
+        f.add(30, 1001, &["wl-paste", "--watch", "cliphist", "store"]);
+        assert_eq!(foreign_watcher_in(&of_user_in(f.path(), 1000), None), None);
+        f.add(
+            31,
+            1000,
+            &["/usr/bin/wl-paste", "--watch", "cliphist", "store"],
+        );
+        assert_eq!(
+            foreign_watcher_in(&of_user_in(f.path(), 1000), None),
+            Some(31)
+        );
+        assert_eq!(
+            foreign_watcher_in(&of_user_in(f.path(), 1000), Some(31)),
+            None
+        );
+    }
 
     #[test]
     fn prefixe_de_recherche() {

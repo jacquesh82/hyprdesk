@@ -118,32 +118,20 @@ pub struct Processus {
     pub cmdline: Vec<u8>,
 }
 
-/// Processus de l'utilisateur courant.
+/// Processus de l'utilisateur courant (parcours commun : [`crate::procfs`]).
 fn processus_a_moi() -> Vec<Processus> {
-    use std::os::unix::fs::MetadataExt;
-    // SAFETY : getuid n'échoue pas.
-    let uid = unsafe { libc::getuid() };
-    let Ok(entrees) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    let mut v = Vec::new();
-    for e in entrees.flatten() {
-        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
-            continue;
-        };
-        if e.metadata().map(|m| m.uid()).ok() != Some(uid) {
-            continue;
-        }
-        let Ok(cmdline) = std::fs::read(e.path().join("cmdline")) else {
-            continue;
-        };
-        let ppid = std::fs::read_to_string(e.path().join("stat"))
-            .ok()
-            .and_then(|s| ppid_de_stat(&s))
-            .unwrap_or(0);
-        v.push(Processus { pid, ppid, cmdline });
-    }
-    v
+    crate::procfs::mine()
+        .into_iter()
+        .filter_map(|p| {
+            let cmdline = p.cmdline()?;
+            let ppid = p.stat().and_then(|s| ppid_de_stat(&s)).unwrap_or(0);
+            Some(Processus {
+                pid: p.pid,
+                ppid,
+                cmdline,
+            })
+        })
+        .collect()
 }
 
 /// Parent dans `/proc/<pid>/stat` : le nom (entre parenthèses) peut

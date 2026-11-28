@@ -135,32 +135,28 @@ fn classify(src: &str, desktops: &[String]) -> Option<(crate::launch::DesktopEnt
     Some((e, status))
 }
 
-/// Programme en cours d'exécution (même nom de commande) ?
+/// Programme en cours d'exécution (même nom de commande) chez l'utilisateur ?
 fn running(program: &str) -> bool {
+    running_in(&crate::procfs::mine(), program)
+}
+
+/// `program` parmi `procs` — ceux de l'utilisateur : lancé par un autre
+/// compte, il reste à lancer dans cette session (MLG-379).
+fn running_in(procs: &[crate::procfs::Proc], program: &str) -> bool {
     let base = program.rsplit('/').next().unwrap_or(program);
     // /proc/<pid>/comm est tronqué à 15 caractères.
     let short: String = base.chars().take(15).collect();
-    let Ok(rd) = std::fs::read_dir("/proc") else {
-        return false;
-    };
-    rd.flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.parse::<u32>().is_ok())
+    procs.iter().any(|p| {
+        if p.comm() == short {
+            return true;
+        }
+        // Scripts (python, sh…) : le script est le premier argument.
+        p.cmdline().is_some_and(|c| {
+            c.split(|b| *b == 0)
+                .take(2)
+                .any(|a| String::from_utf8_lossy(a).rsplit('/').next() == Some(base))
         })
-        .any(|e| {
-            let p = e.path();
-            if std::fs::read_to_string(p.join("comm")).is_ok_and(|c| c.trim() == short) {
-                return true;
-            }
-            // Scripts (python, sh…) : le script est le premier argument.
-            std::fs::read(p.join("cmdline")).is_ok_and(|c| {
-                c.split(|b| *b == 0)
-                    .take(2)
-                    .any(|a| String::from_utf8_lossy(a).rsplit('/').next() == Some(base))
-            })
-        })
+    })
 }
 
 /// Entrées d'autostart, l'utilisateur masquant le système, triées par nom.
@@ -312,6 +308,20 @@ pub fn set_enabled(e: &Entry, enabled: bool) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programme_d_un_autre_compte_pas_en_cours() {
+        use crate::procfs::{fake::FakeProc, of_user_in};
+        let f = FakeProc::new("autostart");
+        f.add(40, 1001, &["/usr/bin/nm-applet"])
+            .add(41, 1000, &["python3", "/home/j/bin/veille.py"])
+            .add(42, 1000, &["/usr/bin/a-very-long-program-name"]);
+        let a = of_user_in(f.path(), 1000);
+        assert!(!running_in(&a, "/usr/bin/nm-applet"));
+        assert!(running_in(&of_user_in(f.path(), 1001), "nm-applet"));
+        assert!(running_in(&a, "veille.py"));
+        assert!(running_in(&a, "a-very-long-program-name"));
+    }
 
     fn d(l: &[&str]) -> Vec<String> {
         l.iter().map(|s| s.to_string()).collect()

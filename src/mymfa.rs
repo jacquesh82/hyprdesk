@@ -548,8 +548,10 @@ pub fn gnome_keyring_in_use() -> bool {
             !s.is_empty() && s != "masked" && s != "not-found"
         })
         .unwrap_or(false)
+        // Celui de cette session : le gnome-keyring d'un autre compte ne
+        // tient pas notre trousseau (MLG-379).
         || std::process::Command::new("pgrep")
-            .args(["-x", "gnome-keyring-d"])
+            .args(["-u", &crate::procfs::uid_arg(), "-x", "gnome-keyring-d"])
             .status()
             .is_ok_and(|s| s.success())
 }
@@ -628,7 +630,7 @@ pub fn take_over_gnome_keyring() -> Result<(), String> {
     }
     // Lancé hors systemd (démarrage automatique XDG) : arrêté aussi.
     let _ = std::process::Command::new("pkill")
-        .args(["-x", "gnome-keyring-d"])
+        .args(["-u", &crate::procfs::uid_arg(), "-x", "gnome-keyring-d"])
         .status();
     Ok(())
 }

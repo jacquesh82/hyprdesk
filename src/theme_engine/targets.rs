@@ -1165,8 +1165,24 @@ pub fn run_reload(r: Reload, resolved: &Resolved) -> std::result::Result<Option<
                 ))),
             }
         }
-        Reload::KittySignal => run("pkill", &["-USR1", "-x", "kitty"]).map(Some),
-        Reload::Signal(name, sig) => run("pkill", &[&format!("-{sig}"), "-x", &name]).map(Some),
+        // `-u` : les kitty d'un autre compte ne sont pas à nous (EPERM,
+        // échec bruyant ; MLG-379).
+        Reload::KittySignal => run(
+            "pkill",
+            &["-USR1", "-u", &crate::procfs::uid_arg(), "-x", "kitty"],
+        )
+        .map(Some),
+        Reload::Signal(name, sig) => run(
+            "pkill",
+            &[
+                &format!("-{sig}"),
+                "-u",
+                &crate::procfs::uid_arg(),
+                "-x",
+                &name,
+            ],
+        )
+        .map(Some),
         Reload::KittySocket => run("kitty", &["@", "load-config"]).map(Some),
         Reload::Command(cmd) => run("sh", &["-c", &cmd]).map(Some),
     }

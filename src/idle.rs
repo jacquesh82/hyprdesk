@@ -148,24 +148,59 @@ pub fn foreign_hypridle() -> Option<u32> {
         .into_iter()
         .find(|(d, _)| d.name == COMPONENT)
         .and_then(|(_, s)| s.pid);
-    std::fs::read_dir("/proc")
-        .ok()?
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|pid| Some(*pid) != ours)
-        .find(|pid| {
-            std::fs::read_to_string(format!("/proc/{pid}/comm"))
-                .is_ok_and(|c| c.trim() == "hypridle")
+    foreign_hypridle_in(&crate::procfs::mine(), ours)
+}
+
+/// Le hypridle étranger parmi `procs` — ceux de l'utilisateur : celui d'un
+/// autre compte ne verrouille pas cette session (MLG-379).
+fn foreign_hypridle_in(procs: &[crate::procfs::Proc], ours: Option<u32>) -> Option<u32> {
+    procs
+        .iter()
+        .filter(|p| Some(p.pid) != ours)
+        .find(|p| {
+            p.comm() == "hypridle"
                 // Celui de hyprdesk se reconnaît aussi à sa configuration.
-                && !std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| {
+                && !p.cmdline().is_some_and(|c| {
                     String::from_utf8_lossy(&c).contains("hyprdesk-hypridle")
                 })
         })
+        .map(|p| p.pid)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hypridle_d_un_autre_compte_ignore() {
+        use crate::procfs::{fake::FakeProc, of_user_in};
+        let f = FakeProc::new("hypridle");
+        // compte 1001 : son hypridle ; compte 1000 : celui de hyprdesk
+        f.add(20, 1001, &["/usr/bin/hypridle"]).add(
+            21,
+            1000,
+            &[
+                "/usr/bin/hypridle",
+                "-c",
+                "/run/user/1000/hyprdesk-hypridle.conf",
+            ],
+        );
+        assert_eq!(foreign_hypridle_in(&of_user_in(f.path(), 1000), None), None);
+        // un hypridle lancé par hyprland.lua du même compte compte, lui
+        f.add(22, 1000, &["hypridle"]);
+        assert_eq!(
+            foreign_hypridle_in(&of_user_in(f.path(), 1000), None),
+            Some(22)
+        );
+        assert_eq!(
+            foreign_hypridle_in(&of_user_in(f.path(), 1000), Some(22)),
+            None
+        );
+        assert_eq!(
+            foreign_hypridle_in(&of_user_in(f.path(), 1001), None),
+            Some(20)
+        );
+    }
 
     #[test]
     fn configuration_generee() {

@@ -84,17 +84,18 @@ pub fn polkit_holder() -> Option<String> {
         })
 }
 
-/// Processus `name` → pid, parmi `/proc` (nom court du processus).
+/// Processus de l'utilisateur, `name` → pid (nom court du processus) : le
+/// waybar ou le mako d'un autre compte ne tiennent rien dans cette session
+/// (MLG-379).
 fn processes() -> Vec<(String, u32)> {
-    std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let pid = e.file_name().to_str()?.parse::<u32>().ok()?;
-            let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-            Some((comm.trim().to_string(), pid))
-        })
+    comm_pids(&crate::procfs::mine())
+}
+
+fn comm_pids(procs: &[crate::procfs::Proc]) -> Vec<(String, u32)> {
+    procs
+        .iter()
+        .map(|p| (p.comm(), p.pid))
+        .filter(|(c, _)| !c.is_empty())
         .collect()
 }
 
@@ -172,6 +173,20 @@ pub fn cached(notifications_ours: bool, clipboard_on: bool) -> Vec<Conflict> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn services_d_un_autre_compte_ignores() {
+        use crate::procfs::{fake::FakeProc, of_user_in};
+        let f = FakeProc::new("takeover");
+        f.add(50, 1001, &["/usr/bin/waybar"])
+            .add(51, 1001, &["mako"])
+            .add(52, 1000, &["kitty"]);
+        let a = comm_pids(&of_user_in(f.path(), 1000));
+        assert_eq!(a, vec![("kitty".to_string(), 52)]);
+        assert!(detect(&a, false, false).is_empty());
+        let b = comm_pids(&of_user_in(f.path(), 1001));
+        assert!(!detect(&b, false, false).is_empty());
+    }
 
     #[test]
     fn services_tenus() {

@@ -882,12 +882,30 @@ fn known_comm(comm: &str, names: &[&'static str]) -> Option<&'static str> {
 
 /// Processus terminé (absent ou zombie en attente de son parent).
 fn gone(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .map(|s| {
-            s.rsplit_once(')')
-                .is_some_and(|(_, r)| r.trim_start().starts_with(['Z', 'X']))
-        })
-        .unwrap_or(true)
+    gone_stat(
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .as_deref(),
+    )
+}
+
+/// `gone` d'après le contenu de `/proc/<pid>/stat` (absent : terminé).
+fn gone_stat(stat: Option<&str>) -> bool {
+    stat.is_none_or(|s| {
+        s.rsplit_once(')')
+            .is_some_and(|(_, r)| r.trim_start().starts_with(['Z', 'X']))
+    })
+}
+
+/// Clients gamma vivants parmi `procs` — ceux de l'utilisateur : le
+/// hyprsunset d'un autre compte ne tient pas les écrans de cette session,
+/// et l'arrêter échouerait (EPERM, MLG-379). `me` : ce processus, exclu.
+fn gamma_clients_in(procs: &[crate::procfs::Proc], me: u32) -> Vec<(u32, &'static str)> {
+    procs
+        .iter()
+        .filter(|p| p.pid != me && !gone_stat(p.stat().as_deref()))
+        .filter_map(|p| Some((p.pid, known_comm(&p.comm(), GAMMA_CLIENTS)?)))
+        .collect()
 }
 
 /// Programme qui tient les tables gamma, et empêche donc les réglages de
@@ -923,24 +941,9 @@ fn own_unit(pid: u32, name: &str) -> Option<String> {
 /// Programmes en cours qui tiennent les tables gamma (killswitch) ; hyprdesk
 /// n'en est pas.
 pub fn blockers() -> Vec<Blocker> {
-    let me = std::process::id();
     let mut out: Vec<Blocker> = Vec::new();
-    let Ok(rd) = std::fs::read_dir("/proc") else {
-        return out;
-    };
     let mut autostart: Option<Vec<crate::autostart::Entry>> = None;
-    for e in rd.flatten() {
-        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
-            continue;
-        };
-        if pid == me || gone(pid) {
-            continue;
-        }
-        let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
-        let comm = comm.trim();
-        let Some(name) = known_comm(comm, GAMMA_CLIENTS) else {
-            continue;
-        };
+    for (pid, name) in gamma_clients_in(&crate::procfs::mine(), std::process::id()) {
         let entries = autostart.get_or_insert_with(crate::autostart::entries);
         let auto = entries
             .iter()
@@ -1058,24 +1061,24 @@ pub fn stop_blockers(list: &[Blocker], disable: bool) -> Result<String, String> 
 /// Programmes en cours qui tiennent (sans doute) des tables gamma ; un autre
 /// démon hyprdesk compte (`with_hyprdesk`), ce processus non.
 pub fn gamma_holders(with_hyprdesk: bool) -> Vec<String> {
-    let me = std::process::id();
+    gamma_holders_in(&crate::procfs::mine(), std::process::id(), with_hyprdesk)
+}
+
+/// `gamma_holders` parmi `procs` — ceux de l'utilisateur : le démon
+/// hyprdesk d'un autre compte tient les écrans de sa session, pas de
+/// celle-ci (MLG-379).
+fn gamma_holders_in(procs: &[crate::procfs::Proc], me: u32, with_hyprdesk: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let Ok(rd) = std::fs::read_dir("/proc") else {
-        return out;
-    };
-    for e in rd.flatten() {
-        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
-            continue;
-        };
-        if pid == me || gone(pid) {
+    for p in procs {
+        let pid = p.pid;
+        if pid == me || gone_stat(p.stat().as_deref()) {
             continue;
         }
-        let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
-        let comm = comm.trim();
-        let hit = if let Some(n) = known_comm(comm, GAMMA_CLIENTS) {
+        let comm = p.comm();
+        let hit = if let Some(n) = known_comm(&comm, GAMMA_CLIENTS) {
             Some(n.to_string())
         } else if with_hyprdesk && comm == "hyprdesk" {
-            let cmd = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+            let cmd = p.cmdline().unwrap_or_default();
             desktop_daemon(&cmd).then(|| format!("hyprdesk daemon ({pid})"))
         } else {
             None
@@ -1447,6 +1450,32 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tables_gamma_d_un_autre_compte_ignorees() {
+        use crate::procfs::{fake::FakeProc, of_user_in};
+        let f = FakeProc::new("gamma");
+        f.add(60, 1001, &["wlsunset", "-t", "4000"])
+            .add(61, 1001, &["/home/b/.local/bin/hyprdesk", "daemon"])
+            .add(62, 1000, &["/home/a/.local/bin/hyprdesk", "daemon"])
+            .add(63, 1000, &["gammastep"]);
+        let a = of_user_in(f.path(), 1000);
+        // ce processus (62) exclu ; le wlsunset et le démon de 1001 aussi
+        assert_eq!(
+            gamma_holders_in(&a, 62, true),
+            vec!["gammastep".to_string()]
+        );
+        assert_eq!(gamma_clients_in(&a, 62), vec![(63, "gammastep")]);
+        let b = of_user_in(f.path(), 1001);
+        assert_eq!(
+            gamma_holders_in(&b, 1, true),
+            vec!["hyprdesk daemon (61)".to_string(), "wlsunset".to_string()]
+        );
+        assert_eq!(gamma_holders_in(&b, 1, false), vec!["wlsunset".to_string()]);
+        // un zombie ne tient plus rien
+        std::fs::write(f.path().join("63/stat"), "63 (gammastep) Z 1 63 63 0").unwrap();
+        assert!(gamma_clients_in(&of_user_in(f.path(), 1000), 62).is_empty());
+    }
 
     #[test]
     fn seul_le_demon_de_bureau_tient_les_tables_gamma() {
