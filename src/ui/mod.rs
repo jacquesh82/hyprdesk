@@ -8908,6 +8908,55 @@ mod regression_tests {
         let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
         assert!(matches!(answer.try_recv(), Ok(Answer::Cancelled)));
 
+        // Espace dans le champ vide : le Coup d'œil, sur la ligne choisie ;
+        // le champ reprend le clavier à sa fermeture. Ctrl + F cherche dans
+        // l'index, Échap en revient.
+        let (_s, mut answer) = ask(&mut app, 8, req(Method::Open, None));
+        let win = app.filechooser.as_ref().unwrap().win;
+        listed(&mut app, &dir);
+        let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
+        let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field(" ".into())));
+        assert_eq!(app.filechooser.as_ref().unwrap().field, "");
+        assert_eq!(
+            app.quicklook.as_ref().map(|q| (q.paths.len(), q.index)),
+            Some((2, 1))
+        );
+        let _ = app.close_quicklook();
+        assert!(app.filechooser.is_some());
+        let _ = app.update_inner(Msg::Modifiers(keyboard::Modifiers::CTRL));
+        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Character("f".into())));
+        let _ = app.update_inner(Msg::Modifiers(keyboard::Modifiers::default()));
+        assert_eq!(
+            app.filechooser.as_ref().unwrap().at,
+            Location::Search(String::new())
+        );
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("b.t".into())));
+        let at = Location::Search("b.t".into());
+        assert_eq!(app.filechooser.as_ref().unwrap().at, at);
+        let hit = crate::fileindex::index::Hit {
+            path: dir.join("sous/b.txt").display().to_string(),
+            name: "b.txt".into(),
+            kind: crate::fileindex::index::KIND_FILE,
+            size: 1,
+            mtime: 0,
+            fs: "ext4".into(),
+        };
+        let l = filechooser::Listing {
+            at,
+            entries: filechooser::entries_of_hits("b.t", &[hit]),
+            error: None,
+        };
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
+        assert_eq!(app.filechooser.as_ref().unwrap().cursor, Some(0));
+        let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
+        assert_eq!(
+            app.filechooser.as_ref().unwrap().at,
+            Location::Dir(dir.clone())
+        );
+        let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
+        assert!(matches!(answer.try_recv(), Ok(Answer::Cancelled)));
+
         // L'application renonce : fermée sans réponse.
         let (_s, mut answer) = ask(&mut app, 6, req(Method::Open, None));
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Close { id: 7 })));

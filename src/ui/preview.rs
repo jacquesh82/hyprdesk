@@ -1697,8 +1697,8 @@ impl Preview {
                 directory: false,
                 filters: vec![
                     Filter {
-                        name: crate::i18n::tr("Sources Rust").into(),
-                        rules: vec![Rule::Glob("*.rs".into())],
+                        name: crate::i18n::tr("Images").into(),
+                        rules: vec![Rule::Mime("image/*".into())],
                     },
                     Filter {
                         name: crate::i18n::tr("Tous les fichiers").into(),
@@ -1724,7 +1724,7 @@ impl Preview {
             let at = if save {
                 root.to_path_buf()
             } else {
-                root.join("src")
+                root.join("assets/wizard")
             };
             self.app.filechooser_preview(req, at, save);
             for name in [

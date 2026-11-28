@@ -510,6 +510,12 @@ impl App {
                 iced::window::close(q.win),
                 iced::widget::operation::focus(super::search::INPUT_ID),
             ]),
+            // Ouvert depuis le dialogue de fichiers (MLG-380) : son champ
+            // reprend le clavier.
+            Some(q) if self.filechooser.is_some() => Task::batch([
+                iced::window::close(q.win),
+                iced::widget::operation::focus(super::filechooser::INPUT_ID),
+            ]),
             Some(q) => iced::window::close(q.win),
             None => Task::none(),
         }
