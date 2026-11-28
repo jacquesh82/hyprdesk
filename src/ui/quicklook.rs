@@ -510,12 +510,22 @@ impl App {
                 iced::window::close(q.win),
                 iced::widget::operation::focus(super::search::INPUT_ID),
             ]),
-            // Ouvert depuis le dialogue de fichiers (MLG-380) : son champ
-            // reprend le clavier.
-            Some(q) if self.filechooser.is_some() => Task::batch([
-                iced::window::close(q.win),
-                iced::widget::operation::focus(super::filechooser::INPUT_ID),
-            ]),
+            // Ouvert depuis le dialogue de fichiers (MLG-380) : sa fenêtre
+            // reprend le clavier de Hyprland (MLG-434 : sinon il va à la
+            // fenêtre sous la souris), son champ celui de la carte.
+            Some(q) if self.filechooser.is_some() => {
+                if let Some(titre) = self
+                    .filechooser
+                    .as_ref()
+                    .map(|f| super::filechooser::window_title(&f.req))
+                {
+                    std::thread::spawn(move || crate::portal_fenetre::focaliser(&titre));
+                }
+                Task::batch([
+                    iced::window::close(q.win),
+                    iced::widget::operation::focus(super::filechooser::INPUT_ID),
+                ])
+            }
             Some(q) => iced::window::close(q.win),
             None => Task::none(),
         }

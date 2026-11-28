@@ -215,6 +215,24 @@ pub fn focaliser_lua(adresse: &str) -> String {
     )
 }
 
+/// Rend le clavier au dialogue `titre` de ce processus (bloquant, court : à
+/// lancer dans un fil), après une surface qui l'avait pris, comme le Coup
+/// d'œil. Un court délai laisse le calque se retirer : tant qu'un calque
+/// exclusif est là, Hyprland ne donne le clavier à aucune fenêtre, et après
+/// lui il le donne à la fenêtre sous la souris (`follow_mouse`).
+pub fn focaliser(titre: &str) {
+    use hyprpanel_core::ipc;
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    let Ok(clients) = ipc::query_json("clients") else {
+        return;
+    };
+    if let Some(adresse) = adresse_du_dialogue(&clients, std::process::id(), titre)
+        && let Err(e) = ipc::dispatch(&focaliser_lua(&adresse))
+    {
+        tracing::debug!("dialogue {titre} : clavier non rendu : {e}");
+    }
+}
+
 /// Centre le dialogue `titre` de ce processus sur la fenêtre de
 /// l'application et lui donne le clavier (bloquant, à lancer dans un fil) :
 /// attend que la fenêtre paraisse (2 s au plus), puis la déplace. Sans

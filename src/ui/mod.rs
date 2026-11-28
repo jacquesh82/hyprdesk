@@ -9012,14 +9012,30 @@ mod regression_tests {
         listed(&mut app, &dir);
         let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
         let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
+        // Le champ focalisé reçoit l'espace et la fenêtre la touche : il ne
+        // la garde pas, la touche ouvre le Coup d'œil (MLG-434).
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Field(" ".into())));
         assert_eq!(app.filechooser.as_ref().unwrap().field, "");
+        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
         assert_eq!(
             app.quicklook.as_ref().map(|q| (q.paths.len(), q.index)),
             Some((2, 1))
         );
         let _ = app.close_quicklook();
         assert!(app.filechooser.is_some());
+        // Après un clic sur une ligne, le champ n'a plus le focus : la
+        // touche seule suffit (signalé par Jacques, MLG-434).
+        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
+        assert_eq!(
+            app.quicklook.as_ref().map(|q| (q.paths.len(), q.index)),
+            Some((2, 1))
+        );
+        let _ = app.close_quicklook();
+        // Un nom tapé : Espace s'écrit, pas de Coup d'œil.
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("zz".into())));
+        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
+        assert!(app.quicklook.is_none());
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field(String::new())));
         let _ = app.update_inner(Msg::Modifiers(keyboard::Modifiers::CTRL));
         let _ = app.update_inner(Msg::Key(win, keyboard::Key::Character("f".into())));
         let _ = app.update_inner(Msg::Modifiers(keyboard::Modifiers::default()));

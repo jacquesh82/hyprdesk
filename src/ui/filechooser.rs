@@ -562,6 +562,21 @@ impl FileChooser {
     }
 }
 
+/// Espace montre-t-il la ligne choisie au Coup d'œil (MLG-434) ? Oui quel
+/// que soit le focus (champ ou liste après un clic), sauf pendant une
+/// saisie : un nom à enregistrer, une recherche, ou un nom tapé à
+/// l'ouverture (champ non vide). `SaveFiles` n'a pas de champ. Rien à
+/// montrer : non.
+pub fn space_shows_quicklook(method: Method, field: &str, searching: bool, rows: usize) -> bool {
+    rows > 0
+        && !searching
+        && match method {
+            Method::Open => field.is_empty(),
+            Method::Save => false,
+            Method::SaveMany => true,
+        }
+}
+
 /// Titre de la fenêtre du dialogue (MLG-434) : celui de la demande, sinon
 /// son action. Il sert aussi à retrouver la fenêtre pour la centrer.
 pub fn window_title(req: &Request) -> String {
@@ -1118,13 +1133,18 @@ impl App {
             FcMsg::Field(s) => {
                 f.notice = None;
                 f.confirm = None;
-                // Espace dans un champ vide, à l'ouverture : le Coup d'œil.
-                if f.req.method == Method::Open
-                    && f.field.is_empty()
-                    && s == " "
-                    && !matches!(f.at, Location::Search(_))
+                // Espace dans un champ vide, à l'ouverture : la touche ouvre
+                // le Coup d'œil (`filechooser_key`, qui la reçoit aussi le
+                // champ focalisé) ; le champ ne la garde pas.
+                if s == " "
+                    && space_shows_quicklook(
+                        f.req.method,
+                        &f.field,
+                        matches!(f.at, Location::Search(_)),
+                        1,
+                    )
                 {
-                    return self.filechooser_update(FcMsg::QuickLook);
+                    return Task::none();
                 }
                 f.field = s;
                 if matches!(f.at, Location::Search(_)) {
@@ -1242,8 +1262,18 @@ impl App {
                 self.filechooser_update(FcMsg::Search)
             }
             Key::Named(Named::Escape) => self.filechooser_update(FcMsg::Cancel),
-            // Sans champ (`SaveFiles`), Espace va droit au Coup d'œil.
-            Key::Named(Named::Space) if f.req.method == Method::SaveMany => {
+            // Espace : le Coup d'œil, que le champ ait le focus ou non (après
+            // un clic sur une ligne, il ne l'a plus), sauf pendant une saisie
+            // (MLG-434). Le Coup d'œil prend alors le clavier : son Espace le
+            // referme et rend le clavier au dialogue (`close_quicklook`).
+            Key::Named(Named::Space)
+                if space_shows_quicklook(
+                    f.req.method,
+                    &f.field,
+                    matches!(f.at, Location::Search(_)),
+                    f.shown().len(),
+                ) =>
+            {
                 self.filechooser_update(FcMsg::QuickLook)
             }
             Key::Named(Named::Enter) => self.filechooser_update(FcMsg::Accept),
@@ -1873,6 +1903,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn espace_et_coup_d_oeil() {
+        // À l'ouverture, champ vide : le Coup d'œil, champ focalisé ou non.
+        assert!(space_shows_quicklook(Method::Open, "", false, 3));
+        // Un nom tapé, une recherche, un nom à enregistrer : Espace s'écrit.
+        assert!(!space_shows_quicklook(Method::Open, "rapport", false, 3));
+        assert!(!space_shows_quicklook(Method::Open, "", true, 3));
+        assert!(!space_shows_quicklook(Method::Save, "", false, 3));
+        assert!(!space_shows_quicklook(Method::Save, "nom.txt", false, 3));
+        // SaveFiles n'a pas de champ : toujours, hors recherche.
+        assert!(space_shows_quicklook(Method::SaveMany, "", false, 1));
+        // Rien à montrer : rien.
+        assert!(!space_shows_quicklook(Method::Open, "", false, 0));
+    }
 
     #[test]
     fn emplacements_de_la_barre_laterale() {

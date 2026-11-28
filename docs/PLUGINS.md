@@ -111,7 +111,11 @@ Une carte à la fois : la demande d'une autre application passe à la suite,
 celle de la même application remplace la sienne ; une demande abandonnée
 (`Request.Close`, ou l'application qui quitte le bus) ferme sa carte
 (MLG-424).
-Espace ouvre le Coup d'œil, Ctrl + F cherche dans l'index des fichiers. Le
+Espace montre la ligne choisie au Coup d'œil, champ focalisé ou non (après
+un clic sur une ligne), sauf pendant une saisie (nom à enregistrer, nom tapé,
+recherche) ; le Coup d'œil, calque au-dessus de la fenêtre du dialogue, se
+referme au second Espace et rend le clavier au dialogue
+(`space_shows_quicklook`, MLG-434). Ctrl + F cherche dans l'index des fichiers. Le
 menu des types offre toujours « Tous les fichiers », Images, Documents,
 Vidéos, Sons et Archives (extensions de l'index `:f`, types MIME), après les
 filtres de l'application, dont celui qu'elle demande reste choisi ; la
