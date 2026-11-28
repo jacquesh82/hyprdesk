@@ -538,6 +538,11 @@ pub static KEYS: &[Key] = keys![
                     crate::tr!("« {v} » : gtk, kde, gnome ou none", v = v.to_string())
                 })?)
             };
+            // Une implémentation qui ne servirait pas le dialogue (GNOME
+            // hors de GNOME…) est refusée avec la raison (MLG-408).
+            if let Some(b) = b {
+                crate::filedialog::verifier(b)?;
+            }
             s.file_dialog = Some(b.map(|b| b.id().to_string()).unwrap_or_default());
             // Comme depuis l'écran : les fichiers du portail, de Qt, d'Electron.
             let qt = std::env::var("QT_QPA_PLATFORMTHEME").ok();

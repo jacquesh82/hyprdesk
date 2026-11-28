@@ -70,6 +70,21 @@ and this project adheres to
   Theme → Surfaces → Dock (`theme.effects.dock`), where the glass material
   stays.
 
+### Fixed
+
+- **File dialog that never opened (Ctrl+O doing nothing)**: a file-dialog
+  choice is written only if that portal implementation really serves the
+  dialog on the bus — GNOME's does not outside a GNOME session, although its
+  `.portal` file claims it; Settings → Applications greys it out with the
+  reason and `hyprdesk config set file_dialog` refuses it. « Each
+  application's own » leaves no file-dialog line behind (hyprdesk no longer
+  backs up its own portal file), the carry-over from `hyprland-portals.conf`
+  follows the setting instead of the old file's value, and the daemon brings
+  `hyprdesk-portals.conf` back in line with the setting at start.
+  `hyprdesk doctor` names the implementation the running portal will hand
+  the dialog to, checks that it serves it, and says which preferences file
+  that portal reads according to its own `XDG_CURRENT_DESKTOP`.
+
 ## [0.2.1] - 2026-11-25
 
 Menus after Apple's guidelines, a bar laid out like the macOS menu bar,

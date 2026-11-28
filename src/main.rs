@@ -243,15 +243,28 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
         Ok(None) => {}
         Err(e) => tracing::warn!("{e}"),
     }
-    // Dialogue de fichiers : la valeur des versions d'avant part de
-    // hyprland-portals.conf vers hyprdesk-portals.conf (MLG-382), que le
-    // portail lit pour le bureau hyprdesk.
-    match filedialog::reprise(&filedialog::Roots::from_env()) {
-        Ok(Some(m)) => {
-            tracing::info!("{m}");
-            hypr::notify(1, 10000, &hyprdesk::tr!("hyprdesk : {m}", m = m));
+    // Dialogue de fichiers : hyprland-portals.conf des versions d'avant rendu
+    // à hyprland (MLG-382), et hyprdesk-portals.conf, que le portail lit pour
+    // le bureau hyprdesk, d'accord avec le réglage — jamais avec une valeur
+    // reprise d'un ancien fichier (MLG-408). Réglages illisibles : rien.
+    match config::lua::load_settings_only(&path) {
+        Ok(c) => {
+            let roots = filedialog::Roots::from_env();
+            let setting = filedialog::choice(&c.general.file_dialog);
+            for r in [
+                filedialog::reprise(&roots, setting),
+                filedialog::accorder(&roots, setting),
+            ] {
+                match r {
+                    Ok(Some(m)) => {
+                        tracing::info!("{m}");
+                        hypr::notify(1, 10000, &hyprdesk::tr!("hyprdesk : {m}", m = m));
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("{e}"),
+                }
+            }
         }
-        Ok(None) => {}
         Err(e) => tracing::warn!("{e}"),
     }
     // Réglages de Hyprland tenus par hyprdesk : repris de hyprland.lua (lignes

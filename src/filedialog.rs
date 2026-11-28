@@ -31,8 +31,15 @@
 //! fichier du portail d'avant (ou retire celui de hyprdesk), la valeur de
 //! qt5/6ct d'avant, et retire le drapeau ; les signets ajoutés restent.
 //!
-//! `hyprdesk doctor` dit si le portail répond, et si l'implémentation choisie
-//! est installée et répond ([`rapport`]).
+//! Un choix n'est écrit que si l'implémentation sert vraiment le dialogue
+//! sur le bus (MLG-408, [`verifier`]) : celle de GNOME ne le sert que dans
+//! une session GNOME, bien que son `.portal` le déclare. Le fichier du
+//! portail suit le réglage ([`accorder`]), jamais une valeur reprise.
+//!
+//! `hyprdesk doctor` dit si le portail répond, si l'implémentation choisie
+//! sert le dialogue, et à laquelle le portail en cours le confiera, d'après
+//! le fichier de préférences qu'il lit pour son XDG_CURRENT_DESKTOP
+//! ([`rapport`]).
 
 use std::path::{Path, PathBuf};
 
@@ -149,16 +156,22 @@ pub struct Roots {
 
 impl Roots {
     pub fn from_env() -> Roots {
-        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        Roots::from_vars(|k| std::env::var(k).ok())
+    }
+
+    /// Les mêmes dossiers d'après un autre environnement : celui du portail
+    /// en cours (MLG-408), qui n'est pas forcément celui de hyprdesk.
+    pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Roots {
+        let home = PathBuf::from(get("HOME").unwrap_or_default());
         let dir = |var: &str, rel: &str| {
-            std::env::var_os(var)
+            get(var)
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute())
                 .unwrap_or_else(|| home.join(rel))
         };
         let dirs = |var: &str, defaut: &str| {
-            std::env::var(var)
-                .unwrap_or_else(|_| defaut.to_string())
+            get(var)
+                .unwrap_or_else(|| defaut.to_string())
                 .split(':')
                 .filter(|d| !d.is_empty())
                 .map(PathBuf::from)
@@ -253,6 +266,232 @@ pub fn installed(roots: &Roots) -> Vec<Backend> {
         .collect()
 }
 
+// --- Implémentations qui servent vraiment le dialogue (MLG-408) --------------
+//
+// Un fichier `.portal` peut déclarer FileChooser sans que l'implémentation
+// le serve : xdg-desktop-portal-gnome ne l'expose que dans une session
+// GNOME. Le portail la choisit pourtant sur la foi du `.portal`, et chaque
+// appel échoue (« No such interface ») : Ctrl+O sans effet.
+
+/// Pourquoi un choix du dialogue est refusé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refus {
+    /// Aucun `.portal` qui déclare le dialogue.
+    NonInstalle,
+    /// Rien ne répond sous son nom sur le bus.
+    Muet,
+    /// Répond, mais n'expose pas l'interface du dialogue.
+    SansDialogue,
+}
+
+/// La sortie de `busctl introspect` liste l'interface du dialogue.
+pub fn expose_dialogue(introspection: &str) -> bool {
+    introspection.lines().any(|l| {
+        let mut w = l.split_whitespace();
+        w.next() == Some(FILECHOOSER) && w.next() == Some("interface")
+    })
+}
+
+/// Le choix `b` tient-il ? `introspection` : ce que l'implémentation
+/// expose sur le bus (`None` : elle ne répond pas).
+pub fn verdict(
+    installed: &[Backend],
+    b: Backend,
+    introspection: Option<&str>,
+) -> Result<(), Refus> {
+    if !installed.contains(&b) {
+        return Err(Refus::NonInstalle);
+    }
+    match introspection {
+        None => Err(Refus::Muet),
+        Some(i) if !expose_dialogue(i) => Err(Refus::SansDialogue),
+        Some(_) => Ok(()),
+    }
+}
+
+/// La raison d'un refus, à dire (Réglages, `config set`, `doctor`).
+pub fn refus_texte(b: Backend, r: Refus, desktops: &[String]) -> String {
+    match r {
+        Refus::NonInstalle => crate::tr!(
+            "dialogue {l} : non installé (paquet {p})",
+            l = b.label(),
+            p = b.package()
+        ),
+        Refus::Muet => crate::tr!(
+            "dialogue {l} : installé, ne répond pas sur le bus",
+            l = b.label()
+        ),
+        Refus::SansDialogue
+            if b == Backend::Gnome && !desktops.iter().any(|d| d.eq_ignore_ascii_case("gnome")) =>
+        {
+            crate::tr!(
+                "dialogue {l} : indisponible hors de GNOME (il n'y sert pas le dialogue de fichiers)",
+                l = b.label()
+            )
+        }
+        Refus::SansDialogue => crate::tr!(
+            "dialogue {l} : ne sert pas le dialogue de fichiers (FileChooser absent du bus)",
+            l = b.label()
+        ),
+    }
+}
+
+/// Ce que `bus` expose sous l'objet du portail (démarré au besoin par le
+/// bus) ; `None` s'il ne répond pas.
+fn introspect(bus: &str) -> Option<String> {
+    busctl(&["introspect", bus, "/org/freedesktop/portal/desktop"])
+}
+
+/// Sonde le choix `b` sur le bus de la session. Sans `busctl`, le `.portal`
+/// fait foi.
+pub fn sonder(installed: &[Backend], b: Backend) -> Result<(), Refus> {
+    if installed.contains(&b) && !crate::apptheme::in_path("busctl") {
+        return Ok(());
+    }
+    verdict(installed, b, introspect(&b.bus_name()).as_deref())
+}
+
+/// Avant d'écrire un choix (Réglages, `config set file_dialog`) : la raison
+/// du refus si `b` ne servirait pas le dialogue.
+pub fn verifier(b: Backend) -> Result<(), String> {
+    sonder(&installed(&Roots::from_env()), b)
+        .map_err(|r| refus_texte(b, r, &crate::autostart::current_desktops()))
+}
+
+/// Une implémentation du portail, d'après son fichier `<nom>.portal`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Portail {
+    pub nom: String,
+    pub bus: String,
+    pub interfaces: Vec<String>,
+    pub use_in: Vec<String>,
+}
+
+impl Portail {
+    pub fn lire(nom: &str, content: &str) -> Portail {
+        let liste = |cle: &str| {
+            ini_get(content, "portal", cle)
+                .unwrap_or_default()
+                .split(';')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        Portail {
+            nom: nom.to_string(),
+            bus: ini_get(content, "portal", "DBusName").unwrap_or_default(),
+            interfaces: liste("Interfaces"),
+            use_in: liste("UseIn"),
+        }
+    }
+
+    fn sait_le_dialogue(&self) -> bool {
+        self.interfaces.iter().any(|i| i == FILECHOOSER)
+    }
+}
+
+/// Les implémentations posées dans `<système>/portals`, par nom.
+pub fn portails(roots: &Roots) -> Vec<Portail> {
+    let mut v: Vec<Portail> = std::fs::read_dir(roots.system.join("portals"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let nom = p
+                .file_name()?
+                .to_str()?
+                .strip_suffix(".portal")?
+                .to_string();
+            Some(Portail::lire(&nom, &std::fs::read_to_string(&p).ok()?))
+        })
+        .collect();
+    v.sort_by(|a, b| a.nom.cmp(&b.nom));
+    v
+}
+
+/// L'implémentation à laquelle le portail confiera le dialogue, dans
+/// l'ordre de xdg-desktop-portal : ses préférences (`conf`, la ligne du
+/// dialogue, sinon `default` ; « none » : aucune, « * » : la première qui
+/// le déclare), sinon l'`UseIn` des `.portal` pour les bureaux déclarés,
+/// en dernier recours gtk. Le portail ne regarde que le `.portal`.
+pub fn backend_du_portail<'a>(
+    conf: Option<&str>,
+    portails: &'a [Portail],
+    desktops: &[String],
+) -> Option<&'a Portail> {
+    let savent = || portails.iter().filter(|p| p.sait_le_dialogue());
+    if let Some(v) = conf.and_then(|t| {
+        ini_get(t, "preferred", FILECHOOSER).or_else(|| ini_get(t, "preferred", "default"))
+    }) {
+        for n in v.split(';').map(str::trim).filter(|n| !n.is_empty()) {
+            match n {
+                "none" => return None,
+                "*" => {
+                    if let Some(p) = savent().next() {
+                        return Some(p);
+                    }
+                }
+                n => {
+                    if let Some(p) = savent().find(|p| p.nom == n) {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+    }
+    for d in desktops {
+        if let Some(p) = savent().find(|p| p.use_in.iter().any(|u| u.eq_ignore_ascii_case(d))) {
+            return Some(p);
+        }
+    }
+    savent().find(|p| p.nom == "gtk")
+}
+
+/// `NOM=valeur` séparés par des zéros (`/proc/<pid>/environ`).
+pub fn parse_environ(raw: &[u8]) -> Vec<(String, String)> {
+    raw.split(|c| *c == 0)
+        .filter_map(|e| {
+            let e = String::from_utf8_lossy(e);
+            let (k, v) = e.split_once('=')?;
+            Some((k.to_string(), v.to_string()))
+        })
+        .collect()
+}
+
+/// Bureaux déclarés d'une valeur de XDG_CURRENT_DESKTOP.
+fn bureaux(v: &str) -> Vec<String> {
+    v.split(':')
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Environnement du portail en cours (processus principal du service
+/// `xdg-desktop-portal`) ; `None` s'il ne tourne pas.
+fn portail_en_cours() -> Option<Vec<(String, String)>> {
+    let out = std::process::Command::new("systemctl")
+        .args([
+            "--user",
+            "show",
+            "-p",
+            "MainPID",
+            "--value",
+            "xdg-desktop-portal.service",
+        ])
+        .output()
+        .ok()?;
+    let pid: u32 = String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .ok()
+        .filter(|p| *p > 0)?;
+    Some(parse_environ(
+        &std::fs::read(format!("/proc/{pid}/environ")).ok()?,
+    ))
+}
+
 // --- Préférences du portail ---------------------------------------------------
 
 /// Préférences du portail avec le dialogue `b` : celles de `base` (le
@@ -323,12 +562,15 @@ pub fn conf_lu(roots: &Roots, desktops: &[String]) -> Option<PathBuf> {
     None
 }
 
-/// Reprise (MLG-382) : la valeur du dialogue posée par les versions d'avant
-/// dans hyprland-portals.conf part dans hyprdesk-portals.conf, et le fichier
-/// de hyprland redevient celui d'avant hyprdesk (sa copie
-/// `.avant-hyprdesk.bak`, ou il saute) — hyprdesk ne le touche plus. Rien à
-/// faire si l'ancien fichier n'est pas le nôtre. Rend le message à signaler.
-pub fn reprise(roots: &Roots) -> Result<Option<String>, String> {
+/// Reprise (MLG-382) : le fichier hyprland-portals.conf écrit par les
+/// versions d'avant redevient celui d'avant hyprdesk (sa copie
+/// `.avant-hyprdesk.bak`, ou il saute) — hyprdesk ne le touche plus — et le
+/// choix réglé (`setting`, `file_dialog`) part dans hyprdesk-portals.conf.
+/// La valeur que portait l'ancien fichier n'est jamais reprise (MLG-408) :
+/// elle a pu venir d'un essai, ou nommer une implémentation qui ne sert pas
+/// le dialogue ; seul le réglage fait foi. Rien à faire si l'ancien fichier
+/// n'est pas le nôtre. Rend le message à signaler.
+pub fn reprise(roots: &Roots, setting: Option<Backend>) -> Result<Option<String>, String> {
     let conf = roots.portals_conf();
     let ancien = roots.ancien_conf();
     let Ok(texte) = std::fs::read_to_string(&ancien) else {
@@ -337,20 +579,69 @@ pub fn reprise(roots: &Roots) -> Result<Option<String>, String> {
     if !texte.starts_with(MARK) {
         return Ok(None);
     }
-    if !conf.exists() {
+    if let Some(b) = setting
+        && !conf.exists()
+    {
         let base = std::fs::read_to_string(roots.system_conf())
             .unwrap_or_else(|_| PORTE_SYSTEM.to_string());
-        let contenu = match chosen_in_conf(&texte).as_deref().and_then(choice) {
-            Some(b) => portals_conf(&base, b),
-            None => base,
-        };
-        write(&conf, &contenu)?;
+        write(&conf, &portals_conf(&base, b))?;
     }
     clear_portal_conf(&ancien)?;
+    Ok(Some(match setting {
+        Some(_) => crate::tr!(
+            "dialogue de fichiers repris de hyprland-portals.conf : {c}",
+            c = conf.display()
+        ),
+        None => crate::i18n::tr(
+            "hyprland-portals.conf rendu à hyprland (dialogue de fichiers : celui de chaque application)",
+        )
+        .to_string(),
+    }))
+}
+
+/// Le fichier du portail suit le réglage (MLG-408) : le nôtre, quand il
+/// désigne une autre implémentation que `setting` (reprise d'avant, copie
+/// remise en place), est réécrit, ou retiré pour « chaque application ». Le
+/// fichier de l'utilisateur reste à lui. Rend le message à signaler.
+pub fn accorder(roots: &Roots, setting: Option<Backend>) -> Result<Option<String>, String> {
+    let conf = roots.portals_conf();
+    let texte = std::fs::read_to_string(&conf).ok();
+    if texte.as_deref().is_some_and(|t| !t.starts_with(MARK)) {
+        return Ok(None);
+    }
+    let dit = texte.as_deref().and_then(chosen_in_conf);
+    if dit.as_deref() == setting.map(Backend::id) {
+        return Ok(None);
+    }
+    let changed = match setting {
+        Some(b) => {
+            let base = texte
+                .or_else(|| std::fs::read_to_string(roots.system_conf()).ok())
+                .unwrap_or_else(|| PORTE_SYSTEM.to_string());
+            write_portal(&conf, &portals_conf(&base, b))?
+        }
+        None => clear_portal_conf(&conf)?,
+    };
+    if !changed {
+        return Ok(None);
+    }
+    relancer_portail();
     Ok(Some(crate::tr!(
-        "dialogue de fichiers repris de hyprland-portals.conf : {c}",
-        c = conf.display()
+        "dialogue de fichiers : {c} remis d'accord avec le réglage ({v})",
+        c = conf.display(),
+        v = setting
+            .map(|b| b.label().to_string())
+            .unwrap_or_else(|| crate::i18n::tr("celui de chaque application").to_string())
     )))
+}
+
+/// Le portail relit ses préférences (hors tests).
+fn relancer_portail() {
+    if !cfg!(test) {
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "try-restart", "xdg-desktop-portal.service"])
+            .status();
+    }
 }
 
 // --- Fichiers INI (qt5ct, qt6ct) -------------------------------------------
@@ -665,6 +956,17 @@ fn write(path: &Path, content: &str) -> Result<bool, String> {
     crate::apptheme::write_if_changed(path, content)
 }
 
+/// Écrit le fichier du portail : le nôtre n'est jamais copié (MLG-408) —
+/// sa copie reviendrait à « chaque application » avec un ancien choix ; la
+/// copie garde le fichier d'avant hyprdesk.
+fn write_portal(path: &Path, content: &str) -> Result<bool, String> {
+    if std::fs::read_to_string(path).is_ok_and(|t| t.starts_with(MARK)) {
+        crate::apptheme::write_if_changed(path, content)
+    } else {
+        write(path, content)
+    }
+}
+
 /// Pose le choix `b` (ou le retire, `None`) dans les fichiers de `roots` ;
 /// `qt_theme` : `QT_QPA_PLATFORMTHEME` de la session. Rend une ligne par
 /// fichier changé. Le portail est relancé s'il le faut (hors tests).
@@ -683,7 +985,7 @@ pub fn apply(
             let base = std::fs::read_to_string(&conf)
                 .or_else(|_| std::fs::read_to_string(roots.system_conf()))
                 .unwrap_or_else(|_| PORTE_SYSTEM.to_string());
-            write(&conf, &portals_conf(&base, b))?
+            write_portal(&conf, &portals_conf(&base, b))?
         }
         None => {
             let mut changed = clear_portal_conf(&conf)?;
@@ -771,22 +1073,25 @@ pub fn apply(
             done.push(path.display().to_string());
         }
     }
-    if portal_changed && !cfg!(test) {
-        let _ = std::process::Command::new("systemctl")
-            .args(["--user", "try-restart", "xdg-desktop-portal.service"])
-            .status();
+    if portal_changed {
+        relancer_portail();
     }
     Ok(done)
 }
 
 /// Retire le fichier du portail posé par hyprdesk : celui d'avant revient,
-/// ou le fichier saute s'il n'y en avait pas.
+/// ou le fichier saute s'il n'y en avait pas. Une copie qui est elle-même
+/// un fichier de hyprdesk (versions d'avant MLG-408) n'est pas celle d'avant
+/// hyprdesk : elle part aussi, et avec elle le choix qu'elle portait.
 fn clear_portal_conf(conf: &Path) -> Result<bool, String> {
     let ours = std::fs::read_to_string(conf).is_ok_and(|t| t.starts_with(MARK));
     if !ours {
         return Ok(false);
     }
     let bak = bak_of(conf);
+    if std::fs::read_to_string(&bak).is_ok_and(|t| t.starts_with(MARK)) {
+        std::fs::remove_file(&bak).map_err(|e| format!("{} : {e}", bak.display()))?;
+    }
     let r = if bak.is_file() {
         std::fs::rename(&bak, conf)
     } else {
@@ -809,14 +1114,32 @@ pub struct Etat {
     pub installed: Vec<Backend>,
     /// Version du dialogue du portail ; `None` : le portail ne répond pas.
     pub portal: Option<u32>,
-    /// L'implémentation choisie répond sur le bus.
-    pub backend_ok: bool,
+    /// Ce que chaque implémentation installée sert vraiment sur le bus
+    /// (MLG-408) : celles qui ne servent pas le dialogue sont grisées.
+    pub verdicts: Vec<(Backend, Result<(), Refus>)>,
     /// Ce que le fichier du portail désigne.
     pub in_conf: Option<String>,
+    /// Ce fichier est celui de hyprdesk (et non un fichier de l'utilisateur).
+    pub conf_ours: bool,
+    /// Bureaux déclarés de la session (XDG_CURRENT_DESKTOP).
+    pub desktops: Vec<String>,
     /// Thème de plateforme Qt de la session.
     pub qt_theme: Option<String>,
     /// Signets du dialogue choisi.
     pub bookmarks: usize,
+}
+
+impl Etat {
+    /// Le choix `b` tiendrait-il ?
+    pub fn verdict(&self, b: Backend) -> Result<(), Refus> {
+        if !self.installed.contains(&b) {
+            return Err(Refus::NonInstalle);
+        }
+        self.verdicts
+            .iter()
+            .find(|(x, _)| *x == b)
+            .map_or(Ok(()), |(_, v)| *v)
+    }
 }
 
 /// Relève l'état (appels au bus bornés à 3 s : hors du fil de l'interface).
@@ -829,13 +1152,19 @@ pub fn etat(roots: &Roots, b: Option<Backend>) -> Etat {
             .map(|t| gtk_bookmarks(&t).len())
             .unwrap_or(0),
     };
+    let installed = installed(roots);
+    let verdicts = installed
+        .iter()
+        .map(|&x| (x, sonder(&installed, x)))
+        .collect();
+    let conf = std::fs::read_to_string(roots.portals_conf()).ok();
     Etat {
-        installed: installed(roots),
         portal: portal_version(),
-        backend_ok: b.is_some_and(backend_responds),
-        in_conf: std::fs::read_to_string(roots.portals_conf())
-            .ok()
-            .and_then(|t| chosen_in_conf(&t)),
+        verdicts,
+        installed,
+        in_conf: conf.as_deref().and_then(chosen_in_conf),
+        conf_ours: conf.as_deref().is_some_and(|t| t.starts_with(MARK)),
+        desktops: crate::autostart::current_desktops(),
         qt_theme: std::env::var("QT_QPA_PLATFORMTHEME").ok(),
         bookmarks,
     }
@@ -871,20 +1200,8 @@ pub fn portal_version() -> Option<u32> {
     .and_then(parse_version)
 }
 
-/// L'implémentation répond (démarrée au besoin par le bus).
-pub fn backend_responds(b: Backend) -> bool {
-    busctl(&[
-        "call",
-        &b.bus_name(),
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.DBus.Peer",
-        "Ping",
-    ])
-    .is_some()
-}
-
 /// Lignes d'état (Réglages et `doctor`) : le portail, le dialogue choisi,
-/// Qt et les signets.
+/// ceux qui ne servent pas le dialogue ici (grisés), Qt et les signets.
 pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
     let mut out = Vec::new();
     out.push(match e.portal {
@@ -900,41 +1217,47 @@ pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
             ),
         ),
     });
+    match b {
+        None => {
+            out.push((
+                true,
+                crate::i18n::tr("dialogue : celui de chaque application").to_string(),
+            ));
+            if e.conf_ours
+                && let Some(x) = &e.in_conf
+            {
+                out.push((
+                    false,
+                    crate::tr!(
+                        "hyprdesk-portals.conf désigne encore « {x} » : choisissez de nouveau « Celui de chaque application »",
+                        x = x
+                    ),
+                ));
+            }
+        }
+        Some(b) => match e.verdict(b) {
+            Err(r) => out.push((false, refus_texte(b, r, &e.desktops))),
+            Ok(()) if e.in_conf.as_deref() != Some(b.id()) => out.push((
+                false,
+                crate::tr!(
+                    "dialogue {l} : pas encore posé dans hyprdesk-portals.conf (choisissez-le de nouveau)",
+                    l = b.label()
+                ),
+            )),
+            Ok(()) => out.push((true, crate::tr!("dialogue {l} : en place", l = b.label()))),
+        },
+    }
+    // Installés mais sans le dialogue ici : grisés, avec la raison.
+    for &x in &e.installed {
+        if Some(x) != b
+            && let Err(r) = e.verdict(x)
+        {
+            out.push((true, refus_texte(x, r, &e.desktops)));
+        }
+    }
     let Some(b) = b else {
-        out.push((
-            true,
-            crate::i18n::tr("dialogue : celui de chaque application").to_string(),
-        ));
         return out;
     };
-    if !e.installed.contains(&b) {
-        out.push((
-            false,
-            crate::tr!(
-                "dialogue {l} : non installé (paquet {p})",
-                l = b.label(),
-                p = b.package()
-            ),
-        ));
-    } else if !e.backend_ok {
-        out.push((
-            false,
-            crate::tr!(
-                "dialogue {l} : installé, ne répond pas sur le bus",
-                l = b.label()
-            ),
-        ));
-    } else if e.in_conf.as_deref() != Some(b.id()) {
-        out.push((
-            false,
-            crate::tr!(
-                "dialogue {l} : pas encore posé dans hyprdesk-portals.conf (choisissez-le de nouveau)",
-                l = b.label()
-            ),
-        ));
-    } else {
-        out.push((true, crate::tr!("dialogue {l} : en place", l = b.label())));
-    }
     out.push(match qt_plan(e.qt_theme.as_deref(), b) {
         Qt::Leave(t) => (
             false,
@@ -959,30 +1282,122 @@ pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
     out
 }
 
+/// Ce que le portail en cours fera d'un Ctrl+O (MLG-408) : le fichier de
+/// préférences qu'il lit d'après son propre XDG_CURRENT_DESKTOP,
+/// l'implémentation qu'il en tire, et si elle sert vraiment le dialogue.
+/// `introspect` : ce qu'un nom du bus expose (`None` : muet).
+pub fn lignes_du_portail(
+    roots: &Roots,
+    desktops: &[String],
+    en_cours: bool,
+    setting: Option<Backend>,
+    introspect: impl Fn(&str) -> Option<String>,
+) -> Vec<(bool, String)> {
+    let mut out = Vec::new();
+    let d = desktops.join(":");
+    let lu = conf_lu(roots, desktops);
+    out.push((
+        true,
+        match (&lu, en_cours) {
+            (Some(f), true) => crate::tr!(
+                "le portail en cours (XDG_CURRENT_DESKTOP={d}) lit : {f}",
+                d = d,
+                f = f.display()
+            ),
+            (None, true) => crate::tr!(
+                "le portail en cours (XDG_CURRENT_DESKTOP={d}) n'a aucun fichier de préférences : choix par défaut du portail",
+                d = d
+            ),
+            (Some(f), false) => crate::tr!(
+                "portail arrêté ; pour XDG_CURRENT_DESKTOP={d}, il lirait : {f}",
+                d = d,
+                f = f.display()
+            ),
+            (None, false) => crate::tr!(
+                "portail arrêté ; pour XDG_CURRENT_DESKTOP={d}, aucun fichier de préférences : choix par défaut du portail",
+                d = d
+            ),
+        },
+    ));
+    let texte = lu.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+    let ps = portails(roots);
+    let Some(p) = backend_du_portail(texte.as_deref(), &ps, desktops) else {
+        out.push((
+            false,
+            crate::i18n::tr(
+                "le portail n'a aucune implémentation du dialogue de fichiers : Ctrl+O sans effet",
+            )
+            .to_string(),
+        ));
+        return out;
+    };
+    out.push(match introspect(&p.bus) {
+        Some(i) if expose_dialogue(&i) => (
+            true,
+            crate::tr!(
+                "le portail confie le dialogue à {n}, qui le sert",
+                n = p.nom.clone()
+            ),
+        ),
+        Some(_) => (
+            false,
+            crate::tr!(
+                "le portail confie le dialogue à {n}, qui ne le sert pas (FileChooser absent du bus) : Ctrl+O sans effet — Réglages → Applications → Dialogue de fichiers",
+                n = p.nom.clone()
+            ),
+        ),
+        None => (
+            false,
+            crate::tr!(
+                "le portail confie le dialogue à {n}, qui ne répond pas sur le bus : Ctrl+O sans effet",
+                n = p.nom.clone()
+            ),
+        ),
+    });
+    if let Some(b) = setting
+        && p.nom != b.id()
+    {
+        out.push((
+            false,
+            crate::tr!(
+                "le réglage choisit {l}, le portail {n} : son fichier de préférences n'est pas hyprdesk-portals.conf (le choix vaut dans la session « hyprdesk »)",
+                l = b.label(),
+                n = p.nom.clone()
+            ),
+        ));
+    }
+    out
+}
+
 /// Section « Dialogue de fichiers » de `hyprdesk doctor`.
 pub fn rapport(value: &str) -> String {
     let roots = Roots::from_env();
     let b = choice(value);
     let e = etat(&roots, b);
     let mut s = crate::i18n::tr("Dialogue de fichiers (Réglages → Applications) :").to_string();
-    for (ok, l) in lines(&e, b) {
+    let mut all = lines(&e, b);
+    // Le portail en cours : ses dossiers et ses bureaux, pas ceux de hyprdesk.
+    let portail = portail_en_cours();
+    let (proots, pdesktops) = match &portail {
+        Some(env) => {
+            let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            (
+                Roots::from_vars(get),
+                bureaux(&get("XDG_CURRENT_DESKTOP").unwrap_or_default()),
+            )
+        }
+        None => (roots.clone(), crate::autostart::current_desktops()),
+    };
+    all.extend(lignes_du_portail(
+        &proots,
+        &pdesktops,
+        portail.is_some(),
+        b,
+        introspect,
+    ));
+    for (ok, l) in all {
         s += &format!("\n  {} {l}", if ok { "✓" } else { "✗" });
     }
-    // Quel fichier le portail lit vraiment (MLG-382), dans l'ordre de
-    // xdg-desktop-portal : bureaux déclarés, dossier par dossier.
-    let desktops = crate::autostart::current_desktops();
-    s += &match conf_lu(&roots, &desktops) {
-        Some(p) => format!(
-            "\n  {} {}",
-            "✓",
-            crate::tr!("le portail lit : {f}", f = p.display())
-        ),
-        None => format!(
-            "\n  {} {}",
-            "✓",
-            crate::i18n::tr("aucun fichier de préférences : choix par défaut du portail")
-        ),
-    };
     s
 }
 
@@ -1113,7 +1528,8 @@ mod tests {
     #[test]
     fn reprise_du_fichier_d_hyprland() {
         let r = roots("reprise");
-        // Les versions d'avant ont écrit hyprland-portals.conf (choix gtk).
+        // Les versions d'avant ont écrit hyprland-portals.conf (choix gtk,
+        // celui du réglage).
         let ancien = r.ancien_conf();
         std::fs::create_dir_all(ancien.parent().unwrap()).unwrap();
         std::fs::write(
@@ -1124,7 +1540,9 @@ mod tests {
         // La reprise porte la valeur dans le fichier de hyprdesk, avec la
         // capture et les raccourcis globaux à hyprland, et rend à hyprland
         // son fichier d'avant (aucun ici).
-        let msg = reprise(&r).unwrap().expect("reprise faite");
+        let msg = reprise(&r, Some(Backend::Gtk))
+            .unwrap()
+            .expect("reprise faite");
         assert!(msg.contains("hyprland-portals.conf"), "{msg}");
         assert!(!ancien.exists());
         let conf = std::fs::read_to_string(r.portals_conf()).unwrap();
@@ -1133,12 +1551,14 @@ mod tests {
         // Le fichier d'hyprland d'avant l'utilisateur revient de sa copie.
         std::fs::write(&ancien, format!("{MARK}\n[preferred]\n{FILECHOOSER}=kde\n")).unwrap();
         std::fs::write(bak_of(&ancien), "[preferred]\n").unwrap();
-        reprise(&r).unwrap().expect("reprise du choix");
+        reprise(&r, Some(Backend::Gtk))
+            .unwrap()
+            .expect("reprise du choix");
         assert_eq!(std::fs::read_to_string(&ancien).unwrap(), "[preferred]\n");
         // Un fichier de hyprland qui n'est pas le nôtre reste à lui.
         std::fs::write(&ancien, "[preferred]\ndefault=gtk\n").unwrap();
         let _ = std::fs::remove_file(r.portals_conf());
-        assert_eq!(reprise(&r).unwrap(), None);
+        assert_eq!(reprise(&r, Some(Backend::Gtk)).unwrap(), None);
         assert_eq!(
             std::fs::read_to_string(&ancien).unwrap(),
             "[preferred]\ndefault=gtk\n"
@@ -1146,7 +1566,272 @@ mod tests {
         assert!(!r.portals_conf().exists());
         // Rejouée sans ancien fichier : rien.
         let _ = std::fs::remove_file(&ancien);
-        assert_eq!(reprise(&r).unwrap(), None);
+        assert_eq!(reprise(&r, Some(Backend::Gtk)).unwrap(), None);
+    }
+
+    #[test]
+    fn reprise_d_une_valeur_invalide() {
+        // L'ancien fichier nomme GNOME (essai d'avant, implémentation qui
+        // ne sert pas le dialogue ici) ; le réglage dit « chaque
+        // application » : rien n'est reporté, hyprdesk-portals.conf n'est
+        // pas créé, hyprland-portals.conf est rendu.
+        let r = roots("reprise-invalide");
+        let ancien = r.ancien_conf();
+        std::fs::create_dir_all(ancien.parent().unwrap()).unwrap();
+        let gnome = format!("{MARK}\n[preferred]\n{FILECHOOSER}=gnome\ndefault=hyprland;gtk\n");
+        std::fs::write(&ancien, &gnome).unwrap();
+        let msg = reprise(&r, None).unwrap().expect("ancien fichier rendu");
+        assert!(msg.contains("hyprland-portals.conf"), "{msg}");
+        assert!(!ancien.exists());
+        assert!(!r.portals_conf().exists());
+        // Une valeur inconnue non plus, et le réglage GTK l'emporte sur elle
+        // (le dossier vide est parti avec l'ancien fichier).
+        std::fs::create_dir_all(ancien.parent().unwrap()).unwrap();
+        std::fs::write(
+            &ancien,
+            format!("{MARK}\n[preferred]\n{FILECHOOSER}=nimporte\n"),
+        )
+        .unwrap();
+        reprise(&r, Some(Backend::Gtk)).unwrap();
+        let conf = std::fs::read_to_string(r.portals_conf()).unwrap();
+        assert_eq!(chosen_in_conf(&conf).as_deref(), Some("gtk"));
+        assert!(!conf.contains("nimporte"));
+        // Le fichier, d'un autre choix que le réglage : remis d'accord.
+        std::fs::write(r.portals_conf(), &gnome).unwrap();
+        assert!(accorder(&r, Some(Backend::Gtk)).unwrap().is_some());
+        let conf = std::fs::read_to_string(r.portals_conf()).unwrap();
+        assert_eq!(chosen_in_conf(&conf).as_deref(), Some("gtk"));
+        assert_eq!(conf.matches(FILECHOOSER).count(), 1);
+        assert!(conf.contains("default=hyprland;gtk"));
+        assert!(
+            !bak_of(&r.portals_conf()).exists(),
+            "le nôtre n'est pas copié"
+        );
+        // D'accord : rien.
+        assert_eq!(accorder(&r, Some(Backend::Gtk)).unwrap(), None);
+        // « Chaque application » : notre fichier part.
+        assert!(accorder(&r, None).unwrap().is_some());
+        assert!(!r.portals_conf().exists());
+        assert_eq!(accorder(&r, None).unwrap(), None);
+        // Le fichier de l'utilisateur reste à lui, même en désaccord.
+        std::fs::create_dir_all(r.portals_conf().parent().unwrap()).unwrap();
+        let perso = format!("[preferred]\n{FILECHOOSER}=kde\n");
+        std::fs::write(r.portals_conf(), &perso).unwrap();
+        assert_eq!(accorder(&r, Some(Backend::Gtk)).unwrap(), None);
+        assert_eq!(accorder(&r, None).unwrap(), None);
+        assert_eq!(std::fs::read_to_string(r.portals_conf()).unwrap(), perso);
+        let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
+    }
+
+    #[test]
+    fn chaque_application_n_ecrit_aucun_choix() {
+        let r = roots("chaque");
+        // KDE puis GTK puis « chaque application » : notre fichier n'est
+        // jamais copié, et rien ne désigne plus d'implémentation.
+        apply(&r, Some(Backend::Kde), None).unwrap();
+        apply(&r, Some(Backend::Gtk), None).unwrap();
+        assert!(!bak_of(&r.portals_conf()).exists());
+        apply(&r, None, None).unwrap();
+        assert!(!r.portals_conf().exists());
+        // L'état laissé par les versions d'avant (le poste de Jacques) :
+        // notre fichier (gtk) et, en copie, un autre des nôtres (gnome). La
+        // copie ne revient pas : aucune ligne du dialogue ne reste.
+        let dir = r.portals_conf().parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(r.portals_conf(), portals_conf(SYSTEM, Backend::Gtk)).unwrap();
+        std::fs::write(
+            bak_of(&r.portals_conf()),
+            portals_conf(SYSTEM, Backend::Gnome),
+        )
+        .unwrap();
+        apply(&r, None, None).unwrap();
+        assert!(!r.portals_conf().exists());
+        assert!(!bak_of(&r.portals_conf()).exists());
+        // L'état le dit aussi quand notre fichier désigne encore un choix.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(r.portals_conf(), portals_conf(SYSTEM, Backend::Gnome)).unwrap();
+        let e = Etat {
+            portal: Some(4),
+            in_conf: Some("gnome".into()),
+            conf_ours: true,
+            ..Etat::default()
+        };
+        let l = lines(&e, None);
+        assert!(l.iter().any(|(ok, t)| !ok && t.contains("gnome")), "{l:?}");
+        let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
+    }
+
+    const INTRO_GTK: &str = "NAME                                        TYPE      SIGNATURE RESULT/VALUE FLAGS\n\
+org.freedesktop.impl.portal.Access          interface -         -            -\n\
+org.freedesktop.impl.portal.FileChooser     interface -         -            -\n\
+.OpenFile                                   method    osssa{sv} ua{sv}       -\n";
+    const INTRO_GNOME: &str = "NAME                                 TYPE      SIGNATURE RESULT/VALUE FLAGS\n\
+org.freedesktop.impl.portal.Settings interface -         -            -\n\
+.Read                                method    ss        v            -\n";
+
+    #[test]
+    fn implementation_absente_ou_muette() {
+        let tous = [Backend::Gtk, Backend::Gnome];
+        assert!(expose_dialogue(INTRO_GTK));
+        assert!(!expose_dialogue(INTRO_GNOME));
+        assert!(!expose_dialogue(""));
+        assert_eq!(verdict(&tous, Backend::Gtk, Some(INTRO_GTK)), Ok(()));
+        // Absente : pas de .portal qui déclare le dialogue.
+        assert_eq!(
+            verdict(&tous, Backend::Kde, Some(INTRO_GTK)),
+            Err(Refus::NonInstalle)
+        );
+        // Muette : rien ne répond sous son nom.
+        assert_eq!(verdict(&tous, Backend::Gtk, None), Err(Refus::Muet));
+        // Répond, sans le dialogue : GNOME hors de GNOME.
+        assert_eq!(
+            verdict(&tous, Backend::Gnome, Some(INTRO_GNOME)),
+            Err(Refus::SansDialogue)
+        );
+        let hypr = vec!["Hyprland".to_string()];
+        let t = refus_texte(Backend::Gnome, Refus::SansDialogue, &hypr);
+        assert!(t.contains("GNOME") && t.contains("hors"), "{t}");
+        let t = refus_texte(Backend::Gnome, Refus::SansDialogue, &["GNOME".to_string()]);
+        assert!(!t.contains("hors"), "{t}");
+        // Grisée dans l'état, refusée comme choix.
+        let e = Etat {
+            installed: tous.to_vec(),
+            verdicts: vec![
+                (Backend::Gtk, Ok(())),
+                (Backend::Gnome, Err(Refus::SansDialogue)),
+            ],
+            in_conf: Some("gtk".into()),
+            desktops: hypr,
+            ..Etat::default()
+        };
+        assert_eq!(e.verdict(Backend::Gnome), Err(Refus::SansDialogue));
+        assert_eq!(e.verdict(Backend::Kde), Err(Refus::NonInstalle));
+        let l = lines(&e, Some(Backend::Gtk));
+        assert!(
+            l.iter()
+                .any(|(ok, t)| *ok && t.contains("GTK") && t.contains("en place"))
+        );
+        assert!(
+            l.iter().any(|(ok, t)| *ok && t.contains("hors de GNOME")),
+            "grisée : {l:?}"
+        );
+        let l = lines(&e, Some(Backend::Gnome));
+        assert!(
+            l.iter().any(|(ok, t)| !ok && t.contains("hors de GNOME")),
+            "{l:?}"
+        );
+    }
+
+    #[test]
+    fn implementation_choisie_par_le_portail() {
+        let gtk = Portail::lire(
+            "gtk",
+            "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.gtk\nInterfaces=org.freedesktop.impl.portal.FileChooser;org.freedesktop.impl.portal.Print;\nUseIn=gnome\n",
+        );
+        assert_eq!(gtk.bus, "org.freedesktop.impl.portal.desktop.gtk");
+        assert_eq!(gtk.use_in, vec!["gnome"]);
+        let ps = vec![
+            Portail::lire(
+                "gnome",
+                "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.gnome\nInterfaces=org.freedesktop.impl.portal.FileChooser;\nUseIn=gnome\n",
+            ),
+            gtk,
+            Portail::lire(
+                "hyprland",
+                "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.hyprland\nInterfaces=org.freedesktop.impl.portal.Screenshot;\nUseIn=Hyprland\n",
+            ),
+        ];
+        let hypr = vec!["Hyprland".to_string()];
+        let nom = |conf: Option<&str>, d: &[String]| {
+            backend_du_portail(conf, &ps, d).map(|p| p.nom.clone())
+        };
+        // hyprland ne sait pas le dialogue : gtk ensuite.
+        assert_eq!(nom(Some(SYSTEM), &hypr).as_deref(), Some("gtk"));
+        // La ligne du dialogue l'emporte sur default : GNOME, sur la foi
+        // du .portal (d'où le Ctrl+O muet).
+        let g = format!("[preferred]\n{FILECHOOSER}=gnome\ndefault=gtk\n");
+        assert_eq!(nom(Some(&g), &hypr).as_deref(), Some("gnome"));
+        assert_eq!(nom(Some("[preferred]\ndefault=none\n"), &hypr), None);
+        assert_eq!(
+            nom(Some("[preferred]\ndefault=*\n"), &hypr).as_deref(),
+            Some("gnome")
+        );
+        // Sans préférences : UseIn des bureaux déclarés, sinon gtk.
+        assert_eq!(nom(None, &["GNOME".to_string()]).as_deref(), Some("gnome"));
+        assert_eq!(nom(None, &hypr).as_deref(), Some("gtk"));
+        // Un nom sans .portal (hyprdesk, avant sa release) est passé.
+        assert_eq!(
+            nom(Some("[preferred]\ndefault=hyprdesk;gtk\n"), &hypr).as_deref(),
+            Some("gtk")
+        );
+    }
+
+    #[test]
+    fn lignes_du_portail_en_cours() {
+        let r = roots("portail-en-cours");
+        let p = r.system.join("portals");
+        std::fs::write(
+            p.join("gnome.portal"),
+            "[portal]\nDBusName=bus.gnome\nInterfaces=org.freedesktop.impl.portal.FileChooser;\nUseIn=gnome\n",
+        )
+        .unwrap();
+        std::fs::write(
+            p.join("gtk.portal"),
+            "[portal]\nDBusName=bus.gtk\nInterfaces=org.freedesktop.impl.portal.FileChooser;\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(r.config.join("xdg-desktop-portal")).unwrap();
+        std::fs::write(r.portals_conf(), portals_conf(SYSTEM, Backend::Gnome)).unwrap();
+        let bureau = vec!["hyprdesk".to_string(), "Hyprland".to_string()];
+        let bus = |n: &str| match n {
+            "bus.gtk" => Some(INTRO_GTK.to_string()),
+            "bus.gnome" => Some(INTRO_GNOME.to_string()),
+            _ => None,
+        };
+        let l = lignes_du_portail(&r, &bureau, true, Some(Backend::Gnome), bus);
+        assert!(
+            l[0].0 && l[0].1.contains("XDG_CURRENT_DESKTOP=hyprdesk:Hyprland"),
+            "{l:?}"
+        );
+        assert!(l[0].1.contains("hyprdesk-portals.conf"), "{l:?}");
+        assert!(
+            !l[1].0 && l[1].1.contains("gnome") && l[1].1.contains("Ctrl+O"),
+            "{l:?}"
+        );
+        // Le portail d'une session Hyprland ne lit pas le fichier de
+        // hyprdesk : gtk, qui sert le dialogue, et le désaccord est dit.
+        let l = lignes_du_portail(
+            &r,
+            &["Hyprland".to_string()],
+            false,
+            Some(Backend::Gnome),
+            bus,
+        );
+        assert!(l[0].1.contains("arrêté"), "{l:?}");
+        assert!(l[1].0 && l[1].1.contains("gtk"), "{l:?}");
+        assert!(l.iter().any(|(ok, t)| !ok && t.contains("GNOME")), "{l:?}");
+        // Muette.
+        let l = lignes_du_portail(&r, &["Hyprland".to_string()], true, None, |_| None);
+        assert!(!l[1].0, "{l:?}");
+        assert_eq!(l.len(), 2);
+        assert_eq!(
+            parse_environ(b"HOME=/home/moi\0XDG_CURRENT_DESKTOP=hyprdesk:Hyprland\0VIDE=\0"),
+            vec![
+                ("HOME".to_string(), "/home/moi".to_string()),
+                (
+                    "XDG_CURRENT_DESKTOP".to_string(),
+                    "hyprdesk:Hyprland".to_string()
+                ),
+                ("VIDE".to_string(), String::new()),
+            ]
+        );
+        assert_eq!(bureaux("hyprdesk:Hyprland"), bureau);
+        let env = parse_environ(b"HOME=/home/moi\0XDG_CONFIG_HOME=/ailleurs\0");
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let pr = Roots::from_vars(get);
+        assert_eq!(pr.config, PathBuf::from("/ailleurs"));
+        assert_eq!(pr.data, PathBuf::from("/home/moi/.local/share"));
+        let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
     }
 
     #[test]

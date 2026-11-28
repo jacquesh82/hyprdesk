@@ -238,15 +238,19 @@ impl App {
             backend: None,
             label: crate::i18n::tr("Celui de chaque application").to_string(),
         }];
+        // Seules les implémentations qui servent vraiment le dialogue sont
+        // offertes (MLG-408) ; les autres sont dites, grisées, sous le choix.
         for b in Backend::ALL {
-            let installed = etat.is_some_and(|e| e.installed.contains(&b));
-            if installed || current == Some(b) {
+            let verdict = etat.map(|e| e.verdict(b));
+            if verdict == Some(Ok(())) || current == Some(b) {
                 choices.push(DialogChoice {
                     backend: Some(b),
-                    label: if installed {
-                        crate::tr!("{l} (portail)", l = b.label())
-                    } else {
-                        crate::tr!("{l} (non installé)", l = b.label())
+                    label: match verdict {
+                        Some(Ok(())) => crate::tr!("{l} (portail)", l = b.label()),
+                        Some(Err(filedialog::Refus::NonInstalle)) | None => {
+                            crate::tr!("{l} (non installé)", l = b.label())
+                        }
+                        Some(Err(_)) => crate::tr!("{l} (indisponible)", l = b.label()),
                     },
                 });
             }
@@ -311,6 +315,16 @@ impl App {
                 Task::none()
             }
             Msg::Dialog(b) => {
+                // Un choix qui ne servirait pas le dialogue n'est pas écrit
+                // (MLG-408) : la raison est dite.
+                if let Some(b) = b
+                    && let Some(e) = self.panel.as_ref().and_then(|p| p.apps.dialog.as_ref())
+                    && let Err(r) = e.verdict(b)
+                {
+                    let raison = filedialog::refus_texte(b, r, &e.desktops);
+                    crate::hypr::notify(3, 5000, &format!("hyprdesk : {raison}"));
+                    return Task::none();
+                }
                 let value = b.map(|b| b.id().to_string()).unwrap_or_default();
                 self.settings.file_dialog = Some(value.clone());
                 let saved = self.commit();
