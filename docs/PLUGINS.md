@@ -392,13 +392,28 @@ de commande n'aurait pas ce filet de sécurité.
 
 ### Navigation et configuration avancée
 
-La navigation des Réglages range les paquets par groupes (`plugins::GROUPS`) :
-Bureau, Apparence, Barre et lanceur, Fenêtres et écrans, Périphériques et
-réseau, Système, Applications, hyprdesk. Un nouveau paquet s'ajoute à un
-groupe (un test vérifie que chaque paquet est dans un seul, et que les
-libellés de groupes sont uniques). Tiroir large : les onglets du paquet
+La navigation des Réglages range les paquets par groupes (`plugins::GROUPS`),
+sur le modèle de la barre latérale des Réglages Système de macOS : Réseau et
+Bluetooth, Énergie et notifications, Général, Apparence, Accessibilité,
+Centre de contrôle, Assistant, Spotlight, Confidentialité et sécurité,
+Bureau et Dock, Fenêtres, Écrans et fond d'écran, Verrouillage et comptes,
+Clavier et souris, Imprimantes et scanners, Configuration. Un nouveau paquet
+s'ajoute à un groupe (un test vérifie que chaque paquet est dans un seul, et
+que les libellés de groupes sont uniques). Tiroir large : les onglets du paquet
 choisi s'affichent sous lui, en sous-entrées ; tiroir étroit : en pastilles
 au-dessus de la page.
+
+Les volets des Réglages Système de macOS sans contenu encore figurent dans la
+navigation à leur place, annoncés « à venir » (corps commun
+`plugins::a_venir` : bandeau « Ce volet arrive dans une version future de
+hyprdesk » et la liste de ce que le volet couvrira) : `focus` Concentration
+et `screentime` Temps d'écran (dans Énergie et notifications), `storage`
+Stockage et `language` Langue et région (dans Général), `accessibility`
+Accessibilité, `privacy` Confidentialité et sécurité, `screensaver`
+Économiseur d'écran (dans Écrans et fond d'écran), `users` Utilisateurs et
+groupes et `accounts` Comptes Internet (dans Verrouillage et comptes),
+`printers` Imprimantes et scanners. Chacun se remplira dans une version
+future : le module du paquet remplace l'appel `a_venir` par sa vraie page.
 
 « Configuration avancée » (dans le corps du tiroir, clé `advanced_settings`) : cochée,
 tout est affiché ; décochée, l'essentiel. Sont alors masqués les paquets de

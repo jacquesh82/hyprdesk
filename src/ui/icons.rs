@@ -415,6 +415,42 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "system-users" => {
             r#"<rect x="3" y="4" width="18" height="13" rx="2"/><circle cx="12" cy="9" r="2.5"/><path d="M8 15a4 4 0 0 1 8 0M9 21h6M12 17v4"/>"#
         }
+        // Utilisateurs et groupes : deux silhouettes, l'une derrière l'autre.
+        "hyprdesk-users" => {
+            r#"<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M15.5 14.5a5 5 0 0 1 5 4.5"/>"#
+        }
+        // Comptes Internet : le globe, un méridien et son parallèle.
+        "hyprdesk-internet-accounts" => {
+            r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/>"#
+        }
+        // Confidentialité et sécurité : le bouclier, une coche dessus.
+        "hyprdesk-privacy" => {
+            r#"<path d="M12 3l8 3v6c0 4.5-3.2 7.7-8 9-4.8-1.3-8-4.5-8-9V6Z"/><path d="m9 11.5 2 2 4-4"/>"#
+        }
+        // Temps d'écran : un sablier.
+        "hyprdesk-screen-time" => {
+            r#"<path d="M6 3h12M6 21h12M8 3v2c0 3 4 4 4 7s-4 4-4 7v2M16 3v2c0 3-4 4-4 7s4 4 4 7v2"/>"#
+        }
+        // Économiseur d'écran : l'écran au repos, deux étoiles.
+        "hyprdesk-screensaver" => {
+            r#"<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m15 7.3.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6ZM10.5 11h.01"/>"#
+        }
+        // Imprimantes et scanners : une imprimante, sa feuille sortie.
+        "printer" => {
+            r#"<path d="M7 8V4h10v4"/><path d="M7 16H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="13" width="10" height="8" rx="1"/><path d="M17.5 11h.01"/>"#
+        }
+        // Stockage : un disque, sa diode et son creux.
+        "drive-harddisk" => {
+            r#"<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 15h16"/><path d="M7 18h.01M10 18h7"/>"#
+        }
+        // Langue et région : un drapeau.
+        "preferences-desktop-locale" => {
+            r#"<path d="M5 21V3"/><path d="M5 4c2.2-1.2 4.3-1.2 6.5 0S15.8 5.2 19 4v8c-3.2 1.2-5.3 1.2-7.5 0S7.2 10.8 5 12"/>"#
+        }
+        // Accessibilité : la personne, les bras écartés.
+        "preferences-desktop-accessibility" => {
+            r#"<circle cx="12" cy="4.5" r="2"/><path d="M4 8.5h16M12 8.5v4l-3.5 8M12 12.5l3.5 8"/>"#
+        }
         "preferences-system-notifications" => {
             r#"<path d="M5 17h14l-2-3V9a5 5 0 0 0-10 0v5ZM10 21h4"/>"#
         }

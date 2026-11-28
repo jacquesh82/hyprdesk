@@ -14,6 +14,8 @@ use super::panel::Panel;
 use super::{App, Msg};
 
 pub mod about;
+pub mod accessibility;
+pub mod accounts;
 pub mod animations;
 pub mod apps;
 pub mod apptheme;
@@ -28,12 +30,14 @@ pub mod desktop;
 pub mod dock;
 pub mod effects;
 pub mod energy;
+pub mod focus;
 pub mod history;
 pub mod hyprconfig;
 pub mod icons;
 pub mod index;
 pub mod input;
 pub mod keys;
+pub mod language;
 pub mod launcher;
 pub mod layouts;
 pub mod lock;
@@ -46,10 +50,16 @@ pub mod passwords;
 pub mod performance;
 #[allow(clippy::module_inception)]
 pub mod plugins;
+pub mod printers;
+pub mod privacy;
 pub mod screens;
+pub mod screensaver;
+pub mod screentime;
 pub mod share;
 pub mod sound;
+pub mod storage;
 pub mod theme;
+pub mod users;
 pub mod wallpaper;
 pub mod widgets;
 pub mod windows;
@@ -70,47 +80,58 @@ pub struct PluginInfo {
     pub builtin: bool,
 }
 
-/// Paquets intégrés (l'ordre de la navigation vient de [`GROUPS`]).
+/// Paquets intégrés, dans l'ordre de la navigation ([`GROUPS`]) : la
+/// recherche, `hyprdesk config` et le prompt de LYRA suivent le tiroir.
 pub const BUILTIN: &[PluginInfo] = &[
-    desktop::INFO,
-    keys::INFO,
-    icons::INFO,
-    dock::INFO,
-    launcher::INFO,
-    index::INFO,
-    apps::INFO,
-    autostart::INFO,
-    assistant::INFO,
-    theme::INFO,
-    apptheme::INFO,
-    wallpaper::INFO,
-    widgets::INFO,
-    modules::INFO,
-    bar::INFO,
-    panorama::INFO,
-    screens::INFO,
-    colors::INFO,
-    workspaces::INFO,
-    windows::INFO,
-    layouts::INFO,
-    animations::INFO,
-    performance::INFO,
-    sound::INFO,
-    energy::INFO,
     network::INFO,
     bluetooth::INFO,
-    datetime::INFO,
+    energy::INFO,
     notifications::INFO,
-    input::INFO,
-    lock::INFO,
-    login::INFO,
-    passwords::INFO,
-    backup::INFO,
-    share::INFO,
-    plugins::INFO,
-    history::INFO,
-    hyprconfig::INFO,
+    sound::INFO,
+    focus::INFO,
+    screentime::INFO,
     about::INFO,
+    storage::INFO,
+    autostart::INFO,
+    language::INFO,
+    datetime::INFO,
+    backup::INFO,
+    history::INFO,
+    share::INFO,
+    theme::INFO,
+    apptheme::INFO,
+    animations::INFO,
+    accessibility::INFO,
+    bar::INFO,
+    panorama::INFO,
+    modules::INFO,
+    assistant::INFO,
+    launcher::INFO,
+    index::INFO,
+    privacy::INFO,
+    desktop::INFO,
+    dock::INFO,
+    icons::INFO,
+    widgets::INFO,
+    apps::INFO,
+    windows::INFO,
+    workspaces::INFO,
+    layouts::INFO,
+    screens::INFO,
+    colors::INFO,
+    wallpaper::INFO,
+    screensaver::INFO,
+    lock::INFO,
+    passwords::INFO,
+    login::INFO,
+    users::INFO,
+    accounts::INFO,
+    input::INFO,
+    keys::INFO,
+    printers::INFO,
+    plugins::INFO,
+    performance::INFO,
+    hyprconfig::INFO,
 ];
 
 /// Groupe de la navigation des Réglages : titre, paquets dans l'ordre.
@@ -120,61 +141,133 @@ pub struct Group {
 }
 
 /// Navigation des Réglages, par groupes (chaque paquet dans un seul groupe,
-/// libellés uniques) : d'abord ce qui se voit (les plugins du shell,
-/// l'apparence), puis le matériel, le système, les applications, et enfin la
-/// configuration de hyprdesk elle-même.
+/// libellés uniques) : l'organisation suit la barre latérale des Réglages
+/// Système de macOS — réseau d'abord, énergie et notifications, Général,
+/// Apparence, Accessibilité, Centre de contrôle, IA, Spotlight,
+/// Confidentialité et sécurité, Bureau et Dock, écrans, verrouillage et
+/// comptes, clavier, imprimantes — puis ce qui n'a pas d'équivalent macOS
+/// (fenêtres tuilées de Hyprland) et, en fin de navigation, la configuration
+/// de hyprdesk elle-même. Les volets de macOS sans contenu encore
+/// ([`a_venir`]) sont annoncés à leur place : ils se rempliront dans une
+/// version future.
 pub const GROUPS: &[Group] = &[
-    // Les plugins du shell (Bureau, Barre, Dock, Lanceur, Panorama), puis ce
-    // qui s'y pose : modules du Panorama, widgets et icônes du bureau,
-    // plugins installés.
+    // Les volets réseau de macOS : Wi‑Fi, Bluetooth, Réseau, VPN.
     Group {
-        label: "Plugins",
+        label: "Réseau et Bluetooth",
+        ids: &["network", "bt"],
+    },
+    // Les volets d'attention : Batterie, Notifications, Son, Concentration,
+    // Temps d'écran.
+    Group {
+        label: "Énergie et notifications",
+        ids: &["energy", "notifications", "sound", "focus", "screentime"],
+    },
+    // Le volet Général de macOS : À propos, Stockage, éléments d'ouverture,
+    // Langue et région, date et heure, Time Machine, Partage.
+    Group {
+        label: "Général",
         ids: &[
-            "desktop", "bar", "dock", "launcher", "panorama", "modules", "widgets", "icons",
-            "plugins",
+            "about",
+            "storage",
+            "autostart",
+            "language",
+            "datetime",
+            "backup",
+            "history",
+            "share",
         ],
     },
+    // Apparence, modules du thème, animations.
     Group {
         label: "Apparence",
-        ids: &["wallpaper", "theme", "apptheme", "animations"],
+        ids: &["theme", "apptheme", "animations"],
     },
+    // Accessibilité : volet propre de macOS, entre Apparence et Centre de
+    // contrôle ; le contenu est à venir.
+    Group {
+        label: "Accessibilité",
+        ids: &["accessibility"],
+    },
+    // Centre de contrôle : la barre de menus et ce qui s'y pose (Panorama et
+    // ses modules).
+    Group {
+        label: "Centre de contrôle",
+        ids: &["bar", "panorama", "modules"],
+    },
+    // Apple Intelligence & Siri.
+    Group {
+        label: "Assistant",
+        ids: &["assistant"],
+    },
+    // Spotlight : le lanceur et l'index de fichiers qui le nourrit.
+    Group {
+        label: "Spotlight",
+        ids: &["launcher", "index"],
+    },
+    // Confidentialité et sécurité : volet propre de macOS, entre Spotlight
+    // et Bureau et Dock ; le contenu est à venir.
+    Group {
+        label: "Confidentialité et sécurité",
+        ids: &["privacy"],
+    },
+    // Bureau et Dock : le bureau (coins actifs, widgets, icônes), le dock,
+    // les applications par défaut.
+    Group {
+        label: "Bureau et Dock",
+        ids: &["desktop", "dock", "icons", "widgets", "apps"],
+    },
+    // macOS range le tuilage dans Bureau et Dock ; le tuilage de Hyprland
+    // mérite son groupe.
     Group {
         label: "Fenêtres",
         ids: &["windows", "workspaces", "layouts"],
     },
+    // Écrans, fond d'écran puis économiseur d'écran : volets voisins de
+    // macOS.
     Group {
-        label: "Écrans",
-        ids: &["screens", "colors"],
+        label: "Écrans et fond d’écran",
+        ids: &["screens", "colors", "wallpaper", "screensaver"],
     },
+    // Écran verrouillé, Touch ID et mot de passe, Utilisateurs et groupes,
+    // Comptes Internet — le bloc des comptes de macOS.
+    Group {
+        label: "Verrouillage et comptes",
+        ids: &["lock", "passwords", "login", "users", "accounts"],
+    },
+    // Clavier, Trackpad, Souris.
     Group {
         label: "Clavier et souris",
         ids: &["input", "keys"],
     },
+    // Imprimantes et scanners : dernier volet de la barre latérale de
+    // macOS ; le contenu est à venir.
     Group {
-        label: "Son et réseau",
-        ids: &["sound", "network", "bt"],
+        label: "Imprimantes et scanners",
+        ids: &["printers"],
     },
-    Group {
-        label: "Système",
-        ids: &[
-            "energy",
-            "performance",
-            "lock",
-            "login",
-            "datetime",
-            "notifications",
-            "passwords",
-            "backup",
-        ],
-    },
-    Group {
-        label: "Applications",
-        ids: &["apps", "autostart", "assistant", "index"],
-    },
+    // La configuration de hyprdesk elle-même, en fin de navigation.
     Group {
         label: "Configuration",
-        ids: &["history", "hyprconfig", "share", "about"],
+        ids: &["plugins", "performance", "hyprconfig"],
     },
+];
+
+/// Paquets « à venir » : les volets des Réglages Système de macOS sans
+/// contenu encore — entrée gris clair dans la navigation, corps [`a_venir`].
+/// Quand un volet se remplit, il sort de cette liste en même temps que son
+/// module écrit sa vraie page (le test `paquets_a_venir` verrouille la
+/// liste).
+pub const A_VENIR: &[&str] = &[
+    "focus",
+    "screentime",
+    "storage",
+    "language",
+    "accessibility",
+    "privacy",
+    "screensaver",
+    "users",
+    "accounts",
+    "printers",
 ];
 
 /// Paquets affichés seulement en configuration avancée.
@@ -610,6 +703,16 @@ pub fn find(id: &str) -> Option<&'static PluginInfo> {
         "connexion" | "ecran-connexion" | "écran-connexion" | "greeter" | "greetd" | "gdm"
         | "display-manager" => "login",
         "mots-de-passe" | "mdp" | "mymfa" | "trousseau" | "keyring" | "2fa" => "passwords",
+        "concentration" | "dnd" | "ne-pas-deranger" => "focus",
+        "screen-time" | "temps-ecran" => "screentime",
+        "securite" | "security" | "permissions" => "privacy",
+        "a11y" | "accessibilite" => "accessibility",
+        "economiseur" | "saver" => "screensaver",
+        "compte" | "utilisateur" | "utilisateurs" => "users",
+        "goa" | "internet" => "accounts",
+        "imprimante" | "cups" => "printers",
+        "disque" | "stockage" => "storage",
+        "langue" | "region" | "locale" => "language",
         "sauvegarde" | "sauvegardes" | "backups" | "restic" | "time-machine" => "backup",
         other => other,
     };
@@ -727,6 +830,33 @@ pub(in crate::ui) fn view<'a>(app: &'a App, p: &'a Panel, id: &str) -> Element<'
     col.into()
 }
 
+/// Le corps commun des paquets « à venir » : un volet des Réglages Système
+/// de macOS sans contenu encore — un bandeau qui le dit, puis ce que le
+/// paquet couvrira. Chacun se remplit dans une version future : le module du
+/// paquet remplace simplement l'appel par sa vraie page.
+pub(in crate::ui) fn a_venir<'a>(app: &'a App, points: &'a [&'static str]) -> Element<'a, Msg> {
+    let dim = app.ink().dim;
+    let mut col = iced::widget::column![
+        crate::i18n::text("Ce volet arrive dans une version future de hyprdesk.")
+            .font(app.font)
+            .size(crate::ui::tokens::ts(13.0))
+            .color(dim)
+            .width(iced::Length::Fill),
+        app.section("Ce qu'il couvrira"),
+    ]
+    .spacing(10);
+    for point in points {
+        col = col.push(
+            iced::widget::text(format!("·  {}", crate::i18n::tr(point)))
+                .font(app.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim)
+                .width(iced::Length::Fill),
+        );
+    }
+    col.into()
+}
+
 fn page<'a>(app: &'a App, p: &'a Panel, id: &str) -> Element<'a, Msg> {
     match id {
         "icons" => app.tab_icons(p),
@@ -767,6 +897,16 @@ fn page<'a>(app: &'a App, p: &'a Panel, id: &str) -> Element<'a, Msg> {
         "backup" => app.backup_page(),
         "theme" => app.theme_page(),
         "apptheme" => app.apptheme_page(),
+        "focus" => app.focus_page(),
+        "screentime" => app.screentime_page(),
+        "privacy" => app.privacy_page(),
+        "accessibility" => app.accessibility_page(),
+        "screensaver" => app.screensaver_page(),
+        "users" => app.users_page(),
+        "accounts" => app.accounts_page(),
+        "printers" => app.printers_page(),
+        "storage" => app.storage_page(),
+        "language" => app.language_page(),
         _ => {
             let (_, ws) = app.panel_ctx().unwrap_or_default();
             app.tab_desktop(&ws)
@@ -1088,20 +1228,21 @@ mod tests {
             assert!(tabs(p).iter().any(|(id, _)| id == t), "{p}/{t}");
         }
         assert!(!visible("share", false) && visible("share", true));
-        // Groupe Plugins, en tête : les plugins du shell — Bureau d'abord —,
-        // leurs modules, widgets et icônes, les plugins installés, toujours
-        // visibles.
-        assert_eq!(GROUPS[0].label, "Plugins");
-        let g = GROUPS.iter().find(|g| g.label == "Plugins").unwrap();
-        assert_eq!(
-            g.ids,
-            &[
-                "desktop", "bar", "dock", "launcher", "panorama", "modules", "widgets", "icons",
-                "plugins"
-            ]
-        );
+        // Premier groupe : les volets réseau de macOS — Réseau (Wi‑Fi, VPN)
+        // puis Bluetooth, tous deux visibles sans le mode avancé.
+        assert_eq!(GROUPS[0].label, "Réseau et Bluetooth");
+        let g = GROUPS
+            .iter()
+            .find(|g| g.label == "Réseau et Bluetooth")
+            .unwrap();
+        assert_eq!(g.ids, &["network", "bt"]);
         assert!(g.ids.iter().all(|id| visible(id, false)));
         assert_eq!(find("hue").map(|p| p.id), Some("modules"));
+        // La lecture des groupes pilote tout : la recherche, `hyprdesk
+        // config` et le prompt de LYRA suivent l'ordre de BUILTIN.
+        let navigation: Vec<&str> = GROUPS.iter().flat_map(|g| g.ids.iter().copied()).collect();
+        let registre: Vec<&str> = BUILTIN.iter().map(|p| p.id).collect();
+        assert_eq!(navigation, registre, "BUILTIN suit l'ordre des groupes");
         // Coins actifs (MLG-364) : visibles sans le mode avancé.
         assert_eq!(visible_tabs("desktop", false).len(), 3);
         assert_eq!(visible_tabs("desktop", true).len(), 6);
@@ -1110,6 +1251,22 @@ mod tests {
                 .iter()
                 .any(|(t, _)| *t == "coins")
         );
+    }
+
+    /// Les paquets « à venir » : volets des Réglages Système de macOS sans
+    /// contenu encore, gris clair dans la navigation et corps [`a_venir`].
+    /// La liste est verrouillée : quand un volet se remplit, il sort de
+    /// `A_VENIR` en même temps que son module écrit sa vraie page.
+    #[test]
+    fn paquets_a_venir() {
+        for id in A_VENIR {
+            assert!(find(id).is_some(), "{id} : inconnu");
+            assert!(
+                tabs(id).is_empty(),
+                "{id} : un volet à venir n'a pas d'onglet"
+            );
+        }
+        assert_eq!(A_VENIR.len(), 10);
     }
 
     /// Onglets : identifiants uniques, désignables sans casse ni accents.

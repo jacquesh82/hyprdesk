@@ -265,7 +265,7 @@ n'est inscrit et la notification suivante redemande. « Refuser » : plus rien d
 cette application, ni bulle ni historique. Tant que l'autorisation n'est pas
 donnée, rien n'entre dans l'historique.
 
-Réglages → Notifications (groupe Système) reprend ces décisions, application
+Réglages → Notifications (groupe Énergie et notifications) reprend ces décisions, application
 par application : l'interrupteur « Autoriser », coupé, révoque l'autorisation
 comme un refus ; le style de remise dit ce que devient une notification de
 l'application — « Bannières » (la bulle s'efface après son délai), « Alertes »

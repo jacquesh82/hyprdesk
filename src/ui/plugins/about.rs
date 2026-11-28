@@ -61,7 +61,7 @@ pub enum Msg {
     OpenRepo,
     /// Ouvre ~/.config/hypr dans le gestionnaire de fichiers.
     OpenConfigDir,
-    /// Va à Configuration → Historique.
+    /// Va à Général → Historique.
     History,
     /// Remise à la configuration par défaut (deux clics).
     Reset,
@@ -461,7 +461,7 @@ impl App {
     fn about_news(&self) -> Element<'_, UiMsg> {
         const NEWS: &[&str] = &[
             "Réglages de Hyprland écrits dans des fichiers générés (appearance.lua, animations.lua, layouts.lua, rules.lua, env.lua, system.lua), et hyprland.lua repris : il ne dit plus autre chose que ce qui tourne.",
-            "Historique de la configuration sur 30 jours, avec retour arrière (Configuration → Historique).",
+            "Historique de la configuration sur 30 jours, avec retour arrière (Général → Historique).",
             "Fenêtres : espacement, bordures (aux couleurs du thème si vous voulez), règles par application, groupes à onglets.",
             "Clavier et souris : curseur, gestes ; Animations : vos courbes, dessinées et éditables.",
             "Écrans : glisser-déposer sur le plan avec aimant, réglage au pixel, repères d'alignement avec Identifier.",
