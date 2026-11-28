@@ -10,6 +10,15 @@ and this project adheres to
 
 ### Added
 
+- **Default apps in the hyprdesk desktop's own file**: the choice made in
+  Settings → Applications (and the first-run wizard) goes to
+  `~/.config/hyprdesk-mimeapps.list`, read before the common
+  `mimeapps.list` files of the MIME Applications specification — the
+  common file is no longer modified (`xdg-mime` is out: file opening, the
+  “Open with” suggestions and `hyprdesk open <role>` all read the
+  hyprdesk file first, then the specification's chain, desktop files
+  before shared ones, [Removed Associations] honored). Uninstalling
+  removes the file.
 - **Portal preferences for the hyprdesk desktop**:
   `/usr/share/xdg-desktop-portal/hyprdesk-portals.conf` ships with the
   package (or is installed by `scripts/install.sh`): screen capture and

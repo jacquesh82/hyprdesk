@@ -415,7 +415,8 @@ fi
 
 # -- 6. Fichiers ---------------------------------------------------------------------------
 hd_section "🗑" "Fichiers" "Files"
-rm_path "$BIN_DIR/hyprdesk" "$DATA/fonts/hyprdesk" "$CFG/hyprpanel/context.d/hyprdesk.md"
+rm_path "$BIN_DIR/hyprdesk" "$DATA/fonts/hyprdesk" "$CFG/hyprpanel/context.d/hyprdesk.md" \
+    "$CFG/hyprdesk-mimeapps.list"
 for b in "${HYPRDESK_COMPANIONS[@]}"; do rm_path "$BIN_DIR/$b"; done
 [[ "$DRY" == 1 ]] || { command -v fc-cache >/dev/null 2>&1 && fc-cache -f >/dev/null 2>&1; } || true
 if [[ "$PURGE" == 1 ]]; then
