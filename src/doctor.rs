@@ -195,6 +195,13 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "pango-view",
+        probe: Probe::Program(&["pango-view"]),
+        package: "pango",
+        feature: "Rendu du texte : aperçu dans Réglages → Thème → Texte",
+        essential: false,
+    },
+    Dep {
         name: "pdftoppm",
         probe: Probe::Program(&["pdftoppm"]),
         package: "poppler",

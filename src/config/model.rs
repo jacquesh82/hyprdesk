@@ -1921,6 +1921,9 @@ pub struct General {
     pub icon_theme: Option<String>,
     pub font: Option<String>,
     pub font_size: f32,
+    /// Rendu du texte de toutes les applications (`net`, `doux`, `hidpi`,
+    /// `system`, ou quatre mots ; vide : selon les écrans), `crate::textrender`.
+    pub font_rendering: String,
     pub terminal: String,
     pub grid: Grid,
     pub theme: Theme,
@@ -2054,6 +2057,7 @@ impl Default for General {
             icon_theme: None,
             font: None,
             font_size: 14.0,
+            font_rendering: String::new(),
             terminal: "kitty".into(),
             grid: Grid::default(),
             theme: Theme::default(),

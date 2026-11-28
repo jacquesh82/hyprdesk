@@ -810,7 +810,10 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
         "passwords" => passwords::load(),
         "assistant" => assistant::on_show(app),
         "about" => about::load(app.config_path.clone()),
-        "theme" => theme::load_library(app.config_path.clone()),
+        "theme" => Task::batch([
+            theme::load_library(app.config_path.clone()),
+            app.text_render_load(),
+        ]),
         // Relu à chaque arrivée sur l'onglet : les images ajoutées ou retirées
         // apparaissent (vignettes déjà faites gardées, seules les nouvelles se chargent).
         "wallpaper" => match &app.panel {

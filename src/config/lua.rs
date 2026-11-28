@@ -740,6 +740,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "icon_theme",
             "font",
             "font_size",
+            "font_rendering",
             "terminal",
             "grid",
             "theme",
@@ -1315,6 +1316,18 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             )));
         }
         g.file_dialog = s.to_string();
+    }
+    if let Some(s) = opt_string(t, "font_rendering", CTX)? {
+        if crate::textrender::Setting::parse(&s).is_none() {
+            return Err(err(crate::tr!(
+                "{CTX} : font_rendering « {s} » inconnu (net, doux, hidpi, system, ou « <lissage> <hinting> <ordre> <épaisseur> »)",
+                CTX = CTX,
+                s = s.to_string()
+            )));
+        }
+        g.font_rendering = crate::textrender::Setting::parse(&s)
+            .map(|v| v.value())
+            .unwrap_or_default();
     }
     if let Some(s) = opt_string(t, "gpu", CTX)? {
         g.gpu = crate::render::Gpu::from_id(&s).ok_or_else(|| {

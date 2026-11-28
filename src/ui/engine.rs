@@ -139,9 +139,7 @@ impl App {
                         None => crate::fonts::FAMILY,
                     };
                 }
-                self.font = self.ui_font(super::tokens::weight(
-                    super::tokens::design().typography.weight,
-                ));
+                self.font = self.body_font();
                 // Variante ou accent changés : les icônes d'application
                 // reprennent leur apparence (HIG ICO-10).
                 return self.refresh_icon_appearance();

@@ -22,6 +22,7 @@ use super::super::panel::{PanelMsg, SliderLook, SliderSpec};
 use super::super::{App, Msg as UiMsg, color};
 use super::{PluginInfo, PluginMsg};
 use crate::config::{DesktopFocus, FocusMode, FocusOnClose, Mode, ShowOn};
+use crate::textrender::{self, Hinting, Order, Preset, Rendering, Setting, Smoothing, Weight};
 
 pub const INFO: PluginInfo = PluginInfo {
     id: "desktop",
@@ -58,6 +59,67 @@ pub struct State {
     pub hyprbars: Option<Option<std::path::PathBuf>>,
     /// Compte rendu du dernier « Vider l'historique du presse-papiers ».
     pub clip_report: Option<String>,
+    /// Rendu du texte (Thème → Texte) : écrans, conflits, aperçu.
+    pub render: Option<RenderInfo>,
+}
+
+/// Ce que la section « Rendu du texte » relève hors du fil de l'interface.
+#[derive(Debug, Clone, Default)]
+pub struct RenderInfo {
+    pub screens: Vec<textrender::Screen>,
+    /// Fichiers fontconfig qui passent après celui de hyprdesk.
+    pub overrides: Vec<(std::path::PathBuf, Vec<&'static str>)>,
+    /// Aperçu rendu par `pango-view`, ou la raison de son absence.
+    pub preview: Option<Result<std::path::PathBuf, String>>,
+}
+
+/// Relève les écrans et les conflits, puis rend l'aperçu de `value`.
+pub fn load_text_render(value: String, fg: String, bg: String, size: f32) -> Task<UiMsg> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let screens = textrender::screens();
+                let roots = textrender::Roots::from_env();
+                let preview = textrender::setting(&value)
+                    .resolve(&screens)
+                    .map(|r| textrender::preview(&r, "sans-serif", size, &fg, &bg, 440));
+                RenderInfo {
+                    overrides: textrender::overriding_files(&roots),
+                    screens,
+                    preview,
+                }
+            })
+            .await
+            .unwrap_or_default()
+        },
+        |i| wrap(Msg::TextRenderLoaded(i)),
+    )
+}
+
+/// Pose le réglage partout, puis relève la section de nouveau.
+fn apply_text_render(
+    s: textrender::Setting,
+    screens: Vec<textrender::Screen>,
+    reload: Task<UiMsg>,
+) -> Task<UiMsg> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                textrender::apply(&textrender::Roots::from_env(), s, &screens)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r)
+        },
+        |res| {
+            if let Err(e) = res {
+                tracing::warn!("{}", crate::tr!("rendu du texte : {e}", e = e));
+                crate::hypr::notify(3, 5000, &format!("hyprdesk : {e}"));
+            }
+            UiMsg::Noop
+        },
+    )
+    .chain(reload)
 }
 
 /// Hyprbars installé ? (relevé hors du fil de l'interface)
@@ -100,6 +162,9 @@ pub enum Msg {
     WorkspaceMode(WsMode),
     Font(String),
     FontSize(f32),
+    /// Rendu du texte de toutes les applications (MLG-371).
+    TextRendering(Setting),
+    TextRenderLoaded(RenderInfo),
     Fonts(Vec<String>),
     ClipboardHistory(bool),
     /// Vider l'historique du presse-papiers, puis son compte rendu.
@@ -488,9 +553,185 @@ impl App {
                     SliderLook::fixed(13.0, 260, Alignment::Start),
                 ),
             ),
+            self.text_rendering(),
         ]
         .spacing(14)
         .into()
+    }
+
+    /// Relevé de la section « Rendu du texte », aux couleurs du thème.
+    pub(in crate::ui) fn text_render_load(&self) -> Task<UiMsg> {
+        let g = &self.cfg.general;
+        load_text_render(
+            g.font_rendering.clone(),
+            g.theme.fg.to_hex(),
+            g.theme.bg.to_hex(),
+            g.font_size.max(13.0),
+        )
+    }
+
+    /// Rendu du texte de toutes les applications (MLG-371) : préréglages,
+    /// les quatre réglages, aperçu de `pango-view` et conflits.
+    fn text_rendering(&self) -> Element<'_, UiMsg> {
+        let dim = self.ink().dim;
+        let info = self.panel.as_ref().and_then(|p| p.desktop.render.as_ref());
+        let screens = info.map(|i| i.screens.clone()).unwrap_or_default();
+        let current = textrender::setting(&self.cfg.general.font_rendering);
+        let note = |s: String| {
+            text(s)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim)
+        };
+        let mut col = column![
+            self.section("Rendu du texte"),
+            note(
+                crate::i18n::tr(
+                    "Lissage, hinting et épaisseur du texte de toutes les applications : \
+                     fontconfig (Qt, Electron, Firefox…), GTK aussitôt, les autres à leur relance."
+                )
+                .to_string()
+            ),
+        ]
+        .spacing(10);
+        let mut choices = vec![Setting::Auto];
+        choices.extend(Preset::ALL.iter().map(|p| Setting::Preset(*p)));
+        if matches!(current, Setting::Custom(_)) {
+            choices.push(current);
+        }
+        choices.push(Setting::System);
+        let mut radios = column![].spacing(6);
+        for c in choices {
+            let label = textrender::choice_label(c, &screens);
+            let summary = match c {
+                Setting::Auto => Some(textrender::auto_preset(&screens).summary()),
+                Setting::Preset(p) => Some(p.summary()),
+                Setting::System => Some("hyprdesk ne pose rien ; les réglages d'avant sont remis."),
+                Setting::Custom(_) => None,
+            };
+            let mut line = column![self.focusable(
+                radio(label, c, Some(current), |s| wrap(Msg::TextRendering(s))).font(self.font)
+            )]
+            .spacing(2);
+            if let Some(s) = summary {
+                line = line.push(container(note(crate::i18n::tr(s).to_string())).padding([0, 28]));
+            }
+            radios = radios.push(line);
+        }
+        col = col.push(radios);
+        let Some(r) = current.resolve(&screens) else {
+            return col.into();
+        };
+        col = col
+            .push(
+                self.field(
+                    "Lissage",
+                    "font_rendering",
+                    self.choosable(
+                        pick_list(Smoothing::ALL, Some(r.smoothing), move |v| {
+                            wrap(Msg::TextRendering(Setting::of(Rendering {
+                                smoothing: v,
+                                ..r
+                            })))
+                        })
+                        .font(self.font)
+                        .width(220),
+                    ),
+                ),
+            )
+            .push(self.field(
+                "Ordre des sous-pixels",
+                "font_rendering",
+                if r.smoothing == Smoothing::Subpixel {
+                    Element::from(
+                        self.choosable(
+                            pick_list(Order::ALL, Some(r.order), move |v| {
+                                wrap(Msg::TextRendering(Setting::of(Rendering { order: v, ..r })))
+                            })
+                            .font(self.font)
+                            .width(220),
+                        ),
+                    )
+                } else {
+                    note(crate::i18n::tr("sans objet hors du lissage sous-pixel").to_string())
+                        .into()
+                },
+            ))
+            .push(
+                self.field(
+                    "Hinting",
+                    "font_rendering",
+                    self.choosable(
+                        pick_list(Hinting::ALL, Some(r.hinting), move |v| {
+                            wrap(Msg::TextRendering(Setting::of(Rendering {
+                                hinting: v,
+                                ..r
+                            })))
+                        })
+                        .font(self.font)
+                        .width(220),
+                    ),
+                ),
+            )
+            .push(
+                self.field(
+                    "Épaisseur",
+                    "font_rendering",
+                    self.choosable(
+                        pick_list(Weight::ALL, Some(r.weight), move |v| {
+                            wrap(Msg::TextRendering(Setting::of(Rendering {
+                                weight: v,
+                                ..r
+                            })))
+                        })
+                        .font(self.font)
+                        .width(220),
+                    ),
+                ),
+            );
+        let preview: Element<'_, UiMsg> = match info.and_then(|i| i.preview.as_ref()) {
+            Some(Ok(path)) => iced::widget::image(iced::widget::image::Handle::from_path(path))
+                .content_fit(iced::ContentFit::None)
+                .into(),
+            Some(Err(e)) => note(e.clone()).into(),
+            None => note(crate::i18n::tr("Aperçu en cours…").to_string()).into(),
+        };
+        col = col.push(
+            container(
+                column![
+                    note(crate::i18n::tr("Aperçu, rendu comme dans les applications").to_string()),
+                    preview,
+                ]
+                .spacing(8),
+            )
+            .padding(16)
+            .width(Length::Fill)
+            .style(|theme| {
+                super::super::design::surface(theme, super::super::design::Surface::Inset)
+            }),
+        );
+        if r.weight == Weight::Stronger {
+            col = col.push(note(
+                crate::i18n::tr(
+                    "Trait renforcé : pris par les applications lancées après ce choix ; \
+                     l'interface de hyprdesk passe à la graisse au-dessus.",
+                )
+                .to_string(),
+            ));
+        }
+        for (path, props) in info.map(|i| i.overrides.as_slice()).unwrap_or_default() {
+            col = col.push(
+                text(crate::tr!(
+                    "{f} règle aussi {p} : il passe après hyprdesk et l'emporte",
+                    f = path.display().to_string(),
+                    p = props.join(", ")
+                ))
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(crate::ui::tone::warning()),
+            );
+        }
+        col.into()
     }
 
     /// Composants de session supervisés par hyprdesk.
@@ -1034,6 +1275,22 @@ impl App {
             Msg::Fonts(f) => {
                 panel.desktop.fonts = f;
                 Task::none()
+            }
+            Msg::TextRenderLoaded(i) => {
+                panel.desktop.render = Some(i);
+                Task::none()
+            }
+            Msg::TextRendering(s) => {
+                let screens = panel
+                    .desktop
+                    .render
+                    .as_ref()
+                    .map(|i| i.screens.clone())
+                    .unwrap_or_default();
+                self.settings.font_rendering = Some(s.value());
+                let saved = self.commit();
+                let reload = self.text_render_load();
+                Task::batch([saved, apply_text_render(s, screens, reload)])
             }
             Msg::ClipboardHistory(v) => {
                 self.settings.clipboard_history = Some(v);

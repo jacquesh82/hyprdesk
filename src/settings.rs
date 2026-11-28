@@ -357,6 +357,8 @@ pub struct Settings {
     pub hyprland_gpu: Option<String>,
     /// Dialogue de fichiers (`file_dialog = "gtk" | "kde" | "gnome"`).
     pub file_dialog: Option<String>,
+    /// Rendu du texte (`font_rendering = "doux"`, `crate::textrender`).
+    pub font_rendering: Option<String>,
     /// Fils d'exécution (`worker_threads = 4`, 0 : un par cœur).
     pub worker_threads: Option<u16>,
     /// Layouts (`layout`, `layout_workspaces`, `dwindle`, `master`, `scrolling`).
@@ -645,6 +647,7 @@ impl Settings {
             gpu: has("gpu").then_some(g.gpu),
             hyprland_gpu: has("hyprland_gpu").then(|| g.hyprland_gpu.clone()),
             file_dialog: has("file_dialog").then(|| g.file_dialog.clone()),
+            font_rendering: has("font_rendering").then(|| g.font_rendering.clone()),
             worker_threads: has("worker_threads").then_some(g.worker_threads),
             tiling: [
                 "layout",
@@ -955,6 +958,7 @@ impl Settings {
         set!(gpu, "gpu", g.gpu);
         set!(hyprland_gpu, "hyprland_gpu", g.hyprland_gpu);
         set!(file_dialog, "file_dialog", g.file_dialog);
+        set!(font_rendering, "font_rendering", g.font_rendering);
         set!(worker_threads, "worker_threads", g.worker_threads);
         set!(fx, "fx", g.fx);
         set!(hypr, "hypr", g.hypr);
@@ -1527,6 +1531,9 @@ impl Settings {
         }
         if let Some(v) = self.file_dialog.as_ref().filter(|v| !v.is_empty()) {
             cfg.push(format!("file_dialog = {}", q(v)));
+        }
+        if let Some(v) = self.font_rendering.as_ref().filter(|v| !v.is_empty()) {
+            cfg.push(format!("font_rendering = {}", q(v)));
         }
         if let Some(v) = self.worker_threads {
             cfg.push(format!("worker_threads = {v}"));
@@ -3380,8 +3387,8 @@ fn section_of(key: &str) -> usize {
         8
     } else {
         match k {
-            "theme" | "background" | "font" | "font_size" | "icon_theme" | "app_themes"
-            | "screen_colors" | "language" => 1,
+            "theme" | "background" | "font" | "font_size" | "font_rendering" | "icon_theme"
+            | "app_themes" | "screen_colors" | "language" => 1,
             "keys" | "suspend_binds" => 2,
             "fx" | "hypr" | "layout" | "layout_workspaces" | "dwindle" | "master" | "scrolling"
             | "hyprbars" | "hyprbars_path" => 4,

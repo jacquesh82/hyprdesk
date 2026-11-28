@@ -249,6 +249,16 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
     // reprise d'un ancien fichier (MLG-408). Réglages illisibles : rien.
     match config::lua::load_settings_only(&path) {
         Ok(c) => {
+            // Rendu du texte (MLG-371) : fontconfig, gsettings, kdeglobals,
+            // d'après le réglage (auto : selon les écrans).
+            let rendu = textrender::setting(&c.general.font_rendering);
+            if let Err(e) = textrender::apply(
+                &textrender::Roots::from_env(),
+                rendu,
+                &textrender::screens(),
+            ) {
+                tracing::warn!("{}", hyprdesk::tr!("rendu du texte : {e}", e = e));
+            }
             let roots = filedialog::Roots::from_env();
             let setting = filedialog::choice(&c.general.file_dialog);
             for r in [
@@ -1736,6 +1746,11 @@ fn main() -> ExitCode {
                 .map(|c| c.general.file_dialog)
                 .unwrap_or_default();
             println!("\n{}", hyprdesk::filedialog::rapport(&dialog));
+            // rendu du texte (MLG-371) : ce qui est posé, ce qui l'emporte
+            let rendu = config::lua::load_settings_only(&config_path)
+                .map(|c| c.general.font_rendering)
+                .unwrap_or_default();
+            println!("\n{}", hyprdesk::textrender::rapport(&rendu));
             if doctor::essential_missing(&list) {
                 ExitCode::FAILURE
             } else {

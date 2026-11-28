@@ -285,6 +285,21 @@ pub fn render_with(cfg: &Config, pack: Option<&PackHypr>) -> Vec<(&'static str, 
                         body += &format!("hl.env(\"{k}\", \"{v}\")\n");
                     }
                 }
+                let rendu = crate::textrender::env_vars(
+                    crate::textrender::setting(&cfg.general.font_rendering),
+                    |k| std::env::var(k).ok(),
+                );
+                if !rendu.is_empty() {
+                    body += &format!(
+                        "\n-- {}\n",
+                        crate::i18n::tr(
+                            "Trait renforcé de FreeType (Réglages → Thème → Texte), pour les applications lancées ensuite"
+                        )
+                    );
+                    for (k, v) in rendu {
+                        body += &format!("hl.env(\"{k}\", \"{v}\")\n");
+                    }
+                }
                 if !hypr.env.is_empty() {
                     body += &format!("\n-- {}\n", crate::i18n::tr("Variables d'environnement"));
                     for (k, v) in &hypr.env {

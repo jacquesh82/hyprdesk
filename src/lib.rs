@@ -84,6 +84,7 @@ pub mod span;
 pub mod storage;
 pub mod switcher;
 pub mod takeover;
+pub mod textrender;
 pub mod theme;
 pub mod theme_engine;
 pub mod tiling;

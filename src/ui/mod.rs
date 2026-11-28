@@ -1401,7 +1401,7 @@ impl App {
         );
         let n_owned = self.cfg.general.clone();
         let (o, n) = (&old.general, &n_owned);
-        if o.font != n.font || self.icons_gen == 0 {
+        if o.font != n.font || o.font_rendering != n.font_rendering || self.icons_gen == 0 {
             // Police de l'utilisateur, sinon celle du pack (MLG-270), à la
             // graisse du thème. Les noms de police doivent vivre aussi
             // longtemps que le programme.
@@ -1410,7 +1410,7 @@ impl App {
                 Some(f) => intern_font(f),
                 None => crate::fonts::FAMILY,
             };
-            self.font = self.ui_font(tokens::weight(typo.weight));
+            self.font = self.body_font();
         }
         if o.theme != n.theme {
             self.theme = make_theme(&self.cfg);
@@ -3928,6 +3928,19 @@ impl App {
         self.ui_font(tokens::weight(
             tokens::design().typography.title_weight.max(700),
         ))
+    }
+
+    /// Police du texte courant : graisse du thème, un cran au-dessus quand
+    /// le rendu du texte renforce le trait (MLG-371) — le moteur de texte de
+    /// hyprdesk n'a ni hinting ni assombrissement des fûts.
+    pub(super) fn body_font(&self) -> Font {
+        let mut w = tokens::design().typography.weight;
+        if crate::textrender::setting(&self.cfg.general.font_rendering).weight()
+            == crate::textrender::Weight::Stronger
+        {
+            w = (w + 100).min(900);
+        }
+        self.ui_font(tokens::weight(w))
     }
 
     pub(super) fn ui_font(&self, weight: iced::font::Weight) -> Font {

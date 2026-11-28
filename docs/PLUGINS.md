@@ -107,6 +107,18 @@ langue du système sans ses données est dite dans la bulle ; `tesseract`
 absent : entrée grisée, bulle « Installer » (commande de la distribution dans
 le terminal), ligne de `hyprdesk doctor`.
 
+**Rendu du texte** (cœur, `src/textrender.rs` ; pas un plugin) : Réglages →
+Thème → Texte, `hyprdesk config set font_rendering`. Préréglages « Net »,
+« Doux (façon macOS) », « Écran haute densité », ou les quatre réglages
+(lissage, ordre des sous-pixels, hinting, épaisseur) ; par défaut, choisi
+d'après la densité des écrans. Posé pour toutes les applications : fichier
+fontconfig tenu par hyprdesk (`~/.config/fontconfig/conf.d/50-hyprdesk-rendu.conf`),
+gsettings de GTK (valeurs d'avant gardées), `kdeglobals` avec le thème Qt de
+KDE, `FREETYPE_PROPERTIES` dans `env.lua` pour le trait renforcé ; l'interface
+de hyprdesk passe alors à la graisse au-dessus. « Laisser chaque application »
+remet tout. Aperçu rendu par `pango-view` ; un `fonts.conf` qui l'emporte est
+dit dans la page et dans `hyprdesk doctor`.
+
 ## 1. Paquets de réglages
 
 ### Contrat

@@ -483,6 +483,34 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.font.clone().unwrap_or_default(),
         |s, v, c| { s.font = Some(v.to_string()); Ok(()) },
         |s| s.font = None;
+    "font_rendering", "desktop", "auto | net | doux | hidpi | system | « <lissage> <hinting> <ordre> <épaisseur> » — rendu du texte de toutes les applications (fontconfig, GTK, Qt) ; auto : selon les écrans ; system : rien de posé",
+        |c| {
+            let s = crate::textrender::setting(&c.general.font_rendering);
+            if s == crate::textrender::Setting::Auto { "auto".into() } else { s.value() }
+        },
+        |s, v, c| {
+            let r = crate::textrender::Setting::parse(v).ok_or_else(|| {
+                crate::tr!("« {v} » : auto, net, doux, hidpi, system, ou « none|grayscale|subpixel none|slight|medium|full rgb|bgr|vrgb|vbgr normal|stronger »", v = v.to_string())
+            })?;
+            s.font_rendering = Some(r.value());
+            // Comme depuis l'écran : fontconfig, gsettings, kdeglobals.
+            crate::textrender::apply(
+                &crate::textrender::Roots::from_env(),
+                r,
+                &crate::textrender::screens(),
+            )
+            .map(|_| ())
+        },
+        |s| {
+            s.font_rendering = None;
+            if let Err(e) = crate::textrender::apply(
+                &crate::textrender::Roots::from_env(),
+                crate::textrender::Setting::Auto,
+                &crate::textrender::screens(),
+            ) {
+                tracing::warn!("{}", crate::tr!("rendu du texte : {e}", e = e));
+            }
+        };
     "language", "desktop", "auto | fr | en — langue de l'interface (auto : celle du système)",
         |c| c.general.language.clone(),
         |s, v, c| {

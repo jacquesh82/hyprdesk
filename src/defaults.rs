@@ -121,7 +121,7 @@ components! {
     "desktop" => [
         clipboard_history, autostart, desktop_files, float_launched, focus, hyprbars,
         hyprbars_path, show_on, mode, glass_opacity, close_on_launch,
-        forced_modes, desktops, font, font_size, language,
+        forced_modes, desktops, font, font_size, font_rendering, language,
     ] + [DesktopModes];
     "keys" => [
         key_toggle, key_launcher, key_hide, key_settings, key_lock, key_switch,
