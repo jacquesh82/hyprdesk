@@ -100,13 +100,20 @@ pub fn component(c: &IdleCfg) -> Option<ComponentDef> {
     component_at(&conf_path().map_err(|e| tracing::warn!("{e}")).ok()?)
 }
 
+/// Les écrans rallumés avant chaque lancement de hypridle : celui qui les a
+/// éteints (`dpms disable`) est seul à les rallumer à la reprise. Remplacé
+/// pendant la veille (redémarrage du service, mise à jour, nouveaux délais),
+/// il laissait les écrans éteints pour de bon, verrou compris (MLG-420).
+/// `exec` : le shell laisse la place à hypridle, qu'on arrête directement.
 fn component_at(path: &std::path::Path) -> Option<ComponentDef> {
+    let script = format!(
+        "{} >/dev/null 2>&1; exec hypridle -c {}",
+        dpms("enable"),
+        crate::launch::sh_quote(&path.display().to_string())
+    );
     Some(ComponentDef {
         name: COMPONENT.into(),
-        exec: format!(
-            "hypridle -c {}",
-            crate::launch::sh_quote(&path.display().to_string())
-        ),
+        exec: format!("sh -c {}", crate::launch::sh_quote(&script)),
         restart: true,
     })
 }
@@ -249,8 +256,27 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(d.name, COMPONENT);
-        assert!(d.exec.starts_with("hypridle -c '"));
+        assert!(d.exec.starts_with("sh -c '"));
         assert!(d.restart);
+        // Écrans rallumés, puis hypridle à la place du shell (MLG-420).
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("echo {}", d.exec.trim_start_matches("sh -c ")))
+            .output()
+            .unwrap();
+        let script = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            script.starts_with(&format!(
+                "{} >/dev/null 2>&1; exec hypridle -c ",
+                dpms("enable")
+            )),
+            "{script}"
+        );
+        assert!(
+            script
+                .trim_end()
+                .ends_with("'/run/user/1000/hyprdesk-hypridle.conf'")
+        );
     }
 
     /// Verrouillage actif par défaut ; la politique impose la gestion et
