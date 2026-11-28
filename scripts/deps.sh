@@ -475,16 +475,23 @@ hyprdesk_pkg_name() { # <gestionnaire> <paquet Arch>
                 libsecret) p=libsecret-tools ;; networkmanager) p=network-manager ;;
                 bluez-utils) p=bluez ;; pacman-contrib) p="" ;; libnotify) p=libnotify-bin ;;
                 glib2) p=libglib2.0-bin ;; polkit) p=polkitd ;; hyprland) p=hyprland ;;
+                poppler) p=poppler-utils ;; tesseract) p=tesseract-ocr ;;
+                tesseract-data-fra) p=tesseract-ocr-fra ;; tesseract-data-eng) p=tesseract-ocr-eng ;;
             esac ;;
         dnf)
             case "$p" in
                 networkmanager) p=NetworkManager ;; bluez-utils) p=bluez ;; pacman-contrib) p="" ;;
                 libnotify) p=libnotify ;; glib2) p=glib2 ;;
+                poppler) p=poppler-utils ;;
+                tesseract-data-fra) p=tesseract-langpack-fra ;; tesseract-data-eng) p=tesseract-langpack-eng ;;
             esac ;;
         zypper)
             case "$p" in
                 networkmanager) p=NetworkManager ;; bluez-utils) p=bluez ;; pacman-contrib) p="" ;;
                 libsecret) p=libsecret-tools ;; libnotify) p=libnotify-tools ;; glib2) p=glib2-tools ;;
+                poppler) p=poppler-tools ;; tesseract) p=tesseract-ocr ;;
+                tesseract-data-fra) p=tesseract-ocr-traineddata-french ;;
+                tesseract-data-eng) p=tesseract-ocr-traineddata-english ;;
             esac ;;
     esac
     echo "$p"

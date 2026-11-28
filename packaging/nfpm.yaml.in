@@ -201,6 +201,14 @@ overrides:
       - udisks2
       - ddcutil
       - slurp
+      - grim
+      - poppler-utils
+      - ffmpegthumbnailer
+      - mpv
+      - tesseract-ocr
+      - tesseract-ocr-fra
+      - tesseract-ocr-eng
+      - xdg-desktop-portal-kde
       - wvkbd
       - fprintd
       - pavucontrol
@@ -253,6 +261,14 @@ overrides:
       - udisks2
       - ddcutil
       - slurp
+      - grim
+      - poppler-utils
+      - ffmpegthumbnailer
+      - mpv
+      - tesseract
+      - tesseract-langpack-fra
+      - tesseract-langpack-eng
+      - xdg-desktop-portal-kde
       - wvkbd
       - fprintd
       - pavucontrol
@@ -284,7 +300,7 @@ overrides:
     suggests:
       - "greetd: écran de connexion de hyprdesk (hyprdesk greeter setup)"
       - "cage: écran de connexion de hyprdesk (compositeur du greeter)"
-      - "ffmpeg: fonds d'écran vidéo (dont celui de l'écran de connexion)"
+      - "ffmpeg: fonds d'écran vidéo (dont celui de l'écran de connexion) ; Coup d'œil, durée et pochette (ffprobe)"
       - "hypridle: veille et verrouillage automatique"
       - "wireplumber: son (wpctl)"
       - "wl-clipboard: copier-coller (wl-copy, wl-paste)"
@@ -305,6 +321,7 @@ overrides:
       - "flatpak: mises à jour des applications Flatpak"
       - "xdg-desktop-portal-hyprland: partage d'écran"
       - "xdg-desktop-portal-gtk: sélecteur de fichiers"
+      - "xdg-desktop-portal-kde: sélecteur de fichiers (choix KDE)"
       - "hyprshot: captures d'écran"
       - "wf-recorder: enregistrement de l'écran"
       - "cliphist: historique du presse-papiers"
@@ -312,6 +329,13 @@ overrides:
       - "udisks2: supports amovibles (montage, éjection)"
       - "ddcutil: luminosité des écrans externes (DDC/CI)"
       - "slurp: capture ou enregistrement d'une zone"
+      - "grim: Exposé, aperçus des fenêtres"
+      - "poppler: Coup d'œil, première page des PDF (pdftoppm)"
+      - "ffmpegthumbnailer: Coup d'œil, vignette des vidéos"
+      - "mpv: fond vidéo fluide de l'écran de connexion"
+      - "tesseract: Texte en direct, copier le texte d'une capture (OCR)"
+      - "tesseract-data-fra: Texte en direct, français"
+      - "tesseract-data-eng: Texte en direct, anglais"
       - "wvkbd: clavier virtuel"
       - "fprintd: empreinte digitale au verrouillage"
       - "pavucontrol: réglages du son avancés"
