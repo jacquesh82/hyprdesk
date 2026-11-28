@@ -106,6 +106,10 @@ garde le sien) restent tels quels. Le socle
 appel au démon (nom privé `today.mindlog.hyprdesk.FileChooser`), qui montre
 la carte (`src/filechooser/`, logique et service ; `src/ui/filechooser.rs`,
 carte overlay) ; démon absent ou carte non ouverte : la demande part à gtk.
+Une carte à la fois : la demande d'une autre application passe à la suite,
+celle de la même application remplace la sienne ; une demande abandonnée
+(`Request.Close`, ou l'application qui quitte le bus) ferme sa carte
+(MLG-424).
 Espace ouvre le Coup d'œil, Ctrl + F cherche dans l'index des fichiers. Le
 menu des types offre toujours « Tous les fichiers », Images, Documents,
 Vidéos, Sons et Archives (extensions de l'index `:f`, types MIME), après les

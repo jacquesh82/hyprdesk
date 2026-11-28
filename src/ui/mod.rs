@@ -641,6 +641,8 @@ pub struct App {
     quicklook: Option<quicklook::QuickLook>,
     /// Dialogue de fichiers hyprdesk ouvert (MLG-380).
     filechooser: Option<filechooser::FileChooser>,
+    /// Demandes en attente derrière la carte ouverte, à la suite (MLG-424).
+    filechooser_queue: std::collections::VecDeque<filechooser::Pending>,
     /// Écran « Espaces de travail » ouvert (organisation des fenêtres).
     overview: Option<overview::Overview>,
     /// Exposé ouvert (MLG-363).
@@ -1236,6 +1238,7 @@ impl App {
             force_quit: None,
             quicklook: None,
             filechooser: None,
+            filechooser_queue: Default::default(),
             overview: None,
             expose: None,
             corners: Default::default(),
@@ -6254,8 +6257,8 @@ impl App {
                     self.quicklook = None;
                     return Task::none();
                 }
-                if self.filechooser_closed(id) {
-                    return Task::none();
+                if let Some(t) = self.filechooser_closed(id) {
+                    return t;
                 }
                 if self.expose.as_ref().is_some_and(|e| e.win == id) {
                     self.expose = None;
@@ -8862,8 +8865,8 @@ mod regression_tests {
     }
 
     /// MLG-380 : une demande du portail ouvre la carte (et le dit au
-    /// service) ; une seconde, pendant la carte, est lâchée (elle part à
-    /// gtk) ; Entrée entre dans un dossier puis choisit un fichier, la frappe
+    /// service) ; une seconde, d'une autre application, passe à la suite
+    /// (MLG-424) ; Entrée entre dans un dossier puis choisit un fichier, la frappe
     /// choisit la ligne ; l'enregistrement demande avant d'écraser, Échap
     /// revient puis annule ; `Close` du service ferme sans réponse.
     #[test]
@@ -8905,9 +8908,14 @@ mod regression_tests {
         assert!(shown.try_recv().is_ok(), "la carte se dit ouverte");
         let win = app.filechooser.as_ref().unwrap().win;
         assert!(app.listens_to_events());
-        let (mut shown2, _a2) = ask(&mut app, 2, req(Method::Open, None));
-        assert!(matches!(shown2.try_recv(), Err(TryRecvError::Closed)));
+        // Une autre application pendant la carte : à la suite, gardée par
+        // hyprdesk (dite ouverte au service, pas relayée à gtk ; MLG-424).
+        let mut autre = req(Method::Open, None);
+        autre.app_id = "autre".into();
+        let (mut shown2, mut answer2) = ask(&mut app, 2, autre);
+        assert!(shown2.try_recv().is_ok(), "gardée par hyprdesk");
         assert_eq!(app.filechooser.as_ref().unwrap().id, 1);
+        assert_eq!(app.filechooser_queue.len(), 1);
         listed(&mut app, &dir);
         let names = |app: &App| -> Vec<String> {
             let f = app.filechooser.as_ref().unwrap();
@@ -8926,11 +8934,17 @@ mod regression_tests {
         listed(&mut app, &dir.join("sous"));
         let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
         let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
-        assert!(app.filechooser.is_none());
         match answer.try_recv() {
             Ok(Answer::Chosen { paths, .. }) => assert_eq!(paths, vec![dir.join("sous/b.txt")]),
             other => panic!("{other:?}"),
         }
+        // La demande en attente s'ouvre alors ; Échap l'annule.
+        assert_eq!(app.filechooser.as_ref().map(|f| f.id), Some(2));
+        assert!(app.filechooser_queue.is_empty());
+        let win = app.filechooser.as_ref().unwrap().win;
+        let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
+        assert!(app.filechooser.is_none());
+        assert!(matches!(answer2.try_recv(), Ok(Answer::Cancelled)));
 
         // Enregistrer sur un fichier qui existe : confirmation d'abord.
         let (_s, mut answer) = ask(&mut app, 3, req(Method::Save, Some("a.txt")));
@@ -9027,6 +9041,74 @@ mod regression_tests {
         assert!(app.filechooser.is_none());
         assert!(matches!(answer.try_recv(), Err(TryRecvError::Closed)));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// MLG-424 : deux demandes à la suite. Celle d'une autre application
+    /// attend (dite ouverte au service : pas de relais à gtk) ; celle de la
+    /// même application remplace la sienne (l'ancienne finit sans réponse,
+    /// « autre ») ; une demande abandonnée en attente est retirée ; la
+    /// carte abandonnée se ferme et la suivante s'ouvre, comme à la
+    /// fermeture de sa surface.
+    #[test]
+    fn dialogue_de_fichiers_a_la_suite() {
+        use crate::filechooser::bus::{Answer, Event, Responder};
+        use crate::filechooser::{Method, Request};
+        use filechooser::FcMsg;
+        use tokio::sync::oneshot::error::TryRecvError;
+        let req = |app: &str, caller: &str| {
+            let mut r = Request::parse(Method::Open, app, "", "Titre", &HashMap::new());
+            r.caller = Some(caller.into());
+            Box::new(r)
+        };
+        let mut app = app();
+        let ask = |app: &mut App, id, r| {
+            let (reply, shown, answer) = Responder::channel();
+            let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Ask {
+                id,
+                req: r,
+                reply,
+            })));
+            (shown, answer)
+        };
+        let open_id = |app: &App| app.filechooser.as_ref().map(|f| f.id);
+        let queued =
+            |app: &App| -> Vec<u64> { app.filechooser_queue.iter().map(|p| p.id).collect() };
+
+        let (mut s1, mut a1) = ask(&mut app, 1, req("", ":1.10"));
+        assert!(s1.try_recv().is_ok());
+        // Deux autres applications : à la suite, dans l'ordre.
+        let (mut s2, mut a2) = ask(&mut app, 2, req("", ":1.20"));
+        let (mut s3, mut a3) = ask(&mut app, 3, req("", ":1.30"));
+        assert!(s2.try_recv().is_ok() && s3.try_recv().is_ok());
+        assert_eq!((open_id(&app), queued(&app)), (Some(1), vec![2, 3]));
+        // La même application que la carte : elle la remplace.
+        let win1 = app.filechooser.as_ref().unwrap().win;
+        let (mut s4, mut a4) = ask(&mut app, 4, req("", ":1.10"));
+        assert!(s4.try_recv().is_ok());
+        assert_eq!((open_id(&app), queued(&app)), (Some(4), vec![2, 3]));
+        assert!(matches!(a1.try_recv(), Err(TryRecvError::Closed)));
+        assert_ne!(app.filechooser.as_ref().unwrap().win, win1);
+        // La surface remplacée se ferme : rien ne change.
+        let _ = app.update_inner(Msg::Closed(win1));
+        assert_eq!(open_id(&app), Some(4));
+        // La même application qu'une demande en attente : elle la remplace,
+        // à sa place.
+        let (_s5, mut a5) = ask(&mut app, 5, req("", ":1.20"));
+        assert_eq!(queued(&app), vec![5, 3]);
+        assert!(matches!(a2.try_recv(), Err(TryRecvError::Closed)));
+        // Une demande en attente abandonnée : retirée.
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Close { id: 3 })));
+        assert_eq!(queued(&app), vec![5]);
+        assert!(matches!(a3.try_recv(), Err(TryRecvError::Closed)));
+        // La carte abandonnée : fermée sans réponse, la suivante s'ouvre.
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Close { id: 4 })));
+        assert!(matches!(a4.try_recv(), Err(TryRecvError::Closed)));
+        assert_eq!((open_id(&app), queued(&app)), (Some(5), vec![]));
+        // Sa surface fermée sans réponse : annulée, plus rien n'attend.
+        let win5 = app.filechooser.as_ref().unwrap().win;
+        let _ = app.update_inner(Msg::Closed(win5));
+        assert!(matches!(a5.try_recv(), Ok(Answer::Cancelled)));
+        assert!(app.filechooser.is_none());
     }
 
     /// MLG-414 : sans filtre de l'application, la carte offre « Tous les

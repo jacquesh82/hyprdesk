@@ -1734,6 +1734,7 @@ impl Preview {
                 current_folder: Some(root.to_path_buf()),
                 current_file: None,
                 files: Vec::new(),
+                caller: None,
             };
             let at = if save {
                 root.to_path_buf()

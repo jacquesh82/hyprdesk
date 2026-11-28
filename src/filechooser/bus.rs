@@ -11,7 +11,8 @@
 //!
 //! 1. publie l'objet `org.freedesktop.impl.portal.Request` au chemin
 //!    `handle` reçu (sa méthode `Close` : l'application renonce ; le socle
-//!    publie le sien et y passe le `Close` reçu) ;
+//!    publie le sien et y passe le `Close` reçu) ; le départ de l'application
+//!    du bus (nom lu du `handle`) vaut `Close` ([`abandon`], MLG-424) ;
 //! 2. confie la demande à l'interface ([`Event::Ask`]) avec un
 //!    [`Responder`] ; l'interface dit qu'elle a ouvert la carte
 //!    ([`Responder::shown`]), puis répond ([`Responder::send`]) ;
@@ -263,6 +264,8 @@ impl Chooser {
                     (Some(tx), rx)
                 }
             };
+        // `Close`, ou le départ de l'application du bus : la demande finit.
+        let close_rx = abandon(conn, &handle.as_ref(), close_rx);
         let args = (app_id.as_str(), parent_window.as_str(), title.as_str());
         let reply = match self.via {
             Some(via) => {
@@ -278,7 +281,8 @@ impl Chooser {
                 .await
             }
             None => {
-                let req = Request::parse(method, &app_id, &parent_window, &title, &options);
+                let mut req = Request::parse(method, &app_id, &parent_window, &title, &options);
+                req.caller = crate::portal_socle::appelant(handle.as_str());
                 match self.broker.ask(req, close_rx).await {
                     Outcome::Done(r) => r,
                     Outcome::Relay(close) => {
@@ -396,6 +400,43 @@ fn fermeture(rx: oneshot::Receiver<()>) -> Fermeture {
             std::future::pending::<()>().await
         }
     })
+}
+
+/// La fin de la demande voulue par l'application, sur un seul canal (celui
+/// qu'attendent la carte et le relais) : son `Close`, ou son départ du bus
+/// (MLG-424) — le portail lâche alors la demande sans le dire au backend, et
+/// sans ce guet la carte resterait ouverte. Le guet finit avec la demande.
+fn abandon(
+    conn: &zbus::Connection,
+    handle: &ObjectPath<'_>,
+    close: oneshot::Receiver<()>,
+) -> oneshot::Receiver<()> {
+    let (mut tx, rx) = oneshot::channel();
+    let caller = crate::portal_socle::appelant(handle.as_str());
+    let conn = conn.clone();
+    tokio::spawn(async move {
+        let depart = async {
+            match &caller {
+                Some(c) => crate::portal_socle::depart(&conn, c).await,
+                None => std::future::pending().await,
+            }
+        };
+        let fini = tokio::select! {
+            () = fermeture(close) => true,
+            () = depart => {
+                tracing::info!(
+                    "dialogue de fichiers : {} a quitté le bus : demande close",
+                    caller.as_deref().unwrap_or("?")
+                );
+                true
+            }
+            () = tx.closed() => false,
+        };
+        if fini {
+            let _ = tx.send(());
+        }
+    });
+    rx
 }
 
 /// Passe l'appel tel quel à l'implémentation `bus` (même objet, même
@@ -738,7 +779,16 @@ mod tests {
         });
         // Le portail, sur une autre connexion.
         let portal = zbus::Connection::session().await.unwrap();
-        let handle = ObjectPath::try_from("/org/freedesktop/portal/desktop/request/1_2/t").unwrap();
+        // Le handle nomme une application présente (le portail lui-même) :
+        // sinon son départ du bus clorait la demande (MLG-424).
+        let name = portal
+            .unique_name()
+            .unwrap()
+            .trim_start_matches(':')
+            .replace('.', "_");
+        let handle =
+            OwnedObjectPath::try_from(format!("/org/freedesktop/portal/desktop/request/{name}/t"))
+                .unwrap();
         let opts: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
         let call = |m: &'static str| {
             let (portal, handle, opts) = (portal.clone(), handle.clone(), opts.clone());
@@ -835,7 +885,16 @@ mod tests {
         );
         // Le portail appelle le backend : la réponse vient de la carte.
         let portal = zbus::Connection::session().await.unwrap();
-        let handle = ObjectPath::try_from("/org/freedesktop/portal/desktop/request/1_3/t").unwrap();
+        // Le handle nomme une application présente (le portail lui-même) :
+        // sinon son départ du bus clorait la demande (MLG-424).
+        let name = portal
+            .unique_name()
+            .unwrap()
+            .trim_start_matches(':')
+            .replace('.', "_");
+        let handle =
+            OwnedObjectPath::try_from(format!("/org/freedesktop/portal/desktop/request/{name}/t"))
+                .unwrap();
         let opts: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
         let r = tokio::time::timeout(
             Duration::from_secs(10),
@@ -856,6 +915,115 @@ mod tests {
         assert_eq!(r.0, RESPONSE_CANCELLED);
         // Le relais à gtk (démon absent) n'est pas essayé : le bus privé
         // activerait `xdg-desktop-portal-gtk`.
+    }
+
+    /// MLG-424 : la demande abandonnée ferme la carte, à travers le socle —
+    /// `Request.Close` du portail transmis au démon, départ de l'application
+    /// du bus (déjà partie, ou en cours de demande). Réponse « autre »
+    /// chaque fois ; la carte ne relaie jamais à gtk (elle se dit ouverte).
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn abandon_sur_le_bus() {
+        let demon = zbus::Connection::session().await.unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        assert!(
+            start(&demon, Some(tx), crate::filechooser::UI_BUS_NAME)
+                .await
+                .unwrap()
+        );
+        let (asked_tx, mut asked) = mpsc::unbounded_channel();
+        let (closed_tx, mut closed) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut keep = Vec::new();
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    Event::Ask { id, reply, .. } => {
+                        reply.shown();
+                        keep.push(reply);
+                        let _ = asked_tx.send(id);
+                    }
+                    Event::Close { id } => {
+                        let _ = closed_tx.send(id);
+                    }
+                }
+            }
+        });
+        let socle = zbus::Connection::session().await.unwrap();
+        servir_au_socle(&socle).await.unwrap();
+        crate::portal_socle::prendre_le_nom(&socle).await.unwrap();
+        let portal = zbus::Connection::session().await.unwrap();
+        let handle_of = |c: &zbus::Connection| {
+            let name = c
+                .unique_name()
+                .unwrap()
+                .trim_start_matches(':')
+                .replace('.', "_");
+            OwnedObjectPath::try_from(format!("/org/freedesktop/portal/desktop/request/{name}/t"))
+                .unwrap()
+        };
+        let open = |handle: OwnedObjectPath| {
+            let portal = portal.clone();
+            tokio::spawn(async move {
+                let opts: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+                portal
+                    .call_method(
+                        Some(BUS_NAME),
+                        OBJECT_PATH,
+                        Some(FILECHOOSER),
+                        "OpenFile",
+                        &(&handle, "", "", "Titre", opts),
+                    )
+                    .await
+                    .unwrap()
+                    .body()
+                    .deserialize::<Reply>()
+                    .unwrap()
+            })
+        };
+        let within = Duration::from_secs(5);
+        async fn next(r: &mut mpsc::UnboundedReceiver<u64>) -> u64 {
+            tokio::time::timeout(Duration::from_secs(5), r.recv())
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
+        // `Request.Close` du portail au socle : la carte du démon se ferme.
+        let app = zbus::Connection::session().await.unwrap();
+        let h = handle_of(&app);
+        let call = open(h.clone());
+        let id = next(&mut asked).await;
+        portal
+            .call_method(
+                Some(BUS_NAME),
+                &h,
+                Some("org.freedesktop.impl.portal.Request"),
+                "Close",
+                &(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(next(&mut closed).await, id);
+        let r = tokio::time::timeout(within, call).await.unwrap().unwrap();
+        assert_eq!(r.0, RESPONSE_OTHER);
+
+        // L'application quitte le bus pendant la carte : fermée aussi.
+        let h = handle_of(&app);
+        let call = open(h);
+        let id = next(&mut asked).await;
+        app.close().await.unwrap();
+        assert_eq!(next(&mut closed).await, id);
+        let r = tokio::time::timeout(within, call).await.unwrap().unwrap();
+        assert_eq!(r.0, RESPONSE_OTHER);
+
+        // Déjà partie à l'arrivée de la demande : close aussitôt.
+        let h =
+            OwnedObjectPath::try_from("/org/freedesktop/portal/desktop/request/1_9999/t").unwrap();
+        let r = tokio::time::timeout(within, open(h))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(r.0, RESPONSE_OTHER);
     }
 
     #[test]

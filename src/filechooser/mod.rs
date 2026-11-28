@@ -256,6 +256,9 @@ pub struct Request {
     pub current_file: Option<PathBuf>,
     /// Noms des fichiers à poser (`SaveFiles`).
     pub files: Vec<String>,
+    /// Nom unique de l'application sur le bus, lu du `handle`
+    /// ([`crate::portal_socle::appelant`]) ; `None` hors du bus (MLG-424).
+    pub caller: Option<String>,
 }
 
 fn opt<T>(opts: &HashMap<String, OwnedValue>, key: &str) -> Option<T>
@@ -365,6 +368,18 @@ impl Request {
                 None
             },
             files,
+            caller: None,
+        }
+    }
+
+    /// La même application demande (MLG-424) : la même connexion au bus
+    /// quand les deux sont connues ; sinon le même `app_id`, s'il est dit.
+    /// Deux processus d'une même application, chacun sa connexion, ne se
+    /// remplacent pas.
+    pub fn same_caller(&self, other: &Request) -> bool {
+        match (&self.caller, &other.caller) {
+            (Some(a), Some(b)) => a == b,
+            _ => !self.app_id.is_empty() && self.app_id == other.app_id,
         }
     }
 
@@ -898,6 +913,24 @@ mod tests {
         let mut b = s.as_bytes().to_vec();
         b.push(0);
         b
+    }
+
+    #[test]
+    fn meme_application() {
+        // MLG-424 : qui remplace la carte ouverte, qui passe à la suite.
+        let r = |app: &str, caller: Option<&str>| {
+            let mut r = Request::parse(Method::Open, app, "", "", &HashMap::new());
+            r.caller = caller.map(String::from);
+            r
+        };
+        // Même connexion : la même application, même sans app_id.
+        assert!(r("", Some(":1.4")).same_caller(&r("", Some(":1.4"))));
+        // Deux connexions : deux demandes, même app_id.
+        assert!(!r("org.app", Some(":1.4")).same_caller(&r("org.app", Some(":1.5"))));
+        // Connexion inconnue : l'app_id dit, s'il est donné.
+        assert!(r("org.app", None).same_caller(&r("org.app", Some(":1.5"))));
+        assert!(!r("", None).same_caller(&r("", None)));
+        assert!(!r("org.app", None).same_caller(&r("org.autre", None)));
     }
 
     fn images() -> WireFilter {

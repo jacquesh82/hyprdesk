@@ -696,87 +696,145 @@ impl FileChooser {
     }
 }
 
+/// Une demande en attente derrière la carte ouverte (MLG-424) : dite
+/// ouverte au service, elle reste à hyprdesk et s'ouvre à la fermeture de la
+/// carte.
+pub struct Pending {
+    pub id: u64,
+    pub req: Box<Request>,
+    reply: Responder,
+}
+
 impl App {
-    /// Une demande du service : la carte s'ouvre (une seule à la fois ;
-    /// la suivante, lâchée, part à gtk).
+    /// Une demande du service : la carte s'ouvre. Une seule carte à la fois
+    /// (MLG-424) : une demande de la même application remplace la sienne
+    /// (l'ancienne finit « autre »), celle d'une autre passe à la suite. Le
+    /// repli sur gtk ne vaut que sans interface.
     pub(super) fn filechooser_bus(&mut self, ev: Event) -> Task<Msg> {
         match ev {
             Event::Ask { id, req, reply } => {
-                if self.filechooser.is_some() {
+                // Dite ouverte tout de suite : le service ne la relaie pas.
+                reply.shown();
+                if let Some(open) = self.filechooser.as_ref() {
+                    if open.req.same_caller(&req) {
+                        tracing::info!(
+                            "dialogue de fichiers : demande {id} ({}) remplace la {}",
+                            req.app_id,
+                            open.id
+                        );
+                        let Some(old) = self.filechooser.take() else {
+                            return Task::none();
+                        };
+                        // Lâchée sans réponse : « autre » pour l'application.
+                        let close = iced::window::close(old.win);
+                        drop(old);
+                        return Task::batch([close, self.filechooser_open(id, req, reply)]);
+                    }
+                    let pending = Pending { id, req, reply };
+                    match self
+                        .filechooser_queue
+                        .iter()
+                        .position(|p| p.req.same_caller(&pending.req))
+                    {
+                        Some(i) => self.filechooser_queue[i] = pending,
+                        None => self.filechooser_queue.push_back(pending),
+                    }
                     tracing::info!(
-                        "dialogue de fichiers : demande {id} ({}) pendant une carte ouverte : relayée à gtk",
-                        req.app_id
+                        "dialogue de fichiers : demande {id} à la suite ({} en attente)",
+                        self.filechooser_queue.len()
                     );
-                    drop(reply);
                     return Task::none();
                 }
-                let home = home();
-                let roots = crate::filedialog::Roots::from_env();
-                let places = places(
-                    &home,
-                    &std::fs::read_to_string(roots.gtk_bookmarks()).unwrap_or_default(),
-                    &std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(),
-                    &std::env::var("USER").unwrap_or_default(),
-                    Path::is_dir,
-                );
-                let win = Id::unique();
-                // L'écran de l'application qui demande, sinon l'écran actif.
-                let output = match screen_of(&req.app_id, &self.clients) {
-                    Some(m) => OutputOption::OutputName(m),
-                    None => OutputOption::Active,
-                };
-                reply.shown();
-                self.filechooser = Some(FileChooser::new(win, id, *req, reply, places));
-                let icons: Vec<Task<Msg>> = [
-                    "user-home",
-                    "document-open-recent",
-                    "folder",
-                    "drive-removable-media",
-                    "drive-harddisk",
-                    "image-x-generic",
-                    "audio-x-generic",
-                    "video-x-generic",
-                    "application-pdf",
-                    "text-x-generic",
-                ]
-                .iter()
-                .map(|n| self.want_icon(n))
-                .collect();
-                Task::batch([
-                    self.close_switcher(),
-                    self.close_force_quit(),
-                    self.close_quicklook(),
-                    Task::done(Msg::NewLayerShell {
-                        settings: NewLayerShellSettings {
-                            size: Some((
-                                (WIDTH + 2.0 * SHADOW) as u32,
-                                (HEIGHT + 2.0 * SHADOW) as u32,
-                            )),
-                            layer: Layer::Overlay,
-                            anchor: LsAnchor::empty(),
-                            exclusive_zone: Some(-1),
-                            keyboard_interactivity: KeyboardInteractivity::Exclusive,
-                            output_option: output,
-                            namespace: Some(NAMESPACE.into()),
-                            ..Default::default()
-                        },
-                        id: win,
-                    }),
-                    self.filechooser_load(),
-                    iced::widget::operation::focus(INPUT_ID),
-                    Task::batch(icons),
-                ])
+                self.filechooser_open(id, req, reply)
             }
-            Event::Close { id } => match self.filechooser.take() {
-                // L'application renonce : la carte se ferme sans réponse
-                // (le service a déjà répondu « autre »).
-                Some(f) if f.id == id => iced::window::close(f.win),
-                other => {
-                    self.filechooser = other;
-                    Task::none()
+            Event::Close { id } => {
+                // En attente : retirée sans réponse (le service a répondu).
+                self.filechooser_queue.retain(|p| p.id != id);
+                match self.filechooser.take() {
+                    // L'application renonce : la carte se ferme sans réponse
+                    // (le service a déjà répondu « autre ») ; la suivante
+                    // s'ouvre.
+                    Some(f) if f.id == id => {
+                        Task::batch([iced::window::close(f.win), self.filechooser_next()])
+                    }
+                    other => {
+                        self.filechooser = other;
+                        Task::none()
+                    }
                 }
-            },
+            }
         }
+    }
+
+    /// La carte suivante, s'il y a une demande en attente.
+    fn filechooser_next(&mut self) -> Task<Msg> {
+        if self.filechooser.is_some() {
+            return Task::none();
+        }
+        match self.filechooser_queue.pop_front() {
+            Some(p) => self.filechooser_open(p.id, p.req, p.reply),
+            None => Task::none(),
+        }
+    }
+
+    /// Ouvre la carte d'une demande.
+    fn filechooser_open(&mut self, id: u64, req: Box<Request>, reply: Responder) -> Task<Msg> {
+        let home = home();
+        let roots = crate::filedialog::Roots::from_env();
+        let places = places(
+            &home,
+            &std::fs::read_to_string(roots.gtk_bookmarks()).unwrap_or_default(),
+            &std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(),
+            &std::env::var("USER").unwrap_or_default(),
+            Path::is_dir,
+        );
+        let win = Id::unique();
+        // L'écran de l'application qui demande, sinon l'écran actif.
+        let output = match screen_of(&req.app_id, &self.clients) {
+            Some(m) => OutputOption::OutputName(m),
+            None => OutputOption::Active,
+        };
+        reply.shown();
+        self.filechooser = Some(FileChooser::new(win, id, *req, reply, places));
+        let icons: Vec<Task<Msg>> = [
+            "user-home",
+            "document-open-recent",
+            "folder",
+            "drive-removable-media",
+            "drive-harddisk",
+            "image-x-generic",
+            "audio-x-generic",
+            "video-x-generic",
+            "application-pdf",
+            "text-x-generic",
+        ]
+        .iter()
+        .map(|n| self.want_icon(n))
+        .collect();
+        Task::batch([
+            self.close_switcher(),
+            self.close_force_quit(),
+            self.close_quicklook(),
+            Task::done(Msg::NewLayerShell {
+                settings: NewLayerShellSettings {
+                    size: Some((
+                        (WIDTH + 2.0 * SHADOW) as u32,
+                        (HEIGHT + 2.0 * SHADOW) as u32,
+                    )),
+                    layer: Layer::Overlay,
+                    anchor: LsAnchor::empty(),
+                    exclusive_zone: Some(-1),
+                    keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                    output_option: output,
+                    namespace: Some(NAMESPACE.into()),
+                    ..Default::default()
+                },
+                id: win,
+            }),
+            self.filechooser_load(),
+            iced::widget::operation::focus(INPUT_ID),
+            Task::batch(icons),
+        ])
     }
 
     fn filechooser_load(&mut self) -> Task<Msg> {
@@ -888,21 +946,22 @@ impl App {
         match self.filechooser.take() {
             Some(f) => {
                 f.reply.send(a);
-                iced::window::close(f.win)
+                Task::batch([iced::window::close(f.win), self.filechooser_next()])
             }
             None => Task::none(),
         }
     }
 
-    /// La surface de la carte s'est fermée sans réponse : annulé.
-    pub(super) fn filechooser_closed(&mut self, id: Id) -> bool {
+    /// La surface de la carte s'est fermée sans réponse : annulé, et la
+    /// suivante s'ouvre. `None` : pas la surface de la carte.
+    pub(super) fn filechooser_closed(&mut self, id: Id) -> Option<Task<Msg>> {
         if self.filechooser.as_ref().is_some_and(|f| f.win == id) {
             if let Some(f) = self.filechooser.take() {
                 f.reply.send(Answer::Cancelled);
             }
-            return true;
+            return Some(self.filechooser_next());
         }
-        false
+        None
     }
 
     fn filechooser_scroll(&mut self) -> Task<Msg> {

@@ -94,6 +94,58 @@ pub(crate) async fn retirer_request(server: &ObjectServer, handle: &ObjectPath<'
     let _ = server.remove::<RequestObj, _>(handle).await;
 }
 
+/// L'application qui demande, d'après le `handle` reçu : le portail y range
+/// le nom unique de l'appelant, `:` retiré et `.` changés en `_`
+/// (`/org/freedesktop/portal/desktop/request/1_42/jeton` → `:1.42`, MLG-424).
+/// `None` pour un handle d'une autre forme.
+pub fn appelant(handle: &str) -> Option<String> {
+    let suite = handle.strip_prefix("/org/freedesktop/portal/desktop/request/")?;
+    let (sender, jeton) = suite.split_once('/')?;
+    if jeton.is_empty() || jeton.contains('/') {
+        return None;
+    }
+    // Un nom unique : des nombres séparés par des points (`:1.42`).
+    let parts: Vec<&str> = sender.split('_').collect();
+    if parts.len() < 2
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    Some(format!(":{}", parts.join(".")))
+}
+
+/// Finit quand `name` n'a plus de propriétaire sur le bus de `conn` (départ
+/// de l'application : `NameOwnerChanged` sans nouveau propriétaire), tout de
+/// suite s'il est déjà parti. Ne finit jamais si le bus ne peut pas le dire :
+/// une demande n'est jamais close sur un doute (MLG-424).
+pub async fn depart(conn: &Connection, name: &str) {
+    async fn guetter(conn: &Connection, name: &str) -> Option<()> {
+        let bus = zbus::names::BusName::try_from(name).ok()?;
+        let dbus = zbus::fdo::DBusProxy::new(conn).await.ok()?;
+        // Abonné d'abord : un départ entre la question et l'abonnement
+        // serait perdu.
+        let mut changes = dbus
+            .receive_name_owner_changed_with_args(&[(0, name)])
+            .await
+            .ok()?;
+        if let Ok(false) = dbus.name_has_owner(bus).await {
+            return Some(());
+        }
+        use iced::futures::StreamExt;
+        while let Some(sig) = changes.next().await {
+            if sig.args().is_ok_and(|a| a.new_owner().is_none()) {
+                return Some(());
+            }
+        }
+        None
+    }
+    if guetter(conn, name).await.is_none() {
+        std::future::pending::<()>().await;
+    }
+}
+
 /// Objet `Session` publié au chemin de session d'une interface en cours :
 /// `Close` de l'application d'un côté, signal `Closed` et retrait de l'autre.
 pub(crate) struct SessionObj {
@@ -957,6 +1009,24 @@ impl Fond {
 mod tests {
     use super::*;
     use iced::futures::StreamExt;
+
+    #[test]
+    fn appelant_du_handle() {
+        let h = |s: &str| appelant(&format!("/org/freedesktop/portal/desktop/request/{s}"));
+        assert_eq!(h("1_42/gtk123").as_deref(), Some(":1.42"));
+        assert_eq!(h("1_2_3/t").as_deref(), Some(":1.2.3"));
+        // Pas un nom unique, pas de jeton, chemin trop long, autre préfixe.
+        assert_eq!(h("org_example/1"), None);
+        assert_eq!(h("1_42"), None);
+        assert_eq!(h("1_42/"), None);
+        assert_eq!(h("1_42/a/b"), None);
+        assert_eq!(h("1__42/t"), None);
+        assert_eq!(h("42/t"), None);
+        assert_eq!(
+            appelant("/org/freedesktop/portal/desktop/session/1_42/s1"),
+            None
+        );
+    }
 
     /// Le nom pris par le socle, puis en file pour un second ; l'objet
     /// `Request` publié répond à `Close`. Multi-thread : l'exécuteur de zbus
