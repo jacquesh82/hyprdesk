@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 210] = [
+const SCENES: [&str; 212] = [
     "desktop",
     "typography",
     "icons",
@@ -266,6 +266,10 @@ const SCENES: [&str; 210] = [
     "sauvegarde",
     // Réglages → Sauvegarde : une copie parcourue, un fichier supprimé depuis.
     "sauvegarde-restaurer",
+    // Assistant d'installation iced (MLG-423) : le choix du mode, puis
+    // l'avancement des étapes (une en cours, un avertissement, le journal).
+    "installation",
+    "installation-avancement",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -4638,6 +4642,14 @@ impl Preview {
         // Écran de connexion (greetd), par-dessus tout : application à part.
         if SCENES[self.scene] == "connexion" {
             layers.push(crate::greeter_ui::preview_view().map(|_| Msg::Noop));
+        }
+        // Assistant d'installation : sa fenêtre, au centre du bureau.
+        if let Some(running) = match SCENES[self.scene] {
+            "installation" => Some(false),
+            "installation-avancement" => Some(true),
+            _ => None,
+        } {
+            layers.push(super::install_wizard::preview_view(running).map(|_| Msg::Noop));
         }
         if self.app.overview.is_some() {
             layers.push(

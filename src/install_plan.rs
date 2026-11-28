@@ -310,6 +310,279 @@ pub fn parse(text: &str) -> Result<Plan, String> {
     Ok(plan)
 }
 
+// -- Évènements de l'installation ---------------------------------------------------
+// `install.sh` conduit par l'assistant iced écrit une ligne par évènement dans
+// le fichier `HYPRDESK_INSTALL_EVENTS` (`hd_event` de scripts/ui.sh), champs
+// séparés par une tabulation : `log <journal>`, `step <id> <n> <total>
+// <titre>`, `warn <texte>`, `fail <n> <titre> <ligne>`, `end <verdict>`.
+
+/// Issue de l'installation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Installée et en marche.
+    Ok,
+    /// Installée, il reste des choses à faire (bilan).
+    Todo,
+    /// Arrêtée sur une erreur.
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// Journal complet de l'installation.
+    Log(String),
+    Step {
+        id: String,
+        n: usize,
+        total: usize,
+        title: String,
+    },
+    Warn(String),
+    Fail {
+        n: usize,
+        title: String,
+        line: String,
+    },
+    End(Verdict),
+}
+
+/// Une ligne d'évènement ; `None` pour une ligne vide, d'un genre inconnu
+/// ou mal formée (rien ne doit arrêter le suivi).
+pub fn parse_event(line: &str) -> Option<Event> {
+    let f: Vec<&str> = line.trim_end_matches(['\r', '\n']).split('\t').collect();
+    let num = |i: usize| f.get(i).and_then(|v| v.trim().parse::<usize>().ok());
+    let field = |i: usize| f.get(i).map(|s| s.to_string()).unwrap_or_default();
+    match f[0] {
+        "log" if f.len() >= 2 && !f[1].is_empty() => Some(Event::Log(field(1))),
+        "step" if f.len() >= 5 => Some(Event::Step {
+            id: field(1),
+            n: num(2)?,
+            total: num(3).unwrap_or(0),
+            title: field(4),
+        }),
+        "warn" if f.len() >= 2 => Some(Event::Warn(field(1))),
+        "fail" => Some(Event::Fail {
+            n: num(1).unwrap_or(0),
+            title: field(2),
+            line: field(3),
+        }),
+        "end" => Some(Event::End(match f.get(1).map(|s| s.trim()) {
+            Some("ok") => Verdict::Ok,
+            Some("todo") => Verdict::Todo,
+            _ => Verdict::Failed,
+        })),
+        _ => None,
+    }
+}
+
+/// Lecture au fil de l'eau : les octets reçus, découpés en lignes entières
+/// (la dernière, incomplète, attend la suite).
+#[derive(Debug, Default)]
+pub struct EventReader {
+    pending: Vec<u8>,
+}
+
+impl EventReader {
+    pub fn feed(&mut self, bytes: &[u8]) -> Vec<Event> {
+        self.pending.extend_from_slice(bytes);
+        let mut out = Vec::new();
+        while let Some(i) = self.pending.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=i).collect();
+            if let Some(e) = parse_event(&String::from_utf8_lossy(&line)) {
+                out.push(e);
+            }
+        }
+        out
+    }
+}
+
+/// État d'une étape dans l'avancement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepState {
+    Pending,
+    Running,
+    Done,
+    Failed,
+}
+
+/// Avancement de l'installation, d'après ses évènements.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+    pub steps: Vec<(Step, StepState)>,
+    pub warnings: Vec<String>,
+    pub log: Option<String>,
+    pub verdict: Option<Verdict>,
+    /// Échec : ligne d'install.sh.
+    pub failed_at: Option<String>,
+}
+
+impl Progress {
+    /// Les étapes attendues (plan des réponses), toutes à venir.
+    pub fn new(steps: &[Step]) -> Self {
+        Progress {
+            steps: steps
+                .iter()
+                .map(|s| (s.clone(), StepState::Pending))
+                .collect(),
+            warnings: Vec::new(),
+            log: None,
+            verdict: None,
+            failed_at: None,
+        }
+    }
+
+    pub fn current(&self) -> Option<usize> {
+        self.steps
+            .iter()
+            .position(|(_, st)| matches!(st, StepState::Running | StepState::Failed))
+    }
+
+    pub fn apply(&mut self, e: &Event) {
+        match e {
+            Event::Log(p) => self.log = Some(p.clone()),
+            Event::Step { id, n, title, .. } => {
+                // Par son id ; sinon par son rang ; sinon ajoutée (étape que
+                // le plan n'avait pas prévue).
+                let i = self
+                    .steps
+                    .iter()
+                    .position(|(s, _)| !id.is_empty() && s.id == *id)
+                    .or_else(|| (id.is_empty() && *n >= 1 && *n <= self.steps.len()).then(|| n - 1))
+                    .unwrap_or_else(|| {
+                        let at = (*n).saturating_sub(1).min(self.steps.len());
+                        self.steps.insert(
+                            at,
+                            (
+                                Step {
+                                    id: id.clone(),
+                                    icon: "•".into(),
+                                    label: title.clone(),
+                                },
+                                StepState::Pending,
+                            ),
+                        );
+                        at
+                    });
+                for (k, (_, st)) in self.steps.iter_mut().enumerate() {
+                    if k < i && *st != StepState::Failed {
+                        *st = StepState::Done;
+                    }
+                }
+                if !title.is_empty() {
+                    self.steps[i].0.label = title.clone();
+                }
+                self.steps[i].1 = StepState::Running;
+            }
+            Event::Warn(w) => {
+                if !w.trim().is_empty() {
+                    self.warnings.push(w.clone());
+                }
+            }
+            Event::Fail { line, .. } => {
+                match self.current() {
+                    Some(i) => self.steps[i].1 = StepState::Failed,
+                    None => {
+                        if let Some((_, st)) = self.steps.first_mut() {
+                            *st = StepState::Failed;
+                        }
+                    }
+                }
+                self.failed_at = Some(line.clone()).filter(|l| !l.is_empty());
+                self.verdict = Some(Verdict::Failed);
+            }
+            Event::End(v) => {
+                if *v != Verdict::Failed {
+                    for (_, st) in self.steps.iter_mut() {
+                        if *st == StepState::Running {
+                            *st = StepState::Done;
+                        }
+                    }
+                } else if let Some(i) = self.current() {
+                    self.steps[i].1 = StepState::Failed;
+                }
+                // Un échec déjà lu prime sur la fin.
+                if self.verdict != Some(Verdict::Failed) {
+                    self.verdict = Some(*v);
+                }
+            }
+        }
+    }
+
+    /// Part faite, de 0 à 1 (1 à la fin réussie).
+    pub fn fraction(&self) -> f32 {
+        if matches!(self.verdict, Some(Verdict::Ok | Verdict::Todo)) {
+            return 1.0;
+        }
+        if self.steps.is_empty() {
+            return 0.0;
+        }
+        let done = self
+            .steps
+            .iter()
+            .filter(|(_, st)| *st == StepState::Done)
+            .count() as f32;
+        let running = self.steps.iter().any(|(_, st)| *st == StepState::Running) as u8 as f32;
+        ((done + 0.5 * running) / self.steps.len() as f32).clamp(0.0, 1.0)
+    }
+}
+
+/// Évènements d'une installation simulée (`--dry-run`) : chaque étape du
+/// plan, puis une fin réussie ; rien n'est lancé.
+pub fn simulate(steps: &[Step]) -> Vec<Event> {
+    let total = steps.len();
+    let mut out: Vec<Event> = steps
+        .iter()
+        .enumerate()
+        .map(|(i, s)| Event::Step {
+            id: s.id.clone(),
+            n: i + 1,
+            total,
+            title: s.label.clone(),
+        })
+        .collect();
+    out.push(Event::End(Verdict::Ok));
+    out
+}
+
+/// Les `n` dernières lignes lisibles d'un journal : séquences de couleur
+/// retirées, retours chariot (spinners) ramenés à leur dernier état.
+pub fn log_tail(text: &str, n: usize) -> Vec<String> {
+    let mut lines: Vec<String> = text
+        .split('\n')
+        .map(|l| {
+            let l = l.rsplit('\r').find(|s| !s.trim().is_empty()).unwrap_or("");
+            strip_ansi(l).trim_end().to_string()
+        })
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let skip = lines.len().saturating_sub(n);
+    lines.drain(..skip);
+    lines
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\u{1b}' {
+            if it.peek() == Some(&'[') {
+                it.next();
+                // Paramètres puis une lettre finale.
+                for c in it.by_ref() {
+                    if c.is_ascii_alphabetic() || c == '~' {
+                        break;
+                    }
+                }
+            } else {
+                it.next();
+            }
+        } else if c != '\u{7}' {
+            out.push(c);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,6 +688,139 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
         );
         assert!(p.args(&[("mode", "hyprland"), ("deps", "oui")]).is_err());
         assert!(p.args(&[("inconnu", "1")]).is_err());
+    }
+
+    fn steps(ids: &[&str]) -> Vec<Step> {
+        ids.iter()
+            .map(|id| Step {
+                id: id.to_string(),
+                icon: "•".into(),
+                label: id.to_uppercase(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn lit_les_evenements() {
+        assert_eq!(
+            parse_event("step\tdeps\t2\t17\tPrérequis\n"),
+            Some(Event::Step {
+                id: "deps".into(),
+                n: 2,
+                total: 17,
+                title: "Prérequis".into()
+            })
+        );
+        assert_eq!(
+            parse_event("log\t/tmp/install.log"),
+            Some(Event::Log("/tmp/install.log".into()))
+        );
+        assert_eq!(
+            parse_event("warn\tpas de lecteur"),
+            Some(Event::Warn("pas de lecteur".into()))
+        );
+        assert_eq!(
+            parse_event("fail\t3\tCompilation\t303"),
+            Some(Event::Fail {
+                n: 3,
+                title: "Compilation".into(),
+                line: "303".into()
+            })
+        );
+        assert_eq!(parse_event("end\tok"), Some(Event::End(Verdict::Ok)));
+        assert_eq!(parse_event("end\ttodo"), Some(Event::End(Verdict::Todo)));
+        assert_eq!(parse_event("end\t?"), Some(Event::End(Verdict::Failed)));
+        // Mal formées ou inconnues : sautées.
+        assert_eq!(parse_event("step\tdeps\tdeux\t17\tPrérequis"), None);
+        assert_eq!(parse_event("log\t"), None);
+        assert_eq!(parse_event("futur\tx"), None);
+        assert_eq!(parse_event(""), None);
+    }
+
+    #[test]
+    fn lecture_au_fil_de_l_eau() {
+        let mut r = EventReader::default();
+        assert!(r.feed(b"step\tpreflight\t1\t2\tContr").is_empty());
+        let e = r.feed("ôles\nwarn\tx\nend".as_bytes());
+        assert_eq!(e.len(), 2);
+        assert!(matches!(&e[0], Event::Step { title, .. } if title == "Contrôles"));
+        // Un caractère coupé entre deux lectures reste entier.
+        let bytes = "warn\tété\n".as_bytes();
+        assert!(r.feed(b"\tok\n").len() == 1);
+        assert!(r.feed(&bytes[..6]).is_empty(), "coupé au milieu de « é »");
+        assert_eq!(r.feed(&bytes[6..]), vec![Event::Warn("été".into())]);
+    }
+
+    #[test]
+    fn avancement() {
+        let mut p = Progress::new(&steps(&["preflight", "deps", "binary", "greeter"]));
+        assert_eq!(p.fraction(), 0.0);
+        assert_eq!(p.current(), None);
+        p.apply(&Event::Log("/l".into()));
+        p.apply(&parse_event("step\tpreflight\t1\t4\tContrôles").unwrap());
+        assert_eq!(p.current(), Some(0));
+        assert_eq!(p.steps[0].0.label, "Contrôles");
+        // Une étape sautée (pas d'évènement) compte faite quand la suivante part.
+        p.apply(&parse_event("step\tbinary\t3\t4\tBinaire").unwrap());
+        assert_eq!(p.steps[1].1, StepState::Done);
+        assert_eq!(p.steps[2].1, StepState::Running);
+        assert!((p.fraction() - 2.5 / 4.0).abs() < 1e-6);
+        // Étape inconnue du plan : insérée à son rang.
+        p.apply(&parse_event("step\tsurprise\t4\t5\tImprévue").unwrap());
+        assert_eq!(p.steps.len(), 5);
+        assert_eq!(p.steps[3].0.id, "surprise");
+        assert_eq!(p.steps[3].1, StepState::Running);
+        p.apply(&Event::Warn("attention".into()));
+        p.apply(&Event::End(Verdict::Todo));
+        assert_eq!(p.verdict, Some(Verdict::Todo));
+        assert_eq!(p.steps[3].1, StepState::Done);
+        assert_eq!(p.fraction(), 1.0);
+        assert_eq!(p.warnings, ["attention"]);
+        assert_eq!(p.log.as_deref(), Some("/l"));
+    }
+
+    #[test]
+    fn echec() {
+        let mut p = Progress::new(&steps(&["preflight", "build"]));
+        p.apply(&parse_event("step\tbuild\t2\t2\tCompilation").unwrap());
+        p.apply(&parse_event("fail\t2\tCompilation\t303").unwrap());
+        assert_eq!(p.steps[1].1, StepState::Failed);
+        assert_eq!(p.current(), Some(1));
+        assert_eq!(p.failed_at.as_deref(), Some("303"));
+        // La fin écrite après l'échec ne le masque pas.
+        p.apply(&Event::End(Verdict::Ok));
+        assert_eq!(p.verdict, Some(Verdict::Failed));
+        assert!(p.fraction() < 1.0);
+        // Échec avant toute étape : la première.
+        let mut q = Progress::new(&steps(&["preflight"]));
+        q.apply(&Event::Fail {
+            n: 0,
+            title: String::new(),
+            line: String::new(),
+        });
+        assert_eq!(q.steps[0].1, StepState::Failed);
+        assert_eq!(q.failed_at, None);
+    }
+
+    #[test]
+    fn simulation() {
+        let s = steps(&["preflight", "binary"]);
+        let mut p = Progress::new(&s);
+        let ev = simulate(&s);
+        assert_eq!(ev.len(), 3);
+        for e in &ev {
+            p.apply(e);
+        }
+        assert_eq!(p.verdict, Some(Verdict::Ok));
+        assert!(p.steps.iter().all(|(_, st)| *st == StepState::Done));
+    }
+
+    #[test]
+    fn queue_du_journal() {
+        let log = "un\n\x1b[32m✔\x1b[0m deux\n\n⠋ attente\r⠙ attente\r\x1b[K✔ fini\nquatre\n";
+        assert_eq!(log_tail(log, 3), ["✔ deux", "✔ fini", "quatre"]);
+        assert_eq!(log_tail(log, 10).len(), 4);
+        assert!(log_tail("", 5).is_empty());
     }
 
     #[test]

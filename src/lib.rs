@@ -218,6 +218,9 @@ Commandes :
                     écran de connexion pour greetd (connexion, choix de l'environnement) ;
                     --tty : au terminal ; --demo : sans greetd, pour l'essayer ;
                     --window : fenêtre ordinaire plein écran (cage, sans layer-shell)
+  install-wizard [--script-dir <dépôt>] [--dry-run]
+                    assistant d'installation (scripts/install.sh sous Wayland) : mêmes
+                    choix et étapes que l'assistant texte ; --dry-run : simulé, rien n'est lancé
   greeter setup <status|profile|packages|install|enable|restore>
                     met l'écran de hyprdesk à la place de GDM (en root ; Réglages →
                     Écran de connexion) ; restore : revient au gestionnaire d'avant

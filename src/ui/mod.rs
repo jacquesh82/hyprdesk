@@ -42,6 +42,7 @@ mod expose;
 mod filechooser;
 mod focus;
 mod force_quit;
+pub mod install_wizard;
 mod key_conflict;
 mod osd;
 mod overview;

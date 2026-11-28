@@ -1660,6 +1660,8 @@ fn main() -> ExitCode {
                 }
             }
         }
+        // Assistant d'installation iced (MLG-423), lancé par scripts/install.sh.
+        "install-wizard" => ui::install_wizard::cli(&config_path, &args[1..]),
         // Écran de connexion pour greetd : binaire dédié s'il est là
         // (`setup`, en root, reste ici).
         "greeter" if args.get(1).map(String::as_str) != Some("setup") => {

@@ -150,9 +150,45 @@ if [[ "$GREETER" == yes ]]; then
     [[ "$MODE" == hyprland ]] && { echo "--greeter et --mode hyprland : contradictoires / contradictory" >&2; exit 2; }
     MODE=full MODE_FROM=explicit
 fi
-# Sans option, au terminal : l'assistant pose les questions, puis relance
-# ce script avec les options choisies (scripts/wizard.sh, qui ne revient pas).
-if [[ "$ARGC" == 0 ]] && [[ -t 0 && -t 1 ]] && [[ "${HYPRDESK_WIZARD:-1}" != 0 ]]; then
+# Sans option (ou --no-gui seul), au terminal : un assistant pose les
+# questions, puis relance ce script avec les options choisies. Sous Wayland,
+# celui de hyprdesk, en iced (« hyprdesk install-wizard », MLG-423), quand le
+# binaire en place l'a ; sinon, ou avec --no-gui, celui du terminal
+# (scripts/wizard.sh, qui ne revient pas), la raison dite en une ligne. Les
+# deux lisent le même modèle (scripts/install-plan.sh).
+if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
+    && [[ -t 0 && -t 1 ]] && [[ "${HYPRDESK_WIZARD:-1}" != 0 ]]; then
+    gui_t() { if [[ "${LANG:-}" == fr* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+    GUI_WHY="" GUI_BIN=""
+    if [[ "$NO_GUI" == 1 ]]; then
+        :
+    elif [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+        GUI_WHY="$(gui_t "hors Wayland" "outside Wayland")"
+    else
+        GUI_SEEN=0
+        for GUI_CAND in "$(command -v hyprdesk 2>/dev/null || true)" "$HOME/.local/bin/hyprdesk" /usr/bin/hyprdesk; do
+            [[ -n "$GUI_CAND" && -x "$GUI_CAND" ]] || continue
+            GUI_SEEN=1
+            if [[ "$(timeout 10 "$GUI_CAND" install-wizard --probe 2>/dev/null)" == "install-wizard 1" ]]; then
+                GUI_BIN="$GUI_CAND"
+                break
+            fi
+        done
+        if [[ -z "$GUI_BIN" && "$GUI_SEEN" == 1 ]]; then
+            GUI_WHY="$(gui_t "binaire hyprdesk sans assistant iced (release antérieure)" "hyprdesk binary without the iced assistant (earlier release)")"
+        elif [[ -z "$GUI_BIN" ]]; then
+            GUI_WHY="$(gui_t "hyprdesk pas encore installé, l'assistant iced vient avec lui" "hyprdesk not installed yet, the iced assistant comes with it")"
+        fi
+    fi
+    if [[ -n "$GUI_BIN" ]]; then
+        # 75 : l'assistant n'a pas pu s'ouvrir et rien n'a été lancé ;
+        # sinon, le code de l'installation qu'il a conduite (ou 0 : annulée).
+        GUI_RC=0
+        "$GUI_BIN" install-wizard --script-dir "$PWD" || GUI_RC=$?
+        [[ "$GUI_RC" == 75 ]] || exit "$GUI_RC"
+        GUI_WHY="$(gui_t "l'assistant iced ne s'est pas ouvert (message ci-dessus)" "the iced assistant did not open (message above)")"
+    fi
+    [[ -n "$GUI_WHY" ]] && printf '%s\n' "$(gui_t "Assistant au terminal : $GUI_WHY." "Terminal assistant: $GUI_WHY.")"
     # shellcheck source=wizard.sh disable=SC1091
     source scripts/wizard.sh
 fi

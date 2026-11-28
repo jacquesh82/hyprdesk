@@ -1,0 +1,1412 @@
+//! Assistant d'installation iced (MLG-423) : `hyprdesk install-wizard`.
+//!
+//! Sous Wayland, `scripts/install.sh` lancé sans option lui passe la main
+//! (repli au terminal hors Wayland, avec `--defaults` ou `--no-gui`, et quand
+//! le binaire est d'avant cet assistant). Les questions et les étapes ne sont
+//! pas écrites ici : elles viennent du modèle `scripts/install-plan.sh`, lu
+//! par `install.sh --plan` ([`crate::install_plan`]), le même que celui de
+//! l'assistant texte. Les réponses redeviennent des options de `install.sh`,
+//! lancé avec `--no-gui` ; l'avancement suit ses évènements
+//! (`HYPRDESK_INSTALL_EVENTS`) et la queue de son journal. Les gestes root
+//! passent par sudo, au terminal d'où l'installation est partie.
+//!
+//! `--dry-run` : les mêmes pages, puis une installation simulée (les étapes
+//! des réponses, relues par `install.sh --plan <options>`), sans rien lancer.
+//!
+//! Une fenêtre ordinaire, au thème de hyprdesk (couleurs, police) ; aucune
+//! animation (le mouvement réduit n'a rien à retenir), surfaces opaques.
+
+use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::time::Duration;
+
+use iced::widget::{
+    Space, button, column, container, pick_list, progress_bar, row, scrollable, text_input, toggler,
+};
+use iced::{Alignment, Border, Color, Element, Font, Length, Subscription, Task};
+
+use super::design;
+use crate::i18n::text;
+use crate::install_plan::{
+    self as ip, Choice, Event, EventReader, Kind, Plan, Progress, State, StepState, Verdict,
+};
+
+/// Classe (app_id) de la fenêtre.
+pub const APP_ID: &str = "hyprdesk-install";
+/// Réponse de `hyprdesk install-wizard --probe` : install.sh y reconnaît un
+/// binaire qui a l'assistant.
+pub const PROBE: &str = "install-wizard 1";
+/// Code de sortie quand l'assistant n'a pas pu s'ouvrir avant de rien
+/// lancer : install.sh se replie sur l'assistant texte.
+pub const FALLBACK: u8 = 75;
+
+const WIDTH: f32 = 880.0;
+const HEIGHT: f32 = 640.0;
+
+/// Page de questions : son titre, sa phrase d'introduction, ses choix (ids
+/// du modèle). Un choix du modèle qu'aucune page ne nomme va sur la
+/// dernière : un choix ajouté au modèle est posé sans toucher ici.
+pub struct PageDef {
+    pub label: &'static str,
+    pub summary: &'static str,
+    pub ids: &'static [&'static str],
+}
+
+pub const PAGES: [PageDef; 4] = [
+    PageDef {
+        label: "Mode",
+        summary: "Comment hyprdesk prend place sur ce poste. Dans les deux modes, il tient le dialogue de fichiers, les applications par défaut et les portails.",
+        ids: &["mode"],
+    },
+    PageDef {
+        label: "Langue et clavier",
+        summary: "La langue de hyprdesk et le clavier de la session, repris par l'écran de connexion.",
+        ids: &["lang", "keyboard", "syskb"],
+    },
+    PageDef {
+        label: "Composants",
+        summary: "Ce qui s'ajoute à hyprdesk. Rien n'est installé sans être coché ; ce qui est déjà là est gardé.",
+        ids: &["lyra", "mymfa", "hyprbars", "fingerprint"],
+    },
+    PageDef {
+        label: "Installation",
+        summary: "Prérequis, démarrage et raccourcis. Les valeurs proposées conviennent à la plupart des postes.",
+        ids: &["deps", "optional_deps", "autostart", "lockkey", "hyprpaper"],
+    },
+];
+
+/// Pages tirées du plan : (rang dans [`PAGES`], ids des choix présents),
+/// pages vides retirées ; chaque choix du plan y figure une fois.
+pub fn pages(plan: &Plan) -> Vec<(usize, Vec<String>)> {
+    let mut out: Vec<(usize, Vec<String>)> = PAGES
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            (
+                i,
+                p.ids
+                    .iter()
+                    .filter(|id| plan.choice(id).is_some())
+                    .map(|id| id.to_string())
+                    .collect(),
+            )
+        })
+        .collect();
+    let orphans: Vec<String> = plan
+        .choices
+        .iter()
+        .filter(|c| !PAGES.iter().any(|p| p.ids.contains(&c.id.as_str())))
+        .map(|c| c.id.clone())
+        .collect();
+    if let Some(last) = out.last_mut() {
+        last.1.extend(orphans);
+    }
+    out.retain(|(_, ids)| !ids.is_empty());
+    out
+}
+
+/// Réponses de départ : la valeur par défaut de chaque choix ; pour un enum
+/// dont le défaut n'est pas proposé (mode « bureau complet » sans greetd),
+/// la première option proposée.
+pub fn initial_answers(plan: &Plan) -> BTreeMap<String, String> {
+    plan.choices
+        .iter()
+        .map(|c| {
+            let v = if c.kind == Kind::Enum && c.state == State::Offered && !c.accepts(&c.value) {
+                c.options
+                    .iter()
+                    .find(|o| o.state == State::Offered)
+                    .map(|o| o.value.clone())
+                    .unwrap_or_else(|| c.value.clone())
+            } else {
+                c.value.clone()
+            };
+            (c.id.clone(), v)
+        })
+        .collect()
+}
+
+/// Valeur montrée au récapitulatif.
+pub fn shown_value(c: &Choice, v: &str) -> String {
+    match c.state {
+        State::Kept | State::Unavailable if !c.detail.is_empty() => return c.detail.clone(),
+        _ => {}
+    }
+    match c.kind {
+        Kind::Bool => {
+            if v == "1" {
+                crate::tr!("oui").to_string()
+            } else {
+                crate::tr!("non").to_string()
+            }
+        }
+        Kind::Enum | Kind::Text => c
+            .options
+            .iter()
+            .find(|o| o.value == v)
+            .map(|o| o.label.clone())
+            .unwrap_or_else(|| v.to_string()),
+    }
+}
+
+/// Ligne de commande montrée (et lancée) : `./scripts/install.sh --no-gui …`.
+pub fn command_line(args: &[String]) -> String {
+    let mut s = String::from("./scripts/install.sh --no-gui");
+    for a in args {
+        s.push(' ');
+        if a.is_empty() || a.contains(|c: char| c.is_whitespace() || "'\"$`\\".contains(c)) {
+            s.push('\'');
+            s.push_str(&a.replace('\'', "'\\''"));
+            s.push('\'');
+        } else {
+            s.push_str(a);
+        }
+    }
+    s
+}
+
+/// `install.sh --plan [options]`, lu.
+fn read_plan(script: &Path, args: &[String]) -> Result<Plan, String> {
+    let out = std::process::Command::new(script)
+        .arg("--plan")
+        .args(args)
+        .env("HYPRDESK_WIZARD", "0")
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .map_err(|e| crate::tr!("{s} : {e}", s = script.display(), e = e))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(crate::tr!(
+            "install.sh --plan a échoué : {e}",
+            e = err.lines().last().unwrap_or("").trim().to_string()
+        ));
+    }
+    ip::parse(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Suggestion de la liste (clavier) : sa valeur, montrée par son libellé.
+#[derive(Debug, Clone, PartialEq)]
+struct Suggestion {
+    value: String,
+    label: String,
+}
+
+impl std::fmt::Display for Suggestion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stage {
+    Page(usize),
+    Summary,
+    Run,
+}
+
+#[derive(Debug, Clone)]
+pub enum WMsg {
+    Set(String, String),
+    Next,
+    Back,
+    Planned(Result<Vec<ip::Step>, String>),
+    Install,
+    Tick,
+    Exited(i32),
+    Close,
+    CloseRequested,
+}
+
+/// Le processus `install.sh` lancé : code de sortie transmis par `run`.
+static LAUNCHED: AtomicBool = AtomicBool::new(false);
+static EXIT: AtomicI32 = AtomicI32::new(0);
+
+pub struct Wizard {
+    plan: Plan,
+    script: PathBuf,
+    dry_run: bool,
+    pages: Vec<(usize, Vec<String>)>,
+    answers: BTreeMap<String, String>,
+    stage: Stage,
+    /// Étapes des réponses (relues à l'entrée du récapitulatif) ; `None` :
+    /// lecture en cours.
+    steps: Option<Result<Vec<ip::Step>, String>>,
+    progress: Progress,
+    running: bool,
+    sim: Vec<Event>,
+    sim_at: usize,
+    events: Option<PathBuf>,
+    events_offset: u64,
+    reader: EventReader,
+    journal: Vec<String>,
+    notice: Option<String>,
+    theme: iced::Theme,
+    fg: Color,
+    bg: Color,
+    accent: Color,
+    font: Font,
+    title_font: Font,
+}
+
+impl Wizard {
+    fn new(plan: Plan, script: PathBuf, dry_run: bool, cfg: &crate::config::Config) -> Self {
+        let th = &cfg.general.theme;
+        let font = match &cfg.general.font {
+            Some(f) => Font::with_name(super::intern_font(f)),
+            None => crate::fonts::DEFAULT,
+        };
+        Wizard {
+            pages: pages(&plan),
+            answers: initial_answers(&plan),
+            plan,
+            script,
+            dry_run,
+            stage: Stage::Page(0),
+            steps: None,
+            progress: Progress::new(&[]),
+            running: false,
+            sim: Vec::new(),
+            sim_at: 0,
+            events: None,
+            events_offset: 0,
+            reader: EventReader::default(),
+            journal: Vec::new(),
+            notice: None,
+            theme: super::make_theme(cfg),
+            fg: super::color(th.fg, 1.0),
+            bg: super::color(th.bg, 1.0),
+            accent: super::color(th.accent, 1.0),
+            font,
+            title_font: Font {
+                weight: iced::font::Weight::Bold,
+                ..font
+            },
+        }
+    }
+
+    fn answer(&self, id: &str) -> &str {
+        self.answers.get(id).map(String::as_str).unwrap_or("")
+    }
+
+    fn args(&self) -> Result<Vec<String>, String> {
+        let a: Vec<(&str, &str)> = self
+            .answers
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        self.plan.args(&a)
+    }
+
+    fn plan_steps(&self) -> Task<WMsg> {
+        let script = self.script.clone();
+        let args = self.args();
+        Task::perform(
+            async move {
+                let args = args?;
+                tokio::task::spawn_blocking(move || read_plan(&script, &args).map(|p| p.steps))
+                    .await
+                    .map_err(|e| e.to_string())?
+            },
+            WMsg::Planned,
+        )
+    }
+
+    pub fn update(&mut self, msg: WMsg) -> Task<WMsg> {
+        match msg {
+            WMsg::Set(id, v) => {
+                self.answers.insert(id, v);
+                self.notice = None;
+                Task::none()
+            }
+            WMsg::Next => match self.stage {
+                Stage::Page(i) => {
+                    // Une réponse refusée (clavier vide…) retient la page.
+                    if let Some(bad) = self.pages[i].1.iter().find(|id| {
+                        self.plan.choice(id).is_some_and(|c| {
+                            c.state == State::Offered && !c.accepts(self.answer(id))
+                        })
+                    }) {
+                        let label = self.plan.choice(bad).map(|c| c.label.clone());
+                        self.notice = Some(crate::tr!(
+                            "Valeur refusée : {c}",
+                            c = label.unwrap_or_else(|| bad.clone())
+                        ));
+                        return Task::none();
+                    }
+                    self.notice = None;
+                    if i + 1 < self.pages.len() {
+                        self.stage = Stage::Page(i + 1);
+                        Task::none()
+                    } else {
+                        self.stage = Stage::Summary;
+                        self.steps = None;
+                        self.plan_steps()
+                    }
+                }
+                _ => Task::none(),
+            },
+            WMsg::Back => {
+                self.notice = None;
+                self.stage = match self.stage {
+                    Stage::Page(i) => Stage::Page(i.saturating_sub(1)),
+                    Stage::Summary => Stage::Page(self.pages.len().saturating_sub(1)),
+                    Stage::Run => Stage::Run,
+                };
+                Task::none()
+            }
+            WMsg::Planned(r) => {
+                self.steps = Some(r);
+                Task::none()
+            }
+            WMsg::Install => self.install(),
+            WMsg::Tick => {
+                self.tick();
+                Task::none()
+            }
+            WMsg::Exited(code) => {
+                self.tick();
+                self.running = false;
+                EXIT.store(code, Ordering::Relaxed);
+                if self.progress.verdict.is_none() {
+                    self.progress.apply(&Event::End(if code == 0 {
+                        Verdict::Ok
+                    } else {
+                        Verdict::Failed
+                    }));
+                }
+                Task::none()
+            }
+            WMsg::Close => iced::exit(),
+            WMsg::CloseRequested => {
+                if self.running {
+                    self.notice = Some(
+                        crate::tr!("L'installation continue : la fenêtre se ferme à la fin.")
+                            .to_string(),
+                    );
+                    Task::none()
+                } else {
+                    iced::exit()
+                }
+            }
+        }
+    }
+
+    fn install(&mut self) -> Task<WMsg> {
+        let Some(Ok(steps)) = self.steps.clone() else {
+            return Task::none();
+        };
+        let args = match self.args() {
+            Ok(a) => a,
+            Err(e) => {
+                self.notice = Some(e);
+                return Task::none();
+            }
+        };
+        self.progress = Progress::new(&steps);
+        self.stage = Stage::Run;
+        self.running = true;
+        self.notice = None;
+        if self.dry_run {
+            self.sim = ip::simulate(&steps);
+            self.sim_at = 0;
+            self.journal = vec![
+                crate::tr!("Simulation (--dry-run) : install.sh n'est pas lancé.").to_string(),
+                command_line(&args),
+            ];
+            return Task::none();
+        }
+        let dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let events = dir.join(format!("hyprdesk-install-{}.events", std::process::id()));
+        if let Err(e) = std::fs::write(&events, b"") {
+            self.running = false;
+            self.notice = Some(crate::tr!("{p} : {e}", p = events.display(), e = e));
+            return Task::none();
+        }
+        let child = std::process::Command::new(&self.script)
+            .arg("--no-gui")
+            .args(&args)
+            .env("HYPRDESK_INSTALL_EVENTS", &events)
+            .env("HYPRDESK_WIZARD", "0")
+            .spawn();
+        let mut child = match child {
+            Ok(c) => c,
+            Err(e) => {
+                self.running = false;
+                self.notice = Some(crate::tr!("install.sh ne démarre pas : {e}", e = e));
+                return Task::none();
+            }
+        };
+        LAUNCHED.store(true, Ordering::Relaxed);
+        self.events = Some(events);
+        self.journal = vec![command_line(&args)];
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    child
+                        .wait()
+                        .ok()
+                        .and_then(|s| s.code().or_else(|| s.success().then_some(0)))
+                        .unwrap_or(1)
+                })
+                .await
+                .unwrap_or(1)
+            },
+            WMsg::Exited,
+        )
+    }
+
+    /// Avance l'installation montrée : un évènement simulé, ou ce que
+    /// install.sh a écrit depuis la dernière lecture (évènements, journal).
+    fn tick(&mut self) {
+        if self.dry_run {
+            if !self.running {
+                return;
+            }
+            if let Some(e) = self.sim.get(self.sim_at).cloned() {
+                if let Event::Step { title, .. } = &e {
+                    self.journal
+                        .push(crate::tr!("simulé : {t}", t = title.clone()).to_string());
+                }
+                self.progress.apply(&e);
+                self.sim_at += 1;
+            }
+            if self.sim_at >= self.sim.len() {
+                self.running = false;
+            }
+            return;
+        }
+        let Some(path) = &self.events else {
+            return;
+        };
+        if let Ok(mut f) = std::fs::File::open(path)
+            && f.seek(SeekFrom::Start(self.events_offset)).is_ok()
+        {
+            let mut buf = Vec::new();
+            if f.read_to_end(&mut buf).is_ok() {
+                self.events_offset += buf.len() as u64;
+                for e in self.reader.feed(&buf) {
+                    self.progress.apply(&e);
+                }
+            }
+        }
+        if let Some(log) = &self.progress.log
+            && let Ok(mut f) = std::fs::File::open(log)
+        {
+            let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+            let _ = f.seek(SeekFrom::Start(len.saturating_sub(16 * 1024)));
+            let mut buf = Vec::new();
+            if f.read_to_end(&mut buf).is_ok() {
+                self.journal = ip::log_tail(&String::from_utf8_lossy(&buf), 8);
+            }
+        }
+    }
+
+    fn subscription(&self) -> Subscription<WMsg> {
+        let close = iced::window::close_requests().map(|_| WMsg::CloseRequested);
+        if self.running {
+            let every = if self.dry_run { 450 } else { 250 };
+            Subscription::batch([
+                close,
+                iced::time::every(Duration::from_millis(every)).map(|_| WMsg::Tick),
+            ])
+        } else {
+            close
+        }
+    }
+
+    // -- Vue ---------------------------------------------------------------------
+
+    fn dim(&self) -> Color {
+        design::mix(self.bg, self.fg, 0.62)
+    }
+
+    fn card_bg(&self) -> Color {
+        design::mix(self.bg, self.fg, 0.05)
+    }
+
+    fn line(&self) -> Color {
+        design::mix(self.bg, self.fg, 0.14)
+    }
+
+    pub fn view(&self) -> Element<'_, WMsg> {
+        let body: Element<'_, WMsg> = match self.stage {
+            Stage::Page(i) => self.view_page(i),
+            Stage::Summary => self.view_summary(),
+            Stage::Run => self.view_run(),
+        };
+        let content = column![
+            self.view_header(),
+            scrollable(container(body).padding([4, 2]).width(Length::Fill)).height(Length::Fill),
+            self.view_footer(),
+        ]
+        .spacing(18)
+        .padding(28);
+        let (fg, bg) = (self.fg, self.bg);
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(bg.into()),
+                text_color: Some(fg),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    fn view_header(&self) -> Element<'_, WMsg> {
+        let mut names: Vec<&'static str> =
+            self.pages.iter().map(|(d, _)| PAGES[*d].label).collect();
+        names.push("Récapitulatif");
+        names.push("Avancement");
+        let at = match self.stage {
+            Stage::Page(i) => i,
+            Stage::Summary => self.pages.len(),
+            Stage::Run => self.pages.len() + 1,
+        };
+        let (accent, dim, line, fg) = (self.accent, self.dim(), self.line(), self.fg);
+        let on_accent = design::on_accent(accent, fg, self.bg);
+        let mut chips = row![].spacing(6).align_y(Alignment::Center);
+        for (k, n) in names.into_iter().enumerate() {
+            let current = k == at;
+            chips = chips.push(
+                container(text(n).size(12).font(self.font).color(if current {
+                    on_accent
+                } else if k < at {
+                    fg
+                } else {
+                    dim
+                }))
+                .padding([4, 10])
+                .style(move |_| container::Style {
+                    background: current.then(|| accent.into()),
+                    border: Border::default()
+                        .rounded(design::SMALL_RADIUS)
+                        .width(if current { 0.0 } else { 1.0 })
+                        .color(line),
+                    ..Default::default()
+                }),
+            );
+        }
+        let mut title = row![
+            text(crate::tr!("Installation de hyprdesk"))
+                .size(24)
+                .font(self.title_font),
+            Space::new().width(Length::Fill),
+        ]
+        .align_y(Alignment::Center);
+        if self.dry_run {
+            title = title.push(
+                container(
+                    text(crate::tr!("Simulation : rien ne sera installé"))
+                        .size(12)
+                        .font(self.font)
+                        .color(crate::ui::tone::warning()),
+                )
+                .padding([4, 10])
+                .style(move |_| container::Style {
+                    border: Border::default()
+                        .rounded(design::SMALL_RADIUS)
+                        .width(1.0)
+                        .color(crate::ui::tone::warning()),
+                    ..Default::default()
+                }),
+            );
+        }
+        column![title, chips.wrap()].spacing(12).into()
+    }
+
+    fn view_footer(&self) -> Element<'_, WMsg> {
+        let mut r = row![].spacing(10).align_y(Alignment::Center);
+        let notice = self.notice.clone().unwrap_or_default();
+        match self.stage {
+            Stage::Page(i) => {
+                r = r.push(self.button(crate::tr!("Annuler"), Some(WMsg::Close), false));
+                r = r.push(self.notice_text(notice));
+                if i > 0 {
+                    r = r.push(self.button(crate::tr!("Retour"), Some(WMsg::Back), false));
+                }
+                r = r.push(self.button(crate::tr!("Suivant"), Some(WMsg::Next), true));
+            }
+            Stage::Summary => {
+                r = r.push(self.button(crate::tr!("Annuler"), Some(WMsg::Close), false));
+                r = r.push(self.notice_text(notice));
+                r = r.push(self.button(crate::tr!("Retour"), Some(WMsg::Back), false));
+                let ready = matches!(self.steps, Some(Ok(_)));
+                let label = if self.dry_run {
+                    crate::tr!("Simuler l'installation")
+                } else {
+                    crate::tr!("Installer")
+                };
+                r = r.push(self.button(label, ready.then_some(WMsg::Install), true));
+            }
+            Stage::Run => {
+                r = r.push(self.notice_text(notice));
+                r = r.push(self.button(
+                    crate::tr!("Fermer"),
+                    (!self.running).then_some(WMsg::Close),
+                    true,
+                ));
+            }
+        }
+        r.into()
+    }
+
+    fn notice_text(&self, s: String) -> Element<'_, WMsg> {
+        container(
+            text(s)
+                .size(13)
+                .font(self.font)
+                .color(crate::ui::tone::warning()),
+        )
+        .width(Length::Fill)
+        .center_x(Length::Fill)
+        .into()
+    }
+
+    fn button<'a>(&self, label: &'a str, msg: Option<WMsg>, primary: bool) -> Element<'a, WMsg> {
+        let (accent, fg, bg, line) = (self.accent, self.fg, self.bg, self.line());
+        let ink = design::on_accent(accent, fg, bg);
+        button(text(label).size(14).font(self.font))
+            .padding([8, 18])
+            .on_press_maybe(msg)
+            .style(move |_, status| {
+                let hover = matches!(status, button::Status::Hovered);
+                let off = matches!(status, button::Status::Disabled);
+                let (back, ink) = if primary {
+                    (design::mix(accent, fg, if hover { 0.12 } else { 0.0 }), ink)
+                } else {
+                    (design::mix(bg, fg, if hover { 0.10 } else { 0.04 }), fg)
+                };
+                button::Style {
+                    background: Some(
+                        Color {
+                            a: if off { 0.4 } else { 1.0 },
+                            ..back
+                        }
+                        .into(),
+                    ),
+                    text_color: Color {
+                        a: if off { 0.5 } else { 1.0 },
+                        ..ink
+                    },
+                    border: Border::default()
+                        .rounded(design::SMALL_RADIUS)
+                        .width(if primary { 0.0 } else { 1.0 })
+                        .color(line),
+                    ..Default::default()
+                }
+            })
+            .into()
+    }
+
+    fn view_page(&self, i: usize) -> Element<'_, WMsg> {
+        let (def, ids) = &self.pages[i];
+        let def = &PAGES[*def];
+        let mut col = column![
+            text(def.label).size(20).font(self.title_font),
+            text(def.summary).size(14).font(self.font).color(self.dim()),
+        ]
+        .spacing(10);
+        for id in ids {
+            if let Some(c) = self.plan.choice(id) {
+                col = col.push(Space::new().height(6)).push(self.view_choice(c));
+            }
+        }
+        col.into()
+    }
+
+    fn view_choice<'a>(&'a self, c: &'a Choice) -> Element<'a, WMsg> {
+        let v = self.answer(&c.id).to_string();
+        let dim = self.dim();
+        let head = |c: &'a Choice| {
+            let mut col = column![text(c.label.as_str()).size(15).font(self.title_font)].spacing(3);
+            if !c.detail.is_empty() {
+                col = col.push(text(c.detail.as_str()).size(12).font(self.font).color(dim));
+            }
+            col
+        };
+        match (c.state, c.kind) {
+            (State::Kept, _) | (State::Unavailable, _) => {
+                let mark = if c.state == State::Kept { "✔" } else { "–" };
+                self.card(
+                    row![
+                        text(mark)
+                            .size(15)
+                            .font(self.font)
+                            .color(if c.state == State::Kept {
+                                crate::ui::tone::success()
+                            } else {
+                                dim
+                            }),
+                        head(c)
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center)
+                    .into(),
+                    false,
+                )
+            }
+            (State::Offered, Kind::Bool) => {
+                let id = c.id.clone();
+                self.card(
+                    row![
+                        head(c).width(Length::Fill),
+                        toggler(v == "1").on_toggle(move |on| {
+                            WMsg::Set(id.clone(), if on { "1" } else { "0" }.into())
+                        }),
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center)
+                    .into(),
+                    false,
+                )
+            }
+            (State::Offered, Kind::Enum) => {
+                let mut col = column![head(c)].spacing(8);
+                for o in &c.options {
+                    let selected = o.value == v;
+                    let offered = o.state == State::Offered;
+                    let mut inner = column![
+                        text(o.label.as_str())
+                            .size(14)
+                            .font(self.title_font)
+                            .color(if offered { self.fg } else { dim })
+                    ]
+                    .spacing(3);
+                    if !o.detail.is_empty() {
+                        inner =
+                            inner.push(text(o.detail.as_str()).size(12).font(self.font).color(dim));
+                    }
+                    let mark = if selected { "●" } else { "○" };
+                    let body = row![
+                        text(mark).size(14).font(self.font).color(if selected {
+                            self.accent
+                        } else {
+                            dim
+                        }),
+                        inner.width(Length::Fill)
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center);
+                    let (accent, line, back) = (self.accent, self.line(), self.card_bg());
+                    let fg = self.fg;
+                    col = col.push(
+                        button(body)
+                            .width(Length::Fill)
+                            .padding([10, 14])
+                            .on_press_maybe(
+                                offered.then(|| WMsg::Set(c.id.clone(), o.value.clone())),
+                            )
+                            .style(move |_, status| {
+                                let hover = matches!(status, button::Status::Hovered);
+                                button::Style {
+                                    background: Some(
+                                        if selected {
+                                            design::mix(back, accent, 0.14)
+                                        } else if hover {
+                                            design::mix(back, fg, 0.05)
+                                        } else {
+                                            back
+                                        }
+                                        .into(),
+                                    ),
+                                    text_color: fg,
+                                    border: Border::default()
+                                        .rounded(design::SMALL_RADIUS)
+                                        .width(if selected { 2.0 } else { 1.0 })
+                                        .color(if selected { accent } else { line }),
+                                    ..Default::default()
+                                }
+                            }),
+                    );
+                }
+                col.into()
+            }
+            (State::Offered, Kind::Text) => {
+                let list: Vec<Suggestion> = c
+                    .options
+                    .iter()
+                    .filter(|o| o.state == State::Offered)
+                    .map(|o| Suggestion {
+                        value: o.value.clone(),
+                        label: o.label.clone(),
+                    })
+                    .collect();
+                let selected = list.iter().find(|s| s.value == v).cloned();
+                let (id1, id2) = (c.id.clone(), c.id.clone());
+                self.card(
+                    column![
+                        head(c),
+                        row![
+                            pick_list(list, selected, move |s: Suggestion| WMsg::Set(
+                                id1.clone(),
+                                s.value
+                            ))
+                            .font(self.font)
+                            .placeholder(crate::tr!("Autre disposition"))
+                            .width(Length::FillPortion(3)),
+                            text_input("fr:azerty", &v)
+                                .font(Font::MONOSPACE)
+                                .on_input(move |s| WMsg::Set(id2.clone(), s.trim().to_string()))
+                                .padding(8)
+                                .width(Length::FillPortion(2)),
+                        ]
+                        .spacing(10)
+                        .align_y(Alignment::Center),
+                    ]
+                    .spacing(10)
+                    .into(),
+                    false,
+                )
+            }
+        }
+    }
+
+    fn card<'a>(&self, content: Element<'a, WMsg>, accent: bool) -> Element<'a, WMsg> {
+        let (back, line, a) = (self.card_bg(), self.line(), self.accent);
+        container(content)
+            .width(Length::Fill)
+            .padding([12, 14])
+            .style(move |_| container::Style {
+                background: Some(back.into()),
+                border: Border::default()
+                    .rounded(design::SMALL_RADIUS)
+                    .width(1.0)
+                    .color(if accent { a } else { line }),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    fn view_summary(&self) -> Element<'_, WMsg> {
+        let dim = self.dim();
+        let mut rows = column![].spacing(6);
+        for (_, ids) in &self.pages {
+            for id in ids {
+                let Some(c) = self.plan.choice(id) else {
+                    continue;
+                };
+                let label = c.label.split([',', '(']).next().unwrap_or(&c.label).trim();
+                rows = rows.push(
+                    row![
+                        text(label.to_string())
+                            .size(13)
+                            .font(self.font)
+                            .color(dim)
+                            .width(Length::FillPortion(2)),
+                        text(shown_value(c, self.answer(id)))
+                            .size(13)
+                            .font(self.font)
+                            .width(Length::FillPortion(3)),
+                    ]
+                    .spacing(12),
+                );
+            }
+        }
+        let steps: Element<'_, WMsg> = match &self.steps {
+            None => text(crate::tr!("Lecture des étapes…"))
+                .size(13)
+                .font(self.font)
+                .color(dim)
+                .into(),
+            Some(Err(e)) => text(e.clone())
+                .size(13)
+                .font(self.font)
+                .color(crate::ui::tone::danger())
+                .into(),
+            Some(Ok(s)) => text(crate::tr!(
+                "{n} étapes : {l}",
+                n = s.len(),
+                l = s
+                    .iter()
+                    .map(|s| s.label.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            ))
+            .size(13)
+            .font(self.font)
+            .into(),
+        };
+        let cmd = self.args().map(|a| command_line(&a)).unwrap_or_else(|e| e);
+        let root = if self.dry_run {
+            crate::tr!("Simulation : install.sh n'est pas lancé, rien n'est modifié.")
+        } else {
+            crate::tr!(
+                "sudo demande votre mot de passe dans le terminal d'où l'installation est partie (paquets, clavier du système, écran de connexion)."
+            )
+        };
+        column![
+            text(crate::tr!("Récapitulatif")).size(20).font(self.title_font),
+            self.card(rows.into(), false),
+            steps,
+            self.card(
+                text(cmd).size(12).font(Font::MONOSPACE).color(dim).into(),
+                false
+            ),
+            text(root).size(13).font(self.font).color(dim),
+            text(crate::tr!(
+                "Sauvegarde avant toute modification ; marche arrière à tout moment : ./scripts/uninstall.sh --restore. Le mode se change en relançant l'installation."
+            ))
+            .size(13)
+            .font(self.font)
+            .color(dim),
+        ]
+        .spacing(12)
+        .into()
+    }
+
+    fn view_run(&self) -> Element<'_, WMsg> {
+        let dim = self.dim();
+        let p = &self.progress;
+        let (headline, color) = match p.verdict {
+            None => (
+                match p.current() {
+                    Some(i) => crate::tr!(
+                        "Étape {n} sur {t} : {s}",
+                        n = i + 1,
+                        t = p.steps.len(),
+                        s = p.steps[i].0.label.clone()
+                    ),
+                    None => crate::tr!("Démarrage…").to_string(),
+                },
+                self.fg,
+            ),
+            Some(Verdict::Ok) if self.dry_run => (
+                crate::tr!("Simulation terminée : rien n'a été installé.").to_string(),
+                crate::ui::tone::success(),
+            ),
+            Some(Verdict::Ok) => (
+                crate::tr!("hyprdesk est installé et fonctionne.").to_string(),
+                crate::ui::tone::success(),
+            ),
+            Some(Verdict::Todo) => (
+                crate::tr!("hyprdesk est installé ; le bilan du terminal dit ce qu'il reste à faire.")
+                    .to_string(),
+                crate::ui::tone::warning(),
+            ),
+            Some(Verdict::Failed) => (
+                match &p.failed_at {
+                    Some(l) => crate::tr!(
+                        "Installation arrêtée (install.sh, ligne {l}) : le terminal dit pourquoi ; relancez après correction.",
+                        l = l.clone()
+                    ),
+                    None => crate::tr!(
+                        "Installation arrêtée : le terminal dit pourquoi ; relancez après correction."
+                    )
+                    .to_string(),
+                },
+                crate::ui::tone::danger(),
+            ),
+        };
+        let accent = self.accent;
+        let track = self.line();
+        let bar = progress_bar(0.0..=1.0, p.fraction())
+            .girth(6)
+            .style(move |_| iced::widget::progress_bar::Style {
+                background: track.into(),
+                bar: accent.into(),
+                border: Border::default().rounded(3.0),
+            });
+        let mut list = column![].spacing(5);
+        for (s, st) in &p.steps {
+            let (mark, c) = match st {
+                StepState::Pending => ("○", dim),
+                StepState::Running => ("◐", self.accent),
+                StepState::Done => ("✔", crate::ui::tone::success()),
+                StepState::Failed => ("✖", crate::ui::tone::danger()),
+            };
+            list = list.push(
+                row![
+                    text(mark).size(13).font(self.font).color(c).width(18),
+                    text(format!("{} {}", s.icon, s.label))
+                        .size(13)
+                        .font(if *st == StepState::Running {
+                            self.title_font
+                        } else {
+                            self.font
+                        })
+                        .color(if *st == StepState::Pending {
+                            dim
+                        } else {
+                            self.fg
+                        }),
+                ]
+                .spacing(8),
+            );
+        }
+        let mut col = column![
+            text(headline).size(18).font(self.title_font).color(color),
+            bar,
+            self.card(list.into(), false),
+        ]
+        .spacing(12);
+        for w in &p.warnings {
+            col = col.push(
+                text(format!("⚠ {w}"))
+                    .size(13)
+                    .font(self.font)
+                    .color(crate::ui::tone::warning()),
+            );
+        }
+        let mut journal = column![].spacing(2);
+        if let Some(l) = &p.log {
+            journal = journal.push(
+                text(crate::tr!("Journal complet : {l}", l = l.clone()))
+                    .size(12)
+                    .font(self.font)
+                    .color(dim),
+            );
+        }
+        for l in &self.journal {
+            journal = journal.push(text(l.as_str()).size(12).font(Font::MONOSPACE).color(dim));
+        }
+        if !self.dry_run && self.running {
+            journal = journal.push(
+                text(crate::tr!(
+                    "Les gestes root demandent votre mot de passe dans le terminal."
+                ))
+                .size(12)
+                .font(self.font)
+                .color(crate::ui::tone::warning()),
+            );
+        }
+        col.push(self.card(journal.into(), false)).into()
+    }
+}
+
+// -- Aperçu --------------------------------------------------------------------------
+
+fn sample_plan() -> Plan {
+    let lines = [
+        "plan\t1",
+        "choice\tmode\tenum\toffered\tfull\t--mode\tMode d'installation\tchangeable en relançant l'installation",
+        "option\tmode\tfull\toffered\tBureau complet\técran de connexion hyprdesk (greetd), session « hyprdesk », hyprdesk par défaut pour les services du bureau ; remplace GDM",
+        "option\tmode\thyprland\toffered\tDans Hyprland\tvotre session Hyprland et votre gestionnaire de connexion restent ; hyprdesk démarre depuis hyprland.lua",
+        "choice\tlang\tenum\toffered\tfr\t--lang\tLangue\t",
+        "option\tlang\tfr\toffered\tFrançais\t",
+        "option\tlang\ten\toffered\tEnglish\t",
+        "choice\tkeyboard\ttext\toffered\tfr\t--keyboard\tClavier de la session (et de l'écran de connexion)\tdisposition[:variante] xkb, ex. pt, de:nodeadkeys",
+        "option\tkeyboard\tfr\toffered\tFrançais (AZERTY)\t",
+        "choice\tlyra\tbool\tkept\t1\t--lyra|--no-lyra\tLYRA, l'assistante IA\tdéjà installée",
+        "choice\tmymfa\tbool\toffered\t0\t--mymfa|--no-mymfa\tmyMFA, le trousseau (mots de passe, codes 2FA)\tdépôt public GitHub",
+        "choice\tfingerprint\tbool\tunavailable\t0\t--fingerprint|--no-fingerprint\tDéverrouiller au doigt\taucun lecteur détecté",
+        "step\tpreflight\t🔎\tContrôles préalables",
+        "step\trelease\t🏷\tRelease",
+        "step\tbinary\t📥\tBinaire",
+        "step\tsession\t🖥\tSession",
+        "step\tconfig\t🛠\tConfiguration",
+        "step\toptional\t🩺\tDépendances facultatives",
+        "step\tservice\t🔁\tService systemd utilisateur",
+        "step\tgreeter\t🚪\tÉcran de connexion",
+    ];
+    ip::parse(&lines.join("\n")).unwrap_or_default()
+}
+
+fn preview_state(running: bool) -> Wizard {
+    let plan = sample_plan();
+    let steps = plan.steps.clone();
+    let mut w = Wizard::new(
+        plan,
+        PathBuf::from("scripts/install.sh"),
+        false,
+        &crate::config::Config::default(),
+    );
+    if running {
+        w.steps = Some(Ok(steps.clone()));
+        w.progress = Progress::new(&steps);
+        w.stage = Stage::Run;
+        w.running = true;
+        for e in [
+            "log\t~/.local/state/hyprdesk/install-20261128-2112.log",
+            "step\tpreflight\t1\t8\tContrôles préalables",
+            "step\tbinary\t3\t8\tBinaire",
+            "warn\tpas de lecteur d'empreintes : déverrouillage au mot de passe",
+            "step\tconfig\t5\t8\tConfiguration",
+        ] {
+            if let Some(e) = ip::parse_event(e) {
+                w.progress.apply(&e);
+            }
+        }
+        w.journal = vec![
+            "✔ configuration de départ".into(),
+            "✔ définitions pour l'éditeur (stubs Lua)".into(),
+            "⠙ configuration vérifiée".into(),
+        ];
+    }
+    w
+}
+
+/// Vue d'exemple pour `hyprdesk preview` (scènes « installation » et
+/// « installation-avancement ») : la fenêtre posée au centre.
+pub fn preview_view(running: bool) -> Element<'static, WMsg> {
+    static PAGE: std::sync::OnceLock<Wizard> = std::sync::OnceLock::new();
+    static RUN: std::sync::OnceLock<Wizard> = std::sync::OnceLock::new();
+    let w = if running {
+        RUN.get_or_init(|| preview_state(true))
+    } else {
+        PAGE.get_or_init(|| preview_state(false))
+    };
+    let line = w.line();
+    container(
+        container(w.view())
+            .width(WIDTH)
+            .height(HEIGHT)
+            .style(move |_| container::Style {
+                border: Border::default()
+                    .rounded(design::SMALL_RADIUS)
+                    .width(1.0)
+                    .color(line),
+                shadow: iced::Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+                    offset: iced::Vector::new(0.0, 12.0),
+                    blur_radius: 40.0,
+                },
+                ..Default::default()
+            }),
+    )
+    .center(Length::Fill)
+    .into()
+}
+
+// -- Point d'entrée ------------------------------------------------------------------
+
+/// `hyprdesk install-wizard [--script-dir <dépôt>] [--dry-run] | --probe`.
+pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
+    let mut dir: Option<PathBuf> = None;
+    let mut dry_run = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--probe" => {
+                println!("{PROBE}");
+                return std::process::ExitCode::SUCCESS;
+            }
+            "--dry-run" => dry_run = true,
+            "--script-dir" => match it.next() {
+                Some(d) => dir = Some(PathBuf::from(d)),
+                None => return usage(),
+            },
+            _ => return usage(),
+        }
+    }
+    let dir = dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let script = dir.join("scripts/install.sh");
+    if !script.is_file() {
+        eprintln!(
+            "{}",
+            crate::tr!(
+                "hyprdesk install-wizard : {s} introuvable (--script-dir <dépôt de hyprdesk>)",
+                s = script.display()
+            )
+        );
+        return std::process::ExitCode::from(2);
+    }
+    let plan = match read_plan(&script, &[]) {
+        Ok(p) if !p.choices.is_empty() => p,
+        Ok(_) => {
+            eprintln!(
+                "{}",
+                crate::tr!("hyprdesk install-wizard : plan d'installation vide")
+            );
+            return std::process::ExitCode::from(FALLBACK);
+        }
+        Err(e) => {
+            eprintln!("{}", crate::tr!("hyprdesk install-wizard : {e}", e = e));
+            return std::process::ExitCode::from(FALLBACK);
+        }
+    };
+    let cfg = crate::config::lua::load_settings_only(config_path).unwrap_or_default();
+    let r = iced::application(
+        move || {
+            (
+                Wizard::new(plan.clone(), script.clone(), dry_run, &cfg),
+                Task::none(),
+            )
+        },
+        Wizard::update,
+        Wizard::view,
+    )
+    .settings(iced::Settings {
+        fonts: crate::fonts::bundled(),
+        default_font: crate::fonts::DEFAULT,
+        ..Default::default()
+    })
+    .title(|_: &Wizard| crate::i18n::tr("Installation de hyprdesk").to_string())
+    .window(iced::window::Settings {
+        size: iced::Size::new(WIDTH, HEIGHT),
+        min_size: Some(iced::Size::new(640.0, 480.0)),
+        exit_on_close_request: false,
+        platform_specific: iced::window::settings::PlatformSpecific {
+            application_id: APP_ID.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .theme(|w: &Wizard| w.theme.clone())
+    .subscription(Wizard::subscription)
+    .run();
+    let launched = LAUNCHED.load(Ordering::Relaxed);
+    match r {
+        _ if launched => {
+            std::process::ExitCode::from(EXIT.load(Ordering::Relaxed).clamp(0, 255) as u8)
+        }
+        Ok(()) => {
+            if !dry_run {
+                println!(
+                    "{}",
+                    crate::tr!("Installation annulée : rien n'a été modifié.")
+                );
+            }
+            std::process::ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{}", crate::tr!("hyprdesk install-wizard : {e}", e = e));
+            std::process::ExitCode::from(FALLBACK)
+        }
+    }
+}
+
+fn usage() -> std::process::ExitCode {
+    eprintln!(
+        "{}",
+        crate::tr!("usage : hyprdesk install-wizard [--script-dir <dépôt>] [--dry-run] | --probe")
+    );
+    std::process::ExitCode::from(2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan() -> Plan {
+        sample_plan()
+    }
+
+    #[test]
+    fn plan_d_apercu_lisible() {
+        let p = plan();
+        assert_eq!(p.choices.len(), 6);
+        assert_eq!(p.steps.len(), 8);
+    }
+
+    #[test]
+    fn chaque_choix_sur_une_page() {
+        let mut p = plan();
+        // Un choix que les pages ne nomment pas : sur la dernière.
+        p.choices.push(Choice {
+            id: "futur".into(),
+            kind: Kind::Bool,
+            state: State::Offered,
+            value: "0".into(),
+            arg: "--futur|".into(),
+            label: "Futur".into(),
+            detail: String::new(),
+            options: Vec::new(),
+        });
+        let pg = pages(&p);
+        let all: Vec<&String> = pg.iter().flat_map(|(_, ids)| ids).collect();
+        assert_eq!(all.len(), p.choices.len());
+        for c in &p.choices {
+            assert_eq!(all.iter().filter(|id| ***id == c.id).count(), 1, "{}", c.id);
+        }
+        assert_eq!(pg[0].1, ["mode"]);
+        assert_eq!(pg.last().unwrap().1, ["futur"]);
+        // Sans choix des réglages ni futur : la page « Installation » disparaît.
+        let p = plan();
+        let pg = pages(&p);
+        assert_eq!(pg.len(), 3);
+        assert!(pg.iter().all(|(_, ids)| !ids.is_empty()));
+    }
+
+    #[test]
+    fn reponses_de_depart() {
+        let mut p = plan();
+        let a = initial_answers(&p);
+        assert_eq!(a["mode"], "full");
+        assert_eq!(a["lyra"], "1");
+        // Mode « bureau complet » indisponible : « dans Hyprland » d'office.
+        let m = p.choices.iter_mut().find(|c| c.id == "mode").unwrap();
+        m.options[0].state = State::Unavailable;
+        let a = initial_answers(&p);
+        assert_eq!(a["mode"], "hyprland");
+        let pairs: Vec<(&str, &str)> = a.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let args = p.args(&pairs).unwrap();
+        assert_eq!(&args[..2], ["--mode", "hyprland"]);
+        // LYRA gardée (kept) : aucune option ; myMFA non : --no-mymfa.
+        assert!(!args.iter().any(|a| a.contains("lyra")));
+        assert!(args.iter().any(|a| a == "--no-mymfa"));
+    }
+
+    #[test]
+    fn valeurs_du_recapitulatif() {
+        let p = plan();
+        let mode = p.choice("mode").unwrap();
+        assert_eq!(shown_value(mode, "hyprland"), "Dans Hyprland");
+        assert_eq!(
+            shown_value(p.choice("lyra").unwrap(), "1"),
+            "déjà installée"
+        );
+        assert_eq!(
+            shown_value(p.choice("fingerprint").unwrap(), "0"),
+            "aucun lecteur détecté"
+        );
+        assert_eq!(shown_value(p.choice("mymfa").unwrap(), "1"), "oui");
+        assert_eq!(shown_value(p.choice("keyboard").unwrap(), "de"), "de");
+    }
+
+    #[test]
+    fn ligne_de_commande() {
+        let a: Vec<String> = ["--mode", "full", "--keyboard", "fr:oss"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            command_line(&a),
+            "./scripts/install.sh --no-gui --mode full --keyboard fr:oss"
+        );
+        assert_eq!(
+            command_line(&["a b".into(), "it's".into()]),
+            "./scripts/install.sh --no-gui 'a b' 'it'\\''s'"
+        );
+    }
+
+    #[test]
+    fn parcours_simule() {
+        let mut w = preview_state(false);
+        w.dry_run = true;
+        // Page 1 → 2 → 3 → récapitulatif.
+        for _ in 0..w.pages.len() {
+            let _ = w.update(WMsg::Next);
+        }
+        assert_eq!(w.stage, Stage::Summary);
+        // Clavier vide refusé : la page reste.
+        let _ = w.update(WMsg::Back);
+        let _ = w.update(WMsg::Back);
+        assert_eq!(w.stage, Stage::Page(1));
+        let _ = w.update(WMsg::Set("keyboard".into(), String::new()));
+        let _ = w.update(WMsg::Next);
+        assert_eq!(w.stage, Stage::Page(1));
+        assert!(w.notice.is_some());
+        let _ = w.update(WMsg::Set("keyboard".into(), "de".into()));
+        let _ = w.update(WMsg::Next);
+        let _ = w.update(WMsg::Next);
+        assert_eq!(w.stage, Stage::Summary);
+        // Étapes relues (ici : celles du plan d'exemple), puis simulation.
+        let steps = w.plan.steps.clone();
+        let _ = w.update(WMsg::Planned(Ok(steps.clone())));
+        let _ = w.update(WMsg::Install);
+        assert_eq!(w.stage, Stage::Run);
+        assert!(w.running);
+        assert!(w.journal[1].contains("--keyboard de"));
+        for _ in 0..=steps.len() {
+            let _ = w.update(WMsg::Tick);
+        }
+        assert!(!w.running);
+        assert_eq!(w.progress.verdict, Some(Verdict::Ok));
+        assert!(!LAUNCHED.load(Ordering::Relaxed), "rien n'est lancé");
+    }
+}
