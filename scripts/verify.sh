@@ -13,6 +13,9 @@ if command -v dbus-run-session >/dev/null && [[ "${HYPRDESK_SKIP_DBUS:-0}" != "1
     dbus-run-session -- cargo test --locked a11y::daemon::tests::pont_suit_le_lecteur_d_ecran -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked portal_socle::tests::socle_sur_le_bus -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked globalmenu::tests::registrar_sur_le_bus -- --ignored --test-threads=1
+    dbus-run-session -- cargo test --locked portal_socle::tests::session_sur_le_bus -- --ignored --test-threads=1
+    dbus-run-session -- cargo test --locked portal_socle::tests::wallpaper_sur_le_bus -- --ignored --test-threads=1
+    dbus-run-session -- cargo test --locked portal_socle::tests::inhibit_sur_le_bus -- --ignored --test-threads=1 
 fi
 if [[ "${1:-}" == "--visual" ]]; then
     output="${2:-/tmp/hyprdesk-visual}"

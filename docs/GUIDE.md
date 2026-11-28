@@ -159,7 +159,9 @@ can tidy it with you.
   Wallpaper portal is served by hyprdesk: “Set as wallpaper” from an image
   viewer, a browser, or a Flatpak application opens a preview-and-confirm
   card (destination: desktop, lock screen, or both), copies the image into
-  hyprdesk's wallpaper folder, and sets it through the usual setting.
+  hyprdesk's wallpaper folder, and sets it through the usual setting. The
+  Inhibit portal too: an application preventing system sleep (video player,
+  burner…) now really holds it, and releases on request.
 - **Login screen** (`GDM`, `SDDM`, `LightDM`): an optional greeter under
   greetd and cage takes over at the next boot; `sudo hyprdesk greeter setup
   restore` switches back to the previous one. Image or **looping video**

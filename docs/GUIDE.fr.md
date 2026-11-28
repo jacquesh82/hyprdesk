@@ -165,7 +165,9 @@ et LYRA peut le ranger avec vous.
   d'écran » d'une visionneuse, d'un navigateur ou d'une application Flatpak
   ouvre une carte d'aperçu et de confirmation (destination : bureau, écran
   de verrouillage ou les deux), copie l'image dans les fonds de hyprdesk et
-  la pose par le réglage habituel.
+  la pose par le réglage habituel. Le portail Inhibit aussi : une
+  application qui empêche la veille (lecteur vidéo, gravure…) la retient
+  vraiment, et la lâche à sa demande.
 - **Écran de connexion** (`GDM`, `SDDM`, `LightDM`) : un greeter sous greetd
   et cage prend la place au prochain démarrage ; `sudo hyprdesk greeter
   setup restore` revient à l'écran d'avant. Fond image ou **vidéo en boucle**

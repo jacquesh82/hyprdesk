@@ -31,6 +31,9 @@ pub const OBJECT_PATH: &str = crate::filechooser::OBJECT_PATH;
 /// fond d'écran. Le socle sert aussi le dialogue de fichiers (MLG-380,
 /// [`crate::filedialog::FILECHOOSER`]), qu'il passe à la carte du démon.
 pub const WALLPAPER: &str = "org.freedesktop.impl.portal.Wallpaper";
+/// L'interface du portail servie par le socle (FDO.6, MLG-386) : empêcher la
+/// veille et surveiller la fin de session.
+pub const INHIBIT: &str = "org.freedesktop.impl.portal.Inhibit";
 
 /// Prend le nom du backend : primaire, ou en file derrière le démon de
 /// hyprdesk d'une session qui se ferme (repris quand il le rend, jamais pris
@@ -173,23 +176,24 @@ pub async fn service() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // Le portail Wallpaper (MLG-385) : servie sans routage tant que
-    // l'aperçu/confirmation n'est pas là (MLG-385 É2) — invisible jusqu'à lui.
-    if let Err(e) = conn
-        .object_server()
-        .at(
-            OBJECT_PATH,
-            Wallpaper {
-                fonds: dossier_fonds(),
-                binaire: binaire_hyprdesk(),
-                poser: true,
-                carte: true,
-                n: AtomicU64::new(0),
-            },
-        )
-        .await
-    {
-        tracing::error!("portail : service wallpaper : {e}");
+    // Les interfaces servies par le socle : Wallpaper (FDO.5, MLG-385) et
+    // Inhibit (FDO.6, MLG-386), à OBJECT_PATH comme le portail les appelle.
+    let wallpaper = Wallpaper {
+        fonds: dossier_fonds(),
+        binaire: binaire_hyprdesk(),
+        poser: true,
+        carte: true,
+        n: AtomicU64::new(0),
+    };
+    let inhibiteur = Inhibiteur::default();
+    let r1 = conn.object_server().at(OBJECT_PATH, wallpaper).await;
+    let r2 = conn.object_server().at(OBJECT_PATH, inhibiteur).await;
+    if r1.is_err() || r2.is_err() {
+        tracing::error!(
+            "portail : service des interfaces : wallpaper {:?} / inhibit {:?}",
+            r1.err(),
+            r2.err()
+        );
         return ExitCode::FAILURE;
     }
     // Le dialogue de fichiers (MLG-380) : chaque appel passe à la carte du
@@ -201,7 +205,7 @@ pub async fn service() -> ExitCode {
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser"
+                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit"
             );
         }
         Ok(RequestNameReply::InQueue) => {
@@ -502,6 +506,262 @@ impl Wallpaper {
     }
 }
 
+// --- Portail Inhibit (FDO.6, MLG-386) ----------------------------------------
+
+/// Les drapeaux de `Inhibit` de la spec : 1 = Logout, 2 = UserSwitch,
+/// 4 = Suspend, 8 = Idle. Ce que `systemd-inhibit` sait tenir : Suspend
+/// (`sleep`) et Idle (`idle`) ; Logout et UserSwitch ne passent pas par la
+/// veille du système et sont journalisés sans tenue.
+const INHIBIT_SUSPEND: u32 = 4;
+const INHIBIT_IDLE: u32 = 8;
+
+/// Une demande d'inhibition tenue : le subprocess `systemd-inhibit` qui la
+/// porte (motif du Panorama, MLG-249) — tué quand la demande lâche, il meurt
+/// avec le socle.
+struct Tenue {
+    enfant: std::process::Child,
+    qui: String,
+}
+
+/// Les inhibitions du portail, et les sessions « fin de session »
+/// (`CreateMonitor`). État partagé entre les méthodes du bus et l'arrêt.
+pub struct Inhibiteur {
+    tenues: Mutex<Vec<(ObjectPath<'static>, Tenue)>>,
+    n: AtomicU64,
+}
+
+impl Default for Inhibiteur {
+    fn default() -> Self {
+        Inhibiteur {
+            tenues: Mutex::new(Vec::new()),
+            n: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Inhibiteur {
+    /// Prend l'inhibiteur logind pour cette demande : `systemd-inhibit`
+    /// `--what=idle:sleep` d'après les drapeaux, `--who` nomme l'application.
+    fn prendre(&self, handle: &ObjectPath<'_>, app_id: &str, flags: u32) -> Result<(), String> {
+        let mut quoi = String::new();
+        if flags & INHIBIT_SUSPEND != 0 {
+            quoi.push_str("sleep");
+        }
+        if flags & INHIBIT_IDLE != 0 {
+            if !quoi.is_empty() {
+                quoi.push(':');
+            }
+            quoi.push_str("idle");
+        }
+        if quoi.is_empty() {
+            // Rien demandé de tenable : la demande est admise sans effet.
+            return Ok(());
+        }
+        let enfant = std::process::Command::new("systemd-inhibit")
+            .args([
+                &format!("--what={quoi}"),
+                "--who=hyprdesk-portal",
+                &format!("--why={app_id}"),
+                "--mode=block",
+                "tail",
+                &format!("--pid={}", std::process::id()),
+                "-f",
+                "/dev/null",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("systemd-inhibit : {e}"))?;
+        let qui = app_id.to_string();
+        self.tenues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((handle.to_owned(), Tenue { enfant, qui }));
+        Ok(())
+    }
+
+    /// Lâche l'inhibiteur de la demande et retire son objet `Request`
+    /// (fermeture de la demande par l'application, ou fin du socle).
+    pub async fn lâcher(&self, conn: &Connection, handle: &ObjectPath<'_>) {
+        // Le subprocess tué sous le verrou ; l'objet retiré après, sans lui.
+        let tenu = {
+            let mut tenues = self.tenues.lock().unwrap_or_else(|e| e.into_inner());
+            tenues
+                .iter()
+                .position(|(h, _)| h.as_str() == handle.as_str())
+                .map(|i| tenues.remove(i))
+        };
+        if let Some((_, mut tenue)) = tenu {
+            let _ = tenue.enfant.kill();
+            let _ = tenue.enfant.wait();
+            let _ = conn.object_server().remove::<RequestObj, _>(handle).await;
+            tracing::info!("portail inhibit : {} a lâché la veille", tenue.qui);
+        }
+    }
+
+    /// Retire les deux objets d'une session fermée par l'application
+    /// (signal `Closed` émis par `fermer_session`).
+    pub async fn retirer_session(&self, conn: &Connection, chemin: &ObjectPath<'_>) {
+        crate::portal_socle::fermer_session(conn, chemin).await.ok();
+        let _ = conn
+            .object_server()
+            .remove::<SessionInhibit, _>(chemin)
+            .await;
+    }
+
+    /// Lâche toutes les tenues (arrêt du socle) ; les subprocess meurent
+    /// avec lui de toute façon, mais proprement et tout de suite.
+    fn tout_lâcher(&self) {
+        for (_, mut tenue) in self
+            .tenues
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+        {
+            let _ = tenue.enfant.kill();
+            let _ = tenue.enfant.wait();
+        }
+    }
+}
+
+impl Drop for Inhibiteur {
+    fn drop(&mut self) {
+        self.tout_lâcher();
+    }
+}
+
+#[zbus::interface(name = "org.freedesktop.impl.portal.Inhibit")]
+impl Inhibiteur {
+    /// Une application (souvent en bac à sable) demande d'empêcher la veille
+    /// (la spec n'a pas de réponse : le retour de la méthode dit le succès).
+    #[allow(clippy::too_many_arguments)]
+    async fn inhibit(
+        &self,
+        handle: zbus::zvariant::OwnedObjectPath,
+        app_id: String,
+        window: String,
+        flags: u32,
+        options: HashMap<String, OwnedValue>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) {
+        let n = self.n.fetch_add(1, Ordering::Relaxed) + 1;
+        let raison = options
+            .get("reason")
+            .and_then(|v| match &**v {
+                Value::Str(s) => Some(s.as_str().to_string()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        tracing::info!(
+            "portail inhibit : demande {n} de {app_id} ({window}) : drapeaux {flags:#b} {}",
+            raison
+        );
+        // L'objet Request au handle reste servi tant que la tenue vit :
+        // `Close` de l'application la lâche.
+        let fermer = match publier_request(server, &handle.as_ref()).await {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!("portail inhibit : objet Request {handle} : {e}");
+                return;
+            }
+        };
+        if let Err(e) = self.prendre(&handle.as_ref(), &app_id, flags) {
+            tracing::warn!("portail inhibit : demande {n} : {e}");
+            retirer_request(server, &handle.as_ref()).await;
+            return;
+        }
+        // La fermeture de la demande lâche la tenue, hors du chemin du bus :
+        // l'objet Inhibiteur est servi par le serveur d'objets.
+        if let Ok(réf) = server.interface::<_, Inhibiteur>(OBJECT_PATH).await {
+            let conn2 = conn.clone();
+            let handle2 = handle.clone();
+            tokio::spawn(async move {
+                if fermer.await.is_ok() {
+                    let i = réf.get().await;
+                    i.lâcher(&conn2, &handle2.as_ref()).await;
+                }
+            });
+        }
+    }
+
+    /// L'application se met à l'écoute de la fin de session : la session du
+    /// socle est publiée (le signal `StateChanged` du backend — émis quand
+    /// logind prépare l'arrêt — est reporté, MLG-386 : l'essai réel n'en
+    /// dépend pas, logind coupe de toute façon).
+    async fn create_monitor(
+        &self,
+        handle: zbus::zvariant::OwnedObjectPath,
+        session_handle: zbus::zvariant::OwnedObjectPath,
+        app_id: String,
+        window: String,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> u32 {
+        let n = self.n.fetch_add(1, Ordering::Relaxed) + 1;
+        tracing::info!("portail inhibit : monitor {n} de {app_id} ({window}) : {session_handle}");
+        let fermer = match publier_session(server, &session_handle.as_ref()).await {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!("portail inhibit : session {session_handle} : {e}");
+                return RÉPONSE_AUTRE;
+            }
+        };
+        if let Err(e) = server.at(session_handle.as_ref(), SessionInhibit).await {
+            tracing::warn!("portail inhibit : session {session_handle} : {e}");
+            return RÉPONSE_AUTRE;
+        }
+        retirer_request(server, &handle.as_ref()).await;
+        // La fermeture de la session par l'application retire ses deux objets
+        // (le signal `Closed` part de fermer_session).
+        if let Ok(réf) = server.interface::<_, Inhibiteur>(OBJECT_PATH).await {
+            let conn2 = conn.clone();
+            let chemin2 = session_handle.clone();
+            tokio::spawn(async move {
+                if fermer.await.is_ok() {
+                    let i = réf.get().await;
+                    i.retirer_session(&conn2, &chemin2.as_ref()).await;
+                }
+            });
+        }
+        RÉPONSE_OK
+    }
+
+    /// L'application a fini ce qu'elle avait à faire à la fin de session :
+    /// journalisé, la session reste ouverte jusqu'à sa fermeture.
+    async fn query_end_response(&self, session_handle: zbus::zvariant::OwnedObjectPath) {
+        tracing::info!("portail inhibit : fin prête ({session_handle})");
+    }
+
+    /// La version de l'interface (celle de xdg-desktop-portal-gtk).
+    #[zbus(property)]
+    fn version(&self) -> u32 {
+        1
+    }
+}
+
+/// Marqueur des objets de session Inhibit : la même interface `Inhibit`,
+/// servie à chaque chemin de session (`QueryEndResponse` y est appelée par
+/// l'application, spec Inhibit) — juste l'accusé, l'état reste dans
+/// [`Inhibiteur`].
+pub struct SessionInhibit;
+
+#[zbus::interface(name = "org.freedesktop.impl.portal.Inhibit")]
+impl SessionInhibit {
+    /// L'application a fini ce qu'elle avait à faire à la fin de session :
+    /// journalisé, la session reste ouverte jusqu'à sa fermeture.
+    async fn query_end_response(&self, session_handle: zbus::zvariant::OwnedObjectPath) {
+        tracing::info!("portail inhibit : fin prête ({session_handle})");
+    }
+
+    /// La version de l'interface (celle de xdg-desktop-portal-gtk).
+    #[zbus(property)]
+    fn version(&self) -> u32 {
+        1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,5 +1010,143 @@ mod tests {
                 .is_err()
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// L'interface Inhibit sur le bus (MLG-386) : une demande prend la veille
+    /// (`systemd-inhibit`), `Close` de la demande la lâche et retire son
+    /// objet `Request` ; un monitor crée sa session, `QueryEndResponse`
+    /// passe.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn inhibit_sur_le_bus() {
+        let conn = zbus::Connection::session().await.unwrap();
+        conn.object_server()
+            .at(OBJECT_PATH, Inhibiteur::default())
+            .await
+            .unwrap();
+        let dest = conn.unique_name().unwrap().to_string();
+        let handle =
+            ObjectPath::try_from("/org/freedesktop/portal/desktop/request/org_example/3").unwrap();
+        let mut options: HashMap<String, OwnedValue> = HashMap::new();
+        options.insert(
+            "reason".into(),
+            OwnedValue::try_from(Value::from("essai du portail")).unwrap(),
+        );
+        let _: () = conn
+            .call_method(
+                Some(dest.as_str()),
+                OBJECT_PATH,
+                Some(INHIBIT),
+                "Inhibit",
+                &(
+                    ObjectPath::try_from(handle.as_str()).unwrap(),
+                    "org.exemple.video",
+                    "",
+                    4u32, // Suspend (spec : 1=Logout, 2=UserSwitch, 4=Suspend, 8=Idle)
+                    options,
+                ),
+            )
+            .await
+            .unwrap()
+            .body()
+            .deserialize()
+            .unwrap();
+        // L'objet Request reste servi tant que la tenue vit : Close possible.
+        conn.object_server()
+            .interface::<_, RequestObj>(handle.as_str())
+            .await
+            .expect("Request encore servi");
+        // Le subprocess systemd-inhibit vit (la veille est retenue).
+        let inhibiteur = conn
+            .object_server()
+            .interface::<_, Inhibiteur>(OBJECT_PATH)
+            .await
+            .unwrap();
+        assert_eq!(
+            inhibiteur
+                .get()
+                .await
+                .tenues
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .len(),
+            1
+        );
+        // Close de la demande : la tenue lâchée, Request retiré.
+        let autre = conn.clone();
+        autre
+            .call_method(
+                Some(dest.as_str()),
+                handle.clone(),
+                Some("org.freedesktop.impl.portal.Request"),
+                "Close",
+                &(),
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if inhibiteur
+                    .get()
+                    .await
+                    .tenues
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_empty()
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("tenue lâchée");
+        assert!(
+            conn.object_server()
+                .interface::<_, RequestObj>(handle.as_str())
+                .await
+                .is_err()
+        );
+        // CreateMonitor : session publiée, QueryEndResponse passe.
+        let session =
+            ObjectPath::try_from("/org/freedesktop/portal/desktop/session/org_example/s9").unwrap();
+        let réponse: u32 = conn
+            .call_method(
+                Some(dest.as_str()),
+                OBJECT_PATH,
+                Some(INHIBIT),
+                "CreateMonitor",
+                &(
+                    ObjectPath::try_from("/org/freedesktop/portal/desktop/request/org_example/4")
+                        .unwrap(),
+                    session.clone(),
+                    "org.exemple.video",
+                    "",
+                ),
+            )
+            .await
+            .unwrap()
+            .body()
+            .deserialize()
+            .unwrap();
+        assert_eq!(réponse, RÉPONSE_OK);
+        conn.object_server()
+            .interface::<_, SessionObj>(&session)
+            .await
+            .expect("session publiée");
+        let _: () = conn
+            .call_method(
+                Some(dest.as_str()),
+                session.clone(),
+                Some(INHIBIT),
+                "QueryEndResponse",
+                &(session.clone(),),
+            )
+            .await
+            .unwrap()
+            .body()
+            .deserialize()
+            .unwrap();
+        let _ = std::fs::remove_file("");
     }
 }
