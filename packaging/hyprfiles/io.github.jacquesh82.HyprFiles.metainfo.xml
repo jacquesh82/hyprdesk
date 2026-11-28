@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.jacquesh82.HyprFiles</id>
+  <name>HyprFiles</name>
+  <summary>Native file manager for Linux</summary>
+  <summary xml:lang="fr">Gestionnaire de fichiers natif pour Linux</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.jacquesh82"><name>Hyprdesk</name></developer>
+  <description>
+    <p>Browse local files in icon, list, column and gallery views. Preview documents and images with Quick Look and keep folders open in tabs and split panes.</p>
+    <p xml:lang="fr">Parcourez les fichiers locaux en grille, liste, colonnes ou galerie. Prévisualisez vos documents et images avec Coup d’œil et ouvrez vos dossiers dans des onglets ou deux panneaux.</p>
+  </description>
+  <launchable type="desktop-id">io.github.jacquesh82.HyprFiles.desktop</launchable>
+  <provides><binary>hyprdesk-scout</binary><binary>hyprfiles</binary></provides>
+  <url type="homepage">https://github.com/jacquesh82/hyprdesk</url>
+  <url type="bugtracker">https://github.com/jacquesh82/hyprdesk/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -30,6 +30,8 @@ Hyprland checks every write, and any change can be rolled back.
 
 ![hyprdesk desktop with a top bar, app shortcuts, clock, calendar, system widgets, and a dock](assets/screenshots/desktop.png)
 
+Hyprdesk includes [HyprFiles](docs/hyprfiles/README.md), its native Rust and Iced file manager. Install `hyprdesk-scout` on its own or with Hyprdesk.
+
 ## Highlights
 
 ### A desktop on demand

@@ -1,0 +1,36 @@
+# Build this file from a Hyprdesk source checkout or pass HYPRFILES_SOURCE to makepkg.
+pkgname=hyprdesk-scout
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='HyprFiles, an Iced file manager for Linux'
+arch=('x86_64' 'aarch64')
+url='https://github.com/jacquesh82/hyprdesk'
+license=('GPL-3.0-or-later' 'OFL-1.1')
+depends=('glibc' 'gcc-libs' 'coreutils' 'xdg-utils' 'wayland' 'libxkbcommon' 'vulkan-icd-loader')
+makedepends=('cargo' 'git')
+optdepends=('vulkan-driver: WGPU Vulkan renderer' 'libglvnd: EGL fallback' 'xdg-terminal-exec: open a terminal' 'poppler: PDF Quick Look')
+provides=('hyprfiles')
+conflicts=('hyprdesk' 'hyprfiles')
+
+_source="${HYPRFILES_SOURCE:-$startdir/../..}"
+
+prepare() {
+    cd "$_source"
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+    cd "$_source"
+    cargo build --frozen --release -p hyprdesk-scout --target-dir "$srcdir/target"
+}
+
+check() {
+    cd "$_source"
+    cargo test --frozen --release -p hyprdesk-scout --target-dir "$srcdir/target"
+}
+
+package() {
+    cd "$_source"
+    bash packaging/hyprfiles/install.sh --prefix "$pkgdir/usr" --binary "$srcdir/target/release/hyprdesk-scout"
+    install -Dm644 -t "$pkgdir/usr/share/doc/hyprdesk-scout/" docs/hyprfiles/*.md
+}

@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=HyprFiles
+GenericName=File Manager
+GenericName[fr]=Gestionnaire de fichiers
+Comment=Browse files, search folders and preview documents
+Comment[fr]=Parcourir les fichiers, rechercher et prévisualiser les documents
+Exec=hyprdesk-scout %F
+TryExec=hyprdesk-scout
+Icon=io.github.jacquesh82.HyprFiles
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+StartupNotify=true
+StartupWMClass=io.github.jacquesh82.HyprFiles
+Actions=NewWindow;Trash;
+
+[Desktop Action NewWindow]
+Name=New Window
+Name[fr]=Nouvelle fenêtre
+Exec=hyprdesk-scout open --new-window
+
+[Desktop Action Trash]
+Name=Trash
+Name[fr]=Corbeille
+Exec=hyprdesk-scout trash

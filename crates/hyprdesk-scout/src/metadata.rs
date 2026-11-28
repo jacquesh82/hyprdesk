@@ -1,0 +1,202 @@
+use crate::model::{decode_path, encode_path};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+const ATTRIBUTE: &str = "user.hyprfiles.tags";
+const TAG_LIMIT: usize = 8192;
+const COLORS: [&str; 7] = [
+    "#bb6679", "#e38b5c", "#d9ad4b", "#65a87b", "#638ed2", "#996ad2", "#8490a1",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Tag {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+}
+
+impl Tag {
+    pub fn new(name: String, index: usize) -> Self {
+        Self {
+            id: format!("{:032x}", rand::random::<u128>()),
+            color: COLORS[index % COLORS.len()].into(),
+            name,
+        }
+    }
+}
+
+pub struct Store {
+    connection: Option<Connection>,
+}
+
+impl Store {
+    pub fn open(db: &Path, create: bool) -> Result<Self, String> {
+        if !create && !db.exists() {
+            return Ok(Self { connection: None });
+        }
+        if create && let Some(parent) = db.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let connection = Connection::open(db).map_err(|e| e.to_string())?;
+        connection
+            .busy_timeout(Duration::from_millis(600))
+            .map_err(|e| e.to_string())?;
+        if create {
+            connection
+                .execute_batch(
+                    "CREATE TABLE IF NOT EXISTS file_tags (
+                    path BLOB PRIMARY KEY, device INTEGER NOT NULL,
+                    inode INTEGER NOT NULL, tags TEXT NOT NULL
+                ) WITHOUT ROWID;",
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(Self {
+            connection: Some(connection),
+        })
+    }
+
+    pub fn get(&self, path: &Path) -> Result<Vec<String>, String> {
+        if let Some(connection) = &self.connection {
+            let bytes = encode_path(path);
+            let cached = connection
+                .query_row(
+                    "SELECT device,inode,tags FROM file_tags WHERE path = ?1",
+                    [&bytes],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    },
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some((device, inode, tags)) = cached {
+                let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+                if (metadata.dev() as i64, metadata.ino() as i64) == (device, inode) {
+                    return parse(tags.as_bytes());
+                }
+            }
+        }
+        let mut data = [0; TAG_LIMIT];
+        match rustix::fs::lgetxattr(path, ATTRIBUTE, &mut data) {
+            Ok(size) => parse(&data[..size]),
+            Err(
+                rustix::io::Errno::NODATA
+                | rustix::io::Errno::NOTSUP
+                | rustix::io::Errno::PERM
+                | rustix::io::Errno::ACCESS,
+            ) => Ok(Vec::new()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    pub fn toggle(&self, paths: &[PathBuf], id: &str, set: bool) -> Result<(), String> {
+        for path in paths {
+            let mut tags = self.get(path)?;
+            if set && !tags.iter().any(|tag| tag == id) {
+                tags.push(id.into());
+            } else if !set {
+                tags.retain(|tag| tag != id);
+            }
+            self.set(path, &tags)
+                .map_err(|error| format!("{} · {error}", path.display()))?;
+        }
+        Ok(())
+    }
+
+    fn set(&self, path: &Path, tags: &[String]) -> Result<(), String> {
+        let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        let data = serde_json::to_string(tags).map_err(|e| e.to_string())?;
+        if data.len() > TAG_LIMIT {
+            return Err("Too many tags / Trop de tags".into());
+        }
+        let connection = self.connection.as_ref().ok_or("Tag store is closed")?;
+        let path_bytes = encode_path(path);
+        if rustix::fs::lsetxattr(
+            path,
+            ATTRIBUTE,
+            data.as_bytes(),
+            rustix::fs::XattrFlags::empty(),
+        )
+        .is_ok()
+        {
+            connection
+                .execute("DELETE FROM file_tags WHERE path = ?1", [&path_bytes])
+                .map_err(|e| e.to_string())?;
+        } else {
+            connection
+                .execute(
+                    "INSERT OR REPLACE INTO file_tags(path,device,inode,tags) VALUES(?1,?2,?3,?4)",
+                    params![
+                        path_bytes,
+                        metadata.dev() as i64,
+                        metadata.ino() as i64,
+                        data
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn relocate(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        let Some(connection) = &mut self.connection else {
+            return Ok(());
+        };
+        let transaction = connection.transaction().map_err(|e| e.to_string())?;
+        let matches = {
+            let mut statement = transaction
+                .prepare("SELECT path,tags FROM file_tags WHERE substr(path,1,length(?1)) = ?1")
+                .map_err(|e| e.to_string())?;
+            statement
+                .query_map([encode_path(from)], |row| {
+                    Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
+        };
+        for (old_bytes, tags) in matches {
+            let old = decode_path(old_bytes.clone());
+            let Ok(relative) = old.strip_prefix(from) else {
+                continue;
+            };
+            let new = if relative.as_os_str().is_empty() {
+                to.to_path_buf()
+            } else {
+                to.join(relative)
+            };
+            let Ok(metadata) = fs::symlink_metadata(&new) else {
+                continue;
+            };
+            transaction
+                .execute(
+                    "INSERT OR REPLACE INTO file_tags(path,device,inode,tags) VALUES(?1,?2,?3,?4)",
+                    params![
+                        encode_path(&new),
+                        metadata.dev() as i64,
+                        metadata.ino() as i64,
+                        tags
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            transaction
+                .execute("DELETE FROM file_tags WHERE path = ?1", [&old_bytes])
+                .map_err(|e| e.to_string())?;
+        }
+        transaction.commit().map_err(|e| e.to_string())
+    }
+}
+
+fn parse(data: &[u8]) -> Result<Vec<String>, String> {
+    serde_json::from_slice(data).map_err(|e| e.to_string())
+}

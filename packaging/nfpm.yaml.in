@@ -39,6 +39,19 @@ contents:
     dst: /usr/bin/hyprdesk-theme-engine
     file_info:
       mode: 0755
+  - src: "@STAGE@/usr/bin/hyprdesk-scout"
+    dst: /usr/bin/hyprdesk-scout
+    file_info:
+      mode: 0755
+  - src: hyprdesk-scout
+    dst: /usr/bin/hyprfiles
+    type: symlink
+  - src: "@STAGE@/usr/share/applications/io.github.jacquesh82.HyprFiles.desktop"
+    dst: /usr/share/applications/io.github.jacquesh82.HyprFiles.desktop
+  - src: "@STAGE@/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprFiles.svg"
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprFiles.svg
+  - src: "@STAGE@/usr/share/metainfo/io.github.jacquesh82.HyprFiles.metainfo.xml"
+    dst: /usr/share/metainfo/io.github.jacquesh82.HyprFiles.metainfo.xml
   # Backend de portail (MLG-384) : le socle tient le nom du backend sur le
   # bus de session, activé par D-Bus ou supervisé par systemd.
   - src: "@STAGE@/usr/bin/hyprdesk-portal"

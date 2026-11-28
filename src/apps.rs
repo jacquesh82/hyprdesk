@@ -289,7 +289,11 @@ pub fn command(r: &Role, apps: &BTreeMap<String, String>, terminal: &str) -> Opt
             .map_or(terminal.to_string(), |v| terminal_command(v));
         return Some(t.replace(" -e {cmd}", "").replace(" {cmd}", ""));
     }
-    let value = apps.get(r.id).cloned().or_else(|| system_default(r))?;
+    let value = if r.id == "files" {
+        crate::filemanager::chosen(apps)?
+    } else {
+        apps.get(r.id).cloned().or_else(|| system_default(r))?
+    };
     let kind = if launch::find_desktop_file(&value).is_some() {
         IconKind::App(value)
     } else {

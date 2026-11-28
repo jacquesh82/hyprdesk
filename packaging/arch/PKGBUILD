@@ -126,6 +126,8 @@ package() {
     [[ ! -x "target/release/$b" ]] || install -Dm0755 -t "$pkgdir/usr/bin/" "target/release/$b"
   done
 
+  bash packaging/hyprfiles/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-scout
+
   # Unit systemd utilisateur : celle du dépôt vise ~/.local/bin (scripts/install.sh).
   sed -e 's#%h/\.local/bin/hyprdesk#/usr/bin/hyprdesk#' \
       -e 's#déposée par scripts/install.sh#installée par le paquet hyprdesk#' \
