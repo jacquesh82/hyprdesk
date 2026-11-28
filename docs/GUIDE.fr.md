@@ -540,6 +540,9 @@ menu de l'application active (à son nom), **Fenêtre**, **Espaces** et **Aide**
 des modules : toujours en tête, jamais dans « Autres commandes », et la page
 Réglages → Barre ne les déplace pas.
 
+Un clic ouvre un menu ; tant qu'il est ouvert, passer la souris sur un autre
+titre ouvre le sien, sans clic, comme sur macOS.
+
 - **hyprdesk** rassemble les commandes du shell : À propos de hyprdesk,
   Réglages…, Verrouiller, Mettre à la corbeille, Espaces de travail, Organiser
   les fenêtres…, puis Mise en veille…, Redémarrer… et Éteindre… Redémarrer,

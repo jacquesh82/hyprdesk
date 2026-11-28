@@ -1,0 +1,4 @@
+[portal]
+DBusName=org.freedesktop.impl.portal.desktop.hyprdesk
+Interfaces=
+UseIn=hyprdesk;Hyprland

@@ -2191,18 +2191,26 @@ impl App {
                 // même clé — un contenu, une carte (HIG ENT-07).
                 let right = (actionable && matches!(request, Request::Windows))
                     .then(|| Msg::OpenPopover(id, key.into(), request.clone()));
+                // Un menu de la barre ouvert : le survol d'un autre titre
+                // ouvre le sien, sans clic, comme sur macOS.
+                let slide = (actionable && self.bar_menu_slides(id, key))
+                    .then(|| Msg::OpenPopover(id, key.into(), request.clone()));
+                let module = self.module(
+                    s,
+                    1.0,
+                    title,
+                    actionable.then(|| Msg::OpenPopover(id, key.into(), request)),
+                    right,
+                    None,
+                    None,
+                    None,
+                    open,
+                );
                 motion::anchor(
-                    self.module(
-                        s,
-                        1.0,
-                        title,
-                        actionable.then(|| Msg::OpenPopover(id, key.into(), request)),
-                        right,
-                        None,
-                        None,
-                        None,
-                        open,
-                    ),
+                    match slide {
+                        Some(m) => mouse_area(module).on_enter(m).into(),
+                        None => module,
+                    },
                     id,
                     key.into(),
                     self.bar_duration(t.hover),
@@ -2877,6 +2885,14 @@ impl App {
 
     /// Carte de `key` ouverte sur la barre. Le menu contextuel d'un module
     /// (HIG ENT-07) porte la clé `menu_key(module)` : il allume son module.
+    /// Vrai quand le survol du titre `key` doit ouvrir son menu : un autre
+    /// menu de la barre `bar` y est déjà ouvert (et ne se referme pas).
+    pub(in crate::ui) fn bar_menu_slides(&self, bar: Id, key: &str) -> bool {
+        self.popover.as_ref().is_some_and(|p| {
+            p.bar == bar && p.key.starts_with("menus:") && p.key != key && !p.closing()
+        })
+    }
+
     fn bar_menu_open(&self, bar: Id, key: &str) -> bool {
         self.popover
             .as_ref()

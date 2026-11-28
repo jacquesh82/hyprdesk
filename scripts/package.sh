@@ -70,16 +70,26 @@ GLIBC="$( (objdump -T "$BIN" 2>/dev/null || strings "$BIN") \
 DIST=dist
 STAGE="$DIST/stage"
 rm -rf "$STAGE"
-mkdir -p "$STAGE/usr/bin" "$STAGE/usr/lib/systemd/user"
+mkdir -p "$STAGE/usr/bin" "$STAGE/usr/lib/systemd/user" \
+    "$STAGE/usr/share/xdg-desktop-portal/portals" "$STAGE/usr/share/dbus-1/services"
 install -m755 "$BIN" "$STAGE/usr/bin/hyprdesk"
 strip --strip-unneeded "$STAGE/usr/bin/hyprdesk" 2>/dev/null || true
 # Binaires dédiés : écran de verrouillage, écran de connexion, agent polkit,
-# moteur de thème (MLG-230).
-for b in hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-theme-engine; do
+# backend de portail (MLG-384), moteur de thème (MLG-230).
+for b in hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine; do
     [ -x "$(dirname "$BIN")/$b" ] || { echo "$(dirname "$BIN")/$b absent : lancer sans --no-build" >&2; exit 1; }
     install -m755 "$(dirname "$BIN")/$b" "$STAGE/usr/bin/$b"
     strip --strip-unneeded "$STAGE/usr/bin/$b" 2>/dev/null || true
 done
+# Backend de portail (MLG-384) : le .portal du backend, son activation D-Bus
+# et son unité systemd utilisateur, Exec sur /usr/bin.
+install -m644 assets/hyprdesk.portal "$STAGE/usr/share/xdg-desktop-portal/portals/hyprdesk.portal"
+install -m644 assets/hyprdesk-portal.dbus.service \
+    "$STAGE/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service"
+sed -e 's#%h/\.local/bin/hyprdesk-portal#/usr/bin/hyprdesk-portal#' \
+    assets/hyprdesk-portal.service > "$STAGE/usr/lib/systemd/user/hyprdesk-portal.service"
+grep -q '^ExecStart=/usr/bin/hyprdesk-portal$' "$STAGE/usr/lib/systemd/user/hyprdesk-portal.service" \
+    || { echo "unit systemd du portail : ExecStart non réécrit" >&2; exit 1; }
 sed -e 's#%h/\.local/bin/hyprdesk#/usr/bin/hyprdesk#' \
     -e 's#déposée par scripts/install.sh#installée par le paquet hyprdesk#' \
     -e 's#(qui précise WAYLAND_DISPLAY détecté)\.#(environnement de session : systemctl --user import-environment).#' \

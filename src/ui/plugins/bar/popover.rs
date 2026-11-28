@@ -296,6 +296,33 @@ mod tests {
         );
     }
 
+    /// Un menu de la barre ouvert : le survol d'un autre titre ouvre le sien.
+    /// Ni sans menu ouvert, ni sous la carte d'un module, ni sur le titre
+    /// déjà ouvert, ni sur une autre barre, ni pendant la fermeture.
+    #[test]
+    fn un_menu_ouvert_laisse_glisser_vers_les_autres_titres() {
+        let (mut app, bar) = app();
+        assert!(!app.bar_menu_slides(bar, "menus:help"));
+        let _ = app.open_popover(bar, "volume".into(), Kind::Volume);
+        assert!(!app.bar_menu_slides(bar, "menus:help"));
+        let _ = app.open_popover(bar, "menus:hyprdesk".into(), Kind::Volume);
+        assert!(app.bar_menu_slides(bar, "menus:help"));
+        assert!(!app.bar_menu_slides(bar, "menus:hyprdesk"));
+        assert!(!app.bar_menu_slides(Id::unique(), "menus:help"));
+        // Le survol ouvre l'autre menu, dans les mêmes surfaces.
+        let win = app.popover.as_ref().unwrap().win;
+        let _ = app.open_popover(bar, "menus:help".into(), Kind::Calendar);
+        assert_eq!(app.popover.as_ref().unwrap().win, win);
+        assert!(app.bar_menu_slides(bar, "menus:hyprdesk"));
+        {
+            let p = app.popover.as_mut().unwrap();
+            p.visibility.from = 1.0;
+            p.visibility.to = 1.0;
+        }
+        let _ = app.close_popover();
+        assert!(!app.bar_menu_slides(bar, "menus:hyprdesk"));
+    }
+
     #[test]
     fn cards_are_bounded_and_anchored_without_a_pointer() {
         for width in [320.0, 640.0, 900.0, 1440.0] {

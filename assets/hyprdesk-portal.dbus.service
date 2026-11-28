@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.hyprdesk
+Exec=/usr/bin/hyprdesk-portal
+SystemdService=hyprdesk-portal.service

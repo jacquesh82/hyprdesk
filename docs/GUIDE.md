@@ -520,6 +520,9 @@ application's menu (under its name), **Window**, **Workspaces** and **Help**. Th
 first, never folded into “More commands”, and Settings → Bar does not move
 them.
 
+A click opens a menu; while it is open, moving the pointer over another
+title opens that one, without a click, as on macOS.
+
 - **hyprdesk** gathers the shell commands: About hyprdesk, Settings…, Lock,
   Move to trash, Workspaces, Organise windows…, then Sleep…, Restart… and
   Shut down… Restart, Shut down and Move to trash ask for confirmation.

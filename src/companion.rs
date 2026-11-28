@@ -14,6 +14,9 @@ pub const LOCK: &str = "hyprdesk-lock";
 pub const GREETER: &str = "hyprdesk-greeter";
 /// Agent polkit de la session (`hyprdesk polkit-ui`, `polkit-agent`).
 pub const POLKIT: &str = "hyprdesk-polkit";
+/// Backend de portail de la session (`hyprdesk-portal`, MLG-384) : activé
+/// par D-Bus ou supervisé par systemd, jamais par le démon.
+pub const PORTAL: &str = "hyprdesk-portal";
 
 /// Le binaire dédié `name` posé à côté de `exe`, s'il est exécutable.
 pub fn beside(exe: &Path, name: &str) -> Option<PathBuf> {

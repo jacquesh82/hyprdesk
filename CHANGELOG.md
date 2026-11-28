@@ -10,6 +10,18 @@ and this project adheres to
 
 ### Added
 
+- **Portal backend foundation**: a dedicated `hyprdesk-portal` companion
+  binary holds the backend name
+  (`org.freedesktop.impl.portal.desktop.hyprdesk`) on the session bus —
+  started with the hyprdesk service (`Wants=`) or activated by D-Bus — so
+  restarting or upgrading the daemon never cuts the backend. It ships with
+  its `hyprdesk.portal` declaration (`UseIn=hyprdesk;Hyprland`), D-Bus
+  activation file, and systemd user unit; packages, `scripts/install.sh`,
+  `scripts/uninstall.sh` and `hyprdesk doctor` know it. The reusable
+  `Request` model of the backend API (published at the handle path,
+  `Close` honored) moves into the socle; no portal interface is served yet —
+  FileChooser stays where it is until it is wired, the socle holds the name
+  and waits.
 - **Default apps in the hyprdesk desktop's own file**: the choice made in
   Settings → Applications (and the first-run wizard) goes to
   `~/.config/hyprdesk-mimeapps.list`, read before the common

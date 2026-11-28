@@ -859,6 +859,57 @@ mkdir -p "$UNIT_DIR/hyprdesk.service.d"
 systemctl --user daemon-reload
 systemctl --user enable hyprdesk.service >/dev/null 2>&1
 hd_ok "$(t "service installé et activé" "service installed and enabled")"
+
+# -- Backend de portail -------------------------------------------------------------------
+# Le socle du backend (MLG-384) : hyprdesk-portal tient le nom du backend sur
+# le bus de session, démarré avec le service de hyprdesk (Wants=) ou activé
+# par D-Bus ; redémarrer ou mettre à jour le démon ne le coupe pas.
+hd_step "🧩" "Backend de portail" "Portal backend" \
+    "hyprdesk-portal tient le nom du backend ; les interfaces servies par hyprdesk s'y branchent." \
+    "hyprdesk-portal holds the backend name; hyprdesk's portal interfaces plug into it."
+# L'unit systemd utilisateur, ExecStart sur le binaire en place.
+if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
+    install -m644 assets/hyprdesk-portal.service "$UNIT_DIR/hyprdesk-portal.service"
+else
+    sed -e 's#%h/\.local/bin/hyprdesk-portal#/usr/bin/hyprdesk-portal#' \
+        assets/hyprdesk-portal.service > "$UNIT_DIR/hyprdesk-portal.service"
+    chmod 644 "$UNIT_DIR/hyprdesk-portal.service"
+fi
+# L'activation D-Bus : la copie du paquet est en /usr/share (Exec sur
+# /usr/bin) ; en source, la copie de l'utilisateur, Exec sur le compagnon
+# en place. Jamais les deux : la copie utilisateur masque celle du système.
+DBUS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services"
+if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
+    mkdir -p "$DBUS_DIR"
+    sed -e "s#Exec=/usr/bin/hyprdesk-portal#Exec=$BIN_DIR/hyprdesk-portal#" \
+        assets/hyprdesk-portal.dbus.service \
+        > "$DBUS_DIR/org.freedesktop.impl.portal.desktop.hyprdesk.service"
+fi
+# La déclaration du backend auprès du portail : copie du paquet en /usr/share
+# ; sinon, copie de l'utilisateur (données) ou copie système par root.
+PORTALS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/xdg-desktop-portal/portals"
+if [[ -e /usr/share/xdg-desktop-portal/portals/hyprdesk.portal ]]; then
+    hd_ok "$(t "déclaration du backend déjà posée par le paquet" "backend declaration already installed by the package")"
+elif [[ "${FROM_SOURCE:-0}" != 1 ]] \
+    && hd_sudo_ready "$(t "déclarer le backend au portail" "declare the backend to the portal")" \
+    && hd_run "$(t "déclaration du backend" "backend declaration") (/usr/share/xdg-desktop-portal/portals)" \
+        hyprdesk_root install -D -o root -g root -m0644 assets/hyprdesk.portal \
+        /usr/share/xdg-desktop-portal/portals/hyprdesk.portal; then
+    hd_ok "$(t "backend déclaré : org.freedesktop.impl.portal.desktop.hyprdesk" \
+               "backend declared: org.freedesktop.impl.portal.desktop.hyprdesk")"
+else
+    mkdir -p "$PORTALS_DIR"
+    install -m644 assets/hyprdesk.portal "$PORTALS_DIR/hyprdesk.portal"
+    hd_ok "$(t "backend déclaré dans" "backend declared in") ${PORTALS_DIR/#$HOME/\~}"
+fi
+# Démarré avec le service de hyprdesk, sans lier sa vie à la sienne :
+# redémarrer ou mettre à jour le démon ne coupe pas le backend.
+printf '# Écrit par scripts/install.sh : le backend de portail démarre avec hyprdesk.\n[Unit]\nWants=hyprdesk-portal.service\n' \
+    > "$UNIT_DIR/hyprdesk.service.d/portail.conf"
+systemctl --user daemon-reload
+systemctl --user enable hyprdesk-portal.service >/dev/null 2>&1
+hd_ok "$(t "backend de portail installé et activé" "portal backend installed and enabled")"
+
 if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
     # Passée par nom à hd_run juste après.
     # shellcheck disable=SC2329,SC2317
