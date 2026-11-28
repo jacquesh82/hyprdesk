@@ -24,7 +24,7 @@ use super::{PluginInfo, PluginMsg};
 pub const INFO: PluginInfo = PluginInfo {
     id: "backup",
     label: "Sauvegarde",
-    icon: "drive-removable-media",
+    icon: "hyprdesk-backup",
     summary: "Copies du dossier personnel par restic : destination, fréquence, état de la dernière copie.",
     builtin: true,
 };

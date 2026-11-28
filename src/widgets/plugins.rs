@@ -100,6 +100,10 @@ pub const BUNDLED: &[(&str, &str)] = &[
         "voice",
         include_str!("../../assets/widgets/integres/voice.lua"),
     ),
+    (
+        "backup",
+        include_str!("../../assets/widgets/integres/backup.lua"),
+    ),
 ];
 
 /// Source d'un plugin : un fichier, ou un plugin livré.

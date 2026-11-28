@@ -96,6 +96,17 @@ clipboard and its start to a bubble. A system language without its data is said
 in the bubble; missing `tesseract`: greyed entry, an "Install" bubble (the
 distribution's command in the terminal), a `hyprdesk doctor` line.
 
+**Backup** (core, `src/backup.rs`; page `src/ui/plugins/backup.rs`, bar
+module `assets/widgets/integres/backup.lua`): Settings → Backup,
+`hyprdesk backup …`, `config set backup.*`. The home folder copied by
+`restic` to an external disk, a folder or `sftp:`, hourly or daily (systemd
+timer `hyprdesk-backup.timer`), the repository password in the keyring
+(`secret-tool`); a file or a folder restored next to the original. One state
+(`state.json`) read by the page, the bar module (`hd.backup_status`, added
+once to the bar: last backup, percentage, failure in red, disk not connected
+in amber; "Back up now" menu) and `hyprdesk doctor`; missing `restic` is said
+in all three.
+
 ## 1. Settings packages
 
 ### Contract

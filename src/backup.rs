@@ -1578,6 +1578,202 @@ pub fn timer_active() -> bool {
     systemctl(&["is-active", "--quiet", &format!("{UNIT}.timer")])
 }
 
+// ---------------------------------------------------------------------------
+// Barre et doctor
+
+/// Réglages en vigueur, posés par le démon à chaque chargement de la
+/// configuration : le module de barre (`hd.backup_status`) les lit sans
+/// relire settings.lua.
+static LIVE: std::sync::RwLock<Option<Options>> = std::sync::RwLock::new(None);
+
+/// Retient les réglages de la configuration chargée.
+pub fn set_live(o: Options) {
+    if let Ok(mut l) = LIVE.write() {
+        *l = Some(o);
+    }
+}
+
+/// Réglages retenus par [`set_live`] (`None` : aucune configuration chargée).
+pub fn live() -> Option<Options> {
+    LIVE.read().ok().and_then(|l| l.clone())
+}
+
+/// Mot de l'état pour le module de barre.
+pub fn summary_id(s: &Summary) -> &'static str {
+    match s {
+        Summary::Unconfigured => "unconfigured",
+        Summary::Running { .. } => "running",
+        Summary::Failed { .. } => "failed",
+        Summary::Waiting { .. } => "waiting",
+        Summary::Never => "never",
+        Summary::Late { .. } => "late",
+        Summary::UpToDate { .. } => "ok",
+    }
+}
+
+/// Ce que lit le module de barre.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BarStatus {
+    /// [`summary_id`].
+    pub state: &'static str,
+    /// 0 à 1, pendant une copie.
+    pub percent: f64,
+    /// [`summary_text`].
+    pub text: String,
+    /// restic est installé.
+    pub restic: bool,
+}
+
+/// État du module de barre pour ces réglages, à l'instant `now`.
+pub fn bar_status_of(s: &Summary, now: i64, restic: bool) -> BarStatus {
+    BarStatus {
+        state: summary_id(s),
+        percent: match s {
+            Summary::Running { percent } => percent.clamp(0.0, 1.0),
+            _ => 0.0,
+        },
+        text: summary_text(s, now),
+        restic,
+    }
+}
+
+/// État du module de barre (réglages retenus par [`set_live`]) ; ne lance
+/// aucun processus.
+pub fn bar_status() -> BarStatus {
+    let o = live().unwrap_or_default();
+    bar_status_of(&summary(&o), now(), crate::launch::executable("restic"))
+}
+
+/// Ce que `hyprdesk doctor` relève de la sauvegarde.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Facts {
+    /// Version de restic (`None` : absent).
+    pub restic: Option<String>,
+    pub secret_tool: bool,
+    /// Le trousseau a le mot de passe du dépôt réglé.
+    pub password: bool,
+    /// Disponibilité de la destination réglée (`None` : aucune).
+    pub availability: Option<Availability>,
+    pub timer: bool,
+    pub summary: Summary,
+}
+
+/// Relevé du système pour ces réglages.
+pub fn facts(o: &Options) -> Facts {
+    let dest = o.destination(&home());
+    let secret_tool = secret_tool_present();
+    Facts {
+        restic: restic_version(),
+        secret_tool,
+        password: secret_tool && dest.as_ref().is_some_and(|d| has_password(&d.repository())),
+        availability: dest.as_ref().map(|d| d.availability(&mounts())),
+        timer: timer_active(),
+        summary: summary(o),
+    }
+}
+
+/// Lignes du rapport : `Some(vrai)` ✓, `Some(faux)` ✗, `None` sans marque.
+pub fn report_lines(o: &Options, f: &Facts, home: &Path) -> Vec<(Option<bool>, String)> {
+    use crate::i18n::tr;
+    let mut out = vec![match &f.restic {
+        Some(v) => (Some(true), crate::tr!("restic {v}", v = v)),
+        None => (
+            Some(false),
+            tr("restic absent : installer le paquet restic").to_string(),
+        ),
+    }];
+    out.push(if f.secret_tool {
+        (Some(true), tr("trousseau : secret-tool").to_string())
+    } else {
+        (
+            Some(false),
+            tr("secret-tool absent (paquet libsecret) : le mot de passe du dépôt ne peut pas être gardé")
+                .to_string(),
+        )
+    });
+    let Some(dest) = o.destination(home) else {
+        out.push((
+            None,
+            tr("aucune destination : Réglages → Sauvegarde, ou hyprdesk config set backup.destination <chemin>")
+                .to_string(),
+        ));
+        return out;
+    };
+    let repo = dest.repository();
+    out.push(match f.availability {
+        Some(Availability::DiskAbsent) => (
+            Some(false),
+            crate::tr!(
+                "destination : {r} — disque absent : les copies attendent son retour",
+                r = repo
+            ),
+        ),
+        Some(Availability::Remote) => (
+            Some(true),
+            crate::tr!(
+                "destination : {r} (serveur, joint à chaque copie)",
+                r = repo
+            ),
+        ),
+        _ => (
+            Some(true),
+            crate::tr!("destination : {r} (joignable)", r = repo),
+        ),
+    });
+    out.push(if f.password {
+        (Some(true), tr("mot de passe du dépôt au trousseau").to_string())
+    } else {
+        (
+            Some(false),
+            tr("aucun mot de passe au trousseau pour ce dépôt : Réglages → Sauvegarde le crée ou le relie")
+                .to_string(),
+        )
+    });
+    out.push(match o.schedule {
+        Schedule::Off => (
+            None,
+            tr("copies à la demande seulement (backup.schedule off)").to_string(),
+        ),
+        s if f.timer => (
+            Some(true),
+            crate::tr!(
+                "minuteur {u}.timer actif ({f})",
+                u = UNIT,
+                f = if s == Schedule::Daily {
+                    tr("chaque jour")
+                } else {
+                    tr("toutes les heures")
+                }
+            ),
+        ),
+        _ => (
+            Some(false),
+            crate::tr!(
+                "minuteur {u}.timer inactif : hyprdesk backup schedule le remet",
+                u = UNIT
+            ),
+        ),
+    });
+    out
+}
+
+/// Section « Sauvegarde » de `hyprdesk doctor`.
+pub fn report(o: &Options, f: &Facts, home: &Path, now: i64) -> String {
+    let mut s = crate::tr!(
+        "Sauvegarde (Réglages → Sauvegarde) : {s}",
+        s = summary_text(&f.summary, now)
+    );
+    for (ok, l) in report_lines(o, f, home) {
+        let mark = match ok {
+            Some(true) => "✓ ",
+            Some(false) => "✗ ",
+            None => "",
+        };
+        s.push_str(&format!("\n  {mark}{l}"));
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2143,5 +2339,83 @@ mod tests {
             vec![PathBuf::from("/home/u")]
         );
         assert!(o.exclude.is_empty());
+    }
+
+    /// Module de barre : mot de l'état, pourcentage borné pendant une copie.
+    #[test]
+    fn etat_du_module_de_barre() {
+        let now = 10_000;
+        let b = bar_status_of(&Summary::Running { percent: 1.7 }, now, true);
+        assert_eq!((b.state, b.percent), ("running", 1.0));
+        let b = bar_status_of(&Summary::UpToDate { last: now - 300 }, now, false);
+        assert_eq!((b.state, b.percent, b.restic), ("ok", 0.0, false));
+        assert!(b.text.contains('5'), "{}", b.text);
+        for (s, id) in [
+            (Summary::Unconfigured, "unconfigured"),
+            (
+                Summary::Failed {
+                    at: 1,
+                    message: "x".into(),
+                },
+                "failed",
+            ),
+            (Summary::Waiting { last: None }, "waiting"),
+            (Summary::Never, "never"),
+            (Summary::Late { last: 1 }, "late"),
+        ] {
+            assert_eq!(summary_id(&s), id);
+        }
+    }
+
+    /// Section de `doctor` : sans destination, la marche à suivre ; avec un
+    /// disque absent, un mot de passe manquant et un minuteur arrêté, trois ✗.
+    #[test]
+    fn rapport_de_doctor() {
+        let h = home();
+        let mut f = Facts {
+            restic: Some("0.20.0".into()),
+            secret_tool: true,
+            password: false,
+            availability: None,
+            timer: false,
+            summary: Summary::Unconfigured,
+        };
+        let o = Options::default();
+        let lines = report_lines(&o, &f, &h);
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].0, Some(true));
+        assert!(lines[0].1.contains("0.20.0"));
+        assert_eq!(lines[2].0, None);
+        assert!(lines[2].1.contains("backup.destination"));
+
+        let o = Options {
+            destination: "/run/media/u/Disque/hyprdesk-sauvegarde".into(),
+            ..Options::default()
+        };
+        f.restic = None;
+        f.availability = Some(Availability::DiskAbsent);
+        f.summary = Summary::Waiting { last: None };
+        let lines = report_lines(&o, &f, &h);
+        let bad: Vec<&str> = lines
+            .iter()
+            .filter(|(ok, _)| *ok == Some(false))
+            .map(|(_, l)| l.as_str())
+            .collect();
+        assert_eq!(bad.len(), 4, "{bad:?}");
+        assert!(bad[0].contains("restic"));
+        assert!(bad[1].contains("/run/media/u/Disque/hyprdesk-sauvegarde"));
+        assert!(bad[3].contains("hyprdesk-backup.timer"));
+
+        // Copies à la demande : le minuteur arrêté n'est pas une faute.
+        let o = Options {
+            schedule: Schedule::Off,
+            ..o
+        };
+        f.timer = false;
+        let last = report_lines(&o, &f, &h).pop().unwrap();
+        assert_eq!(last.0, None);
+        let text = report(&o, &f, &h, 0);
+        assert!(text.lines().count() == 6, "{text}");
+        assert!(text.contains("✗ "));
     }
 }

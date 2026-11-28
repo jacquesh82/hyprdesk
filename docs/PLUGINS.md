@@ -174,6 +174,18 @@ installation se dit existante quand le démon a déjà tourné (marques
 `hyprdesk init` écrit avant le premier démarrage. La page et `hyprdesk doctor` listent
 les fenêtres XWayland ouvertes et ce qui les rend floues.
 
+**Sauvegarde** (cœur, `src/backup.rs` ; page `src/ui/plugins/backup.rs`,
+module de barre `assets/widgets/integres/backup.lua`) : Réglages →
+Sauvegarde, `hyprdesk backup …`, `config set backup.*`. Le dossier personnel
+copié par `restic` vers un disque externe, un dossier ou `sftp:`, à l'heure
+ou chaque jour (minuteur systemd `hyprdesk-backup.timer`), mot de passe du
+dépôt au trousseau (`secret-tool`) ; restauration d'un fichier ou d'un
+dossier à côté de l'original. Un seul état (`state.json`) lu par la page, le
+module de barre (`hd.backup_status`, ajouté une fois à la barre : dernière
+copie, pourcentage, échec en rouge, disque absent en ambre ; menu
+« Sauvegarder maintenant ») et `hyprdesk doctor` ; `restic` absent est dit
+dans les trois.
+
 ## 1. Paquets de réglages
 
 ### Contrat

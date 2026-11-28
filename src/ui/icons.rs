@@ -331,6 +331,11 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "night-light-disabled" => {
             r#"<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5ZM4 4l16 16"/>"#
         }
+        // Sauvegarde (MLG-374) : une horloge dans une flèche qui remonte le
+        // temps, comme Time Machine.
+        "hyprdesk-backup" => {
+            r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/>"#
+        }
         // Support amovible : une clé USB.
         "drive-removable-media" => {
             r#"<rect x="7" y="9" width="10" height="13" rx="2"/><path d="M9 9V3h6v6M11 5.5h.01M13 5.5h.01"/>"#

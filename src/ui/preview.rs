@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 209] = [
+const SCENES: [&str; 210] = [
     "desktop",
     "typography",
     "icons",
@@ -126,6 +126,8 @@ const SCENES: [&str; 209] = [
     "bar-bottom",
     "bar-overflow",
     "bar-majs-progression",
+    // Module Sauvegarde (MLG-374) : à jour, copie en cours (42 %), échec.
+    "bar-sauvegarde",
     "bar-still",
     "bar-graphite-idle",
     "bar-graphite-pressed",
@@ -3354,6 +3356,70 @@ impl Preview {
                     if let Some(p) = bar.portrait.as_mut() {
                         p[2].retain(
                             |i| matches!(i, BarItem::Widget(w) if w.starts_with("preview-majs")),
+                        );
+                        p[2].push(BarItem::Widget(id.into()));
+                    }
+                }
+            }
+            // Module Sauvegarde (MLG-374) : à jour, copie en cours, échec,
+            // côte à côte.
+            if SCENES[self.scene] == "bar-sauvegarde" {
+                let icon = "hyprdesk-backup-symbolic";
+                let img = self.app.builtin_icon(icon);
+                self.app.named_icons.insert(icon.into(), img);
+                for (id, text, state, progress) in [
+                    (
+                        "preview-sauvegarde-ok",
+                        "",
+                        config::RenderState::Normal,
+                        None,
+                    ),
+                    (
+                        "preview-sauvegarde-copie",
+                        "42 %",
+                        config::RenderState::Active,
+                        Some(0.42),
+                    ),
+                    (
+                        "preview-sauvegarde-echec",
+                        "",
+                        config::RenderState::Critical,
+                        None,
+                    ),
+                ] {
+                    let mut w = widget(
+                        id,
+                        WidgetKind::Lua {
+                            func: 0,
+                            click: None,
+                            scroll: None,
+                            menu: Some(0),
+                            toggle: None,
+                        },
+                        Anchor::TopRight,
+                    );
+                    w.in_bar = true;
+                    self.app.values.insert(
+                        id.to_string(),
+                        widgets::Value::Rich(config::Rendered {
+                            icon: Some(icon.into()),
+                            text: text.into(),
+                            state,
+                            progress,
+                            ..Default::default()
+                        }),
+                    );
+                    let cfg = Arc::make_mut(&mut self.app.cfg);
+                    cfg.widgets.push(w);
+                    let bar = cfg.bar.as_mut().unwrap();
+                    // Seuls ces trois modules à droite : rien ne part dans « … ».
+                    bar.zones[2].retain(
+                        |i| matches!(i, BarItem::Widget(w) if w.starts_with("preview-sauvegarde")),
+                    );
+                    bar.zones[2].push(BarItem::Widget(id.into()));
+                    if let Some(p) = bar.portrait.as_mut() {
+                        p[2].retain(
+                            |i| matches!(i, BarItem::Widget(w) if w.starts_with("preview-sauvegarde")),
                         );
                         p[2].push(BarItem::Widget(id.into()));
                     }

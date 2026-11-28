@@ -1974,6 +1974,19 @@ fn main() -> ExitCode {
                 .and_then(|c| c.bar.map(|b| b.global_menu))
                 .unwrap_or(false);
             println!("\n{}", block_on(hyprdesk::globalmenu::rapport(menu_global)));
+            // sauvegarde (MLG-374) : restic, trousseau, destination, minuteur, dernière copie
+            let sauvegarde = config::lua::load_settings_only(&config_path)
+                .map(|c| hyprdesk::backup::options(&c.general))
+                .unwrap_or_default();
+            println!(
+                "\n{}",
+                hyprdesk::backup::report(
+                    &sauvegarde,
+                    &hyprdesk::backup::facts(&sauvegarde),
+                    &hyprdesk::backup::home(),
+                    chrono::Utc::now().timestamp(),
+                )
+            );
             if doctor::essential_missing(&list) {
                 ExitCode::FAILURE
             } else {

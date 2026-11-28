@@ -73,6 +73,7 @@ optdepends=(
   'tesseract: Live Text, copy the text of a screenshot (OCR)'
   'tesseract-data-fra: Live Text, French'
   'tesseract-data-eng: Live Text, English'
+  'restic: Backup of the home folder (Settings → Backup)'
   'wvkbd: on-screen keyboard'
   'fprintd: fingerprint at the lock screen'
   'pavucontrol: advanced sound settings'

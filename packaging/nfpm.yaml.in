@@ -229,6 +229,7 @@ overrides:
       - tesseract-ocr
       - tesseract-ocr-fra
       - tesseract-ocr-eng
+      - restic
       - xdg-desktop-portal-kde
       - wvkbd
       - fprintd
@@ -290,6 +291,7 @@ overrides:
       - tesseract
       - tesseract-langpack-fra
       - tesseract-langpack-eng
+      - restic
       - xdg-desktop-portal-kde
       - wvkbd
       - fprintd

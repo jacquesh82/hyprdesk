@@ -28,6 +28,7 @@ pub const OFFERED: &[&str] = &[
     "mymfa",
     "gpu",
     "voice",
+    "backup",
 ];
 
 /// Modules devant lesquels les nouveaux se placent (le premier trouvé).
@@ -276,7 +277,15 @@ mod tests {
         // Ce qui a déjà été proposé ne l'est plus (même retiré depuis).
         assert_eq!(
             pending("brightness\nclavier\nnuit\n"),
-            vec!["removable", "capture", "updates", "mymfa", "gpu", "voice"]
+            vec![
+                "removable",
+                "capture",
+                "updates",
+                "mymfa",
+                "gpu",
+                "voice",
+                "backup"
+            ]
         );
         assert!(pending(&OFFERED.join("\n")).is_empty());
     }

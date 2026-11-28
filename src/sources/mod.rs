@@ -551,6 +551,20 @@ pub fn install(lua: &Lua, hd: &Table) -> mlua::Result<()> {
             None => Ok(Value::Nil),
         })?,
     )?;
+    // Sauvegarde (MLG-374) : état partagé (`state.json`) résumé pour les
+    // réglages en vigueur, sans processus.
+    hd.set(
+        "backup_status",
+        lua.create_function(|lua, ()| {
+            let b = crate::backup::bar_status();
+            let t = lua.create_table()?;
+            t.set("state", b.state)?;
+            t.set("percent", b.percent)?;
+            t.set("text", b.text)?;
+            t.set("restic", b.restic)?;
+            Ok(t)
+        })?,
+    )?;
     // GPU NVIDIA basculables vfio-pci ⇄ nvidia (MLG-162), lus dans sysfs.
     hd.set(
         "gpus",

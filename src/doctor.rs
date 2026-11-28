@@ -51,7 +51,7 @@ pub const DEPS: &[Dep] = &[
         name: "secret-tool",
         probe: Probe::Program(&["secret-tool"]),
         package: "libsecret",
-        feature: "Services IA : clés API dans le trousseau",
+        feature: "Services IA et Sauvegarde : clés et mot de passe dans le trousseau",
         essential: false,
     },
     Dep {
@@ -206,6 +206,13 @@ pub const DEPS: &[Dep] = &[
         probe: Probe::Program(&["pango-view"]),
         package: "pango",
         feature: "Rendu du texte : aperçu dans Réglages → Thème → Texte",
+        essential: false,
+    },
+    Dep {
+        name: "restic",
+        probe: Probe::Program(&["restic"]),
+        package: "restic",
+        feature: "Sauvegarde : copies du dossier personnel (Réglages → Sauvegarde)",
         essential: false,
     },
     Dep {

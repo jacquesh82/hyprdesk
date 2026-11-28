@@ -3593,6 +3593,8 @@ impl LuaHandle {
                         Req::Load { path, reply } => match load_file(&path) {
                             Ok(l) => {
                                 let cfg = l.config.clone();
+                                // Réglages de la sauvegarde pour le module de barre.
+                                crate::backup::set_live(crate::backup::options(&cfg.general));
                                 if reply.send(Ok(cfg)).is_ok() {
                                     actions.clear();
                                     action_base = next_action;
@@ -4049,6 +4051,59 @@ mod tests {
             r.get::<String>("icon").unwrap(),
             "notifications-disabled-symbolic"
         );
+
+        // MLG-374 : sauvegarde, d'après hd.backup_status, sans processus.
+        let backup = |lua: &Lua, status: &str| -> Table {
+            lua.load(format!("hd.backup_status = function() return {status} end"))
+                .exec()
+                .unwrap();
+            render(lua, "backup").unwrap()
+        };
+        let r = backup(
+            &lua,
+            r#"{ state = "unconfigured", percent = 0, text = "", restic = false }"#,
+        );
+        assert_eq!(r.get::<String>("state").unwrap(), "normal");
+        assert!(
+            r.get::<String>("tooltip")
+                .unwrap()
+                .contains("non configurée")
+        );
+        let r = backup(
+            &lua,
+            r#"{ state = "running", percent = 0.42, text = "en cours", restic = true }"#,
+        );
+        assert_eq!(r.get::<String>("state").unwrap(), "active");
+        assert_eq!(r.get::<String>("text").unwrap(), "42 %");
+        assert!((r.get::<f64>("progress").unwrap() - 0.42).abs() < 1e-9);
+        let r = backup(
+            &lua,
+            r#"{ state = "failed", percent = 0, text = "Échec", restic = true }"#,
+        );
+        assert_eq!(r.get::<String>("state").unwrap(), "critical");
+        assert_eq!(r.get::<String>("tooltip").unwrap(), "Échec");
+        let r = backup(
+            &lua,
+            r#"{ state = "ok", percent = 0, text = "Dernière", restic = false }"#,
+        );
+        assert_eq!(
+            r.get::<String>("state").unwrap(),
+            "critical",
+            "restic absent"
+        );
+        assert!(r.get::<String>("tooltip").unwrap().contains("restic"));
+        for (st, want) in [
+            ("waiting", "warning"),
+            ("late", "warning"),
+            ("never", "warning"),
+            ("ok", "normal"),
+        ] {
+            let r = backup(
+                &lua,
+                &format!(r#"{{ state = "{st}", percent = 0, text = "t", restic = true }}"#),
+            );
+            assert_eq!(r.get::<String>("state").unwrap(), want, "{st}");
+        }
 
         // MLG-162 : GPU sur vfio-pci, sans processus ; sans passthrough, caché.
         lua.load(
