@@ -618,6 +618,113 @@ pub fn temps_de_lecture(s: f64) -> String {
     format_duration(Duration::from_secs_f64(s))
 }
 
+// Forme d'onde d'un son sans pochette (MLG-437) : ffmpeg décode le son en
+// mono, 8 bits, à basse fréquence, dans un fichier du cache ; ses crêtes,
+// réduites à `ONDE_BARRES` barres, sont gardées en cache (un octet par
+// barre) et dessinées aux couleurs du thème (pas une image de ffmpeg : ses
+// couleurs seraient figées au rendu).
+
+/// Barres de la forme d'onde.
+pub const ONDE_BARRES: usize = 120;
+/// Fréquence du décodage : assez pour les crêtes, peu de données.
+const ONDE_HZ: u32 = 4000;
+/// Durée décodée au plus (un son plus long : son début).
+const ONDE_MAX_S: u32 = 1800;
+
+/// Commande `ffmpeg` qui décode `src` en échantillons bruts dans `out`
+/// (mono, 8 bits non signés, [`ONDE_HZ`]).
+pub fn onde_args(src: &Path, out: &Path) -> Vec<std::ffi::OsString> {
+    let mut v: Vec<std::ffi::OsString> = ["-y", "-v", "error", "-i"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    v.push(src.into());
+    let hz = ONDE_HZ.to_string();
+    let max = ONDE_MAX_S.to_string();
+    v.extend(
+        ["-vn", "-ac", "1", "-ar", &hz, "-t", &max, "-f", "u8"]
+            .into_iter()
+            .map(std::ffi::OsString::from),
+    );
+    v.push(out.into());
+    v
+}
+
+/// Crêtes d'échantillons 8 bits non signés (silence à 128), en `n` barres
+/// de 0 à 1, rapportées à la plus haute (un son faible reste lisible) ;
+/// silence complet : des barres nulles ; aucun échantillon : rien.
+pub fn crêtes(échantillons: &[u8], n: usize) -> Vec<f32> {
+    if échantillons.is_empty() || n == 0 {
+        return Vec::new();
+    }
+    let n = n.min(échantillons.len());
+    let brutes: Vec<u8> = (0..n)
+        .map(|i| {
+            let (a, b) = (i * échantillons.len() / n, (i + 1) * échantillons.len() / n);
+            échantillons[a..b.max(a + 1)]
+                .iter()
+                .map(|&x| x.abs_diff(128))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let haut = brutes.iter().copied().max().unwrap_or(0);
+    if haut == 0 {
+        return vec![0.0; n];
+    }
+    brutes
+        .iter()
+        .map(|&b| f32::from(b) / f32::from(haut))
+        .collect()
+}
+
+/// Crêtes en octets, pour le cache.
+pub fn crêtes_en_octets(c: &[f32]) -> Vec<u8> {
+    c.iter()
+        .map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8)
+        .collect()
+}
+
+/// Crêtes relues du cache.
+pub fn crêtes_des_octets(o: &[u8]) -> Vec<f32> {
+    o.iter().map(|&b| f32::from(b) / 255.0).collect()
+}
+
+/// Fichier de cache de la forme d'onde d'un son.
+pub fn onde_cache_file(dir: &Path, src: &Path, mtime: i64, size: u64) -> PathBuf {
+    cache_file(dir, src, mtime, size).with_extension("onde")
+}
+
+/// Ce qui illustre un son (MLG-437) : sa pochette jointe (lue par ffmpeg),
+/// sinon l'image que le lecteur lui trouve (mpv prend aussi la pochette du
+/// dossier, `cover.jpg`), sinon sa forme d'onde, sinon l'icône du type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtSon {
+    Pochette,
+    PochetteDuLecteur,
+    Onde,
+    Icône,
+}
+
+pub fn art_du_son(pochette: bool, pochette_du_lecteur: bool, onde: bool) -> ArtSon {
+    match (pochette, pochette_du_lecteur, onde) {
+        (true, _, _) => ArtSon::Pochette,
+        (_, true, _) => ArtSon::PochetteDuLecteur,
+        (_, _, true) => ArtSon::Onde,
+        _ => ArtSon::Icône,
+    }
+}
+
+/// Barres de la forme d'onde déjà jouées à `position` sur `durée`.
+pub fn barres_jouées(n: usize, position: f64, durée: Option<f64>) -> usize {
+    match durée.filter(|d| d.is_finite() && *d > 0.0) {
+        Some(d) if position.is_finite() => {
+            ((position / d).clamp(0.0, 1.0) * n as f64).round() as usize
+        }
+        _ => 0,
+    }
+}
+
 /// Outil externe d'un aperçu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -1669,6 +1776,50 @@ mod tests {
         assert_eq!(i.duration, None);
         assert!(!i.cover);
         assert!(parse_ffprobe("pas du json").is_none());
+    }
+
+    /// MLG-437 : forme d'onde d'un son sans pochette.
+    #[test]
+    fn forme_d_onde() {
+        let a = onde_args(Path::new("/s.flac"), Path::new("/c/x.pcm"));
+        let a: Vec<String> = a.iter().map(|x| x.to_string_lossy().into_owned()).collect();
+        assert_eq!(a[..5], ["-y", "-v", "error", "-i", "/s.flac"]);
+        assert!(a.windows(2).any(|w| w == ["-ac", "1"]));
+        assert!(a.windows(2).any(|w| w == ["-f", "u8"]));
+        assert!(a.windows(2).any(|w| w == ["-t", "1800"]));
+        assert_eq!(a.last().map(String::as_str), Some("/c/x.pcm"));
+        // Crêtes par tranche, rapportées à la plus haute.
+        let mut é = vec![128u8; 400];
+        é[10] = 128 + 64; // tranche 0 : moitié de la plus haute
+        é[150] = 0; // tranche 1 : la plus haute (128)
+        é[399] = 128 - 32; // tranche 3 : un quart
+        let c = crêtes(&é, 4);
+        assert_eq!(c, [0.5, 1.0, 0.0, 0.25]);
+        // Silence, vide, moins d'échantillons que de barres.
+        assert_eq!(crêtes(&[128; 50], 4), [0.0; 4]);
+        assert!(crêtes(&[], 4).is_empty());
+        assert_eq!(crêtes(&[128, 255], 10).len(), 2);
+        // Le cache relit ce qu'il garde, à 1/255 près.
+        let relu = crêtes_des_octets(&crêtes_en_octets(&c));
+        assert!(relu.iter().zip(&c).all(|(a, b)| (a - b).abs() < 0.01));
+        let f = onde_cache_file(Path::new("/c"), Path::new("/s.flac"), 1, 2);
+        assert_eq!(f.extension().and_then(|e| e.to_str()), Some("onde"));
+        assert_ne!(f, cache_file(Path::new("/c"), Path::new("/s.flac"), 1, 2));
+        // Barres jouées selon la position.
+        assert_eq!(barres_jouées(120, 30.0, Some(60.0)), 60);
+        assert_eq!(barres_jouées(120, 90.0, Some(60.0)), 120);
+        assert_eq!(barres_jouées(120, 5.0, None), 0);
+        assert_eq!(barres_jouées(120, f64::NAN, Some(60.0)), 0);
+    }
+
+    /// MLG-437 : un son montre sa pochette, sinon celle du lecteur, sinon
+    /// sa forme d'onde, sinon l'icône.
+    #[test]
+    fn illustration_d_un_son() {
+        assert_eq!(art_du_son(true, true, true), ArtSon::Pochette);
+        assert_eq!(art_du_son(false, true, true), ArtSon::PochetteDuLecteur);
+        assert_eq!(art_du_son(false, false, true), ArtSon::Onde);
+        assert_eq!(art_du_son(false, false, false), ArtSon::Icône);
     }
 
     #[test]

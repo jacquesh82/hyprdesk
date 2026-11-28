@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 215] = [
+const SCENES: [&str; 216] = [
     "desktop",
     "typography",
     "icons",
@@ -255,6 +255,9 @@ const SCENES: [&str; 215] = [
     "coup-doeil-pdf",
     "coup-doeil-video",
     "coup-doeil-son",
+    // Coup d'œil (MLG-437) : un son sans pochette, sa forme d'onde jouée en
+    // partie.
+    "coup-doeil-onde",
     // Coup d'œil : le menu « Ouvrir avec… » d'un code source.
     "coup-doeil-ouvrir-avec",
     // Coup d'œil (MLG-436) : une page HTML rendue par Firefox, image et CSS
@@ -1656,6 +1659,7 @@ impl Preview {
                 "coup-doeil-pdf" => quicklook_sample("pdf"),
                 "coup-doeil-video" => Some(root.join("assets/greeter/fond.mp4")),
                 "coup-doeil-son" => quicklook_sample("mp3"),
+                "coup-doeil-onde" => quicklook_sample("flac"),
                 "coup-doeil-page" | "coup-doeil-page-source" => quicklook_sample("html"),
                 "coup-doeil-document" => quicklook_sample("fodt"),
                 _ => None,
@@ -1684,33 +1688,39 @@ impl Preview {
                     // Un son ou une vidéo qui lit (MLG-437) : la barre des
                     // commandes, à mi-course, la vignette tenant lieu d'image.
                     média: super::quicklook::Média {
-                        lecture: matches!(scene, "coup-doeil-video" | "coup-doeil-son").then(
-                            || super::quicklook::Lecture {
-                                demande: super::quicklook::Demande {
-                                    chemin: p.clone(),
-                                    numéro: 0,
-                                    boîte: (784, 444),
-                                    volume: 60.0,
-                                    muet: false,
-                                },
-                                commandes: None,
-                                état: Some(crate::media_player::État {
-                                    prêt: true,
-                                    durée: Some(if scene == "coup-doeil-son" {
-                                        3.0
-                                    } else {
-                                        12.0
-                                    }),
-                                    position: if scene == "coup-doeil-son" { 1.2 } else { 4.6 },
-                                    pause: scene == "coup-doeil-son",
-                                    volume: 60.0,
-                                    ..Default::default()
-                                }),
-                                trame: None,
-                                arrêté: false,
-                                glisse: None,
+                        lecture: matches!(
+                            scene,
+                            "coup-doeil-video" | "coup-doeil-son" | "coup-doeil-onde"
+                        )
+                        .then(|| super::quicklook::Lecture {
+                            demande: super::quicklook::Demande {
+                                chemin: p.clone(),
+                                numéro: 0,
+                                boîte: (784, 444),
+                                volume: 60.0,
+                                muet: false,
                             },
-                        ),
+                            commandes: None,
+                            état: Some(crate::media_player::État {
+                                prêt: true,
+                                durée: Some(match scene {
+                                    "coup-doeil-son" => 3.0,
+                                    "coup-doeil-onde" => 8.0,
+                                    _ => 12.0,
+                                }),
+                                position: match scene {
+                                    "coup-doeil-son" => 1.2,
+                                    "coup-doeil-onde" => 3.1,
+                                    _ => 4.6,
+                                },
+                                pause: scene == "coup-doeil-son",
+                                volume: 60.0,
+                                ..Default::default()
+                            }),
+                            trame: None,
+                            arrêté: false,
+                            glisse: None,
+                        }),
                         volume: 60.0,
                         muet: false,
                     },
@@ -5081,6 +5091,30 @@ fn quicklook_sample(ext: &str) -> Option<std::path::PathBuf> {
             std::fs::write(&out, SAMPLE_HTML).ok()?;
         }
         "fodt" => std::fs::write(&out, SAMPLE_FODT).ok()?,
+        // Un son sans pochette (MLG-437) : sa forme d'onde ; une amplitude
+        // qui ondule, pour qu'elle se lise.
+        "flac" => {
+            let made = std::process::Command::new("ffmpeg")
+                .args([
+                    "-y",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "aevalsrc=sin(2*PI*220*t)*(0.15+0.85*abs(sin(2*PI*0.4*t))*exp(-0.08*t)):d=8",
+                    "-metadata",
+                    "title=Marée basse",
+                    "-metadata",
+                    "artist=hyprdesk",
+                ])
+                .arg(&out)
+                .status()
+                .is_ok_and(|s| s.success());
+            if !made {
+                std::fs::write(&out, b"").ok()?;
+            }
+        }
         _ => {
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
             let made = std::process::Command::new("ffmpeg")

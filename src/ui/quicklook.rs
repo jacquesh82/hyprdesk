@@ -191,6 +191,8 @@ pub struct Content {
     pub media: Option<ql::MediaInfo>,
     /// Page HTML : son rendu ; `body` garde la source colorée.
     pub page: Option<Page>,
+    /// Son sans pochette : ses crêtes, de 0 à 1 (MLG-437).
+    pub onde: Option<Arc<Vec<f32>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -319,6 +321,7 @@ pub fn load_tant_que(
         default_app: None,
         media: None,
         page: None,
+        onde: None,
     };
     let Ok(meta) = std::fs::metadata(path) else {
         c.body = Body::Missing;
@@ -452,6 +455,10 @@ pub fn load_tant_que(
                     )
                 });
             }
+            // Un son sans pochette : sa forme d'onde (MLG-437).
+            if c.kind == Kind::Audio && thumb.is_none() && present("ffmpeg") {
+                c.onde = onde(path, &meta, garder).map(Arc::new);
+            }
             match (c.kind, thumb) {
                 (Kind::Audio, cover) => Body::Audio(cover),
                 (_, Some(h)) => Body::Image(h),
@@ -483,7 +490,7 @@ pub fn load_tant_que(
             ));
         }
     }
-    if matches!(c.body, Body::Facts | Body::Dir(_) | Body::Audio(None)) {
+    if matches!(c.body, Body::Facts | Body::Dir(_) | Body::Audio(None)) && c.onde.is_none() {
         c.icon = crate::launch::file_image(path, icon_theme, ICON);
     }
     c
@@ -515,6 +522,7 @@ pub fn fiche(path: &Path, icon_theme: Option<&str>, note: String) -> Content {
         default_app: None,
         media: None,
         page: None,
+        onde: None,
     }
 }
 
@@ -792,6 +800,30 @@ fn thumbnail(
         ql::prune_cache(&dir);
     }
     still_image(&out)
+}
+
+/// Forme d'onde d'un son (MLG-437) : ses crêtes, reprises du cache si le
+/// fichier n'a pas changé ; sinon décodé par ffmpeg (abandonné avec
+/// l'aperçu), réduit, gardé. `None` : illisible, ou silence complet.
+fn onde(path: &Path, meta: &std::fs::Metadata, garder: &dyn Fn() -> bool) -> Option<Vec<f32>> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = ql::cache_dir();
+    let out = ql::onde_cache_file(&dir, path, meta.mtime(), meta.len());
+    if let Ok(o) = std::fs::read(&out) {
+        return Some(ql::crêtes_des_octets(&o)).filter(|c| c.iter().any(|x| *x > 0.0));
+    }
+    std::fs::create_dir_all(&dir).ok()?;
+    let brut = out.with_extension("u8");
+    let lu = ql::run_tool_tant_que("ffmpeg", &ql::onde_args(path, &brut), TOOL_LIMIT, garder)
+        .and_then(|_| std::fs::read(&brut).ok());
+    let _ = std::fs::remove_file(&brut);
+    let c = ql::crêtes(&lu?, ql::ONDE_BARRES);
+    if c.is_empty() {
+        return None;
+    }
+    let _ = std::fs::write(&out, ql::crêtes_en_octets(&c));
+    ql::prune_cache(&dir);
+    Some(c).filter(|c| c.iter().any(|x| *x > 0.0))
 }
 
 /// Les 4 premiers Kio d'un fichier ordinaire.
@@ -2093,21 +2125,55 @@ impl App {
             }
             Body::Dir(st) => self.quicklook_sheet(c, Some(dir_line(st)), fg, dim, a),
             Body::Audio(cover) => {
+                // Ce que le lecteur en dit (MLG-437) complète ffprobe : titre
+                // et artiste, pochette trouvée par mpv, position.
+                let lecture = q
+                    .média
+                    .lecture
+                    .as_ref()
+                    .filter(|l| l.demande.chemin == c.path);
+                let état = lecture.and_then(|l| l.état.as_ref());
                 let info = c.media.clone().unwrap_or_default();
-                let title = info.title.clone().unwrap_or_else(|| c.name.clone());
-                let by: Vec<String> = [info.artist.clone(), info.album.clone()]
-                    .into_iter()
-                    .flatten()
-                    .collect();
-                let art: Element<'a, Msg> = match cover {
-                    Some(h) => image(h.clone())
+                let title = info
+                    .title
+                    .clone()
+                    .or_else(|| état.and_then(|é| é.titre.clone()))
+                    .unwrap_or_else(|| c.name.clone());
+                let artist = info
+                    .artist
+                    .clone()
+                    .or_else(|| état.and_then(|é| é.artiste.clone()));
+                let by: Vec<String> = [artist, info.album.clone()].into_iter().flatten().collect();
+                let trame = lecture
+                    .filter(|l| l.état.as_ref().is_some_and(|é| é.pochette))
+                    .and_then(|l| l.trame.as_ref());
+                let art: Element<'a, Msg> = match (
+                    ql::art_du_son(cover.is_some(), trame.is_some(), c.onde.is_some()),
+                    cover,
+                    trame,
+                ) {
+                    (ql::ArtSon::Pochette, Some(h), _) => image(h.clone())
                         .width(240)
                         .height(240)
                         .content_fit(iced::ContentFit::Cover)
                         .opacity(a)
                         .border_radius(super::design::SMALL_RADIUS)
                         .into(),
-                    None => self.quicklook_icon(c, fg, a),
+                    (ql::ArtSon::PochetteDuLecteur, _, Some(t)) => {
+                        container(t.view_contain(a)).width(240).height(240).into()
+                    }
+                    (ql::ArtSon::Onde, ..) => {
+                        let crêtes = c.onde.clone().unwrap_or_default();
+                        let position = lecture
+                            .and_then(|l| l.glisse)
+                            .or(état.map(|é| é.position))
+                            .unwrap_or(0.0);
+                        let durée = état
+                            .and_then(|é| é.durée)
+                            .or(info.duration.map(|d| d.as_secs_f64()));
+                        onde_vue(&crêtes, position, durée, fg, accent, a)
+                    }
+                    _ => self.quicklook_icon(c, fg, a),
                 };
                 let mut col = column![
                     art,
@@ -2195,6 +2261,37 @@ impl App {
             }
         }
     }
+}
+
+/// Forme d'onde d'un son (MLG-437) : une barre par crête, centrée ; les
+/// barres déjà jouées à l'accent du thème, les autres estompées.
+fn onde_vue<'a>(
+    crêtes: &[f32],
+    position: f64,
+    durée: Option<f64>,
+    fg: Color,
+    accent: Color,
+    a: f32,
+) -> Element<'a, Msg> {
+    const HAUT: f32 = 120.0;
+    let jouées = ql::barres_jouées(crêtes.len(), position, durée);
+    let reste = Color { a: 0.32 * a, ..fg };
+    let barres = row(crêtes.iter().enumerate().map(|(i, &x)| {
+        let teinte = if i < jouées { accent } else { reste };
+        container(iced::widget::Space::new())
+            .width(Length::Fill)
+            .height((x.clamp(0.0, 1.0) * HAUT).max(2.0))
+            .style(move |_| container::Style {
+                background: Some(teinte.into()),
+                border: Border::default().rounded(1.5),
+                ..Default::default()
+            })
+            .into()
+    }))
+    .spacing(2)
+    .height(HAUT)
+    .align_y(Alignment::Center);
+    container(barres).max_width(560).width(Length::Fill).into()
 }
 
 /// Pied de la carte : taille, date, emplacement.
