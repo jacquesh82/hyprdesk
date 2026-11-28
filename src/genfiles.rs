@@ -314,6 +314,17 @@ pub fn render_with(cfg: &Config, pack: Option<&PackHypr>) -> Vec<(&'static str, 
                         body += &format!("hl.env(\"{k}\", \"{v}\")\n");
                     }
                 }
+                // Bureau XDG (MLG-421) : hyprdesk nommé, quel que soit le
+                // gestionnaire de connexion, avant l'import dans systemd et
+                // D-Bus du bloc `hyprland.start`.
+                if let Some((k, v)) = crate::xdg_desktop::env_line(&hypr.env) {
+                    body += &format!(
+                        "\n-- {}\nhl.env(\"{k}\", \"{v}\")\n",
+                        crate::i18n::tr(
+                            "Bureau XDG : le dialogue de fichiers, les portails et les applications par défaut de hyprdesk, session « hyprdesk » ou Hyprland"
+                        )
+                    );
+                }
                 if !hypr.env.is_empty() {
                     body += &format!("\n-- {}\n", crate::i18n::tr("Variables d'environnement"));
                     for (k, v) in &hypr.env {
@@ -410,6 +421,10 @@ pub fn render_with(cfg: &Config, pack: Option<&PackHypr>) -> Vec<(&'static str, 
                 body += &config_block(
                     "Mise à l'échelle homogène (Réglages → Écrans) : fenêtres X11 sans étirement ; vos réglages, plus bas, gagnent",
                     &crate::scaling::system_options(scaling.as_ref(), &opts),
+                );
+                body += &config_block(
+                    "Bureau XDG posé par hyprdesk (env.lua) : sans l'avertissement « géré de l'extérieur » de Hyprland ; vos réglages, plus bas, gagnent",
+                    &crate::xdg_desktop::system_options(&hypr.env, &opts),
                 );
                 body += &config_block("Comportement, curseur, raccourcis, rendu", &opts);
                 if hypr.permissions.iter().any(|p| !p.target.trim().is_empty()) {
@@ -656,6 +671,28 @@ mod tests {
         let b = with_inputs_block(&a, &block);
         assert_eq!(a, b, "bloc remplacé, pas ajouté");
         assert!(a.starts_with(inputs.trim_end()));
+    }
+
+    #[test]
+    fn bureau_xdg_pose_par_env_lua() {
+        // MLG-421 : hyprdesk nommé sans dépendre du greeter.
+        let files: BTreeMap<_, _> = render(&Config::default()).into_iter().collect();
+        assert!(
+            files["env"].contains("hl.env(\"XDG_CURRENT_DESKTOP\", \"hyprdesk:Hyprland\")"),
+            "{}",
+            files["env"]
+        );
+        assert!(files["system"].contains("disable_xdg_env_checks = true,"));
+        // Choix explicite : sa ligne seule, sans l'option.
+        let mut cfg = Config::default();
+        cfg.general
+            .hypr
+            .env
+            .push(("XDG_CURRENT_DESKTOP".into(), "Hyprland".into()));
+        let files: BTreeMap<_, _> = render(&cfg).into_iter().collect();
+        assert_eq!(files["env"].matches("XDG_CURRENT_DESKTOP").count(), 1);
+        assert!(files["env"].contains("hl.env(\"XDG_CURRENT_DESKTOP\", \"Hyprland\")"));
+        assert!(!files["system"].contains("disable_xdg_env_checks"));
     }
 
     #[test]

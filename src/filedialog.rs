@@ -630,7 +630,7 @@ fn bureaux(v: &str) -> Vec<String> {
 
 /// Environnement du portail en cours (processus principal du service
 /// `xdg-desktop-portal`) ; `None` s'il ne tourne pas.
-fn portail_en_cours() -> Option<Vec<(String, String)>> {
+pub fn portail_en_cours() -> Option<Vec<(String, String)>> {
     let out = std::process::Command::new("systemctl")
         .args([
             "--user",

@@ -155,6 +155,8 @@ pub struct Settings {
     pub autostart: bool,
     /// Le menu global est actif (réglage et suivi du focus, MLG-418).
     pub global_menu: bool,
+    /// `env.lua` porte la ligne XDG_CURRENT_DESKTOP de hyprdesk (MLG-421).
+    pub env_lua: bool,
 }
 
 /// Relevé de la session.
@@ -259,7 +261,25 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
         false,
         bus_holder(dbus, "org.a11y.Bus").await,
     ));
-    out.push(mime_service(&crate::autostart::current_desktops()));
+    // Bureau XDG (MLG-421) : la valeur que reçoivent les services et les
+    // applications activés (systemd), d'où elle vient, si le démon l'a
+    // réparée. Les applications par défaut se jugent sur la même.
+    let systemd = crate::xdg_desktop::systemd_value();
+    out.push(crate::xdg_desktop::service(
+        crate::xdg_desktop::read_record().as_ref(),
+        systemd.as_deref(),
+        settings.env_lua,
+        std::env::var("XDG_SESSION_DESKTOP").ok().as_deref(),
+    ));
+    let desktops = match &systemd {
+        Some(v) => v
+            .split(':')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect(),
+        None => crate::autostart::current_desktops(),
+    };
+    out.push(mime_service(&desktops));
     out.push(autostart_service(settings.autostart));
     out
 }
@@ -280,7 +300,7 @@ pub fn mime_service(desktops: &[String]) -> Service {
         },
         note: (!read).then(|| {
             crate::tr!(
-                "XDG_CURRENT_DESKTOP={d} : les applications ne lisent pas hyprdesk-mimeapps.list (session « hyprdesk » à la connexion)",
+                "XDG_CURRENT_DESKTOP={d} : les applications ne lisent pas hyprdesk-mimeapps.list (voir « Bureau XDG »)",
                 d = desktops.join(":")
             )
             .to_string()

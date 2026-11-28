@@ -123,6 +123,14 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
     // HYPRDESK_* de la palette publiée, héritées par tout ce que le démon
     // lance cette session. Avant tout fil.
     hyprdesk::theme_engine::env::inject_session();
+    // Bureau XDG (MLG-421) : XDG_CURRENT_DESKTOP nomme hyprdesk, session
+    // « hyprdesk » ou Hyprland ordinaire. L'environnement du démon est
+    // réparé ici, avant tout fil ; systemd, D-Bus, Hyprland et le portail
+    // une fois le verrou pris. Un choix explicite (hypr.env) reste.
+    let bureau_explicite = config::lua::load_settings_only(&path)
+        .ok()
+        .and_then(|c| hyprdesk::xdg_desktop::explicit(&c.general.hypr.env).map(str::to_string));
+    let (bureau_vu, bureau_plan) = hyprdesk::xdg_desktop::prepare(bureau_explicite);
     // Hyprland trop ancien : rien ne lui est envoyé (un raccourci posé par
     // hyprctl eval fait planter la 0.56). Code 75 : systemd ne relance pas.
     if let Some((a, b, c)) = hypr::running_version()
@@ -194,6 +202,29 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             return ExitCode::SUCCESS;
         }
     };
+    let bureau = hyprdesk::xdg_desktop::repair(&bureau_vu, bureau_plan.as_ref());
+    if !bureau.repaired.is_empty() {
+        tracing::info!(
+            "{}",
+            hyprdesk::tr!(
+                "XDG_CURRENT_DESKTOP réparée ({v}, reçue : {r}) : {t}",
+                v = bureau.value.clone(),
+                r = bureau.received.clone(),
+                t = bureau
+                    .repaired
+                    .iter()
+                    .map(|t| t.label())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        );
+    }
+    for f in &bureau.failures {
+        tracing::warn!(
+            "{}",
+            hyprdesk::tr!("XDG_CURRENT_DESKTOP : {f}", f = f.clone())
+        );
+    }
     // Arrêt brutal précédent, bureau affiché : on rend les raccourcis.
     let left = hypr::current_submap();
     if left == hypr::SUBMAP || left == hypr::CAPTURE_SUBMAP {
@@ -1992,6 +2023,7 @@ fn main() -> ExitCode {
                         c.bar.map(|b| b.global_menu).unwrap_or_default(),
                         hyprdesk::globalmenu::follow_mouse(),
                     ),
+                    env_lua: hyprdesk::xdg_desktop::env_lua_has_line(&config_path),
                 })
                 .unwrap_or_default();
             println!("\n{}", block_on(hyprdesk::fdo_services::rapport(fdo)));

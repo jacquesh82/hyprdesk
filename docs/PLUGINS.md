@@ -206,6 +206,18 @@ de notification, l'agent polkit, le Secret Service, les interfaces du
 portail, le menu global, AT-SPI, les applications par défaut et le
 démarrage XDG.
 
+**Bureau XDG** (cœur, `src/xdg_desktop.rs`, MLG-421) : `XDG_CURRENT_DESKTOP`
+nomme hyprdesk, hyprdesk lancé dans une session Hyprland ordinaire comme
+session « hyprdesk », quel que soit le gestionnaire de connexion. `env.lua`
+pose `hyprdesk:Hyprland` avant l'import dans systemd et D-Bus (et
+`system.lua` tait l'avertissement « géré de l'extérieur » de Hyprland) ; au
+démarrage, le démon répare une valeur qui ne nomme pas hyprdesk : son
+environnement, celui de systemd et de D-Bus, celui de Hyprland (applications
+lancées), et relance le portail s'il tourne avec une valeur fausse. Un choix
+explicite (`XDG_CURRENT_DESKTOP` dans `hypr.env`) n'est jamais touché. La
+ligne « Bureau XDG » de `hyprdesk doctor` dit d'où vient la valeur et ce qui
+a été réparé.
+
 ## 1. Paquets de réglages
 
 ### Contrat

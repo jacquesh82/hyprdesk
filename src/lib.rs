@@ -106,6 +106,7 @@ pub mod voice;
 pub mod wallpaper_fx;
 pub mod widgets;
 pub mod windows;
+pub mod xdg_desktop;
 pub mod zones;
 
 // Traductions : `crate::tr!` et `crate::i18n` partout dans le code.
