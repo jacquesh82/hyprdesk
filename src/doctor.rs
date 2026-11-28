@@ -226,7 +226,31 @@ pub const DEPS: &[Dep] = &[
         name: "tesseract",
         probe: Probe::Program(&["tesseract"]),
         package: "tesseract",
-        feature: "Texte en direct : copier le texte d'une capture (OCR ; données tesseract-data-fra, -eng)",
+        feature: "Texte en direct : copier le texte d'une capture (OCR)",
+        essential: false,
+    },
+    Dep {
+        name: "tesseract-fra",
+        probe: Probe::File(&[
+            "/usr/share/tessdata/fra.traineddata",
+            "/usr/share/tesseract/tessdata/fra.traineddata",
+            "/usr/share/tesseract-ocr/5/tessdata/fra.traineddata",
+            "/usr/share/tesseract-ocr/4.00/tessdata/fra.traineddata",
+        ]),
+        package: "tesseract-data-fra",
+        feature: "Texte en direct : lecture du français",
+        essential: false,
+    },
+    Dep {
+        name: "tesseract-eng",
+        probe: Probe::File(&[
+            "/usr/share/tessdata/eng.traineddata",
+            "/usr/share/tesseract/tessdata/eng.traineddata",
+            "/usr/share/tesseract-ocr/5/tessdata/eng.traineddata",
+            "/usr/share/tesseract-ocr/4.00/tessdata/eng.traineddata",
+        ]),
+        package: "tesseract-data-eng",
+        feature: "Texte en direct : lecture de l'anglais",
         essential: false,
     },
     Dep {
