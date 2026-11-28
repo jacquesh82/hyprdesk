@@ -438,6 +438,95 @@ pub fn results(
     out
 }
 
+// --- Filtres offerts (MLG-414) -------------------------------------------------
+
+/// Nom (français, clé du catalogue) du filtre qui laisse tout passer.
+pub const ALL_FILES: &str = "Tous les fichiers";
+
+/// Types offerts après « Tous les fichiers », dans l'ordre du menu : nom
+/// (clé du catalogue), catégorie de l'index `:f` (ses extensions), type MIME
+/// majeur quand il n'y en a qu'un.
+pub const KINDS: &[(&str, u8, Option<&str>)] = {
+    use crate::fileindex::index::{CAT_ARCHIVES, CAT_AUDIO, CAT_DOCUMENTS, CAT_IMAGES, CAT_VIDEOS};
+    &[
+        ("Images", CAT_IMAGES, Some("image")),
+        ("Documents", CAT_DOCUMENTS, None),
+        ("Vidéos", CAT_VIDEOS, Some("video")),
+        ("Sons", CAT_AUDIO, Some("audio")),
+        ("Archives", CAT_ARCHIVES, None),
+    ]
+};
+
+impl Filter {
+    /// Le filtre laisse tout passer : sans règle, ou avec `*`, `*/*`.
+    pub fn accepts_all(&self) -> bool {
+        self.rules.is_empty()
+            || self.rules.iter().any(|r| match r {
+                Rule::Glob(g) => g == "*",
+                Rule::Mime(m) => matches!(m.trim(), "*" | "*/*"),
+            })
+    }
+}
+
+/// Filtre d'un type de [`KINDS`] : le type MIME majeur, puis un motif par
+/// extension de sa catégorie.
+pub fn kind_filter(name: String, cat: u8, major: Option<&str>) -> Filter {
+    let mut rules: Vec<Rule> = major
+        .map(|m| Rule::Mime(format!("{m}/*")))
+        .into_iter()
+        .collect();
+    rules.extend(
+        crate::fileindex::index::extensions_de(cat)
+            .iter()
+            .map(|e| Rule::Glob(format!("*.{e}"))),
+    );
+    Filter { name, rules }
+}
+
+/// Filtres du menu : ceux de l'application d'abord (leurs indices ne
+/// bougent pas : son filtre de départ reste choisi), puis « Tous les
+/// fichiers » et les types de [`KINDS`], nommés par `tr`. Un filtre offert
+/// déjà par l'application n'est pas répété : même nom (traduit ou non), ou,
+/// pour « Tous les fichiers », un filtre qui laisse tout passer. En choix de
+/// dossier, rien n'est ajouté : la liste ne montre que des dossiers.
+pub fn offered_filters(
+    app: &[Filter],
+    directory: bool,
+    tr: impl Fn(&str) -> String,
+) -> Vec<Filter> {
+    let mut out = app.to_vec();
+    if directory {
+        return out;
+    }
+    let taken = |key: &str, shown: &str| {
+        app.iter().any(|f| {
+            let n = f.name.trim().to_lowercase();
+            n == key.to_lowercase() || n == shown.to_lowercase()
+        })
+    };
+    let all = tr(ALL_FILES);
+    if !taken(ALL_FILES, &all) && !app.iter().any(Filter::accepts_all) {
+        out.push(Filter {
+            name: all,
+            rules: vec![Rule::Glob("*".into())],
+        });
+    }
+    for (key, cat, major) in KINDS {
+        let shown = tr(key);
+        if !taken(key, &shown) {
+            out.push(kind_filter(shown, *cat, *major));
+        }
+    }
+    out
+}
+
+/// Filtre rendu au portail (`current_filter`) : celui qui est choisi, sauf
+/// « tout » quand l'application n'avait demandé aucun filtre (rien n'a été
+/// restreint, rien à lui dire).
+pub fn reply_filter(asked: &[Filter], chosen: Option<Filter>) -> Option<Filter> {
+    chosen.filter(|f| !asked.is_empty() || !f.accepts_all())
+}
+
 // --- Enregistrement ----------------------------------------------------------
 
 /// Nom d'enregistrement refusé.
@@ -1027,6 +1116,128 @@ mod tests {
         // Sans choix ni filtre : `uris` seul.
         let r = results(&[], &[], None);
         assert_eq!(r.len(), 1);
+    }
+
+    fn en(s: &str) -> String {
+        match s {
+            "Tous les fichiers" => "All files",
+            "Vidéos" => "Videos",
+            "Sons" => "Sounds",
+            o => o,
+        }
+        .to_string()
+    }
+
+    fn names(f: &[Filter]) -> Vec<&str> {
+        f.iter().map(|f| f.name.as_str()).collect()
+    }
+
+    #[test]
+    fn filtres_offerts_sans_filtre_de_l_application() {
+        let f = offered_filters(&[], false, en);
+        assert_eq!(
+            names(&f),
+            [
+                "All files",
+                "Images",
+                "Documents",
+                "Videos",
+                "Sounds",
+                "Archives"
+            ]
+        );
+        // Le premier, choisi d'office, laisse tout passer.
+        assert!(f[0].accepts_all() && f[0].accepts(".cache", None));
+        let by = |n: &str| f.iter().find(|x| x.name == n).unwrap();
+        // Types MIME ou extensions de l'index `:f`.
+        assert!(by("Images").accepts("photo.JPG", None));
+        assert!(by("Images").accepts("sans-extension", Some("image/png")));
+        assert!(!by("Images").accepts("film.mkv", Some("video/x-matroska")));
+        assert!(by("Documents").accepts("rapport.pdf", Some("application/pdf")));
+        assert!(by("Documents").accepts("notes.md", None));
+        assert!(!by("Documents").accepts("main.rs", Some("text/rust")));
+        assert!(by("Videos").accepts("film.mkv", None));
+        assert!(by("Sounds").accepts("x", Some("audio/ogg")));
+        assert!(by("Sounds").accepts("chant.flac", None));
+        assert!(by("Archives").accepts("src.tar.gz", Some("application/gzip")));
+        assert!(!by("Archives").accepts("photo.png", Some("image/png")));
+        // Chaque nom offert est au catalogue anglais.
+        for n in std::iter::once(ALL_FILES).chain(KINDS.iter().map(|k| k.0)) {
+            assert!(crate::i18n::has_english(n), "{n}");
+        }
+        // En choix de dossier : rien d'ajouté.
+        assert!(offered_filters(&[], true, en).is_empty());
+    }
+
+    #[test]
+    fn filtres_offerts_apres_ceux_de_l_application() {
+        let app = vec![Filter::from_wire(pdf()), Filter::from_wire(images())];
+        let f = offered_filters(&app, false, en);
+        // Les siens d'abord, aux mêmes indices ; « Images » n'est pas répété.
+        assert_eq!(
+            names(&f),
+            [
+                "PDF",
+                "Images",
+                "All files",
+                "Documents",
+                "Videos",
+                "Sounds",
+                "Archives"
+            ]
+        );
+        assert_eq!(f[1], app[1]);
+        // Son filtre de départ reste celui qui est choisi.
+        let mut o = HashMap::new();
+        o.insert("filters".into(), ov(vec![pdf(), images()]));
+        o.insert("current_filter".into(), ov(images()));
+        let r = Request::parse(Method::Open, "", "", "", &o);
+        let f = offered_filters(&r.filters, false, en);
+        assert_eq!(f[r.current_filter.unwrap()].name, "Images");
+        // Un « tout » de l'application (nom à elle) remplace le nôtre ; un
+        // nom déjà offert, même en français, n'est pas répété.
+        let app = vec![
+            Filter::from_wire(("Everything".into(), vec![(0, "*".into())])),
+            Filter::from_wire(("vidéos".into(), vec![(1, "video/*".into())])),
+        ];
+        assert_eq!(
+            names(&offered_filters(&app, false, en)),
+            [
+                "Everything",
+                "vidéos",
+                "Images",
+                "Documents",
+                "Sounds",
+                "Archives"
+            ]
+        );
+        // En choix de dossier : ceux de l'application seuls.
+        assert_eq!(
+            names(&offered_filters(&app, true, en)),
+            ["Everything", "vidéos"]
+        );
+    }
+
+    #[test]
+    fn filtre_rendu_au_portail() {
+        let f = offered_filters(&[], false, en);
+        let (all, img) = (f[0].clone(), f[1].clone());
+        // Sans filtre demandé : « tout » n'est pas rendu, un type l'est.
+        assert_eq!(reply_filter(&[], Some(all.clone())), None);
+        assert_eq!(reply_filter(&[], Some(img.clone())), Some(img.clone()));
+        assert_eq!(reply_filter(&[], None), None);
+        // Avec ses filtres : le choisi, même « tout » ou un type ajouté.
+        let app = vec![Filter::from_wire(pdf())];
+        assert_eq!(reply_filter(&app, Some(all.clone())), Some(all));
+        assert_eq!(reply_filter(&app, Some(img.clone())), Some(img.clone()));
+        // Et la réponse le porte, tel quel.
+        let r = results(
+            &[PathBuf::from("/a.png")],
+            &[],
+            reply_filter(&[], Some(img.clone())).as_ref(),
+        );
+        let cf: WireFilter = r["current_filter"].try_clone().unwrap().try_into().unwrap();
+        assert_eq!(Filter::from_wire(cf), img);
     }
 
     #[test]

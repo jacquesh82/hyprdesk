@@ -53,6 +53,64 @@ pub fn categorie_code(nom: &str) -> Option<u8> {
         .map(|(c, _)| *c)
 }
 
+/// Extensions (en minuscules) de chaque catégorie nommée, hors
+/// [`CAT_AUTRES`] : la seule source de [`categorie_de`], reprise par les
+/// filtres du dialogue de fichiers (MLG-414).
+pub const EXTENSIONS: &[(u8, &[&str])] = &[
+    (
+        CAT_DOCUMENTS,
+        &[
+            "pdf", "doc", "docx", "odt", "ods", "odp", "rtf", "txt", "md", "markdown", "csv",
+            "tsv", "xls", "xlsx", "ppt", "pptx", "epub", "mobi", "djvu", "tex", "bib", "abw",
+            "pages",
+        ],
+    ),
+    (
+        CAT_IMAGES,
+        &[
+            "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tif", "tiff", "heic", "heif",
+            "avif", "jxl", "raw", "cr2", "nef", "psd", "xcf", "ai", "ico",
+        ],
+    ),
+    (
+        CAT_VIDEOS,
+        &[
+            "mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "mpg", "mpeg", "m4v", "ts", "ogv",
+            "3gp",
+        ],
+    ),
+    (
+        CAT_PROGRAMMES,
+        &[
+            "exe", "msi", "appimage", "deb", "rpm", "pkg", "dmg", "bin", "elf", "apk", "com",
+            "bat", "cmd", "app", "snap", "so", "dll",
+        ],
+    ),
+    (
+        CAT_AUDIO,
+        &[
+            "mp3", "flac", "ogg", "wav", "m4a", "opus", "aac", "wma", "mid", "midi", "aiff",
+        ],
+    ),
+    (
+        CAT_ARCHIVES,
+        &[
+            "zip", "tar", "gz", "bz2", "xz", "zst", "7z", "rar", "iso", "img", "cab", "jar", "tgz",
+            "tbz2",
+        ],
+    ),
+];
+
+/// Extensions de la catégorie `cat` ([`EXTENSIONS`]) ; aucune pour
+/// [`CAT_AUTRES`] ou un code inconnu.
+pub fn extensions_de(cat: u8) -> &'static [&'static str] {
+    EXTENSIONS
+        .iter()
+        .find(|(c, _)| *c == cat)
+        .map(|(_, e)| *e)
+        .unwrap_or(&[])
+}
+
 /// La catégorie d'un nom de fichier (dossiers et liens : jamais appelé —
 /// pas de catégorie). Sans extension connue : [`CAT_AUTRES`].
 pub fn categorie_de(nom: &str) -> u8 {
@@ -60,24 +118,11 @@ pub fn categorie_de(nom: &str) -> u8 {
         Some(i) => nom[i + 1..].to_lowercase(),
         None => return CAT_AUTRES,
     };
-    match ext.as_str() {
-        "pdf" | "doc" | "docx" | "odt" | "ods" | "odp" | "rtf" | "txt" | "md" | "markdown"
-        | "csv" | "tsv" | "xls" | "xlsx" | "ppt" | "pptx" | "epub" | "mobi" | "djvu" | "tex"
-        | "bib" | "abw" | "pages" => CAT_DOCUMENTS,
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "tif" | "tiff" | "heic"
-        | "heif" | "avif" | "jxl" | "raw" | "cr2" | "nef" | "psd" | "xcf" | "ai" | "ico" => {
-            CAT_IMAGES
-        }
-        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" | "flv" | "mpg" | "mpeg" | "m4v" | "ts"
-        | "ogv" | "3gp" => CAT_VIDEOS,
-        "exe" | "msi" | "appimage" | "deb" | "rpm" | "pkg" | "dmg" | "bin" | "elf" | "apk"
-        | "com" | "bat" | "cmd" | "app" | "snap" | "so" | "dll" => CAT_PROGRAMMES,
-        "mp3" | "flac" | "ogg" | "wav" | "m4a" | "opus" | "aac" | "wma" | "mid" | "midi"
-        | "aiff" => CAT_AUDIO,
-        "zip" | "tar" | "gz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "iso" | "img" | "cab"
-        | "jar" | "tgz" | "tbz2" => CAT_ARCHIVES,
-        _ => CAT_AUTRES,
-    }
+    EXTENSIONS
+        .iter()
+        .find(|(_, e)| e.contains(&ext.as_str()))
+        .map(|(c, _)| *c)
+        .unwrap_or(CAT_AUTRES)
 }
 
 /// Un résultat de recherche, servi au lanceur.
@@ -765,6 +810,15 @@ mod tests {
         assert_eq!(categorie_de("archive.tar.gz"), CAT_ARCHIVES); // dernier suffixe
         assert_eq!(categorie_de("Makefile"), CAT_AUTRES);
         assert_eq!(categorie_de("inconnu.xyz"), CAT_AUTRES);
+        // Chaque extension n'appartient qu'à une catégorie, et y revient.
+        for (cat, exts) in EXTENSIONS {
+            assert_eq!(extensions_de(*cat), *exts);
+            for e in *exts {
+                assert_eq!(categorie_de(&format!("x.{e}")), *cat, "{e}");
+                assert_eq!(*e, e.to_lowercase(), "{e}");
+            }
+        }
+        assert!(extensions_de(CAT_AUTRES).is_empty());
     }
 
     #[test]

@@ -32,7 +32,7 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 
 use super::{
     Choice, Filter, Method, OBJECT_PATH, RESPONSE_CANCELLED, RESPONSE_OK, RESPONSE_OTHER, Request,
-    results,
+    reply_filter, results,
 };
 use crate::filedialog::{Backend, FILECHOOSER};
 
@@ -208,8 +208,9 @@ impl Broker {
     }
 }
 
-/// Réponse du bus pour un choix de l'utilisateur. Les `choices` et le
-/// filtre ne sont rendus que si la demande en avait.
+/// Réponse du bus pour un choix de l'utilisateur. Les `choices` ne sont
+/// rendus que si la demande en avait ; le filtre choisi l'est toujours, sauf
+/// « tout » sans filtre demandé ([`reply_filter`], MLG-414).
 fn reply_of(a: Answer, asked_choices: &[Choice], asked_filters: &[Filter]) -> Reply {
     match a {
         Answer::Cancelled => (RESPONSE_CANCELLED, HashMap::new()),
@@ -223,7 +224,7 @@ fn reply_of(a: Answer, asked_choices: &[Choice], asked_filters: &[Filter]) -> Re
             } else {
                 choices
             };
-            let filter = filter.filter(|_| !asked_filters.is_empty());
+            let filter = reply_filter(asked_filters, filter);
             (RESPONSE_OK, results(&paths, &choices, filter.as_ref()))
         }
     }
@@ -603,6 +604,29 @@ mod tests {
         let ch: Vec<(String, String)> = r.1["choices"].try_clone().unwrap().try_into().unwrap();
         assert_eq!(ch, vec![("nb".to_string(), "true".to_string())]);
         // Pas de filtre demandé : pas de `current_filter` rendu.
+        assert!(!r.1.contains_key("current_filter"));
+    }
+
+    #[test]
+    fn filtre_ajoute_rendu_sans_filtre_demande() {
+        // MLG-414 : la carte offre ses types même sans filtre de
+        // l'application ; celui que l'utilisateur choisit revient au portail.
+        let offered = super::super::offered_filters(&[], false, |s| s.to_string());
+        let chosen = |f: &Filter| Answer::Chosen {
+            paths: vec![PathBuf::from("/a.png")],
+            choices: Vec::new(),
+            filter: Some(f.clone()),
+        };
+        let img = offered.iter().find(|f| f.name == "Images").unwrap();
+        let r = reply_of(chosen(img), &[], &[]);
+        let cf: super::super::WireFilter = r.1["current_filter"]
+            .try_clone()
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(cf, img.to_wire());
+        // « Tous les fichiers », laissé d'office : rien à dire.
+        let r = reply_of(chosen(&offered[0]), &[], &[]);
         assert!(!r.1.contains_key("current_filter"));
     }
 

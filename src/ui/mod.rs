@@ -9029,6 +9029,64 @@ mod regression_tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// MLG-414 : sans filtre de l'application, la carte offre « Tous les
+    /// fichiers » (choisi d'office) et les types ; « Images » ne montre plus
+    /// que les images (dossiers gardés), et la réponse porte ce filtre.
+    #[test]
+    fn dialogue_de_fichiers_filtre_par_type() {
+        use crate::filechooser::bus::{Answer, Event, Responder};
+        use crate::filechooser::{Method, Request};
+        use filechooser::{FcMsg, FilterItem, Location};
+        use keyboard::key::Named;
+        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-filtre-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sous")).unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::write(dir.join("b.png"), "b").unwrap();
+        let mut r = Request::parse(Method::Open, "app", "", "Titre", &HashMap::new());
+        r.current_folder = Some(dir.clone());
+        let mut app = app();
+        let (reply, _shown, mut answer) = Responder::channel();
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Ask {
+            id: 1,
+            req: Box::new(r),
+            reply,
+        })));
+        let l = filechooser::list(&Location::Dir(dir.clone()));
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
+        let names = |app: &App| -> Vec<String> {
+            let f = app.filechooser.as_ref().unwrap();
+            f.shown().iter().map(|e| e.name.clone()).collect()
+        };
+        let f = app.filechooser.as_ref().unwrap();
+        let offered: Vec<&str> = f.filters.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(offered.len(), 6, "{offered:?}");
+        assert_eq!(offered[0], crate::i18n::tr("Tous les fichiers"));
+        assert_eq!(f.filter, Some(0));
+        let win = f.win;
+        let images = crate::i18n::tr("Images").to_string();
+        let i = offered.iter().position(|n| *n == images).unwrap();
+        assert_eq!(names(&app), ["sous", "a.txt", "b.png"]);
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Filter(FilterItem(
+            i,
+            images.clone(),
+        ))));
+        assert_eq!(names(&app), ["sous", "b.png"]);
+        let down = keyboard::Key::Named(Named::ArrowDown);
+        let _ = app.update_inner(Msg::Key(win, down.clone()));
+        let _ = app.update_inner(Msg::Key(win, down));
+        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::Enter)));
+        assert!(app.filechooser.is_none());
+        match answer.try_recv() {
+            Ok(Answer::Chosen { paths, filter, .. }) => {
+                assert_eq!(paths, vec![dir.join("b.png")]);
+                assert_eq!(filter.map(|f| f.name), Some(images));
+            }
+            other => panic!("{other:?}"),
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// MLG-362 : `hyprdesk quicklook` ouvre la carte sur le premier chemin ;
     /// les flèches passent au voisin (bornées aux extrémités), un aperçu
     /// arrivé pour un autre chemin est jeté, Espace referme.

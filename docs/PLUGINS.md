@@ -107,6 +107,10 @@ appel au démon (nom privé `today.mindlog.hyprdesk.FileChooser`), qui montre
 la carte (`src/filechooser/`, logique et service ; `src/ui/filechooser.rs`,
 carte overlay) ; démon absent ou carte non ouverte : la demande part à gtk.
 Espace ouvre le Coup d'œil, Ctrl + F cherche dans l'index des fichiers. Le
+menu des types offre toujours « Tous les fichiers », Images, Documents,
+Vidéos, Sons et Archives (extensions de l'index `:f`, types MIME), après les
+filtres de l'application, dont celui qu'elle demande reste choisi ; la
+réponse porte le filtre choisi (`current_filter`, MLG-414). Le
 fichier système `hyprdesk.portal` qui la déclare vient avec le paquet ;
 Réglages et `hyprdesk doctor` disent son état.
 

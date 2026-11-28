@@ -88,7 +88,10 @@ pub struct FileChooser {
     pub error: Option<String>,
     pub loading: bool,
     pub hidden: bool,
-    /// Filtre en place : indice dans `req.filters`.
+    /// Filtres du menu : ceux de l'application, puis « Tous les fichiers »
+    /// et les types offerts par hyprdesk (`fc::offered_filters`, MLG-414).
+    pub filters: Vec<fc::Filter>,
+    /// Filtre en place : indice dans `filters`.
     pub filter: Option<usize>,
     pub choices: Vec<Choice>,
     /// Nom à enregistrer, ou chemin saisi à l'ouverture.
@@ -463,9 +466,10 @@ impl FileChooser {
         } else {
             String::new()
         };
-        let filter = req
-            .current_filter
-            .or((!req.filters.is_empty()).then_some(0));
+        let filters = fc::offered_filters(&req.filters, req.directory, |s| {
+            crate::i18n::tr(s).to_string()
+        });
+        let filter = req.current_filter.or((!filters.is_empty()).then_some(0));
         let now = Instant::now();
         FileChooser {
             win,
@@ -479,6 +483,7 @@ impl FileChooser {
             error: None,
             loading: true,
             hidden: false,
+            filters,
             filter,
             field: proposed.clone(),
             proposed,
@@ -514,7 +519,7 @@ impl FileChooser {
     /// Les lignes montrées : filtre, cachés, dossiers seuls en choix de
     /// dossier ; Récents gardent leur ordre (le plus récent d'abord).
     pub fn shown(&self) -> Vec<&Entry> {
-        let filter = self.filter.and_then(|i| self.req.filters.get(i));
+        let filter = self.filter.and_then(|i| self.filters.get(i));
         match self.at {
             Location::Dir(_) => fc::visible(&self.entries, filter, self.hidden, self.req.directory),
             Location::Recent | Location::Search(_) => self
@@ -559,7 +564,7 @@ impl FileChooser {
     }
 
     fn chosen_filter(&self) -> Option<fc::Filter> {
-        self.filter.and_then(|i| self.req.filters.get(i).cloned())
+        self.filter.and_then(|i| self.filters.get(i).cloned())
     }
 
     fn accept_label(&self) -> String {
@@ -1620,9 +1625,8 @@ impl App {
             }
             None => {
                 let mut r = row![].spacing(10).align_y(Alignment::Center);
-                if !f.req.filters.is_empty() {
+                if !f.filters.is_empty() {
                     let items: Vec<FilterItem> = f
-                        .req
                         .filters
                         .iter()
                         .enumerate()
