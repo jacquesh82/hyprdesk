@@ -262,9 +262,26 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             // Mise à l'échelle homogène (MLG-372) : ressources X (Xft.dpi,
             // curseur X11) et curseur de GTK ; env.lua et system.lua par
             // les fichiers générés.
+            // Installation existante sans valeur : rien de changé, réglage
+            // `system` écrit une fois (MLG-410) ; première installation : auto.
+            let echelle_roots = hyprdesk::scaling::Roots::from_env();
+            let mut echelle = c.clone();
+            match hyprdesk::scaling::settle(&path, &echelle_roots, &c) {
+                Ok(Some(v)) => {
+                    echelle.general.app_scaling = v.value().to_string();
+                    tracing::info!(
+                        "{}",
+                        hyprdesk::i18n::tr(
+                            "mise à l'échelle des applications laissée à chacune (installation existante) : Réglages → Écrans pour l'activer"
+                        )
+                    );
+                }
+                Ok(None) => {}
+                Err(e) => tracing::warn!("{}", hyprdesk::tr!("mise à l'échelle : {e}", e = e)),
+            }
             if let Err(e) = hyprdesk::scaling::apply(
-                &hyprdesk::scaling::Roots::from_env(),
-                hyprdesk::scaling::plan_of(&c).as_ref(),
+                &echelle_roots,
+                hyprdesk::scaling::plan_of(&echelle).as_ref(),
             ) {
                 tracing::warn!("{}", hyprdesk::tr!("mise à l'échelle : {e}", e = e));
             }

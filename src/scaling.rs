@@ -71,6 +71,40 @@ impl Setting {
     }
 }
 
+/// Réglage à écrire à la première rencontre de cette version : une
+/// installation existante sans valeur garde son comportement (`system`) ;
+/// une première installation prend le défaut. Règle de MLG-410 pour tout
+/// défaut nouveau qui touche la configuration d'autres applications.
+pub fn first_meeting(has_key: bool, existing_install: bool) -> Option<Setting> {
+    (!has_key && existing_install).then_some(Setting::System)
+}
+
+/// Une seule fois (marque dans l'état de hyprdesk) : `app_scaling = "system"`
+/// écrit dans settings.lua d'une installation existante qui n'en a pas.
+/// Rend le réglage écrit.
+pub fn settle(
+    config_path: &Path,
+    roots: &Roots,
+    cfg: &crate::config::Config,
+) -> Result<Option<Setting>, String> {
+    let mark = roots.decided();
+    if mark.exists() {
+        return Ok(None);
+    }
+    let decided = first_meeting(
+        cfg.keys_settings.contains(KEY),
+        !cfg.keys_settings.is_empty(),
+    );
+    if let Some(v) = decided {
+        let mut st = crate::settings::Settings::from_config(cfg);
+        st.app_scaling = Some(v.value().to_string());
+        st.save_versioned(config_path, crate::storage::revision())
+            .map_err(|e| crate::tr!("settings.lua : {e}", e = e))?;
+    }
+    write(&mark, "")?;
+    Ok(decided)
+}
+
 /// Réglage lu (inconnu : défaut).
 pub fn setting(v: &str) -> Setting {
     Setting::parse(v).unwrap_or(Setting::Auto)
@@ -319,6 +353,11 @@ impl Roots {
     /// Valeurs gsettings du curseur d'avant la première écriture.
     pub fn gsettings_backup(&self) -> PathBuf {
         self.state.join("echelle-curseur.avant")
+    }
+
+    /// Marque : le défaut a été tranché pour cette installation.
+    pub fn decided(&self) -> PathBuf {
+        self.state.join("echelle.decidee")
     }
 
     /// Dernières ressources X posées (pour les retirer à l'identique).
@@ -839,6 +878,48 @@ mod tests {
         assert_eq!(setting("n'importe"), Setting::Auto);
         assert_eq!(Setting::parse("n'importe"), None);
         assert_eq!(Setting::System.value(), "system");
+    }
+
+    #[test]
+    fn installation_existante_garde_son_comportement() {
+        assert_eq!(first_meeting(false, true), Some(Setting::System));
+        assert_eq!(first_meeting(false, false), None, "première installation");
+        assert_eq!(first_meeting(true, true), None, "choix explicite gardé");
+    }
+
+    #[test]
+    fn premiere_rencontre_ecrite_une_fois() {
+        let dir = std::env::temp_dir().join(format!("hd-echelle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("hyprdesk.lua");
+        let roots = Roots {
+            state: dir.join("state"),
+        };
+        // installation existante : un réglage, pas d'app_scaling
+        let mut cfg = crate::config::Config::default();
+        cfg.keys_settings.insert("tour_seen".into());
+        cfg.general.tour_seen = true;
+        assert_eq!(
+            settle(&config, &roots, &cfg).unwrap(),
+            Some(Setting::System)
+        );
+        let written = std::fs::read_to_string(crate::config::lua::settings_path(&config)).unwrap();
+        assert!(written.contains("app_scaling = \"system\""), "{written}");
+        assert!(written.contains("tour_seen = true"), "{written}");
+        // une fois seulement : un choix fait ensuite n'est plus touché
+        assert_eq!(settle(&config, &roots, &cfg).unwrap(), None);
+        // première installation : rien d'écrit, le défaut s'applique
+        let roots2 = Roots {
+            state: dir.join("state2"),
+        };
+        let fresh = dir.join("neuf").join("hyprdesk.lua");
+        assert_eq!(
+            settle(&fresh, &roots2, &crate::config::Config::default()).unwrap(),
+            None
+        );
+        assert!(!crate::config::lua::settings_path(&fresh).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

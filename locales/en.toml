@@ -5400,3 +5400,4 @@
 "floue : étirée par Hyprland (mise à l'échelle zéro de XWayland coupée)" = "blurry: stretched by Hyprland (XWayland zero scaling off)"
 "nette ; sa taille suit sa boîte à outils (Xft.dpi, GDK_SCALE)" = "sharp; its size follows its toolkit (Xft.dpi, GDK_SCALE)"
 "Electron ou Chromium resté en X11 : à relancer (ELECTRON_OZONE_PLATFORM_HINT=auto, ou --ozone-platform=wayland)" = "Electron or Chromium still on X11: restart it (ELECTRON_OZONE_PLATFORM_HINT=auto, or --ozone-platform=wayland)"
+"mise à l'échelle des applications laissée à chacune (installation existante) : Réglages → Écrans pour l'activer" = "application scaling left to each application (existing installation): Settings → Screens to turn it on"
