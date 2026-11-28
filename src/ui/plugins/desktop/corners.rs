@@ -180,17 +180,24 @@ pub fn wanted(
     out
 }
 
-/// Rayon du quart de disque du retour visuel : arrondi du seul angle
-/// tourné vers le centre de l'écran.
-fn flash_radius(corner: Corner, r: f32) -> iced::border::Radius {
-    let mut radius = iced::border::Radius::new(0.0);
-    match corner {
-        Corner::TopLeft => radius.bottom_right = r,
-        Corner::TopRight => radius.bottom_left = r,
-        Corner::BottomLeft => radius.top_right = r,
-        Corner::BottomRight => radius.top_left = r,
-    }
-    radius
+/// Placement du disque du retour visuel (deux fois la surface) pour que
+/// son centre tombe au coin de l'écran : seul le quart intérieur se voit.
+/// (iced borne le rayon d'un angle à la moitié du côté : un seul angle
+/// arrondi ne ferait pas un quart de disque.)
+fn flash_align(corner: Corner) -> (iced::alignment::Horizontal, iced::alignment::Vertical) {
+    use iced::alignment::{Horizontal, Vertical};
+    (
+        if corner.left() {
+            Horizontal::Right
+        } else {
+            Horizontal::Left
+        },
+        if corner.top() {
+            Vertical::Bottom
+        } else {
+            Vertical::Top
+        },
+    )
 }
 
 /// Message des coins actifs.
@@ -446,17 +453,22 @@ impl App {
                     0.38
                 };
                 let accent = color(self.cfg.general.theme.accent, alpha);
-                container(Space::new().width(Length::Fill).height(Length::Fill))
-                    .width(Length::Fill)
-                    .height(Length::Fill)
+                let side = 2.0 * FLASH as f32;
+                let disc = container(Space::new().width(side).height(side))
+                    .width(side)
+                    .height(side)
                     .style(move |_| container::Style {
                         background: Some(accent.into()),
-                        border: Border {
-                            radius: flash_radius(corner, FLASH as f32),
-                            ..Border::default()
-                        },
+                        border: Border::default().rounded(FLASH as f32),
                         ..container::Style::default()
-                    })
+                    });
+                let (x, y) = flash_align(corner);
+                container(disc)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(x)
+                    .align_y(y)
+                    .clip(true)
                     .into()
             }
             _ => Space::new().width(Length::Fill).height(Length::Fill).into(),
@@ -650,6 +662,19 @@ mod tests {
         assert_eq!(
             wanted(&screens, &actions),
             vec![("A".to_string(), Corner::BottomLeft)]
+        );
+    }
+
+    #[test]
+    fn le_disque_est_centre_au_coin() {
+        use iced::alignment::{Horizontal, Vertical};
+        assert_eq!(
+            flash_align(Corner::BottomLeft),
+            (Horizontal::Right, Vertical::Top)
+        );
+        assert_eq!(
+            flash_align(Corner::TopRight),
+            (Horizontal::Left, Vertical::Bottom)
         );
     }
 
