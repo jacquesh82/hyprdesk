@@ -1681,6 +1681,7 @@ impl Preview {
                     fenetre: false,
                     rendus: Default::default(),
                     source: scene == "coup-doeil-page-source",
+                    média: Default::default(),
                 }
             })
         };

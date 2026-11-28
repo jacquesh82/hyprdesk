@@ -1285,6 +1285,13 @@ pub const RENDU_DÉLAI: Duration = Duration::from_secs(20);
 /// bornée ([`OFFICE_LIMIT`]) suivie des pages (`pdftoppm`).
 pub const RENDU_DÉLAI_OFFICE: Duration = Duration::from_secs(60);
 
+/// Le fichier se lit, d'après son nom (MLG-437) : un son ou une vidéo
+/// (extensions de l'index `:f`). Les autres se décident au type lu.
+pub fn se_lit(name: &str) -> bool {
+    use crate::fileindex::index::{CAT_AUDIO, CAT_VIDEOS, categorie_de};
+    matches!(categorie_de(name), CAT_VIDEOS | CAT_AUDIO)
+}
+
 /// Ce qui se passe pendant un rendu, dit par l'indicateur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Étape {
@@ -1394,6 +1401,17 @@ impl Rendus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// MLG-437 : sons et vidéos se lisent d'après leur nom.
+    #[test]
+    fn se_lit_d_apres_le_nom() {
+        for n in ["film.mkv", "Clip.MP4", "son.mp3", "voix.opus", "a.flac"] {
+            assert!(se_lit(n), "{n}");
+        }
+        for n in ["notes.txt", "photo.jpg", "rapport.pdf", "sans-extension"] {
+            assert!(!se_lit(n), "{n}");
+        }
+    }
 
     /// MLG-435 : l'indicateur ne paraît qu'après le seuil ; un résultat
     /// périmé (autre fichier demandé, rendu abandonné) est ignoré ; un rendu

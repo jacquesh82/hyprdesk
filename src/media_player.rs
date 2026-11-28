@@ -185,6 +185,26 @@ pub fn écrire_état(w: &mut impl Write, état: &État) -> io::Result<()> {
 pub fn lire_message(r: &mut impl Read) -> io::Result<Message> {
     let mut tête = [0u8; 5];
     r.read_exact(&mut tête)?;
+    let mut corps = vec![0u8; longueur(&tête)?];
+    r.read_exact(&mut corps)?;
+    décoder(tête[0], corps)
+}
+
+/// [`lire_message`] sur un flux asynchrone (le démon lit le tube du
+/// lecteur). Pas annulable en cours de lecture : un seul lecteur du flux.
+pub async fn lire_message_async(
+    r: &mut (impl tokio::io::AsyncRead + Unpin),
+) -> io::Result<Message> {
+    use tokio::io::AsyncReadExt;
+    let mut tête = [0u8; 5];
+    r.read_exact(&mut tête).await?;
+    let mut corps = vec![0u8; longueur(&tête)?];
+    r.read_exact(&mut corps).await?;
+    décoder(tête[0], corps)
+}
+
+/// Longueur du corps d'après l'entête, bornée à [`MESSAGE_MAX`].
+fn longueur(tête: &[u8; 5]) -> io::Result<usize> {
     let longueur = u32::from_le_bytes([tête[1], tête[2], tête[3], tête[4]]) as usize;
     if longueur > MESSAGE_MAX {
         return Err(io::Error::new(
@@ -192,9 +212,12 @@ pub fn lire_message(r: &mut impl Read) -> io::Result<Message> {
             "message trop long",
         ));
     }
-    let mut corps = vec![0u8; longueur];
-    r.read_exact(&mut corps)?;
-    match tête[0] {
+    Ok(longueur)
+}
+
+fn décoder(étiquette: u8, mut corps: Vec<u8>) -> io::Result<Message> {
+    let longueur = corps.len();
+    match étiquette {
         ÉTIQUETTE_TRAME if longueur >= 8 => {
             let largeur = u32::from_le_bytes([corps[0], corps[1], corps[2], corps[3]]);
             let hauteur = u32::from_le_bytes([corps[4], corps[5], corps[6], corps[7]]);
@@ -981,6 +1004,28 @@ mod tests {
             lire_message(&mut r).unwrap_err().kind(),
             io::ErrorKind::UnexpectedEof
         );
+    }
+
+    #[test]
+    fn messages_lus_en_asynchrone() {
+        let mut flux = Vec::new();
+        écrire_trame(&mut flux, 1, 1, &[1, 2, 3, 255]).unwrap();
+        écrire_état(&mut flux, &État::default()).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut r = flux.as_slice();
+            assert!(matches!(
+                lire_message_async(&mut r).await.unwrap(),
+                Message::Trame { largeur: 1, .. }
+            ));
+            assert_eq!(
+                lire_message_async(&mut r).await.unwrap(),
+                Message::État(État::default())
+            );
+            assert!(lire_message_async(&mut r).await.is_err());
+        });
     }
 
     #[test]

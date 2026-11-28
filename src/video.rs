@@ -241,6 +241,41 @@ impl Tiles {
         out
     }
 
+    /// Une trame RGBA venue d'ailleurs (lecteur du Coup d'œil, MLG-437),
+    /// `w × h × 4` octets.
+    pub fn from_rgba(w: u32, h: u32, data: Vec<u8>) -> Self {
+        Self::from_bytes(w, h, iced::advanced::graphics::core::Bytes::from(data))
+    }
+
+    /// Taille de la trame, en pixels.
+    pub fn size(&self) -> (u32, u32) {
+        (self.w, self.h)
+    }
+
+    /// La trame entière à l'ajustement « contenir » : proportions gardées,
+    /// centrée, au plus grand dans la place donnée (Coup d'œil, MLG-437).
+    pub fn view_contain<'a, M: 'a>(&self, alpha: f32) -> iced::Element<'a, M> {
+        use iced::Length;
+        use iced::widget::{column, container, image, responsive};
+        let tiles = self.clone();
+        responsive(move |size| {
+            let (w, h) = (tiles.w.max(1) as f32, tiles.h.max(1) as f32);
+            let s = (size.width / w).min(size.height / h);
+            let s = if s.is_finite() && s > 0.0 { s } else { 1.0 };
+            let strips = column(tiles.strips.iter().map(|(handle, rows)| {
+                image(handle.clone())
+                    .content_fit(iced::ContentFit::Fill)
+                    .filter_method(image::FilterMethod::Linear)
+                    .width(w * s)
+                    .height(*rows as f32 * s)
+                    .opacity(alpha)
+                    .into()
+            }));
+            container(strips).center(Length::Fill).into()
+        })
+        .into()
+    }
+
     /// La trame à l'ajustement « couvrir », à l'opacité donnée.
     pub fn view<'a, M: 'a>(&self, alpha: f32) -> iced::Element<'a, M> {
         use iced::Length;

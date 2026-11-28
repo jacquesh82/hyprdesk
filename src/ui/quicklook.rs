@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::media_player as mp;
 use crate::quicklook::{self as ql, Kind, Tok};
 use crate::ui::tokens::Shown as _;
 use iced::widget::{button, column, container, image, row, scrollable, svg, text};
@@ -78,6 +79,83 @@ pub struct QuickLook {
     /// Page HTML : sa source colorée montrée au lieu de son rendu (bouton
     /// « Source », MLG-436) ; revient au rendu au fichier suivant.
     pub source: bool,
+    /// Lecture d'un son ou d'une vidéo (MLG-437), volume et muet gardés
+    /// d'un fichier à l'autre.
+    pub média: Média,
+}
+
+/// Sons et vidéos du Coup d'œil (MLG-437) : le lecteur du fichier montré,
+/// et le volume choisi.
+#[derive(Debug, Clone)]
+pub struct Média {
+    pub lecture: Option<Lecture>,
+    pub volume: f64,
+    pub muet: bool,
+}
+
+impl Default for Média {
+    fn default() -> Self {
+        Média {
+            lecture: None,
+            volume: 100.0,
+            muet: false,
+        }
+    }
+}
+
+/// Le lecteur d'un fichier (`hyprdesk media-player`) : il vit tant que sa
+/// demande est dans les abonnements de l'interface, il est tué quand elle en
+/// sort (fermeture, autre fichier).
+#[derive(Debug, Clone)]
+pub struct Lecture {
+    pub demande: Demande,
+    /// Commandes vers le lecteur, une fois qu'il tourne.
+    pub commandes: Option<tokio::sync::mpsc::UnboundedSender<mp::Commande>>,
+    pub état: Option<mp::État>,
+    /// Dernière image rendue (vidéo, pochette).
+    pub trame: Option<crate::video::Tiles>,
+    /// Le lecteur s'est arrêté (fin, erreur, libmpv absente).
+    pub arrêté: bool,
+}
+
+impl Lecture {
+    /// Envoie une commande au lecteur (perdue s'il ne tourne pas encore ou
+    /// plus).
+    pub fn envoie(&self, c: mp::Commande) {
+        if let Some(tx) = &self.commandes {
+            let _ = tx.send(c);
+        }
+    }
+}
+
+/// Ce qu'on demande au lecteur. Seuls le chemin et le numéro du rendu
+/// l'identifient : la boîte, le volume et le muet de départ changent sans
+/// relancer la lecture.
+#[derive(Debug, Clone)]
+pub struct Demande {
+    pub chemin: PathBuf,
+    pub numéro: u64,
+    pub boîte: (u32, u32),
+    pub volume: f64,
+    pub muet: bool,
+}
+
+impl std::hash::Hash for Demande {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.chemin.hash(h);
+        self.numéro.hash(h);
+    }
+}
+
+/// Ce que le lecteur fait savoir.
+#[derive(Debug, Clone)]
+pub enum LecteurÉv {
+    /// Il tourne : ses commandes passent par là.
+    Commandes(tokio::sync::mpsc::UnboundedSender<mp::Commande>),
+    Trame(crate::video::Tiles),
+    État(mp::État),
+    /// Il s'est arrêté ; la raison s'il n'a pas pu démarrer.
+    Arrêté(Option<String>),
 }
 
 /// Une page HTML rendue (MLG-436) : la capture de toute sa hauteur.
@@ -161,6 +239,8 @@ pub enum QlMsg {
     Reveal,
     /// Page HTML : bouton « Source » ou « Page » (MLG-436).
     Source,
+    /// Le lecteur du rendu numéroté (MLG-437).
+    Lecteur(u64, LecteurÉv),
 }
 
 pub(super) fn tilde(p: &Path) -> String {
@@ -582,6 +662,93 @@ fn render_page(path: &Path, meta: &std::fs::Metadata) -> Option<Page> {
 }
 
 /// Titre de la fenêtre du Coup d'œil : la retrouver pour la placer.
+/// Largeur et hauteur de la carte autour de l'image : marges, tête (nom et
+/// boutons), pied (faits, note) et leurs espacements.
+const CADRE: (f32, f32) = (36.0, 136.0);
+
+/// Place laissée à l'image d'une fenêtre de taille `fenêtre` (points), en
+/// pixels à l'échelle `échelle` ; jamais nulle.
+pub fn boîte_de(fenêtre: (f32, f32), échelle: f32) -> (u32, u32) {
+    let l = ((fenêtre.0 - CADRE.0).max(64.0) * échelle).round() as u32;
+    let h = ((fenêtre.1 - CADRE.1).max(64.0) * échelle).round() as u32;
+    (l, h)
+}
+
+/// Le lecteur d'une demande (abonnement, MLG-437) : `hyprdesk media-player`
+/// lancé, ses trames et son état relayés, ses commandes transmises. Tué
+/// (`kill_on_drop`) quand l'abonnement tombe : fermeture, autre fichier.
+pub fn lecteur(d: &Demande) -> impl iced::futures::Stream<Item = Msg> + use<> {
+    // Le binaire en cours, même remplacé depuis (mise à jour).
+    lecteur_par(PathBuf::from("/proc/self/exe"), d.clone())
+}
+
+/// [`lecteur`], par le programme donné (essai : le binaire construit).
+fn lecteur_par(programme: PathBuf, d: Demande) -> impl iced::futures::Stream<Item = Msg> {
+    iced::stream::channel(
+        4,
+        async move |mut tx: iced::futures::channel::mpsc::Sender<Msg>| {
+            use iced::futures::SinkExt;
+            let n = d.numéro;
+            let ev = move |e: LecteurÉv| Msg::QuickLook(QlMsg::Lecteur(n, e));
+            let args = mp::arguments(&mp::Options {
+                fichier: d.chemin.clone(),
+                boîte: d.boîte,
+                volume: d.volume,
+                muet: d.muet,
+                pause: false,
+            });
+            let mut cmd = tokio::process::Command::new(&programme);
+            cmd.args(&args)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true);
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(ev(LecteurÉv::Arrêté(Some(e.to_string())))).await;
+                    return;
+                }
+            };
+            let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take())
+            else {
+                let _ = tx.send(ev(LecteurÉv::Arrêté(None))).await;
+                return;
+            };
+            let (ctx, mut crx) = tokio::sync::mpsc::unbounded_channel::<mp::Commande>();
+            tokio::spawn(async move {
+                use tokio::io::AsyncWriteExt;
+                while let Some(c) = crx.recv().await {
+                    if stdin.write_all(c.ligne().as_bytes()).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            if tx.send(ev(LecteurÉv::Commandes(ctx))).await.is_err() {
+                return;
+            }
+            loop {
+                let m = match mp::lire_message_async(&mut stdout).await {
+                    Ok(mp::Message::Trame {
+                        largeur,
+                        hauteur,
+                        rgba,
+                    }) => LecteurÉv::Trame(crate::video::Tiles::from_rgba(largeur, hauteur, rgba)),
+                    Ok(mp::Message::État(é)) => LecteurÉv::État(é),
+                    Err(_) => {
+                        let _ = child.wait().await;
+                        let _ = tx.send(ev(LecteurÉv::Arrêté(None))).await;
+                        return;
+                    }
+                };
+                if tx.send(ev(m)).await.is_err() {
+                    return;
+                }
+            }
+        },
+    )
+}
+
 pub fn window_title() -> String {
     crate::i18n::tr("Coup d'œil").to_string()
 }
@@ -766,6 +933,7 @@ impl App {
             fenetre,
             rendus: ql::Rendus::default(),
             source: false,
+            média: Média::default(),
         });
         if fenetre {
             // Une vraie fenêtre (MLG-435) : la règle des dialogues la fait
@@ -831,6 +999,12 @@ impl App {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let n = q.rendus.commence(ql::Étape::de(&name), Instant::now());
+        // Un son ou une vidéo (d'après le nom) : son lecteur part tout de
+        // suite, à côté de la vignette ; celui d'avant s'arrête (MLG-437).
+        q.média.lecture = None;
+        if ql::se_lit(&name) {
+            self.quicklook_play(n, path.clone());
+        }
         let theme = self.cfg.general.icon_theme.clone();
         let still = crate::ui::tokens::motion().reduced;
         let g = nouvelle_génération();
@@ -986,6 +1160,152 @@ impl App {
                 && !crate::ui::tokens::motion().reduced)
     }
 
+    /// Le lecteur du rendu `numéro` pour `chemin` (MLG-437) : sa demande
+    /// entre dans les abonnements, qui le lancent.
+    fn quicklook_play(&mut self, numéro: u64, chemin: PathBuf) {
+        let boîte = self.quicklook_boîte();
+        let Some(q) = self.quicklook.as_mut() else {
+            return;
+        };
+        q.média.lecture = Some(Lecture {
+            demande: Demande {
+                chemin,
+                numéro,
+                boîte,
+                volume: q.média.volume,
+                muet: q.média.muet,
+            },
+            commandes: None,
+            état: None,
+            trame: None,
+            arrêté: false,
+        });
+    }
+
+    /// Place laissée à l'image, en pixels de l'écran (la plus haute échelle
+    /// des écrans : une vidéo reste nette sur un écran HiDPI).
+    pub(super) fn quicklook_boîte(&self) -> (u32, u32) {
+        let fenêtre = self
+            .quicklook
+            .as_ref()
+            .filter(|q| q.fenetre)
+            .and_then(|q| self.sizes.get(&q.win))
+            .map(|s| (s.width, s.height))
+            .unwrap_or((WIDTH, HEIGHT));
+        let échelle = self
+            .monitors
+            .iter()
+            .map(|m| m.scale)
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f32, f32::max);
+        boîte_de(fenêtre, échelle)
+    }
+
+    /// La fenêtre du Coup d'œil a changé de taille : la trame suit.
+    pub(super) fn quicklook_resized(&mut self, id: Id) {
+        if self.quicklook.as_ref().is_none_or(|q| q.win != id) {
+            return;
+        }
+        let boîte = self.quicklook_boîte();
+        if let Some(l) = self
+            .quicklook
+            .as_mut()
+            .and_then(|q| q.média.lecture.as_mut())
+        {
+            l.demande.boîte = boîte;
+            l.envoie(mp::Commande::Boîte(boîte.0, boîte.1));
+        }
+    }
+
+    /// La demande du lecteur en cours, pour les abonnements : il vit tant
+    /// qu'elle y est.
+    pub(super) fn quicklook_lecteur(&self) -> Option<Demande> {
+        self.quicklook
+            .as_ref()?
+            .média
+            .lecture
+            .as_ref()
+            .filter(|l| !l.arrêté)
+            .map(|l| l.demande.clone())
+    }
+
+    /// Ce que dit le lecteur du rendu `n` ; celui d'un autre rendu est
+    /// périmé (son abonnement est déjà tombé).
+    fn quicklook_lecteur_év(&mut self, n: u64, év: LecteurÉv) {
+        let boîte = self.quicklook_boîte();
+        let Some(q) = self.quicklook.as_mut() else {
+            return;
+        };
+        let Some(l) = q.média.lecture.as_mut().filter(|l| l.demande.numéro == n) else {
+            return;
+        };
+        match év {
+            LecteurÉv::Commandes(tx) => {
+                // La fenêtre a pu changer depuis la demande.
+                if boîte != l.demande.boîte {
+                    let _ = tx.send(mp::Commande::Boîte(boîte.0, boîte.1));
+                    l.demande.boîte = boîte;
+                }
+                l.commandes = Some(tx);
+            }
+            LecteurÉv::Trame(t) => {
+                // La première image finit l'ouverture (l'indicateur).
+                l.trame = Some(t);
+                q.rendus.termine(n);
+            }
+            LecteurÉv::État(é) => {
+                // Un son sans image est ouvert dès qu'il est prêt ; un échec
+                // finit l'ouverture aussi.
+                if (é.prêt && é.image.is_none()) || é.erreur.is_some() || é.sans_libmpv {
+                    q.rendus.termine(n);
+                }
+                l.état = Some(é);
+            }
+            LecteurÉv::Arrêté(raison) => {
+                if let Some(r) = raison {
+                    tracing::warn!("{}", crate::tr!("Coup d'œil : lecteur : {r}", r = r));
+                    l.état.get_or_insert_with(Default::default).erreur = Some(r);
+                }
+                l.arrêté = true;
+                q.rendus.termine(n);
+            }
+        }
+    }
+
+    /// L'image de la vidéo qui joue, pour le chemin montré (pas une
+    /// pochette : un son garde sa présentation).
+    pub(super) fn quicklook_vidéo(&self) -> Option<&crate::video::Tiles> {
+        let q = self.quicklook.as_ref()?;
+        let l = q.média.lecture.as_ref()?;
+        let son = l.état.as_ref().is_some_and(|é| é.pochette)
+            || q.content
+                .as_ref()
+                .is_some_and(|c| c.path == l.demande.chemin && c.kind == Kind::Audio);
+        (q.paths.get(q.index) == Some(&l.demande.chemin) && !son)
+            .then_some(l.trame.as_ref())
+            .flatten()
+    }
+
+    /// Ce qui manque à la lecture, dit sous l'aperçu.
+    pub(super) fn quicklook_lecture_note(&self) -> Option<String> {
+        let é = self
+            .quicklook
+            .as_ref()?
+            .média
+            .lecture
+            .as_ref()?
+            .état
+            .as_ref()?;
+        if é.sans_libmpv {
+            return Some(
+                crate::i18n::tr("Lecture indisponible : installer mpv (libmpv).").to_string(),
+            );
+        }
+        é.erreur
+            .as_ref()
+            .map(|e| crate::tr!("Lecture impossible : {e}", e = e))
+    }
+
     /// Titre de la fenêtre du Coup d'œil (aucun pour les autres surfaces).
     pub(in crate::ui) fn quicklook_title(&self, id: Id) -> Option<String> {
         self.quicklook
@@ -997,14 +1317,31 @@ impl App {
     pub(super) fn quicklook_update(&mut self, m: QlMsg) -> Task<Msg> {
         match m {
             QlMsg::Loaded(n, c) => {
-                // Un rendu périmé (autre fichier, abandonné) est ignoré.
+                // Un rendu périmé (autre fichier, abandonné) est ignoré ; celui
+                // dont le lecteur a déjà montré une image reste attendu.
                 if let Some(q) = self.quicklook.as_mut()
-                    && q.rendus.termine(n)
+                    && (q.rendus.termine(n)
+                        || q.média
+                            .lecture
+                            .as_ref()
+                            .is_some_and(|l| l.demande.numéro == n))
                     && q.paths.get(q.index) == Some(&c.path)
                 {
+                    // Un son ou une vidéo que le nom ne disait pas : le type
+                    // lu le dit.
+                    let lire =
+                        matches!(c.kind, Kind::Video | Kind::Audio) && q.média.lecture.is_none();
+                    let path = c.path.clone();
                     q.content = Some(*c);
                     q.anim_start = Instant::now();
+                    if lire {
+                        self.quicklook_play(n, path);
+                    }
                 }
+                Task::none()
+            }
+            QlMsg::Lecteur(n, év) => {
+                self.quicklook_lecteur_év(n, év);
                 Task::none()
             }
             QlMsg::Move(d) => {
@@ -1260,6 +1597,8 @@ impl App {
         // lui, l'aperçu précédent estompé, ou rien (pas de clignotement).
         let body: Element<'_, Msg> = match (q.rendus.indicateur(now), c) {
             (Some(r), _) => self.quicklook_indicator(r, now, &name, fg, dim, accent),
+            // La vidéo qui joue (MLG-437), à la taille de la fenêtre.
+            (None, _) if let Some(t) = self.quicklook_vidéo() => t.view_contain(a),
             (None, None) => iced::widget::Space::new()
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -1277,7 +1616,10 @@ impl App {
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
         ]
         .spacing(4);
-        if let Some(note) = c.and_then(|(c, _)| c.note.clone()) {
+        if let Some(note) = self
+            .quicklook_lecture_note()
+            .or_else(|| c.and_then(|(c, _)| c.note.clone()))
+        {
             foot = foot.push(text(note).font(self.font).size(ts(12.0)).color(accent));
         }
         let inner = column![head, container(body).height(Length::Fill), foot]
@@ -1709,6 +2051,71 @@ fn dir_line(st: &ql::DirStats) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// MLG-437, essai réel (ignoré : il faut le binaire construit et une
+    /// vidéo, `HYPRDESK_ESSAI_VIDEO`) : le flux de l'abonnement lance le
+    /// lecteur, relaie ses trames et son état, transmet ses commandes, et le
+    /// lecteur meurt avec le flux.
+    #[test]
+    #[ignore]
+    fn lecteur_réel() {
+        use iced::futures::StreamExt;
+        let Ok(vidéo) = std::env::var("HYPRDESK_ESSAI_VIDEO") else {
+            return;
+        };
+        let exe = std::env::current_exe().unwrap();
+        let programme = exe.parent().unwrap().parent().unwrap().join("hyprdesk");
+        let d = Demande {
+            chemin: PathBuf::from(&vidéo),
+            numéro: 7,
+            boîte: (640, 480),
+            volume: 5.0,
+            muet: true,
+        };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut flux = Box::pin(lecteur_par(programme, d));
+            let (mut trames, mut prêt, mut tx) = (0, false, None);
+            let fin = tokio::time::Instant::now() + Duration::from_secs(3);
+            while let Ok(Some(m)) = tokio::time::timeout_at(fin, flux.next()).await {
+                match m {
+                    Msg::QuickLook(QlMsg::Lecteur(7, LecteurÉv::Commandes(t))) => tx = Some(t),
+                    Msg::QuickLook(QlMsg::Lecteur(7, LecteurÉv::Trame(t))) => {
+                        assert_eq!(t.size(), (640, 360));
+                        trames += 1;
+                    }
+                    Msg::QuickLook(QlMsg::Lecteur(7, LecteurÉv::État(é))) => prêt |= é.prêt,
+                    m => panic!("message inattendu : {m:?}"),
+                }
+            }
+            assert!(prêt && trames >= 30, "{trames} trames");
+            tx.unwrap().send(mp::Commande::Pause).unwrap();
+            drop(flux);
+        });
+        // Le flux tombé, plus aucun lecteur sur ce fichier.
+        std::thread::sleep(Duration::from_millis(300));
+        let out = std::process::Command::new("pgrep")
+            .args([
+                "-u",
+                &crate::procfs::uid_arg(),
+                "-f",
+                &format!("media-player --box .* -- {vidéo}"),
+            ])
+            .output()
+            .unwrap();
+        assert!(out.stdout.is_empty(), "lecteur resté : {:?}", out);
+    }
+
+    /// MLG-437 : la place de l'image dans la fenêtre, à l'échelle de
+    /// l'écran, jamais nulle.
+    #[test]
+    fn boîte_de_l_image() {
+        assert_eq!(boîte_de((820.0, 620.0), 1.0), (784, 484));
+        assert_eq!(boîte_de((820.0, 620.0), 2.0), (1568, 968));
+        let (l, h) = boîte_de((10.0, 10.0), 1.0);
+        assert!(l >= 64 && h >= 64);
+    }
+
     use super::*;
 
     #[test]

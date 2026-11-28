@@ -4569,6 +4569,12 @@ impl App {
                         .collect(),
                 )
             }
+            // Lecteur du Coup d'œil (MLG-437) : sa seule fenêtre, trente fois
+            // par seconde pendant une vidéo.
+            Msg::QuickLook(quicklook::QlMsg::Lecteur(..)) => match &self.quicklook {
+                Some(q) => Damage::Only(vec![q.win]),
+                None => Damage::None,
+            },
             _ => Damage::All,
         }
     }
@@ -6224,6 +6230,8 @@ impl App {
             ),
             Msg::Resized(id, size) => {
                 self.sizes.insert(id, size);
+                // Coup d'œil : la vidéo suit la taille de la fenêtre (MLG-437).
+                self.quicklook_resized(id);
                 // Panorama : les zones bougent, la vidéo et les trous suivent.
                 let pip = if self.panorama_owns(id) {
                     self.panorama.regions.remove(&id);
@@ -6957,6 +6965,10 @@ impl App {
         // Échéance des bulles : seulement s'il y en a une qui expire (une bulle
         // persistante ne réveillait plus rien d'autre, deux fois par seconde
         // indéfiniment — MLG-136).
+        // Lecteur du Coup d'œil (MLG-437) : il vit tant que sa demande est là.
+        if let Some(d) = self.quicklook_lecteur() {
+            subs.push(Subscription::run_with(d, quicklook::lecteur));
+        }
         // Image animée du Coup d'œil (MLG-362), hors mouvement réduit.
         if self.quicklook_animating() {
             subs.push(
@@ -9242,6 +9254,92 @@ mod regression_tests {
             other => panic!("{other:?}"),
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// MLG-437 : un son ou une vidéo a son lecteur (sa demande dans les
+    /// abonnements), qui finit l'indicateur à sa première image ; passer à
+    /// un autre fichier ou fermer retire la demande (le lecteur est tué) ;
+    /// ce que dit un lecteur périmé est ignoré ; la trame suit la fenêtre.
+    #[test]
+    fn coup_d_oeil_lecture() {
+        use quicklook::{LecteurÉv, QlMsg};
+        let mut app = app();
+        let paths = vec![
+            "/f.mp4".to_string(),
+            "/s.mp3".to_string(),
+            "/a.txt".to_string(),
+        ];
+        let _ = app.update_inner(Msg::Control(control::Command::QuickLook(paths)));
+        let win = app.quicklook.as_ref().map(|q| q.win).unwrap();
+        let rendu = |app: &App| app.quicklook.as_ref().unwrap().rendus.en_cours;
+        let n = rendu(&app).map(|r| r.numéro).unwrap();
+        let d = app.quicklook_lecteur().expect("lecteur demandé");
+        assert_eq!(d.chemin, std::path::PathBuf::from("/f.mp4"));
+        assert_eq!(d.numéro, n);
+        assert_eq!(d.boîte, app.quicklook_boîte());
+        assert_eq!((d.volume, d.muet), (100.0, false));
+        // Le lecteur tourne : ses commandes passent ; la fenêtre grandit, la
+        // boîte suit.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let ev = |n, e| Msg::QuickLook(QlMsg::Lecteur(n, e));
+        let _ = app.update_inner(ev(n, LecteurÉv::Commandes(tx)));
+        let _ = app.update_inner(Msg::Resized(win, iced::Size::new(1200.0, 900.0)));
+        let boîte = quicklook::boîte_de((1200.0, 900.0), 1.0);
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(crate::media_player::Commande::Boîte(boîte.0, boîte.1))
+        );
+        // Sa première image finit l'ouverture et se montre ; elle ne redessine
+        // que la fenêtre du Coup d'œil.
+        assert!(rendu(&app).is_some());
+        let trame = crate::video::Tiles::from_rgba(16, 2, vec![255; 16 * 2 * 4]);
+        let m = ev(n, LecteurÉv::Trame(trame.clone()));
+        assert!(matches!(app.damage_of(&m), Damage::Only(ids) if ids == vec![win]));
+        let _ = app.update_inner(m);
+        assert!(rendu(&app).is_none());
+        assert!(app.quicklook_vidéo().is_some());
+        // La fiche lue ensuite est gardée (même rendu).
+        let c = quicklook::load(std::path::Path::new("/f.mp4"), None, true);
+        let _ = app.update_inner(Msg::QuickLook(QlMsg::Loaded(n, Box::new(c))));
+        assert!(app.quicklook.as_ref().unwrap().content.is_some());
+        // Fichier suivant : un autre lecteur, l'ancien périmé.
+        let _ = app.update_inner(Msg::Key(
+            win,
+            keyboard::Key::Named(keyboard::key::Named::ArrowRight),
+        ));
+        let d2 = app.quicklook_lecteur().expect("lecteur du son");
+        assert_eq!(d2.chemin, std::path::PathBuf::from("/s.mp3"));
+        assert_ne!(d2.numéro, n);
+        let _ = app.update_inner(ev(n, LecteurÉv::Trame(trame)));
+        assert!(app.quicklook_vidéo().is_none());
+        // libmpv absente : dite sous l'aperçu, l'ouverture finie.
+        let _ = app.update_inner(ev(
+            d2.numéro,
+            LecteurÉv::État(crate::media_player::État {
+                sans_libmpv: true,
+                ..Default::default()
+            }),
+        ));
+        assert!(rendu(&app).is_none());
+        assert!(app.quicklook_lecture_note().unwrap().contains("libmpv"));
+        let _ = app.update_inner(ev(d2.numéro, LecteurÉv::Arrêté(None)));
+        assert!(
+            app.quicklook_lecteur().is_none(),
+            "lecteur arrêté : plus d'abonnement"
+        );
+        // Un texte : aucun lecteur ; fermer non plus.
+        let _ = app.update_inner(Msg::Key(
+            win,
+            keyboard::Key::Named(keyboard::key::Named::ArrowRight),
+        ));
+        assert!(app.quicklook_lecteur().is_none());
+        let _ = app.update_inner(Msg::Key(
+            win,
+            keyboard::Key::Named(keyboard::key::Named::ArrowLeft),
+        ));
+        assert!(app.quicklook_lecteur().is_some());
+        let _ = app.update_inner(Msg::QuickLook(QlMsg::Close));
+        assert!(app.quicklook_lecteur().is_none());
     }
 
     /// MLG-362 : `hyprdesk quicklook` ouvre la carte sur le premier chemin ;
