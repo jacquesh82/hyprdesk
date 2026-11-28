@@ -8958,7 +8958,16 @@ mod regression_tests {
         assert_eq!(slots.len(), 2);
         let names: Vec<&str> = titles.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["1", "2"]);
-        // La même commande referme.
+        // Capture reçue : gardée pour sa fenêtre ; celle d'une surface
+        // refermée, ou un échec, ne change rien.
+        let win = app.expose.as_ref().map(|e| e.win).unwrap();
+        let px = iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]);
+        let shot = |w, a: &str, h| Msg::Expose(expose::ExMsg::Shot(w, a.into(), h));
+        let _ = app.update_inner(shot(win, "0xa", Some(px.clone())));
+        let _ = app.update_inner(shot(Id::unique(), "0xc", Some(px)));
+        let _ = app.update_inner(shot(win, "0xc", None));
+        let keys: Vec<&String> = app.expose.as_ref().unwrap().shots.keys().collect();
+        assert_eq!(keys, ["0xa"]);
         let _ = app.update_inner(Msg::Control(control::Command::Expose(true)));
         assert!(app.expose.as_ref().is_none_or(|e| e.visibility.to == 0.0));
     }

@@ -8,9 +8,11 @@
 //! en mouvement réduit, le fondu seul. La logique (disposition, filtre,
 //! voisin) est dans `crate::expose`.
 
-use std::time::Instant;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
-use iced::widget::{Space, button, column, container, mouse_area, row, stack, text};
+use iced::widget::{Space, button, column, container, image, mouse_area, row, stack, text};
 use iced::window::Id;
 use iced::{Alignment, Border, Color, Element, Length, Shadow, Size, Task, Vector, keyboard};
 use iced_layershell::reexport::{
@@ -35,6 +37,10 @@ const SECTION_H: f32 = 30.0;
 /// Icône d'une vignette sans capture, icône du titre.
 const ICON: f32 = 64.0;
 const LABEL_ICON: f32 = 16.0;
+/// Captures en même temps, et attente au plus d'une capture : au-delà, la
+/// vignette garde son icône.
+const SHOTS_AT_ONCE: usize = 6;
+const SHOT_LIMIT: Duration = Duration::from_secs(2);
 
 /// Vignettes placées : (indice dans `Expose::wins`, place).
 pub(super) type Thumbs = Vec<(usize, Slot)>;
@@ -57,11 +63,18 @@ pub struct Expose {
     pub selected: Option<usize>,
     /// Entrée (0 → 1) et sortie (→ 0) : vignettes et fond suivent.
     pub visibility: Fade,
+    /// Captures reçues, par adresse de fenêtre (figées à l'ouverture).
+    pub shots: HashMap<String, image::Handle>,
+    /// Ce qui manque aux captures (`grim` absent), dit au pied de l'écran.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub enum ExMsg {
     Loaded(Vec<ex::Win>),
+    /// Capture d'une fenêtre (surface, adresse) ; `None` : échec, l'icône
+    /// reste.
+    Shot(Id, String, Option<image::Handle>),
     /// Clic sur une vignette : la fenêtre est affichée.
     Pick(usize),
     /// Survol d'une vignette : elle devient le choix.
@@ -81,6 +94,8 @@ impl Expose {
             query: String::new(),
             selected: None,
             visibility,
+            shots: HashMap::new(),
+            note: None,
         }
     }
 
@@ -247,9 +262,14 @@ impl App {
     /// filtrées, et les titres de section (mode `all`) avec leur bande.
     /// Une seule définition pour la vue, le clavier et les essais.
     pub(super) fn expose_layout(&self) -> (Thumbs, Titles) {
-        let Some(e) = &self.expose else {
-            return (Vec::new(), Vec::new());
-        };
+        match &self.expose {
+            Some(e) => self.expose_layout_of(e, e.shown()),
+            None => (Vec::new(), Vec::new()),
+        }
+    }
+
+    /// Places des fenêtres `shown` (indices dans `wins`), filtre mis à part.
+    fn expose_layout_of(&self, e: &Expose, shown: Vec<usize>) -> (Thumbs, Titles) {
         let surface = self.expose_surface(e);
         let (top, bottom) = self.expose_insets(e);
         let area = Slot::new(
@@ -258,7 +278,6 @@ impl App {
             (surface.width - 2.0 * SIDE).max(1.0),
             (surface.height - top - TOP_H - bottom - HINTS_H).max(1.0),
         );
-        let shown = e.shown();
         if !e.all {
             let ws = self.expose_workspace(&e.monitor);
             let mine: Vec<usize> = shown
@@ -298,6 +317,14 @@ impl App {
                     e.loading = false;
                 }
                 self.expose_reselect();
+                self.expose_capture()
+            }
+            ExMsg::Shot(win, address, shot) => {
+                if let (Some(e), Some(shot)) = (self.expose.as_mut(), shot)
+                    && e.win == win
+                {
+                    e.shots.insert(address, shot);
+                }
                 Task::none()
             }
             ExMsg::Hover(i) => {
@@ -325,6 +352,42 @@ impl App {
             }
             ExMsg::Dismiss => self.close_expose(),
         }
+    }
+
+    /// Captures des fenêtres placées (filtre mis à part : il change ensuite),
+    /// en parallèle et hors du fil de l'interface, à l'échelle de leur
+    /// vignette. Sans `grim`, aucune : les icônes restent et le pied le dit.
+    fn expose_capture(&mut self) -> Task<Msg> {
+        let Some(e) = self.expose.as_ref() else {
+            return Task::none();
+        };
+        let note = ex::missing_note(crate::launch::executable);
+        let plan = if note.is_some() {
+            Vec::new()
+        } else {
+            let all: Vec<usize> = (0..e.wins.len()).collect();
+            let (placed, _) = self.expose_layout_of(e, all);
+            let out = self
+                .monitors
+                .iter()
+                .find(|m| m.name == e.monitor)
+                .map_or(1.0, |m| m.scale);
+            ex::capture_plan(&e.wins, &placed, out)
+        };
+        let win = e.win;
+        let tasks: Vec<Task<Msg>> = plan
+            .into_iter()
+            .map(|(i, args)| {
+                let address = e.wins[i].address.clone();
+                Task::perform(shot(args), move |h| {
+                    Msg::Expose(ExMsg::Shot(win, address.clone(), h))
+                })
+            })
+            .collect();
+        if let Some(e) = self.expose.as_mut() {
+            e.note = note;
+        }
+        Task::batch(tasks)
     }
 
     /// Choix gardé s'il reste montré, sinon la première vignette (ordre du
@@ -510,18 +573,24 @@ impl App {
         .center_y(TOP_H)
         .center_x(Length::Fill);
 
-        // Pied : aide du clavier.
-        let hints = container(
+        // Pied : aide du clavier, et ce qui manque aux aperçus.
+        let mut foot = column![
             text(crate::i18n::tr(
                 "Flèches : choisir · Entrée : afficher · Échap : fermer",
             ))
             .font(self.font)
             .size(ts(12.0))
-            .color(dim),
-        )
-        .height(HINTS_H)
-        .center_y(HINTS_H)
-        .center_x(Length::Fill);
+            .color(dim)
+        ]
+        .spacing(4)
+        .align_x(Alignment::Center);
+        if let Some(note) = &e.note {
+            foot = foot.push(text(note.clone()).font(self.font).size(ts(12.0)).color(dim));
+        }
+        let hints = container(foot)
+            .height(HINTS_H)
+            .center_y(HINTS_H)
+            .center_x(Length::Fill);
 
         // État vide : rien sur l'espace, ou rien ne répond au filtre.
         let empty: Option<String> = if e.loading || !slots.is_empty() {
@@ -619,21 +688,49 @@ impl App {
                     ..fg
                 })
             };
-            let thumb = container(content)
-                .width(place.w)
-                .height(place.h)
-                .center_x(place.w)
-                .center_y(place.h)
-                .style(move |_| container::Style {
-                    background: Some(card_bg.into()),
-                    border,
-                    shadow: Shadow {
-                        color: Color::from_rgba(0.0, 0.0, 0.0, 0.4 * alpha),
-                        offset: Vector::new(0.0, 8.0),
-                        blur_radius: 22.0,
-                    },
-                    ..Default::default()
-                });
+            let card = move |_: &iced::Theme| container::Style {
+                background: Some(card_bg.into()),
+                border,
+                shadow: Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.4 * alpha),
+                    offset: Vector::new(0.0, 8.0),
+                    blur_radius: 22.0,
+                },
+                ..Default::default()
+            };
+            // Capture reçue : l'image de la fenêtre, le bord dessiné
+            // par-dessus ; sinon l'icône centrée sur la matière.
+            let thumb: Element<'_, Msg> = match e.shots.get(&w.address) {
+                Some(h) => stack![
+                    container(
+                        image(h.clone())
+                            .width(place.w)
+                            .height(place.h)
+                            .content_fit(iced::ContentFit::Fill)
+                            .border_radius(radius)
+                            .opacity(alpha),
+                    )
+                    .style(move |t| container::Style {
+                        border: Border::default().rounded(radius),
+                        ..card(t)
+                    }),
+                    container(Space::new())
+                        .width(place.w)
+                        .height(place.h)
+                        .style(move |_| container::Style {
+                            border,
+                            ..Default::default()
+                        }),
+                ]
+                .into(),
+                None => container(content)
+                    .width(place.w)
+                    .height(place.h)
+                    .center_x(place.w)
+                    .center_y(place.h)
+                    .style(card)
+                    .into(),
+            };
             let thumb = mouse_area(
                 button(thumb)
                     .padding(0)
@@ -683,6 +780,41 @@ impl App {
         }
         layers.into()
     }
+}
+
+/// Capture d'une fenêtre par `grim` (PNG sur la sortie standard), décodée
+/// hors du fil de l'interface ; au plus [`SHOTS_AT_ONCE`] à la fois, abandon
+/// après [`SHOT_LIMIT`].
+async fn shot(args: Vec<String>) -> Option<image::Handle> {
+    static SLOTS: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    let _permit = SLOTS
+        .get_or_init(|| tokio::sync::Semaphore::new(SHOTS_AT_ONCE))
+        .acquire()
+        .await
+        .ok()?;
+    let run = tokio::process::Command::new("grim")
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(SHOT_LIMIT, run)
+        .await
+        .ok()?
+        .ok()
+        .filter(|o| o.status.success() && !o.stdout.is_empty())?;
+    let rgba = tokio::task::spawn_blocking(move || {
+        ::image::load_from_memory_with_format(&out.stdout, ::image::ImageFormat::Png)
+            .ok()
+            .map(|i| i.to_rgba8())
+    })
+    .await
+    .ok()??;
+    Some(image::Handle::from_rgba(
+        rgba.width(),
+        rgba.height(),
+        rgba.into_raw(),
+    ))
 }
 
 /// Initiale d'une classe de fenêtre (« org.gnome.Nautilus » → « N »).

@@ -289,6 +289,41 @@ pub fn capture_args(stable_id: &str, scale: f32) -> Option<Vec<String>> {
     ])
 }
 
+/// Au plus tant de captures à l'ouverture, les fenêtres les plus récemment
+/// actives d'abord : les autres gardent leur icône. Borne le coût d'un espace
+/// très chargé (une capture : quelques dizaines de millisecondes).
+pub const MAX_SHOTS: usize = 24;
+
+/// Captures à lancer à l'ouverture : pour les vignettes placées `(indice dans
+/// wins, place)`, dans l'ordre du dernier focus, au plus [`MAX_SHOTS`], l'indice
+/// et les arguments de `grim`, à l'échelle de la place sur un écran d'échelle
+/// `out`. Une fenêtre sans identifiant de toplevel n'en a pas (icône seule).
+pub fn capture_plan(wins: &[Win], placed: &[(usize, Slot)], out: f32) -> Vec<(usize, Vec<String>)> {
+    let mut order: Vec<(usize, Slot)> = placed
+        .iter()
+        .copied()
+        .filter(|&(i, _)| i < wins.len())
+        .collect();
+    order.sort_by_key(|&(i, _)| (wins[i].focus, i));
+    order.dedup_by_key(|p| p.0);
+    order
+        .into_iter()
+        .filter_map(|(i, slot)| {
+            let w = &wins[i];
+            capture_args(&w.stable_id, capture_scale(w.rect, slot, out)).map(|a| (i, a))
+        })
+        .take(MAX_SHOTS)
+        .collect()
+}
+
+/// Ce que l'Exposé annonce sans `grim` : les vignettes restent des icônes,
+/// jamais un échec muet.
+pub fn missing_note(present: impl Fn(&str) -> bool) -> Option<String> {
+    (!present("grim")).then(|| {
+        crate::i18n::tr("Aperçus des fenêtres indisponibles : installer grim.").to_string()
+    })
+}
+
 /// Rectangle entre `a` (t = 0) et `b` (t = 1).
 pub fn lerp(a: Slot, b: Slot, t: f32) -> Slot {
     let t = t.clamp(0.0, 1.0);
@@ -611,6 +646,45 @@ mod tests {
             capture_args("18 -o x", 1.0).is_none(),
             "identifiant douteux refusé"
         );
+    }
+
+    #[test]
+    fn plan_des_captures() {
+        let mut a = win("A", "kitty", "1", (0, 0, 1600, 900));
+        a.stable_id = "1a".into();
+        a.focus = 2;
+        let mut b = win("B", "kitty", "1", (0, 0, 800, 900));
+        b.stable_id = "1b".into();
+        b.focus = 0;
+        let c = win("C", "kitty", "1", (0, 0, 800, 900)); // sans identifiant
+        let wins = vec![a, b, c];
+        let slot = Slot::new(0.0, 0.0, 400.0, 225.0);
+        let placed = vec![(0, slot), (1, slot), (2, slot), (9, slot)];
+        let plan = capture_plan(&wins, &placed, 2.0);
+        let order: Vec<usize> = plan.iter().map(|(i, _)| *i).collect();
+        assert_eq!(order, [1, 0], "ordre du focus, sans identifiant : rien");
+        // 400 points × 2 (écran HiDPI) / 1600 : un demi.
+        assert_eq!(plan[1].1, ["-s", "0.500", "-T", "1a", "-"]);
+        // Borne : pas plus de MAX_SHOTS captures.
+        let many: Vec<Win> = (0..MAX_SHOTS + 5)
+            .map(|k| {
+                let mut w = win("W", "kitty", "1", (0, 0, 800, 600));
+                w.stable_id = format!("{k:x}");
+                w.focus = k as i64;
+                w
+            })
+            .collect();
+        let placed: Vec<(usize, Slot)> = (0..many.len()).map(|i| (i, slot)).collect();
+        let plan = capture_plan(&many, &placed, 1.0);
+        assert_eq!(plan.len(), MAX_SHOTS);
+        assert_eq!(plan[0].0, 0, "les plus récemment actives d'abord");
+        assert!(capture_plan(&many, &[], 1.0).is_empty());
+    }
+
+    #[test]
+    fn grim_absent_annonce() {
+        assert!(missing_note(|_| false).unwrap().contains("grim"));
+        assert!(missing_note(|_| true).is_none());
     }
 
     #[test]

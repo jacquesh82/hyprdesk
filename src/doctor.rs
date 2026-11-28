@@ -181,6 +181,13 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "grim",
+        probe: Probe::Program(&["grim"]),
+        package: "grim",
+        feature: "Exposé : aperçus des fenêtres (sinon icônes)",
+        essential: false,
+    },
+    Dep {
         name: "ffmpeg",
         probe: Probe::Program(&["ffmpeg"]),
         package: "ffmpeg",
