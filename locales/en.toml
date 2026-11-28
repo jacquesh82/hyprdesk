@@ -5153,3 +5153,7 @@
 "Les widgets posés sur ce bureau ; leur place et leur taille se règlent dans Réglages → Widgets." = "The widgets on this desktop; set their place and size in Settings → Widgets."
 # Onglet Modules du Panorama.
 "Aucun module dans la bande." = "No modules in the strip."
+# Coup d'œil (MLG-362).
+"Aperçu de la page indisponible : installer poppler (pdftoppm)." = "Page preview unavailable: install poppler (pdftoppm)."
+"Vignette indisponible : installer ffmpegthumbnailer ou ffmpeg." = "Thumbnail unavailable: install ffmpegthumbnailer or ffmpeg."
+"Durée et titre indisponibles : installer ffmpeg (ffprobe)." = "Duration and title unavailable: install ffmpeg (ffprobe)."

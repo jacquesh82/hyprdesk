@@ -1,0 +1,1159 @@
+//! Coup d'œil (MLG-362) : ce qu'un aperçu instantané montre d'un chemin,
+//! sans interface. Le type d'un fichier, les premières lignes d'un texte et
+//! leur coloration simple, le compte d'un dossier, ce que `ffprobe` dit d'un
+//! son ou d'une vidéo, les commandes des outils de vignettes (`pdftoppm`,
+//! `ffmpegthumbnailer`, `ffmpeg`), l'outil qui manque, et les applications
+//! qui savent ouvrir le type. La carte elle-même est dans `ui/quicklook.rs`.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Lignes d'un texte montrées au plus.
+pub const TEXT_LINES: usize = 200;
+/// Octets lus au plus pour un texte : un fichier énorme ne bloque rien.
+pub const TEXT_BYTES: usize = 256 * 1024;
+/// Caractères gardés par ligne de texte (au-delà : « … »).
+pub const LINE_CHARS: usize = 240;
+/// Côté des vignettes demandées aux outils, en pixels.
+pub const THUMB_SIZE: u32 = 1024;
+
+/// Ce que la carte montre d'un chemin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Image matricielle ; `animated` : GIF ou WebP, peut-être animé.
+    Image {
+        animated: bool,
+    },
+    /// Image vectorielle (SVG).
+    Vector,
+    /// Texte ou code, coloré selon sa famille.
+    Text(Syntax),
+    Pdf,
+    Video,
+    Audio,
+    Dir,
+    /// Rien à montrer du contenu : la fiche (icône, nom, taille, date, chemin).
+    Other,
+}
+
+/// Famille de coloration d'un texte : comment s'y écrivent les commentaires,
+/// et ses mots-clés.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syntax {
+    /// Pas de coloration.
+    Plain,
+    /// `//` et `/* */` : Rust, C, C++, Java, JavaScript, TypeScript, Go, CSS…
+    CLike,
+    /// `#` : Python, shell, TOML, YAML, Makefile, configuration.
+    Hash,
+    /// `--` : Lua, SQL, Haskell.
+    Dash,
+    /// `<!-- -->` : HTML, XML.
+    Markup,
+}
+
+/// Morceau d'une ligne colorée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tok {
+    Plain,
+    Comment,
+    Str,
+    Number,
+    Keyword,
+}
+
+/// Type d'un fichier d'après son nom et son type MIME (`None` : inconnu).
+/// Un dossier est [`Kind::Dir`] avant tout. `None` en retour : à décider
+/// d'après le contenu ([`sniff`]).
+pub fn kind_of(name: &str, mime: Option<&str>, is_dir: bool) -> Option<Kind> {
+    if is_dir {
+        return Some(Kind::Dir);
+    }
+    let ext = extension(name);
+    if let Some(s) = syntax_of_ext(&ext) {
+        return Some(Kind::Text(s));
+    }
+    match ext.as_str() {
+        "gif" | "webp" => return Some(Kind::Image { animated: true }),
+        "svg" | "svgz" => return Some(Kind::Vector),
+        "png" | "jpg" | "jpeg" | "bmp" | "ico" | "tif" | "tiff" | "avif" | "qoi" | "tga"
+        | "pnm" | "ppm" | "pgm" | "pbm" | "hdr" | "exr" | "dds" | "ff" => {
+            return Some(Kind::Image { animated: false });
+        }
+        "pdf" => return Some(Kind::Pdf),
+        _ => {}
+    }
+    let mime = mime?;
+    if mime == "application/pdf" {
+        return Some(Kind::Pdf);
+    }
+    if mime == "image/svg+xml" {
+        return Some(Kind::Vector);
+    }
+    let (media, sub) = mime.split_once('/')?;
+    match media {
+        "image" => Some(Kind::Image {
+            animated: matches!(sub, "gif" | "webp"),
+        }),
+        "video" => Some(Kind::Video),
+        "audio" => Some(Kind::Audio),
+        "text" => Some(Kind::Text(syntax_of_mime(sub))),
+        "application" if is_text_application(sub) => Some(Kind::Text(syntax_of_mime(sub))),
+        _ => Some(Kind::Other),
+    }
+}
+
+/// Type d'un fichier dont ni le nom ni le type ne disent rien, d'après son
+/// début : du texte s'il se lit en UTF-8 sans octet nul.
+pub fn sniff(head: &[u8]) -> Kind {
+    if !head.is_empty() && text_lines(head, 1).is_some() {
+        Kind::Text(Syntax::Plain)
+    } else {
+        Kind::Other
+    }
+}
+
+fn extension(name: &str) -> String {
+    match name.rfind('.') {
+        Some(i) if i > 0 => name[i + 1..].to_lowercase(),
+        _ => String::new(),
+    }
+}
+
+/// Famille d'un nom de fichier de texte ou de code connu.
+fn syntax_of_ext(ext: &str) -> Option<Syntax> {
+    Some(match ext {
+        "rs" | "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "java" | "js" | "mjs" | "cjs"
+        | "jsx" | "ts" | "tsx" | "go" | "kt" | "kts" | "swift" | "cs" | "scala" | "dart"
+        | "css" | "scss" | "less" | "zig" | "wgsl" | "glsl" | "vert" | "frag" | "php" | "json5"
+        | "jsonc" | "proto" | "groovy" | "gradle" => Syntax::CLike,
+        "py" | "pyi" | "sh" | "bash" | "zsh" | "fish" | "toml" | "yaml" | "yml" | "conf"
+        | "cfg" | "ini" | "rb" | "pl" | "r" | "mk" | "cmake" | "nix" | "desktop" | "service"
+        | "env" | "dockerfile" | "tf" | "ps1" | "nim" | "jl" | "ex" | "exs" => Syntax::Hash,
+        "lua" | "sql" | "hs" | "elm" | "ada" => Syntax::Dash,
+        "html" | "htm" | "xml" | "xhtml" | "vue" | "svelte" | "plist" | "xsl" | "xaml" => {
+            Syntax::Markup
+        }
+        "txt" | "md" | "markdown" | "rst" | "adoc" | "log" | "csv" | "tsv" | "json" | "tex"
+        | "bib" | "srt" | "vtt" | "diff" | "patch" | "lock" | "org" | "nfo" => Syntax::Plain,
+        _ => return None,
+    })
+}
+
+fn syntax_of_mime(sub: &str) -> Syntax {
+    let sub = sub.strip_prefix("x-").unwrap_or(sub);
+    match sub {
+        "rust" | "csrc" | "chdr" | "c++src" | "c++hdr" | "java" | "javascript" | "typescript"
+        | "go" | "css" | "scss" => Syntax::CLike,
+        "python" | "python3" | "shellscript" | "sh" | "toml" | "yaml" | "ruby" | "perl"
+        | "makefile" | "cmake" => Syntax::Hash,
+        "lua" | "sql" | "haskell" => Syntax::Dash,
+        "html" | "xml" | "xhtml+xml" => Syntax::Markup,
+        _ => Syntax::Plain,
+    }
+}
+
+fn is_text_application(sub: &str) -> bool {
+    let sub = sub.strip_prefix("x-").unwrap_or(sub);
+    matches!(
+        sub,
+        "json"
+            | "xml"
+            | "javascript"
+            | "typescript"
+            | "shellscript"
+            | "sh"
+            | "toml"
+            | "yaml"
+            | "sql"
+            | "perl"
+            | "ruby"
+            | "python"
+            | "lua"
+            | "desktop"
+            | "subrip"
+            | "xhtml+xml"
+    ) || sub.ends_with("+json")
+        || sub.ends_with("+xml")
+}
+
+/// Les premières lignes d'un début de fichier, s'il est du texte : UTF-8
+/// sans octet nul, une coupure en fin de tampon tolérée. Tabulations en
+/// quatre espaces, lignes longues coupées. Le booléen dit si le texte va
+/// au-delà de `max` lignes.
+pub fn text_lines(buf: &[u8], max: usize) -> Option<(Vec<String>, bool)> {
+    if buf.contains(&0) {
+        return None;
+    }
+    let s = match std::str::from_utf8(buf) {
+        Ok(s) => s,
+        Err(e) if e.error_len().is_none() => std::str::from_utf8(&buf[..e.valid_up_to()]).ok()?,
+        Err(_) => return None,
+    };
+    let mut it = s.lines();
+    let lines: Vec<String> = it
+        .by_ref()
+        .take(max)
+        .map(|l| {
+            let l = l.trim_end().replace('\t', "    ");
+            if l.chars().count() > LINE_CHARS {
+                let mut c: String = l.chars().take(LINE_CHARS - 1).collect();
+                c.push('…');
+                c
+            } else {
+                l
+            }
+        })
+        .collect();
+    let more = it.next().is_some();
+    Some((lines, more))
+}
+
+/// Lit les [`TEXT_LINES`] premières lignes d'un fichier texte (au plus
+/// [`TEXT_BYTES`] octets) ; le booléen dit si le fichier va au-delà.
+pub fn read_text(path: &Path) -> Option<(Vec<String>, bool)> {
+    use std::io::Read;
+    let mut buf = Vec::with_capacity(16 * 1024);
+    let f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.take(TEXT_BYTES as u64).read_to_end(&mut buf).ok()?;
+    let (lines, more) = text_lines(&buf, TEXT_LINES)?;
+    Some((lines, more || len > TEXT_BYTES as u64))
+}
+
+/// Mots-clés colorés d'une famille (réunion des langages qu'elle couvre).
+fn keywords(s: Syntax) -> &'static [&'static str] {
+    match s {
+        Syntax::CLike => &[
+            "as",
+            "async",
+            "await",
+            "break",
+            "case",
+            "class",
+            "const",
+            "continue",
+            "default",
+            "do",
+            "else",
+            "enum",
+            "export",
+            "extends",
+            "false",
+            "fn",
+            "for",
+            "func",
+            "function",
+            "if",
+            "impl",
+            "import",
+            "in",
+            "interface",
+            "let",
+            "loop",
+            "match",
+            "mod",
+            "mut",
+            "new",
+            "null",
+            "package",
+            "pub",
+            "return",
+            "self",
+            "static",
+            "struct",
+            "switch",
+            "this",
+            "trait",
+            "true",
+            "type",
+            "typedef",
+            "use",
+            "var",
+            "void",
+            "where",
+            "while",
+        ],
+        Syntax::Hash => &[
+            "and", "case", "class", "def", "do", "done", "elif", "else", "esac", "export", "fi",
+            "for", "from", "function", "if", "import", "in", "lambda", "local", "not", "or",
+            "return", "then", "true", "false", "while", "with", "yield", "None", "True", "False",
+        ],
+        Syntax::Dash => &[
+            "and", "do", "else", "elseif", "end", "false", "for", "function", "if", "in", "local",
+            "nil", "not", "or", "repeat", "return", "then", "true", "until", "while", "select",
+            "from", "where", "insert", "update", "delete", "create", "table", "SELECT", "FROM",
+            "WHERE", "INSERT", "UPDATE", "DELETE", "CREATE", "TABLE",
+        ],
+        Syntax::Markup | Syntax::Plain => &[],
+    }
+}
+
+fn line_comment(s: Syntax) -> Option<&'static str> {
+    match s {
+        Syntax::CLike => Some("//"),
+        Syntax::Hash => Some("#"),
+        Syntax::Dash => Some("--"),
+        Syntax::Markup | Syntax::Plain => None,
+    }
+}
+
+fn block_comment(s: Syntax) -> Option<(&'static str, &'static str)> {
+    match s {
+        Syntax::CLike => Some(("/*", "*/")),
+        Syntax::Markup => Some(("<!--", "-->")),
+        _ => None,
+    }
+}
+
+/// Colore une ligne : commentaires, chaînes, nombres et mots-clés.
+/// `in_block` porte d'une ligne à la suivante un commentaire de bloc ouvert.
+/// Les morceaux voisins de même genre sont réunis.
+pub fn highlight(line: &str, syntax: Syntax, in_block: &mut bool) -> Vec<(Tok, String)> {
+    let mut out: Vec<(Tok, String)> = Vec::new();
+    let push = |out: &mut Vec<(Tok, String)>, t: Tok, s: &str| {
+        if s.is_empty() {
+            return;
+        }
+        match out.last_mut() {
+            Some((lt, ls)) if *lt == t => ls.push_str(s),
+            _ => out.push((t, s.to_string())),
+        }
+    };
+    if syntax == Syntax::Plain {
+        push(&mut out, Tok::Plain, line);
+        return out;
+    }
+    let kw = keywords(syntax);
+    let lc = line_comment(syntax);
+    let bc = block_comment(syntax);
+    let mut i = 0;
+    let b = line.as_bytes();
+    while i < line.len() {
+        let rest = &line[i..];
+        if *in_block {
+            let (_, close) = bc.unwrap_or(("", ""));
+            match rest.find(close).filter(|_| !close.is_empty()) {
+                Some(k) => {
+                    push(&mut out, Tok::Comment, &rest[..k + close.len()]);
+                    i += k + close.len();
+                    *in_block = false;
+                }
+                None => {
+                    push(&mut out, Tok::Comment, rest);
+                    break;
+                }
+            }
+            continue;
+        }
+        if let Some((open, _)) = bc
+            && rest.starts_with(open)
+        {
+            push(&mut out, Tok::Comment, open);
+            i += open.len();
+            *in_block = true;
+            continue;
+        }
+        if let Some(c) = lc
+            && rest.starts_with(c)
+            // `#` dans un mot (`a#b`, `$#`) n'ouvre pas de commentaire.
+            && (c != "#" || i == 0 || b[i - 1].is_ascii_whitespace())
+        {
+            push(&mut out, Tok::Comment, rest);
+            break;
+        }
+        let ch = rest.chars().next().unwrap_or(' ');
+        if ch == '"' || ch == '\'' || (ch == '`' && syntax == Syntax::CLike) {
+            // Une apostrophe entre deux lettres (`l'œil`, `'a` de Rust) n'est
+            // pas une chaîne.
+            let word_before = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'&');
+            if ch == '\'' && (word_before || syntax == Syntax::Markup || lifetime(syntax, rest)) {
+                push(&mut out, Tok::Plain, "'");
+                i += 1;
+                continue;
+            }
+            let mut j = 1;
+            let rb = rest.as_bytes();
+            while j < rb.len() {
+                if rb[j] == b'\\' {
+                    j += 2;
+                    continue;
+                }
+                if rb[j] == ch as u8 {
+                    j += 1;
+                    break;
+                }
+                j += 1;
+            }
+            let j = j.min(rest.len());
+            // `j` tombe sur une frontière : les délimiteurs sont ASCII et
+            // un octet de continuation UTF-8 n'est jamais ASCII.
+            let j = (j..=rest.len())
+                .find(|k| rest.is_char_boundary(*k))
+                .unwrap_or(rest.len());
+            push(&mut out, Tok::Str, &rest[..j]);
+            i += j;
+            continue;
+        }
+        if ch.is_ascii_digit() && (i == 0 || !is_word(b[i - 1])) {
+            let j = rest
+                .bytes()
+                .position(|c| !(c.is_ascii_alphanumeric() || c == b'.' || c == b'_'))
+                .unwrap_or(rest.len());
+            push(&mut out, Tok::Number, &rest[..j]);
+            i += j;
+            continue;
+        }
+        if is_word(ch as u8) && ch.is_ascii() {
+            let j = rest.bytes().position(|c| !is_word(c)).unwrap_or(rest.len());
+            let w = &rest[..j];
+            let t = if kw.contains(&w) {
+                Tok::Keyword
+            } else {
+                Tok::Plain
+            };
+            push(&mut out, t, w);
+            i += j;
+            continue;
+        }
+        let n = ch.len_utf8();
+        push(&mut out, Tok::Plain, &rest[..n]);
+        i += n;
+    }
+    out
+}
+
+/// En C et Rust, `'` ouvre un caractère (`'a'`, `'\n'`, `'\u{e9}'`) ; sinon
+/// c'est une durée de vie (`'a`, `'static`) : pas une chaîne.
+fn lifetime(syntax: Syntax, rest: &str) -> bool {
+    if syntax != Syntax::CLike {
+        return false;
+    }
+    let r = &rest[1..];
+    match r.chars().next() {
+        Some('\\') => !r
+            .get(2..)
+            .is_some_and(|t| t.find('\'').is_some_and(|k| k <= 10)),
+        Some(c) => !r[c.len_utf8()..].starts_with('\''),
+        None => true,
+    }
+}
+
+fn is_word(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// Ce que la carte dit d'un dossier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DirStats {
+    /// Éléments directement dedans.
+    pub items: u64,
+    /// Taille cumulée des fichiers, sous-dossiers compris.
+    pub size: u64,
+    /// Le parcours est allé au bout ; sinon la taille est un minimum.
+    pub complete: bool,
+}
+
+/// Compte un dossier : ses éléments, et la taille de tout ce qu'il contient,
+/// au plus `budget` entrées et jusqu'à `deadline`. Les liens ne sont pas
+/// suivis.
+pub fn dir_stats(path: &Path, budget: u64, deadline: Instant) -> DirStats {
+    let mut st = DirStats {
+        complete: true,
+        ..Default::default()
+    };
+    let Ok(rd) = std::fs::read_dir(path) else {
+        st.complete = false;
+        return st;
+    };
+    let mut stack: Vec<PathBuf> = Vec::new();
+    let mut seen = 0u64;
+    for e in rd.flatten() {
+        st.items += 1;
+        seen += 1;
+        match e.file_type() {
+            Ok(t) if t.is_dir() => stack.push(e.path()),
+            Ok(t) if t.is_file() => st.size += e.metadata().map_or(0, |m| m.len()),
+            _ => {}
+        }
+    }
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > budget || (seen.is_multiple_of(256) && Instant::now() > deadline) {
+                st.complete = false;
+                return st;
+            }
+            match e.file_type() {
+                Ok(t) if t.is_dir() => stack.push(e.path()),
+                Ok(t) if t.is_file() => st.size += e.metadata().map_or(0, |m| m.len()),
+                _ => {}
+            }
+        }
+    }
+    st
+}
+
+/// Ce que `ffprobe` dit d'un son ou d'une vidéo.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MediaInfo {
+    pub duration: Option<Duration>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// Une pochette est jointe (flux vidéo `attached_pic`).
+    pub cover: bool,
+    /// Dimensions du premier flux vidéo qui n'est pas une pochette.
+    pub size: Option<(u32, u32)>,
+}
+
+/// Commande `ffprobe` dont [`parse_ffprobe`] lit la sortie.
+pub fn ffprobe_args(src: &Path) -> Vec<std::ffi::OsString> {
+    let mut v: Vec<std::ffi::OsString> = [
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    v.push(src.into());
+    v
+}
+
+/// Lit la sortie JSON de `ffprobe -show_format -show_streams`. Les
+/// étiquettes se lisent sans égard à la casse (`TITLE`, `title`).
+pub fn parse_ffprobe(json: &str) -> Option<MediaInfo> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let format = v.get("format");
+    let tag = |name: &str| -> Option<String> {
+        let from = |o: Option<&serde_json::Value>| {
+            o.and_then(|t| t.as_object())?
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .and_then(|(_, v)| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        from(format.and_then(|f| f.get("tags"))).or_else(|| {
+            v.get("streams")?
+                .as_array()?
+                .iter()
+                .find_map(|s| from(s.get("tags")))
+        })
+    };
+    let duration = format
+        .and_then(|f| f.get("duration"))
+        .and_then(|d| d.as_str())
+        .and_then(|d| d.parse::<f64>().ok())
+        .filter(|d| d.is_finite() && *d >= 0.0)
+        .map(Duration::from_secs_f64);
+    let mut info = MediaInfo {
+        duration,
+        title: tag("title"),
+        artist: tag("artist").or_else(|| tag("album_artist")),
+        album: tag("album"),
+        ..Default::default()
+    };
+    for s in v
+        .get("streams")
+        .and_then(|s| s.as_array())
+        .into_iter()
+        .flatten()
+    {
+        if s.get("codec_type").and_then(|c| c.as_str()) != Some("video") {
+            continue;
+        }
+        let pic = s
+            .get("disposition")
+            .and_then(|d| d.get("attached_pic"))
+            .and_then(|a| a.as_i64())
+            == Some(1);
+        if pic {
+            info.cover = true;
+        } else if info.size.is_none() {
+            let dim = |k: &str| s.get(k).and_then(|w| w.as_u64()).map(|w| w as u32);
+            if let (Some(w), Some(h)) = (dim("width"), dim("height")) {
+                info.size = Some((w, h));
+            }
+        }
+    }
+    Some(info)
+}
+
+/// Durée lisible : `0:07`, `3:07`, `1:02:03`.
+pub fn format_duration(d: Duration) -> String {
+    let s = d.as_secs();
+    let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// Outil externe d'un aperçu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    /// Première page d'un PDF (poppler).
+    Pdftoppm,
+    /// Vignette d'une vidéo, l'outil préféré.
+    Ffmpegthumbnailer,
+    /// Vignette d'une vidéo à défaut, pochette d'un son.
+    Ffmpeg,
+    /// Durée, titre et artiste d'un son ou d'une vidéo.
+    Ffprobe,
+}
+
+impl Tool {
+    pub fn program(self) -> &'static str {
+        match self {
+            Tool::Pdftoppm => "pdftoppm",
+            Tool::Ffmpegthumbnailer => "ffmpegthumbnailer",
+            Tool::Ffmpeg => "ffmpeg",
+            Tool::Ffprobe => "ffprobe",
+        }
+    }
+}
+
+/// Outil qui fera la vignette d'un type, d'après ceux présents ; `None` : pas
+/// de vignette pour ce type, ou aucun outil là.
+pub fn thumb_tool(kind: Kind, present: impl Fn(&str) -> bool) -> Option<Tool> {
+    let pick = |t: Tool| present(t.program()).then_some(t);
+    match kind {
+        Kind::Pdf => pick(Tool::Pdftoppm),
+        Kind::Video => pick(Tool::Ffmpegthumbnailer).or_else(|| pick(Tool::Ffmpeg)),
+        Kind::Audio => pick(Tool::Ffmpeg),
+        _ => None,
+    }
+}
+
+/// Ce que la carte annonce quand l'outil d'un type manque : l'aperçu se
+/// dégrade en fiche, jamais en échec muet.
+pub fn missing_note(kind: Kind, present: impl Fn(&str) -> bool) -> Option<String> {
+    let tr = |s: &str| crate::i18n::tr(s).to_string();
+    match kind {
+        Kind::Pdf if !present("pdftoppm") => Some(tr(
+            "Aperçu de la page indisponible : installer poppler (pdftoppm).",
+        )),
+        Kind::Video if !present("ffmpegthumbnailer") && !present("ffmpeg") => Some(tr(
+            "Vignette indisponible : installer ffmpegthumbnailer ou ffmpeg.",
+        )),
+        Kind::Audio | Kind::Video if !present("ffprobe") => Some(tr(
+            "Durée et titre indisponibles : installer ffmpeg (ffprobe).",
+        )),
+        _ => None,
+    }
+}
+
+/// Programme et arguments qui écrivent la vignette de `src` dans `out`
+/// (PNG). `pdftoppm` ajoute lui-même `.png` au préfixe donné : `out` doit
+/// donc finir en `.png`, retiré ici.
+pub fn thumb_command(tool: Tool, src: &Path, out: &Path) -> (String, Vec<std::ffi::OsString>) {
+    use std::ffi::OsString;
+    let size = THUMB_SIZE.to_string();
+    let s = |x: &str| OsString::from(x);
+    let args: Vec<OsString> = match tool {
+        Tool::Pdftoppm => vec![
+            s("-png"),
+            s("-f"),
+            s("1"),
+            s("-l"),
+            s("1"),
+            s("-singlefile"),
+            s("-scale-to"),
+            s(&size),
+            src.into(),
+            out.with_extension("").into(),
+        ],
+        Tool::Ffmpegthumbnailer => vec![
+            s("-i"),
+            src.into(),
+            s("-o"),
+            out.into(),
+            s("-s"),
+            s(&size),
+            s("-q"),
+            s("8"),
+        ],
+        // Une vidéo : l'image la plus parlante des premières (`thumbnail`) ;
+        // un son : sa pochette, premier flux image.
+        Tool::Ffmpeg => vec![
+            s("-y"),
+            s("-v"),
+            s("error"),
+            s("-i"),
+            src.into(),
+            s("-an"),
+            s("-vf"),
+            s(&format!("thumbnail,scale='min({size},iw)':-2")),
+            s("-frames:v"),
+            s("1"),
+            out.into(),
+        ],
+        Tool::Ffprobe => ffprobe_args(src),
+    };
+    (tool.program().to_string(), args)
+}
+
+/// Fichier de cache de la vignette d'un chemin : le nom change avec la date
+/// et la taille du fichier, une vignette périmée n'est jamais reprise.
+pub fn cache_file(dir: &Path, src: &Path, mtime: i64, size: u64) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    src.hash(&mut h);
+    mtime.hash(&mut h);
+    size.hash(&mut h);
+    dir.join(format!("{:016x}.png", h.finish()))
+}
+
+/// Dossier des vignettes du Coup d'œil.
+pub fn cache_dir() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache")
+        })
+        .join("hyprdesk/quicklook")
+}
+
+/// Applications qui ouvrent `mime` (« Ouvrir avec… ») : celles qui le
+/// déclarent, celles de `text/plain` pour un autre texte, celles d'un motif
+/// `<média>/*` ; l'application par défaut en tête, les autres par nom ; les
+/// absentes du système écartées.
+pub fn apps_for<'a>(
+    mime: &str,
+    apps: &'a [crate::launch::AppInfo],
+    default_id: Option<&str>,
+) -> Vec<&'a crate::launch::AppInfo> {
+    let media = mime.split_once('/').map(|(m, _)| m).unwrap_or(mime);
+    let wildcard = format!("{media}/*");
+    let text = media == "text" || mime == "application/json" || mime == "application/xml";
+    let mut v: Vec<&crate::launch::AppInfo> = apps
+        .iter()
+        .filter(|a| a.available)
+        .filter(|a| {
+            a.mime_types
+                .iter()
+                .any(|m| m == mime || *m == wildcard || (text && m == "text/plain"))
+        })
+        .collect();
+    v.sort_by_key(|a| a.name.to_lowercase());
+    v.dedup_by(|a, b| a.id == b.id);
+    if let Some(d) = default_id.map(|d| d.trim_end_matches(".desktop"))
+        && let Some(i) = v.iter().position(|a| a.id == d)
+    {
+        let a = v.remove(i);
+        v.insert(0, a);
+    }
+    v
+}
+
+/// Ligne `Exec` d'une application avec le fichier : `%f %F %u %U` remplacés
+/// par le chemin (une URI `file://` pour `%u %U`), les autres codes retirés ;
+/// sans code de fichier, le chemin est ajouté à la fin. Prête pour `sh -c`.
+pub fn exec_with(exec: &str, path: &Path) -> String {
+    let q = crate::launch::sh_quote(&path.to_string_lossy());
+    let uri = crate::launch::sh_quote(&format!("file://{}", path.to_string_lossy()));
+    let mut used = false;
+    // Mot à mot : un chemin à espaces reste entier.
+    let mut words: Vec<String> = Vec::new();
+    for w in exec.split_whitespace() {
+        let mut out = String::with_capacity(w.len());
+        let mut chars = w.chars();
+        while let Some(c) = chars.next() {
+            if c != '%' {
+                out.push(c);
+                continue;
+            }
+            match chars.next() {
+                Some('%') => out.push('%'),
+                Some('f' | 'F') if !used => {
+                    out.push_str(&q);
+                    used = true;
+                }
+                Some('u' | 'U') if !used => {
+                    out.push_str(&uri);
+                    used = true;
+                }
+                _ => {}
+            }
+        }
+        if !out.is_empty() {
+            words.push(out);
+        }
+    }
+    if !used {
+        words.push(q);
+    }
+    words.join(" ")
+}
+
+/// Rang du voisin dans une liste de `len` chemins : `delta` pas, borné aux
+/// extrémités (pas de tour complet, comme le Finder).
+pub fn neighbor(len: usize, cur: usize, delta: isize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let to = cur as isize + delta;
+    to.clamp(0, len as isize - 1) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type_d_apres_le_nom_puis_le_mime() {
+        assert_eq!(
+            kind_of("a.rs", None, false),
+            Some(Kind::Text(Syntax::CLike))
+        );
+        assert_eq!(kind_of("x", None, true), Some(Kind::Dir));
+        assert_eq!(
+            kind_of("Photo.JPG", None, false),
+            Some(Kind::Image { animated: false })
+        );
+        assert_eq!(
+            kind_of("chat.gif", None, false),
+            Some(Kind::Image { animated: true })
+        );
+        assert_eq!(kind_of("logo.svg", None, false), Some(Kind::Vector));
+        assert_eq!(kind_of("doc.pdf", None, false), Some(Kind::Pdf));
+        assert_eq!(
+            kind_of("film.mkv", Some("video/x-matroska"), false),
+            Some(Kind::Video)
+        );
+        assert_eq!(
+            kind_of("son.flac", Some("audio/flac"), false),
+            Some(Kind::Audio)
+        );
+        assert_eq!(
+            kind_of("x.conf", Some("text/plain"), false),
+            Some(Kind::Text(Syntax::Hash))
+        );
+        assert_eq!(
+            kind_of("data", Some("application/json"), false),
+            Some(Kind::Text(Syntax::Plain))
+        );
+        assert_eq!(
+            kind_of("a.zip", Some("application/zip"), false),
+            Some(Kind::Other)
+        );
+        assert_eq!(
+            kind_of("page", Some("text/html"), false),
+            Some(Kind::Text(Syntax::Markup))
+        );
+        // Ni nom ni type connus : au contenu de décider.
+        assert_eq!(kind_of("LISEZMOI", None, false), None);
+        assert_eq!(kind_of(".bashrc", None, false), None);
+    }
+
+    #[test]
+    fn contenu_inconnu_lu_au_debut() {
+        assert_eq!(sniff(b"Bonjour\nle monde\n"), Kind::Text(Syntax::Plain));
+        assert_eq!(sniff(b"\x7fELF\x02\x01\x00\x00"), Kind::Other);
+        assert_eq!(sniff(b""), Kind::Other);
+        // UTF-8 coupé en fin de tampon : encore du texte.
+        assert_eq!(
+            sniff("œil".as_bytes()[..2].as_ref()),
+            Kind::Text(Syntax::Plain)
+        );
+    }
+
+    #[test]
+    fn lignes_bornees_et_suite_signalee() {
+        let txt: String = (1..=5).map(|i| format!("ligne {i}\n")).collect();
+        let (l, more) = text_lines(txt.as_bytes(), 3).unwrap();
+        assert_eq!(l, vec!["ligne 1", "ligne 2", "ligne 3"]);
+        assert!(more);
+        let (l, more) = text_lines(b"a\tb\n\nc", 10).unwrap();
+        assert_eq!(l, vec!["a    b", "", "c"]);
+        assert!(!more);
+        let long = "x".repeat(LINE_CHARS + 10);
+        let (l, _) = text_lines(long.as_bytes(), 1).unwrap();
+        assert_eq!(l[0].chars().count(), LINE_CHARS);
+        assert!(l[0].ends_with('…'));
+        assert!(text_lines(b"a\0b", 1).is_none());
+    }
+
+    #[test]
+    fn lecture_d_un_texte_long() {
+        let dir = std::env::temp_dir().join(format!("hyprdesk-ql-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("long.txt");
+        let txt: String = (0..500).map(|i| format!("{i}\n")).collect();
+        std::fs::write(&f, txt).unwrap();
+        let (l, more) = read_text(&f).unwrap();
+        assert_eq!(l.len(), TEXT_LINES);
+        assert_eq!(l[0], "0");
+        assert!(more);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn toks(line: &str, s: Syntax) -> Vec<(Tok, String)> {
+        let mut b = false;
+        highlight(line, s, &mut b)
+    }
+
+    #[test]
+    fn coloration_simple() {
+        use Tok::*;
+        assert_eq!(
+            toks("let n = 42; // réponse", Syntax::CLike),
+            vec![
+                (Keyword, "let".into()),
+                (Plain, " n = ".into()),
+                (Number, "42".into()),
+                (Plain, "; ".into()),
+                (Comment, "// réponse".into()),
+            ]
+        );
+        assert_eq!(
+            toks(r#"print("a \"b\"") # fin"#, Syntax::Hash),
+            vec![
+                (Plain, "print(".into()),
+                (Str, r#""a \"b\"""#.into()),
+                (Plain, ") ".into()),
+                (Comment, "# fin".into()),
+            ]
+        );
+        // `$#` et `a#b` ne sont pas des commentaires.
+        assert!(
+            toks("echo $# a#b", Syntax::Hash)
+                .iter()
+                .all(|(t, _)| *t != Comment)
+        );
+        // Apostrophe dans un mot : pas de chaîne.
+        assert!(
+            toks("fn f<'a>(x: &'a str)", Syntax::CLike)
+                .iter()
+                .all(|(t, _)| *t != Str)
+        );
+        // Un caractère, lui, en est une.
+        assert!(toks("let c = 'x';", Syntax::CLike).contains(&(Str, "'x'".into())));
+        assert!(toks(r"let c = '\n';", Syntax::CLike).contains(&(Str, r"'\n'".into())));
+        // Un identifiant qui contient des chiffres n'est pas un nombre.
+        assert_eq!(toks("x1", Syntax::CLike), vec![(Plain, "x1".into())]);
+        // Texte brut : un seul morceau.
+        assert_eq!(toks("if 1", Syntax::Plain), vec![(Plain, "if 1".into())]);
+        // Texte non ASCII conservé tel quel.
+        let joined: String = toks("« œil » = 'é'", Syntax::Dash)
+            .into_iter()
+            .map(|(_, s)| s)
+            .collect();
+        assert_eq!(joined, "« œil » = 'é'");
+    }
+
+    #[test]
+    fn commentaire_de_bloc_sur_plusieurs_lignes() {
+        let mut b = false;
+        let l1 = highlight("a /* début", Syntax::CLike, &mut b);
+        assert!(b);
+        assert_eq!(l1.last().unwrap().0, Tok::Comment);
+        let l2 = highlight("milieu", Syntax::CLike, &mut b);
+        assert_eq!(l2, vec![(Tok::Comment, "milieu".into())]);
+        let l3 = highlight("fin */ return", Syntax::CLike, &mut b);
+        assert!(!b);
+        assert_eq!(l3[0], (Tok::Comment, "fin */".into()));
+        assert_eq!(l3.last().unwrap(), &(Tok::Keyword, "return".into()));
+        let mut b = false;
+        let m = highlight("<p><!-- x --></p>", Syntax::Markup, &mut b);
+        assert!(!b);
+        assert!(m.contains(&(Tok::Comment, "<!-- x -->".into())));
+    }
+
+    #[test]
+    fn dossier_compte_et_borne() {
+        let dir = std::env::temp_dir().join(format!("hyprdesk-ql-dir-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sous")).unwrap();
+        std::fs::write(dir.join("a"), [0u8; 10]).unwrap();
+        std::fs::write(dir.join("sous/b"), [0u8; 5]).unwrap();
+        let far = Instant::now() + Duration::from_secs(10);
+        let st = dir_stats(&dir, 1000, far);
+        assert_eq!(
+            st,
+            DirStats {
+                items: 2,
+                size: 15,
+                complete: true
+            }
+        );
+        // Budget épuisé : la taille est un minimum.
+        for i in 0..5 {
+            std::fs::write(dir.join(format!("sous/c{i}")), [0u8; 1]).unwrap();
+        }
+        assert!(!dir_stats(&dir, 3, far).complete);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!dir_stats(&dir, 10, far).complete);
+    }
+
+    #[test]
+    fn sortie_de_ffprobe() {
+        let json = r#"{
+          "streams": [
+            {"codec_type": "audio", "tags": {"TITLE": "Titre du flux"}},
+            {"codec_type": "video", "width": 600, "height": 600,
+             "disposition": {"attached_pic": 1}}
+          ],
+          "format": {"duration": "187.4", "tags": {"title": "Clair de lune",
+                     "ARTIST": "Debussy", "album": " Suite "}}
+        }"#;
+        let i = parse_ffprobe(json).unwrap();
+        assert_eq!(i.title.as_deref(), Some("Clair de lune"));
+        assert_eq!(i.artist.as_deref(), Some("Debussy"));
+        assert_eq!(i.album.as_deref(), Some("Suite"));
+        assert!(i.cover);
+        assert_eq!(i.size, None);
+        assert_eq!(format_duration(i.duration.unwrap()), "3:07");
+        let v = r#"{"streams":[{"codec_type":"video","width":1920,"height":1080,
+                    "disposition":{"attached_pic":0}}],"format":{"duration":"N/A"}}"#;
+        let i = parse_ffprobe(v).unwrap();
+        assert_eq!(i.size, Some((1920, 1080)));
+        assert_eq!(i.duration, None);
+        assert!(!i.cover);
+        assert!(parse_ffprobe("pas du json").is_none());
+    }
+
+    #[test]
+    fn durees_lisibles() {
+        assert_eq!(format_duration(Duration::from_secs(7)), "0:07");
+        assert_eq!(format_duration(Duration::from_secs(3723)), "1:02:03");
+    }
+
+    #[test]
+    fn outil_choisi_et_absence_annoncee() {
+        let none = |_: &str| false;
+        let all = |_: &str| true;
+        let only_ffmpeg = |p: &str| p == "ffmpeg" || p == "ffprobe";
+        assert_eq!(thumb_tool(Kind::Pdf, all), Some(Tool::Pdftoppm));
+        assert_eq!(thumb_tool(Kind::Pdf, none), None);
+        assert_eq!(thumb_tool(Kind::Video, all), Some(Tool::Ffmpegthumbnailer));
+        assert_eq!(thumb_tool(Kind::Video, only_ffmpeg), Some(Tool::Ffmpeg));
+        assert_eq!(thumb_tool(Kind::Audio, all), Some(Tool::Ffmpeg));
+        assert_eq!(thumb_tool(Kind::Dir, all), None);
+        assert!(missing_note(Kind::Pdf, none).unwrap().contains("pdftoppm"));
+        assert!(missing_note(Kind::Pdf, all).is_none());
+        assert!(missing_note(Kind::Video, only_ffmpeg).is_none());
+        assert!(missing_note(Kind::Video, none).unwrap().contains("ffmpeg"));
+        assert!(missing_note(Kind::Audio, none).unwrap().contains("ffprobe"));
+        assert!(missing_note(Kind::Text(Syntax::Plain), none).is_none());
+    }
+
+    #[test]
+    fn commandes_des_outils() {
+        let src = Path::new("/d/a b.pdf");
+        let out = Path::new("/c/1234.png");
+        let (p, a) = thumb_command(Tool::Pdftoppm, src, out);
+        assert_eq!(p, "pdftoppm");
+        // pdftoppm ajoute « .png » au préfixe.
+        assert_eq!(a.last().unwrap(), "/c/1234");
+        assert!(a.iter().any(|x| x == "/d/a b.pdf"));
+        let (p, a) = thumb_command(Tool::Ffmpegthumbnailer, src, out);
+        assert_eq!(p, "ffmpegthumbnailer");
+        assert!(a.windows(2).any(|w| w[0] == "-o" && w[1] == "/c/1234.png"));
+        let (_, a) = thumb_command(Tool::Ffmpeg, src, out);
+        assert_eq!(a.last().unwrap(), "/c/1234.png");
+        assert!(a.iter().any(|x| x == "-y"));
+        let (p, a) = thumb_command(Tool::Ffprobe, src, out);
+        assert_eq!(p, "ffprobe");
+        assert_eq!(a.last().unwrap(), "/d/a b.pdf");
+    }
+
+    #[test]
+    fn cache_suit_la_date_et_la_taille() {
+        let d = Path::new("/c");
+        let a = cache_file(d, Path::new("/x.pdf"), 10, 5);
+        assert_eq!(a, cache_file(d, Path::new("/x.pdf"), 10, 5));
+        assert_ne!(a, cache_file(d, Path::new("/x.pdf"), 11, 5));
+        assert_ne!(a, cache_file(d, Path::new("/x.pdf"), 10, 6));
+        assert_ne!(a, cache_file(d, Path::new("/y.pdf"), 10, 5));
+        assert_eq!(a.parent(), Some(d));
+        assert_eq!(a.extension().unwrap(), "png");
+    }
+
+    fn app(id: &str, name: &str, mimes: &[&str], available: bool) -> crate::launch::AppInfo {
+        crate::launch::AppInfo {
+            id: id.into(),
+            name: name.into(),
+            icon: None,
+            wm_class: None,
+            mime_types: mimes.iter().map(|s| s.to_string()).collect(),
+            categories: vec![],
+            available,
+        }
+    }
+
+    #[test]
+    fn applications_du_type() {
+        let apps = vec![
+            app(
+                "org.gnome.Loupe",
+                "Loupe",
+                &["image/png", "image/jpeg"],
+                true,
+            ),
+            app("gimp", "GIMP", &["image/*"], true),
+            app("absente", "Absente", &["image/png"], false),
+            app("gedit", "Éditeur", &["text/plain"], true),
+            app("vlc", "VLC", &["video/mp4"], true),
+        ];
+        let ids =
+            |v: Vec<&crate::launch::AppInfo>| v.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            ids(apps_for("image/png", &apps, None)),
+            vec!["gimp", "org.gnome.Loupe"]
+        );
+        assert_eq!(
+            ids(apps_for(
+                "image/png",
+                &apps,
+                Some("org.gnome.Loupe.desktop")
+            )),
+            vec!["org.gnome.Loupe", "gimp"]
+        );
+        // Un autre texte s'ouvre aussi avec les éditeurs de texte brut.
+        assert_eq!(ids(apps_for("text/x-rust", &apps, None)), vec!["gedit"]);
+        assert_eq!(
+            ids(apps_for("application/json", &apps, None)),
+            vec!["gedit"]
+        );
+        assert!(apps_for("application/zip", &apps, None).is_empty());
+    }
+
+    #[test]
+    fn ligne_exec_avec_le_fichier() {
+        let p = Path::new("/home/a/l'été.png");
+        assert_eq!(
+            exec_with("loupe %U", p),
+            "loupe 'file:///home/a/l'\\''été.png'"
+        );
+        assert_eq!(
+            exec_with("gimp-2.10 %f --new", p),
+            "gimp-2.10 '/home/a/l'\\''été.png' --new"
+        );
+        assert_eq!(
+            exec_with("vlc --started-from-file %i", Path::new("/a")),
+            "vlc --started-from-file '/a'"
+        );
+        assert_eq!(exec_with("echo 100%%", Path::new("/a")), "echo 100% '/a'");
+        // Un seul code de fichier est rempli.
+        assert_eq!(exec_with("x %f %F", Path::new("/a")), "x '/a'");
+        // Un chemin à espaces doubles reste entier.
+        assert_eq!(exec_with("x  %f", Path::new("/a  b")), "x '/a  b'");
+    }
+
+    #[test]
+    fn voisin_borne() {
+        assert_eq!(neighbor(3, 0, -1), 0);
+        assert_eq!(neighbor(3, 0, 1), 1);
+        assert_eq!(neighbor(3, 2, 1), 2);
+        assert_eq!(neighbor(0, 0, 1), 0);
+    }
+}

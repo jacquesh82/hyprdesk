@@ -62,6 +62,7 @@ pub mod policy;
 pub mod polkit;
 pub mod portal;
 pub mod processes;
+pub mod quicklook;
 pub mod render;
 pub mod render_gpu;
 pub mod screens;
