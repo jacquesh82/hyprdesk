@@ -601,6 +601,11 @@ pub fn apply_files(
         if write(&kde, &new)? {
             done.push(kde.clone());
         }
+        // remis une fois : la copie part, les réglages faits ensuite dans
+        // KDE ne seront plus ramenés à chaque démarrage
+        if r.is_none() {
+            std::fs::remove_file(&kde_bak).map_err(|e| format!("{} : {e}", kde.display()))?;
+        }
     }
     Ok(done)
 }
@@ -1154,6 +1159,10 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&fc).unwrap(), "<fontconfig/>\n");
         assert!(!bak(&fc).exists());
         assert_eq!(std::fs::read_to_string(&kde).unwrap(), avant);
+        assert!(!bak(&kde).exists());
+        // une seconde passe ne touche plus kdeglobals
+        std::fs::write(&kde, "[General]\nXftHintStyle=hintmedium\n").unwrap();
+        assert!(apply_files(&ro, None, Some("kde")).unwrap().is_empty());
         // sans thème KDE, kdeglobals n'est pas touché
         let ro2 = roots("sans-kde");
         apply_files(&ro2, Some(&net), Some("qt6ct")).unwrap();
