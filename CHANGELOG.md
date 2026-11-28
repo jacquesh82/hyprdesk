@@ -10,6 +10,14 @@ and this project adheres to
 
 ### Added
 
+- **Background portal served by hyprdesk**: a sandboxed application that
+  wants to run in the background (or autostart) meets a themed card —
+  « Autoriser » / « Fermer » with a checkbox to also launch it at login.
+  `EnableAutostart` writes a marked entry in `~/.config/autostart/`,
+  visible and manageable in Settings → Autostart; `hyprdesk-portals.conf`
+  routes `org.freedesktop.impl.portal.Background` to hyprdesk.
+  `GetAppState` stays empty (window tracking remains the frontend's own;
+  reported).
 - **Inhibit portal served by hyprdesk**: a sandboxed application (Flatpak
   video player, burner…) asking to prevent system sleep gets a real
   `systemd-inhibit` hold per request — released when the application closes

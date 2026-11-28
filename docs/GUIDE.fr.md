@@ -167,7 +167,11 @@ et LYRA peut le ranger avec vous.
   de verrouillage ou les deux), copie l'image dans les fonds de hyprdesk et
   la pose par le réglage habituel. Le portail Inhibit aussi : une
   application qui empêche la veille (lecteur vidéo, gravure…) la retient
-  vraiment, et la lâche à sa demande.
+  vraiment, et la lâche à sa demande. Le portail Background : une
+  application Flatpak qui veut tourner en arrière-plan ou démarrer avec la
+  session passe par une carte « Autoriser / Fermer » (avec la case de
+  démarrage automatique) ; l'entrée posée se voit et se règle dans
+  Réglages → Démarrage automatique.
 - **Écran de connexion** (`GDM`, `SDDM`, `LightDM`) : un greeter sous greetd
   et cage prend la place au prochain démarrage ; `sudo hyprdesk greeter
   setup restore` revient à l'écran d'avant. Fond image ou **vidéo en boucle**

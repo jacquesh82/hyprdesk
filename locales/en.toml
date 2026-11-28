@@ -311,6 +311,8 @@
 "Poser comme fond d'écran ?" = "Set as wallpaper?"
 "Cette application propose cette image comme fond." = "This application proposes this image as your wallpaper."
 "Poser" = "Set"
+"Laisser en arrière-plan ?" = "Keep running in the background?"
+"{n} ({a}) tourne en arrière-plan." = "{n} ({a}) is running in the background."
 "Barre" = "Bar"
 "Barre compacte (titres courts, heure seule, icônes sans libellé)" = "Compact bar (short titles, time only, icons without labels)"
 "Barre de hyprdesk" = "hyprdesk bar"

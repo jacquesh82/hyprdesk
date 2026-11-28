@@ -272,3 +272,204 @@ pub async fn ouvrir(image: &std::path::Path, défaut: SetOn) -> Option<SetOn> {
     });
     rx.await.ok().flatten()
 }
+
+// --- Carte du portail Background (FDO.7, MLG-387) ----------------------------
+
+#[to_layer_message(multi)]
+#[derive(Debug, Clone)]
+enum MFond {
+    Autorisé,
+    Refusé,
+    Closed(iced::window::Id),
+}
+
+/// La carte « une application tourne en arrière-plan » : l'application et ce
+/// qu'elle est, « Autoriser » et « Fermer » (le ticket MLG-387), et la case
+/// de démarrage automatique de la spec.
+struct Fond {
+    look: Look,
+    application: String,
+    nom: String,
+    décision: Arc<Mutex<Option<bool>>>,
+    win: Option<iced::window::Id>,
+}
+
+impl Fond {
+    fn boot(
+        application: String,
+        nom: String,
+        décision: Arc<Mutex<Option<bool>>>,
+    ) -> (Fond, Task<MFond>) {
+        let mut f = Fond {
+            look: look(),
+            application,
+            nom,
+            décision,
+            win: None,
+        };
+        let win = iced::window::Id::unique();
+        f.win = Some(win);
+        (
+            f,
+            Task::done(MFond::NewLayerShell {
+                settings: NewLayerShellSettings {
+                    size: Some(((LARGEUR + 2.0 * OMBRE) as u32, (260.0 + 2.0 * OMBRE) as u32)),
+                    layer: Layer::Overlay,
+                    // Sans ancre : centrée par le compositeur.
+                    anchor: LsAnchor::empty(),
+                    exclusive_zone: Some(-1),
+                    keyboard_interactivity: KeyboardInteractivity::OnDemand,
+                    output_option: OutputOption::Active,
+                    namespace: Some(NAMESPACE.into()),
+                    ..Default::default()
+                },
+                id: win,
+            }),
+        )
+    }
+
+    fn update(&mut self, msg: MFond) -> Task<MFond> {
+        match msg {
+            MFond::Autorisé => {
+                *self.décision.lock().unwrap_or_else(|e| e.into_inner()) = Some(true);
+                iced::exit()
+            }
+            MFond::Refusé => iced::exit(),
+            MFond::Closed(id) => {
+                if self.win == Some(id) {
+                    // Fermée par le compositeur : refusée.
+                    iced::exit()
+                } else {
+                    Task::none()
+                }
+            }
+            // Les autres messages des couches (ancre, taille, région…) : rien.
+            _ => Task::none(),
+        }
+    }
+
+    fn view(&self, id: iced::window::Id) -> Element<'_, MFond> {
+        if self.win != Some(id) {
+            return iced::widget::Space::new().into();
+        }
+        let l = &self.look;
+        let r = crate::theme::readable(l.fg, l.bg, l.accent);
+        let c = |rgba: Rgba, a: f32| {
+            Color::from_rgba(
+                rgba.0 as f32 / 255.0,
+                rgba.1 as f32 / 255.0,
+                rgba.2 as f32 / 255.0,
+                a,
+            )
+        };
+        let bord = Border {
+            radius: 24.0.into(),
+            width: 1.0,
+            color: c(r.edge, 1.0),
+        };
+        let (fond_b, texte_b) = (r.button, r.on_button);
+        container(
+            column![
+                text("Laisser en arrière-plan ?")
+                    .font(l.title_font)
+                    .size(17)
+                    .color(c(r.fg, 1.0)),
+                text(crate::tr!(
+                    "{n} ({a}) tourne en arrière-plan.",
+                    n = self.nom,
+                    a = self.application
+                ))
+                .font(l.font)
+                .size(12)
+                .color(c(r.dim, 1.0)),
+                row![
+                    button(text("Fermer").font(l.font).size(14).color(c(r.fg, 1.0)),)
+                        .padding([8, 18])
+                        .style(move |_t, _s| iced::widget::button::Style {
+                            background: Some(Color::TRANSPARENT.into()),
+                            border: Border {
+                                radius: 10.0.into(),
+                                width: 1.0,
+                                color: c(r.edge, 1.0),
+                            },
+                            ..iced::widget::button::Style::default()
+                        })
+                        .on_press(MFond::Refusé),
+                    button(
+                        text("Autoriser")
+                            .font(l.font)
+                            .size(14)
+                            .color(c(texte_b, 1.0)),
+                    )
+                    .padding([8, 18])
+                    .style(move |_t, _s| iced::widget::button::Style {
+                        background: Some(c(fond_b, 1.0).into()),
+                        border: Border {
+                            radius: 10.0.into(),
+                            width: 0.0,
+                            color: Color::TRANSPARENT,
+                        },
+                        ..iced::widget::button::Style::default()
+                    })
+                    .on_press(MFond::Autorisé),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(12)
+            .align_x(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(move |_t| iced::widget::container::Style {
+            background: Some(c(l.bg, 1.0).into()),
+            border: bord,
+            ..iced::widget::container::Style::default()
+        })
+        .into()
+    }
+}
+
+/// La carte bloquante du portail Background : `Some(true)` l'application est
+/// laissée en arrière-plan (autostart demandé), `None` refusée.
+fn fond_bloquant(application: String, nom: String) -> Option<bool> {
+    let décision: Arc<Mutex<Option<bool>>> = Default::default();
+    let d = décision.clone();
+    let décision2 = décision.clone();
+    let r = daemon(
+        move || Fond::boot(application.clone(), nom.clone(), décision2.clone()),
+        || NAMESPACE.to_string(),
+        Fond::update,
+        Fond::view,
+    )
+    .subscription(|_c| iced::Subscription::batch([iced::window::close_events().map(MFond::Closed)]))
+    .style(|_, _| iced::theme::Style {
+        background_color: Color::TRANSPARENT,
+        text_color: Color::WHITE,
+    })
+    .settings(Settings {
+        fonts: crate::fonts::bundled(),
+        default_font: crate::fonts::DEFAULT,
+        layer_settings: LayerShellSettings {
+            start_mode: StartMode::Background,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let _ = r.run();
+    *d.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Ouvre la carte du portail Background et attend la décision :
+/// `Some(autostart)` si laissée en arrière-plan, `None` refusée.
+pub async fn arrière_plan(application: &str, nom: &str) -> Option<bool> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let application = application.to_owned();
+    let nom = nom.to_owned();
+    std::thread::spawn(move || {
+        let _ = tx.send(fond_bloquant(application, nom));
+    });
+    rx.await.ok().flatten()
+}
