@@ -10,6 +10,25 @@ and this project adheres to
 
 ### Added
 
+- **Idle waits for a video to end**: every hypridle step hyprdesk writes
+  (dim, lock, screens off, suspend) now carries a `condition_cmd` —
+  `hyprdesk idle video-playing`, re-checked every 5 s (`condition_retry`).
+  While a video plays, the step defers; when playback ends or pauses, idle
+  resumes within seconds. Players that inhibit themselves were already
+  honored by hypridle (Wayland `idle-inhibit` for mpv; the
+  `org.freedesktop.ScreenSaver` name hypridle holds, for Chromium, Firefox
+  and VLC; the Inhibit portal served by hyprdesk-portal, held as a logind
+  `idle` block inhibitor). The hold catches the ones that ask nothing — a
+  front-end that omits inhibition, a browser that drops it: detection goes
+  through MPRIS (`PlaybackStatus` “Playing”, `crate::idle_video`) — video
+  players by bus name (mpv, VLC, Celluloid, SMPlayer, Haruna, Totem, Kodi…),
+  browsers (Brave, Chromium, Firefox…) treated as video, a `xesam:url`
+  naming a video file, and the `mpris:trackid` a browser leaves behind the
+  playerctld mirror. No bus or unreachable player: idle proceeds — when in
+  doubt, it guards. The lock never waits for a video when a workstation
+  policy enforces locking (`policy::idle_lock_max`). New setting `idle_video`
+  (on by default, Verrouillage → Veille) and new command `hyprdesk idle
+  video-playing` (exit 0 while a video plays, names the players).
 - **The macOS panes hyprdesk does not have yet, announced “to come”**:
   Concentration (`focus`, the Do Not Disturb of the notification centre is
   already in place), Screen Time (`screentime`), Storage (`storage`) and

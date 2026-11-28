@@ -55,6 +55,7 @@ pub mod hyprsrc;
 pub mod hyprwrite;
 pub mod i18n;
 pub mod idle;
+pub mod idle_video;
 pub mod inputs;
 pub mod install_plan;
 pub mod keymap;

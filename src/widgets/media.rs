@@ -13,10 +13,12 @@ async fn bus() -> zbus::Result<&'static zbus::Connection> {
     BUS.get_or_try_init(zbus::Connection::session).await
 }
 
-const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
+pub(crate) const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 
-async fn players(conn: &zbus::Connection) -> zbus::Result<Vec<String>> {
+/// Les lecteurs MPRIS présents sur le bus (vidéo, musique, navigateurs et le
+/// miroir playerctld) — la veille aussi s'en sert (`crate::idle_video`).
+pub(crate) async fn players(conn: &zbus::Connection) -> zbus::Result<Vec<String>> {
     let reply = conn
         .call_method(
             Some("org.freedesktop.DBus"),
@@ -33,7 +35,8 @@ async fn players(conn: &zbus::Connection) -> zbus::Result<Vec<String>> {
         .collect())
 }
 
-async fn player_props(
+/// Toutes les propriétés du lecteur (`PlaybackStatus`, `Metadata`…).
+pub(crate) async fn player_props(
     conn: &zbus::Connection,
     bus: &str,
 ) -> zbus::Result<HashMap<String, OwnedValue>> {
@@ -131,7 +134,7 @@ fn art_tint(path: &std::path::Path) -> Option<crate::config::Rgba> {
 }
 
 /// `%20` et consorts d'une adresse `file://`.
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

@@ -651,7 +651,15 @@ and no second floating dock is created on these screens.
   no longer drifts, and the Play and pause media key acts like the button of
   the track in progress. The text follows the size you set (Theme →
   Accessibility), on the lock screen as on the login screen once its profile
-  is installed again.
+  is installed again. Under the **Idle** tab, the dim, lock, screen-off and
+  suspend delays are written for `hypridle` and supervised; a video playing
+  (mpv, VLC, SMPlayer, a browser — spotted through MPRIS) holds every step
+  while it lasts, even when the player does not ask for it itself: hypridle
+  re-checks every 5 s (`hyprdesk idle video-playing`) and idle resumes when
+  playback ends or pauses. The `idle_video` setting turns the hold off; the
+  lock does not wait for a video when a workstation policy enforces locking.
+  Players that ask to be held themselves (D-Bus screen saver, the Inhibit
+  portal, Wayland idle inhibition) were already honored.
 - **Hyprland configuration** flags errors, duplicate bindings or startup
   entries, and programs that overlap with built-in services. **Tidy
   everything** backs up `hyprland.lua` and applies the fixes marked safe.

@@ -8,6 +8,14 @@
 //! `hyprdesk lock`, y compris avant une mise en veille. Réglage coupé : rien
 //! n'est lancé, un hypridle configuré à la main reste maître.
 //!
+//! Chaque étape porte un `condition_cmd` (`idle_video::condition`) tant que
+//! le réglage `idle_video` est en place : une vidéo qui joue (lecteurs et
+//! navigateurs, repérés par MPRIS) reporte le déclenchement et la lecture
+//! reprend à sa fin — y compris pour les lecteurs qui ne se signalent pas
+//! d'eux-mêmes (`crate::idle_video`). La politique du poste, quand elle
+//! impose le verrouillage (`policy::idle_lock_max`), exempte le verrou de
+//! cette retenue : une machine administrée se verrouille, film ou pas.
+//!
 //! Activé par défaut (verrouillage après 5 min). Un hypridle lancé hors de
 //! hyprdesk reste maître : celui de hyprdesk ne démarre pas à côté. La
 //! politique du poste (`policy::idle_lock_max`) impose la gestion et borne
@@ -19,6 +27,10 @@ use crate::config::{ComponentDef, IdleCfg};
 
 /// Nom du composant de session.
 pub const COMPONENT: &str = "hypridle";
+
+/// Secondes entre deux reprises d'un `condition_cmd` reporté (hypridle :
+/// `condition_retry`) : à la fin d'une vidéo, la veille repart dans ce délai.
+const REPRISE: u32 = 5;
 
 /// Fichier de configuration généré (dossier de l'instance Hyprland : il
 /// disparaît avec la session, il est réécrit à chaque démarrage). Sans
@@ -50,8 +62,11 @@ fn dpms(action: &str) -> String {
 }
 
 /// Configuration hypridle pour ces délais (secondes, 0 = étape coupée) ;
-/// `lock` : commande shell du verrouillage (voir `companion::command`).
-pub fn conf(c: &IdleCfg, lock: &str) -> String {
+/// `lock` : commande shell du verrouillage (voir `companion::command`) ;
+/// `video` : la retenue « une vidéo joue » pour les étapes de veille
+/// (`idle_video::condition`), `video_lock` : la même pour le verrou
+/// (aucune quand la politique du poste impose le verrouillage).
+pub fn conf(c: &IdleCfg, lock: &str, video: Option<&str>, video_lock: Option<&str>) -> String {
     let mut out = format!(
         "# Généré par hyprdesk (Réglages → Verrouillage → Veille) : ne pas éditer.\n\
          general {{\n    \
@@ -64,13 +79,20 @@ pub fn conf(c: &IdleCfg, lock: &str) -> String {
          }}\n",
         on = dpms("enable"),
     );
-    let mut listener = |timeout: u32, on_timeout: String, on_resume: Option<String>| {
+    let mut listener = |retien: Option<&str>,
+                        timeout: u32,
+                        on_timeout: String,
+                        on_resume: Option<String>| {
         if timeout == 0 {
             return;
         }
-        out.push_str(&format!(
-            "\nlistener {{\n    timeout = {timeout}\n    on-timeout = {on_timeout}\n"
-        ));
+        out.push_str(&format!("\nlistener {{\n    timeout = {timeout}\n"));
+        if let Some(condition) = retien {
+            out.push_str(&format!(
+                "    condition_cmd = {condition}\n    condition_retry = {REPRISE}\n"
+            ));
+        }
+        out.push_str(&format!("    on-timeout = {on_timeout}\n"));
         if let Some(r) = on_resume {
             out.push_str(&format!("    on-resume = {r}\n"));
         }
@@ -78,13 +100,14 @@ pub fn conf(c: &IdleCfg, lock: &str) -> String {
     };
     // Assombrir : luminosité de l'écran réduite (brightnessctl), puis rendue.
     listener(
+        video,
         c.dim,
         "brightnessctl -s set 10%".into(),
         Some("brightnessctl -r".into()),
     );
-    listener(c.lock, "loginctl lock-session".into(), None);
-    listener(c.dpms, dpms("disable"), Some(dpms("enable")));
-    listener(c.suspend, "systemctl suspend".into(), None);
+    listener(video_lock, c.lock, "loginctl lock-session".into(), None);
+    listener(video, c.dpms, dpms("disable"), Some(dpms("enable")));
+    listener(video, c.suspend, "systemctl suspend".into(), None);
     out
 }
 
@@ -128,8 +151,14 @@ pub fn write(c: &IdleCfg) -> std::io::Result<()> {
     }
     // `hyprdesk-lock` s'il est installé à côté, sinon `hyprdesk lock`.
     let lock = crate::companion::command(crate::companion::LOCK, "lock");
+    // Une vidéo qui joue retient la veille (`idle_video`), le verrou aussi
+    // sauf quand la politique du poste impose le verrouillage.
+    let video = c.video.then(crate::idle_video::condition);
+    let video_lock = video
+        .as_deref()
+        .filter(|_| crate::policy::get().idle_lock_max.is_none());
     let path = conf_path().map_err(std::io::Error::other)?;
-    std::fs::write(path, conf(&c, &lock))
+    std::fs::write(path, conf(&c, &lock, video.as_deref(), video_lock))
 }
 
 /// `foreign_hypridle`, relevé récent (l'écran Réglages se redessine souvent).
@@ -219,7 +248,8 @@ mod tests {
             suspend: 0,
             ..Default::default()
         };
-        let s = conf(&c, "'/opt/hyprdesk bin/hyprdesk-lock'");
+        let video = "! '/opt/hyprdesk bin/hyprdesk-idle-video'";
+        let s = conf(&c, "'/opt/hyprdesk bin/hyprdesk-lock'", Some(video), Some(video));
         assert!(s.contains("lock_cmd = '/opt/hyprdesk bin/hyprdesk-lock'\n"));
         assert!(s.contains("before_sleep_cmd = loginctl lock-session"));
         // La veille attend que le verrou soit affiché sur chaque écran.
@@ -228,8 +258,22 @@ mod tests {
             r#"after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })'"#
         ));
         assert_eq!(s.matches("listener {").count(), 3, "veille coupée : {s}");
-        assert!(s.contains("timeout = 240\n    on-timeout = brightnessctl -s set 10%"));
-        assert!(s.contains("timeout = 300\n    on-timeout = loginctl lock-session"));
+        // Une vidéo qui joue reporte chaque étape (verrou compris, la
+        // politique ne parlant pas ici), et la reprend à sa fin.
+        assert_eq!(
+            s.matches("condition_cmd = ").count(),
+            3,
+            "une retenue par étape tenue : {s}"
+        );
+        assert_eq!(s.matches("condition_retry = 5").count(), 3);
+        assert!(s.contains(&format!(
+            "timeout = 240\n    condition_cmd = {video}\n    condition_retry = 5\n    \
+             on-timeout = brightnessctl -s set 10%"
+        )));
+        assert!(s.contains(&format!(
+            "timeout = 300\n    condition_cmd = {video}\n    condition_retry = 5\n    \
+             on-timeout = loginctl lock-session"
+        )));
         assert!(
             s.contains(r#"on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = "disable" })'"#)
         );
@@ -240,8 +284,44 @@ mod tests {
                 ..c.clone()
             },
             "hyprdesk",
+            Some(video),
+            Some(video),
         );
-        assert!(all.contains("timeout = 1800\n    on-timeout = systemctl suspend"));
+        assert!(all.contains(&format!(
+            "timeout = 1800\n    condition_cmd = {video}\n    condition_retry = 5\n    \
+             on-timeout = systemctl suspend"
+        )));
+        assert_eq!(all.matches("condition_cmd = ").count(), 4);
+    }
+
+    /// Le verrou n'attend pas la fin du film quand la politique du poste
+    /// impose le verrouillage ; sans retenue du tout, aucun `condition_cmd`.
+    #[test]
+    fn retenue_de_verrou_selon_politique() {
+        let c = IdleCfg {
+            manage: true,
+            dim: 240,
+            lock: 300,
+            dpms: 360,
+            suspend: 0,
+            ..Default::default()
+        };
+        let video = "! '/opt/hyprdesk bin/hyprdesk-idle-video'";
+        let s = conf(&c, "'lock'", Some(video), None);
+        assert_eq!(s.matches("condition_cmd = ").count(), 2, "{s}");
+        assert!(
+            !s.contains("timeout = 300\n    condition_cmd"),
+            "le verrou est exempt : {s}"
+        );
+        assert!(
+            s.contains("timeout = 300\n    on-timeout = loginctl lock-session"),
+            "{s}"
+        );
+        let sans = conf(&c, "'lock'", None, None);
+        assert!(
+            !sans.contains("condition_cmd"),
+            "réglage coupé : {sans}"
+        );
     }
 
     #[test]

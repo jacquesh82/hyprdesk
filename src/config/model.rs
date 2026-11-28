@@ -380,6 +380,10 @@ pub struct IdleCfg {
     pub dpms: u32,
     /// Mettre en veille.
     pub suspend: u32,
+    /// Une lecture vidéo (lecteurs et navigateurs, repérés par MPRIS,
+    /// `crate::idle_video`) retient la veille, même si le lecteur ne se
+    /// signale pas d'eux-mêmes ; le verrou l'attend aussi, sauf politique.
+    pub video: bool,
     /// Écrans éteints à la main (`hyprdesk screens-off`) : un changement de
     /// volume les rallume.
     pub wake_volume: bool,
@@ -400,6 +404,9 @@ impl Default for IdleCfg {
             lock: 300,
             dpms: 360,
             suspend: 0,
+            // Le film ne doit pas s'assombrir ni se verrouiller (les lecteurs
+            // qui s'inhibent d'eux-mêmes étaient déjà tenus par hypridle).
+            video: true,
             wake_volume: true,
             lid_battery: LidAction::System,
             lid_ac: LidAction::System,

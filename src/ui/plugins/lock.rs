@@ -136,6 +136,8 @@ pub enum Msg {
     LockNow,
     /// hyprdesk gère la veille (hypridle).
     IdleManage(bool),
+    /// Une lecture vidéo retient la veille (`crate::idle_video`).
+    IdleVideo(bool),
     /// Écrans éteints à la main : le volume les rallume.
     WakeVolume(bool),
     /// Délai d'une étape en minutes pendant le glissé (0 = jamais), puis enregistrement.
@@ -481,6 +483,15 @@ impl App {
                 "idle_manage",
                 self.focusable(self.toggle(i.manage).on_toggle(|v| wrap(Msg::IdleManage(v)))),
             ),
+            self.field(
+                "Retenir la veille pendant une lecture vidéo",
+                "idle_video",
+                self.focusable(self.toggle(i.video).on_toggle(|v| wrap(Msg::IdleVideo(v)))),
+            ),
+            text("Une lecture vidéo (mpv, VLC, SMPlayer, un navigateur…) reporte chaque étape tant qu'elle dure : le film ne s'assombrit pas, ne se verrouille pas, les écrans ne s'éteignent pas, la veille ne part pas. À la fin de la lecture ou à la pause, la veille reprend dans les secondes qui suivent. hypridle tenait déjà les lecteurs qui le demandent d'eux-mêmes (écran de veille D-Bus, portail Inhibit) ; ce réglage ajoute ceux qui ne le demandent pas. Le verrou n'attend pas une vidéo quand l'administrateur impose le verrouillage.")
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
             // Veille des écrans (Panorama → Système, `hyprdesk screens-off`) :
             // indépendante de hypridle.
             self.adv("Veille des écrans : un changement de volume rallume les écrans", || self.field(
@@ -646,6 +657,10 @@ impl App {
         match msg {
             Msg::IdleManage(v) => {
                 self.settings.idle_manage = Some(v);
+                self.commit()
+            }
+            Msg::IdleVideo(v) => {
+                self.settings.idle_video = Some(v);
                 self.commit()
             }
             Msg::WakeVolume(v) => {

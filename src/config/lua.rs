@@ -720,6 +720,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "idle_lock",
             "idle_dpms",
             "idle_suspend",
+            "idle_video",
             "idle_wake_volume",
             "idle_lid_battery",
             "idle_lid_ac",
@@ -1102,6 +1103,9 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
     }
     if let Some(v) = opt_bool(t, "idle_manage", CTX)? {
         g.idle.manage = v;
+    }
+    if let Some(v) = opt_bool(t, "idle_video", CTX)? {
+        g.idle.video = v;
     }
     if let Some(v) = opt_bool(t, "idle_wake_volume", CTX)? {
         g.idle.wake_volume = v;

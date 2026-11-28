@@ -1519,6 +1519,25 @@ fn main() -> ExitCode {
                 }
             }
         }
+        // Une vidéo joue-t-elle ? La veille demande (`crate::idle_video`,
+        // `condition_cmd` de hypridle) : sortie 0 tant qu'une lecture dure,
+        // 1 sinon ; les lectures en cours sont nommées.
+        "idle" if args.get(1).map(String::as_str) == Some("video-playing") => {
+            let qui = block_on(hyprdesk::idle_video::lectures());
+            if qui.is_empty() {
+                ExitCode::FAILURE
+            } else {
+                println!(
+                    "{}",
+                    hyprdesk::tr!("lecture vidéo : {p0}", p0 = qui.join(", "))
+                );
+                ExitCode::SUCCESS
+            }
+        }
+        "idle" => {
+            eprintln!("hyprdesk idle video-playing");
+            ExitCode::from(2)
+        }
         // Demande à LYRA (plugins : « régler ce conflit »), affichée aussitôt.
         "ask" if args.len() >= 3 => {
             match control::send(control::Command::Ask(args[1].clone(), args[2..].join(" "))) {
