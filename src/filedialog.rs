@@ -666,6 +666,10 @@ fn clear_portal_conf(conf: &Path) -> Result<bool, String> {
         std::fs::remove_file(conf)
     };
     r.map_err(|e| format!("{} : {e}", conf.display()))?;
+    // Le dossier créé pour lui, resté vide, part avec lui.
+    if let Some(dir) = conf.parent() {
+        let _ = std::fs::remove_dir(dir);
+    }
     Ok(true)
 }
 
@@ -1088,6 +1092,7 @@ mod tests {
         // Retiré : portail d'avant (aucun), valeur qt6ct d'avant, drapeau ôté.
         apply(&r, None, Some("qt6ct")).unwrap();
         assert!(!r.portals_conf().exists());
+        assert!(!r.portals_conf().parent().unwrap().exists());
         assert_eq!(
             std::fs::read_to_string(&qt6).unwrap(),
             "[Appearance]\nstandard_dialogs=gtk3\n"
