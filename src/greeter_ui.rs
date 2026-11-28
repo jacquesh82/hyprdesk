@@ -662,16 +662,18 @@ impl Greeter {
         let mut g = Greeter::new(true);
         g.sessions = vec![
             Session {
-                id: "hyprland".into(),
-                name: "Hyprland".into(),
+                id: "hyprdesk".into(),
+                name: "hyprdesk".into(),
                 exec: "Hyprland".into(),
                 wayland: true,
+                desktop_names: vec!["hyprdesk".into(), "Hyprland".into()],
             },
             Session {
                 id: "gnome".into(),
                 name: "GNOME".into(),
                 exec: "gnome-session".into(),
                 wayland: true,
+                desktop_names: vec!["GNOME".into()],
             },
         ];
         // Aperçu de la documentation : le fond livré, pas celui du poste.
@@ -1452,6 +1454,7 @@ mod tests {
             name: "Hyprland".into(),
             exec: "Hyprland".into(),
             wayland: true,
+            desktop_names: Vec::new(),
         }];
         let _ = g.update(GMsg::Begin);
         assert!(matches!(g.phase, Phase::Ask(AuthKind::Secret, _)));

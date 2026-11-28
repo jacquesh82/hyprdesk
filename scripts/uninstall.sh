@@ -196,6 +196,19 @@ elif greeter_ours; then
 else
     hd_ok "$(t "pas celui de hyprdesk : rien à faire" "not the hyprdesk one: nothing to do")"
 fi
+# La session « hyprdesk » retirée (MLG-381) : XDG_CURRENT_DESKTOP revient à sa
+# valeur d'origine à la prochaine connexion, celle que pose Hyprland.
+if [[ -e /usr/share/wayland-sessions/hyprdesk.desktop ]]; then
+    if [[ "$DRY" == 1 ]]; then
+        hd_info "$(t "ferait :" "would:") sudo rm /usr/share/wayland-sessions/hyprdesk.desktop"
+    elif hd_sudo_ready "$(t "retirer la session « hyprdesk »" "remove the “hyprdesk” session")" \
+        && hyprdesk_root rm -f /usr/share/wayland-sessions/hyprdesk.desktop; then
+        hd_ok "$(t "session « hyprdesk » retirée de wayland-sessions" "“hyprdesk” session removed from wayland-sessions")"
+    else
+        hd_warn "$(t "session « hyprdesk » non retirée : sudo rm /usr/share/wayland-sessions/hyprdesk.desktop" \
+                     "“hyprdesk” session not removed: sudo rm /usr/share/wayland-sessions/hyprdesk.desktop")"
+    fi
+fi
 
 # -- 2. myMFA et LYRA (demandés) ----------------------------------------------------------
 if [[ "$MYMFA" == 1 ]]; then

@@ -45,6 +45,13 @@ contents:
     dst: /usr/lib/systemd/user/hyprdesk.service
     file_info:
       mode: 0644
+  # Session « hyprdesk » (MLG-381) : DesktopNames=hyprdesk;Hyprland, d'où
+  # XDG_CURRENT_DESKTOP=hyprdesk:Hyprland dans la session. scripts/install.sh
+  # pose la même copie dans ~/.local/share quand le paquet ne l'a pas fait.
+  - src: assets/hyprdesk.desktop
+    dst: /usr/share/wayland-sessions/hyprdesk.desktop
+    file_info:
+      mode: 0644
   # Pile PAM du verrouillage (MLG-153) : /etc/pam.d/hyprdesk-lock, fichier de
   # configuration gardé s'il a été modifié. deb : common-auth ; archlinux :
   # system-auth ; rpm (Fedora : system-auth, openSUSE : common-auth) : choisi

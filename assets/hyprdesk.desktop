@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=hyprdesk
+Comment=Le bureau hyprdesk, au-dessus de Hyprland
+Comment[en]=The hyprdesk desktop, on top of Hyprland
+Exec=Hyprland
+TryExec=Hyprland
+DesktopNames=hyprdesk;Hyprland
+Keywords=hyprdesk;Hyprland;Wayland;

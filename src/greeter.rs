@@ -76,13 +76,31 @@ pub struct Session {
     /// Commande, codes de champ retirés.
     pub exec: String,
     pub wayland: bool,
+    /// Bureaux déclarés (`DesktopNames`) : posés en XDG_CURRENT_DESKTOP à
+    /// l'ouverture (MLG-381), Hyprland ne posant la variable que s'ils manquent.
+    pub desktop_names: Vec<String>,
 }
 
 fn session_dirs() -> Vec<(PathBuf, bool)> {
-    let sys =
-        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    let mut chemins: Vec<String> = Vec::new();
+    // L'ordre de la recherche XDG : XDG_DATA_HOME, puis XDG_DATA_DIRS. Le
+    // greeter tourne sous le compte « greeter » : les sessions du bureau
+    // (« hyprdesk », « Hyprland ») vivent dans /usr/share (MLG-381) ;
+    // XDG_DATA_HOME reste lu, pour un greeter lancé en utilisateur.
+    chemins.push(
+        std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| {
+            format!("{}/.local/share", std::env::var("HOME").unwrap_or_default())
+        }),
+    );
+    chemins.push(
+        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into()),
+    );
     let mut v = Vec::new();
-    for d in sys.split(':').filter(|d| !d.is_empty()) {
+    for d in chemins
+        .iter()
+        .flat_map(|c| c.split(':'))
+        .filter(|d| !d.is_empty())
+    {
         v.push((Path::new(d).join("wayland-sessions"), true));
         v.push((Path::new(d).join("xsessions"), false));
     }
@@ -114,6 +132,7 @@ pub fn sessions_in(dir: &Path, wayland: bool) -> Vec<Session> {
                 },
                 exec: crate::launch::strip_field_codes(&e.exec),
                 wayland,
+                desktop_names: e.desktop_names,
             })
         })
         .collect();
@@ -121,7 +140,7 @@ pub fn sessions_in(dir: &Path, wayland: bool) -> Vec<Session> {
     v
 }
 
-/// Toutes les sessions, sans doublon d'identifiant ; Hyprland en tête.
+/// Toutes les sessions, sans doublon d'identifiant ; hyprdesk et Hyprland en tête.
 pub fn sessions() -> Vec<Session> {
     let mut v: Vec<Session> = Vec::new();
     for (d, w) in session_dirs() {
@@ -131,8 +150,18 @@ pub fn sessions() -> Vec<Session> {
             }
         }
     }
-    v.sort_by_key(|s| !s.id.to_lowercase().starts_with("hyprland"));
+    v.sort_by_key(|s| rang_de_session(&s.id));
     v
+}
+
+/// Rang de tri des sessions : les sessions du bureau en tête, dans cet
+/// ordre — « hyprdesk » puis « Hyprland » (MLG-381).
+fn rang_de_session(id: &str) -> u8 {
+    match id.to_lowercase().as_str() {
+        "hyprdesk" => 0,
+        "hyprland" => 1,
+        _ => 2,
+    }
 }
 
 /// Shell de connexion d'un utilisateur (/etc/passwd), `/bin/sh` à défaut.
@@ -177,6 +206,13 @@ pub fn session_env(s: &Session) -> Vec<String> {
         if s.wayland { "wayland" } else { "x11" }
     )];
     env.push(format!("XDG_SESSION_DESKTOP={}", s.id));
+    // Les bureaux déclarés par la session (`DesktopNames`), posés en
+    // XDG_CURRENT_DESKTOP : Hyprland ne pose « Hyprland » que si la variable
+    // manque, la session « hyprdesk » arrive donc avec hyprdesk:Hyprland
+    // (MLG-381). Sans DesktopNames, rien : le comportement d'avant.
+    if !s.desktop_names.is_empty() {
+        env.push(format!("XDG_CURRENT_DESKTOP={}", s.desktop_names.join(":")));
+    }
     env
 }
 
@@ -520,6 +556,15 @@ mod tests {
     }
 
     #[test]
+    fn rang_des_sessions() {
+        assert_eq!(rang_de_session("hyprdesk"), 0);
+        assert_eq!(rang_de_session("HYPRDESK"), 0);
+        assert_eq!(rang_de_session("hyprland"), 1);
+        assert_eq!(rang_de_session("gnome"), 2);
+        assert_eq!(rang_de_session("kde-plasma"), 2);
+    }
+
+    #[test]
     fn sessions_lues() {
         let dir = std::env::temp_dir().join(format!("hyprdesk-sessions-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -530,15 +575,35 @@ mod tests {
         )
         .unwrap();
         std::fs::write(
+            dir.join("hyprdesk.desktop"),
+            "[Desktop Entry]\nName=hyprdesk\nExec=Hyprland\nType=Application\n\
+             DesktopNames=hyprdesk;Hyprland;\n",
+        )
+        .unwrap();
+        std::fs::write(
             dir.join("cachee.desktop"),
             "[Desktop Entry]\nName=Cachée\nExec=x\nHidden=true\n",
         )
         .unwrap();
         let s = sessions_in(&dir, true);
-        assert_eq!(s.len(), 1);
-        assert_eq!(s[0].exec, "Hyprland");
+        assert_eq!(s.len(), 2);
+        // Par nom : « hyprdesk » avant « Hyprland ».
+        assert_eq!(s[0].id, "hyprdesk");
+        assert_eq!(s[1].id, "hyprland");
+        // La session hyprdesk déclare ses bureaux : hyprdesk d'abord (MLG-381).
+        assert_eq!(s[0].desktop_names, ["hyprdesk", "Hyprland"]);
         assert_eq!(
             session_env(&s[0]),
+            [
+                "XDG_SESSION_TYPE=wayland",
+                "XDG_SESSION_DESKTOP=hyprdesk",
+                "XDG_CURRENT_DESKTOP=hyprdesk:Hyprland"
+            ]
+        );
+        // Sans DesktopNames : rien posé, Hyprland garde son défaut.
+        assert_eq!(s[1].desktop_names, Vec::<String>::new());
+        assert_eq!(
+            session_env(&s[1]),
             ["XDG_SESSION_TYPE=wayland", "XDG_SESSION_DESKTOP=hyprland"]
         );
         std::fs::remove_dir_all(&dir).unwrap();

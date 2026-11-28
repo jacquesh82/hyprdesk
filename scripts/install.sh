@@ -343,6 +343,30 @@ else
 fi
 hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
 
+# -- Session ----------------------------------------------------------------------------
+# Le bureau se déclare (MLG-381) : une session « hyprdesk » dans wayland-sessions,
+# DesktopNames=hyprdesk;Hyprland — les gestionnaires de connexion et le greeter
+# en tirent XDG_CURRENT_DESKTOP=hyprdesk:Hyprland, Hyprland ne posant la variable
+# que si elle manque. Dossier système : c'est là que le greeter de hyprdesk
+# (compte « greeter ») comme GDM/SDDM lisent les sessions ; le paquet pose la
+# même copie.
+if [[ -e /usr/share/wayland-sessions/hyprdesk.desktop ]]; then
+    hd_ok "$(t "session « hyprdesk » déjà posée par le paquet" "“hyprdesk” session already installed by the package")"
+else
+    hd_step "🖥" "Session" "Session" \
+        "la session « hyprdesk » déclarée dans /usr/share/wayland-sessions, bureaux hyprdesk:Hyprland." \
+        "the “hyprdesk” session declared in /usr/share/wayland-sessions, hyprdesk:Hyprland desktops."
+    if hd_sudo_ready "$(t "déclarer la session « hyprdesk »" "declare the “hyprdesk” session")" \
+        && hd_run "$(t "session « hyprdesk »" "“hyprdesk” session") (/usr/share/wayland-sessions)" \
+            hyprdesk_root install -o root -g root -m0644 assets/hyprdesk.desktop /usr/share/wayland-sessions/hyprdesk.desktop; then
+        hd_ok "$(t "bureaux hyprdesk;Hyprland : XDG_CURRENT_DESKTOP en tiendra compte à la prochaine connexion" \
+                    "hyprdesk;Hyprland desktops: XDG_CURRENT_DESKTOP will follow at next login")"
+    else
+        hd_warn "$(t "session « hyprdesk » non posée : XDG_CURRENT_DESKTOP reste Hyprland, à refaire avec le paquet" \
+                     "“hyprdesk” session not installed: XDG_CURRENT_DESKTOP stays Hyprland, again with the package")"
+    fi
+fi
+
 # -- Configuration ---------------------------------------------------------------------
 # Les chemins « ~/.config/… » sont affichés tels quels : tilde volontaire.
 # shellcheck disable=SC2088

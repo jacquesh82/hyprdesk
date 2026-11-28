@@ -10,6 +10,18 @@ and this project adheres to
 
 ### Added
 
+- **hyprdesk declared as a desktop (XDG)**: a “hyprdesk” session joins
+  `/usr/share/wayland-sessions` — shipped by the package, or installed by
+  `scripts/install.sh` — declaring the `hyprdesk;Hyprland` desktops. At
+  session start `XDG_CURRENT_DESKTOP` is `hyprdesk:Hyprland`, Hyprland only
+  setting “Hyprland” when the variable is missing: freedesktop integration
+  can now be named after hyprdesk (`hyprdesk-portals.conf`,
+  `hyprdesk-mimeapps.list`). The hyprdesk greeter passes the session's
+  `DesktopNames` as `XDG_CURRENT_DESKTOP` to the session it opens, lists the
+  “hyprdesk” and “Hyprland” sessions first, and reads `XDG_DATA_HOME` as
+  well. The launcher, the dock and their pickers respect `OnlyShowIn` /
+  `NotShowIn` against the declared desktops. Uninstalling removes the
+  session: the original value comes back at next login.
 - **Weather module in the Panorama** (`meteo`): the Shortcuts profile strip
   shows the current conditions (icon for day or night, temperature, place,
   feels-like, wind, humidity), then the hours to come and the next days —

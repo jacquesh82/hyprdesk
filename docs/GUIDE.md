@@ -53,6 +53,15 @@ The script also sets up the systemd user service. It creates
 editing it (`hyprland.lua.avant-hyprdesk-*.bak`). The final report shows
 which components are running and any actions still needed.
 
+The desktop also declares itself as one: a “hyprdesk” session is added to
+`/usr/share/wayland-sessions` (by the package, or by `scripts/install.sh`
+with sudo), with the `hyprdesk;Hyprland` desktops. At session start,
+`XDG_CURRENT_DESKTOP` is `hyprdesk:Hyprland` — Hyprland only sets
+“Hyprland” when the variable is missing — and apps filtered by desktop
+(`OnlyShowIn`, `NotShowIn`) keep showing: the launcher and the dock list
+what applies to those desktops. Removing the session (uninstall) restores
+the original value at next login.
+
 On the first launch, a visual setup wizard walks through the essentials:
 language, screens, keyboard, and default apps. Each choice applies at once;
 the Close button of its header, or Esc, leaves it at any step. Customization
@@ -126,7 +135,8 @@ deleted. Packages installed for hyprdesk are offered for removal
 install time is not rolled back.
 
 A plain uninstall restores your previous login screen if hyprdesk replaced
-it, and removes the service, binaries, and font. It takes hyprdesk's lines
+it, and removes the service, binaries, font, and the “hyprdesk” session. It
+takes hyprdesk's lines
 out of `hyprland.lua` and `binds.lua`, so `SUPER + L` goes back to
 hyprlock. Services hyprdesk had taken over (polkit agent, hyprpaper…)
 start again. Each edited file is backed up first

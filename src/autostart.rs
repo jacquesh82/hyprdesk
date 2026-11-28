@@ -93,8 +93,9 @@ pub fn current_desktops() -> Vec<String> {
         .collect()
 }
 
-/// L'entrée vaut-elle pour ces bureaux ?
-fn shown_in(only: &[String], not: &[String], desktops: &[String]) -> bool {
+/// L'entrée vaut-elle pour ces bureaux ? Le même test filtre les
+/// applications du lanceur et du dock (MLG-381).
+pub fn shown_in(only: &[String], not: &[String], desktops: &[String]) -> bool {
     let has = |l: &[String]| {
         l.iter()
             .any(|d| desktops.iter().any(|c| c.eq_ignore_ascii_case(d)))

@@ -55,6 +55,15 @@ Le script met aussi en place le service systemd utilisateur. Il crée
 avant d'y toucher (`hyprland.lua.avant-hyprdesk-*.bak`). Le bilan final
 montre les composants en marche et ce qu'il reste à faire.
 
+Le bureau se déclare aussi comme tel : une session « hyprdesk » s'ajoute à
+`/usr/share/wayland-sessions` (par le paquet, ou par `scripts/install.sh`
+avec sudo), avec les bureaux `hyprdesk;Hyprland`. Au démarrage de la session,
+`XDG_CURRENT_DESKTOP` vaut `hyprdesk:Hyprland` — Hyprland ne posant
+« Hyprland » que si la variable manque — et les applications filtrées par
+bureau (`OnlyShowIn`, `NotShowIn`) continuent de s'afficher : le lanceur et
+le dock montent ce qui vaut pour ces bureaux. Retirer la session
+(désinstallation) rend la valeur d'origine à la prochaine connexion.
+
 Au premier démarrage, un assistant de configuration visuel passe en revue
 l'essentiel : langue, écrans, clavier, applications par défaut. Chaque choix
 s'applique aussitôt ; le bouton Fermer de son en-tête, ou Échap, le quitte à
@@ -131,7 +140,8 @@ paquets installés pour hyprdesk sont proposés au retrait
 l'installation n'est pas défaite.
 
 Une désinstallation simple rend l'écran de connexion d'avant si hyprdesk
-l'avait remplacé, et retire le service, les binaires et la police. Elle ôte
+l'avait remplacé, et retire le service, les binaires, la police et la
+session « hyprdesk ». Elle ôte
 les lignes de hyprdesk de `hyprland.lua` et `binds.lua` : `SUPER + L`
 revient à hyprlock. Les services que hyprdesk avait pris en charge (agent
 polkit, hyprpaper…) repartent. Chaque fichier modifié est d'abord copié

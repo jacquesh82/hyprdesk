@@ -36,6 +36,13 @@ pub struct DesktopEntry {
     /// `Comment` (localisé), sinon `GenericName` : ce que fait l'application
     /// (« À propos » du menu de l'application, MLG-366).
     pub comment: Option<String>,
+    /// Bureaux déclarés par une session (`DesktopNames`, séparés par « ; ») :
+    /// d'où vient XDG_CURRENT_DESKTOP au démarrage (MLG-381).
+    pub desktop_names: Vec<String>,
+    /// Bureaux réservés à cette entrée (`OnlyShowIn`, « ; ») : vide = tous.
+    pub only_in: Vec<String>,
+    /// Bureaux où l'entrée ne se montre pas (`NotShowIn`, « ; »).
+    pub not_in: Vec<String>,
 }
 
 /// Action d'une application (`[Desktop Action <id>]`, listée par `Actions=`) :
@@ -146,6 +153,25 @@ pub fn parse_desktop_entry(src: &str, lang: &str) -> Option<DesktopEntry> {
                         .filter(|c| !c.is_empty())
                         .map(String::from)
                         .collect()
+                }
+                "DesktopNames" => {
+                    e.desktop_names = v
+                        .split(';')
+                        .filter(|d| !d.is_empty())
+                        .map(String::from)
+                        .collect()
+                }
+                "OnlyShowIn" | "NotShowIn" => {
+                    let cible = v
+                        .split(';')
+                        .filter(|d| !d.is_empty())
+                        .map(String::from)
+                        .collect();
+                    if k == "OnlyShowIn" {
+                        e.only_in = cible;
+                    } else {
+                        e.not_in = cible;
+                    }
                 }
                 "Actions" => {
                     listed = v
@@ -403,11 +429,14 @@ pub struct AppInfo {
     pub available: bool,
 }
 
-/// Applications visibles des dossiers XDG ; le dossier utilisateur masque le système.
+/// Applications visibles des dossiers XDG ; le dossier utilisateur masque le
+/// système. Les entrées réservées à d'autres bureaux (`OnlyShowIn`,
+/// `NotShowIn`) restent hors de la session « hyprdesk » (MLG-381).
 pub fn installed_apps() -> Vec<AppInfo> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     let lang = lang();
+    let desktops = crate::autostart::current_desktops();
     for dir in data_dirs().into_iter().map(|d| d.join("applications")) {
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;
@@ -431,6 +460,9 @@ pub fn installed_apps() -> Vec<AppInfo> {
                 continue;
             };
             if e.hidden || !e.is_app {
+                continue;
+            }
+            if !crate::autostart::shown_in(&e.only_in, &e.not_in, &desktops) {
                 continue;
             }
             let available = e.available();
@@ -1005,6 +1037,38 @@ mod tests {
         assert!(e("sh -c true", None).available());
         assert!(!e("/usr/bin/hyprdesk-absent-xyz %u", None).available());
         assert!(!e("sh", Some("hyprdesk-absent-xyz")).available());
+    }
+
+    #[test]
+    fn noms_de_bureau_lus() {
+        // Session wayland : DesktopNames devient XDG_CURRENT_DESKTOP au
+        // démarrage (MLG-381) — séparateur « ; » dans le fichier.
+        let src = "[Desktop Entry]\nName=hyprdesk\nExec=Hyprland\nType=Application\n\
+                   DesktopNames=hyprdesk;Hyprland;\n";
+        let e = parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
+        assert_eq!(e.desktop_names, ["hyprdesk", "Hyprland"]);
+        // Sans DesktopNames : rien posé, Hyprland garde son défaut.
+        let src = "[Desktop Entry]\nName=Hyprland\nExec=Hyprland\nType=Application\n";
+        let e = parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
+        assert!(e.desktop_names.is_empty());
+        // OnlyShowIn / NotShowIn, le filtre des applications (MLG-381).
+        let bureaux: Vec<String> = ["hyprdesk", "Hyprland"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let src = "[Desktop Entry]\nName=A\nExec=a\nType=Application\nOnlyShowIn=GNOME;\n";
+        let e = parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
+        assert!(!crate::autostart::shown_in(&e.only_in, &e.not_in, &bureaux));
+        let src = "[Desktop Entry]\nName=A\nExec=a\nType=Application\nNotShowIn=Hyprland;\n";
+        let e = parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
+        assert!(!crate::autostart::shown_in(&e.only_in, &e.not_in, &bureaux));
+        let src = "[Desktop Entry]\nName=A\nExec=a\nType=Application\nOnlyShowIn=Hyprland;\n";
+        let e = parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
+        assert!(crate::autostart::shown_in(&e.only_in, &e.not_in, &bureaux));
+        // Sans restriction : vaut pour tous les bureaux.
+        let src = "[Desktop Entry]\nName=A\nExec=a\nType=Application\n";
+        let e = parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
+        assert!(crate::autostart::shown_in(&e.only_in, &e.not_in, &bureaux));
     }
 
     #[test]
