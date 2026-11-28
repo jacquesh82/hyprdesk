@@ -6,11 +6,13 @@
 //!
 //! Ce que le choix pose :
 //!
-//! - **le portail** : `~/.config/xdg-desktop-portal/hyprland-portals.conf`
-//!   (préférences de la session Hyprland), où la ligne
+//! - **le portail** : `~/.config/xdg-desktop-portal/hyprdesk-portals.conf`
+//!   (préférences de la session hyprdesk, MLG-382), où la ligne
 //!   `org.freedesktop.impl.portal.FileChooser=<implémentation>` s'ajoute aux
 //!   préférences en place (celles du système quand le fichier n'existe pas),
-//!   puis le service du portail est relancé ;
+//!   puis le service du portail est relancé ; le fichier `hyprland-portals.conf`
+//!   n'est plus touché — la valeur qu'il portait part dans le fichier de
+//!   hyprdesk au démarrage ([`reprise`]) ;
 //! - **GTK** : `GTK_USE_PORTAL=1` (GTK 3) et `GDK_DEBUG=portals` (GTK 4),
 //!   dans `env.lua` ([`env_vars`]) : valent pour les applications lancées
 //!   ensuite ;
@@ -45,6 +47,23 @@ const BAK: &str = ".avant-hyprdesk.bak";
 const QT_SECTION: &str = "Appearance";
 const QT_KEY: &str = "standard_dialogs";
 const QT_PORTAL: &str = "xdgdesktopportal";
+/// Préférences du portail livrées pour le bureau hyprdesk (MLG-382), le
+/// contenu du fichier système (`assets/hyprdesk-portals.conf`, dont un test
+/// garantit l'égalité) : la capture et les raccourcis globaux restent à
+/// hyprland, le reste à gtk. Sert de base quand le fichier système n'est pas
+/// encore posé.
+const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk (MLG-382) : la capture
+# (écran, fenêtre) et les raccourcis globaux restent à hyprland ; le reste à
+# gtk, dialogue de fichiers compris (le choix de Réglages → Applications
+# écrit la copie de l'utilisateur, ~/.config/xdg-desktop-portal/). Les
+# interfaces servies par hyprdesk lui reviendront avec son backend
+# (MLG-384 et suivants).
+[preferred]
+default=gtk
+org.freedesktop.impl.portal.ScreenCast=hyprland
+org.freedesktop.impl.portal.Screenshot=hyprland
+org.freedesktop.impl.portal.GlobalShortcuts=hyprland
+";
 
 /// Fichiers de drapeaux (`~/.config/<fichier>`) et programmes qui les lisent.
 const FLAG_FILES: &[(&str, &[&str])] = &[
@@ -118,8 +137,12 @@ pub fn choice(value: &str) -> Option<Backend> {
 pub struct Roots {
     /// `$XDG_CONFIG_HOME` ou `~/.config`.
     pub config: PathBuf,
+    /// `$XDG_CONFIG_DIRS` (défaut : `/etc/xdg`).
+    pub config_dirs: Vec<PathBuf>,
     /// `$XDG_DATA_HOME` ou `~/.local/share`.
     pub data: PathBuf,
+    /// `$XDG_DATA_DIRS` (défaut : `/usr/local/share:/usr/share`).
+    pub data_dirs: Vec<PathBuf>,
     /// Dossier du système : `/usr/share/xdg-desktop-portal`.
     pub system: PathBuf,
 }
@@ -133,22 +156,56 @@ impl Roots {
                 .filter(|p| p.is_absolute())
                 .unwrap_or_else(|| home.join(rel))
         };
+        let dirs = |var: &str, defaut: &str| {
+            std::env::var(var)
+                .unwrap_or_else(|_| defaut.to_string())
+                .split(':')
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+                .collect()
+        };
         Roots {
             config: dir("XDG_CONFIG_HOME", ".config"),
+            config_dirs: dirs("XDG_CONFIG_DIRS", "/etc/xdg"),
             data: dir("XDG_DATA_HOME", ".local/share"),
+            data_dirs: dirs("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
             system: PathBuf::from("/usr/share/xdg-desktop-portal"),
         }
     }
 
-    /// Préférences du portail pour la session Hyprland.
+    /// Préférences du portail pour la session hyprdesk (MLG-382).
     pub fn portals_conf(&self) -> PathBuf {
+        self.config
+            .join("xdg-desktop-portal")
+            .join("hyprdesk-portals.conf")
+    }
+
+    /// Le fichier de hyprland, écrit par les versions d'avant MLG-382 :
+    /// repris au démarrage ([`reprise`]), plus jamais touché.
+    pub fn ancien_conf(&self) -> PathBuf {
         self.config
             .join("xdg-desktop-portal")
             .join("hyprland-portals.conf")
     }
 
     fn system_conf(&self) -> PathBuf {
-        self.system.join("hyprland-portals.conf")
+        self.system.join("hyprdesk-portals.conf")
+    }
+
+    /// Les dossiers que le portail parcourt pour ses préférences, dans son
+    /// ordre : configuration de l'utilisateur, configuration du système,
+    /// données de l'utilisateur, données du système, dossier système.
+    fn dirs_de_conf(&self) -> Vec<PathBuf> {
+        let mut v = vec![self.config.join("xdg-desktop-portal")];
+        v.extend(
+            self.config_dirs
+                .iter()
+                .map(|d| d.join("xdg-desktop-portal")),
+        );
+        v.push(self.data.join("xdg-desktop-portal"));
+        v.extend(self.data_dirs.iter().map(|d| d.join("xdg-desktop-portal")));
+        v.push(self.system.clone());
+        v
     }
 
     pub fn gtk_bookmarks(&self) -> PathBuf {
@@ -228,7 +285,12 @@ pub fn portals_conf(base: &str, b: Backend) -> String {
     }
     if !placed {
         out.push("[preferred]".into());
-        out.push("default=hyprland;gtk".into());
+        out.extend(
+            PORTE_SYSTEM
+                .lines()
+                .filter(|l| l.trim() != "[preferred]")
+                .map(String::from),
+        );
         out.push(line);
     }
     out.join("\n") + "\n"
@@ -237,6 +299,58 @@ pub fn portals_conf(base: &str, b: Backend) -> String {
 /// Implémentation du dialogue nommée par des préférences du portail.
 pub fn chosen_in_conf(text: &str) -> Option<String> {
     ini_get(text, "preferred", FILECHOOSER)
+}
+
+/// Le fichier de préférences que le portail lit vraiment (MLG-382) : premier
+/// existant dans l'ordre de xdg-desktop-portal — chaque dossier
+/// ([`Roots::dirs_de_conf`]), chaque bureau déclaré (XDG_CURRENT_DESKTOP,
+/// « hyprdesk » avant « Hyprland »), puis le fichier générique
+/// `portals.conf`. Rien : le choix par défaut du portail (UseIn des
+/// fichiers `.portal`).
+pub fn conf_lu(roots: &Roots, desktops: &[String]) -> Option<PathBuf> {
+    for dir in roots.dirs_de_conf() {
+        for d in desktops {
+            let p = dir.join(format!("{}-portals.conf", d.to_lowercase()));
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        let p = dir.join("portals.conf");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Reprise (MLG-382) : la valeur du dialogue posée par les versions d'avant
+/// dans hyprland-portals.conf part dans hyprdesk-portals.conf, et le fichier
+/// de hyprland redevient celui d'avant hyprdesk (sa copie
+/// `.avant-hyprdesk.bak`, ou il saute) — hyprdesk ne le touche plus. Rien à
+/// faire si l'ancien fichier n'est pas le nôtre. Rend le message à signaler.
+pub fn reprise(roots: &Roots) -> Result<Option<String>, String> {
+    let conf = roots.portals_conf();
+    let ancien = roots.ancien_conf();
+    let Ok(texte) = std::fs::read_to_string(&ancien) else {
+        return Ok(None);
+    };
+    if !texte.starts_with(MARK) {
+        return Ok(None);
+    }
+    if !conf.exists() {
+        let base = std::fs::read_to_string(roots.system_conf())
+            .unwrap_or_else(|_| PORTE_SYSTEM.to_string());
+        let contenu = match chosen_in_conf(&texte).as_deref().and_then(choice) {
+            Some(b) => portals_conf(&base, b),
+            None => base,
+        };
+        write(&conf, &contenu)?;
+    }
+    clear_portal_conf(&ancien)?;
+    Ok(Some(crate::tr!(
+        "dialogue de fichiers repris de hyprland-portals.conf : {c}",
+        c = conf.display()
+    )))
 }
 
 // --- Fichiers INI (qt5ct, qt6ct) -------------------------------------------
@@ -563,12 +677,25 @@ pub fn apply(
     let conf = roots.portals_conf();
     let portal_changed = match b {
         Some(b) => {
+            // Base : la copie de l'utilisateur, sinon celle du système, sinon
+            // le livré (MLG-382) — la capture et les raccourcis globaux
+            // restent à hyprland, le reste à gtk.
             let base = std::fs::read_to_string(&conf)
                 .or_else(|_| std::fs::read_to_string(roots.system_conf()))
-                .unwrap_or_default();
+                .unwrap_or_else(|_| PORTE_SYSTEM.to_string());
             write(&conf, &portals_conf(&base, b))?
         }
-        None => clear_portal_conf(&conf)?,
+        None => {
+            let mut changed = clear_portal_conf(&conf)?;
+            // Le fichier de hyprland écrit par les versions d'avant
+            // (MLG-382) : notre valeur y resterait pour les sessions qui le
+            // lisent encore.
+            let ancien = roots.ancien_conf();
+            if std::fs::read_to_string(&ancien).is_ok_and(|t| t.starts_with(MARK)) {
+                changed |= clear_portal_conf(&ancien)?;
+            }
+            changed
+        }
     };
     if portal_changed {
         done.push(conf.display().to_string());
@@ -801,7 +928,7 @@ pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
         out.push((
             false,
             crate::tr!(
-                "dialogue {l} : pas encore posé dans hyprland-portals.conf (choisissez-le de nouveau)",
+                "dialogue {l} : pas encore posé dans hyprdesk-portals.conf (choisissez-le de nouveau)",
                 l = b.label()
             ),
         ));
@@ -834,12 +961,28 @@ pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
 
 /// Section « Dialogue de fichiers » de `hyprdesk doctor`.
 pub fn rapport(value: &str) -> String {
+    let roots = Roots::from_env();
     let b = choice(value);
-    let e = etat(&Roots::from_env(), b);
+    let e = etat(&roots, b);
     let mut s = crate::i18n::tr("Dialogue de fichiers (Réglages → Applications) :").to_string();
     for (ok, l) in lines(&e, b) {
         s += &format!("\n  {} {l}", if ok { "✓" } else { "✗" });
     }
+    // Quel fichier le portail lit vraiment (MLG-382), dans l'ordre de
+    // xdg-desktop-portal : bureaux déclarés, dossier par dossier.
+    let desktops = crate::autostart::current_desktops();
+    s += &match conf_lu(&roots, &desktops) {
+        Some(p) => format!(
+            "\n  {} {}",
+            "✓",
+            crate::tr!("le portail lit : {f}", f = p.display())
+        ),
+        None => format!(
+            "\n  {} {}",
+            "✓",
+            crate::i18n::tr("aucun fichier de préférences : choix par défaut du portail")
+        ),
+    };
     s
 }
 
@@ -874,7 +1017,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let r = Roots {
             config: base.join("config"),
+            config_dirs: Vec::new(),
             data: base.join("data"),
+            data_dirs: Vec::new(),
             system: base.join("system"),
         };
         std::fs::create_dir_all(r.system.join("portals")).unwrap();
@@ -914,9 +1059,12 @@ mod tests {
         let g = portals_conf(&c, Backend::Gtk);
         assert_eq!(g.matches(FILECHOOSER).count(), 1);
         assert_eq!(chosen_in_conf(&g).as_deref(), Some("gtk"));
-        // Sans base : préférences de Hyprland par défaut.
+        // Sans base : les préférences livrées pour hyprdesk (MLG-382) —
+        // capture et raccourcis globaux à hyprland, le reste à gtk.
         let vide = portals_conf("", Backend::Gnome);
-        assert!(vide.contains("default=hyprland;gtk") && vide.ends_with("=gnome\n"));
+        assert!(vide.contains("default=gtk"));
+        assert!(vide.contains("org.freedesktop.impl.portal.ScreenCast=hyprland"));
+        assert!(vide.ends_with("=gnome\n"));
         // Les autres préférences de l'utilisateur restent.
         let perso =
             "[preferred]\ndefault=hyprland;kde\norg.freedesktop.impl.portal.Secret=kwallet\n";
@@ -960,6 +1108,89 @@ mod tests {
             ini_set(&s, "Appearance", "standard_dialogs", None),
             "[Appearance]\nstyle=Fusion\n\n[Fonts]\nfixed=x\n"
         );
+    }
+
+    #[test]
+    fn reprise_du_fichier_d_hyprland() {
+        let r = roots("reprise");
+        // Les versions d'avant ont écrit hyprland-portals.conf (choix gtk).
+        let ancien = r.ancien_conf();
+        std::fs::create_dir_all(ancien.parent().unwrap()).unwrap();
+        std::fs::write(
+            &ancien,
+            format!("{MARK}\n[preferred]\n{FILECHOOSER}=gtk\ndefault=hyprland;gtk\n"),
+        )
+        .unwrap();
+        // La reprise porte la valeur dans le fichier de hyprdesk, avec la
+        // capture et les raccourcis globaux à hyprland, et rend à hyprland
+        // son fichier d'avant (aucun ici).
+        let msg = reprise(&r).unwrap().expect("reprise faite");
+        assert!(msg.contains("hyprland-portals.conf"), "{msg}");
+        assert!(!ancien.exists());
+        let conf = std::fs::read_to_string(r.portals_conf()).unwrap();
+        assert_eq!(chosen_in_conf(&conf).as_deref(), Some("gtk"));
+        assert!(conf.contains("ScreenCast=hyprland"));
+        // Le fichier d'hyprland d'avant l'utilisateur revient de sa copie.
+        std::fs::write(&ancien, format!("{MARK}\n[preferred]\n{FILECHOOSER}=kde\n")).unwrap();
+        std::fs::write(bak_of(&ancien), "[preferred]\n").unwrap();
+        reprise(&r).unwrap().expect("reprise du choix");
+        assert_eq!(std::fs::read_to_string(&ancien).unwrap(), "[preferred]\n");
+        // Un fichier de hyprland qui n'est pas le nôtre reste à lui.
+        std::fs::write(&ancien, "[preferred]\ndefault=gtk\n").unwrap();
+        let _ = std::fs::remove_file(r.portals_conf());
+        assert_eq!(reprise(&r).unwrap(), None);
+        assert_eq!(
+            std::fs::read_to_string(&ancien).unwrap(),
+            "[preferred]\ndefault=gtk\n"
+        );
+        assert!(!r.portals_conf().exists());
+        // Rejouée sans ancien fichier : rien.
+        let _ = std::fs::remove_file(&ancien);
+        assert_eq!(reprise(&r).unwrap(), None);
+    }
+
+    #[test]
+    fn fichier_que_le_portail_lit() {
+        let r = roots("conf-lu");
+        let desktops = vec!["hyprdesk".to_string(), "Hyprland".to_string()];
+        // Rien : le choix par défaut du portail.
+        assert_eq!(conf_lu(&r, &desktops), None);
+        // Le fichier du système, lu pour hyprland faute de celui de hyprdesk.
+        std::fs::write(r.system.join("hyprland-portals.conf"), SYSTEM).unwrap();
+        assert_eq!(
+            conf_lu(&r, &desktops),
+            Some(r.system.join("hyprland-portals.conf"))
+        );
+        // La copie de l'utilisateur pour hyprdesk l'emporte.
+        std::fs::create_dir_all(r.config.join("xdg-desktop-portal")).unwrap();
+        std::fs::write(r.portals_conf(), SYSTEM).unwrap();
+        assert_eq!(conf_lu(&r, &desktops), Some(r.portals_conf()));
+        // Un autre bureau d'abord dans la liste l'emporte à son tour.
+        std::fs::write(
+            r.config
+                .join("xdg-desktop-portal")
+                .join("autre-portals.conf"),
+            SYSTEM,
+        )
+        .unwrap();
+        assert_eq!(
+            conf_lu(&r, &["Autre".to_string()]),
+            Some(
+                r.config
+                    .join("xdg-desktop-portal")
+                    .join("autre-portals.conf")
+            )
+        );
+    }
+
+    #[test]
+    fn les_preferences_livrees_sont_la_constante() {
+        // Le fichier livré et la base de reprise ne doivent pas diverger :
+        // MLG-384 et suivants y ajouteront les interfaces de hyprdesk.
+        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("hyprdesk-portals.conf");
+        assert_eq!(std::fs::read_to_string(asset).unwrap(), PORTE_SYSTEM);
     }
 
     #[test]
@@ -1048,7 +1279,7 @@ mod tests {
     #[test]
     fn poser_puis_retirer() {
         let r = roots("poser");
-        std::fs::write(r.system.join("hyprland-portals.conf"), SYSTEM).unwrap();
+        std::fs::write(r.system.join("hyprdesk-portals.conf"), SYSTEM).unwrap();
         let qt6 = r.config.join("qt6ct").join("qt6ct.conf");
         std::fs::create_dir_all(qt6.parent().unwrap()).unwrap();
         std::fs::write(&qt6, "[Appearance]\nstandard_dialogs=gtk3\n").unwrap();

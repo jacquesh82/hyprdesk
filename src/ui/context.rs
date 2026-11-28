@@ -555,9 +555,9 @@ pub(super) fn path_properties(p: &Path) -> Vec<(String, String)> {
         ),
     ));
     if let Some(m) = &mime
-        && let Some(id) = run_out("xdg-mime", &["query", "default", m])
+        && let Some(id) = crate::launch::default_app(m)
     {
-        let name = crate::launch::find_desktop_file(id.trim_end_matches(".desktop"))
+        let name = crate::launch::find_desktop_file(&id)
             .and_then(|f| std::fs::read_to_string(f).ok())
             .and_then(|s| crate::launch::parse_desktop_entry(&s, crate::i18n::code()))
             .map(|e| e.name)

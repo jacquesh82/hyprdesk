@@ -758,9 +758,115 @@ fn mime_db() -> &'static MimeDb {
     })
 }
 
-/// Nom d'icône de l'application qui ouvre `mime` par défaut (`xdg-mime`,
-/// puis l'`Icon` de son `.desktop`). `xdg-mime` est un script : la réponse
-/// est gardée par type pour la durée du démon. À appeler hors du fil UI.
+// --- Applications par défaut : la spécification MIME Applications (MLG-383) --
+
+/// `~/.config/hyprdesk-mimeapps.list` : les applications par défaut du
+/// bureau hyprdesk (Réglages → Applications), lues avant les fichiers
+/// communs que tous les bureaux partagent.
+pub fn mimeapps_hyprdesk() -> PathBuf {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".config"))
+        .join("hyprdesk-mimeapps.list")
+}
+
+/// Les fichiers de la spécification « MIME Applications », dans l'ordre où
+/// ils se lisent : chaque bureau déclaré (XDG_CURRENT_DESKTOP, le sien
+/// d'abord — « hyprdesk » avant « Hyprland »), puis le commun ; configuration
+/// de l'utilisateur, du système, données de l'utilisateur, du système.
+fn mimeapps_chain() -> Vec<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let un = |var: &str, def: &str| {
+        std::env::var_os(var)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(def))
+    };
+    let plusieurs = |var: &str, def: &str| {
+        std::env::var(var)
+            .unwrap_or_else(|_| def.to_string())
+            .split(':')
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+            .collect::<Vec<PathBuf>>()
+    };
+    let mut dirs = vec![un("XDG_CONFIG_HOME", ".config")];
+    dirs.extend(plusieurs("XDG_CONFIG_DIRS", "/etc/xdg"));
+    dirs.push(un("XDG_DATA_HOME", ".local/share"));
+    dirs.extend(plusieurs("XDG_DATA_DIRS", "/usr/local/share:/usr/share"));
+    let bureaux: Vec<String> = crate::autostart::current_desktops()
+        .into_iter()
+        .map(|d| d.to_lowercase())
+        .collect();
+    chaine_mimeapps(&bureaux, &dirs)
+}
+
+/// La chaîne pour ces bureaux et ces dossiers : dans chaque dossier, un
+/// fichier par bureau, puis le fichier commun.
+fn chaine_mimeapps(bureaux: &[String], dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for dir in dirs {
+        for b in bureaux {
+            out.push(dir.join(format!("{b}-mimeapps.list")));
+        }
+        out.push(dir.join("mimeapps.list"));
+    }
+    out
+}
+
+/// Applications pour `mime` dans ces fichiers, en ordre de préférence : les
+/// [Default Applications] puis [Added Associations] de chacun (un fichier
+/// peut en lister plusieurs, « a.desktop;b.desktop; ») ; un nommé par
+/// [Removed Associations] d'un fichier quelconque est retiré.
+fn apps_de_la_chaine(chain: &[PathBuf], mime: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut retires: Vec<String> = Vec::new();
+    for p in chain {
+        let Ok(t) = std::fs::read_to_string(p) else {
+            continue;
+        };
+        for section in ["Default Applications", "Added Associations"] {
+            if let Some(v) = crate::filedialog::ini_get(&t, section, mime) {
+                for a in v.split(';').map(str::trim).filter(|a| !a.is_empty()) {
+                    let a = a.trim_end_matches(".desktop").to_string();
+                    if !out.contains(&a) {
+                        out.push(a);
+                    }
+                }
+            }
+        }
+        if let Some(v) = crate::filedialog::ini_get(&t, "Removed Associations", mime) {
+            retires.extend(
+                v.split(';')
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty())
+                    .map(|a| a.trim_end_matches(".desktop").to_string()),
+            );
+        }
+    }
+    out.retain(|a| !retires.contains(a));
+    out
+}
+
+/// Applications pour `mime`, en ordre de préférence d'après la chaîne de la
+/// spécification ([`mimeapps_chain`]). À appeler hors du fil UI.
+pub fn apps_for_mime(mime: &str) -> Vec<String> {
+    apps_de_la_chaine(&mimeapps_chain(), mime)
+}
+
+/// L'application qui ouvre `mime` par défaut (identifiant, `.desktop`
+/// retiré) : premier candidat de [`apps_for_mime`]. Remplace `xdg-mime
+/// query default` (MLG-383) : la copie de hyprdesk est lue d'abord. À
+/// appeler hors du fil UI.
+pub fn default_app(mime: &str) -> Option<String> {
+    apps_for_mime(mime).into_iter().next()
+}
+
+/// Nom d'icône de l'application qui ouvre `mime` par défaut, puis l'`Icon`
+/// de son `.desktop`. La réponse est gardée par type pour la durée du
+/// démon. À appeler hors du fil UI.
 fn default_app_icon(mime: &str) -> Option<String> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -769,15 +875,8 @@ fn default_app_icon(mime: &str) -> Option<String> {
     if let Some(v) = cache.lock().ok().and_then(|c| c.get(mime).cloned()) {
         return v;
     }
-    let icon = std::process::Command::new("xdg-mime")
-        .args(["query", "default", mime])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|id| !id.is_empty())
-        .and_then(|id| find_desktop_file(id.trim_end_matches(".desktop")))
+    let icon = default_app(mime)
+        .and_then(|id| find_desktop_file(&id))
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| parse_desktop_entry(&s, &lang()))
         .and_then(|e| e.icon);
@@ -910,6 +1009,77 @@ pub fn resolve(def: &IconDef, theme: Option<&str>, size: u16, terminal: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Écrit un fichier de la chaîne et rend son chemin.
+    fn ecris(dir: &Path, nom: &str, contenu: &str) -> PathBuf {
+        let p = dir.join(nom);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, contenu).unwrap();
+        p
+    }
+
+    #[test]
+    fn ordre_de_recherche_des_applications() {
+        // La chaîne : bureau d'abord (hyprdesk, puis Hyprland), puis le
+        // commun ; configuration de l'utilisateur, du système, données.
+        let bureaux = vec!["hyprdesk".to_string(), "Hyprland".to_string()];
+        let chaine = chaine_mimeapps(
+            &bureaux,
+            &[
+                PathBuf::from("/c"),
+                PathBuf::from("/etc/xdg"),
+                PathBuf::from("/d"),
+            ],
+        );
+        assert_eq!(
+            chaine,
+            [
+                "/c/hyprdesk-mimeapps.list",
+                "/c/Hyprland-mimeapps.list",
+                "/c/mimeapps.list",
+                "/etc/xdg/hyprdesk-mimeapps.list",
+                "/etc/xdg/Hyprland-mimeapps.list",
+                "/etc/xdg/mimeapps.list",
+                "/d/hyprdesk-mimeapps.list",
+                "/d/Hyprland-mimeapps.list",
+                "/d/mimeapps.list",
+            ]
+            .map(PathBuf::from)
+        );
+        // L'ordre de lecture : le fichier du bureau fait foi sur l'utilisateur,
+        // l'utilisateur sur le système ; Added complète, Removed retire.
+        let base =
+            std::env::temp_dir().join(format!("hyprdesk-mimeapps-ordre-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut chain = Vec::new();
+        chain.push(ecris(
+            &base,
+            "hyprdesk-mimeapps.list",
+            "[Default Applications]\ntext/html=brave.desktop;\n",
+        ));
+        chain.push(ecris(
+            &base,
+            "mimeapps.list",
+            "[Default Applications]\ntext/html=firefox.desktop\nvideo/mp4=mpv.desktop\n[Added Associations]\ntext/html=chromium.desktop;vivaldi.desktop;\n[Removed Associations]\ntext/html=chromium.desktop\nvideo/mp4=mpv.desktop\n",
+        ));
+        chain.push(ecris(
+            &base,
+            "system-mimeapps.list",
+            "[Default Applications]\ntext/html=epiphany.desktop\n",
+        ));
+        assert_eq!(
+            apps_de_la_chaine(&chain, "text/html"),
+            ["brave", "firefox", "vivaldi", "epiphany"]
+        );
+        // Retiré partout : plus aucun candidat.
+        chain.push(ecris(
+            &base,
+            "autre-mimeapps.list",
+            "[Removed Associations]\ntext/html=brave.desktop;firefox.desktop;epiphany.desktop;\n",
+        ));
+        assert_eq!(apps_de_la_chaine(&chain, "text/html"), ["vivaldi"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     /// Icône générique d'un fichier d'après son extension : les sons Ogg,
     /// Opus et AAC, et les vidéos QuickTime ou AVI ne sont pas du texte.

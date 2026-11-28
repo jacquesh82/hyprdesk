@@ -10,6 +10,24 @@ and this project adheres to
 
 ### Added
 
+- **Default apps in the hyprdesk desktop's own file**: the choice made in
+  Settings → Applications (and the first-run wizard) goes to
+  `~/.config/hyprdesk-mimeapps.list`, read before the common
+  `mimeapps.list` files of the MIME Applications specification — the
+  common file is no longer modified (`xdg-mime` is out: file opening, the
+  “Open with” suggestions and `hyprdesk open <role>` all read the
+  hyprdesk file first, then the specification's chain, desktop files
+  before shared ones, [Removed Associations] honored). Uninstalling
+  removes the file.
+- **Portal preferences for the hyprdesk desktop**:
+  `/usr/share/xdg-desktop-portal/hyprdesk-portals.conf` ships with the
+  package (or is installed by `scripts/install.sh`): screen capture and
+  global shortcuts stay with hyprland, everything else with gtk. The
+  file-dialog choice of Settings → Applications now writes the user's
+  `hyprdesk-portals.conf` — the value previously written to
+  `hyprland-portals.conf` moves over at daemon start and Hyprland's own file
+  is left alone — and `hyprdesk doctor` says which preferences file the
+  portal really reads.
 - **hyprdesk declared as a desktop (XDG)**: a “hyprdesk” session joins
   `/usr/share/wayland-sessions` — shipped by the package, or installed by
   `scripts/install.sh` — declaring the `hyprdesk;Hyprland` desktops. At

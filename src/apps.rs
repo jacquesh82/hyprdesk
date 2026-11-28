@@ -3,12 +3,13 @@
 //!
 //! Une valeur est l'identifiant d'une application installée (`brave-browser`,
 //! entrée `.desktop`), ou une commande (`claude`, `foot`). Choisie depuis les
-//! réglages, elle devient aussi la valeur du système : `xdg-mime default`
-//! pour les types de fichiers du rôle (ce qu'utilise `xdg-open`), et
-//! `xdg-terminals.list` pour le terminal. `hyprdesk open <rôle>` la lance.
+//! réglages, elle va dans `~/.config/hyprdesk-mimeapps.list`, le fichier du
+//! bureau hyprdesk (`xdg-mime default` ne touche plus le mimeapps.list
+//! commun, MLG-383) ; `xdg-terminals.list` pour le terminal. `hyprdesk open
+//! <rôle>` la lance.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::config::{IconDef, IconKind, Selector};
 use crate::launch::{self, AppInfo};
@@ -205,8 +206,10 @@ fn config_home() -> PathBuf {
         })
 }
 
-/// Valeur du système pour un rôle : application de `xdg-mime`, ou premier
-/// terminal de `xdg-terminals.list`.
+/// Valeur du système pour un rôle : première application de la chaîne de la
+/// spécification MIME Applications — `hyprdesk-mimeapps.list` d'abord
+/// (MLG-383), puis les fichiers communs —, ou premier terminal de
+/// `xdg-terminals.list`.
 pub fn system_default(r: &Role) -> Option<String> {
     if r.id == "terminal" {
         let list = std::fs::read_to_string(config_home().join("xdg-terminals.list")).ok()?;
@@ -217,16 +220,33 @@ pub fn system_default(r: &Role) -> Option<String> {
             .map(|l| l.trim_end_matches(".desktop").to_string());
     }
     let mime = r.mimes.first()?;
-    let out = std::process::Command::new("xdg-mime")
-        .args(["query", "default", mime])
-        .output()
-        .ok()?;
-    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!id.is_empty()).then(|| id.trim_end_matches(".desktop").to_string())
+    launch::default_app(mime)
+}
+
+/// Pose `value` application du rôle dans `~/.config/hyprdesk-mimeapps.list`
+/// ([Default Applications] pour chaque type du rôle) : le fichier du bureau
+/// hyprdesk, que la chaîne de la spécification lit avant les communs
+/// (MLG-383). Le mimeapps.list commun n'est plus modifié. Rend vrai si le
+/// fichier a changé.
+fn pose_mimeapps(p: &Path, mimes: &[&str], desktop: &str) -> Result<bool, String> {
+    let old = std::fs::read_to_string(p).unwrap_or_default();
+    let mut next = old.clone();
+    for mime in mimes {
+        next = crate::filedialog::ini_set(&next, "Default Applications", mime, Some(desktop));
+    }
+    if next == old {
+        return Ok(false);
+    }
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+    }
+    std::fs::write(p, &next).map_err(|e| format!("{} : {e}", p.display()))?;
+    Ok(true)
 }
 
 /// Rend `value` application du système pour ce rôle (s'il s'agit d'une
-/// application installée ; une simple commande ne concerne que hyprdesk).
+/// application installée ; une simple commande ne concerne que hyprdesk) :
+/// elle va dans le fichier du bureau hyprdesk (MLG-383).
 pub fn apply_system(r: &Role, value: &str) -> Result<bool, String> {
     if launch::find_desktop_file(value).is_none() {
         return Ok(false);
@@ -247,19 +267,7 @@ pub fn apply_system(r: &Role, value: &str) -> Result<bool, String> {
     if r.mimes.is_empty() {
         return Ok(false);
     }
-    let st = std::process::Command::new("xdg-mime")
-        .arg("default")
-        .arg(&desktop)
-        .args(r.mimes)
-        .status()
-        .map_err(|e| format!("xdg-mime : {e}"))?;
-    if !st.success() {
-        return Err(crate::tr!(
-            "xdg-mime default {desktop} : échec",
-            desktop = desktop
-        ));
-    }
-    Ok(true)
+    pose_mimeapps(&launch::mimeapps_hyprdesk(), r.mimes, &desktop)
 }
 
 /// Commande de terminal d'après une valeur du rôle terminal : application
@@ -306,6 +314,41 @@ pub fn command(r: &Role, apps: &BTreeMap<String, String>, terminal: &str) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pose_puis_lit_les_applications_par_defaut() {
+        // L'écriture : chaque type du rôle dans [Default Applications], le
+        // reste du fichier gardé, rejoué sans effet.
+        let base = std::env::temp_dir().join(format!("hyprdesk-mimeapps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let p = base.join("hyprdesk-mimeapps.list");
+        assert!(
+            pose_mimeapps(
+                &p,
+                &["x-scheme-handler/https", "text/html"],
+                "brave-browser.desktop"
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "[Default Applications]\nx-scheme-handler/https=brave-browser.desktop\ntext/html=brave-browser.desktop\n"
+        );
+        assert!(
+            !pose_mimeapps(
+                &p,
+                &["x-scheme-handler/https", "text/html"],
+                "brave-browser.desktop"
+            )
+            .unwrap()
+        );
+        // Une autre application remplace les deux lignes, rien d'autre.
+        pose_mimeapps(&p, &["text/html"], "firefox.desktop").unwrap();
+        let texte = std::fs::read_to_string(&p).unwrap();
+        assert!(texte.contains("x-scheme-handler/https=brave-browser.desktop"));
+        assert!(texte.contains("text/html=firefox.desktop"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     fn app(id: &str, mimes: &[&str], cats: &[&str]) -> AppInfo {
         AppInfo {

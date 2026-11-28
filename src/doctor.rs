@@ -132,7 +132,7 @@ pub const DEPS: &[Dep] = &[
         name: "xdg-mime",
         probe: Probe::Program(&["xdg-mime"]),
         package: "xdg-utils",
-        feature: "Applications par défaut, ouverture des fichiers",
+        feature: "Ouverture des fichiers hors de hyprdesk (xdg-open)",
         essential: false,
     },
     Dep {

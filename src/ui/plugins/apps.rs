@@ -121,8 +121,9 @@ impl App {
         let mut col = column![
             self.section("Applications par défaut"),
             text(
-                "Un choix est aussi appliqué au système (xdg-open, xdg-mime). \
-                 « hyprdesk open <rôle> » lance l'application, par exemple depuis un raccourci."
+                "Le choix va dans le fichier du bureau hyprdesk \
+                 (~/.config/hyprdesk-mimeapps.list) : l'ouverture des fichiers \
+                 et « hyprdesk open <rôle> » la lisent d'abord."
             )
             .font(self.font)
             .size(crate::ui::tokens::ts(12.0))

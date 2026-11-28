@@ -771,15 +771,11 @@ pub fn one_space_inserted(before: &str, after: &str) -> bool {
 }
 
 /// Identifiant (`.desktop` retiré) de l'application qui ouvre `mime` par
-/// défaut, selon `xdg-mime`. À appeler hors du fil de l'interface.
+/// défaut, d'après la chaîne de la spécification MIME Applications — la
+/// copie de hyprdesk d'abord (MLG-383). À appeler hors du fil de
+/// l'interface.
 pub fn default_app(mime: &str) -> Option<String> {
-    let out = run_tool(
-        "xdg-mime",
-        &["query".into(), "default".into(), mime.into()],
-        Duration::from_secs(2),
-    )?;
-    let id = out.trim().trim_end_matches(".desktop").to_string();
-    (!id.is_empty()).then_some(id)
+    crate::launch::default_app(mime)
 }
 
 /// Vignettes gardées au plus dans le cache.
