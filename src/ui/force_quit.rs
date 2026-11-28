@@ -56,10 +56,12 @@ pub enum FqMsg {
     Cancel,
 }
 
-/// Les fenêtres que le démon ouvre lui-même (l'aperçu du Panorama) : les tuer
-/// tuerait hyprdesk. Elles ne sont jamais proposées.
+/// Les fenêtres que hyprdesk ouvre lui-même (l'aperçu du Panorama, les
+/// dialogues du portail) : les tuer tuerait hyprdesk ou son socle. Elles ne
+/// sont jamais proposées.
 fn own(class: &str) -> bool {
     class == crate::ui::plugins::panorama::surface::PREVIEW_APP_ID
+        || class == crate::portal_fenetre::CLASSE
 }
 
 /// Les fenêtres groupées par classe, dans leur ordre d'apparition ; la classe
@@ -507,6 +509,11 @@ mod tests {
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].class, "foot");
         assert!(targets(&clients, own).is_empty());
+        // Les dialogues du portail non plus (MLG-434).
+        let dialog = crate::portal_fenetre::CLASSE;
+        let clients = [client(dialog, "0x8"), client("foot", "0x1")];
+        assert_eq!(group(&clients, None).len(), 1);
+        assert!(targets(&clients, dialog).is_empty());
     }
 
     #[test]

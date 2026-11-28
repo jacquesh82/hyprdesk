@@ -31,9 +31,10 @@ pub const CLASSE: &str = "hyprdesk-dialog";
 
 /// La fenêtre de l'application qui demande, telle que le portail la décrit
 /// (`parent_window`, spec « Window Identifiers »).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Parent {
     /// Aucune fenêtre donnée (chaîne vide, ou forme inconnue).
+    #[default]
     Aucun,
     /// `wayland:<handle>` : handle exporté par l'application (xdg-foreign v2).
     Wayland(String),
@@ -172,12 +173,93 @@ pub fn centre_sur(parent: Géométrie, taille: (u32, u32)) -> (i32, i32) {
 }
 
 /// Le dispatcher qui pose la fenêtre `adresse` en `(x, y)` (coordonnées
-/// globales de Hyprland).
+/// globales de Hyprland), à passer à `hyprpanel_core::ipc::dispatch`.
+/// Syntaxe mesurée sur Hyprland 0.57.2 (MLG-434, étape 3) : `x` et `y` sans
+/// `relative` posent le coin haut-gauche.
 pub fn déplacer_lua(adresse: &str, (x, y): (i32, i32)) -> String {
     format!(
         "hl.dsp.window.move({{ x = {x}, y = {y}, window = \"address:{}\" }})",
         hyprpanel_core::ipc::lua_escape(adresse)
     )
+}
+
+/// Ce que le dialogue sait de l'application qui demande : sa fenêtre
+/// (`parent_window`), son `app_id` et le pid de sa connexion au bus.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Demandeur {
+    pub parent: Parent,
+    pub app_id: String,
+    pub pid: Option<u32>,
+}
+
+/// L'adresse de la fenêtre de dialogue `titre` ouverte par le processus
+/// `pid` (la plus récente s'il y en a plusieurs).
+pub fn adresse_du_dialogue(clients: &Value, pid: u32, titre: &str) -> Option<String> {
+    clients
+        .as_array()?
+        .iter()
+        .filter(|c| {
+            c["class"].as_str() == Some(CLASSE)
+                && c["pid"].as_i64() == Some(i64::from(pid))
+                && c["title"].as_str() == Some(titre)
+        })
+        .min_by_key(|c| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX))
+        .and_then(|c| c["address"].as_str().map(str::to_string))
+}
+
+/// Centre le dialogue `titre` de ce processus sur la fenêtre de
+/// l'application (bloquant, à lancer dans un fil) : attend que la fenêtre
+/// paraisse (2 s au plus), puis la déplace. Sans fenêtre de l'application
+/// trouvée, le dialogue reste où la règle l'a mis (centré sur l'écran).
+pub fn centrer(titre: &str, taille: (u32, u32), demandeur: &Demandeur) {
+    use hyprpanel_core::ipc;
+    let pid = std::process::id();
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let Ok(clients) = ipc::query_json("clients") else {
+            return;
+        };
+        let Some(adresse) = adresse_du_dialogue(&clients, pid, titre) else {
+            continue;
+        };
+        let Some(coin) = place(&clients, &adresse, taille, demandeur) else {
+            tracing::debug!(
+                "dialogue {titre} : fenêtre de {} introuvable sur son espace de travail, \
+                 laissé au centre de l'écran",
+                demandeur.app_id
+            );
+            return;
+        };
+        if let Err(e) = ipc::dispatch(&déplacer_lua(&adresse, coin)) {
+            tracing::debug!("dialogue {titre} : non déplacé : {e}");
+        }
+        return;
+    }
+}
+
+/// Où poser le dialogue `adresse` : au centre de la fenêtre de
+/// l'application, cherchée parmi celles de l'espace de travail où le
+/// dialogue s'est ouvert seulement (une fenêtre d'un autre espace l'enverrait
+/// hors de son écran). `None` : rien à faire.
+pub fn place(
+    clients: &Value,
+    adresse: &str,
+    taille: (u32, u32),
+    demandeur: &Demandeur,
+) -> Option<(i32, i32)> {
+    let list = clients.as_array()?;
+    let espace = |c: &Value| c["workspace"]["id"].as_i64();
+    let ici = espace(
+        list.iter()
+            .find(|c| c["address"].as_str() == Some(adresse))?,
+    )?;
+    let voisines = Value::Array(
+        list.iter()
+            .filter(|c| espace(c) == Some(ici))
+            .cloned()
+            .collect(),
+    );
+    géométrie_de(&voisines, &demandeur.app_id, demandeur.pid).map(|g| centre_sur(g, taille))
 }
 
 #[cfg(test)]
@@ -276,5 +358,49 @@ mod tests {
             déplacer_lua("0xabc", (300, 300)),
             "hl.dsp.window.move({ x = 300, y = 300, window = \"address:0xabc\" })"
         );
+    }
+
+    #[test]
+    fn adresse_du_dialogue_ouvert() {
+        let c = serde_json::json!([
+            {"class": "hyprdesk-dialog", "pid": 7, "title": "Fond", "address": "0xa",
+             "focusHistoryID": 4},
+            {"class": "hyprdesk-dialog", "pid": 7, "title": "Fond", "address": "0xb",
+             "focusHistoryID": 1},
+            {"class": "hyprdesk-dialog", "pid": 8, "title": "Fond", "address": "0xc",
+             "focusHistoryID": 0},
+            {"class": "kitty", "pid": 7, "title": "Fond", "address": "0xd",
+             "focusHistoryID": 0}
+        ]);
+        // Le plus récent de ce processus, de cette classe, de ce titre.
+        assert_eq!(adresse_du_dialogue(&c, 7, "Fond").as_deref(), Some("0xb"));
+        assert_eq!(adresse_du_dialogue(&c, 8, "Fond").as_deref(), Some("0xc"));
+        assert_eq!(adresse_du_dialogue(&c, 7, "Autre"), None);
+        assert_eq!(adresse_du_dialogue(&c, 9, "Fond"), None);
+        assert_eq!(Demandeur::default().parent, Parent::Aucun);
+    }
+
+    #[test]
+    fn place_sur_l_espace_du_dialogue() {
+        let c = serde_json::json!([
+            {"class": "hyprdesk-dialog", "pid": 7, "address": "0xd", "at": [1000, 600],
+             "size": [560, 200], "workspace": {"id": 1}, "focusHistoryID": 0},
+            {"class": "brave-browser", "pid": 9, "address": "0x1", "at": [20, 60],
+             "size": [1160, 680], "workspace": {"id": 1}, "focusHistoryID": 3},
+            {"class": "brave-browser", "pid": 9, "address": "0x2", "at": [2580, 20],
+             "size": [1400, 1440], "workspace": {"id": 7}, "focusHistoryID": 1}
+        ]);
+        let qui = |app_id: &str| Demandeur {
+            app_id: app_id.into(),
+            ..Default::default()
+        };
+        // La plus récente est sur un autre espace : celle d'ici l'emporte.
+        assert_eq!(
+            place(&c, "0xd", (560, 200), &qui("brave-browser")),
+            Some((320, 300))
+        );
+        // Aucune fenêtre de l'application ici, ou dialogue inconnu : rien.
+        assert_eq!(place(&c, "0xd", (560, 200), &qui("kitty")), None);
+        assert_eq!(place(&c, "0xz", (560, 200), &qui("brave-browser")), None);
     }
 }

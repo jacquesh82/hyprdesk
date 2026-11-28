@@ -36,6 +36,7 @@ use super::{
     reply_filter, results,
 };
 use crate::filedialog::{Backend, FILECHOOSER};
+use crate::portal_socle::{Fermeture, abandon, fermeture};
 
 /// Délai laissé à l'interface pour ouvrir la carte avant le relais à gtk.
 pub const SHOWN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -387,56 +388,6 @@ impl Chooser {
     fn version(&self) -> u32 {
         4
     }
-}
-
-/// `Close` de l'application, en futur qui ne finit jamais si l'objet
-/// `Request` part sans lui : un futur fini ne se repolle pas, et l'appel
-/// passe parfois à deux implémentations de suite (le démon, puis gtk).
-pub type Fermeture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
-
-fn fermeture(rx: oneshot::Receiver<()>) -> Fermeture {
-    Box::pin(async move {
-        if rx.await.is_err() {
-            std::future::pending::<()>().await
-        }
-    })
-}
-
-/// La fin de la demande voulue par l'application, sur un seul canal (celui
-/// qu'attendent la carte et le relais) : son `Close`, ou son départ du bus
-/// (MLG-424) — le portail lâche alors la demande sans le dire au backend, et
-/// sans ce guet la carte resterait ouverte. Le guet finit avec la demande.
-fn abandon(
-    conn: &zbus::Connection,
-    handle: &ObjectPath<'_>,
-    close: oneshot::Receiver<()>,
-) -> oneshot::Receiver<()> {
-    let (mut tx, rx) = oneshot::channel();
-    let caller = crate::portal_socle::appelant(handle.as_str());
-    let conn = conn.clone();
-    tokio::spawn(async move {
-        let depart = async {
-            match &caller {
-                Some(c) => crate::portal_socle::depart(&conn, c).await,
-                None => std::future::pending().await,
-            }
-        };
-        let fini = tokio::select! {
-            () = fermeture(close) => true,
-            () = depart => {
-                tracing::info!(
-                    "dialogue de fichiers : {} a quitté le bus : demande close",
-                    caller.as_deref().unwrap_or("?")
-                );
-                true
-            }
-            () = tx.closed() => false,
-        };
-        if fini {
-            let _ = tx.send(());
-        }
-    });
-    rx
 }
 
 /// Passe l'appel tel quel à l'implémentation `bus` (même objet, même

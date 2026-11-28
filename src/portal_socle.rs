@@ -146,6 +146,89 @@ pub async fn depart(conn: &Connection, name: &str) {
     }
 }
 
+/// `Close` de l'application, en futur qui ne finit jamais si l'objet
+/// `Request` part sans lui : un futur fini ne se repolle pas, et l'appel
+/// passe parfois à deux implémentations de suite (le démon, puis gtk).
+pub type Fermeture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+pub(crate) fn fermeture(rx: oneshot::Receiver<()>) -> Fermeture {
+    Box::pin(async move {
+        if rx.await.is_err() {
+            std::future::pending::<()>().await
+        }
+    })
+}
+
+/// La fin de la demande voulue par l'application, sur un seul canal (celui
+/// qu'attendent la carte et le relais) : son `Close`, ou son départ du bus
+/// (MLG-424) — le portail lâche alors la demande sans le dire au backend, et
+/// sans ce guet la carte resterait ouverte. Le guet finit avec la demande.
+pub(crate) fn abandon(
+    conn: &zbus::Connection,
+    handle: &ObjectPath<'_>,
+    close: oneshot::Receiver<()>,
+) -> oneshot::Receiver<()> {
+    let (mut tx, rx) = oneshot::channel();
+    let caller = appelant(handle.as_str());
+    let conn = conn.clone();
+    tokio::spawn(async move {
+        let parti = async {
+            match &caller {
+                Some(c) => depart(&conn, c).await,
+                None => std::future::pending().await,
+            }
+        };
+        let fini = tokio::select! {
+            () = fermeture(close) => true,
+            () = parti => {
+                tracing::info!(
+                    "portail : {} a quitté le bus : demande close",
+                    caller.as_deref().unwrap_or("?")
+                );
+                true
+            }
+            () = tx.closed() => false,
+        };
+        if fini {
+            let _ = tx.send(());
+        }
+    });
+    rx
+}
+
+/// Le pid de la connexion `name` au bus : celle de l'application qui
+/// demande, pour retrouver sa fenêtre (MLG-434). `None` si le bus ne le dit
+/// pas.
+pub async fn pid_de(conn: &Connection, name: &str) -> Option<u32> {
+    let bus = zbus::names::BusName::try_from(name).ok()?;
+    zbus::fdo::DBusProxy::new(conn)
+        .await
+        .ok()?
+        .get_connection_unix_process_id(bus)
+        .await
+        .ok()
+}
+
+/// L'application qui demande, pour son dialogue (MLG-434) : sa fenêtre
+/// (`parent_window`), son `app_id`, et le pid de sa connexion au bus (lu du
+/// `handle`).
+pub async fn demandeur(
+    conn: &Connection,
+    handle: &str,
+    app_id: &str,
+    parent_window: &str,
+) -> crate::portal_fenetre::Demandeur {
+    let pid = match appelant(handle) {
+        Some(a) => pid_de(conn, &a).await,
+        None => None,
+    };
+    crate::portal_fenetre::Demandeur {
+        parent: crate::portal_fenetre::Parent::parse(parent_window),
+        app_id: app_id.to_string(),
+        pid,
+    }
+}
+
 /// Objet `Session` publié au chemin de session d'une interface en cours :
 /// `Close` de l'application d'un côté, signal `Closed` et retrait de l'autre.
 pub(crate) struct SessionObj {
@@ -477,7 +560,7 @@ impl Wallpaper {
         parent_window: String,
         uri: String,
         options: HashMap<String, OwnedValue>,
-        #[zbus(connection)] _conn: &zbus::Connection,
+        #[zbus(connection)] conn: &zbus::Connection,
         #[zbus(object_server)] server: &ObjectServer,
     ) -> u32 {
         let n = self.numéro();
@@ -492,12 +575,18 @@ impl Wallpaper {
         tracing::info!(
             "portail wallpaper : demande {n} de {app_id} ({set_on:?}, aperçu {aperçu}, parent {parent_window})"
         );
-        // L'objet Request au handle reçu : l'application peut renoncer (sa
-        // fermeture est acceptée sans suite tant qu'aucune carte ne l'attend).
-        if let Err(e) = publier_request(server, &handle.as_ref()).await {
-            tracing::warn!("portail wallpaper : objet Request {handle} : {e}");
-        }
-        let réponse = match self.traiter(&uri, &set_on).await {
+        // L'objet Request au handle reçu : l'application peut renoncer, par
+        // `Close` ou en quittant le bus ; la carte ouverte se ferme alors
+        // (MLG-434).
+        let fini: Fermeture = match publier_request(server, &handle.as_ref()).await {
+            Ok(close) => fermeture(abandon(conn, &handle.as_ref(), close)),
+            Err(e) => {
+                tracing::warn!("portail wallpaper : objet Request {handle} : {e}");
+                Box::pin(std::future::pending())
+            }
+        };
+        let qui = demandeur(conn, handle.as_str(), &app_id, &parent_window).await;
+        let réponse = match self.traiter(&uri, &set_on, qui, fini).await {
             Ok(()) => {
                 tracing::info!("portail wallpaper : demande {n} posée");
                 RÉPONSE_OK
@@ -520,7 +609,13 @@ impl Wallpaper {
     /// Le travail de la demande : URI résolue, copie dans les fonds,
     /// confirmation par la carte, pose. La copie est retirée si la demande ne
     /// finit pas posée : pas de fichier orphelin dans les fonds.
-    async fn traiter(&self, uri: &str, set_on: &SetOn) -> Result<(), String> {
+    async fn traiter(
+        &self,
+        uri: &str,
+        set_on: &SetOn,
+        qui: crate::portal_fenetre::Demandeur,
+        fini: Fermeture,
+    ) -> Result<(), String> {
         let source = fichier_de_l_uri(uri).ok_or_else(|| "URI autre que file://".to_string())?;
         if !source.is_file() {
             return Err(format!("{} : absent", source.display()));
@@ -530,7 +625,7 @@ impl Wallpaper {
         let set_on = if self.carte {
             // Aperçu et confirmation au thème : une application ne pose pas
             // un fond sans accord.
-            match crate::portal_carte::ouvrir(&copie, *set_on).await {
+            match crate::portal_carte::ouvrir(&copie, *set_on, qui, fini).await {
                 Some(s) => s,
                 None => {
                     // Annulé : la copie s'en va, pas de fichier orphelin.
@@ -927,11 +1022,13 @@ impl Fond {
         handle: zbus::zvariant::OwnedObjectPath,
         app_id: String,
         name: String,
+        #[zbus(connection)] conn: &zbus::Connection,
         #[zbus(object_server)] server: &ObjectServer,
     ) -> (u32, HashMap<String, OwnedValue>) {
         let n = self.n.fetch_add(1, Ordering::Relaxed) + 1;
         tracing::info!("portail background : demande {n} de {app_id} ({name})");
-        // L'objet Request au handle : `Close` de l'application vaut refus.
+        // L'objet Request au handle : `Close` de l'application, ou son
+        // départ du bus, ferme la carte et vaut refus (MLG-434).
         let fermer = match publier_request(server, &handle.as_ref()).await {
             Ok(f) => f,
             Err(e) => {
@@ -939,10 +1036,12 @@ impl Fond {
                 return (RÉPONSE_AUTRE, HashMap::new());
             }
         };
-        let décision = crate::portal_carte::arrière_plan(&app_id, &name).await;
+        let fini = fermeture(abandon(conn, &handle.as_ref(), fermer));
+        // Pas de `parent_window` dans Background : le dialogue est centré
+        // sur la fenêtre de l'application (pid, puis `app_id`).
+        let qui = demandeur(conn, handle.as_str(), &app_id, "").await;
+        let décision = crate::portal_carte::arrière_plan(&app_id, &name, qui, fini).await;
         retirer_request(server, &handle.as_ref()).await;
-        // Le canal du Request non lu est abandonné (le Request est retiré).
-        drop(fermer);
         // Le frontend ignore `response` et lit `results["result"]` : Forbid,
         // Allow, ou Allow pour cette instance (son repli sans réponse).
         let résultat = match décision {
