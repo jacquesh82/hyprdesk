@@ -161,7 +161,11 @@ can tidy it with you.
   card (destination: desktop, lock screen, or both), copies the image into
   hyprdesk's wallpaper folder, and sets it through the usual setting. The
   Inhibit portal too: an application preventing system sleep (video player,
-  burner…) now really holds it, and releases on request.
+  burner…) now really holds it, and releases on request. The Background
+  portal: a Flatpak application that wants to run in the background or
+  autostart meets an « Autoriser / Fermer » card (with an autostart
+  checkbox); the written entry is visible and manageable in Settings →
+  Autostart.
 - **Login screen** (`GDM`, `SDDM`, `LightDM`): an optional greeter under
   greetd and cage takes over at the next boot; `sudo hyprdesk greeter setup
   restore` switches back to the previous one. Image or **looping video**

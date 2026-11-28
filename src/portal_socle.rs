@@ -34,6 +34,9 @@ pub const WALLPAPER: &str = "org.freedesktop.impl.portal.Wallpaper";
 /// L'interface du portail servie par le socle (FDO.6, MLG-386) : empêcher la
 /// veille et surveiller la fin de session.
 pub const INHIBIT: &str = "org.freedesktop.impl.portal.Inhibit";
+/// L'interface du portail servie par le socle (FDO.7, MLG-387) : le
+/// arrière-plan des applications et leur démarrage automatique.
+pub const BACKGROUND: &str = "org.freedesktop.impl.portal.Background";
 
 /// Prend le nom du backend : primaire, ou en file derrière le démon de
 /// hyprdesk d'une session qui se ferme (repris quand il le rend, jamais pris
@@ -188,11 +191,13 @@ pub async fn service() -> ExitCode {
     let inhibiteur = Inhibiteur::default();
     let r1 = conn.object_server().at(OBJECT_PATH, wallpaper).await;
     let r2 = conn.object_server().at(OBJECT_PATH, inhibiteur).await;
-    if r1.is_err() || r2.is_err() {
+    let r3 = conn.object_server().at(OBJECT_PATH, Fond::default()).await;
+    if r1.is_err() || r2.is_err() || r3.is_err() {
         tracing::error!(
-            "portail : service des interfaces : wallpaper {:?} / inhibit {:?}",
+            "portail : service des interfaces : wallpaper {:?} / inhibit {:?} / background {:?}",
             r1.err(),
-            r2.err()
+            r2.err(),
+            r3.err()
         );
         return ExitCode::FAILURE;
     }
@@ -205,7 +210,7 @@ pub async fn service() -> ExitCode {
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit"
+                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background"
             );
         }
         Ok(RequestNameReply::InQueue) => {
@@ -762,6 +767,192 @@ impl SessionInhibit {
     }
 }
 
+// --- Portail Background (FDO.7, MLG-387) -------------------------------------
+
+/// La réponse `result` des résultats de `NotifyBackground` (spec) :
+/// interdite ou autorisée. ALLOW_INSTANCE (2) est le repli du frontend
+/// quand aucun `result` n'arrive — la carte décide pour toutes les
+/// instances, la constante n'est donc pas posée ici.
+const RESULT_FORBID: u32 = 0;
+const RESULT_ALLOW: u32 = 1;
+
+/// L'implémentation du portail Background servie par le socle.
+pub struct Fond {
+    n: AtomicU64,
+    /// Dossier autostart de remplacement (les tests n'écrivent jamais dans
+    /// celui de l'utilisateur).
+    pub autostart_dossier: Option<std::path::PathBuf>,
+}
+
+impl Default for Fond {
+    fn default() -> Self {
+        Fond {
+            n: AtomicU64::new(0),
+            autostart_dossier: None,
+        }
+    }
+}
+
+/// Marqueur des entrées d'autostart posées par le portail (une entrée
+/// d'une autre origine n'est jamais retirée).
+const MARK_AUTOSTART: &str = "# posé par hyprdesk-portal (portail Background)";
+
+/// Écrit (ou retire) `~/.config/autostart/<app_id>.desktop` pour
+/// `EnableAutostart` : une entrée marquée hyprdesk, visible et réglable
+/// dans Réglages → Démarrage automatique (src/autostart.rs la lit).
+pub fn écrire_autostart(app_id: &str, activer: bool, commande: &[String]) -> Result<bool, String> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let dossier = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".config"))
+        .join("autostart");
+    écrire_autostart_dans(&dossier, app_id, activer, commande)
+}
+
+/// La même écriture, dans le dossier donné (les tests).
+pub fn écrire_autostart_dans(
+    dossier: &std::path::Path,
+    app_id: &str,
+    activer: bool,
+    commande: &[String],
+) -> Result<bool, String> {
+    let p = dossier.join(format!("{}.desktop", app_id.replace(['/', '.'], "_")));
+    if !activer {
+        // Retirée seulement si c'est la nôtre.
+        if std::fs::read_to_string(&p).is_ok_and(|t| t.contains(MARK_AUTOSTART)) {
+            std::fs::remove_file(&p).map_err(|e| format!("{} : {e}", p.display()))?;
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    if commande.is_empty() {
+        return Err("commande vide".into());
+    }
+    std::fs::create_dir_all(dossier).map_err(|e| format!("{} : {e}", dossier.display()))?;
+    let contenu = format!(
+        "[Desktop Entry]\nType=Application\nName={app_id}\nExec={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n{MARK_AUTOSTART}\n",
+        shellwords(commande)
+    );
+    std::fs::write(&p, contenu).map_err(|e| format!("{} : {e}", p.display()))?;
+    Ok(true)
+}
+
+/// Une liste d'arguments en une ligne `Exec` (guillemets aux espaces).
+fn shellwords(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            if a.contains(' ') {
+                format!("\"{a}\"")
+            } else {
+                a.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[zbus::interface(name = "org.freedesktop.impl.portal.Background")]
+impl Fond {
+    /// La version de l'interface (celle de xdg-desktop-portal-gtk).
+    #[zbus(property)]
+    fn version(&self) -> u32 {
+        1
+    }
+
+    /// L'état des applications en arrière-plan, demandé par le frontend :
+    /// rien de suivi par le socle pour l'instant (le frontend retombe sur
+    /// les fenêtres) — reporté, MLG-387.
+    async fn get_app_state(&self) -> HashMap<String, OwnedValue> {
+        HashMap::new()
+    }
+
+    /// L'application demande à tourner en arrière-plan : la carte
+    /// « Autoriser / Fermer » au thème, avec la case de démarrage
+    /// automatique.
+    async fn notify_background(
+        &self,
+        handle: zbus::zvariant::OwnedObjectPath,
+        app_id: String,
+        name: String,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> (u32, HashMap<String, OwnedValue>) {
+        let n = self.n.fetch_add(1, Ordering::Relaxed) + 1;
+        tracing::info!("portail background : demande {n} de {app_id} ({name})");
+        // L'objet Request au handle : `Close` de l'application vaut refus.
+        let fermer = match publier_request(server, &handle.as_ref()).await {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!("portail background : objet Request {handle} : {e}");
+                return (RÉPONSE_AUTRE, HashMap::new());
+            }
+        };
+        let décision = crate::portal_carte::arrière_plan(&app_id, &name).await;
+        retirer_request(server, &handle.as_ref()).await;
+        // Le canal du Request non lu est abandonné (le Request est retiré).
+        drop(fermer);
+        // Le frontend ignore `response` et lit `results["result"]` : Forbid,
+        // Allow, ou Allow pour cette instance (son repli sans réponse).
+        let résultat = match décision {
+            Some(autostart) => {
+                tracing::info!(
+                    "portail background : demande {n} autorisée (autostart {autostart})"
+                );
+                RESULT_ALLOW
+            }
+            None => {
+                tracing::info!("portail background : demande {n} refusée");
+                RESULT_FORBID
+            }
+        };
+        let mut résultats = HashMap::new();
+        résultats.insert(
+            "result".to_string(),
+            OwnedValue::try_from(Value::from(if résultat == RESULT_ALLOW {
+                RESULT_ALLOW
+            } else {
+                RESULT_FORBID
+            }))
+            .unwrap(),
+        );
+        // `result` ne vaut jamais ALLOW_INSTANCE ici : la carte décide pour
+        // toutes les instances.
+        (RÉPONSE_OK, résultats)
+    }
+
+    /// Écrit (ou retire) l'entrée de démarrage automatique de l'application ;
+    /// rend si le fichier est en place.
+    async fn enable_autostart(
+        &self,
+        app_id: String,
+        enable: bool,
+        commandline: Vec<String>,
+        flags: u32,
+    ) -> bool {
+        let n = self.n.fetch_add(1, Ordering::Relaxed) + 1;
+        tracing::info!(
+            "portail background : autostart {n} de {app_id} : {enable} ({commandline:?}, drapeaux {flags})"
+        );
+        let _ = flags;
+        // Bit 0 de `flags` = activation D-Bus, pas une demande d'autostart :
+        // le frontend passe flags=0 pour la majorité des applications, et le
+        // backend de référence écrit l'entrée dès `enable` (xdg-desktop-portal-gnome,
+        // background.c). Le frontend n'appelle ici qu'une application qui a
+        // demandé elle-même son autostart.
+        let écrit = match &self.autostart_dossier {
+            Some(d) => écrire_autostart_dans(d, &app_id, enable, &commandline),
+            None => écrire_autostart(&app_id, enable, &commandline),
+        };
+        match écrit {
+            Ok(posé) => posé,
+            Err(e) => {
+                tracing::warn!("portail background : autostart {n} : {e}");
+                false
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1148,5 +1339,99 @@ mod tests {
             .deserialize()
             .unwrap();
         let _ = std::fs::remove_file("");
+    }
+
+    /// `EnableAutostart` : l'entrée écrite (visible par src/autostart.rs),
+    /// unique, retirée seulement si c'est la nôtre.
+    #[test]
+    fn autostart_écrit_et_retiré() {
+        let base = std::env::temp_dir().join(format!("hyprdesk-autostart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let commande = vec![
+            "flatpak".to_string(),
+            "run".to_string(),
+            "org.exemple.app".to_string(),
+        ];
+        assert!(écrire_autostart_dans(&base, "org.exemple.app", true, &commande).unwrap());
+        // Les points de l'app_id sont remplacés (nom de fichier sûr).
+        let p = base.join("org_exemple_app.desktop");
+        let texte = std::fs::read_to_string(&p).unwrap();
+        assert!(texte.contains("Exec=flatpak run org.exemple.app"));
+        assert!(texte.contains(MARK_AUTOSTART));
+        // Déjà là : réécrite sans doublon (rejouable).
+        assert!(écrire_autostart_dans(&base, "org.exemple.app", true, &commande).unwrap());
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 1);
+        // Une entrée d'une autre origine n'est pas retirée.
+        std::fs::write(&p, "[Desktop Entry]\nType=Application\nName=x\nExec=x\n").unwrap();
+        assert!(!écrire_autostart_dans(&base, "org.exemple.app", false, &[]).unwrap());
+        assert!(p.is_file());
+        // La nôtre part.
+        écrire_autostart_dans(&base, "org.exemple.app", true, &commande).unwrap();
+        assert!(écrire_autostart_dans(&base, "org.exemple.app", false, &[]).unwrap());
+        assert!(!p.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// L'interface Background sur le bus (MLG-387) : NotifyBackground ouvre la
+    /// carte — coupée ici par un socle sans carte ? Non : le test passe par
+    /// `écrire_autostart` seul (les tests UI sont visuels), et
+    /// `EnableAutostart` pose l'entrée.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn background_sur_le_bus() {
+        let conn = zbus::Connection::session().await.unwrap();
+        let base = std::env::temp_dir().join(format!("hyprdesk-background-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        conn.object_server()
+            .at(
+                OBJECT_PATH,
+                Fond {
+                    n: AtomicU64::new(0),
+                    autostart_dossier: Some(base.clone()),
+                },
+            )
+            .await
+            .unwrap();
+        let dest = conn.unique_name().unwrap().to_string();
+        let résultat: bool = conn
+            .call_method(
+                Some(dest.as_str()),
+                OBJECT_PATH,
+                Some(BACKGROUND),
+                "EnableAutostart",
+                &(
+                    "org.exemple.app".to_string(),
+                    true,
+                    vec![
+                        "flatpak".to_string(),
+                        "run".to_string(),
+                        "org.exemple.app".to_string(),
+                    ],
+                    0u32, // le frontend passe 0 pour toute app non D-Bus-activatable
+                ),
+            )
+            .await
+            .unwrap()
+            .body()
+            .deserialize()
+            .unwrap();
+        assert!(résultat);
+        assert!(base.join("org_exemple_app.desktop").is_file());
+        // GetAppState : vide mais présent (reporté, MLG-387).
+        let états: HashMap<String, OwnedValue> = conn
+            .call_method(
+                Some(dest.as_str()),
+                OBJECT_PATH,
+                Some(BACKGROUND),
+                "GetAppState",
+                &(),
+            )
+            .await
+            .unwrap()
+            .body()
+            .deserialize()
+            .unwrap();
+        assert!(états.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

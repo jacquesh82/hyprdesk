@@ -69,7 +69,8 @@ const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk 
 # gtk, dialogue de fichiers compris (le choix de Réglages → Applications
 # écrit la copie de l'utilisateur, ~/.config/xdg-desktop-portal/). Les
 # interfaces servies par hyprdesk lui reviennent avec son backend : le fond
-# d'écran (MLG-385) et l'inhibition de veille (MLG-386).
+# d'écran (MLG-385), l'inhibition de veille (MLG-386) et l'arrière-plan des
+# applications (MLG-387).
 [preferred]
 default=gtk
 org.freedesktop.impl.portal.ScreenCast=hyprland
@@ -77,6 +78,7 @@ org.freedesktop.impl.portal.Screenshot=hyprland
 org.freedesktop.impl.portal.GlobalShortcuts=hyprland
 org.freedesktop.impl.portal.Wallpaper=hyprdesk
 org.freedesktop.impl.portal.Inhibit=hyprdesk
+org.freedesktop.impl.portal.Background=hyprdesk
 ";
 
 /// Fichiers de drapeaux (`~/.config/<fichier>`) et programmes qui les lisent.
