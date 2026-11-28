@@ -20,7 +20,9 @@
 //!   graisse au-dessus (son moteur de texte n'a ni hinting ni sous-pixel).
 //!
 //! Par défaut (`auto`), le préréglage suit la densité des écrans
-//! ([`auto_preset`]). L'aperçu de la page est rendu par `pango-view` avec
+//! ([`auto_preset`]) — à une première installation seulement : une
+//! installation existante sans valeur reçoit une fois `system` ([`settle`],
+//! règle de MLG-410), et rien ne change à la mise à jour. L'aperçu de la page est rendu par `pango-view` avec
 //! les mêmes options ([`preview`]) ; sans lui, la page le dit (`doctor`
 //! aussi).
 
@@ -28,6 +30,9 @@ use std::path::{Path, PathBuf};
 
 /// Clé de configuration (`font_rendering`).
 pub const KEY: &str = "font_rendering";
+
+/// Marque de l'état : le défaut a été tranché pour cette installation (MLG-410).
+const DECIDED: &str = "rendu-du-texte.decide";
 
 /// Marque du fichier fontconfig tenu par hyprdesk.
 const MARK: &str = "hyprdesk : rendu du texte";
@@ -247,6 +252,22 @@ impl Setting {
 /// Valeur de la config, illisible comprise (alors `auto`).
 pub fn setting(value: &str) -> Setting {
     Setting::parse(value).unwrap_or(Setting::Auto)
+}
+
+/// Une seule fois (marque dans l'état de hyprdesk) : une installation
+/// existante sans `font_rendering` reçoit `system` dans settings.lua (et
+/// dans `cfg`) : la mise à jour ne change pas son rendu (MLG-410). Une
+/// première installation garde `auto` ; un choix explicite n'est pas touché.
+/// Rend le réglage écrit.
+pub fn settle(
+    config_path: &Path,
+    roots: &Roots,
+    cfg: &mut crate::config::Config,
+) -> Result<Option<Setting>, String> {
+    let wrote = crate::new_default::settle(config_path, &roots.state, DECIDED, cfg, KEY, |c| {
+        c.general.font_rendering = Setting::System.value()
+    })?;
+    Ok(wrote.then_some(Setting::System))
 }
 
 // --- Densité des écrans ----------------------------------------------------
@@ -1172,5 +1193,56 @@ mod tests {
         assert!(!ro2.fontconfig().exists());
         let _ = std::fs::remove_dir_all(ro.config.parent().unwrap());
         let _ = std::fs::remove_dir_all(ro2.config.parent().unwrap());
+    }
+
+    /// MLG-410 : première installation, installation existante sans valeur,
+    /// valeur explicite conservée.
+    #[test]
+    fn mise_a_jour_sans_changement_de_rendu() {
+        let config_of = |ro: &Roots| ro.config.join("hyprdesk").join("hyprdesk.lua");
+        let settings_of = |ro: &Roots| crate::config::lua::settings_path(&config_of(ro));
+        // première installation : bureau de départ écrit par `hyprdesk init`,
+        // le démon n'a jamais tourné → auto, rien d'écrit
+        let ro = roots("premiere");
+        let mut cfg = crate::config::Config::default();
+        cfg.keys_settings.insert("tour_seen".into());
+        assert_eq!(settle(&config_of(&ro), &ro, &mut cfg).unwrap(), None);
+        assert_eq!(setting(&cfg.general.font_rendering), Setting::Auto);
+        assert!(!settings_of(&ro).exists());
+        assert_eq!(settle(&config_of(&ro), &ro, &mut cfg).unwrap(), None);
+        // installation existante sans valeur → system, une seule fois
+        let ro2 = roots("existante");
+        std::fs::create_dir_all(&ro2.state).unwrap();
+        std::fs::write(ro2.state.join("bar-offered"), "").unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.keys_settings.insert("tour_seen".into());
+        cfg.general.tour_seen = true;
+        assert_eq!(
+            settle(&config_of(&ro2), &ro2, &mut cfg).unwrap(),
+            Some(Setting::System)
+        );
+        assert_eq!(setting(&cfg.general.font_rendering), Setting::System);
+        assert_eq!(Setting::System.resolve(&[]), None, "rien de posé");
+        let written = std::fs::read_to_string(settings_of(&ro2)).unwrap();
+        assert!(written.contains("font_rendering = \"system\""), "{written}");
+        assert!(written.contains("tour_seen = true"), "{written}");
+        // un choix fait ensuite (auto, dans Réglages) n'est plus ramené
+        cfg.general.font_rendering = String::new();
+        cfg.keys_settings.remove(KEY);
+        assert_eq!(settle(&config_of(&ro2), &ro2, &mut cfg).unwrap(), None);
+        assert_eq!(setting(&cfg.general.font_rendering), Setting::Auto);
+        // valeur explicite (le « doux » de Jacques) conservée
+        let ro3 = roots("explicite");
+        std::fs::create_dir_all(&ro3.state).unwrap();
+        std::fs::write(ro3.state.join("first-start"), "").unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.keys_settings.insert(KEY.into());
+        cfg.general.font_rendering = "doux".into();
+        assert_eq!(settle(&config_of(&ro3), &ro3, &mut cfg).unwrap(), None);
+        assert_eq!(cfg.general.font_rendering, "doux");
+        assert!(!settings_of(&ro3).exists());
+        for r in [ro, ro2, ro3] {
+            let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
+        }
     }
 }

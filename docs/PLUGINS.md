@@ -110,8 +110,11 @@ le terminal), ligne de `hyprdesk doctor`.
 **Rendu du texte** (cœur, `src/textrender.rs` ; pas un plugin) : Réglages →
 Thème → Texte, `hyprdesk config set font_rendering`. Préréglages « Net »,
 « Doux (façon macOS) », « Écran haute densité », ou les quatre réglages
-(lissage, ordre des sous-pixels, hinting, épaisseur) ; par défaut, choisi
-d'après la densité des écrans. Posé pour toutes les applications : fichier
+(lissage, ordre des sous-pixels, hinting, épaisseur) ; par défaut, à une
+première installation, choisi d'après la densité des écrans. Une
+installation existante sans valeur reçoit une fois « Laisser chaque
+application » (`system`, marque `rendu-du-texte.decide` de l'état) : une
+mise à jour ne change pas son rendu (MLG-410, `src/new_default.rs`). Posé pour toutes les applications : fichier
 fontconfig tenu par hyprdesk (`~/.config/fontconfig/conf.d/50-hyprdesk-rendu.conf`),
 gsettings de GTK (valeurs d'avant gardées), `kdeglobals` avec le thème Qt de
 KDE, `FREETYPE_PROPERTIES` dans `env.lua` pour le trait renforcé ; l'interface
@@ -130,7 +133,10 @@ la main), `Xft.dpi` et `Xcursor.size` posés par `xrdb` pour les clients X11,
 GTK (gsettings `cursor-size`, `cursor-theme`, valeurs d'avant gardées) aligné
 sur `XCURSOR_SIZE`. `system` remet tout ; une installation existante sans
 valeur le reçoit une fois (marque `echelle.decidee` de l'état), comme le
-veut MLG-410 pour un défaut qui touche d'autres applications. La page et `hyprdesk doctor` listent
+veut MLG-410 pour un défaut qui touche d'autres applications ; une
+installation se dit existante quand le démon a déjà tourné (marques
+`first-start`, `bar-offered`), pas d'après `settings.lua`, que
+`hyprdesk init` écrit avant le premier démarrage. La page et `hyprdesk doctor` listent
 les fenêtres XWayland ouvertes et ce qui les rend floues.
 
 ## 1. Paquets de réglages

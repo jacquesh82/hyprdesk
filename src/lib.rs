@@ -58,6 +58,7 @@ pub mod layout;
 pub mod lid;
 pub mod lock;
 pub mod mymfa;
+pub mod new_default;
 pub mod notifications;
 pub mod ocr;
 pub mod osd;

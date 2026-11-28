@@ -248,15 +248,24 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
     // le bureau hyprdesk, d'accord avec le réglage — jamais avec une valeur
     // reprise d'un ancien fichier (MLG-408). Réglages illisibles : rien.
     match config::lua::load_settings_only(&path) {
-        Ok(c) => {
+        Ok(mut c) => {
             // Rendu du texte (MLG-371) : fontconfig, gsettings, kdeglobals,
-            // d'après le réglage (auto : selon les écrans).
+            // d'après le réglage (auto : selon les écrans). Installation
+            // existante sans valeur : rien de changé, réglage `system` écrit
+            // une fois (MLG-410) ; première installation : auto.
+            let rendu_roots = textrender::Roots::from_env();
+            match textrender::settle(&path, &rendu_roots, &mut c) {
+                Ok(Some(_)) => tracing::info!(
+                    "{}",
+                    hyprdesk::i18n::tr(
+                        "rendu du texte laissé à chaque application (installation existante) : Réglages → Thème → Texte pour le régler"
+                    )
+                ),
+                Ok(None) => {}
+                Err(e) => tracing::warn!("{}", hyprdesk::tr!("rendu du texte : {e}", e = e)),
+            }
             let rendu = textrender::setting(&c.general.font_rendering);
-            if let Err(e) = textrender::apply(
-                &textrender::Roots::from_env(),
-                rendu,
-                &textrender::screens(),
-            ) {
+            if let Err(e) = textrender::apply(&rendu_roots, rendu, &textrender::screens()) {
                 tracing::warn!("{}", hyprdesk::tr!("rendu du texte : {e}", e = e));
             }
             // Mise à l'échelle homogène (MLG-372) : ressources X (Xft.dpi,
@@ -265,24 +274,19 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             // Installation existante sans valeur : rien de changé, réglage
             // `system` écrit une fois (MLG-410) ; première installation : auto.
             let echelle_roots = hyprdesk::scaling::Roots::from_env();
-            let mut echelle = c.clone();
-            match hyprdesk::scaling::settle(&path, &echelle_roots, &c) {
-                Ok(Some(v)) => {
-                    echelle.general.app_scaling = v.value().to_string();
-                    tracing::info!(
-                        "{}",
-                        hyprdesk::i18n::tr(
-                            "mise à l'échelle des applications laissée à chacune (installation existante) : Réglages → Écrans pour l'activer"
-                        )
-                    );
-                }
+            match hyprdesk::scaling::settle(&path, &echelle_roots, &mut c) {
+                Ok(Some(_)) => tracing::info!(
+                    "{}",
+                    hyprdesk::i18n::tr(
+                        "mise à l'échelle des applications laissée à chacune (installation existante) : Réglages → Écrans pour l'activer"
+                    )
+                ),
                 Ok(None) => {}
                 Err(e) => tracing::warn!("{}", hyprdesk::tr!("mise à l'échelle : {e}", e = e)),
             }
-            if let Err(e) = hyprdesk::scaling::apply(
-                &echelle_roots,
-                hyprdesk::scaling::plan_of(&echelle).as_ref(),
-            ) {
+            if let Err(e) =
+                hyprdesk::scaling::apply(&echelle_roots, hyprdesk::scaling::plan_of(&c).as_ref())
+            {
                 tracing::warn!("{}", hyprdesk::tr!("mise à l'échelle : {e}", e = e));
             }
             let roots = filedialog::Roots::from_env();

@@ -37,6 +37,8 @@ use crate::tiling::OptValue;
 
 /// Clé de configuration (`app_scaling`).
 pub const KEY: &str = "app_scaling";
+/// Marque de l'état : le défaut a été tranché pour cette installation (MLG-410).
+const DECIDED: &str = "echelle.decidee";
 /// Option de Hyprland posée quand un écran est mis à l'échelle.
 pub const ZERO_SCALING: &str = "xwayland.force_zero_scaling";
 /// Ressources X tenues par hyprdesk.
@@ -74,35 +76,24 @@ impl Setting {
 /// Réglage à écrire à la première rencontre de cette version : une
 /// installation existante sans valeur garde son comportement (`system`) ;
 /// une première installation prend le défaut. Règle de MLG-410 pour tout
-/// défaut nouveau qui touche la configuration d'autres applications.
+/// défaut nouveau qui touche la configuration d'autres applications
+/// (`crate::new_default`).
 pub fn first_meeting(has_key: bool, existing_install: bool) -> Option<Setting> {
-    (!has_key && existing_install).then_some(Setting::System)
+    crate::new_default::keeps_behaviour(has_key, existing_install).then_some(Setting::System)
 }
 
 /// Une seule fois (marque dans l'état de hyprdesk) : `app_scaling = "system"`
-/// écrit dans settings.lua d'une installation existante qui n'en a pas.
-/// Rend le réglage écrit.
+/// écrit dans settings.lua d'une installation existante qui n'en a pas ;
+/// `cfg` le reçoit aussi. Rend le réglage écrit.
 pub fn settle(
     config_path: &Path,
     roots: &Roots,
-    cfg: &crate::config::Config,
+    cfg: &mut crate::config::Config,
 ) -> Result<Option<Setting>, String> {
-    let mark = roots.decided();
-    if mark.exists() {
-        return Ok(None);
-    }
-    let decided = first_meeting(
-        cfg.keys_settings.contains(KEY),
-        !cfg.keys_settings.is_empty(),
-    );
-    if let Some(v) = decided {
-        let mut st = crate::settings::Settings::from_config(cfg);
-        st.app_scaling = Some(v.value().to_string());
-        st.save_versioned(config_path, crate::storage::revision())
-            .map_err(|e| crate::tr!("settings.lua : {e}", e = e))?;
-    }
-    write(&mark, "")?;
-    Ok(decided)
+    let wrote = crate::new_default::settle(config_path, &roots.state, DECIDED, cfg, KEY, |c| {
+        c.general.app_scaling = Setting::System.value().to_string()
+    })?;
+    Ok(wrote.then_some(Setting::System))
 }
 
 /// Réglage lu (inconnu : défaut).
@@ -357,7 +348,7 @@ impl Roots {
 
     /// Marque : le défaut a été tranché pour cette installation.
     pub fn decided(&self) -> PathBuf {
-        self.state.join("echelle.decidee")
+        self.state.join(DECIDED)
     }
 
     /// Dernières ressources X posées (pour les retirer à l'identique).
@@ -896,29 +887,43 @@ mod tests {
         let roots = Roots {
             state: dir.join("state"),
         };
-        // installation existante : un réglage, pas d'app_scaling
+        // installation existante (le démon a déjà tourné : marque de
+        // `bar_offer`) : un réglage, pas d'app_scaling
+        std::fs::create_dir_all(&roots.state).unwrap();
+        std::fs::write(roots.state.join("bar-offered"), "").unwrap();
         let mut cfg = crate::config::Config::default();
         cfg.keys_settings.insert("tour_seen".into());
         cfg.general.tour_seen = true;
         assert_eq!(
-            settle(&config, &roots, &cfg).unwrap(),
+            settle(&config, &roots, &mut cfg).unwrap(),
             Some(Setting::System)
         );
+        assert_eq!(cfg.general.app_scaling, "system");
         let written = std::fs::read_to_string(crate::config::lua::settings_path(&config)).unwrap();
         assert!(written.contains("app_scaling = \"system\""), "{written}");
         assert!(written.contains("tour_seen = true"), "{written}");
         // une fois seulement : un choix fait ensuite n'est plus touché
-        assert_eq!(settle(&config, &roots, &cfg).unwrap(), None);
+        assert_eq!(settle(&config, &roots, &mut cfg).unwrap(), None);
         // première installation : rien d'écrit, le défaut s'applique
         let roots2 = Roots {
             state: dir.join("state2"),
         };
         let fresh = dir.join("neuf").join("hyprdesk.lua");
         assert_eq!(
-            settle(&fresh, &roots2, &crate::config::Config::default()).unwrap(),
+            settle(&fresh, &roots2, &mut crate::config::Config::default()).unwrap(),
             None
         );
         assert!(!crate::config::lua::settings_path(&fresh).exists());
+        // première installation par install.sh : `hyprdesk init` a écrit le
+        // bureau de départ avant le premier démarrage du démon
+        let roots3 = Roots {
+            state: dir.join("state3"),
+        };
+        let init = dir.join("init").join("hyprdesk.lua");
+        let mut starter = crate::config::Config::default();
+        starter.keys_settings.insert("tour_seen".into());
+        assert_eq!(settle(&init, &roots3, &mut starter).unwrap(), None);
+        assert!(!crate::config::lua::settings_path(&init).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
