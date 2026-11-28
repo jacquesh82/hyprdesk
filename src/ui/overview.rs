@@ -826,7 +826,7 @@ fn focus_task(name: String) -> Task<Msg> {
 }
 
 /// Met une fenêtre au premier plan.
-fn focus_window_task(address: String) -> Task<Msg> {
+pub(super) fn focus_window_task(address: String) -> Task<Msg> {
     Task::perform(
         async move {
             let _ = tokio::task::spawn_blocking(move || crate::hypr::focus_window(&address)).await;

@@ -38,6 +38,7 @@ pub(crate) mod tokens;
 pub(crate) mod tone;
 pub use mymfa_fenetre::run as run_mymfa_fenetre;
 mod controls;
+mod expose;
 mod filechooser;
 mod focus;
 mod force_quit;
@@ -326,6 +327,8 @@ pub enum Msg {
     EnterRepeat(Id),
     /// Écran « Espaces de travail » (organisation des fenêtres).
     Overview(overview::OMsg),
+    /// Exposé : les fenêtres de l'espace en vignettes (MLG-363).
+    Expose(expose::ExMsg),
     /// Ouvre l'écran « Espaces de travail » depuis un menu de la barre.
     BarOrganize,
     /// Calendrier : mois suivant (+1), précédent (-1), en cours (0).
@@ -629,6 +632,8 @@ pub struct App {
     quicklook: Option<quicklook::QuickLook>,
     /// Écran « Espaces de travail » ouvert (organisation des fenêtres).
     overview: Option<overview::Overview>,
+    /// Exposé ouvert (MLG-363).
+    expose: Option<expose::Expose>,
     /// Menu contextuel d'une icône du bureau ouvert.
     icon_menu: Option<context::IconMenu>,
     /// Dossier Bureau suivi (réglage desktop_files) : empreinte, dernier relevé.
@@ -1209,6 +1214,7 @@ impl App {
             force_quit: None,
             quicklook: None,
             overview: None,
+            expose: None,
             ws_geos: Vec::new(),
             window_geos: Vec::new(),
             fullscreen_spaces: Default::default(),
@@ -2139,6 +2145,7 @@ impl App {
             || self.force_quit.is_some()
             || self.quicklook.is_some()
             || self.overview.is_some()
+            || self.expose.is_some()
             || self.wizard.is_some()
             || self.mfa_dialog.is_some()
             || self.mfa_fenetre.is_some()
@@ -2961,6 +2968,8 @@ impl App {
                 .quicklook
                 .as_ref()
                 .is_some_and(|q| !q.opening.done(Instant::now()))
+            // Entrée et sortie de l'Exposé (MLG-363).
+            || self.expose_animating()
     }
 
     /// Millisecondes d'un fondu de survol ou de fermeture : celles réglées, dans
@@ -4620,6 +4629,7 @@ impl App {
                         )
                     }
                 }
+                control::Command::Expose(all) => self.expose_toggle(all),
                 control::Command::Switch(back) => self.switch_windows(back),
                 // Boîte « Forcer à quitter » (HIG ENT-10) : ouvre, ou referme.
                 control::Command::ForceQuit => self.force_quit_toggle(),
@@ -5374,6 +5384,7 @@ impl App {
                 }
             }
             Msg::Overview(m) => self.overview_update(m),
+            Msg::Expose(m) => self.expose_update(m),
             Msg::BarOrganize => Task::batch([self.close_popover(), self.open_overview()]),
             Msg::MenuRefreshed(key, new) => {
                 if let Some(p) = self.popover.as_mut()
@@ -5479,6 +5490,7 @@ impl App {
                     self.convex_frame_tick(),
                     self.toasts_frame(),
                     self.overview_frame(),
+                    self.expose_frame(),
                     self.finish_fade(),
                 ])
             }
@@ -6135,6 +6147,10 @@ impl App {
                     self.quicklook = None;
                     return Task::none();
                 }
+                if self.expose.as_ref().is_some_and(|e| e.win == id) {
+                    self.expose = None;
+                    return Task::none();
+                }
                 if self
                     .icon_menu
                     .as_ref()
@@ -6307,6 +6323,10 @@ impl App {
                         }
                         _ => Task::none(),
                     };
+                }
+                // Exposé (MLG-363) : flèches, Entrée, frappe, Échap.
+                if self.expose.as_ref().is_some_and(|e| e.win == id) {
+                    return self.expose_key(&key);
                 }
                 // Coup d'œil (MLG-362) : Espace ou Échap referme, Entrée ouvre,
                 // les flèches passent au fichier voisin.
@@ -7039,6 +7059,9 @@ impl App {
         }
         if self.overview.as_ref().is_some_and(|o| o.win == id) {
             return kinetic::probe(self.view_overview(), id);
+        }
+        if self.expose.as_ref().is_some_and(|e| e.win == id) {
+            return self.view_expose();
         }
         if let Some(m) = &self.icon_menu {
             if m.win == id {
@@ -8859,5 +8882,84 @@ mod regression_tests {
         let _ = open(&mut app);
         let _ = app.update_inner(Msg::Control(control::Command::Switch(false)));
         assert!(app.force_quit.is_none() && app.switcher.is_some());
+    }
+
+    /// MLG-363 : `hyprdesk expose` montre les fenêtres de l'espace affiché de
+    /// l'écran actif, la plus récemment active choisie ; les flèches vont à la
+    /// voisine, la frappe filtre (sans accents), Échap efface le filtre puis
+    /// referme ; Entrée affiche la fenêtre choisie et referme.
+    #[test]
+    fn expose_des_fenetres() {
+        use crate::expose::Win as EWin;
+        let mut app = app();
+        app.monitors = vec![monitor("DP-1", true)];
+        let _ = app.update_inner(Msg::Control(control::Command::Expose(false)));
+        let win = app.expose.as_ref().map(|e| e.win).unwrap();
+        assert!(app.listens_to_events());
+        assert!(app.expose_layout().0.is_empty(), "pas encore lues");
+        let w = |a: &str, title: &str, ws: &str, rect, focus| EWin {
+            address: a.into(),
+            stable_id: String::new(),
+            class: "kitty".into(),
+            title: title.into(),
+            workspace: ws.into(),
+            monitor: 0,
+            rect,
+            focus,
+        };
+        let _ = app.update_inner(Msg::Expose(expose::ExMsg::Loaded(vec![
+            w("0xa", "Éditeur", "1", (0, 0, 700, 900), 1),
+            w("0xb", "Courrier", "1", (720, 0, 720, 900), 0),
+            w("0xc", "Ailleurs", "2", (0, 0, 1440, 900), 2),
+        ])));
+        let (slots, titles) = app.expose_layout();
+        assert!(titles.is_empty());
+        let mut shown: Vec<usize> = slots.iter().map(|(i, _)| *i).collect();
+        shown.sort();
+        assert_eq!(shown, vec![0, 1], "l'espace affiché seulement");
+        let x = |i: usize| slots.iter().find(|(j, _)| *j == i).unwrap().1.x;
+        assert!(x(0) < x(1), "l'ordre de l'écran est gardé");
+        let sel = |app: &App| app.expose.as_ref().unwrap().selected;
+        assert_eq!(sel(&app), Some(1), "la fenêtre active d'abord");
+        let key = |n| keyboard::Key::Named(n);
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::ArrowLeft)));
+        assert_eq!(sel(&app), Some(0));
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::ArrowLeft)));
+        assert_eq!(sel(&app), Some(0), "bord");
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::Tab)));
+        assert_eq!(sel(&app), Some(1));
+        // Frappe : filtre sans accents ; rien ne répond : aucune vignette.
+        let ch = |c: &str| keyboard::Key::Character(c.into());
+        let _ = app.update_inner(Msg::Key(win, ch("e")));
+        let _ = app.update_inner(Msg::Key(win, ch("d")));
+        assert_eq!(app.expose.as_ref().unwrap().query, "ed");
+        assert_eq!(sel(&app), Some(0), "le choix suit le filtre");
+        let _ = app.update_inner(Msg::Key(win, ch("z")));
+        assert!(app.expose_layout().0.is_empty());
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::Backspace)));
+        assert_eq!(app.expose_layout().0.len(), 1);
+        // Échap : efface le filtre, l'Exposé reste.
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::Escape)));
+        assert!(app.expose.as_ref().unwrap().query.is_empty());
+        assert_eq!(app.expose_layout().0.len(), 2);
+        assert_eq!(app.expose.as_ref().unwrap().visibility.to, 1.0);
+        // Entrée : affiche la fenêtre choisie, la sortie commence.
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::Enter)));
+        assert!(app.expose.as_ref().is_none_or(|e| e.visibility.to == 0.0));
+        // Tous les espaces : une section par espace, dans l'ordre.
+        let _ = app.update_inner(Msg::Expose(expose::ExMsg::Dismiss));
+        app.expose = None;
+        let _ = app.update_inner(Msg::Control(control::Command::Expose(true)));
+        let _ = app.update_inner(Msg::Expose(expose::ExMsg::Loaded(vec![
+            w("0xa", "Éditeur", "1", (0, 0, 700, 900), 1),
+            w("0xc", "Ailleurs", "2", (0, 0, 1440, 900), 2),
+        ])));
+        let (slots, titles) = app.expose_layout();
+        assert_eq!(slots.len(), 2);
+        let names: Vec<&str> = titles.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["1", "2"]);
+        // La même commande referme.
+        let _ = app.update_inner(Msg::Control(control::Command::Expose(true)));
+        assert!(app.expose.as_ref().is_none_or(|e| e.visibility.to == 0.0));
     }
 }

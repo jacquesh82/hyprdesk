@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 200] = [
+const SCENES: [&str; 202] = [
     "desktop",
     "typography",
     "icons",
@@ -240,6 +240,8 @@ const SCENES: [&str; 200] = [
     // chaque surface, le dock en verre clair.
     "reglages-surfaces",
     // Coup d'œil (MLG-362) : un code coloré, une image, la fiche d'un dossier.
+    "expose",
+    "expose-filtre",
     "coup-doeil-texte",
     "coup-doeil-image",
     "coup-doeil-dossier",
@@ -788,6 +790,7 @@ impl Preview {
         self.app.chat = None;
         // La vue d'ensemble restait ouverte sur les scènes suivantes.
         self.app.overview = None;
+        self.app.expose = None;
         self.app.bar_preview = None;
         self.app.convex_runtime = Default::default();
         self.app
@@ -3155,6 +3158,50 @@ impl Preview {
                 }
             }
         }
+        // Exposé (MLG-363) : les fenêtres de démonstration de l'espace 1 en
+        // vignettes (icônes : l'aperçu ne capture rien), la deuxième choisie ;
+        // `expose-filtre` : une frappe en cours.
+        if matches!(SCENES[self.scene], "expose" | "expose-filtre") {
+            self.demo_window_data();
+            let win = Id::unique();
+            let mut e = super::expose::Expose::new(
+                win,
+                self.app.monitors[0].name.clone(),
+                false,
+                Fade {
+                    from: 1.0,
+                    to: 1.0,
+                    start: Instant::now(),
+                    dur: Duration::ZERO,
+                },
+            );
+            let ws = self.app.monitors[0].workspace.clone();
+            e.wins = self
+                .app
+                .ws_geos
+                .iter()
+                .enumerate()
+                .map(|(i, g)| crate::expose::Win {
+                    address: g.address.clone(),
+                    stable_id: String::new(),
+                    class: g.class.clone(),
+                    title: g.title.clone(),
+                    // Toutes sur l'espace affiché : la disposition se voit.
+                    workspace: ws.clone(),
+                    monitor: 0,
+                    rect: g.rect,
+                    focus: i as i64,
+                })
+                .collect();
+            e.loading = false;
+            e.selected = Some(1);
+            if SCENES[self.scene] == "expose-filtre" {
+                e.query = "rust".into();
+                e.selected = Some(0);
+            }
+            self.app.expose = Some(e);
+            self.app.sizes.insert(win, self.size);
+        }
         if matches!(
             SCENES[self.scene],
             "overview"
@@ -4432,6 +4479,16 @@ impl Preview {
         if self.app.quicklook.is_some() {
             layers.push(
                 container(self.app.view_quicklook())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into(),
+            );
+        }
+        // Exposé (MLG-363) : plein écran sur le calque overlay, par-dessus la
+        // barre et le dock.
+        if self.app.expose.is_some() {
+            layers.push(
+                container(self.app.view_expose())
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .into(),

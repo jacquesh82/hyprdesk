@@ -1,0 +1,718 @@
+//! Exposé (MLG-363, `hyprdesk expose [all]`) : toutes les fenêtres de l'espace
+//! courant de l'écran actif en vignettes, disposées sans recouvrement (`all` :
+//! tous les espaces, une section titrée par espace). Plein écran sur le calque
+//! overlay, clavier exclusif, comme l'écran des espaces. Un clic ou Entrée
+//! affiche la fenêtre, les flèches choisissent, la frappe filtre par titre ou
+//! application, Échap efface le filtre puis referme. À l'entrée, chaque
+//! vignette part de la place réelle de sa fenêtre (et y revient à la sortie) ;
+//! en mouvement réduit, le fondu seul. La logique (disposition, filtre,
+//! voisin) est dans `crate::expose`.
+
+use std::time::Instant;
+
+use iced::widget::{Space, button, column, container, mouse_area, row, stack, text};
+use iced::window::Id;
+use iced::{Alignment, Border, Color, Element, Length, Shadow, Size, Task, Vector, keyboard};
+use iced_layershell::reexport::{
+    Anchor as LsAnchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
+};
+
+use super::{App, Fade, IconImg, Msg, color};
+use crate::expose::{self as ex, Dir, Slot};
+use crate::ui::tokens::Shown as _;
+
+pub const NAMESPACE: &str = "hyprdesk-expose";
+
+/// Marges de la zone des vignettes.
+const SIDE: f32 = 48.0;
+const TOP_H: f32 = 104.0;
+const HINTS_H: f32 = 56.0;
+/// Écart entre vignettes, hauteur du titre sous chacune.
+const GAP: f32 = 28.0;
+const LABEL_H: f32 = 34.0;
+/// Titre d'une section (mode `all`).
+const SECTION_H: f32 = 30.0;
+/// Icône d'une vignette sans capture, icône du titre.
+const ICON: f32 = 64.0;
+const LABEL_ICON: f32 = 16.0;
+
+/// Vignettes placées : (indice dans `Expose::wins`, place).
+pub(super) type Thumbs = Vec<(usize, Slot)>;
+/// Titres de section (mode `all`) : (espace, place du titre).
+pub(super) type Titles = Vec<(String, Slot)>;
+
+pub struct Expose {
+    pub win: Id,
+    /// Écran où l'Exposé s'affiche (celui qui a le focus à l'ouverture).
+    pub monitor: String,
+    /// Tous les espaces (sections), sinon l'espace affiché de l'écran.
+    pub all: bool,
+    /// Fenêtres lues à l'ouverture, dans l'ordre du focus.
+    pub wins: Vec<ex::Win>,
+    /// Fenêtres pas encore lues (la surface s'ouvre aussitôt).
+    pub loading: bool,
+    /// Filtre tapé.
+    pub query: String,
+    /// Fenêtre choisie (indice dans `wins`).
+    pub selected: Option<usize>,
+    /// Entrée (0 → 1) et sortie (→ 0) : vignettes et fond suivent.
+    pub visibility: Fade,
+}
+
+#[derive(Debug, Clone)]
+pub enum ExMsg {
+    Loaded(Vec<ex::Win>),
+    /// Clic sur une vignette : la fenêtre est affichée.
+    Pick(usize),
+    /// Survol d'une vignette : elle devient le choix.
+    Hover(usize),
+    /// Clic sur le fond : l'Exposé se referme.
+    Dismiss,
+}
+
+impl Expose {
+    pub(super) fn new(win: Id, monitor: String, all: bool, visibility: Fade) -> Self {
+        Expose {
+            win,
+            monitor,
+            all,
+            wins: Vec::new(),
+            loading: true,
+            query: String::new(),
+            selected: None,
+            visibility,
+        }
+    }
+
+    pub(super) fn animating(&self, now: Instant) -> bool {
+        !self.visibility.done(now)
+    }
+
+    /// Fenêtres qui répondent au filtre (indices dans `wins`).
+    pub(super) fn shown(&self) -> Vec<usize> {
+        ex::filter(&self.wins, &self.query)
+    }
+}
+
+impl App {
+    /// `hyprdesk expose [all]` : ouvre l'Exposé, ou le referme (la même
+    /// commande, comme l'écran des espaces).
+    pub(super) fn expose_toggle(&mut self, all: bool) -> Task<Msg> {
+        if self.expose.is_some() {
+            return self.close_expose();
+        }
+        let monitor = self
+            .monitors
+            .iter()
+            .find(|m| m.focused)
+            .or_else(|| self.monitors.first())
+            .map(|m| m.name.clone())
+            .unwrap_or_default();
+        let win = Id::unique();
+        self.expose = Some(Expose::new(
+            win,
+            monitor.clone(),
+            all,
+            Fade {
+                from: 0.0,
+                to: 1.0,
+                start: Instant::now(),
+                dur: crate::ui::tokens::duration(220),
+            },
+        ));
+        let output = if monitor.is_empty() {
+            OutputOption::Active
+        } else {
+            OutputOption::OutputName(monitor)
+        };
+        Task::batch([
+            // Une seule surface à clavier exclusif à la fois.
+            self.close_switcher(),
+            self.close_force_quit(),
+            self.close_quicklook(),
+            self.destroy_overview(),
+            Task::done(Msg::NewLayerShell {
+                settings: NewLayerShellSettings {
+                    size: Some((0, 0)),
+                    layer: Layer::Overlay,
+                    anchor: LsAnchor::Top | LsAnchor::Bottom | LsAnchor::Left | LsAnchor::Right,
+                    exclusive_zone: Some(-1),
+                    keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                    output_option: output,
+                    namespace: Some(NAMESPACE.into()),
+                    ..Default::default()
+                },
+                id: win,
+            }),
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(|| {
+                        hyprpanel_core::ipc::query_json("clients")
+                            .map(|v| ex::parse(&v))
+                            .unwrap_or_default()
+                    })
+                    .await
+                    .unwrap_or_default()
+                },
+                |l| Msg::Expose(ExMsg::Loaded(l)),
+            ),
+            Task::done(Msg::Frame),
+        ])
+    }
+
+    /// Sortie : les vignettes reviennent à leur fenêtre, puis la surface part.
+    pub(super) fn close_expose(&mut self) -> Task<Msg> {
+        let duration = crate::ui::tokens::duration(180);
+        let Some(e) = self.expose.as_mut() else {
+            return Task::none();
+        };
+        if duration.is_zero() {
+            return self.destroy_expose();
+        }
+        let now = Instant::now();
+        if e.visibility.to == 0.0 {
+            return Task::none();
+        }
+        e.visibility = Fade {
+            from: e.visibility.value(now),
+            to: 0.0,
+            start: now,
+            dur: duration,
+        };
+        Task::done(Msg::Frame)
+    }
+
+    pub(super) fn destroy_expose(&mut self) -> Task<Msg> {
+        match self.expose.take() {
+            Some(e) => iced::window::close(e.win),
+            None => Task::none(),
+        }
+    }
+
+    /// Solde la sortie : surface fermée à la fin du mouvement.
+    pub(super) fn expose_frame(&mut self) -> Task<Msg> {
+        let now = Instant::now();
+        if self
+            .expose
+            .as_ref()
+            .is_some_and(|e| e.visibility.to == 0.0 && e.visibility.done(now))
+        {
+            return self.destroy_expose();
+        }
+        Task::none()
+    }
+
+    pub(super) fn expose_animating(&self) -> bool {
+        self.expose
+            .as_ref()
+            .is_some_and(|e| e.animating(Instant::now()))
+    }
+
+    /// Espace montré par l'Exposé d'un écran : son espace normal (sous un
+    /// spécial ouvert par-dessus), sinon l'affiché.
+    fn expose_workspace(&self, monitor: &str) -> Option<String> {
+        self.monitors.iter().find(|m| m.name == monitor).map(|m| {
+            if !m.base.is_empty() {
+                m.base.clone()
+            } else {
+                m.workspace.clone()
+            }
+        })
+    }
+
+    /// Zones réservées en haut et en bas de l'écran (barre, dock) : la tête
+    /// et l'aide se posent en deçà, comme sur l'écran des espaces.
+    fn expose_insets(&self, e: &Expose) -> (f32, f32) {
+        self.monitors
+            .iter()
+            .find(|m| m.name == e.monitor)
+            .map(|m| (m.reserved.1.max(0.0), m.reserved.3.max(0.0)))
+            .unwrap_or_default()
+    }
+
+    fn expose_surface(&self, e: &Expose) -> Size {
+        self.sizes
+            .get(&e.win)
+            .copied()
+            .or_else(|| {
+                self.monitors
+                    .iter()
+                    .find(|m| m.name == e.monitor)
+                    .map(|m| Size::new(m.width as f32, m.height as f32))
+            })
+            .unwrap_or(Size::new(1280.0, 800.0))
+    }
+
+    /// Places des vignettes : (indice dans `wins`, place) des fenêtres
+    /// filtrées, et les titres de section (mode `all`) avec leur bande.
+    /// Une seule définition pour la vue, le clavier et les essais.
+    pub(super) fn expose_layout(&self) -> (Thumbs, Titles) {
+        let Some(e) = &self.expose else {
+            return (Vec::new(), Vec::new());
+        };
+        let surface = self.expose_surface(e);
+        let (top, bottom) = self.expose_insets(e);
+        let area = Slot::new(
+            SIDE,
+            top + TOP_H,
+            (surface.width - 2.0 * SIDE).max(1.0),
+            (surface.height - top - TOP_H - bottom - HINTS_H).max(1.0),
+        );
+        let shown = e.shown();
+        if !e.all {
+            let ws = self.expose_workspace(&e.monitor);
+            let mine: Vec<usize> = shown
+                .into_iter()
+                .filter(|&i| Some(&e.wins[i].workspace) == ws.as_ref())
+                .collect();
+            let rects: Vec<_> = mine.iter().map(|&i| e.wins[i].rect).collect();
+            let slots = ex::layout(&rects, area, GAP, LABEL_H);
+            return (mine.into_iter().zip(slots).collect(), Vec::new());
+        }
+        let sub: Vec<ex::Win> = shown.iter().map(|&i| e.wins[i].clone()).collect();
+        let sections = ex::sections(&sub);
+        let counts: Vec<usize> = sections.iter().map(|(_, l)| l.len()).collect();
+        let bands = ex::bands(area, &counts, SECTION_H, GAP);
+        let mut out = Vec::new();
+        let mut titles = Vec::new();
+        for ((name, list), band) in sections.iter().zip(bands) {
+            let rects: Vec<_> = list.iter().map(|&j| sub[j].rect).collect();
+            for (&j, slot) in list.iter().zip(ex::layout(&rects, band, GAP, LABEL_H)) {
+                out.push((shown[j], slot));
+            }
+            titles.push((
+                name.clone(),
+                Slot::new(band.x, band.y - SECTION_H, band.w, SECTION_H),
+            ));
+        }
+        (out, titles)
+    }
+
+    /// Fenêtres reçues : la plus récemment active (de l'espace montré) est
+    /// choisie.
+    pub(super) fn expose_update(&mut self, m: ExMsg) -> Task<Msg> {
+        match m {
+            ExMsg::Loaded(l) => {
+                if let Some(e) = self.expose.as_mut() {
+                    e.wins = l;
+                    e.loading = false;
+                }
+                self.expose_reselect();
+                Task::none()
+            }
+            ExMsg::Hover(i) => {
+                if let Some(e) = self.expose.as_mut()
+                    && e.visibility.to > 0.0
+                {
+                    e.selected = Some(i);
+                }
+                Task::none()
+            }
+            ExMsg::Pick(i) => {
+                let Some(address) = self
+                    .expose
+                    .as_ref()
+                    .and_then(|e| e.wins.get(i))
+                    .map(|w| w.address.clone())
+                else {
+                    return Task::none();
+                };
+                if let Some(e) = self.expose.as_mut() {
+                    e.selected = Some(i);
+                }
+                let close = self.close_expose();
+                Task::batch([super::overview::focus_window_task(address), close])
+            }
+            ExMsg::Dismiss => self.close_expose(),
+        }
+    }
+
+    /// Choix gardé s'il reste montré, sinon la première vignette (ordre du
+    /// focus : la fenêtre active d'abord).
+    fn expose_reselect(&mut self) {
+        let shown: Vec<usize> = self.expose_layout().0.iter().map(|(i, _)| *i).collect();
+        if let Some(e) = self.expose.as_mut()
+            && !e.selected.is_some_and(|s| shown.contains(&s))
+        {
+            e.selected = shown.iter().copied().min_by_key(|&i| e.wins[i].focus);
+        }
+    }
+
+    /// Clavier : flèches = voisine, Tab/Maj+Tab = suivante/précédente,
+    /// Entrée = afficher, frappe = filtre, Retour arrière efface une lettre,
+    /// Échap efface le filtre puis referme.
+    pub(super) fn expose_key(&mut self, key: &keyboard::Key) -> Task<Msg> {
+        use keyboard::key::Named;
+        let Some(e) = self.expose.as_ref() else {
+            return Task::none();
+        };
+        if e.visibility.to == 0.0 {
+            return Task::none();
+        }
+        let dir = match key {
+            keyboard::Key::Named(Named::ArrowLeft) => Some(Dir::Left),
+            keyboard::Key::Named(Named::ArrowRight) => Some(Dir::Right),
+            keyboard::Key::Named(Named::ArrowUp) => Some(Dir::Up),
+            keyboard::Key::Named(Named::ArrowDown) => Some(Dir::Down),
+            _ => None,
+        };
+        if let Some(dir) = dir {
+            let (slots, _) = self.expose_layout();
+            let selected = e.selected;
+            let from = slots.iter().position(|(i, _)| Some(*i) == selected);
+            let places: Vec<Slot> = slots.iter().map(|(_, s)| *s).collect();
+            let to = match from {
+                Some(f) => ex::neighbour(&places, f, dir).map(|k| slots[k].0),
+                None => slots.first().map(|(i, _)| *i),
+            };
+            if let (Some(to), Some(e)) = (to, self.expose.as_mut()) {
+                e.selected = Some(to);
+            }
+            return Task::none();
+        }
+        match key {
+            keyboard::Key::Named(Named::Escape) => {
+                if e.query.is_empty() {
+                    return self.close_expose();
+                }
+                if let Some(e) = self.expose.as_mut() {
+                    e.query.clear();
+                }
+                self.expose_reselect();
+                Task::none()
+            }
+            keyboard::Key::Named(Named::Enter) => match e.selected {
+                Some(i) => self.expose_update(ExMsg::Pick(i)),
+                None => Task::none(),
+            },
+            keyboard::Key::Named(Named::Tab) => {
+                let order: Vec<usize> = self.expose_layout().0.iter().map(|(i, _)| *i).collect();
+                if order.is_empty() {
+                    return Task::none();
+                }
+                let n = order.len();
+                let at = order.iter().position(|&i| Some(i) == e.selected);
+                let next = match (at, self.mods.shift()) {
+                    (None, _) => 0,
+                    (Some(a), false) => (a + 1) % n,
+                    (Some(a), true) => (a + n - 1) % n,
+                };
+                if let Some(e) = self.expose.as_mut() {
+                    e.selected = Some(order[next]);
+                }
+                Task::none()
+            }
+            keyboard::Key::Named(Named::Backspace) => {
+                if let Some(e) = self.expose.as_mut() {
+                    e.query.pop();
+                }
+                self.expose_reselect();
+                Task::none()
+            }
+            keyboard::Key::Named(Named::Space) => self.expose_type(" "),
+            keyboard::Key::Character(c) => {
+                if self.mods.control() || self.mods.alt() || self.mods.logo() {
+                    return Task::none();
+                }
+                let c = c.to_string();
+                self.expose_type(&c)
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn expose_type(&mut self, s: &str) -> Task<Msg> {
+        if let Some(e) = self.expose.as_mut() {
+            // Une espace en tête ne filtre rien.
+            if !(e.query.is_empty() && s.trim().is_empty()) {
+                e.query.push_str(s);
+            }
+        }
+        self.expose_reselect();
+        Task::none()
+    }
+
+    pub(super) fn view_expose(&self) -> Element<'_, Msg> {
+        let Some(e) = &self.expose else {
+            return Space::new().into();
+        };
+        let th = &self.cfg.general.theme;
+        let now = Instant::now();
+        let alpha = e.visibility.value(now).clamp(0.0, 1.0);
+        let fg = color(th.fg, alpha);
+        let dim = color(crate::theme::readable(th.fg, th.bg, th.accent).dim, alpha);
+        let accent = color(th.accent, alpha);
+        // Fond : le bureau s'assombrit ; transparence réduite : presque opaque.
+        let veil = if crate::ui::tokens::reduced_transparency() {
+            0.94
+        } else {
+            0.66
+        };
+        let bg = color(th.bg, veil * alpha);
+        let card_bg = color(
+            th.bg,
+            th.shown(crate::config::Place::Menus).opacity.max(0.9) * alpha,
+        );
+        let ts = crate::ui::tokens::ts;
+        let surface = self.expose_surface(e);
+        let (slots, titles) = self.expose_layout();
+        let origin = self
+            .monitors
+            .iter()
+            .find(|m| m.name == e.monitor)
+            .map(|m| (m.x as i32, m.y as i32))
+            .unwrap_or_default();
+        let ws = self.expose_workspace(&e.monitor);
+        let still = crate::ui::tokens::motion().reduced;
+        let insets = self.expose_insets(e);
+
+        // Tête : titre et filtre.
+        let title = if e.all {
+            crate::i18n::tr("Toutes les fenêtres").to_string()
+        } else {
+            match ws.as_deref() {
+                Some(w) => crate::tr!("Fenêtres de l'espace {ws}", ws = w),
+                None => crate::i18n::tr("Fenêtres").to_string(),
+            }
+        };
+        let filter: Element<'_, Msg> = if e.query.is_empty() {
+            text(crate::i18n::tr(
+                "Tapez pour filtrer par titre ou application",
+            ))
+            .font(self.font)
+            .size(ts(13.0))
+            .color(dim)
+            .into()
+        } else {
+            row![
+                text(e.query.clone())
+                    .font(self.font)
+                    .size(ts(15.0))
+                    .color(fg),
+                text(crate::tr!("{n} fenêtre(s)", n = slots.len()))
+                    .font(self.font)
+                    .size(ts(12.0))
+                    .color(dim),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .into()
+        };
+        let head = container(
+            column![
+                text(title).font(self.title_font()).size(ts(22.0)).color(fg),
+                filter
+            ]
+            .spacing(8)
+            .align_x(Alignment::Center),
+        )
+        .height(TOP_H)
+        .center_y(TOP_H)
+        .center_x(Length::Fill);
+
+        // Pied : aide du clavier.
+        let hints = container(
+            text(crate::i18n::tr(
+                "Flèches : choisir · Entrée : afficher · Échap : fermer",
+            ))
+            .font(self.font)
+            .size(ts(12.0))
+            .color(dim),
+        )
+        .height(HINTS_H)
+        .center_y(HINTS_H)
+        .center_x(Length::Fill);
+
+        // État vide : rien sur l'espace, ou rien ne répond au filtre.
+        let empty: Option<String> = if e.loading || !slots.is_empty() {
+            None
+        } else if e.query.is_empty() {
+            Some(if e.all {
+                crate::i18n::tr("Aucune fenêtre ouverte").to_string()
+            } else {
+                crate::i18n::tr("Aucune fenêtre sur cet espace").to_string()
+            })
+        } else {
+            Some(crate::tr!(
+                "Aucune fenêtre ne répond à « {q} »",
+                q = e.query.trim()
+            ))
+        };
+        let middle: Element<'_, Msg> = match empty {
+            Some(msg) => container(text(msg).font(self.font).size(ts(15.0)).color(dim))
+                .center(Length::Fill)
+                .into(),
+            None => Space::new().width(Length::Fill).height(Length::Fill).into(),
+        };
+
+        let base = mouse_area(
+            container(column![head, middle, hints])
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(iced::Padding {
+                    top: insets.0,
+                    bottom: insets.1,
+                    ..iced::Padding::ZERO
+                })
+                .style(move |_| container::Style {
+                    background: Some(bg.into()),
+                    ..Default::default()
+                }),
+        )
+        .on_press(Msg::Expose(ExMsg::Dismiss));
+        let mut layers = stack![base];
+
+        let at = |s: Slot| iced::Padding {
+            top: s.y.max(0.0),
+            left: s.x.max(0.0),
+            right: (surface.width - s.x - s.w).max(0.0),
+            bottom: (surface.height - s.y - s.h).max(0.0),
+        };
+        for (name, band) in &titles {
+            let label = crate::tr!("Espace {ws}", ws = name);
+            layers = layers.push(
+                container(
+                    container(text(label).font(self.font).size(ts(13.0)).color(dim))
+                        .width(band.w)
+                        .height(band.h)
+                        .center_y(band.h),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(at(*band)),
+            );
+        }
+
+        let radius = super::design::RADIUS;
+        for &(i, slot) in &slots {
+            let w = &e.wins[i];
+            // Départ du mouvement : la fenêtre à sa place, si elle est à
+            // l'écran ; sinon la vignette apparaît en place, au fondu.
+            let visible = ws.as_ref() == Some(&w.workspace);
+            let place = if still || !visible {
+                slot
+            } else {
+                ex::lerp(ex::on_surface(w.rect, origin), slot, alpha)
+            };
+            let selected = e.selected == Some(i);
+            let img = self
+                .class_imgs
+                .get(&w.class)
+                .copied()
+                .unwrap_or(IconImg::None);
+            let icon_size = ICON.min(place.w * 0.5).min(place.h * 0.5).max(8.0);
+            // Sans icône connue : l'initiale de l'application, jamais une
+            // vignette vide.
+            let content: Element<'_, Msg> =
+                self.img_element(img, icon_size, alpha).unwrap_or_else(|| {
+                    text(initial(&w.class))
+                        .font(self.title_font())
+                        .size(icon_size * 0.6)
+                        .color(dim)
+                        .into()
+                });
+            let border = if selected {
+                Border::default().rounded(radius).width(3).color(accent)
+            } else {
+                Border::default().rounded(radius).width(1).color(Color {
+                    a: 0.14 * alpha,
+                    ..fg
+                })
+            };
+            let thumb = container(content)
+                .width(place.w)
+                .height(place.h)
+                .center_x(place.w)
+                .center_y(place.h)
+                .style(move |_| container::Style {
+                    background: Some(card_bg.into()),
+                    border,
+                    shadow: Shadow {
+                        color: Color::from_rgba(0.0, 0.0, 0.0, 0.4 * alpha),
+                        offset: Vector::new(0.0, 8.0),
+                        blur_radius: 22.0,
+                    },
+                    ..Default::default()
+                });
+            let thumb = mouse_area(
+                button(thumb)
+                    .padding(0)
+                    .style(|_, _| button::Style::default())
+                    .on_press(Msg::Expose(ExMsg::Pick(i))),
+            )
+            .on_enter(Msg::Expose(ExMsg::Hover(i)));
+            layers = layers.push(
+                container(thumb)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(at(place)),
+            );
+
+            // Titre et icône sous la vignette, une fois arrivée.
+            let chars = ((slot.w - LABEL_ICON - 8.0) / 7.5).max(6.0) as usize;
+            let label = row![
+                self.img_element(img, LABEL_ICON, alpha)
+                    .unwrap_or_else(|| Space::new().width(LABEL_ICON).height(LABEL_ICON).into()),
+                text(truncate(w.label(), chars))
+                    .font(self.font)
+                    .size(ts(12.0))
+                    .color(if selected { fg } else { dim }),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
+            let label_slot = Slot::new(slot.x, slot.y + slot.h, slot.w, LABEL_H);
+            let label_alpha = if still {
+                alpha
+            } else {
+                ((alpha - 0.6) / 0.4).clamp(0.0, 1.0)
+            };
+            if label_alpha > 0.0 {
+                layers = layers.push(
+                    container(
+                        container(label)
+                            .width(label_slot.w)
+                            .height(label_slot.h)
+                            .center_x(label_slot.w)
+                            .center_y(label_slot.h),
+                    )
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(at(label_slot)),
+                );
+            }
+        }
+        layers.into()
+    }
+}
+
+/// Initiale d'une classe de fenêtre (« org.gnome.Nautilus » → « N »).
+fn initial(class: &str) -> String {
+    class
+        .rsplit('.')
+        .next()
+        .and_then(|s| s.chars().find(|c| c.is_alphanumeric()))
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_else(|| "?".into())
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let cut: String = s.chars().take(max.saturating_sub(1)).collect();
+    format!("{cut}…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initiale_et_coupe() {
+        assert_eq!(initial("org.gnome.Nautilus"), "N");
+        assert_eq!(initial("code-oss"), "C");
+        assert_eq!(initial(""), "?");
+        assert_eq!(truncate("abcdef", 4), "abc…");
+        assert_eq!(truncate("abc", 4), "abc");
+    }
+}

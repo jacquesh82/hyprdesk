@@ -213,19 +213,18 @@ fn row_scale(rows: &[Vec<usize>], real: &[Slot], area: Slot, gap: f32, label: f3
     s.max(1e-3)
 }
 
-/// Fenêtres qui répondent à la frappe (titre ou application, recherche floue
-/// sans casse ni accents), dans l'ordre d'entrée. Requête vide : toutes.
+/// Fenêtres qui répondent à la frappe, dans l'ordre d'entrée : chaque mot
+/// tapé se trouve dans le titre ou dans l'application, sans casse ni accents
+/// (pas de recherche floue : « rust » ne doit pas trouver « hyprdesk — Visual
+/// Studio »). Requête vide : toutes.
 pub fn filter(wins: &[Win], query: &str) -> Vec<usize> {
-    if query.trim().is_empty() {
-        return (0..wins.len()).collect();
-    }
-    wins.iter()
-        .enumerate()
-        .filter(|(_, w)| {
-            crate::search::score(query, &w.title).is_some()
-                || crate::search::score(query, &w.class).is_some()
+    let fold = |s: &str| -> String { s.chars().map(crate::search::fold).collect() };
+    let words: Vec<String> = query.split_whitespace().map(fold).collect();
+    (0..wins.len())
+        .filter(|&i| {
+            let hay = fold(&format!("{} {}", wins[i].title, wins[i].class));
+            words.iter().all(|w| hay.contains(w.as_str()))
         })
-        .map(|(i, _)| i)
         .collect()
 }
 
@@ -556,6 +555,10 @@ mod tests {
         assert_eq!(filter(&l, "thund"), vec![1], "par l'application");
         assert_eq!(filter(&l, "MD"), vec![2]);
         assert!(filter(&l, "zzz").is_empty());
+        assert_eq!(filter(&l, "mail thunder"), vec![1], "chaque mot");
+        assert!(filter(&l, "mail kitty").is_empty());
+        // Pas de recherche floue : les lettres dans l'ordre ne suffisent pas.
+        assert!(filter(&l, "nmd").is_empty());
     }
 
     #[test]

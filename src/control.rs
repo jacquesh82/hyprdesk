@@ -75,6 +75,9 @@ pub enum Command {
     Apps,
     /// Vue d'ensemble des fenêtres (plugin de Hyprland, sinon le sélecteur).
     Overview,
+    /// Exposé (MLG-363) : les fenêtres de l'espace en vignettes ; `true` :
+    /// tous les espaces.
+    Expose(bool),
     /// Notifications de hyprdesk : `dnd [on [1h|soir] | off]`, `clear`.
     Notifications(String),
     /// Demande à LYRA (titre de la conversation, texte), affichée aussitôt.
@@ -122,6 +125,8 @@ impl Command {
             "clipboard" | "clip" => Command::Clipboard,
             "apps" => Command::Apps,
             "overview" => Command::Overview,
+            "expose" => Command::Expose(false),
+            "expose all" => Command::Expose(true),
             "switch" | "switch next" => Command::Switch(false),
             "switch prev" | "switch-prev" => Command::Switch(true),
             "settings" => Command::Settings("desktop".into()),
@@ -223,6 +228,8 @@ impl Command {
             Command::Clipboard => "clipboard",
             Command::Apps => "apps",
             Command::Overview => "overview",
+            Command::Expose(false) => "expose",
+            Command::Expose(true) => "expose all",
             Command::Notifications(_) => "notifications",
             Command::Ask(..) => "ask",
             Command::Switch(false) => "switch",
@@ -494,6 +501,8 @@ mod tests {
             Command::Cycle,
             Command::Tour,
             Command::Wizard,
+            Command::Expose(false),
+            Command::Expose(true),
         ] {
             assert_eq!(
                 Command::parse(&format!("{}\n", c.to_line())),
