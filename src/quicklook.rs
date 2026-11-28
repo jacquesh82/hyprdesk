@@ -655,7 +655,21 @@ pub fn missing_note(kind: Kind, present: impl Fn(&str) -> bool) -> Option<String
 /// Programme et arguments qui écrivent la vignette de `src` dans `out`
 /// (PNG). `pdftoppm` ajoute lui-même `.png` au préfixe donné : `out` doit
 /// donc finir en `.png`, retiré ici.
-pub fn thumb_command(tool: Tool, src: &Path, out: &Path) -> (String, Vec<std::ffi::OsString>) {
+/// Instant d'une vidéo où prendre sa vignette : le dixième de sa durée,
+/// comme `ffmpegthumbnailer` (un film commence souvent au noir), borné à
+/// cinq minutes ; inconnu ou sous dix secondes : le début.
+pub fn video_seek(duration: Option<Duration>) -> Option<Duration> {
+    let d = duration?;
+    (d >= Duration::from_secs(10)).then(|| (d / 10).min(Duration::from_secs(300)))
+}
+
+/// Commande d'un outil de vignette ; `at` : instant d'une vidéo (`ffmpeg`).
+pub fn thumb_command(
+    tool: Tool,
+    src: &Path,
+    out: &Path,
+    at: Option<Duration>,
+) -> (String, Vec<std::ffi::OsString>) {
     use std::ffi::OsString;
     let size = THUMB_SIZE.to_string();
     let s = |x: &str| OsString::from(x);
@@ -684,19 +698,24 @@ pub fn thumb_command(tool: Tool, src: &Path, out: &Path) -> (String, Vec<std::ff
         ],
         // Une vidéo : l'image la plus parlante des premières (`thumbnail`) ;
         // un son : sa pochette, premier flux image.
-        Tool::Ffmpeg => vec![
-            s("-y"),
-            s("-v"),
-            s("error"),
-            s("-i"),
-            src.into(),
-            s("-an"),
-            s("-vf"),
-            s(&format!("thumbnail,scale='min({size},iw)':-2")),
-            s("-frames:v"),
-            s("1"),
-            out.into(),
-        ],
+        Tool::Ffmpeg => {
+            let mut v = vec![s("-y"), s("-v"), s("error")];
+            // Placé avant `-i` : recherche rapide par les images clés.
+            if let Some(t) = at {
+                v.extend([s("-ss"), s(&format!("{:.3}", t.as_secs_f64()))]);
+            }
+            v.extend([
+                s("-i"),
+                src.into(),
+                s("-an"),
+                s("-vf"),
+                s(&format!("thumbnail,scale='min({size},iw)':-2")),
+                s("-frames:v"),
+                s("1"),
+                out.into(),
+            ]);
+            v
+        }
         Tool::Ffprobe => ffprobe_args(src),
     };
     (tool.program().to_string(), args)
@@ -798,11 +817,16 @@ pub fn prune_cache(dir: &Path) {
 pub fn cache_file(dir: &Path, src: &Path, mtime: i64, size: u64) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    // Révision des vignettes : 2, vidéo prise au dixième de sa durée.
+    CACHE_REV.hash(&mut h);
     src.hash(&mut h);
     mtime.hash(&mut h);
     size.hash(&mut h);
     dir.join(format!("{:016x}.png", h.finish()))
 }
+
+/// Révision des vignettes en cache : la changer écarte les anciennes.
+const CACHE_REV: u32 = 2;
 
 /// Dossier des vignettes du Coup d'œil.
 pub fn cache_dir() -> PathBuf {
@@ -1137,22 +1161,39 @@ mod tests {
         assert!(missing_note(Kind::Text(Syntax::Plain), none).is_none());
     }
 
+    /// Un film commence au noir : sa vignette est prise au dixième de sa
+    /// durée, bornée ; une vidéo courte ou de durée inconnue, au début.
+    #[test]
+    fn instant_de_la_vignette() {
+        let s = Duration::from_secs;
+        assert_eq!(video_seek(None), None);
+        assert_eq!(video_seek(Some(s(6))), None);
+        assert_eq!(video_seek(Some(s(60))), Some(s(6)));
+        assert_eq!(video_seek(Some(s(5868))), Some(s(300)));
+    }
+
     #[test]
     fn commandes_des_outils() {
         let src = Path::new("/d/a b.pdf");
         let out = Path::new("/c/1234.png");
-        let (p, a) = thumb_command(Tool::Pdftoppm, src, out);
+        let (p, a) = thumb_command(Tool::Pdftoppm, src, out, None);
         assert_eq!(p, "pdftoppm");
         // pdftoppm ajoute « .png » au préfixe.
         assert_eq!(a.last().unwrap(), "/c/1234");
         assert!(a.iter().any(|x| x == "/d/a b.pdf"));
-        let (p, a) = thumb_command(Tool::Ffmpegthumbnailer, src, out);
+        let (p, a) = thumb_command(Tool::Ffmpegthumbnailer, src, out, None);
         assert_eq!(p, "ffmpegthumbnailer");
         assert!(a.windows(2).any(|w| w[0] == "-o" && w[1] == "/c/1234.png"));
-        let (_, a) = thumb_command(Tool::Ffmpeg, src, out);
+        let (_, a) = thumb_command(Tool::Ffmpeg, src, out, None);
         assert_eq!(a.last().unwrap(), "/c/1234.png");
         assert!(a.iter().any(|x| x == "-y"));
-        let (p, a) = thumb_command(Tool::Ffprobe, src, out);
+        assert!(!a.iter().any(|x| x == "-ss"));
+        // Une vidéo : l'instant passe avant l'entrée (recherche rapide).
+        let (_, a) = thumb_command(Tool::Ffmpeg, src, out, Some(Duration::from_millis(586_800)));
+        let ss = a.iter().position(|x| x == "-ss").unwrap();
+        assert_eq!(a[ss + 1], "586.800");
+        assert!(ss < a.iter().position(|x| x == "-i").unwrap());
+        let (p, a) = thumb_command(Tool::Ffprobe, src, out, None);
         assert_eq!(p, "ffprobe");
         assert_eq!(a.last().unwrap(), "/d/a b.pdf");
     }

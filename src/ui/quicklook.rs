@@ -144,6 +144,9 @@ fn date(t: std::time::SystemTime) -> String {
 /// Lit l'aperçu d'un chemin (hors du fil de l'interface). `still` : mouvement
 /// réduit, une image animée reste sur sa première image.
 pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
+    // Sans thème d'icônes réglé, le repli des autres surfaces (`want_icon`) :
+    // Adwaita, qui a dossiers et types génériques ; hicolor ne les a pas.
+    let icon_theme = icon_theme.or(Some("Adwaita"));
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -228,7 +231,11 @@ pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
             // Un son sans pochette n'a rien à demander à ffmpeg.
             let wants = c.kind != Kind::Audio || c.media.as_ref().is_some_and(|m| m.cover);
             let tool = wants.then(|| ql::thumb_tool(c.kind, present)).flatten();
-            let thumb = tool.and_then(|t| thumbnail(t, path, &meta));
+            let at = match c.kind {
+                Kind::Video => ql::video_seek(c.media.as_ref().and_then(|m| m.duration)),
+                _ => None,
+            };
+            let thumb = tool.and_then(|t| thumbnail(t, path, &meta, at));
             if let (Some(t), None) = (tool, &thumb) {
                 c.note.get_or_insert_with(|| {
                     crate::tr!(
@@ -256,13 +263,18 @@ const TOOL_LIMIT: Duration = Duration::from_secs(8);
 
 /// Vignette d'un PDF, d'une vidéo ou d'une pochette, faite par `tool` dans
 /// le cache (reprise si le fichier n'a pas changé).
-fn thumbnail(tool: ql::Tool, path: &Path, meta: &std::fs::Metadata) -> Option<image::Handle> {
+fn thumbnail(
+    tool: ql::Tool,
+    path: &Path,
+    meta: &std::fs::Metadata,
+    at: Option<Duration>,
+) -> Option<image::Handle> {
     use std::os::unix::fs::MetadataExt;
     let dir = ql::cache_dir();
     let out = ql::cache_file(&dir, path, meta.mtime(), meta.len());
     if !out.is_file() {
         std::fs::create_dir_all(&dir).ok()?;
-        let (prog, args) = ql::thumb_command(tool, path, &out);
+        let (prog, args) = ql::thumb_command(tool, path, &out, at);
         if ql::run_tool(&prog, &args, TOOL_LIMIT).is_none() {
             let _ = std::fs::remove_file(&out);
             return None;
