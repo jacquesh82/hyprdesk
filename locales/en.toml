@@ -5759,7 +5759,7 @@
 "aucun agent polkit dans la session" = "no polkit agent in the session"
 "changer de mode : ./scripts/install.sh --mode full|hyprland (sous Wayland, l'assistant iced ; --no-gui : au terminal)" = "change mode: ./scripts/install.sh --mode full|hyprland (under Wayland, the iced assistant; --no-gui: in the terminal)"
 "mode : {m} ({d})" = "mode: {m} ({d})"
-"mode non retenu (installation d'avant ce choix, ou paquet seul) : ./scripts/install.sh --mode full|hyprland le fixe" = "mode not recorded (install from before this choice, or package only): ./scripts/install.sh --mode full|hyprland sets it"
+"mode non retenu (installation d'avant ce choix, ou paquet seul) : ./scripts/install.sh --mode full|hyprland le fixe, ou hyprdesk config set install_mode full|hyprland" = "mode not recorded (install from before this choice, or package only): ./scripts/install.sh --mode full|hyprland sets it, or hyprdesk config set install_mode full|hyprland"
 "mode non retenu · {s}" = "mode not recorded · {s}"
 "pkexec absent" = "pkexec missing"
 "sans gestionnaire de connexion" = "no login manager"

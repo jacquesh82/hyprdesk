@@ -20,10 +20,16 @@ if [ ! -e /etc/pam.d/hyprdesk-lock ]; then
     fi
 fi
 cat <<'EOF'
-hyprdesk installé. Pour l'activer dans votre session Hyprland :
-  systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
-  systemctl --user enable --now hyprdesk.service
-Lignes à ajouter à hyprland.lua : hyprdesk snippet
+hyprdesk installé. Deux modes, au choix :
+  Dans Hyprland : votre session Hyprland et votre gestionnaire de connexion restent.
+    systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+    systemctl --user enable --now hyprdesk.service
+    hyprdesk snippet   (lignes de hyprland.lua : démarrage, SUPER + D)
+  Bureau complet : la même chose, plus l'écran de connexion hyprdesk (greetd et cage requis).
+    sudo hyprdesk greeter setup enable
+  Mode montré par hyprdesk doctor : hyprdesk config set install_mode hyprland|full
+Ou, depuis le dépôt : ./scripts/install.sh --mode full|hyprland fait tout cela
+(sous Wayland, sans option : l'assistant d'installation de hyprdesk).
 Dépendances facultatives (veille, réseau, captures…) : hyprdesk doctor
 EOF
 exit 0

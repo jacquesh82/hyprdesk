@@ -6,9 +6,15 @@
 #  SC1111 : “ ” typographiques des traductions anglaises.)
 # Installation de hyprdesk sur la machine locale.
 #
-#   ./scripts/install.sh               au terminal : l'assistant (langue, contrôles
-#                                      préalables, clavier, options, récapitulatif),
-#                                      puis l'installation avec les choix faits
+#   ./scripts/install.sh               au terminal : l'assistant (mode, langue,
+#                                      clavier, options, récapitulatif), puis
+#                                      l'installation avec les choix faits. Sous
+#                                      Wayland, l'assistant iced de hyprdesk ; à
+#                                      la première installation, le paquet de la
+#                                      release est d'abord téléchargé et vérifié
+#                                      pour l'ouvrir (rien n'est installé avant
+#                                      vos choix). Sinon, ou avec --no-gui, au
+#                                      terminal, la raison dite
 #   ./scripts/install.sh [options]     installation directe, sans assistant (aussi
 #                                      sans terminal : scripts, conteneurs)
 #
@@ -139,7 +145,7 @@ while [ $# -gt 0 ]; do
         --fingerprint) FINGERPRINT=1 ;;
         --no-fingerprint) FINGERPRINT=0 ;;
         --verbose) export HYPRDESK_VERBOSE=1 ;;
-        -h|--help) sed -n '7,81p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '7,87p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2 ;;
     esac
     shift
@@ -165,29 +171,67 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
     elif [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
         GUI_WHY="$(gui_t "hors Wayland" "outside Wayland")"
     else
-        GUI_SEEN=0
-        for GUI_CAND in "$(command -v hyprdesk 2>/dev/null || true)" "$HOME/.local/bin/hyprdesk" /usr/bin/hyprdesk; do
+        gui_probe() { [[ "$(timeout 10 "$1" install-wizard --probe 2>/dev/null)" == "install-wizard 1" ]]; }
+        # Un binaire en place, ou celui que la compilation du dépôt a laissé.
+        for GUI_CAND in "$(command -v hyprdesk 2>/dev/null || true)" "$HOME/.local/bin/hyprdesk" /usr/bin/hyprdesk target/release/hyprdesk; do
             [[ -n "$GUI_CAND" && -x "$GUI_CAND" ]] || continue
-            GUI_SEEN=1
-            if [[ "$(timeout 10 "$GUI_CAND" install-wizard --probe 2>/dev/null)" == "install-wizard 1" ]]; then
+            if gui_probe "$GUI_CAND"; then
                 GUI_BIN="$GUI_CAND"
                 break
             fi
         done
-        if [[ -z "$GUI_BIN" && "$GUI_SEEN" == 1 ]]; then
-            GUI_WHY="$(gui_t "binaire hyprdesk sans assistant iced (release antérieure)" "hyprdesk binary without the iced assistant (earlier release)")"
-        elif [[ -z "$GUI_BIN" ]]; then
-            GUI_WHY="$(gui_t "hyprdesk pas encore installé, l'assistant iced vient avec lui" "hyprdesk not installed yet, the iced assistant comes with it")"
-        fi
+        # Première installation (ou binaire d'avant l'assistant) : le binaire
+        # vient d'abord, comme l'installation l'obtiendra (paquet de la
+        # release de ce dépôt, vérifié avant tout), extrait dans le cache sans
+        # rien installer ni demander root. L'installation que l'assistant
+        # lance reprend ce paquet (HYPRDESK_RELEASE_PKG) au lieu de le
+        # retélécharger. Chaque échec dit sa raison, et l'assistant texte
+        # prend le relais.
+        GUI_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/hyprdesk/install-wizard"
+        gui_fetch() {
+            local rel pm url pkg
+            # shellcheck source=release.sh disable=SC1091
+            source scripts/release.sh
+            rel="$(release_version)"
+            [[ -n "$rel" ]] || { GUI_WHY="$(gui_t "version illisible dans Cargo.toml" "unreadable version in Cargo.toml")"; return 1; }
+            for pm in pacman apt-get dnf zypper ""; do command -v "$pm" >/dev/null 2>&1 && break; done
+            printf '%s\n' "$(gui_t "Assistant d'installation : hyprdesk n'est pas encore là. Le paquet de la release $rel est téléchargé et vérifié pour l'ouvrir ; rien n'est installé avant vos choix." \
+                "Install assistant: hyprdesk is not here yet. The $rel release package is downloaded and verified to open it; nothing is installed before your choices.")"
+            url="$(release_pkg_url "$rel" "$pm" || true)"
+            [[ -n "$url" ]] || { GUI_WHY="$(gui_t "pas de paquet $rel pour $(uname -m)${pm:+ / $pm}, ou GitHub injoignable" "no $rel package for $(uname -m)${pm:+ / $pm}, or GitHub unreachable")"; return 1; }
+            rm -rf -- "$GUI_CACHE"
+            mkdir -p "$GUI_CACHE/root" || { GUI_WHY="$(gui_t "cache $GUI_CACHE impossible à créer" "cannot create the $GUI_CACHE cache")"; return 1; }
+            pkg="$GUI_CACHE/$(basename "$url")"
+            printf '  … %s\n' "$(gui_t "téléchargement de $(basename "$url")" "downloading $(basename "$url")")"
+            curl -fsSL --proto '=https' --max-time 300 -o "$pkg" "$url" \
+                || { GUI_WHY="$(gui_t "téléchargement de $(basename "$url") impossible" "could not download $(basename "$url")")"; return 1; }
+            printf '  … %s\n' "$(gui_t "empreinte et signature" "checksum and signature")"
+            release_verify "$rel" "$pkg" > "$GUI_CACHE/verification.log" 2>&1 \
+                || { rm -f -- "$pkg"; GUI_WHY="$(gui_t "paquet refusé, empreinte ou signature invalide ($GUI_CACHE/verification.log)" "package refused, invalid checksum or signature ($GUI_CACHE/verification.log)")"; return 1; }
+            export HYPRDESK_RELEASE_PKG="$pkg"
+            release_pkg_extract "$pkg" "$pm" "$GUI_CACHE/root" \
+                || { GUI_WHY="$(gui_t "binaire illisible dans le paquet (tar, bsdtar ou rpm2cpio manquant ?)" "unreadable binary in the package (tar, bsdtar or rpm2cpio missing?)")"; return 1; }
+            gui_probe "$GUI_CACHE/root/usr/bin/hyprdesk" \
+                || { GUI_WHY="$(gui_t "la release $rel n'a pas l'assistant iced, ou il ne se lance pas ici" "the $rel release has no iced assistant, or it does not start here")"; return 1; }
+            printf '  ✓ %s\n' "$(gui_t "paquet vérifié, ouverture de l'assistant" "package verified, opening the assistant")"
+            GUI_BIN="$GUI_CACHE/root/usr/bin/hyprdesk"
+        }
+        [[ -n "$GUI_BIN" ]] || gui_fetch || true
     fi
     if [[ -n "$GUI_BIN" ]]; then
         # 75 : l'assistant n'a pas pu s'ouvrir et rien n'a été lancé ;
         # sinon, le code de l'installation qu'il a conduite (ou 0 : annulée).
         GUI_RC=0
         "$GUI_BIN" install-wizard --script-dir "$PWD" || GUI_RC=$?
-        [[ "$GUI_RC" == 75 ]] || exit "$GUI_RC"
+        if [[ "$GUI_RC" != 75 ]]; then
+            [[ "$GUI_BIN" == "$GUI_CACHE"/* ]] && rm -rf -- "$GUI_CACHE"
+            exit "$GUI_RC"
+        fi
         GUI_WHY="$(gui_t "l'assistant iced ne s'est pas ouvert (message ci-dessus)" "the iced assistant did not open (message above)")"
     fi
+    # Repli texte : le paquet déjà vérifié reste pour l'installation, pas
+    # le binaire extrait.
+    [[ -n "${GUI_CACHE:-}" ]] && rm -rf -- "$GUI_CACHE/root"
     [[ -n "$GUI_WHY" ]] && printf '%s\n' "$(gui_t "Assistant au terminal : $GUI_WHY." "Terminal assistant: $GUI_WHY.")"
     # shellcheck source=wizard.sh disable=SC1091
     source scripts/wizard.sh
@@ -370,8 +414,16 @@ else
     [[ -n "$PKG_URL" ]] || { hd_die_line "$(t "pas de paquet $REL pour $(uname -m) / $PM : install_nightly_build.sh compile le dépôt" \
         "no $REL package for $(uname -m) / $PM: install_nightly_build.sh builds this repository")"; exit 1; }
     PKG_FILE="$(mktemp -d)/$(basename "$PKG_URL")"
-    hd_run "$(t "téléchargement de" "downloading") hyprdesk $REL" \
-        curl -fsSL --proto '=https' --max-time 300 -o "$PKG_FILE" "$PKG_URL"
+    # Le paquet que l'assistant a déjà téléchargé pour s'ouvrir (première
+    # installation) : repris tel quel, et vérifié de nouveau ci-dessous.
+    if [[ -f "${HYPRDESK_RELEASE_PKG:-}" && "$(basename "$HYPRDESK_RELEASE_PKG")" == "$(basename "$PKG_URL")" ]] \
+        && cp -- "$HYPRDESK_RELEASE_PKG" "$PKG_FILE"; then
+        hd_ok "$(t "paquet déjà téléchargé pour l'assistant :" "package already downloaded for the assistant:") $(basename "$PKG_URL")"
+        rm -f -- "$HYPRDESK_RELEASE_PKG"
+    else
+        hd_run "$(t "téléchargement de" "downloading") hyprdesk $REL" \
+            curl -fsSL --proto '=https' --max-time 300 -o "$PKG_FILE" "$PKG_URL"
+    fi
     # Vérifié avant toute élévation : un paquet refusé n'atteint jamais sudo.
     if ! hd_run "$(t "empreinte et signature du paquet" "package checksum and signature")" release_verify "$REL" "$PKG_FILE"; then
         hd_die_line "$(t "paquet hyprdesk $REL refusé : empreinte ou signature invalide, ou release non vérifiable (détail : $HD_LOG) ; install_nightly_build.sh compile le dépôt" \

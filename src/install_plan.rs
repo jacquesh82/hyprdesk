@@ -416,7 +416,7 @@ pub fn report(i: &Installed) -> String {
         None => lines.push((
             false,
             crate::tr!(
-                "mode non retenu (installation d'avant ce choix, ou paquet seul) : ./scripts/install.sh --mode full|hyprland le fixe"
+                "mode non retenu (installation d'avant ce choix, ou paquet seul) : ./scripts/install.sh --mode full|hyprland le fixe, ou hyprdesk config set install_mode full|hyprland"
             )
             .to_string(),
         )),

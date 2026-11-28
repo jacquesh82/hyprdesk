@@ -3,12 +3,17 @@
 # anglais, comme les autres paquets de l'AUR.
 post_install() {
   cat <<'EOF'
-hyprdesk is installed. To start it in your Hyprland session:
-  systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
-  systemctl --user enable --now hyprdesk.service
-Suggested hyprland.lua lines (start at login, SUPER + D): hyprdesk snippet
+hyprdesk is installed. Two modes, your choice:
+  Inside Hyprland: your Hyprland session and login manager stay.
+    systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+    systemctl --user enable --now hyprdesk.service
+    hyprdesk snippet   (hyprland.lua lines: start at login, SUPER + D)
+  Full desktop: the same, plus the hyprdesk login screen (needs greetd and cage).
+    sudo hyprdesk greeter setup enable
+  Mode shown by hyprdesk doctor: hyprdesk config set install_mode hyprland|full
+Or, from the repository: ./scripts/install.sh --mode full|hyprland does all of it
+(under Wayland, without options: the hyprdesk install assistant).
 Optional dependencies (idle, network, screenshots…): hyprdesk doctor
-Login screen, opt-in (needs greetd and cage): sudo hyprdesk greeter setup enable
 EOF
 }
 

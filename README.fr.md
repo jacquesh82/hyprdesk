@@ -176,11 +176,29 @@ cd hyprdesk
 [dernière release](https://github.com/jacquesh82/hyprdesk/releases/latest),
 l'installe avec votre gestionnaire de paquets et met en place le reste. Pour
 compiler le dépôt en l'état, lancez plutôt
-`scripts/install_nightly_build.sh`. L'assistant demande la langue, le
-clavier et les intégrations. Par défaut, il n'installe que le bureau :
-l'écran de connexion, LYRA et myMFA restent décochés tant que vous ne les
-choisissez pas. Au premier démarrage, un assistant visuel passe en revue
-écrans, clavier, thème, barre et applications par défaut.
+`scripts/install_nightly_build.sh`. L'assistant demande d'abord comment
+installer hyprdesk :
+
+- **Dans Hyprland** (le choix par défaut d'une première installation) :
+  votre session Hyprland et votre gestionnaire de connexion restent, et
+  hyprdesk démarre depuis `hyprland.lua`.
+- **Bureau complet** : l'écran de connexion hyprdesk (greetd) et une
+  session « hyprdesk » en plus.
+
+Dans les deux modes, le dialogue de fichiers, les applications par défaut et
+les portails suivent hyprdesk. Pour changer de mode, relancez l'installation
+(`--mode full|hyprland`) ; revenir à *dans Hyprland* rend votre gestionnaire
+de connexion d'avant. L'assistant demande ensuite la langue, le clavier et
+les intégrations. Par défaut, il n'installe que le bureau : LYRA et myMFA
+restent décochés tant que vous ne les choisissez pas.
+
+Sous Wayland, l'assistant est une fenêtre de hyprdesk. À la première
+installation, le paquet de la release est d'abord téléchargé et vérifié
+pour l'ouvrir, et rien n'est installé avant votre confirmation. Les étapes
+administrateur passent par votre agent polkit. Hors Wayland, ou avec
+`--no-gui`, les mêmes questions sont posées au terminal. Au premier
+démarrage, un assistant visuel passe en revue écrans, clavier, thème, barre
+et applications par défaut.
 
 | Distribution | Paquet de la release 0.2.1 |
 | --- | --- |

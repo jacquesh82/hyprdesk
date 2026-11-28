@@ -170,10 +170,11 @@ archlinux:
 #   (copier-coller) ; notify-send (notifications des captures, de la batterie,
 #   de LYRA) ; xdg-user-dir (dossiers Images et Vidéos des captures) ;
 #   greetd et cage (écran de connexion, Réglages → Écran de connexion) :
-#   suggérés seulement, l'écran de connexion reste un choix explicite ;
+#   suggérés seulement, le mode « bureau complet » (écran de connexion
+#   hyprdesk) reste un choix explicite, « dans Hyprland » n'en a pas besoin ;
 # - facultatifs : les outils orchestrés (hyprdesk doctor, Réglages → Bureau →
 #   Dépendances) et les renvois des menus : gio (corbeille), rfkill (mode
-#   avion), pkexec (mises à jour), checkupdates / flatpak (mises à jour).
+#   avion), pkexec (mises à jour, assistant d'installation), checkupdates / flatpak (mises à jour).
 # Le binaire ne lie que glibc, libgcc et PAM (objdump -p : NEEDED).
 overrides:
   deb:
@@ -322,8 +323,8 @@ overrides:
       - hyprland
     # optdepends : « paquet: raison ».
     suggests:
-      - "greetd: écran de connexion de hyprdesk (hyprdesk greeter setup)"
-      - "cage: écran de connexion de hyprdesk (compositeur du greeter)"
+      - "greetd: mode bureau complet, écran de connexion de hyprdesk (hyprdesk greeter setup)"
+      - "cage: mode bureau complet, compositeur de l'écran de connexion"
       - "ffmpeg: fonds d'écran vidéo (dont celui de l'écran de connexion) ; Coup d'œil, durée et pochette (ffprobe)"
       - "hypridle: veille et verrouillage automatique"
       - "wireplumber: son (wpctl)"
@@ -338,7 +339,7 @@ overrides:
       - "blueman: réglages Bluetooth avancés"
       - "brightnessctl: assombrir l'écran à l'inactivité"
       - "power-profiles-daemon: profils d'énergie"
-      - "polkit: authentification administrateur, mises à jour (pkexec)"
+      - "polkit: authentification administrateur, mises à jour, assistant d'installation (pkexec)"
       - "glib2: corbeille du bureau (gio)"
       - "util-linux: mode avion (rfkill), supports amovibles (lsblk)"
       - "pacman-contrib: paquets à mettre à jour (checkupdates)"

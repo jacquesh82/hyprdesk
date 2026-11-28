@@ -18,6 +18,11 @@
 #                               HYPRDESK_REQUIRE_SIGNATURE=1. Code 1 : refusé
 #                               (à appeler AVANT toute élévation).
 #   release_pkg_install <fichier> <pm> → installe le paquet vérifié
+#   release_pkg_extract <fichier> <pm> <dossier>
+#                             → extrait <dossier>/usr/bin/hyprdesk du paquet
+#                               vérifié, sans root ni installation : de quoi
+#                               ouvrir l'assistant iced d'une première
+#                               installation (MLG-423)
 #
 # Les paquets sont x86_64 (amd64) et aarch64 (arm64), comme scripts/package.sh.
 
@@ -106,4 +111,21 @@ release_pkg_install() {
         zypper) hyprdesk_root zypper --non-interactive install --allow-unsigned-rpm "$file" ;;
         *) return 1 ;;
     esac
+}
+
+release_pkg_extract() {
+    local file="$1" pm="$2" dir="$3"
+    case "$file" in /*) ;; *) file="$PWD/$file" ;; esac
+    mkdir -p "$dir" || return 1
+    case "$pm" in
+        # pkg.tar.zst : tar de GNU lit le zstd s'il est là, bsdtar (libarchive) sinon.
+        pacman) tar -xf "$file" -C "$dir" usr/bin/hyprdesk 2>/dev/null \
+                    || bsdtar -xf "$file" -C "$dir" usr/bin/hyprdesk 2>/dev/null ;;
+        apt-get) dpkg-deb -x "$file" "$dir" 2>/dev/null ;;
+        dnf|zypper) { command -v rpm2cpio >/dev/null 2>&1 && command -v cpio >/dev/null 2>&1 \
+                        && (cd "$dir" && rpm2cpio "$file" | cpio -idm --quiet ./usr/bin/hyprdesk) 2>/dev/null; } \
+                    || bsdtar -xf "$file" -C "$dir" ./usr/bin/hyprdesk 2>/dev/null ;;
+        *) return 1 ;;
+    esac
+    [[ -x "$dir/usr/bin/hyprdesk" ]]
 }

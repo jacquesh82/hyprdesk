@@ -39,6 +39,31 @@ pick them, and nothing outside your session changes. If your Hyprland
 version is older than 0.57, the assistant offers to update it. Log back into
 Hyprland after that update.
 
+Its first question is the mode. **Inside Hyprland** (`--mode hyprland`, the
+default on a first install) keeps your Hyprland session and login manager;
+hyprdesk starts from `hyprland.lua`. **Full desktop** (`--mode full`) also
+sets up the hyprdesk login screen (greetd) and the “hyprdesk” session. The
+mode is kept (`install_mode`), shown by `hyprdesk doctor` (“Installation”
+section) and by Settings → About; running the install again changes it.
+
+Under Wayland, `./scripts/install.sh` without options opens the assistant in
+a hyprdesk window (`hyprdesk install-wizard`), in the desktop's theme: the
+same questions, the summary, then the progress of each step and the end of
+the log. On a first install, hyprdesk is not there yet: the release package
+is downloaded and verified first (checksum, and signature when cosign is
+installed), and the assistant opens from the cache without installing
+anything; the install then reuses that package. With a polkit agent in the
+session, administrator steps go through it (pkexec); otherwise through sudo
+in the terminal, and the summary says so. Outside Wayland, with `--no-gui`,
+or when the assistant cannot open (release without it, network), the
+questions are asked in the terminal and the reason is given in one line.
+
+Installed from the package alone, hyprdesk prints both modes after the
+install: inside Hyprland, the user service and the `hyprdesk snippet` lines;
+full desktop, `sudo hyprdesk greeter setup enable` as well.
+`hyprdesk config set install_mode hyprland|full` keeps the mode for doctor
+and Settings.
+
 The package installs its binaries in `/usr/bin`; `--from-source` builds them
 into `~/.local/bin`. Besides `hyprdesk` (the daemon and its commands), three
 dedicated binaries handle authentication: `hyprdesk-lock` (lock screen),
@@ -136,8 +161,12 @@ deleted. Packages installed for hyprdesk are offered for removal
 (`--remove-packages` skips the question). A Hyprland upgrade done at
 install time is not rolled back.
 
-A plain uninstall restores your previous login screen if hyprdesk replaced
-it, and removes the service, binaries, font, and the “hyprdesk” session. It
+A plain uninstall follows the install mode (the kept one, or `--mode
+full|hyprland`). Full desktop: your previous login screen comes back and the
+“hyprdesk” session goes. Inside Hyprland: your login manager stays as it is.
+In both, the startup line leaves `hyprland.lua`, and the service, binaries,
+and font are removed; files that belong to the hyprdesk package stay with
+it, and the final list gives the command that removes the package. It
 takes hyprdesk's lines
 out of `hyprland.lua` and `binds.lua`, so `SUPER + L` goes back to
 hyprlock. Services hyprdesk had taken over (polkit agent, hyprpaper…)

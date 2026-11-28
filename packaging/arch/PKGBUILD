@@ -34,8 +34,8 @@ makedepends=('cargo')
 # l'assistante restent des choix explicites. Descriptions en anglais : c'est
 # ce que la page AUR et pacman -Si affichent.
 optdepends=(
-  'greetd: hyprdesk login screen (hyprdesk greeter setup)'
-  'cage: hyprdesk login screen (kiosk compositor for the greeter)'
+  'greetd: full desktop mode, hyprdesk login screen (hyprdesk greeter setup)'
+  'cage: full desktop mode, kiosk compositor of the login screen'
   'hypridle: idle and automatic lock'
   'wireplumber: sound (wpctl)'
   'wl-clipboard: copy and paste (wl-copy, wl-paste)'
@@ -47,7 +47,7 @@ optdepends=(
   'blueman: advanced Bluetooth settings'
   'brightnessctl: dim the screen when idle'
   'power-profiles-daemon: power profiles'
-  'polkit: administrator authentication, updates (pkexec)'
+  'polkit: administrator authentication, updates, install assistant (pkexec)'
   'glib2: desktop trash (gio)'
   'util-linux: airplane mode (rfkill), removable drives (lsblk)'
   'pacman-contrib: pending updates (checkupdates)'

@@ -25,6 +25,15 @@
 #   --yes          sans confirmation (obligatoire sans terminal)
 #   --dry-run      liste les actions sans rien modifier
 #   --lang fr|en   langue des messages (sans : celle du système)
+#   --mode full|hyprland  le mode d'installation à défaire (sans : celui que
+#                  l'installation a retenu, clé install_mode ; à défaut, full
+#                  si l'écran de connexion de hyprdesk est en place)
+#
+# Selon le mode (MLG-423) : « bureau complet » (full) rend l'écran de
+# connexion d'avant et retire la session « hyprdesk » ; « dans Hyprland »
+# (hyprland) laisse le gestionnaire de connexion tel quel (un écran de
+# hyprdesk resté en place est tout de même rendu). Dans les deux, la ligne
+# de démarrage est retirée de hyprland.lua.
 #
 # Ce qui est défait : l'écran de connexion (si hyprdesk l'avait remplacé : le
 # gestionnaire d'avant revient), le service systemd utilisateur, le binaire et
@@ -46,6 +55,8 @@ YES=0
 DRY=0
 RESTORE=0
 REMOVE_PKGS=0
+MODE=""
+MODE_FROM=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --purge) PURGE=1 ;;
@@ -56,7 +67,8 @@ while [ $# -gt 0 ]; do
         --yes|-y) YES=1 ;;
         --dry-run|-n) DRY=1 ;;
         --lang) case "${2:-}" in fr|en) UI="$2" ;; *) echo "--lang fr|en" >&2; exit 2 ;; esac; shift ;;
-        -h|--help) sed -n '4,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --mode) case "${2:-}" in full|hyprland) MODE="$2" MODE_FROM=explicit ;; *) echo "--mode full|hyprland" >&2; exit 2 ;; esac; shift ;;
+        -h|--help) sed -n '4,47p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2 ;;
     esac
     shift
@@ -72,6 +84,9 @@ source scripts/deps.sh
 t() { hyprdesk_t "$@"; }
 # shellcheck source=origine.sh disable=SC1091
 source scripts/origine.sh
+# install-plan.sh : le mode retenu (plan_mode_resolve) et ses libellés.
+# shellcheck source=install-plan.sh disable=SC1091
+source scripts/install-plan.sh
 
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -130,6 +145,44 @@ greeter_ours() {
         && [[ "$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")" == greetd.service ]] \
         && [[ -x "$BIN" ]] && "$BIN" greeter setup status 2>/dev/null | grep -q hyprdesk
 }
+# Mode d'installation à défaire : --mode, sinon celui retenu, sinon full si
+# l'écran de connexion de hyprdesk est en place, sinon hyprland.
+plan_mode_resolve
+# Vrai si <fichier> appartient à un paquet installé : il part avec le paquet,
+# jamais retiré à la main (le gestionnaire de paquets le réclamerait).
+pkg_owned() {
+    case "$(hyprdesk_pm)" in
+        pacman) pacman -Qqo "$1" >/dev/null 2>&1 ;;
+        apt-get) dpkg-query -S "$1" >/dev/null 2>&1 ;;
+        dnf|zypper) rpm -qf "$1" >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+pkg_remove_cmd() {
+    case "$(hyprdesk_pm)" in
+        pacman) echo "sudo pacman -R hyprdesk" ;;
+        apt-get) echo "sudo apt-get remove hyprdesk" ;;
+        dnf) echo "sudo dnf remove hyprdesk" ;;
+        zypper) echo "sudo zypper remove hyprdesk" ;;
+    esac
+}
+# rm_system <fichier> <description> : fichier système posé par install.sh,
+# retiré avec sudo ; laissé au paquet s'il lui appartient.
+rm_system() {
+    local f="$1" what="$2"
+    [[ -e "$f" ]] || return 0
+    if pkg_owned "$f"; then
+        hd_note "$what : $(t "fichier du paquet hyprdesk, retiré avec lui" "file of the hyprdesk package, removed with it") ($f)"
+        PKG_KEPT=1
+    elif [[ "$DRY" == 1 ]]; then
+        hd_info "$(t "ferait :" "would:") sudo rm $f"
+    elif hd_sudo_ready "$(t "retirer" "remove") $what" && hyprdesk_root rm -f "$f"; then
+        hd_ok "$(t "retiré :" "removed:") $what ($f)"
+    else
+        hd_warn "$(t "non retiré :" "not removed:") $what — sudo rm $f"
+    fi
+}
+PKG_KEPT=0
 lyra_bins() {
     local b
     for b in hyprpanel-chat hyprpanel; do [[ -x "$BIN_DIR/$b" ]] && echo "$BIN_DIR/$b"; done
@@ -141,7 +194,25 @@ BANNER=("$(t "Défait ce que scripts/install.sh a posé." "Undoes what scripts/i
 [[ "$DRY" == 1 ]] && BANNER+=("$(t "Essai à blanc : rien ne sera modifié." "Dry run: nothing will change.")")
 hd_banner "hyprdesk · $(t "désinstallation" "uninstall")" "${BANNER[@]}"
 hd_section "📋" "Ce qui sera fait" "What will happen"
-greeter_ours && hd_info "$(t "écran de connexion : retour au gestionnaire d'avant (sudo)" "login screen: back to the previous display manager (sudo)")"
+case "$MODE_FROM" in
+    explicit) MODE_WHY="$(t "--mode" "--mode")" ;;
+    retained) MODE_WHY="$(t "retenu par l'installation" "kept by the install")" ;;
+    greeter) MODE_WHY="$(t "écran de connexion de hyprdesk en place" "hyprdesk login screen in place")" ;;
+    *) MODE_WHY="$(t "aucun mode retenu" "no mode kept")" ;;
+esac
+hd_info "$(t "mode :" "mode:") $(plan_mode_label "$MODE") ($MODE_WHY)"
+if greeter_ours; then
+    if [[ "$MODE" == full ]]; then
+        hd_info "$(t "écran de connexion : retour au gestionnaire d'avant (sudo)" "login screen: back to the previous display manager (sudo)")"
+    else
+        hd_info "$(t "écran de connexion de hyprdesk en place malgré le mode « dans Hyprland » : le gestionnaire d'avant revient aussi (sudo)" "hyprdesk login screen in place despite the “inside Hyprland” mode: the previous display manager comes back too (sudo)")"
+    fi
+elif [[ "$MODE" == full ]]; then
+    hd_info "$(t "écran de connexion : celui de hyprdesk n'est plus en place, rien à rendre" "login screen: the hyprdesk one is no longer in place, nothing to give back")"
+else
+    hd_info "$(t "écran de connexion et session Hyprland gardés tels quels (dans Hyprland)" "login screen and Hyprland session kept as they are (inside Hyprland)")"
+fi
+hd_info "$(t "démarrage de hyprdesk retiré de hyprland.lua" "hyprdesk startup removed from hyprland.lua")"
 hd_info "$(t "service hyprdesk arrêté et retiré ; binaire et police supprimés" "hyprdesk service stopped and removed; binary and font deleted")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "hyprland.lua et binds.lua nettoyés (copie de sauvegarde d'abord)" "hyprland.lua and binds.lua cleaned up (backup copy first)")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "thème des applications retiré (kitty, Thunar, GTK, Qt)" "application theme removed (kitty, Thunar, GTK, Qt)")"
@@ -193,50 +264,21 @@ elif greeter_ours; then
         hd_cmd "sudo $ROOT_BIN greeter setup restore"
         exit 1
     fi
+elif [[ "$MODE" == full ]]; then
+    hd_ok "$(t "celui de hyprdesk n'est plus en place : rien à rendre" "the hyprdesk one is no longer in place: nothing to give back")"
 else
-    hd_ok "$(t "pas celui de hyprdesk : rien à faire" "not the hyprdesk one: nothing to do")"
+    hd_ok "$(t "dans Hyprland : votre gestionnaire de connexion reste, rien à faire" "inside Hyprland: your login manager stays, nothing to do")"
 fi
 # La session « hyprdesk » retirée (MLG-381) : XDG_CURRENT_DESKTOP revient à sa
 # valeur d'origine à la prochaine connexion, celle que pose Hyprland.
-if [[ -e /usr/share/wayland-sessions/hyprdesk.desktop ]]; then
-    if [[ "$DRY" == 1 ]]; then
-        hd_info "$(t "ferait :" "would:") sudo rm /usr/share/wayland-sessions/hyprdesk.desktop"
-    elif hd_sudo_ready "$(t "retirer la session « hyprdesk »" "remove the “hyprdesk” session")" \
-        && hyprdesk_root rm -f /usr/share/wayland-sessions/hyprdesk.desktop; then
-        hd_ok "$(t "session « hyprdesk » retirée de wayland-sessions" "“hyprdesk” session removed from wayland-sessions")"
-    else
-        hd_warn "$(t "session « hyprdesk » non retirée : sudo rm /usr/share/wayland-sessions/hyprdesk.desktop" \
-                     "“hyprdesk” session not removed: sudo rm /usr/share/wayland-sessions/hyprdesk.desktop")"
-    fi
-fi
+rm_system /usr/share/wayland-sessions/hyprdesk.desktop "$(t "session « hyprdesk »" "“hyprdesk” session")"
 # Les préférences du portail de hyprdesk retirées (MLG-382) : le portail
 # reprend ses choix par défaut ; la copie de l'utilisateur part avec
 # ~/.config/xdg-desktop-portal (section Fichiers).
-if [[ -e /usr/share/xdg-desktop-portal/hyprdesk-portals.conf ]]; then
-    if [[ "$DRY" == 1 ]]; then
-        hd_info "$(t "ferait :" "would:") sudo rm /usr/share/xdg-desktop-portal/hyprdesk-portals.conf"
-    elif hd_sudo_ready "$(t "retirer les préférences du portail" "remove the portal preferences")" \
-        && hyprdesk_root rm -f /usr/share/xdg-desktop-portal/hyprdesk-portals.conf; then
-        hd_ok "$(t "préférences du portail retirées" "portal preferences removed")"
-    else
-        hd_warn "$(t "préférences du portail non retirées : sudo rm /usr/share/xdg-desktop-portal/hyprdesk-portals.conf" \
-                     "portal preferences not removed: sudo rm /usr/share/xdg-desktop-portal/hyprdesk-portals.conf")"
-    fi
-fi
+rm_system /usr/share/xdg-desktop-portal/hyprdesk-portals.conf "$(t "préférences du portail" "portal preferences")"
 # La déclaration du backend et son activation D-Bus (MLG-384), copie système.
-for F in /usr/share/xdg-desktop-portal/portals/hyprdesk.portal \
-    /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service; do
-    if [[ -e "$F" ]]; then
-        if [[ "$DRY" == 1 ]]; then
-            hd_info "$(t "ferait :" "would:") sudo rm $F"
-        elif hd_sudo_ready "$(t "retirer la déclaration du backend de portail" "remove the portal backend declaration")" \
-            && hyprdesk_root rm -f "$F"; then
-            hd_ok "$(t "retiré :" "removed:") $F"
-        else
-            hd_warn "$(t "non retiré :" "not removed:") sudo rm $F"
-        fi
-    fi
-done
+rm_system /usr/share/xdg-desktop-portal/portals/hyprdesk.portal "$(t "déclaration du backend de portail" "portal backend declaration")"
+rm_system /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service "$(t "activation D-Bus du backend de portail" "portal backend D-Bus activation")"
 
 # -- 2. myMFA et LYRA (demandés) ----------------------------------------------------------
 if [[ "$MYMFA" == 1 ]]; then
@@ -450,6 +492,10 @@ fi
 
 # -- Bilan ---------------------------------------------------------------------------------
 hd_section "📝" "Ce qu'il reste à faire" "What is left to do"
+if [[ "$PKG_KEPT" == 1 ]] || pkg_owned /usr/bin/hyprdesk; then
+    TODO+=("$(t "le paquet hyprdesk reste installé (binaires de /usr/bin, session « hyprdesk ») : $(pkg_remove_cmd) le retire" "the hyprdesk package stays installed (binaries in /usr/bin, “hyprdesk” session): $(pkg_remove_cmd) removes it")")
+fi
+[[ "$MODE" == hyprland ]] && TODO+=("$(t "dans Hyprland : votre session continue sans hyprdesk dès la prochaine connexion (ou hyprctl reload)" "inside Hyprland: your session goes on without hyprdesk from the next login (or hyprctl reload)")")
 [[ "$RESTORE" == 1 ]] || TODO+=("$(t "restent à vous, chargés par hyprland.lua : inputs.lua, monitors.lua, binds.lua, autostart.lua (--restore : tout comme avant)" "yours to keep, loaded by hyprland.lua: inputs.lua, monitors.lua, binds.lua, autostart.lua (--restore: everything as before)")")
 i=1
 for item in "${TODO[@]}"; do

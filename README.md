@@ -165,10 +165,25 @@ cd hyprdesk
 [latest release](https://github.com/jacquesh82/hyprdesk/releases/latest)
 package, installs it with your package manager, and sets up the rest. To
 build this repository as it stands, use `scripts/install_nightly_build.sh`
-instead. The setup assistant asks for your language, keyboard, and
-integrations. By default it installs the desktop only: the login screen,
-LYRA, and myMFA stay off until you pick them. On first launch, a visual
-wizard walks through screens, keyboard, theme, bar, and default apps.
+instead. The setup assistant first asks how to install hyprdesk:
+
+- **Inside Hyprland** (the default on a first install): your Hyprland
+  session and login manager stay, and hyprdesk starts from `hyprland.lua`.
+- **Full desktop**: the hyprdesk login screen (greetd) and a “hyprdesk”
+  session as well.
+
+In both modes, the file dialog, default apps, and portals follow hyprdesk.
+Run the installer again (`--mode full|hyprland`) to switch; going back to
+*inside Hyprland* gives back your previous login manager. The assistant then
+asks for your language, keyboard, and integrations. By default it installs
+the desktop only: LYRA and myMFA stay off until you pick them.
+
+Under Wayland the assistant is a hyprdesk window. On a first install, the
+release package is downloaded and verified first to open it, and nothing is
+installed before you confirm. Administrator steps go through your polkit
+agent. Outside Wayland, or with `--no-gui`, the same questions are asked in
+the terminal. On first launch, a visual wizard walks through screens,
+keyboard, theme, bar, and default apps.
 
 | Distribution              | 0.2.1 release package                                                                                                                                                                   |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -40,6 +40,32 @@ choisissez pas, et rien ne change hors de votre session. Si Hyprland est plus
 ancien que 0.57, l'assistant propose de le mettre à jour ; reconnectez-vous
 ensuite à Hyprland.
 
+Sa première question est le mode. **Dans Hyprland** (`--mode hyprland`, le
+choix par défaut d'une première installation) garde votre session Hyprland et
+votre gestionnaire de connexion ; hyprdesk démarre depuis `hyprland.lua`.
+**Bureau complet** (`--mode full`) pose en plus l'écran de connexion hyprdesk
+(greetd) et la session « hyprdesk ». Le mode est retenu (`install_mode`),
+montré par `hyprdesk doctor` (section « Installation ») et par Réglages → À
+propos ; relancer l'installation le change.
+
+Sous Wayland, `./scripts/install.sh` sans option ouvre l'assistant dans une
+fenêtre de hyprdesk (`hyprdesk install-wizard`), au thème du bureau : les
+mêmes questions, le récapitulatif, puis l'avancement des étapes et la fin du
+journal. À la première installation, hyprdesk n'est pas encore là : le
+paquet de la release est d'abord téléchargé et vérifié (empreinte, signature
+si cosign est là), et l'assistant s'ouvre depuis le cache, sans rien
+installer ; l'installation reprend ensuite ce paquet. Avec un agent polkit
+dans la session, les étapes administrateur passent par lui (pkexec) ; sinon
+par sudo au terminal, et le récapitulatif le dit. Hors Wayland, avec
+`--no-gui`, ou si l'assistant ne peut pas s'ouvrir (release sans lui, réseau),
+les questions sont posées au terminal et la raison est dite en une ligne.
+
+Installé par le paquet seul, hyprdesk affiche les deux modes après
+l'installation : dans Hyprland, le service utilisateur et les lignes de
+`hyprdesk snippet` ; bureau complet, en plus
+`sudo hyprdesk greeter setup enable`. `hyprdesk config set install_mode
+hyprland|full` retient le mode pour doctor et Réglages.
+
 Le paquet installe ses binaires dans `/usr/bin` ; `--from-source` les
 compile dans `~/.local/bin`. À côté de `hyprdesk` (le démon et ses
 commandes), trois binaires dédiés s'occupent de l'authentification :
@@ -141,9 +167,13 @@ paquets installés pour hyprdesk sont proposés au retrait
 (`--remove-packages` : sans question). Une mise à jour de Hyprland faite à
 l'installation n'est pas défaite.
 
-Une désinstallation simple rend l'écran de connexion d'avant si hyprdesk
-l'avait remplacé, et retire le service, les binaires, la police et la
-session « hyprdesk ». Elle ôte
+Une désinstallation simple suit le mode d'installation (celui retenu, ou
+`--mode full|hyprland`). Bureau complet : l'écran de connexion d'avant
+revient et la session « hyprdesk » part. Dans Hyprland : votre gestionnaire
+de connexion reste tel quel. Dans les deux, la ligne de démarrage quitte
+`hyprland.lua`, et le service, les binaires et la police sont retirés ; les
+fichiers du paquet hyprdesk restent avec lui, et la liste finale donne la
+commande qui retire le paquet. Elle ôte
 les lignes de hyprdesk de `hyprland.lua` et `binds.lua` : `SUPER + L`
 revient à hyprlock. Les services que hyprdesk avait pris en charge (agent
 polkit, hyprpaper…) repartent. Chaque fichier modifié est d'abord copié
