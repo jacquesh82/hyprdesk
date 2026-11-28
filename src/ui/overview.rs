@@ -816,7 +816,7 @@ fn is_drop_target(dragging: Option<&Press>, card: usize, under: bool) -> bool {
 }
 
 /// Va au workspace (hors du fil de l'interface).
-fn focus_task(name: String) -> Task<Msg> {
+pub(super) fn focus_task(name: String) -> Task<Msg> {
     Task::perform(
         async move {
             let _ = tokio::task::spawn_blocking(move || crate::hypr::focus_workspace(&name)).await;
@@ -836,7 +836,7 @@ pub(super) fn focus_window_task(address: String) -> Task<Msg> {
 }
 
 /// Change une fenêtre d'espace sans la suivre.
-fn move_task(address: String, workspace: String) -> Task<Msg> {
+pub(super) fn move_task(address: String, workspace: String) -> Task<Msg> {
     Task::perform(
         async move {
             let _ =

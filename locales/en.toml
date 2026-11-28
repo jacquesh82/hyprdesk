@@ -5210,7 +5210,7 @@
 "Tapez pour filtrer par titre ou application" = "Type to filter by title or application"
 "Aperçus des fenêtres indisponibles : installer grim." = "Window previews unavailable: install grim."
 "{n} fenêtre(s)" = "{n} window(s)"
-"Flèches : choisir · Entrée : afficher · Échap : fermer" = "Arrows: choose · Enter: show · Esc: close"
+"Flèches : choisir · Entrée : afficher · Glisser sur un espace : déplacer · Échap : fermer" = "Arrows: choose · Enter: show · Drag onto a space: move · Esc: close"
 "Aucune fenêtre sur cet espace" = "No windows on this workspace"
 "Aucune fenêtre ne répond à « {q} »" = "No window matches “{q}”"
 "Espace {ws}" = "Workspace {ws}"

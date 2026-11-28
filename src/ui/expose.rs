@@ -12,9 +12,11 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use iced::widget::{Space, button, column, container, image, mouse_area, row, stack, text};
+use iced::widget::{Space, column, container, image, mouse_area, row, stack, text};
 use iced::window::Id;
-use iced::{Alignment, Border, Color, Element, Length, Shadow, Size, Task, Vector, keyboard};
+use iced::{
+    Alignment, Border, Color, Element, Length, Point, Shadow, Size, Task, Vector, keyboard,
+};
 use iced_layershell::reexport::{
     Anchor as LsAnchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
 };
@@ -41,6 +43,13 @@ const LABEL_ICON: f32 = 16.0;
 /// vignette garde son icône.
 const SHOTS_AT_ONCE: usize = 6;
 const SHOT_LIMIT: Duration = Duration::from_secs(2);
+/// Rangée des espaces de l'écran, en haut : largeur d'une carte au plus,
+/// écart, marge au-dessus et au-dessous.
+const STRIP_MAX_W: f32 = 132.0;
+const STRIP_GAP: f32 = 14.0;
+const STRIP_PAD: f32 = 14.0;
+/// Opacité de la vignette glissée : ce qu'il y a dessous reste lisible.
+const DRAG_OPACITY: f32 = 0.72;
 
 /// Vignettes placées : (indice dans `Expose::wins`, place).
 pub(super) type Thumbs = Vec<(usize, Slot)>;
@@ -67,6 +76,11 @@ pub struct Expose {
     pub shots: HashMap<String, image::Handle>,
     /// Ce qui manque aux captures (`grim` absent), dit au pied de l'écran.
     pub note: Option<String>,
+    /// Vignette pressée : son indice et le point de départ du glisser (lu
+    /// au premier mouvement du pointeur).
+    pub press: Option<(usize, Option<Point>)>,
+    /// Dernière fenêtre déposée sur un autre espace, à annuler.
+    pub undo: Option<super::overview::MoveUndo>,
 }
 
 #[derive(Debug, Clone)]
@@ -75,8 +89,15 @@ pub enum ExMsg {
     /// Capture d'une fenêtre (surface, adresse) ; `None` : échec, l'icône
     /// reste.
     Shot(Id, String, Option<image::Handle>),
-    /// Clic sur une vignette : la fenêtre est affichée.
+    /// Fenêtre affichée (Entrée, ou clic relâché sans glisser).
     Pick(usize),
+    /// Pressé sur une vignette : clic ou début d'un glisser vers un espace.
+    Grab(usize),
+    /// Clic sur une carte de la rangée : cet espace est affiché.
+    Space(String),
+    /// Ramener la fenêtre déposée sur son espace ; oublier le dépôt.
+    Undo,
+    UndoClose,
     /// Survol d'une vignette : elle devient le choix.
     Hover(usize),
     /// Clic sur le fond : l'Exposé se referme.
@@ -96,6 +117,8 @@ impl Expose {
             visibility,
             shots: HashMap::new(),
             note: None,
+            press: None,
+            undo: None,
         }
     }
 
@@ -258,6 +281,97 @@ impl App {
             .unwrap_or(Size::new(1280.0, 800.0))
     }
 
+    /// Rangée des espaces de l'écran, en haut : noms, places des cartes, et
+    /// hauteur qu'elle réserve. Une seule définition pour la vue et le dépôt.
+    pub(super) fn expose_strip(&self, e: &Expose) -> (Vec<String>, Vec<Slot>, f32) {
+        let shown = self.expose_workspace(&e.monitor);
+        let names = ex::strip_spaces(
+            self.workspaces
+                .iter()
+                .map(|w| (w.name.as_str(), w.monitor.as_str())),
+            &e.monitor,
+            shown.as_deref(),
+        );
+        if names.is_empty() {
+            return (names, Vec::new(), 0.0);
+        }
+        let surface = self.expose_surface(e);
+        let (top, _) = self.expose_insets(e);
+        let aspect = surface.width / surface.height.max(1.0);
+        let slots: Vec<Slot> = ex::strip(
+            (surface.width - 2.0 * SIDE).max(1.0),
+            top + STRIP_PAD,
+            names.len(),
+            STRIP_MAX_W,
+            aspect,
+            STRIP_GAP,
+        )
+        .into_iter()
+        .map(|s| Slot::new(s.x + SIDE, s.y, s.w, s.h))
+        .collect();
+        let h = slots.first().map_or(0.0, |s| s.h) + 2.0 * STRIP_PAD;
+        (names, slots, h)
+    }
+
+    /// Glisser en cours : la vignette pressée et son décalage, une fois le
+    /// seuil du clic dépassé.
+    fn expose_dragging(&self, e: &Expose) -> Option<(usize, Vector)> {
+        let (i, start) = e.press?;
+        let cur = self.cursor.get(&e.win).copied()?;
+        let start = start?;
+        (cur.distance(start) > super::DRAG_THRESHOLD)
+            .then(|| (i, Vector::new(cur.x - start.x, cur.y - start.y)))
+    }
+
+    /// Pointeur pendant un pressé : le premier mouvement fixe le départ du
+    /// glisser.
+    pub(super) fn expose_cursor(&mut self, id: Id, p: Point) {
+        if let Some(e) = self.expose.as_mut()
+            && e.win == id
+            && let Some((_, start @ None)) = e.press.as_mut()
+        {
+            *start = Some(p);
+        }
+    }
+
+    /// Relâché après un pressé sur une vignette : sans glisser, la fenêtre
+    /// est affichée ; déposée sur une carte d'un autre espace, elle y part
+    /// (sans y aller), son départ se propose à l'annulation.
+    pub(super) fn expose_release(&mut self) -> Task<Msg> {
+        let Some((i, start)) = self.expose.as_mut().and_then(|e| e.press.take()) else {
+            return Task::none();
+        };
+        let Some(e) = self.expose.as_ref() else {
+            return Task::none();
+        };
+        let cur = self.cursor.get(&e.win).copied();
+        let moved =
+            matches!((start, cur), (Some(s), Some(c)) if c.distance(s) > super::DRAG_THRESHOLD);
+        if !moved {
+            return self.expose_update(ExMsg::Pick(i));
+        }
+        let (Some(w), Some(cur)) = (e.wins.get(i), cur) else {
+            return Task::none();
+        };
+        let (names, slots, _) = self.expose_strip(e);
+        let Some(to) = ex::drop_target(&slots, &names, &w.workspace, cur.x, cur.y) else {
+            return Task::none();
+        };
+        let undo = super::overview::MoveUndo {
+            address: w.address.clone(),
+            name: w.label().to_string(),
+            from: w.workspace.clone(),
+            to: to.clone(),
+        };
+        let address = w.address.clone();
+        if let Some(e) = self.expose.as_mut() {
+            e.wins[i].workspace = to.clone();
+            e.undo = Some(undo);
+        }
+        self.expose_reselect();
+        super::overview::move_task(address, to)
+    }
+
     /// Places des vignettes : (indice dans `wins`, place) des fenêtres
     /// filtrées, et les titres de section (mode `all`) avec leur bande.
     /// Une seule définition pour la vue, le clavier et les essais.
@@ -272,6 +386,8 @@ impl App {
     fn expose_layout_of(&self, e: &Expose, shown: Vec<usize>) -> (Thumbs, Titles) {
         let surface = self.expose_surface(e);
         let (top, bottom) = self.expose_insets(e);
+        let (_, _, strip_h) = self.expose_strip(e);
+        let top = top + strip_h;
         let area = Slot::new(
             SIDE,
             top + TOP_H,
@@ -350,6 +466,37 @@ impl App {
                 let close = self.close_expose();
                 Task::batch([super::overview::focus_window_task(address), close])
             }
+            ExMsg::Grab(i) => {
+                if let Some(e) = self.expose.as_mut()
+                    && e.visibility.to > 0.0
+                {
+                    e.press = Some((i, None));
+                    e.selected = Some(i);
+                }
+                Task::none()
+            }
+            ExMsg::Space(name) => {
+                let close = self.close_expose();
+                Task::batch([super::overview::focus_task(name), close])
+            }
+            ExMsg::Undo => {
+                let Some(u) = self.expose.as_mut().and_then(|e| e.undo.take()) else {
+                    return Task::none();
+                };
+                if let Some(e) = self.expose.as_mut()
+                    && let Some(w) = e.wins.iter_mut().find(|w| w.address == u.address)
+                {
+                    w.workspace = u.from.clone();
+                }
+                self.expose_reselect();
+                super::overview::move_task(u.address, u.from)
+            }
+            ExMsg::UndoClose => {
+                if let Some(e) = self.expose.as_mut() {
+                    e.undo = None;
+                }
+                Task::none()
+            }
             ExMsg::Dismiss => self.close_expose(),
         }
     }
@@ -410,6 +557,16 @@ impl App {
             return Task::none();
         };
         if e.visibility.to == 0.0 {
+            return Task::none();
+        }
+        // Vignette saisie : Échap interrompt le glisser, l'Exposé reste ; le
+        // relâché ne dépose plus rien.
+        if e.press.is_some() {
+            if matches!(key, keyboard::Key::Named(Named::Escape))
+                && let Some(e) = self.expose.as_mut()
+            {
+                e.press = None;
+            }
             return Task::none();
         }
         let dir = match key {
@@ -528,6 +685,13 @@ impl App {
         let ws = self.expose_workspace(&e.monitor);
         let still = crate::ui::tokens::motion().reduced;
         let insets = self.expose_insets(e);
+        let (strip_names, strip_slots, strip_h) = self.expose_strip(e);
+        let dragging = self.expose_dragging(e);
+        let target = dragging.and_then(|(i, _)| {
+            let w = e.wins.get(i)?;
+            let cur = self.cursor.get(&e.win)?;
+            ex::drop_target(&strip_slots, &strip_names, &w.workspace, cur.x, cur.y)
+        });
 
         // Tête : titre et filtre.
         let title = if e.all {
@@ -576,7 +740,7 @@ impl App {
         // Pied : aide du clavier, et ce qui manque aux aperçus.
         let mut foot = column![
             text(crate::i18n::tr(
-                "Flèches : choisir · Entrée : afficher · Échap : fermer",
+                "Flèches : choisir · Entrée : afficher · Glisser sur un espace : déplacer · Échap : fermer",
             ))
             .font(self.font)
             .size(ts(12.0))
@@ -587,6 +751,32 @@ impl App {
         if let Some(note) = &e.note {
             foot = foot.push(text(note.clone()).font(self.font).size(ts(12.0)).color(dim));
         }
+        // Fenêtre déposée sur un espace : « Annuler » prend la place de l'aide.
+        let foot: Element<'_, Msg> = match &e.undo {
+            Some(u) => mouse_area(
+                container(super::search::notice_row(
+                    self,
+                    "edit-undo",
+                    crate::tr!(
+                        "« {name} » déplacée vers l'espace {to}",
+                        name = truncate(&u.name, 40),
+                        to = u.to
+                    ),
+                    Some((
+                        crate::i18n::tr("Annuler le déplacement").to_string(),
+                        Msg::Expose(ExMsg::Undo),
+                    )),
+                    fg,
+                    dim,
+                    Msg::Expose(ExMsg::UndoClose),
+                    "Fermer",
+                ))
+                .max_width(560),
+            )
+            .on_press(Msg::Noop)
+            .into(),
+            None => foot.into(),
+        };
         let hints = container(foot)
             .height(HINTS_H)
             .center_y(HINTS_H)
@@ -615,7 +805,7 @@ impl App {
         };
 
         let base = mouse_area(
-            container(column![head, middle, hints])
+            container(column![Space::new().height(strip_h), head, middle, hints])
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .padding(iced::Padding {
@@ -653,15 +843,91 @@ impl App {
         }
 
         let radius = super::design::RADIUS;
-        for &(i, slot) in &slots {
+        // Rangée des espaces : l'espace montré au bord de l'accent, celui que
+        // vise un glisser en surbrillance ; un clic l'affiche.
+        for (name, card) in strip_names.iter().zip(&strip_slots) {
+            let current = ws.as_ref() == Some(name);
+            let aimed = target.as_ref() == Some(name);
+            let count = e.wins.iter().filter(|w| &w.workspace == name).count();
+            let border = if aimed {
+                Border::default().rounded(radius).width(3).color(accent)
+            } else if current {
+                Border::default().rounded(radius).width(2).color(Color {
+                    a: 0.7 * alpha,
+                    ..accent
+                })
+            } else {
+                Border::default().rounded(radius).width(1).color(Color {
+                    a: 0.14 * alpha,
+                    ..fg
+                })
+            };
+            let fill = if aimed {
+                color(th.accent, 0.28 * alpha)
+            } else {
+                card_bg
+            };
+            let mut label = column![
+                text(name.clone())
+                    .font(self.title_font())
+                    .size(ts(17.0))
+                    .color(fg)
+            ]
+            .align_x(Alignment::Center)
+            .spacing(2);
+            if count > 0 {
+                label = label.push(
+                    text(crate::tr!("{n} fenêtre(s)", n = count))
+                        .font(self.font)
+                        .size(ts(11.0))
+                        .color(dim),
+                );
+            }
+            let tile = mouse_area(
+                container(label)
+                    .width(card.w)
+                    .height(card.h)
+                    .center_x(card.w)
+                    .center_y(card.h)
+                    .style(move |_| container::Style {
+                        background: Some(fill.into()),
+                        border,
+                        ..Default::default()
+                    }),
+            )
+            .on_press(Msg::Expose(ExMsg::Space(name.clone())));
+            layers = layers.push(
+                container(tile)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(at(*card)),
+            );
+        }
+
+        // La vignette glissée passe au-dessus des autres.
+        let mut order = slots.clone();
+        if let Some((d, _)) = dragging {
+            order.sort_by_key(|(i, _)| *i == d);
+        }
+        for &(i, slot) in &order {
             let w = &e.wins[i];
             // Départ du mouvement : la fenêtre à sa place, si elle est à
             // l'écran ; sinon la vignette apparaît en place, au fondu.
             let visible = ws.as_ref() == Some(&w.workspace);
-            let place = if still || !visible {
+            let mut place = if still || !visible {
                 slot
             } else {
                 ex::lerp(ex::on_surface(w.rect, origin), slot, alpha)
+            };
+            let dragged = dragging.filter(|(d, _)| *d == i).map(|(_, v)| v);
+            if let Some(v) = dragged {
+                place.x += v.x;
+                place.y += v.y;
+            }
+            let alpha = if dragged.is_some() {
+                alpha * DRAG_OPACITY
+            } else {
+                alpha
             };
             let selected = e.selected == Some(i);
             let img = self
@@ -731,13 +997,10 @@ impl App {
                     .style(card)
                     .into(),
             };
-            let thumb = mouse_area(
-                button(thumb)
-                    .padding(0)
-                    .style(|_, _| button::Style::default())
-                    .on_press(Msg::Expose(ExMsg::Pick(i))),
-            )
-            .on_enter(Msg::Expose(ExMsg::Hover(i)));
+            let thumb = mouse_area(thumb)
+                .on_press(Msg::Expose(ExMsg::Grab(i)))
+                .on_enter(Msg::Expose(ExMsg::Hover(i)))
+                .interaction(iced::mouse::Interaction::Pointer);
             layers = layers.push(
                 container(thumb)
                     .width(Length::Fill)
@@ -763,7 +1026,7 @@ impl App {
             } else {
                 ((alpha - 0.6) / 0.4).clamp(0.0, 1.0)
             };
-            if label_alpha > 0.0 {
+            if label_alpha > 0.0 && dragged.is_none() {
                 layers = layers.push(
                     container(
                         container(label)

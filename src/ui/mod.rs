@@ -6206,6 +6206,7 @@ impl App {
             Msg::Drop(id, ev) => self.on_drop(id, ev),
             Msg::Cursor(id, p) => {
                 self.cursor.insert(id, p);
+                self.expose_cursor(id, p);
                 if let Some(d) = self.wdrag.as_mut()
                     && d.win == id
                 {
@@ -6230,6 +6231,10 @@ impl App {
                     d.active = true;
                 }
                 Task::none()
+            }
+            // Exposé : clic sur une vignette, ou dépôt sur un espace.
+            Msg::Released if self.expose.as_ref().is_some_and(|e| e.press.is_some()) => {
+                self.expose_release()
             }
             // Écran « Espaces de travail » : clic ou dépôt d'une fenêtre glissée.
             Msg::Released if self.overview.as_ref().is_some_and(|o| o.press.is_some()) => {
@@ -6818,7 +6823,8 @@ impl App {
         if self.listens_to_events() {
             let tracking = self.drag.is_some()
                 || self.wdrag.is_some()
-                || self.overview.as_ref().is_some_and(|o| o.press.is_some());
+                || self.overview.as_ref().is_some_and(|o| o.press.is_some())
+                || self.expose.as_ref().is_some_and(|e| e.press.is_some());
             subs.push(iced::event::listen_with(listen).with(tracking).filter_map(
                 |(tracking, msg)| {
                     if !tracking && matches!(msg, Msg::Cursor(..)) {
@@ -8969,6 +8975,101 @@ mod regression_tests {
         let keys: Vec<&String> = app.expose.as_ref().unwrap().shots.keys().collect();
         assert_eq!(keys, ["0xa"]);
         let _ = app.update_inner(Msg::Control(control::Command::Expose(true)));
+        assert!(app.expose.as_ref().is_none_or(|e| e.visibility.to == 0.0));
+    }
+
+    /// MLG-363 : la rangée des espaces de l'écran surmonte les vignettes ;
+    /// une vignette glissée sur un autre espace y envoie sa fenêtre (elle
+    /// quitte la vue) et le départ s'annule ; un clic sans glisser l'affiche ;
+    /// Échap pendant le glisser l'interrompt.
+    #[test]
+    fn expose_glisser_vers_un_espace() {
+        use crate::expose::Win as EWin;
+        let mut app = app();
+        app.monitors = vec![monitor("DP-1", true)];
+        let ws = |id: i64, name: &str, mon: &str| crate::hypr::Workspace {
+            id,
+            name: name.into(),
+            monitor: mon.into(),
+            windows: 0,
+            fullscreen: false,
+        };
+        app.workspaces = vec![
+            ws(2, "2", "DP-1"),
+            ws(1, "1", "DP-1"),
+            ws(3, "3", "HDMI-A-1"),
+        ];
+        let _ = app.update_inner(Msg::Control(control::Command::Expose(false)));
+        let win = app.expose.as_ref().map(|e| e.win).unwrap();
+        let w = |a: &str, title: &str, rect, focus| EWin {
+            address: a.into(),
+            stable_id: String::new(),
+            class: "kitty".into(),
+            title: title.into(),
+            workspace: "1".into(),
+            monitor: 0,
+            rect,
+            focus,
+        };
+        let _ = app.update_inner(Msg::Expose(expose::ExMsg::Loaded(vec![
+            w("0xa", "Éditeur", (0, 0, 700, 900), 0),
+            w("0xb", "Courrier", (720, 0, 720, 900), 1),
+        ])));
+        let (names, strip, strip_h) = {
+            let e = app.expose.as_ref().unwrap();
+            app.expose_strip(e)
+        };
+        assert_eq!(names, ["1", "2"], "les espaces de cet écran");
+        assert!(strip_h > 0.0);
+        let (slots, _) = app.expose_layout();
+        let bottom = strip.iter().map(|s| s.y + s.h).fold(0.0, f32::max);
+        assert!(slots.iter().all(|(_, s)| s.y > bottom), "sous la rangée");
+        let center = |i: usize| {
+            let (x, y) = slots.iter().find(|(j, _)| *j == i).unwrap().1.center();
+            iced::Point::new(x, y)
+        };
+        let (sx, sy) = strip[1].center();
+        // Glisser « Éditeur » sur l'espace 2.
+        let _ = app.update_inner(Msg::Expose(expose::ExMsg::Grab(0)));
+        assert!(app.listens_to_events());
+        let _ = app.update_inner(Msg::Cursor(win, center(0)));
+        let _ = app.update_inner(Msg::Cursor(win, iced::Point::new(sx, sy)));
+        let _ = app.update_inner(Msg::Released);
+        let e = app.expose.as_ref().unwrap();
+        assert!(e.press.is_none());
+        assert_eq!(e.wins[0].workspace, "2");
+        assert_eq!(
+            e.undo.as_ref().map(|u| (u.from.as_str(), u.to.as_str())),
+            Some(("1", "2"))
+        );
+        assert_eq!(e.visibility.to, 1.0, "l'Exposé reste ouvert");
+        let shown: Vec<usize> = app.expose_layout().0.iter().map(|(i, _)| *i).collect();
+        assert_eq!(shown, vec![1], "la fenêtre déposée quitte la vue");
+        // Annuler : elle revient.
+        let _ = app.update_inner(Msg::Expose(expose::ExMsg::Undo));
+        let e = app.expose.as_ref().unwrap();
+        assert!(e.undo.is_none());
+        assert_eq!(e.wins[0].workspace, "1");
+        assert_eq!(app.expose_layout().0.len(), 2);
+        // Déposée sur son propre espace, ou hors de la rangée : rien.
+        let (cx, cy) = strip[0].center();
+        let _ = app.update_inner(Msg::Expose(expose::ExMsg::Grab(1)));
+        let _ = app.update_inner(Msg::Cursor(win, center(1)));
+        let _ = app.update_inner(Msg::Cursor(win, iced::Point::new(cx, cy)));
+        let _ = app.update_inner(Msg::Released);
+        assert!(app.expose.as_ref().unwrap().undo.is_none());
+        assert_eq!(app.expose.as_ref().unwrap().wins[1].workspace, "1");
+        // Échap pendant le glisser : interrompu, l'Exposé reste.
+        let _ = app.update_inner(Msg::Expose(expose::ExMsg::Grab(1)));
+        let _ = app.update_inner(Msg::Key(
+            win,
+            keyboard::Key::Named(keyboard::key::Named::Escape),
+        ));
+        let e = app.expose.as_ref().unwrap();
+        assert!(e.press.is_none() && e.visibility.to == 1.0);
+        // Clic sans glisser : la fenêtre est affichée, la sortie commence.
+        let _ = app.update_inner(Msg::Expose(expose::ExMsg::Grab(1)));
+        let _ = app.update_inner(Msg::Released);
         assert!(app.expose.as_ref().is_none_or(|e| e.visibility.to == 0.0));
     }
 }

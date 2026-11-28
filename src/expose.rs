@@ -411,6 +411,39 @@ pub fn strip(area_w: f32, top: f32, n: usize, max_w: f32, aspect: f32, gap: f32)
         .collect()
 }
 
+/// Espaces de la rangée du haut : `(nom, écran)` de Hyprland, ceux de l'écran
+/// `monitor`, hors spéciaux, dans l'ordre (numéros puis noms), sans doublon.
+/// L'espace montré y figure même s'il n'est pas encore lu.
+pub fn strip_spaces<'a>(
+    spaces: impl IntoIterator<Item = (&'a str, &'a str)>,
+    monitor: &str,
+    shown: Option<&str>,
+) -> Vec<String> {
+    let mut out: Vec<String> = spaces
+        .into_iter()
+        .filter(|&(name, mon)| mon == monitor && !name.is_empty() && !name.starts_with("special:"))
+        .map(|(name, _)| name.to_string())
+        .chain(
+            shown
+                .filter(|s| !s.is_empty() && !s.starts_with("special:"))
+                .map(str::to_string),
+        )
+        .collect();
+    out.sort_by_key(|n| ws_key(n));
+    out.dedup();
+    out
+}
+
+/// Espace visé par le dépôt, en `(x, y)`, d'une fenêtre de l'espace `from`
+/// sur la rangée des espaces (`slots` et `names` dans le même ordre) : aucun
+/// hors des cartes, ni sur son propre espace.
+pub fn drop_target(slots: &[Slot], names: &[String], from: &str, x: f32, y: f32) -> Option<String> {
+    hit(slots, x, y)
+        .and_then(|k| names.get(k))
+        .filter(|n| n.as_str() != from)
+        .cloned()
+}
+
 /// Place sous le point (vignette visée par un clic, espace visé par un dépôt).
 pub fn hit(slots: &[Slot], x: f32, y: f32) -> Option<usize> {
     slots.iter().position(|s| s.contains(x, y))
@@ -679,6 +712,42 @@ mod tests {
         assert_eq!(plan.len(), MAX_SHOTS);
         assert_eq!(plan[0].0, 0, "les plus récemment actives d'abord");
         assert!(capture_plan(&many, &[], 1.0).is_empty());
+    }
+
+    #[test]
+    fn rangee_des_espaces_et_depot() {
+        let spaces = [
+            ("3", "DP-1"),
+            ("special:magic", "DP-1"),
+            ("1", "DP-1"),
+            ("notes", "DP-1"),
+            ("2", "HDMI-A-1"),
+            ("10", "DP-1"),
+        ];
+        let names = strip_spaces(spaces, "DP-1", Some("4"));
+        assert_eq!(
+            names,
+            ["1", "3", "4", "10", "notes"],
+            "écran seul, ordonnés"
+        );
+        assert_eq!(
+            strip_spaces(spaces, "DP-1", Some("1")).len(),
+            4,
+            "sans doublon"
+        );
+        assert!(strip_spaces([], "DP-1", None).is_empty());
+        let slots = strip(1000.0, 10.0, names.len(), 120.0, 1.6, 12.0);
+        let (cx, cy) = slots[1].center();
+        assert_eq!(
+            drop_target(&slots, &names, "1", cx, cy).as_deref(),
+            Some("3")
+        );
+        assert_eq!(drop_target(&slots, &names, "3", cx, cy), None, "son espace");
+        assert_eq!(
+            drop_target(&slots, &names, "1", cx, 500.0),
+            None,
+            "hors rangée"
+        );
     }
 
     #[test]
