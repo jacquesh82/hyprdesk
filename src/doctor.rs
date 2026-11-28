@@ -195,6 +195,13 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "xrdb",
+        probe: Probe::Program(&["xrdb"]),
+        package: "xorg-xrdb",
+        feature: "Mise à l'échelle des applications X11 (Xft.dpi, curseur) : Réglages → Écrans",
+        essential: false,
+    },
+    Dep {
         name: "pango-view",
         probe: Probe::Program(&["pango-view"]),
         package: "pango",

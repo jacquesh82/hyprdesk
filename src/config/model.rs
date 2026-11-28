@@ -1924,6 +1924,9 @@ pub struct General {
     /// Rendu du texte de toutes les applications (`net`, `doux`, `hidpi`,
     /// `system`, ou quatre mots ; vide : selon les écrans), `crate::textrender`.
     pub font_rendering: String,
+    /// Mise à l'échelle homogène des applications (vide : `auto`,
+    /// `system` : rien de posé), `crate::scaling`.
+    pub app_scaling: String,
     pub terminal: String,
     pub grid: Grid,
     pub theme: Theme,
@@ -2058,6 +2061,7 @@ impl Default for General {
             font: None,
             font_size: 14.0,
             font_rendering: String::new(),
+            app_scaling: String::new(),
             terminal: "kitty".into(),
             grid: Grid::default(),
             theme: Theme::default(),

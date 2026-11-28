@@ -203,6 +203,7 @@ overrides:
       - slurp
       - grim
       - poppler-utils
+      - x11-xserver-utils
       - ffmpegthumbnailer
       - mpv
       - tesseract-ocr
@@ -263,6 +264,7 @@ overrides:
       - slurp
       - grim
       - poppler-utils
+      - xrdb
       - ffmpegthumbnailer
       - mpv
       - tesseract
@@ -331,6 +333,7 @@ overrides:
       - "slurp: capture ou enregistrement d'une zone"
       - "grim: Exposé, aperçus des fenêtres"
       - "poppler: Coup d'œil, première page des PDF (pdftoppm)"
+      - "xorg-xrdb: applications X11 à l'échelle des écrans (Xft.dpi, curseur)"
       - "ffmpegthumbnailer: Coup d'œil, vignette des vidéos"
       - "mpv: fond vidéo fluide de l'écran de connexion"
       - "tesseract: Texte en direct, copier le texte d'une capture (OCR)"

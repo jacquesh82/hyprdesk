@@ -71,6 +71,7 @@ pub mod procfs;
 pub mod quicklook;
 pub mod render;
 pub mod render_gpu;
+pub mod scaling;
 pub mod screens;
 pub mod search;
 pub mod session;

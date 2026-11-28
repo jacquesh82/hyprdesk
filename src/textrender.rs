@@ -610,7 +610,7 @@ pub fn apply_files(
     Ok(done)
 }
 
-fn gsettings_get(key: &str) -> Option<String> {
+pub(crate) fn gsettings_get(key: &str) -> Option<String> {
     let o = std::process::Command::new("gsettings")
         .args(["get", SCHEMA, key])
         .output()
@@ -620,7 +620,7 @@ fn gsettings_get(key: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-fn gsettings_set(key: &str, value: &str) -> Result<(), String> {
+pub(crate) fn gsettings_set(key: &str, value: &str) -> Result<(), String> {
     let v = value.trim().trim_matches('\'');
     let o = std::process::Command::new("gsettings")
         .args(["set", SCHEMA, key, v])

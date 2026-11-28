@@ -161,7 +161,7 @@ components! {
     "modules" => [];
     "bar" => [bar];
     "panorama" => [panorama];
-    "screens" => [primary, screen_zones] + [Monitors];
+    "screens" => [primary, screen_zones, app_scaling] + [Monitors];
     "colors" => [screen_colors];
     "workspaces" => [
         workspaces, workspace_monitors, workspace_dedicated, workspace_selector,

@@ -66,6 +66,7 @@ optdepends=(
   'slurp: screenshot or recording of an area'
   'grim: Exposé window previews'
   'poppler: Quick Look, first page of PDFs (pdftoppm)'
+  'xorg-xrdb: X11 applications at the screens scale (Xft.dpi, cursor)'
   'ffmpegthumbnailer: Quick Look, video thumbnails'
   'ffmpeg: video wallpapers; Quick Look, duration and cover of media (ffprobe)'
   'mpv: smooth video background of the login screen'

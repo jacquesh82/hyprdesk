@@ -119,6 +119,18 @@ de hyprdesk passe alors à la graisse au-dessus. « Laisser chaque application �
 remet tout. Aperçu rendu par `pango-view` ; un `fonts.conf` qui l'emporte est
 dit dans la page et dans `hyprdesk doctor`.
 
+**Mise à l'échelle des applications** (cœur, `src/scaling.rs` ; pas un
+plugin) : Réglages → Écrans, sous l'échelle de chaque écran, et
+`hyprdesk config set app_scaling auto|system`. Par défaut (`auto`), dès qu'un
+écran n'est pas à 100 % : XWayland sans étirement
+(`xwayland.force_zero_scaling` dans `system.lua`, cédé à une valeur réglée à
+la main), `Xft.dpi` et `Xcursor.size` posés par `xrdb` pour les clients X11,
+`GDK_SCALE` entier dans `env.lua` (GTK ne le lit que sous X11) ; toujours :
+`ELECTRON_OZONE_PLATFORM_HINT=auto` (Electron en Wayland natif) et curseur de
+GTK (gsettings `cursor-size`, `cursor-theme`, valeurs d'avant gardées) aligné
+sur `XCURSOR_SIZE`. `system` remet tout. La page et `hyprdesk doctor` listent
+les fenêtres XWayland ouvertes et ce qui les rend floues.
+
 ## 1. Paquets de réglages
 
 ### Contrat

@@ -38,6 +38,8 @@ pub struct State {
     pub cursor: iced::Point,
     /// Écran en cours de déplacement à la souris (MLG-147).
     pub drag: Option<Drag>,
+    /// Mise à l'échelle des applications relevée (MLG-372).
+    pub scaling: Option<crate::scaling::Report>,
 }
 
 /// Plan des écrans : échelle et décalages (px du plan ↔ px logiques).
@@ -140,6 +142,28 @@ pub enum Msg {
     Nudge(i32, i32),
     /// Revenir à la disposition d'avant.
     ScreensRevert,
+    /// Mise à l'échelle des applications relevée (fenêtres X11, curseur).
+    ScalingLoaded(Box<crate::scaling::Report>),
+    /// Mise à l'échelle homogène des applications (MLG-372), ou laissée à chacune.
+    AppScaling(bool),
+}
+
+/// Relève la mise à l'échelle des applications, après `delay` (le temps que
+/// Hyprland relise ses fichiers).
+pub(in crate::ui) fn load_scaling(
+    value: String,
+    env: Vec<(String, String)>,
+    delay: Duration,
+) -> Task<UiMsg> {
+    Task::perform(
+        async move {
+            tokio::time::sleep(delay).await;
+            tokio::task::spawn_blocking(move || crate::scaling::report(&value, &env))
+                .await
+                .unwrap_or_default()
+        },
+        |r| wrap(Msg::ScalingLoaded(Box::new(r))),
+    )
 }
 
 /// Délai pour garder une nouvelle disposition d'écrans avant retour automatique.
@@ -828,6 +852,7 @@ impl App {
                     ),
                 ),
             )
+            .push(self.app_scaling_view(&s.name))
             .push(small(
                 "Chaque changement s'applique tout de suite ; gardez-le, sinon l'affichage \
                  d'avant revient de lui-même. La disposition est écrite dans monitors.lua."
@@ -1502,13 +1527,122 @@ impl App {
                 let pos = (s.x + dx * step, s.y + dy * step);
                 self.move_screen(&sel, pos)
             }
-            Msg::ScreensKeep => self.screens_keep(),
+            Msg::ScreensKeep => {
+                // Une échelle changée : fichiers de Hyprland (XWayland, GDK_SCALE)
+                // et ressources X suivent (MLG-372).
+                let keep = self.screens_keep();
+                let files = self.sync_genfiles(&self.cfg.clone());
+                Task::batch([keep, files, self.scaling_apply()])
+            }
+            Msg::ScalingLoaded(r) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.screens.scaling = Some(*r);
+                }
+                Task::none()
+            }
+            Msg::AppScaling(on) => {
+                let v = if on {
+                    crate::scaling::Setting::Auto
+                } else {
+                    crate::scaling::Setting::System
+                };
+                self.settings.app_scaling = Some(v.value().to_string());
+                let saved = self.commit();
+                Task::batch([saved, self.scaling_apply()])
+            }
             Msg::ScreensRevert => self.screens_revert(),
         }
     }
 }
 
 impl App {
+    /// Réglage de mise à l'échelle en cours (non enregistré compris).
+    fn app_scaling_value(&self) -> String {
+        self.settings
+            .app_scaling
+            .clone()
+            .unwrap_or_else(|| self.cfg.general.app_scaling.clone())
+    }
+
+    /// Relève la mise à l'échelle des applications (arrivée sur la page).
+    pub(in crate::ui) fn scaling_load(&self) -> Task<UiMsg> {
+        load_scaling(
+            self.app_scaling_value(),
+            self.cfg.general.hypr.env.clone(),
+            Duration::ZERO,
+        )
+    }
+
+    /// Pose dans la session (ressources X, curseur de GTK), puis relève.
+    fn scaling_apply(&self) -> Task<UiMsg> {
+        if self.preview {
+            return Task::none();
+        }
+        let (value, env) = (self.app_scaling_value(), self.cfg.general.hypr.env.clone());
+        let reload = load_scaling(value.clone(), env.clone(), Duration::from_millis(1500));
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let (size, theme) = crate::scaling::cursor_of(&env);
+                    let plan = crate::scaling::plan(
+                        crate::scaling::setting(&value),
+                        &crate::scaling::monitors(),
+                        size,
+                        theme.as_deref(),
+                    );
+                    crate::scaling::apply(&crate::scaling::Roots::from_env(), plan.as_ref())
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r)
+            },
+            |r| {
+                if let Err(e) = r {
+                    tracing::warn!("{}", crate::tr!("mise à l'échelle : {e}", e = e));
+                }
+                UiMsg::Noop
+            },
+        )
+        .chain(reload)
+    }
+
+    /// Mise à l'échelle des applications, sous l'échelle de l'écran `name` :
+    /// le choix, et ce qu'il en est des fenêtres X11 de cet écran.
+    fn app_scaling_view(&self, name: &str) -> Element<'_, UiMsg> {
+        let dim = self.ink().dim;
+        let on =
+            crate::scaling::setting(&self.app_scaling_value()) == crate::scaling::Setting::Auto;
+        let line = self
+            .panel
+            .as_ref()
+            .and_then(|p| p.screens.scaling.as_ref())
+            .map(|r| crate::scaling::screen_line(r, name))
+            .unwrap_or_default();
+        let mut col = column![
+            self.field(
+                "Applications à l'échelle",
+                "",
+                self.focusable(
+                    self.toggle(on)
+                        .label(crate::i18n::tr(
+                            "Même échelle partout (X11, Electron, curseur)"
+                        ))
+                        .on_toggle(|v| wrap(Msg::AppScaling(v)))
+                ),
+            )
+        ]
+        .spacing(6);
+        if !line.is_empty() {
+            col = col.push(
+                text(line)
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(dim),
+            );
+        }
+        col.into()
+    }
+
     /// Repères d'alignement sur chaque écran actif (MLG-147) : numéro, nom
     /// et modèle au centre, bandes sur les bords partagés avec chaque voisin,
     /// lignes graduées aux mêmes coordonnées globales sur tous les écrans.

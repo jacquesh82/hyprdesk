@@ -359,6 +359,8 @@ pub struct Settings {
     pub file_dialog: Option<String>,
     /// Rendu du texte (`font_rendering = "doux"`, `crate::textrender`).
     pub font_rendering: Option<String>,
+    /// Mise à l'échelle des applications (`app_scaling = "system"`, `crate::scaling`).
+    pub app_scaling: Option<String>,
     /// Fils d'exécution (`worker_threads = 4`, 0 : un par cœur).
     pub worker_threads: Option<u16>,
     /// Layouts (`layout`, `layout_workspaces`, `dwindle`, `master`, `scrolling`).
@@ -648,6 +650,7 @@ impl Settings {
             hyprland_gpu: has("hyprland_gpu").then(|| g.hyprland_gpu.clone()),
             file_dialog: has("file_dialog").then(|| g.file_dialog.clone()),
             font_rendering: has("font_rendering").then(|| g.font_rendering.clone()),
+            app_scaling: has("app_scaling").then(|| g.app_scaling.clone()),
             worker_threads: has("worker_threads").then_some(g.worker_threads),
             tiling: [
                 "layout",
@@ -959,6 +962,7 @@ impl Settings {
         set!(hyprland_gpu, "hyprland_gpu", g.hyprland_gpu);
         set!(file_dialog, "file_dialog", g.file_dialog);
         set!(font_rendering, "font_rendering", g.font_rendering);
+        set!(app_scaling, "app_scaling", g.app_scaling);
         set!(worker_threads, "worker_threads", g.worker_threads);
         set!(fx, "fx", g.fx);
         set!(hypr, "hypr", g.hypr);
@@ -1534,6 +1538,9 @@ impl Settings {
         }
         if let Some(v) = self.font_rendering.as_ref().filter(|v| !v.is_empty()) {
             cfg.push(format!("font_rendering = {}", q(v)));
+        }
+        if let Some(v) = self.app_scaling.as_ref().filter(|v| !v.is_empty()) {
+            cfg.push(format!("app_scaling = {}", q(v)));
         }
         if let Some(v) = self.worker_threads {
             cfg.push(format!("worker_threads = {v}"));
@@ -3393,6 +3400,7 @@ fn section_of(key: &str) -> usize {
             "fx" | "hypr" | "layout" | "layout_workspaces" | "dwindle" | "master" | "scrolling"
             | "hyprbars" | "hyprbars_path" => 4,
             "renderer" | "gpu" | "hyprland_gpu" | "worker_threads" => 5,
+            "app_scaling" => 7,
             "apps" | "file_dialog" | "autostart" | "assistant_mode" | "ai_services" | "ai_use" => 7,
             "clipboard_history" | "advanced_settings" | "tour_seen" | "plugin_options"
             | "update_commands" | "disabled_plugins" => 9,

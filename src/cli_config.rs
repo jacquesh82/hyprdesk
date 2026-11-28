@@ -1641,6 +1641,26 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.primary.clone().unwrap_or_default(),
         |s, v, c| { s.primary = (!matches!(v, "none" | "")).then(|| v.to_string()); Ok(()) },
         |s| s.primary = None;
+    "app_scaling", "screens", "auto | system — mise à l'échelle homogène des applications (XWayland sans étirement, Xft.dpi, GDK_SCALE, Electron en Wayland, curseur partout) ; system : rien de posé",
+        |c| if crate::scaling::setting(&c.general.app_scaling) == crate::scaling::Setting::System { "system".into() } else { "auto".into() },
+        |s, v, c| {
+            let r = crate::scaling::Setting::parse(v)
+                .ok_or_else(|| crate::tr!("« {v} » : auto ou system", v = v.to_string()))?;
+            s.app_scaling = Some(r.value().to_string());
+            // Comme depuis l'écran : ressources X et curseur de GTK ; env.lua
+            // et system.lua suivent au rechargement de la configuration.
+            let (size, theme) = crate::scaling::cursor_of(&c.general.hypr.env);
+            let plan = crate::scaling::plan(r, &crate::scaling::monitors(), size, theme.as_deref());
+            crate::scaling::apply(&crate::scaling::Roots::from_env(), plan.as_ref())
+        },
+        |s| {
+            s.app_scaling = None;
+            let (size, theme) = crate::scaling::cursor_of(&s.hypr.as_ref().map(|h| h.env.clone()).unwrap_or_default());
+            let plan = crate::scaling::plan(crate::scaling::Setting::Auto, &crate::scaling::monitors(), size, theme.as_deref());
+            if let Err(e) = crate::scaling::apply(&crate::scaling::Roots::from_env(), plan.as_ref()) {
+                tracing::warn!("{}", crate::tr!("mise à l'échelle : {e}", e = e));
+            }
+        };
     "workspaces", "workspaces", "1..30 | off — workspaces permanents",
         |c| c.general.workspaces.map(|n| n.to_string()).unwrap_or_else(|| "off".into()),
         |s, v, c| {

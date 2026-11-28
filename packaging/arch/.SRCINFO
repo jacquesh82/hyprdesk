@@ -51,6 +51,7 @@ pkgbase = hyprdesk
 	optdepends = slurp: screenshot or recording of an area
 	optdepends = grim: Exposé window previews
 	optdepends = poppler: Quick Look, first page of PDFs (pdftoppm)
+	optdepends = xorg-xrdb: X11 applications at the screens scale (Xft.dpi, cursor)
 	optdepends = ffmpegthumbnailer: Quick Look, video thumbnails
 	optdepends = ffmpeg: video wallpapers; Quick Look, duration and cover of media (ffprobe)
 	optdepends = mpv: smooth video background of the login screen

@@ -774,7 +774,7 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
             desktop::load_places(),
             desktop::load_hyprbars(app.cfg.general.hyprbars_path.clone()),
         ]),
-        "screens" => App::detect_screens(),
+        "screens" => Task::batch([App::detect_screens(), app.scaling_load()]),
         "panorama" => Task::batch([panorama::load(), panorama::modules::load()]),
         "modules" => panorama::modules::load(),
         "keys" => app.keys_load(),

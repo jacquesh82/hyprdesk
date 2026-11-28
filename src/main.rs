@@ -259,6 +259,15 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             ) {
                 tracing::warn!("{}", hyprdesk::tr!("rendu du texte : {e}", e = e));
             }
+            // Mise à l'échelle homogène (MLG-372) : ressources X (Xft.dpi,
+            // curseur X11) et curseur de GTK ; env.lua et system.lua par
+            // les fichiers générés.
+            if let Err(e) = hyprdesk::scaling::apply(
+                &hyprdesk::scaling::Roots::from_env(),
+                hyprdesk::scaling::plan_of(&c).as_ref(),
+            ) {
+                tracing::warn!("{}", hyprdesk::tr!("mise à l'échelle : {e}", e = e));
+            }
             let roots = filedialog::Roots::from_env();
             let setting = filedialog::choice(&c.general.file_dialog);
             for r in [
@@ -1751,6 +1760,11 @@ fn main() -> ExitCode {
                 .map(|c| c.general.font_rendering)
                 .unwrap_or_default();
             println!("\n{}", hyprdesk::textrender::rapport(&rendu));
+            // mise à l'échelle (MLG-372) : fenêtres XWayland et ce qui les rend floues
+            let (echelle, env) = config::lua::load_settings_only(&config_path)
+                .map(|c| (c.general.app_scaling, c.general.hypr.env))
+                .unwrap_or_default();
+            println!("\n{}", hyprdesk::scaling::rapport(&echelle, &env));
             if doctor::essential_missing(&list) {
                 ExitCode::FAILURE
             } else {

@@ -741,6 +741,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "font",
             "font_size",
             "font_rendering",
+            "app_scaling",
             "terminal",
             "grid",
             "theme",
@@ -1316,6 +1317,16 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             )));
         }
         g.file_dialog = s.to_string();
+    }
+    if let Some(s) = opt_string(t, "app_scaling", CTX)? {
+        if crate::scaling::Setting::parse(&s).is_none() {
+            return Err(err(crate::tr!(
+                "{CTX} : app_scaling « {s} » inconnu (auto ou system)",
+                CTX = CTX,
+                s = s.to_string()
+            )));
+        }
+        g.app_scaling = crate::scaling::setting(&s).value().to_string();
     }
     if let Some(s) = opt_string(t, "font_rendering", CTX)? {
         if crate::textrender::Setting::parse(&s).is_none() {

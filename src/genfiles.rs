@@ -256,6 +256,8 @@ pub fn render_with(cfg: &Config, pack: Option<&PackHypr>) -> Vec<(&'static str, 
     let fx = fx_of(cfg);
     let tiling = tiling_of(cfg);
     let hypr = &cfg.general.hypr;
+    // Écrans de la session (aucun dans les tests) : MLG-372.
+    let scaling = crate::scaling::plan_of(cfg);
     let mut out = Vec::new();
     for (module, page) in MODULES {
         let mut body = String::new();
@@ -297,6 +299,18 @@ pub fn render_with(cfg: &Config, pack: Option<&PackHypr>) -> Vec<(&'static str, 
                         )
                     );
                     for (k, v) in rendu {
+                        body += &format!("hl.env(\"{k}\", \"{v}\")\n");
+                    }
+                }
+                let echelle = crate::scaling::env_vars(scaling.as_ref(), &hypr.env);
+                if !echelle.is_empty() {
+                    body += &format!(
+                        "\n-- {}\n",
+                        crate::i18n::tr(
+                            "Mise à l'échelle homogène (Réglages → Écrans) : Electron en Wayland, GTK sous X11, pour les applications lancées ensuite"
+                        )
+                    );
+                    for (k, v) in echelle {
                         body += &format!("hl.env(\"{k}\", \"{v}\")\n");
                     }
                 }
@@ -392,6 +406,10 @@ pub fn render_with(cfg: &Config, pack: Option<&PackHypr>) -> Vec<(&'static str, 
                         .iter()
                         .filter(|(k, _)| fx_domain(k) == "system")
                         .map(|(k, v)| (k.clone(), v.clone())),
+                );
+                body += &config_block(
+                    "Mise à l'échelle homogène (Réglages → Écrans) : fenêtres X11 sans étirement ; vos réglages, plus bas, gagnent",
+                    &crate::scaling::system_options(scaling.as_ref(), &opts),
                 );
                 body += &config_block("Comportement, curseur, raccourcis, rendu", &opts);
                 if hypr.permissions.iter().any(|p| !p.target.trim().is_empty()) {
