@@ -182,6 +182,7 @@ pub const DIRECTIONS: &[(&str, &str)] = &[
 /// fonction par `hyprset::calls_lua`), puis celles de Hyprland.
 pub const ACTIONS: &[(&str, &str)] = &[
     ("hyprdesk:overview", "Vue d'ensemble"),
+    ("hyprdesk:expose", "Exposé"),
     ("hyprdesk:apps", "Applications"),
     ("hyprdesk:notifications", "Centre de notifications"),
     ("hyprdesk:show-desktop", "Afficher le bureau"),
@@ -1290,7 +1291,7 @@ mod tests {
             .map(|(id, _)| *id)
             .filter(|id| id.starts_with("hyprdesk:"))
             .collect();
-        assert_eq!(ids.len(), 4);
+        assert_eq!(ids.len(), 5);
         for id in ids {
             assert!(crate::hyprset::gesture_command(id).is_some(), "{id}");
         }

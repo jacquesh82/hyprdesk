@@ -133,6 +133,7 @@ Commandes :
   overview          vue d'ensemble des fenêtres (overview_command, sinon le sélecteur)
   expose [all]      Exposé : les fenêtres de l'espace en vignettes (all : tous les espaces) ;
                     flèches, Entrée, frappe pour filtrer, Échap ; la même commande referme
+                    (raccourci keys.expose, quatre doigts vers le haut)
   notifications [list | dnd [on [1h|soir] | off] | clear]
                     notifications de hyprdesk : historique, Ne pas déranger (une heure, jusqu'à ce soir)
   ask <titre> <texte>

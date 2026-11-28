@@ -223,6 +223,8 @@ pub struct Settings {
     pub key_search: Option<String>,
     pub key_search_desktop: Option<String>,
     pub key_overview: Option<String>,
+    /// Exposé (MLG-363).
+    pub key_expose: Option<String>,
     pub key_assistant: Option<String>,
     /// Un raccourci par surface du shell (HIG ENT-02).
     pub key_focus_bar: Option<String>,
@@ -499,6 +501,7 @@ impl Settings {
             key_search: has("keys.search").then(|| g.keys.search.clone()),
             key_search_desktop: has("keys.search_desktop").then(|| g.keys.search_desktop.clone()),
             key_overview: has("keys.overview").then(|| g.keys.overview.clone()),
+            key_expose: has("keys.expose").then(|| g.keys.expose.clone()),
             key_assistant: has("keys.assistant").then(|| g.keys.assistant.clone()),
             key_focus_bar: has("keys.focus_bar").then(|| g.keys.focus_bar.clone()),
             key_focus_dock: has("keys.focus_dock").then(|| g.keys.focus_dock.clone()),
@@ -815,6 +818,7 @@ impl Settings {
             g.keys.search_desktop
         );
         set!(key_overview, "keys.overview", g.keys.overview);
+        set!(key_expose, "keys.expose", g.keys.expose);
         set!(key_assistant, "keys.assistant", g.keys.assistant);
         set!(key_focus_bar, "keys.focus_bar", g.keys.focus_bar);
         set!(key_focus_dock, "keys.focus_dock", g.keys.focus_dock);
@@ -1305,6 +1309,7 @@ impl Settings {
             ("search", &self.key_search),
             ("search_desktop", &self.key_search_desktop),
             ("overview", &self.key_overview),
+            ("expose", &self.key_expose),
             ("assistant", &self.key_assistant),
             ("focus_bar", &self.key_focus_bar),
             ("focus_dock", &self.key_focus_dock),

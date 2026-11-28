@@ -24,6 +24,8 @@ pub(in crate::ui) const SUSPEND: i64 = 6;
 pub(in crate::ui) const REBOOT: i64 = 7;
 pub(in crate::ui) const POWER_OFF: i64 = 8;
 const TRASH: i64 = 9;
+/// Exposé : les fenêtres de l'espace en vignettes (MLG-363).
+const EXPOSE: i64 = 14;
 // Menu « Aide » (HIG MENU-05), à la suite de celles de « hyprdesk ».
 pub(in crate::ui) const HELP_SEARCH: i64 = 10;
 const HELP_TOUR: i64 = 11;
@@ -183,6 +185,7 @@ pub(in crate::ui) fn entries(selected: Option<&IconDef>) -> Vec<MenuEntry> {
         },
         MenuEntry::Separator,
         item("Espaces de travail", "view-grid-symbolic", None, OVERVIEW),
+        item("Exposé", "focus-windows-symbolic", None, EXPOSE),
         item(
             "Organiser les fenêtres…",
             "workspace-switcher",
@@ -214,6 +217,7 @@ pub(in crate::ui) fn act(app: &App, action: i64) -> Task<Msg> {
         ))),
         LOCK => app.run_from_desktop("hyprdesk lock".into(), false),
         OVERVIEW => Task::done(Msg::Control(Command::Overview)),
+        EXPOSE => Task::done(Msg::Control(Command::Expose(false))),
         ORGANIZE => Task::done(Msg::BarOrganize),
         SUSPEND | REBOOT | POWER_OFF => Task::perform(power(action), |_| Msg::Noop),
         // Le fichier ou le dossier de l'icône sélectionnée, lu à l'action :
@@ -586,7 +590,8 @@ mod tests {
         assert_eq!(
             actions(&e),
             [
-                ABOUT, SETTINGS, LOCK, TRASH, OVERVIEW, ORGANIZE, SUSPEND, REBOOT, POWER_OFF
+                ABOUT, SETTINGS, LOCK, TRASH, OVERVIEW, EXPOSE, ORGANIZE, SUSPEND, REBOOT,
+                POWER_OFF
             ]
         );
         assert_eq!(

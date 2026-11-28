@@ -960,19 +960,29 @@ pub struct Hypr {
     /// Les gestes par défaut (`DEFAULT_GESTURES`) ont été posés une fois :
     /// un défaut supprimé n'est pas reposé (HIG ENT-03).
     pub gestures_seeded: bool,
+    /// Gestes par défaut venus après la première pose (`ADDED_GESTURES`)
+    /// déjà proposés, par leur action : posés une fois chez qui avait les
+    /// premiers, jamais reposés une fois supprimés (MLG-363).
+    pub gestures_added: Vec<String>,
 }
 
 /// Gestes système par défaut (HIG ENT-03), sur le modèle de macOS : trois
 /// doigts vers le haut, la vue d'ensemble (Mission Control) ; quatre doigts
 /// pincés, les applications (Launchpad) ; écartés, le bureau ; vers la
 /// gauche, le centre de notifications (Hyprland n'a pas de geste depuis le
-/// bord).
+/// bord) ; vers le haut, l'Exposé (MLG-363).
 pub const DEFAULT_GESTURES: &[(i64, &str, &str)] = &[
     (3, "up", "hyprdesk:overview"),
     (4, "pinchin", "hyprdesk:apps"),
     (4, "pinchout", "hyprdesk:show-desktop"),
     (4, "left", "hyprdesk:notifications"),
+    (4, "up", "hyprdesk:expose"),
 ];
+
+/// Actions des gestes par défaut ajoutés après la première pose : chez qui
+/// avait déjà les premiers (`gestures_seeded`), chacun est posé une fois
+/// (`gestures_added`), là où nul geste réglé ne le recouvre (MLG-363).
+pub const ADDED_GESTURES: &[&str] = &["hyprdesk:expose"];
 
 /// Le sens `a` couvre le sens `b` (HIG ENT-03) : « vertical » couvre « up »
 /// et « down », « horizontal » « left » et « right », « swipe » tout
@@ -1035,14 +1045,26 @@ pub fn yield_defaults(gestures: &mut Vec<serde_json::Value>, body: &serde_json::
 
 /// Pose une fois les gestes par défaut que nul geste réglé ne recouvre
 /// (HIG ENT-03) : ils paraissent dans Réglages → Gestes, où chacun se
-/// supprime pour de bon. Rend vrai si la liste a changé.
+/// supprime pour de bon. Un défaut ajouté plus tard (`ADDED_GESTURES`) est
+/// posé de même une fois chez qui avait déjà les autres. Rend vrai si la
+/// liste a changé.
 pub fn seed_gestures(h: &mut Hypr) -> bool {
-    if h.gestures_seeded {
-        return false;
-    }
+    let first = !h.gestures_seeded;
     h.gestures_seeded = true;
     let before = h.gestures.len();
     for (fingers, direction, action) in DEFAULT_GESTURES {
+        let added = ADDED_GESTURES.contains(action);
+        let due = if added {
+            !h.gestures_added.iter().any(|a| a == action)
+        } else {
+            first
+        };
+        if !due {
+            continue;
+        }
+        if added {
+            h.gestures_added.push(action.to_string());
+        }
         if !gesture_taken(&h.gestures, *fingers, direction) {
             h.gestures.push(serde_json::json!({
                 "fingers": fingers,
@@ -1128,6 +1150,7 @@ impl Hypr {
             && self.rules.is_empty()
             && !self.theme_borders
             && !self.gestures_seeded
+            && self.gestures_added.is_empty()
             && self.gestures.is_empty()
             && self.devices.is_empty()
             && self.permissions.is_empty()
@@ -1159,6 +1182,14 @@ impl Hypr {
         }
         if self.gestures_seeded {
             items.push("gestures_seeded = true".into());
+        }
+        if !self.gestures_added.is_empty() {
+            let a: Vec<String> = self
+                .gestures_added
+                .iter()
+                .map(|a| format!("\"{}\"", hyprpanel_core::ipc::lua_escape(a)))
+                .collect();
+            items.push(format!("gestures_added = {{ {} }}", a.join(", ")));
         }
         if !self.rules.is_empty() {
             let r: Vec<String> = self
@@ -1264,6 +1295,14 @@ pub fn parse(t: &mlua::Table) -> Result<Hypr, String> {
             h.gestures_seeded = matches!(v, mlua::Value::Boolean(true));
             continue;
         }
+        if k == "gestures_added" {
+            if let mlua::Value::Table(t) = v {
+                for a in t.sequence_values::<String>() {
+                    h.gestures_added.push(a.map_err(|e| e.to_string())?);
+                }
+            }
+            continue;
+        }
         if matches!(
             k.as_str(),
             "env" | "rules" | "gestures" | "devices" | "permissions"
@@ -1319,6 +1358,7 @@ pub fn gesture_complete(g: &serde_json::Value) -> bool {
 pub fn gesture_command(action: &str) -> Option<&'static str> {
     Some(match action.strip_prefix("hyprdesk:")? {
         "overview" => "overview",
+        "expose" => "expose",
         "apps" => "apps",
         "notifications" => "focus notifications",
         "show-desktop" => "show",
@@ -1582,7 +1622,7 @@ mod tests {
         // Déjà posés : rien de plus.
         assert!(!seed_gestures(&mut h));
         // Trois doigts vers le haut ou le bas déjà réglés : la vue d'ensemble
-        // n'est pas posée, les trois autres le sont.
+        // n'est pas posée, les autres le sont.
         let mut h = Hypr {
             gestures: vec![
                 serde_json::json!({ "fingers": 3, "direction": "vertical", "action": "special" }),
@@ -1590,7 +1630,7 @@ mod tests {
             ..Default::default()
         };
         assert!(seed_gestures(&mut h));
-        assert_eq!(h.gestures.len(), 4);
+        assert_eq!(h.gestures.len(), DEFAULT_GESTURES.len());
         assert!(
             !h.gestures
                 .iter()
@@ -1600,6 +1640,7 @@ mod tests {
         // l'aller-retour par settings.lua, même sans geste.
         let h = Hypr {
             gestures_seeded: true,
+            gestures_added: ADDED_GESTURES.iter().map(|a| a.to_string()).collect(),
             ..Default::default()
         };
         let lua = mlua::Lua::new();
@@ -1611,6 +1652,51 @@ mod tests {
         for (_, _, action) in DEFAULT_GESTURES {
             assert!(gesture_command(action).is_some(), "{action}");
         }
+        // Chaque défaut ajouté plus tard est un défaut.
+        for a in ADDED_GESTURES {
+            assert!(DEFAULT_GESTURES.iter().any(|(_, _, d)| d == a), "{a}");
+        }
+    }
+
+    /// Un défaut venu après la première pose (l'Exposé, MLG-363) paraît une
+    /// fois chez qui avait déjà les premiers, sans reposer ceux qu'il a
+    /// supprimés ; supprimé à son tour, il ne revient pas.
+    #[test]
+    fn geste_par_defaut_ajoute_plus_tard() {
+        let mut h = Hypr {
+            gestures_seeded: true,
+            gestures: vec![
+                serde_json::json!({ "fingers": 3, "direction": "up", "action": "hyprdesk:overview" }),
+            ],
+            ..Default::default()
+        };
+        assert!(seed_gestures(&mut h));
+        let actions: Vec<&str> = h
+            .gestures
+            .iter()
+            .filter_map(|g| g["action"].as_str())
+            .collect();
+        assert_eq!(actions, ["hyprdesk:overview", "hyprdesk:expose"]);
+        assert_eq!(h.gestures_added, ["hyprdesk:expose"]);
+        // Supprimé : la marque voyage par settings.lua, il n'est pas reposé.
+        h.gestures.pop();
+        let lua = mlua::Lua::new();
+        let t: mlua::Table = lua.load(format!("return {}", h.to_lua())).eval().unwrap();
+        let mut back = parse(&t).unwrap();
+        assert_eq!(back, h);
+        assert!(!seed_gestures(&mut back));
+        assert_eq!(back.gestures.len(), 1);
+        // Quatre doigts vers le haut déjà pris : rien de posé, mais proposé.
+        let mut h = Hypr {
+            gestures_seeded: true,
+            gestures: vec![
+                serde_json::json!({ "fingers": 4, "direction": "vertical", "action": "workspace" }),
+            ],
+            ..Default::default()
+        };
+        assert!(!seed_gestures(&mut h));
+        assert_eq!(h.gestures.len(), 1);
+        assert_eq!(h.gestures_added, ["hyprdesk:expose"]);
     }
 
     #[test]

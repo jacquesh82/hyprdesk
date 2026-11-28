@@ -861,6 +861,7 @@ impl App {
             k.focus_settings.clone(),
             k.force_quit.clone(),
             k.keyboard_access.clone(),
+            k.expose.clone(),
         ];
         self.panel = Some(p);
         let from = self

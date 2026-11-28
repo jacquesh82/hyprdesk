@@ -1733,6 +1733,7 @@ impl Preview {
                 "action": "workspace",
             })];
             h.gestures_seeded = false;
+            h.gestures_added.clear();
             crate::hyprset::seed_gestures(h);
             self.app.subtabs.insert("input", "gestes");
         }

@@ -74,6 +74,14 @@ que de redessiner ses lignes. Le menu d'édition des champs de saisie
 (`src/ui/edit.rs`) enveloppe la vue de chaque surface : aucun champ n'a
 rien à déclarer.
 
+**Exposé** (cœur du shell, à côté de l'écran « Espaces de travail » et du
+sélecteur ; pas un plugin) : `hyprdesk expose [all]`, `keys.expose`
+(CTRL + Down), quatre doigts vers le haut, menu « hyprdesk » de la barre. Les
+fenêtres de l'espace en vignettes sans recouvrement (`src/expose.rs`, logique ;
+`src/ui/expose.rs`, carte overlay), capturées par `grim -T` (icône si `grim`
+manque, dit au pied et dans `hyprdesk doctor`) ; frappe qui filtre, flèches,
+Entrée, glisser sur un espace de la rangée du haut pour y envoyer la fenêtre.
+
 ## 1. Paquets de réglages
 
 ### Contrat

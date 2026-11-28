@@ -114,6 +114,7 @@ const KEY_LABELS: &[(usize, &str)] = &[
     (9, "Lanceur d'applications en plein bureau (vide : le même)"),
     (7, "Fenêtres (SUPER + Tab ; avec Maj : en arrière)"),
     (8, "Vue d'ensemble des fenêtres"),
+    (17, crate::keymap::EXPOSE_LABEL),
     (10, "Ouvrir LYRA (assistant IA)"),
     (5, "Verrouiller la session"),
     (2, "Sortie de secours (bureau affiché)"),
@@ -148,6 +149,7 @@ pub(in crate::ui) fn key_index(key: &str) -> Option<usize> {
         "keys.focus_settings" => 14,
         "keys.force_quit" => 15,
         "keys.keyboard_access" => 16,
+        "keys.expose" => 17,
         _ => return None,
     })
 }
@@ -171,6 +173,7 @@ fn key_value(k: &crate::config::Keys, i: usize) -> &str {
         14 => &k.focus_settings,
         15 => &k.force_quit,
         16 => &k.keyboard_access,
+        17 => &k.expose,
         _ => &k.search_desktop,
     }
 }
@@ -200,7 +203,7 @@ pub struct State {
     pub capture: Option<Target>,
     /// Numéro de la capture : un délai écoulé d'une capture finie est ignoré.
     pub capture_seq: u64,
-    pub keys: [String; 17],
+    pub keys: [String; 18],
     pub key_error: Option<String>,
     /// Commande de vue d'ensemble en cours de saisie.
     pub overview_cmd: Option<String>,
@@ -281,6 +284,7 @@ pub fn default_key(i: usize) -> String {
         14 => k.focus_settings,
         15 => k.force_quit,
         16 => k.keyboard_access,
+        17 => k.expose,
         _ => k.search_desktop,
     }
 }
@@ -593,6 +597,7 @@ impl App {
             14 => &mut s.key_focus_settings,
             15 => &mut s.key_force_quit,
             16 => &mut s.key_keyboard_access,
+            17 => &mut s.key_expose,
             _ => &mut s.key_search_desktop,
         };
         *field = v;
@@ -1790,6 +1795,7 @@ impl App {
             key_field(9, crate::i18n::tr("Lanceur d'applications en plein bureau (vide : le même)"), "keys.search_desktop"),
             key_field(7, crate::i18n::tr("Fenêtres (SUPER + Tab ; avec Maj : en arrière)"), "keys.switch"),
             key_field(8, crate::i18n::tr("Vue d'ensemble des fenêtres"), "keys.overview"),
+            key_field(17, crate::i18n::tr(crate::keymap::EXPOSE_LABEL), "keys.expose"),
             key_field(10, crate::i18n::tr("Ouvrir LYRA (assistant IA)"), "keys.assistant"),
             self.adv("Vue d'ensemble par un plugin de Hyprland", || self.field(
                 "",
@@ -2051,6 +2057,7 @@ impl App {
                         14 => s.key_focus_settings = None,
                         15 => s.key_force_quit = None,
                         16 => s.key_keyboard_access = None,
+                        17 => s.key_expose = None,
                         _ => s.key_search_desktop = None,
                     }
                     self.commit()
@@ -2241,6 +2248,7 @@ impl App {
                     14 => ("keys.focus_settings", &mut keys.focus_settings),
                     15 => ("keys.force_quit", &mut keys.force_quit),
                     16 => ("keys.keyboard_access", &mut keys.keyboard_access),
+                    17 => ("keys.expose", &mut keys.expose),
                     _ => ("keys.leave", &mut keys.leave),
                 };
                 *target = v.clone();
@@ -2273,6 +2281,7 @@ impl App {
                     14 => self.settings.key_focus_settings = Some(v),
                     15 => self.settings.key_force_quit = Some(v),
                     16 => self.settings.key_keyboard_access = Some(v),
+                    17 => self.settings.key_expose = Some(v),
                     _ => self.settings.key_leave = Some(v),
                 }
                 self.commit()

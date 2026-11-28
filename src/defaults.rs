@@ -125,7 +125,7 @@ components! {
     ] + [DesktopModes];
     "keys" => [
         key_toggle, key_launcher, key_hide, key_settings, key_lock, key_switch,
-        key_search, key_search_desktop, key_overview, key_assistant, key_take, overview_command,
+        key_search, key_search_desktop, key_overview, key_expose, key_assistant, key_take, overview_command,
         key_focus_bar, key_focus_dock, key_focus_notifications, key_focus_settings,
         key_force_quit, key_keyboard_access,
         key_leave, key_media, key_essentials, key_essentials_off,
@@ -252,6 +252,7 @@ fn split_fields(id: &str, s: &mut Settings, changed: &mut Vec<String>) {
             h.devices.clear();
             // Les gestes par défaut reviennent (HIG ENT-03).
             h.gestures_seeded = false;
+            h.gestures_added.clear();
             crate::hyprset::seed_gestures(h);
         }
         if id == "hyprconfig" {

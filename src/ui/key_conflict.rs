@@ -250,6 +250,7 @@ impl App {
             "keys.search" => keys.search = combo.clone(),
             "keys.switch" => keys.switch = combo.clone(),
             "keys.overview" => keys.overview = combo.clone(),
+            "keys.expose" => keys.expose = combo.clone(),
             "keys.assistant" => keys.assistant = combo.clone(),
             "keys.focus_bar" => keys.focus_bar = combo.clone(),
             "keys.focus_dock" => keys.focus_dock = combo.clone(),

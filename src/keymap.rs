@@ -86,6 +86,9 @@ pub const FOCUS_LABELS: &[&str] = &[
 /// Libellés des boîtes de dialogue du shell : « Forcer à quitter » (HIG ENT-10).
 pub const DIALOG_LABELS: &[&str] = &["Forcer une application à quitter"];
 
+/// Libellé du raccourci de l'Exposé (MLG-363).
+pub const EXPOSE_LABEL: &str = "Exposé : les fenêtres de l'espace en vignettes";
+
 /// Libellé du raccourci de l'accès clavier complet (HIG ENT-01).
 pub const ACCESS_LABEL: &str = "Accès clavier complet";
 
@@ -155,6 +158,7 @@ pub fn actions(k: &Keys) -> Vec<Action> {
         &k.overview,
         Everywhere,
     );
+    push("expose", "keys.expose", EXPOSE_LABEL, &k.expose, Everywhere);
     push(
         "assistant",
         "keys.assistant",
@@ -1069,6 +1073,27 @@ hl.bind(mainMod .. " + Tab", function()
         let mut k = Keys::default();
         k.force_quit.clear();
         assert!(!actions(&k).iter().any(|a| a.id == "force-quit"));
+    }
+    #[test]
+    fn raccourci_expose() {
+        // MLG-363 : Contrôle-Flèche bas, l'Exposé des applications de macOS,
+        // partout, libre par défaut (la vue d'ensemble garde Contrôle-Flèche haut).
+        let acts = actions(&Keys::default());
+        let a = acts.iter().find(|a| a.id == "expose").expect("expose");
+        assert_eq!(
+            (a.key, a.label, a.combo.as_str()),
+            ("keys.expose", EXPOSE_LABEL, "CTRL + Down")
+        );
+        assert!(a.scope.outside() && a.scope.desktop());
+        assert_eq!(
+            acts.iter()
+                .filter(|x| norm(&x.combo) == norm(&a.combo))
+                .count(),
+            1
+        );
+        let mut k = Keys::default();
+        k.expose.clear();
+        assert!(!actions(&k).iter().any(|a| a.id == "expose"));
     }
     #[test]
     fn raccourci_acces_clavier() {

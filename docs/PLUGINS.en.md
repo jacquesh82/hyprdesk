@@ -62,6 +62,14 @@ plugin menu does the same instead of drawing its own rows. The text-field
 edit menu (`src/ui/edit.rs`) wraps every surface's view: no field has
 anything to declare.
 
+**Exposé** (shell core, next to the Workspaces screen and the switcher; not
+a plugin): `hyprdesk expose [all]`, `keys.expose` (CTRL + Down), four fingers
+up, the bar's hyprdesk menu. The workspace's windows as non-overlapping
+thumbnails (`src/expose.rs`, logic; `src/ui/expose.rs`, overlay card),
+captured by `grim -T` (icon when `grim` is missing, said in the footer and in
+`hyprdesk doctor`); typing filters, arrows, Enter, drag onto a workspace in the
+top row to send the window there.
+
 ## 1. Settings packages
 
 ### Contract

@@ -804,7 +804,7 @@ hl.gesture({ fingers = 4, direction = "pinch", action = function() end })
             .collect();
         assert_eq!(
             actions,
-            ["hyprdesk:notifications", "special"],
+            ["hyprdesk:notifications", "hyprdesk:expose", "special"],
             "{actions:?}"
         );
     }

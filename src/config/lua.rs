@@ -865,6 +865,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
                 "search",
                 "search_desktop",
                 "overview",
+                "expose",
                 "assistant",
                 "focus_bar",
                 "focus_dock",
@@ -970,6 +971,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             ("search", &mut g.keys.search),
             ("search_desktop", &mut g.keys.search_desktop),
             ("overview", &mut g.keys.overview),
+            ("expose", &mut g.keys.expose),
             ("assistant", &mut g.keys.assistant),
             ("focus_bar", &mut g.keys.focus_bar),
             ("focus_dock", &mut g.keys.focus_dock),
@@ -3737,12 +3739,26 @@ mod tests {
         let h = load("hd.config({})").unwrap().config.general.hypr;
         assert!(h.gestures_seeded);
         assert_eq!(h.gestures.len(), crate::hyprset::DEFAULT_GESTURES.len());
+        let h = load(
+            "hd.config({ hypr = { gestures_seeded = true, gestures_added = { \"hyprdesk:expose\" } } })",
+        )
+        .unwrap()
+        .config
+        .general
+        .hypr;
+        assert!(h.gestures.is_empty());
+        // Marque d'avant l'Exposé (MLG-363) : seul le geste ajouté depuis paraît.
         let h = load("hd.config({ hypr = { gestures_seeded = true } })")
             .unwrap()
             .config
             .general
             .hypr;
-        assert!(h.gestures.is_empty());
+        let actions: Vec<&str> = h
+            .gestures
+            .iter()
+            .filter_map(|g| g["action"].as_str())
+            .collect();
+        assert_eq!(actions, ["hyprdesk:expose"]);
     }
 
     #[test]

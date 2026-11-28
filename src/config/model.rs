@@ -1738,6 +1738,8 @@ pub struct Keys {
     pub search_desktop: String,
     /// Vue d'ensemble des fenêtres (`hyprdesk overview`).
     pub overview: String,
+    /// Exposé : les fenêtres de l'espace en vignettes (`hyprdesk expose`).
+    pub expose: String,
     /// Ouvrir ou refermer LYRA, l'assistant IA (`hyprdesk assistant`).
     pub assistant: String,
     /// Le clavier va à la barre de l'écran actif (`hyprdesk focus bar`).
@@ -1786,6 +1788,9 @@ impl Default for Keys {
             search: "SUPER + R".into(),
             search_desktop: String::new(),
             overview: "CTRL + Up".into(),
+            // Exposé (MLG-363), sur le modèle de macOS : Contrôle-Flèche bas,
+            // l'Exposé des applications.
+            expose: "CTRL + Down".into(),
             assistant: "SUPER + SHIFT + L".into(),
             // Un raccourci par surface du shell (HIG ENT-02), sur le modèle
             // de macOS : Control-F2, F3, F6 ; F8, libre, pour le centre.
