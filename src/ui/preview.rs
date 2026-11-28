@@ -1681,7 +1681,39 @@ impl Preview {
                     fenetre: false,
                     rendus: Default::default(),
                     source: scene == "coup-doeil-page-source",
-                    média: Default::default(),
+                    // Un son ou une vidéo qui lit (MLG-437) : la barre des
+                    // commandes, à mi-course, la vignette tenant lieu d'image.
+                    média: super::quicklook::Média {
+                        lecture: matches!(scene, "coup-doeil-video" | "coup-doeil-son").then(
+                            || super::quicklook::Lecture {
+                                demande: super::quicklook::Demande {
+                                    chemin: p.clone(),
+                                    numéro: 0,
+                                    boîte: (784, 444),
+                                    volume: 60.0,
+                                    muet: false,
+                                },
+                                commandes: None,
+                                état: Some(crate::media_player::État {
+                                    prêt: true,
+                                    durée: Some(if scene == "coup-doeil-son" {
+                                        3.0
+                                    } else {
+                                        12.0
+                                    }),
+                                    position: if scene == "coup-doeil-son" { 1.2 } else { 4.6 },
+                                    pause: scene == "coup-doeil-son",
+                                    volume: 60.0,
+                                    ..Default::default()
+                                }),
+                                trame: None,
+                                arrêté: false,
+                                glisse: None,
+                            },
+                        ),
+                        volume: 60.0,
+                        muet: false,
+                    },
                 }
             })
         };

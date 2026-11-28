@@ -607,6 +607,17 @@ pub fn format_duration(d: Duration) -> String {
     }
 }
 
+/// Un temps de lecture (position, durée, en secondes) comme
+/// [`format_duration`] ; négatif, inconnu ou démesuré : « 0:00 » (MLG-437).
+pub fn temps_de_lecture(s: f64) -> String {
+    let s = if s.is_finite() {
+        s.clamp(0.0, 1.0e7)
+    } else {
+        0.0
+    };
+    format_duration(Duration::from_secs_f64(s))
+}
+
 /// Outil externe d'un aperçu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -1664,6 +1675,12 @@ mod tests {
     fn durees_lisibles() {
         assert_eq!(format_duration(Duration::from_secs(7)), "0:07");
         assert_eq!(format_duration(Duration::from_secs(3723)), "1:02:03");
+        // Temps de lecture (MLG-437) : arrondi à la seconde inférieure, jamais
+        // négatif ni illisible.
+        assert_eq!(temps_de_lecture(4.97), "0:04");
+        assert_eq!(temps_de_lecture(3723.2), "1:02:03");
+        assert_eq!(temps_de_lecture(-1.0), "0:00");
+        assert_eq!(temps_de_lecture(f64::NAN), "0:00");
     }
 
     #[test]

@@ -4571,7 +4571,11 @@ impl App {
             }
             // Lecteur du Coup d'œil (MLG-437) : sa seule fenêtre, trente fois
             // par seconde pendant une vidéo.
-            Msg::QuickLook(quicklook::QlMsg::Lecteur(..)) => match &self.quicklook {
+            Msg::QuickLook(
+                quicklook::QlMsg::Lecteur(..)
+                | quicklook::QlMsg::Glisse(_)
+                | quicklook::QlMsg::Volume(_),
+            ) => match &self.quicklook {
                 Some(q) => Damage::Only(vec![q.win]),
                 None => Damage::None,
             },
@@ -6544,6 +6548,18 @@ impl App {
                         }
                         keyboard::Key::Named(Named::ArrowLeft | Named::ArrowUp) => {
                             self.quicklook_update(quicklook::QlMsg::Move(-1))
+                        }
+                        // Son ou vidéo (MLG-437) : K lit ou met en pause, M
+                        // coupe ou rend le son ; Espace reste la fermeture.
+                        keyboard::Key::Character(c)
+                            if !self.mods.control() && c.eq_ignore_ascii_case("k") =>
+                        {
+                            self.quicklook_update(quicklook::QlMsg::Bascule)
+                        }
+                        keyboard::Key::Character(c)
+                            if !self.mods.control() && c.eq_ignore_ascii_case("m") =>
+                        {
+                            self.quicklook_update(quicklook::QlMsg::Muet)
                         }
                         _ => Task::none(),
                     };
@@ -9340,6 +9356,103 @@ mod regression_tests {
         assert!(app.quicklook_lecteur().is_some());
         let _ = app.update_inner(Msg::QuickLook(QlMsg::Close));
         assert!(app.quicklook_lecteur().is_none());
+    }
+
+    /// MLG-437 : les commandes d'un son ou d'une vidéo — K et le clic sur
+    /// l'image basculent lecture et pause, la barre de position ne cherche
+    /// qu'au relâcher, le volume et M (muet) passent au lecteur et restent
+    /// pour le fichier suivant ; rien avant que le lecteur soit prêt ;
+    /// Espace ferme toujours.
+    #[test]
+    fn coup_d_oeil_commandes() {
+        use crate::media_player::{Commande, État};
+        use quicklook::{LecteurÉv, QlMsg};
+        let mut app = app();
+        let paths = vec!["/f.mp4".to_string(), "/g.mkv".to_string()];
+        let _ = app.update_inner(Msg::Control(control::Command::QuickLook(paths)));
+        let win = app.quicklook.as_ref().map(|q| q.win).unwrap();
+        let n = app.quicklook_lecteur().unwrap().numéro;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let ev = |n, e| Msg::QuickLook(QlMsg::Lecteur(n, e));
+        let _ = app.update_inner(ev(n, LecteurÉv::Commandes(tx)));
+        let reçues = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Commande>| {
+            std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>()
+        };
+        let k = || Msg::Key(win, keyboard::Key::Character("k".into()));
+        let m = || Msg::Key(win, keyboard::Key::Character("m".into()));
+        // Pas encore prêt : ni commandes ni barre.
+        let _ = app.update_inner(k());
+        assert!(reçues(&mut rx).is_empty());
+        assert!(app.quicklook_jouable().is_none());
+        let prêt = État {
+            prêt: true,
+            durée: Some(12.0),
+            position: 1.5,
+            image: Some((640, 360)),
+            volume: 100.0,
+            ..Default::default()
+        };
+        let _ = app.update_inner(ev(n, LecteurÉv::État(prêt.clone())));
+        assert!(app.quicklook_jouable().is_some());
+        // K, puis le clic sur l'image.
+        let _ = app.update_inner(k());
+        let _ = app.update_inner(Msg::QuickLook(QlMsg::Bascule));
+        assert_eq!(reçues(&mut rx), [Commande::Bascule, Commande::Bascule]);
+        // La barre glissée ne cherche qu'au relâcher, et y reste.
+        let glisse = Msg::QuickLook(QlMsg::Glisse(7.25));
+        assert!(matches!(app.damage_of(&glisse), Damage::Only(ids) if ids == vec![win]));
+        let _ = app.update_inner(glisse);
+        let _ = app.update_inner(Msg::QuickLook(QlMsg::Glisse(5.0)));
+        assert!(reçues(&mut rx).is_empty());
+        let _ = app.update_inner(Msg::QuickLook(QlMsg::Aller));
+        assert_eq!(reçues(&mut rx), [Commande::Position(5.0)]);
+        let l = app.quicklook_jouable().unwrap();
+        assert_eq!(
+            (l.glisse, l.état.as_ref().map(|é| é.position)),
+            (None, Some(5.0))
+        );
+        // Volume, M ; bouger le volume rend le son.
+        let _ = app.update_inner(Msg::QuickLook(QlMsg::Volume(30.0)));
+        let _ = app.update_inner(m());
+        assert_eq!(
+            reçues(&mut rx),
+            [Commande::Volume(30.0), Commande::Muet(true)]
+        );
+        let _ = app.update_inner(Msg::QuickLook(QlMsg::Volume(40.0)));
+        assert_eq!(
+            reçues(&mut rx),
+            [Commande::Volume(40.0), Commande::Muet(false)]
+        );
+        let _ = app.update_inner(m());
+        assert_eq!(reçues(&mut rx), [Commande::Muet(true)]);
+        // Ctrl + K n'est pas K.
+        app.mods = keyboard::Modifiers::CTRL;
+        let _ = app.update_inner(k());
+        app.mods = keyboard::Modifiers::empty();
+        assert!(reçues(&mut rx).is_empty());
+        // Le fichier suivant part au volume et au muet choisis.
+        let _ = app.update_inner(Msg::Key(
+            win,
+            keyboard::Key::Named(keyboard::key::Named::ArrowRight),
+        ));
+        let d = app.quicklook_lecteur().unwrap();
+        assert_eq!((d.volume, d.muet), (40.0, true));
+        assert!(app.quicklook_jouable().is_none(), "pas encore prêt");
+        // Un lecteur en erreur n'a pas de commandes.
+        let _ = app.update_inner(ev(
+            d.numéro,
+            LecteurÉv::État(État {
+                erreur: Some("illisible".into()),
+                ..prêt
+            }),
+        ));
+        assert!(app.quicklook_jouable().is_none());
+        // Espace ferme toujours.
+        let _ = app.update_inner(Msg::Key(
+            win,
+            keyboard::Key::Named(keyboard::key::Named::Space),
+        ));
+        assert!(app.quicklook.is_none());
     }
 
     /// MLG-362 : `hyprdesk quicklook` ouvre la carte sur le premier chemin ;

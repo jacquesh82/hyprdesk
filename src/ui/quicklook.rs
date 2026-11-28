@@ -116,6 +116,9 @@ pub struct Lecture {
     pub trame: Option<crate::video::Tiles>,
     /// Le lecteur s'est arrêté (fin, erreur, libmpv absente).
     pub arrêté: bool,
+    /// Barre de position tenue : la position montrée tant qu'elle n'est
+    /// pas relâchée (une seule recherche, au relâcher).
+    pub glisse: Option<f64>,
 }
 
 impl Lecture {
@@ -241,6 +244,17 @@ pub enum QlMsg {
     Source,
     /// Le lecteur du rendu numéroté (MLG-437).
     Lecteur(u64, LecteurÉv),
+    /// Lecture ↔ pause : clic sur l'image, bouton, touche K (MLG-437) ;
+    /// au bout, la lecture reprend au début.
+    Bascule,
+    /// Barre de position tenue : la position montrée, en secondes.
+    Glisse(f64),
+    /// Barre de position relâchée : la lecture va à la position montrée.
+    Aller,
+    /// Volume, de 0 à 100 ; le bouger rend le son.
+    Volume(f64),
+    /// Muet ↔ son : bouton, touche M.
+    Muet,
 }
 
 pub(super) fn tilde(p: &Path) -> String {
@@ -663,8 +677,9 @@ fn render_page(path: &Path, meta: &std::fs::Metadata) -> Option<Page> {
 
 /// Titre de la fenêtre du Coup d'œil : la retrouver pour la placer.
 /// Largeur et hauteur de la carte autour de l'image : marges, tête (nom et
-/// boutons), pied (faits, note) et leurs espacements.
-const CADRE: (f32, f32) = (36.0, 136.0);
+/// boutons), barre des commandes de lecture, pied (faits, note) et leurs
+/// espacements.
+const CADRE: (f32, f32) = (36.0, 176.0);
 
 /// Place laissée à l'image d'une fenêtre de taille `fenêtre` (points), en
 /// pixels à l'échelle `échelle` ; jamais nulle.
@@ -1179,7 +1194,69 @@ impl App {
             état: None,
             trame: None,
             arrêté: false,
+            glisse: None,
         });
+    }
+
+    /// Le lecteur du fichier montré, s'il lit (prêt, sans erreur) : ses
+    /// commandes se montrent et répondent (MLG-437).
+    pub(super) fn quicklook_jouable(&self) -> Option<&Lecture> {
+        let q = self.quicklook.as_ref()?;
+        let l = q.média.lecture.as_ref()?;
+        let é = l.état.as_ref()?;
+        (q.paths.get(q.index) == Some(&l.demande.chemin)
+            && !l.arrêté
+            && é.prêt
+            && é.erreur.is_none()
+            && !é.sans_libmpv)
+            .then_some(l)
+    }
+
+    /// Commandes de lecture (MLG-437) : vers le lecteur du fichier montré,
+    /// s'il lit ; volume et muet gardés pour le fichier suivant.
+    fn quicklook_commande(&mut self, m: QlMsg) {
+        if self.quicklook_jouable().is_none() {
+            return;
+        }
+        let Some(q) = self.quicklook.as_mut() else {
+            return;
+        };
+        let média = &mut q.média;
+        let Some(l) = média.lecture.as_mut() else {
+            return;
+        };
+        match m {
+            QlMsg::Bascule => l.envoie(mp::Commande::Bascule),
+            QlMsg::Glisse(s) => l.glisse = Some(s.max(0.0)),
+            QlMsg::Aller => {
+                if let Some(s) = l.glisse.take() {
+                    l.envoie(mp::Commande::Position(s));
+                    // La barre reste où on l'a lâchée jusqu'à l'état suivant.
+                    if let Some(é) = l.état.as_mut() {
+                        é.position = s;
+                        é.fin = false;
+                    }
+                }
+            }
+            QlMsg::Volume(v) => {
+                let v = mp::volume_borné(v);
+                média.volume = v;
+                l.demande.volume = v;
+                l.envoie(mp::Commande::Volume(v));
+                // Bouger le volume rend le son, comme ailleurs.
+                if média.muet && v > 0.0 {
+                    média.muet = false;
+                    l.demande.muet = false;
+                    l.envoie(mp::Commande::Muet(false));
+                }
+            }
+            QlMsg::Muet => {
+                média.muet = !média.muet;
+                l.demande.muet = média.muet;
+                l.envoie(mp::Commande::Muet(média.muet));
+            }
+            _ => {}
+        }
     }
 
     /// Place laissée à l'image, en pixels de l'écran (la plus haute échelle
@@ -1342,6 +1419,14 @@ impl App {
             }
             QlMsg::Lecteur(n, év) => {
                 self.quicklook_lecteur_év(n, év);
+                Task::none()
+            }
+            m @ (QlMsg::Bascule
+            | QlMsg::Glisse(_)
+            | QlMsg::Aller
+            | QlMsg::Volume(_)
+            | QlMsg::Muet) => {
+                self.quicklook_commande(m);
                 Task::none()
             }
             QlMsg::Move(d) => {
@@ -1607,6 +1692,15 @@ impl App {
                 self.quicklook_body(q, c, fg, dim, accent, if fresh { a } else { 0.5 * a })
             }
         };
+        // Un son ou une vidéo qui lit (MLG-437) : un clic sur l'image met en
+        // pause ou reprend, la barre des commandes est sous l'image.
+        let commandes = self.quicklook_jouable().map(|l| self.quicklook_barre(l, a));
+        let body: Element<'_, Msg> = match commandes {
+            Some(_) => iced::widget::mouse_area(body)
+                .on_press(Msg::QuickLook(QlMsg::Bascule))
+                .into(),
+            None => body,
+        };
         let facts = c.map(|(c, _)| facts_line(c)).unwrap_or_default();
         let mut foot = column![
             text(facts)
@@ -1622,10 +1716,14 @@ impl App {
         {
             foot = foot.push(text(note).font(self.font).size(ts(12.0)).color(accent));
         }
-        let inner = column![head, container(body).height(Length::Fill), foot]
+        let mut inner = column![head, container(body).height(Length::Fill)]
             .spacing(12)
             .width(Length::Fill)
             .height(Length::Fill);
+        if let Some(barre) = commandes {
+            inner = inner.push(barre);
+        }
+        let inner = inner.push(foot);
         // « Ouvrir avec… » : le menu commun, posé sous les boutons de la tête.
         let inner: Element<'_, Msg> = match q.open_with {
             Some(sel) => {
@@ -1719,6 +1817,94 @@ impl App {
         .center_x(Length::Fill)
         .center_y(Length::Fill)
         .into()
+    }
+
+    /// Barre des commandes d'un son ou d'une vidéo (MLG-437) : lecture ou
+    /// pause, temps écoulé, position (cliquable, glissable), durée, muet,
+    /// volume.
+    fn quicklook_barre<'a>(&'a self, l: &'a Lecture, a: f32) -> Element<'a, Msg> {
+        use iced::widget::slider;
+        let ts = crate::ui::tokens::ts;
+        let th = &self.cfg.general.theme;
+        let fg = color(th.fg, a);
+        let dim = Color { a: 0.6 * a, ..fg };
+        let é = l.état.clone().unwrap_or_default();
+        let joue = !é.pause && !é.fin;
+        let bouton = |icône: &str, repli: &str, msg: QlMsg| -> Element<'a, Msg> {
+            let glyphe = self.icon_named(icône, 17.0, fg).unwrap_or_else(|| {
+                text(repli.to_string())
+                    .font(self.font)
+                    .size(ts(15.0))
+                    .color(fg)
+                    .into()
+            });
+            button(container(glyphe).center_x(28).center_y(28))
+                .padding(0)
+                .style(move |_, status| button::Style {
+                    background: matches!(status, button::Status::Hovered | button::Status::Pressed)
+                        .then(|| Color { a: 0.10 * a, ..fg }.into()),
+                    text_color: fg,
+                    border: Border::default().rounded(super::design::SMALL_RADIUS),
+                    ..Default::default()
+                })
+                .on_press(Msg::QuickLook(msg))
+                .into()
+        };
+        // Rail fin, à l'accent du thème (comme les curseurs de la barre).
+        let style = move |theme: &iced::Theme, status| {
+            let mut s = super::design::bar_slider_alpha(theme, status, a);
+            s.rail.width = 4.0;
+            s.rail.border = Border::default().rounded(2);
+            s.handle.shape = slider::HandleShape::Circle { radius: 6.0 };
+            s
+        };
+        let temps = |s: f64| {
+            text(ql::temps_de_lecture(s))
+                .font(self.font)
+                .size(ts(12.0))
+                .color(dim)
+        };
+        let (icône, repli) = if joue {
+            ("media-playback-pause-symbolic", "Ⅱ")
+        } else {
+            ("media-playback-start-symbolic", "▶")
+        };
+        let position = l.glisse.unwrap_or(é.position);
+        let mut barre = row![bouton(icône, repli, QlMsg::Bascule), temps(position)]
+            .spacing(10)
+            .align_y(Alignment::Center);
+        barre = match é.durée.filter(|d| d.is_finite() && *d > 0.0) {
+            Some(d) => barre
+                .push(
+                    slider(0.0..=d, position.clamp(0.0, d), |s| {
+                        Msg::QuickLook(QlMsg::Glisse(s))
+                    })
+                    .on_release(Msg::QuickLook(QlMsg::Aller))
+                    .step(0.05)
+                    .width(Length::Fill)
+                    .style(style),
+                )
+                .push(temps(d)),
+            // Durée inconnue (flux) : pas de barre de position.
+            None => barre.push(iced::widget::Space::new().width(Length::Fill)),
+        };
+        let muet = self.quicklook.as_ref().is_some_and(|q| q.média.muet);
+        let volume = self.quicklook.as_ref().map_or(100.0, |q| q.média.volume);
+        let icône_son = crate::ui::plugins::bar::surface::volume_icon(Some((
+            (volume / 100.0) as f32,
+            muet || volume <= 0.0,
+        )));
+        barre
+            .push(bouton(icône_son, if muet { "×" } else { "♪" }, QlMsg::Muet))
+            .push(
+                slider(0.0..=100.0, if muet { 0.0 } else { volume }, |v| {
+                    Msg::QuickLook(QlMsg::Volume(v))
+                })
+                .step(1.0)
+                .width(90)
+                .style(style),
+            )
+            .into()
     }
 
     /// L'indicateur d'un rendu en cours : trois points à l'accent du thème
@@ -2110,8 +2296,8 @@ mod tests {
     /// l'écran, jamais nulle.
     #[test]
     fn boîte_de_l_image() {
-        assert_eq!(boîte_de((820.0, 620.0), 1.0), (784, 484));
-        assert_eq!(boîte_de((820.0, 620.0), 2.0), (1568, 968));
+        assert_eq!(boîte_de((820.0, 620.0), 1.0), (784, 444));
+        assert_eq!(boîte_de((820.0, 620.0), 2.0), (1568, 888));
         let (l, h) = boîte_de((10.0, 10.0), 1.0);
         assert!(l >= 64 && h >= 64);
     }
