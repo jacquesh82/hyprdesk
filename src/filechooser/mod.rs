@@ -779,9 +779,10 @@ pub fn mounts(mountinfo: &str, user: &str) -> Vec<Mount> {
 /// même temps que le socle saura y répondre.
 pub fn portal_file() -> String {
     format!(
-        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};{};\nUseIn=hyprdesk;Hyprland\n",
+        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};{};{};\nUseIn=hyprdesk;Hyprland\n",
         crate::portal_socle::WALLPAPER,
-        crate::filedialog::FILECHOOSER
+        crate::filedialog::FILECHOOSER,
+        crate::portal_socle::INHIBIT
     )
 }
 
@@ -1194,13 +1195,12 @@ mod tests {
         let p = portal_file();
         assert!(p.contains(&format!("DBusName={BUS_NAME}\n")));
         assert!(p.contains("UseIn=hyprdesk;Hyprland\n"));
-        // Les interfaces servies : le Wallpaper (FDO.5, MLG-385) et le
-        // dialogue de fichiers (MLG-380), passé par le socle à la carte.
         assert_eq!(
             crate::filedialog::portal_interfaces(&p),
             vec![
                 crate::portal_socle::WALLPAPER,
-                crate::filedialog::FILECHOOSER
+                crate::filedialog::FILECHOOSER,
+                crate::portal_socle::INHIBIT
             ]
         );
         // Le service D-Bus activé : le socle, plus le démon.

@@ -10,6 +10,22 @@ and this project adheres to
 
 ### Added
 
+- **Inhibit portal served by hyprdesk**: a sandboxed application (Flatpak
+  video player, burner…) asking to prevent system sleep gets a real
+  `systemd-inhibit` hold per request — released when the application closes
+  its request, or with the portal companion. `CreateMonitor` publishes the
+  end-of-session object and `QueryEndResponse` is honored;
+  `hyprdesk-portals.conf` routes `org.freedesktop.impl.portal.Inhibit` to
+  hyprdesk.
+- **Wallpaper portal served by hyprdesk**: the “Set as wallpaper” action of
+  image viewers, browsers, and Flatpak applications reaches hyprdesk. A
+  preview-and-confirm card (themed: image shown, destination choice —
+  desktop, lock screen, or both — overriding what the app asked for) opens
+  in the portal companion; the image is copied to hyprdesk's wallpaper
+  folder (`~/.local/share/hyprdesk/fonds/`) and set through the usual
+  `wallpaper` and `lock_image` settings; cancelling leaves nothing behind.
+  The portal file declares the interface and `hyprdesk-portals.conf` routes
+  `org.freedesktop.impl.portal.Wallpaper` to hyprdesk.
 - **Portal backend foundation**: a dedicated `hyprdesk-portal` companion
   binary holds the backend name
   (`org.freedesktop.impl.portal.desktop.hyprdesk`) on the session bus —

@@ -66,13 +66,14 @@ const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk 
 # gtk, dialogue de fichiers compris (le choix de Réglages → Applications
 # écrit la copie de l'utilisateur, ~/.config/xdg-desktop-portal/). Les
 # interfaces servies par hyprdesk lui reviennent avec son backend : le fond
-# d'écran (MLG-385).
+# d'écran (MLG-385) et l'inhibition de veille (MLG-386).
 [preferred]
 default=gtk
 org.freedesktop.impl.portal.ScreenCast=hyprland
 org.freedesktop.impl.portal.Screenshot=hyprland
 org.freedesktop.impl.portal.GlobalShortcuts=hyprland
 org.freedesktop.impl.portal.Wallpaper=hyprdesk
+org.freedesktop.impl.portal.Inhibit=hyprdesk
 ";
 
 /// Fichiers de drapeaux (`~/.config/<fichier>`) et programmes qui les lisent.
@@ -455,12 +456,16 @@ impl Portail {
     }
 }
 
-/// Les implémentations posées dans `<système>/portals`, par nom.
+/// Les implémentations que le portail connaît, par nom : les fichiers
+/// `.portal` de [`Roots::portal_dirs`], le premier d'un nom l'emportant
+/// (copie de l'utilisateur comprise, MLG-380).
 pub fn portails(roots: &Roots) -> Vec<Portail> {
-    let mut v: Vec<Portail> = std::fs::read_dir(roots.system.join("portals"))
+    let mut vus = std::collections::HashSet::new();
+    let mut v: Vec<Portail> = roots
+        .portal_dirs()
         .into_iter()
-        .flatten()
-        .flatten()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+        .filter(|e| vus.insert(e.file_name()))
         .filter_map(|e| {
             let p = e.path();
             let nom = p
@@ -1605,6 +1610,18 @@ mod tests {
         assert_eq!(
             portal_file_of(&r, "hyprdesk"),
             Some(user.join("hyprdesk.portal"))
+        );
+        // doctor voit le même fichier que le portail.
+        let ps = portails(&r);
+        let h = ps
+            .iter()
+            .find(|p| p.nom == "hyprdesk")
+            .expect("hyprdesk vu");
+        assert!(h.sait_le_dialogue());
+        let conf = format!("[preferred]\n{FILECHOOSER}=hyprdesk;gtk\n");
+        assert_eq!(
+            backend_du_portail(Some(&conf), &ps, &[]).map(|p| p.nom.as_str()),
+            Some("hyprdesk")
         );
         let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
     }
