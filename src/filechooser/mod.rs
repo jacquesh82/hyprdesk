@@ -17,8 +17,10 @@
 //! fichier `hyprdesk.portal` et du service D-Bus ([`portal_file`],
 //! [`dbus_service`]).
 //!
-//! Le service lui-même vit dans le démon ; la carte, dans
+//! Le service D-Bus est dans [`bus`] (tenu par le démon) ; la carte, dans
 //! `ui/filechooser.rs`.
+
+pub mod bus;
 
 use std::cmp::Ordering;
 use std::collections::HashMap;

@@ -38,6 +38,7 @@ pub(crate) mod tokens;
 pub(crate) mod tone;
 pub use mymfa_fenetre::run as run_mymfa_fenetre;
 mod controls;
+mod filechooser;
 mod focus;
 mod force_quit;
 mod key_conflict;
@@ -318,6 +319,8 @@ pub enum Msg {
     ForceQuit(force_quit::FqMsg),
     /// Coup d'œil sur un fichier (MLG-362).
     QuickLook(quicklook::QlMsg),
+    /// Dialogue de fichiers hyprdesk : demande du portail (MLG-380).
+    FileChooser(crate::filechooser::bus::Event),
     /// Répétition d'Entrée maintenue : sans effet dans la boîte « Forcer à
     /// quitter », un appui ordinaire partout ailleurs.
     EnterRepeat(Id),
@@ -5357,6 +5360,7 @@ impl App {
             Msg::Switcher(m) => self.switcher_update(m),
             Msg::ForceQuit(m) => self.force_quit_update(m),
             Msg::QuickLook(m) => self.quicklook_update(m),
+            Msg::FileChooser(ev) => self.filechooser_event(ev),
             Msg::EnterRepeat(id) => {
                 if self.force_quit.as_ref().is_some_and(|f| f.win == id)
                     || self.quicklook.as_ref().is_some_and(|q| q.win == id)
@@ -6671,6 +6675,8 @@ impl App {
             Subscription::run(mymfa::stream).map(|e| Msg::Mymfa(mymfa::MMsg::Event(e))),
             // Démon de notifications (bulles) ; inactif si un autre tient le nom.
             Subscription::run(toasts::stream).map(|e| Msg::Toasts(toasts::TMsg::Event(e))),
+            // Dialogue de fichiers hyprdesk : implémentation FileChooser du portail.
+            Subscription::run(filechooser::stream).map(Msg::FileChooser),
             // Pont d'accessibilité (AT-SPI) : servi seulement si un lecteur
             // d'écran le demande (HIG ACC-01).
             Subscription::run(crate::a11y::daemon::stream).map(|()| Msg::Noop),
