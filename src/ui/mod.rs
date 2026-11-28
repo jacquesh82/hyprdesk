@@ -5237,7 +5237,19 @@ impl App {
                 // Config lue sur le disque (enregistrée) : les fichiers de
                 // Hyprland générés par hyprdesk la suivent (rien si à jour).
                 let files = self.sync_genfiles(&cfg);
-                Task::batch([close, self.install_config(cfg), files])
+                // Réglages → Écrans ouvert : la mise à l'échelle des
+                // applications relue (`config set app_scaling`, MLG-372),
+                // le temps que Hyprland relise system.lua.
+                let echelle = if self.panel.as_ref().is_some_and(|p| p.tab == "screens") {
+                    plugins::screens::load_scaling(
+                        cfg.general.app_scaling.clone(),
+                        cfg.general.hypr.env.clone(),
+                        std::time::Duration::from_millis(1500),
+                    )
+                } else {
+                    Task::none()
+                };
+                Task::batch([close, self.install_config(cfg), files, echelle])
             }
             Msg::ConfigLoaded(Err(e)) => {
                 tracing::error!("{}", crate::tr!("config : {e}", e = e));

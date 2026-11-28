@@ -189,8 +189,21 @@ pub fn cursor_of(env: &[(String, String)]) -> (u32, Option<String>) {
         get("XCURSOR_SIZE")
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(24),
-        get("XCURSOR_THEME").filter(|t| !t.trim().is_empty()),
+        get("XCURSOR_THEME")
+            .filter(|t| !t.trim().is_empty())
+            // ni env.lua ni environnement (le démon) : le thème de GTK
+            .or_else(gsettings_theme),
     )
+}
+
+/// Thème de curseur de GTK (gsettings), hors des tests.
+fn gsettings_theme() -> Option<String> {
+    if cfg!(test) || !crate::apptheme::in_path("gsettings") {
+        return None;
+    }
+    crate::textrender::gsettings_get("cursor-theme")
+        .map(|t| t.trim().trim_matches('\'').to_string())
+        .filter(|t| !t.is_empty())
 }
 
 /// Plan d'une configuration, pour les écrans de la session.
