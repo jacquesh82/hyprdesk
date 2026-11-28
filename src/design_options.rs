@@ -367,6 +367,59 @@ pub static OPTIONS: &[Opt] = &[
         "Densité du panneau",
         "0..1 — densité du panneau de connexion",
     ),
+    // Coins actifs (MLG-364) : Réglages → Bureau → Coins actifs.
+    opt(
+        "corners",
+        "top_left",
+        Kind::Choice(CORNER_ACTIONS),
+        Def::Str("none"),
+        "En haut à gauche",
+        "none | expose | desktop | launcher | notifications | lock | screens-off | panorama — action du coin en haut à gauche",
+    ),
+    opt(
+        "corners",
+        "top_right",
+        Kind::Choice(CORNER_ACTIONS),
+        Def::Str("none"),
+        "En haut à droite",
+        "none | expose | desktop | launcher | notifications | lock | screens-off | panorama — action du coin en haut à droite",
+    ),
+    opt(
+        "corners",
+        "bottom_left",
+        Kind::Choice(CORNER_ACTIONS),
+        Def::Str("expose"),
+        "En bas à gauche",
+        "none | expose | desktop | launcher | notifications | lock | screens-off | panorama — action du coin en bas à gauche",
+    ),
+    opt(
+        "corners",
+        "bottom_right",
+        Kind::Choice(CORNER_ACTIONS),
+        Def::Str("none"),
+        "En bas à droite",
+        "none | expose | desktop | launcher | notifications | lock | screens-off | panorama — action du coin en bas à droite",
+    ),
+    opt(
+        "corners",
+        "delay",
+        Kind::Int(0, 2000),
+        Def::Num(250.0),
+        "Délai avant déclenchement",
+        "0..2000 — temps passé au coin avant que son action parte (ms)",
+    ),
+];
+
+/// Actions d'un coin actif (MLG-364), dans l'ordre des Réglages.
+pub const CORNER_ACTIONS: &[&str] = &[
+    "none",
+    "expose",
+    "desktop",
+    "launcher",
+    "notifications",
+    "lock",
+    "screens-off",
+    "panorama",
 ];
 
 /// Réglages surchargeables par écran (MLG-281) : `screen.<écran>.<clé>`,

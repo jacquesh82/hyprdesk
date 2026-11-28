@@ -172,6 +172,8 @@ pub enum Msg {
     BarScroll(String, i32),
     BarAnchor(Id, String, iced::Rectangle),
     ConvexFrameReady(Id),
+    /// Coins actifs (MLG-364).
+    Corner(plugins::desktop::corners::CMsg),
     ConvexHover(String, convex::Part, bool),
     ConvexHide(String, convex::Part, u64),
     /// Bande de réveil du dock convexe : entrée (true) ou sortie.
@@ -634,6 +636,8 @@ pub struct App {
     overview: Option<overview::Overview>,
     /// Exposé ouvert (MLG-363).
     expose: Option<expose::Expose>,
+    /// Coins actifs (MLG-364) : leurs surfaces et leur survol.
+    corners: plugins::desktop::corners::Corners,
     /// Menu contextuel d'une icône du bureau ouvert.
     icon_menu: Option<context::IconMenu>,
     /// Dossier Bureau suivi (réglage desktop_files) : empreinte, dernier relevé.
@@ -1215,6 +1219,7 @@ impl App {
             quicklook: None,
             overview: None,
             expose: None,
+            corners: Default::default(),
             ws_geos: Vec::new(),
             window_geos: Vec::new(),
             fullscreen_spaces: Default::default(),
@@ -1420,6 +1425,8 @@ impl App {
         }
         let mut tasks = Vec::new();
         tasks.push(self.apply_screen_colors());
+        // Coins actifs réglés autrement (MLG-364).
+        tasks.push(self.sync_corners());
         let widgets_changed = old.widgets.len() != self.cfg.widgets.len()
             || old
                 .widgets
@@ -3342,6 +3349,7 @@ impl App {
         }
         tasks.push(self.refresh_walls());
         tasks.push(self.sync_bars());
+        tasks.push(self.sync_corners());
         tasks.push(self.sync_panorama());
         // Écrans relus (EDID, taille physique, tactiles) : rôle et propositions.
         tasks.push(panorama::detect_task());
@@ -5009,6 +5017,8 @@ impl App {
                 if self.bar_cover_changed() {
                     tasks.push(self.sync_bars());
                 }
+                // Plein écran venu ou parti : les coins actifs aussi (MLG-364).
+                tasks.push(self.sync_corners());
                 // Bureau vide seulement : avec les fenêtres, une nouvelle fenêtre
                 // est une fenêtre ordinaire (mise de côté si on revient au bureau vide).
                 if self.visible {
@@ -6193,6 +6203,7 @@ impl App {
                 self.launcher_surfaces.remove(&id);
                 self.bar_surfaces.remove(&id);
                 self.bar_over_fullscreen.remove(&id);
+                self.corners.forget(id);
                 // Barre disparue : elle ne tient plus le clavier.
                 if self.bar_keyboard == Some(id) {
                     self.bar_keyboard = None;
@@ -6661,6 +6672,7 @@ impl App {
                 )
             }
             Msg::ConvexFrameReady(id) => self.convex_frame_input(id),
+            Msg::Corner(m) => self.corners_update(m),
             Msg::ConvexHover(m, p, inside) => self.convex_hover(m, p, inside),
             Msg::ConvexHide(m, p, t) => self.convex_hide(m, p, Some(t)),
             Msg::ConvexWake(m, inside) => self.convex_wake(m, inside),
@@ -6974,6 +6986,9 @@ impl App {
                 .key(id)
                 .on_show(move |_| Msg::ConvexFrameReady(id))
                 .into();
+        }
+        if self.corners.owns(id) {
+            return self.view_corner(id);
         }
         if self.bar_surfaces.contains_key(&id) {
             // Aux opérations, la barre se nomme : le focus y est borné (HIG ENT-02).

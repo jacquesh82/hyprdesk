@@ -30,8 +30,14 @@ lives in its own folder, laid out the same way:
 
 - **Desktop**: `surface.rs` (a screen's desktop: background, glass-mode
   veil, icons and widgets, beside the Settings drawer), `layout.rs` (widgets
-  laid out without overlapping). Its page: Display, Forced modes, Session,
-  Dependencies. It is part of the core (`CORE_PLUGINS`): the shell does not
+  laid out without overlapping), `corners.rs` (hot corners: a 2 px square on
+  the `Overlay` layer per configured corner and screen, none on a screen
+  showing a fullscreen window nor at a corner touched by a neighbouring
+  screen; the action runs after `corners.delay`, the corner lights up, then
+  waits for the pointer to leave). Its page: Display, Forced modes, Hot
+  corners (a sketch of the screen, one action per corner: Exposé, full
+  desktop, Launcher, notification centre, lock, screens off, Panorama),
+  Session, Dependencies. It is part of the core (`CORE_PLUGINS`): the shell does not
   exist without it. Settings list it first in the « Plugins » group, with
   the other shell plugins.
 - **Bar**: `surface.rs` (zones, modules, actions), `layout.rs` (measuring,

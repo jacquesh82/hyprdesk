@@ -30,8 +30,14 @@ Chacun tient dans son dossier, rangé de la même façon :
 
 - **Bureau** : `surface.rs` (le bureau d'un écran : fond, voile du mode
   verre, icônes et widgets, à côté du tiroir des Réglages), `layout.rs`
-  (disposition des widgets sans chevauchement). Sa page : Affichage, Modes
-  imposés, Session, Dépendances. Il fait partie du cœur (`CORE_PLUGINS`) :
+  (disposition des widgets sans chevauchement), `corners.rs` (coins actifs :
+  un carré de 2 px au calque `Overlay` par coin réglé et par écran, aucun sur
+  un écran en plein écran ni au coin touché par un écran voisin ; l'action
+  part après `corners.delay`, le coin s'allume puis attend que le pointeur
+  le quitte). Sa page : Affichage, Modes imposés, Coins actifs (schéma de
+  l'écran, une action par coin : Exposé, plein bureau, Lanceur, centre de
+  notifications, verrouillage, écrans éteints, Panorama), Session,
+  Dépendances. Il fait partie du cœur (`CORE_PLUGINS`) :
   le shell n'existe pas sans lui. Les Réglages le rangent en tête du groupe
   « Plugins », avec les autres plugins du shell.
 - **Barre** : `surface.rs` (zones, modules, actions), `layout.rs` (mesure,

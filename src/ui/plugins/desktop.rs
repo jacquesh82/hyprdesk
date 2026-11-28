@@ -9,6 +9,7 @@
 //!
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
+pub(in crate::ui) mod corners;
 pub(in crate::ui) mod layout;
 mod surface;
 
@@ -36,6 +37,7 @@ pub const TABS: &[super::SubTab] = &[
     ("affichage", "Affichage"),
     ("modules", "Modules"),
     ("modes", "Modes imposés"),
+    ("coins", "Coins actifs"),
     ("session", "Session"),
     ("dependances", "Dépendances"),
 ];
@@ -176,6 +178,9 @@ impl App {
         }
         if self.on_subtab(INFO.id, "modes") {
             return self.forced_section();
+        }
+        if self.on_subtab(INFO.id, "coins") {
+            return self.corners_section();
         }
         if self.on_subtab(INFO.id, "modules") {
             return self.desktop_modules();

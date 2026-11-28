@@ -1087,8 +1087,14 @@ mod tests {
         );
         assert!(g.ids.iter().all(|id| visible(id, false)));
         assert_eq!(find("hue").map(|p| p.id), Some("modules"));
-        assert_eq!(visible_tabs("desktop", false).len(), 2);
-        assert_eq!(visible_tabs("desktop", true).len(), 5);
+        // Coins actifs (MLG-364) : visibles sans le mode avancé.
+        assert_eq!(visible_tabs("desktop", false).len(), 3);
+        assert_eq!(visible_tabs("desktop", true).len(), 6);
+        assert!(
+            visible_tabs("desktop", false)
+                .iter()
+                .any(|(t, _)| *t == "coins")
+        );
     }
 
     /// Onglets : identifiants uniques, désignables sans casse ni accents.
