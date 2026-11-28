@@ -5683,7 +5683,7 @@
 "Bureau XDG" = "XDG desktop"
 "démon non lancé : non vérifiée" = "daemon not running: not checked"
 "choix explicite des réglages (hypr.env)" = "explicit choice in the settings (hypr.env)"
-"réparée au démarrage du démon (reçue : {v}) : {t}" = "repaired when the daemon started (received: {v}): {t}"
+"réparée au démarrage du démon, reçue {v} ; réparé : {t}" = "repaired when the daemon started, received {v}; repaired: {t}"
 "posée par env.lua de hyprdesk" = "set by hyprdesk's env.lua"
 "posée par la session « hyprdesk » (DesktopNames)" = "set by the “hyprdesk” session (DesktopNames)"
 "posée hors de hyprdesk" = "set outside hyprdesk"

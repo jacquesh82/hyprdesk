@@ -298,7 +298,7 @@ pub fn service(
             crate::i18n::tr("choix explicite des réglages (hypr.env)").to_string()
         }
         (Origin::Repaired, Some(r)) => crate::tr!(
-            "réparée au démarrage du démon (reçue : {v}) : {t}",
+            "réparée au démarrage du démon, reçue {v} ; réparé : {t}",
             v = if r.received.is_empty() {
                 crate::i18n::tr("absente").to_string()
             } else {
