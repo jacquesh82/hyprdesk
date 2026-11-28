@@ -16,6 +16,14 @@
 //! ou si le noyau signale un débordement de file (`IN_Q_OVERFLOW`), le
 //! démon s'en remet à son rescan périodique — jamais de silence sur les
 //! changements.
+//!
+//! Budget (MLG-377) : les magasins de paquets et profils d'applications
+//! ([`NON_VEILLES`] : `~/.npm`, `~/.gradle`, `~/.cargo`, profils de
+//! navigateurs…) restent indexés mais ne sont pas veillés — des dizaines de
+//! milliers de dossiers que personne ne cherche à la seconde ; le rescan
+//! périodique les tient à jour. Le nombre de watches est plafonné
+//! ([`crate::fileindex::processus::plafond`], réglage `index.max_watches`) :
+//! au-delà, la racine passe au rescan périodique, comme à la saturation.
 
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Bound;
@@ -26,6 +34,54 @@ use notify::event::{Flag, ModifyKind};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::fileindex::scan::{self, Filtres};
+
+/// Dossiers indexés mais jamais veillés : caches de paquets, chaînes
+/// d'outils et profils d'applications, vastes et sans intérêt à la seconde
+/// (rescan périodique). Les caches massifs (`.cache`, `node_modules`,
+/// `target`…) sont, eux, hors de l'index tout entier ([`crate::fileindex::DEFAULT_EXCLUDES`]).
+pub const NON_VEILLES: &[&str] = &[
+    ".npm",
+    ".gradle",
+    ".m2",
+    ".cargo",
+    ".rustup",
+    ".pnpm-store",
+    ".yarn",
+    ".bun",
+    ".pub-cache",
+    ".nvm",
+    ".pyenv",
+    ".conda",
+    ".platformio",
+    ".vscode",
+    ".vscode-oss",
+    ".mozilla",
+    "BraveSoftware",
+    "google-chrome",
+    "chromium",
+    "CMakeFiles",
+    ".dart_tool",
+    ".next",
+    ".terraform",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+    "site-packages",
+];
+
+/// Le dossier `p` de la racine `racine` est-il dans un sous-arbre non
+/// veillé ([`NON_VEILLES`]) ? La racine elle-même n'est jamais écartée.
+pub fn hors_veille(racine: &Path, p: &Path) -> bool {
+    p.strip_prefix(racine).is_ok_and(|rel| {
+        rel.components()
+            .any(|c| c.as_os_str().to_str().is_some_and(non_veille))
+    })
+}
+
+/// Nom de dossier non veillé.
+pub fn non_veille(nom: &str) -> bool {
+    NON_VEILLES.contains(&nom)
+}
 
 /// Ce que la veille regarde : les racines et les filtres du scan.
 #[derive(Debug, Clone)]
@@ -90,15 +146,17 @@ pub struct Veilleur {
     /// Racines à la veille incomplète (refus, limite atteinte) : le démon
     /// les confie à son rescan périodique.
     incompletes: HashSet<PathBuf>,
-    /// `max_user_watches` atteint : signalé une seule fois.
+    /// `max_user_watches` ou plafond atteint : signalé une seule fois.
     sature: bool,
+    /// Watches posés au plus ([`crate::fileindex::processus::plafond`]).
+    plafond: usize,
 }
 
 impl Veilleur {
     /// Pose les watches de chaque racine. Une racine refusée (absente, FS
     /// sans support, limite atteinte) n'empêche pas les autres ; elle est
     /// listée dans [`Veilleur::incompletes`].
-    pub fn surveille(perimetre: Perimetre) -> notify::Result<Self> {
+    pub fn surveille(perimetre: Perimetre, plafond: usize) -> notify::Result<Self> {
         let (tx, rx) = mpsc::channel();
         let watcher = notify::recommended_watcher(tx)?;
         let mut v = Self {
@@ -108,6 +166,7 @@ impl Veilleur {
             dossiers: BTreeSet::new(),
             incompletes: HashSet::new(),
             sature: false,
+            plafond,
         };
         for racine in v.perimetre.racines.clone() {
             v.couvrir(&racine);
@@ -118,6 +177,16 @@ impl Veilleur {
     /// Le périmètre (filtre des événements).
     pub fn perimetre(&self) -> &Perimetre {
         &self.perimetre
+    }
+
+    /// Dossiers sous watch.
+    pub fn nb_veilles(&self) -> usize {
+        self.dossiers.len()
+    }
+
+    /// Plafond de watches de ce veilleur.
+    pub fn plafond(&self) -> usize {
+        self.plafond
     }
 
     /// Racines dont la veille est incomplète.
@@ -159,6 +228,10 @@ impl Veilleur {
         let Some(racine) = self.perimetre.racine_de(dossier).map(Path::to_path_buf) else {
             return;
         };
+        // magasin de paquets, profil d'application : indexé, pas veillé
+        if hors_veille(&racine, dossier) {
+            return;
+        }
         if !dossier.is_dir() {
             if dossier == racine {
                 self.refuser_racine(&racine, &notify::Error::path_not_found());
@@ -175,6 +248,21 @@ impl Veilleur {
             let p = e.into_path();
             if self.dossiers.contains(&p) {
                 continue;
+            }
+            if self.dossiers.len() >= self.plafond {
+                if !self.sature {
+                    self.sature = true;
+                    tracing::warn!(
+                        "{}",
+                        crate::tr!(
+                            "plafond de veille atteint ({n} dossiers, index.max_watches) : le reste de {p0} passe au rescan périodique",
+                            n = self.dossiers.len(),
+                            p0 = racine.display()
+                        )
+                    );
+                }
+                self.incompletes.insert(racine);
+                return;
             }
             match self.watcher.watch(&p, RecursiveMode::NonRecursive) {
                 Ok(()) => {
@@ -375,10 +463,10 @@ mod tests {
     #[test]
     fn creation_fichier_evenement_et_classification() {
         let base = base_test("creation");
-        let veilleur = Veilleur::surveille(Perimetre::new(
-            vec![base.clone()],
-            Arc::new(Filtres::default()),
-        ))
+        let veilleur = Veilleur::surveille(
+            Perimetre::new(vec![base.clone()], Arc::new(Filtres::default())),
+            usize::MAX,
+        )
         .expect("veilleur");
         // saturé (`max_user_watches` épuisé par un gros démon en place) :
         // l'événement ne viendra jamais, on ne teste rien ici
@@ -524,8 +612,11 @@ mod tests {
         ] {
             fs::create_dir_all(base.join(d)).expect("mkdir");
         }
-        let v = Veilleur::surveille(Perimetre::new(vec![base.clone()], filtres_par_defaut()))
-            .expect("veilleur");
+        let v = Veilleur::surveille(
+            Perimetre::new(vec![base.clone()], filtres_par_defaut()),
+            usize::MAX,
+        )
+        .expect("veilleur");
         if !v.incompletes().is_empty() {
             let _ = fs::remove_dir_all(&base);
             return; // limite inotify atteinte sur la machine de test
@@ -543,10 +634,76 @@ mod tests {
     }
 
     #[test]
+    fn magasins_de_paquets_indexes_mais_pas_veilles() {
+        let base = base_test("non-veilles");
+        for d in ["src", ".npm/_cacache/ab", ".config/BraveSoftware/Default"] {
+            fs::create_dir_all(base.join(d)).expect("mkdir");
+        }
+        let mut v = Veilleur::surveille(
+            Perimetre::new(vec![base.clone()], filtres_par_defaut()),
+            usize::MAX,
+        )
+        .expect("veilleur");
+        if !v.incompletes().is_empty() {
+            let _ = fs::remove_dir_all(&base);
+            return; // limite inotify atteinte sur la machine de test
+        }
+        assert!(v.dossiers.contains(&base.join("src")));
+        assert!(v.dossiers.contains(&base.join(".config")));
+        assert!(!v.dossiers.iter().any(|p| p.starts_with(base.join(".npm"))));
+        assert!(!v.dossiers.contains(&base.join(".config/BraveSoftware")));
+        // apparu après coup : pas plus veillé
+        fs::create_dir_all(base.join(".gradle/caches/x")).expect("mkdir");
+        v.entretenir(&[Action::SousArbre(base.join(".gradle"))]);
+        assert!(
+            !v.dossiers
+                .iter()
+                .any(|p| p.starts_with(base.join(".gradle")))
+        );
+        // mais toujours indexés : le filtre du scan les admet
+        assert!(
+            v.perimetre()
+                .admet_chemin(&base.join(".npm/_cacache/ab"), Some(false))
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn hors_veille_selon_les_composants() {
+        let r = Path::new("/home/j");
+        assert!(hors_veille(r, Path::new("/home/j/.cargo/registry/src")));
+        assert!(hors_veille(r, Path::new("/home/j/.npm")));
+        assert!(!hors_veille(r, Path::new("/home/j/Documents/cargo")));
+        assert!(!hors_veille(r, Path::new("/home/j")));
+        // la racine elle-même peut s'appeler ainsi
+        assert!(!hors_veille(
+            Path::new("/home/j/.cargo"),
+            Path::new("/home/j/.cargo/bin")
+        ));
+    }
+
+    #[test]
+    fn plafond_de_watches_passe_au_rescan() {
+        let base = base_test("plafond");
+        for d in ["a", "b", "c", "d"] {
+            fs::create_dir_all(base.join(d)).expect("mkdir");
+        }
+        let v = Veilleur::surveille(Perimetre::new(vec![base.clone()], filtres_par_defaut()), 2)
+            .expect("veilleur");
+        assert!(v.nb_veilles() <= 2);
+        assert_eq!(v.plafond(), 2);
+        assert!(v.incompletes().contains(&base));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn watches_suivent_creations_et_suppressions() {
         let base = base_test("suivi");
-        let mut v = Veilleur::surveille(Perimetre::new(vec![base.clone()], filtres_par_defaut()))
-            .expect("veilleur");
+        let mut v = Veilleur::surveille(
+            Perimetre::new(vec![base.clone()], filtres_par_defaut()),
+            usize::MAX,
+        )
+        .expect("veilleur");
         if !v.incompletes().is_empty() {
             let _ = fs::remove_dir_all(&base);
             return;

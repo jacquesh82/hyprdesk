@@ -1841,6 +1841,9 @@ pub struct General {
     /// Index de fichiers : secondes entre deux rescans de sûreté (inotify
     /// peut rater des changements sur FUSE/NTFS).
     pub index_interval: u64,
+    /// Index de fichiers : plafond de surveillances inotify (0 : la moitié
+    /// de `fs.inotify.max_user_watches`) ; au-delà, rescan périodique.
+    pub index_max_watches: u64,
     /// Index de fichiers : démon lancé avec hyprdesk (sinon : au premier
     /// `:f`). Il charge son snapshot ou fait son premier scan en arrière-plan.
     pub index_autostart: bool,
@@ -1998,6 +2001,7 @@ impl Default for General {
             index_exclude_cat: Vec::new(),
             index_max_size: 0,
             index_interval: crate::fileindex::DEFAULT_INTERVAL_SECS,
+            index_max_watches: 0,
             index_autostart: true,
             autostart: false,
             desktop_files: false,

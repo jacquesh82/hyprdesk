@@ -42,6 +42,9 @@ pub enum Request {
     Rebuild,
     /// Arrêt propre (sauvegarde puis sortie).
     Stop,
+    /// Le démon suit désormais la vie de ce processus hyprdesk (reprise
+    /// après `daemon --replace`) ; sans effet sur un démon lancé à la main.
+    Adopt { owner: u32 },
 }
 
 /// Réponse du démon.
@@ -127,19 +130,24 @@ static LANCEMENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// quelques millisecondes, puis annonce le chargement (`loading`) tant
 /// que l'index n'est pas en mémoire.
 pub fn ensure_daemon(config: &crate::fileindex::IndexConfig) -> Result<(), String> {
-    if request(&Request::Status).is_ok() {
+    if let Ok(rep) = request(&Request::Status)
+        && reprendre(&rep)
+    {
         return Ok(());
     }
     let _verrou = LANCEMENT.lock().unwrap_or_else(|e| e.into_inner());
-    // lancé entre-temps par un autre appel
-    if request(&Request::Status).is_ok() {
+    // lancé (ou remplacé) entre-temps par un autre appel
+    if let Ok(rep) = request(&Request::Status)
+        && reprendre(&rep)
+    {
         return Ok(());
     }
     let mut enfant = commande(config)
         .spawn()
         .map_err(|e| format!("{} : {e}", crate::tr!("lancement du démon d'index")))?;
-    // Le démon survit à hyprdesk (groupe à lui) ; tant qu'il est notre
-    // enfant, sa fin est recueillie ici plutôt que de laisser un zombie.
+    // Groupe à lui (un Ctrl+C ne le touche pas) ; il suit la vie de ce
+    // processus (`--owner`). Sa fin est recueillie ici plutôt que de
+    // laisser un zombie.
     let pid = enfant.id();
     let attente = std::thread::Builder::new()
         .name("fileindex-reap".into())
@@ -159,6 +167,72 @@ pub fn ensure_daemon(config: &crate::fileindex::IndexConfig) -> Result<(), Strin
         }
     }
     Err(crate::tr!("le démon d'index ne répond pas").to_string())
+}
+
+/// Ce que fait hyprdesk d'un démon d'index déjà en route.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reprise {
+    /// Il sert tel quel (le nôtre, ou lancé à la main).
+    Garder,
+    /// Lancé par un autre hyprdesk (redémarré depuis) : il suivra le nôtre.
+    Adopter,
+    /// Ancien binaire (supprimé par une réinstallation) ou démon antérieur
+    /// au suivi du propriétaire : arrêté puis relancé.
+    Remplacer,
+}
+
+/// Décision d'après le statut du démon : `proprietaire` absent = démon
+/// antérieur au suivi (il survivrait à hyprdesk) ; `null` = lancé à la
+/// main. Un hyprdesk dont le propre binaire a été supprimé ne remplace
+/// rien (il ne saurait pas relancer le démon).
+pub fn reprise(
+    statut: &serde_json::Value,
+    moi: u32,
+    exe_perime: bool,
+    moi_perime: bool,
+) -> Reprise {
+    if !moi_perime && (exe_perime || statut.get("proprietaire").is_none()) {
+        return Reprise::Remplacer;
+    }
+    match statut["proprietaire"].as_u64() {
+        Some(p) if p != u64::from(moi) => Reprise::Adopter,
+        _ => Reprise::Garder,
+    }
+}
+
+/// Reprend le démon qui a répondu, ou l'arrête s'il faut le remplacer.
+/// Vrai : il sert ; faux : à relancer.
+fn reprendre(rep: &Reply) -> bool {
+    use crate::fileindex::processus;
+    let Reply::Status(j) = rep else {
+        return true;
+    };
+    let Ok(statut) = serde_json::from_str::<serde_json::Value>(j) else {
+        return true;
+    };
+    let moi = std::process::id();
+    let pid = statut["pid"].as_u64().map(|p| p as u32);
+    let exe_perime = pid.is_some_and(processus::exe_supprime);
+    match reprise(&statut, moi, exe_perime, processus::exe_supprime(moi)) {
+        Reprise::Garder => true,
+        Reprise::Adopter => {
+            let _ = request(&Request::Adopt { owner: moi });
+            true
+        }
+        Reprise::Remplacer => {
+            tracing::info!(
+                "{}",
+                crate::tr!("démon d'index d'un ancien binaire : remplacé")
+            );
+            // SIGTERM plutôt que `Stop` : il sauvegarde et sort aussitôt,
+            // même au milieu d'un scan (`Stop` attendrait la fin du scan)
+            match pid {
+                Some(p) if processus::arreter_demon(p, Duration::from_secs(10)) => false,
+                // pas un démon d'index de notre utilisateur : on le garde
+                _ => true,
+            }
+        }
+    }
 }
 
 /// Ligne de commande du démon : réglages en arguments, sorties fermées,
@@ -197,6 +271,11 @@ fn commande(config: &crate::fileindex::IndexConfig) -> std::process::Command {
         cmd.arg("--max-size").arg(config.max_size.to_string());
     }
     cmd.arg("--interval").arg(config.interval.to_string());
+    if config.max_watches > 0 {
+        cmd.arg("--max-watches").arg(config.max_watches.to_string());
+    }
+    // le démon sort avec ce processus (sauf reprise par le hyprdesk suivant)
+    cmd.arg("--owner").arg(std::process::id().to_string());
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -257,6 +336,46 @@ mod tests {
     }
 
     #[test]
+    fn reprise_d_un_demon_en_route() {
+        use serde_json::json;
+        // le nôtre
+        let s = json!({"pid": 9, "proprietaire": 100});
+        assert_eq!(reprise(&s, 100, false, false), Reprise::Garder);
+        // celui d'un hyprdesk précédent
+        assert_eq!(reprise(&s, 200, false, false), Reprise::Adopter);
+        // lancé à la main : gardé tel quel
+        let main = json!({"pid": 9, "proprietaire": null});
+        assert_eq!(reprise(&main, 200, false, false), Reprise::Garder);
+        // binaire supprimé par une réinstallation, ou démon sans suivi
+        assert_eq!(reprise(&s, 100, true, false), Reprise::Remplacer);
+        let ancien = json!({"pid": 9});
+        assert_eq!(reprise(&ancien, 100, false, false), Reprise::Remplacer);
+        // nous-mêmes périmés : on ne saurait pas le relancer
+        assert_eq!(reprise(&ancien, 100, false, true), Reprise::Garder);
+        assert_eq!(reprise(&s, 200, true, true), Reprise::Adopter);
+    }
+
+    #[test]
+    fn ligne_de_commande_porte_le_proprietaire() {
+        let c = commande(&crate::fileindex::IndexConfig {
+            roots: vec![PathBuf::from("/home/j")],
+            max_watches: 1000,
+            ..Default::default()
+        });
+        let args: Vec<String> = c
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let owner = args.iter().position(|a| a == "--owner").expect("--owner");
+        assert_eq!(args[owner + 1], std::process::id().to_string());
+        let mw = args
+            .iter()
+            .position(|a| a == "--max-watches")
+            .expect("--max-watches");
+        assert_eq!(args[mw + 1], "1000");
+    }
+
+    #[test]
     fn aller_retour_serde_des_requetes() {
         for req in [
             Request::Query {
@@ -274,6 +393,7 @@ mod tests {
             Request::Status,
             Request::Rebuild,
             Request::Stop,
+            Request::Adopt { owner: 42 },
         ] {
             let s = serde_json::to_string(&req).expect("serde");
             let r: Request = serde_json::from_str(&s).expect("serde");

@@ -383,7 +383,12 @@ fn index_cli(args: &[String]) -> ExitCode {
         "daemon" => {
             init_tracing();
             let config = config_demon_index(&args[1..]);
-            match fileindex::daemon::run(config) {
+            let proprietaire = args[1..]
+                .iter()
+                .position(|a| a == "--owner")
+                .and_then(|i| args.get(i + 2))
+                .and_then(|v| v.parse().ok());
+            match fileindex::daemon::run(config, proprietaire) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("{}", hyprdesk::tr!("démon d'index : {e}", e = e));
@@ -594,6 +599,13 @@ fn config_demon_index(args: &[String]) -> fileindex::IndexConfig {
                     && let Ok(s) = v.parse()
                 {
                     config.interval = s;
+                }
+            }
+            "--max-watches" => {
+                if let Some(v) = lits.next()
+                    && let Ok(n) = v.parse()
+                {
+                    config.max_watches = n;
                 }
             }
             _ => {}
@@ -1692,6 +1704,9 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             println!("{}", doctor::report(&list));
+            // index des fichiers : orphelins et part de la limite inotify
+            let (constats, usage) = fileindex::processus::constater();
+            println!("\n{}", fileindex::processus::rapport(&constats, &usage));
             if doctor::essential_missing(&list) {
                 ExitCode::FAILURE
             } else {

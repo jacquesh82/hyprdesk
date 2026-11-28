@@ -463,6 +463,10 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.index_interval.to_string(),
         |s, v, c| { s.index_interval = Some(v.trim().parse().map_err(|_| crate::tr!("« {v} » : nombre attendu", v = v))?); Ok(()) },
         |s| s.index_interval = None;
+    "index.max_watches", "index", "nombre — plafond de surveillances inotify de l'index :f (0 : la moitié de fs.inotify.max_user_watches ; au-delà, rescan périodique)",
+        |c| c.general.index_max_watches.to_string(),
+        |s, v, c| { s.index_max_watches = Some(v.trim().parse().map_err(|_| crate::tr!("« {v} » : nombre attendu", v = v))?); Ok(()) },
+        |s| s.index_max_watches = None;
     "index.autostart", "index", "on | off — démon d'index lancé avec hyprdesk (off : au premier « :f »)",
         |c| on_off(c.general.index_autostart),
         |s, v, c| { s.index_autostart = Some(parse_bool(v)?); Ok(()) },

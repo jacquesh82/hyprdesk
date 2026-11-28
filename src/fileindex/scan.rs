@@ -139,6 +139,15 @@ pub fn parcours(root: &Path, filtres: Arc<Filtres>, dossiers_seuls: bool) -> Wal
             if dossiers_seuls && !e.file_type().is_some_and(|t| t.is_dir()) {
                 return false;
             }
+            // parcours de la veille : magasins de paquets et profils
+            // d'applications indexés mais pas veillés
+            if dossiers_seuls
+                && e.file_name()
+                    .to_str()
+                    .is_some_and(crate::fileindex::watch::non_veille)
+            {
+                return false;
+            }
             !ecarte(e, &filtres)
         });
     builder

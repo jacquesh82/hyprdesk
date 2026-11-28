@@ -11,6 +11,12 @@
 //! ne le remplace qu'à la fin. SIGTERM/SIGINT sauvegardent avant de sortir
 //! (unité systemd, Ctrl+C).
 //!
+//! Lancé par hyprdesk, le démon suit son propriétaire (`--owner <pid>`) et
+//! sort avec lui, snapshot sauvegardé ; le hyprdesk suivant le reprend
+//! (`Adopt`) s'il le trouve encore en route. Au démarrage, tout autre
+//! démon d'index de l'utilisateur est arrêté : un seul index, jamais deux
+//! (MLG-377, [`crate::fileindex::processus`]).
+//!
 //! Au repos, aucun fil ne se réveille pour rien : la veille dort sur son
 //! canal d'événements, la maintenance sur une `Condvar` jusqu'à sa
 //! prochaine échéance (sauvegarde, déchargement, rescan périodique) ou
@@ -19,7 +25,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -29,7 +35,7 @@ use tokio::net::{UnixListener, UnixStream};
 
 use crate::fileindex::index::{EntryMeta, Index, KIND_DIR, KIND_FILE, KIND_LINK, Volume};
 use crate::fileindex::proto::{Reply, Request, socket_path};
-use crate::fileindex::{IndexConfig, scan, store, watch};
+use crate::fileindex::{IndexConfig, processus, scan, store, watch};
 
 /// Déchargement de l'index après autant de secondes sans requête.
 const IDLE_UNLOAD_SECS: i64 = 600;
@@ -52,6 +58,11 @@ const MAX_ATTENTE_SECS: u64 = 900;
 /// Actions distinctes gardées pendant le déchargement ; au-delà, un rescan
 /// complet coûte moins que de les rejouer.
 const MAX_EN_ATTENTE: usize = 20_000;
+/// Attente d'un autre démon d'index arrêté au démarrage (il sauvegarde
+/// son snapshot) avant SIGKILL.
+const DELAI_DOUBLON: Duration = Duration::from_secs(10);
+/// Relecture du propriétaire suivi (reprise par un autre hyprdesk).
+const SUIVI_PROPRIETAIRE: Duration = Duration::from_secs(30);
 
 /// État partagé du démon.
 struct Etat {
@@ -97,6 +108,12 @@ struct Etat {
     /// dernière attente.
     sonnette: Mutex<bool>,
     reveil: Condvar,
+    /// Processus hyprdesk dont le démon suit la vie (`--owner`, `Adopt`) ;
+    /// 0 : aucun (lancé à la main, unité systemd).
+    proprietaire: AtomicU32,
+    /// Dossiers sous watch inotify, et leur plafond.
+    nb_veilles: AtomicUsize,
+    plafond_veilles: AtomicUsize,
 }
 
 impl Etat {
@@ -122,6 +139,9 @@ impl Etat {
             veilles: Mutex::new(HashSet::new()),
             sonnette: Mutex::new(false),
             reveil: Condvar::new(),
+            proprietaire: AtomicU32::new(0),
+            nb_veilles: AtomicUsize::new(0),
+            plafond_veilles: AtomicUsize::new(0),
         }
     }
 
@@ -175,11 +195,19 @@ fn epoque() -> i64 {
 /// démarrer le démon a sa réponse en quelques millisecondes, même quand
 /// le snapshot (plusieurs centaines de Mo en mémoire) met des secondes à
 /// se charger sous pression mémoire ; il reçoit `loading` en attendant.
-pub fn run(config: IndexConfig) -> anyhow::Result<()> {
+pub fn run(config: IndexConfig, proprietaire: Option<u32>) -> anyhow::Result<()> {
     let (socket, _verrou) = lier_socket()?;
     let etat = Arc::new(Etat::new(config));
     // chargement du snapshot (ou premier scan) par la maintenance
     etat.a_charger.store(true, Ordering::SeqCst);
+
+    if let Some(pid) = proprietaire.filter(|p| *p > 1) {
+        etat.proprietaire.store(pid, Ordering::SeqCst);
+        let suivi_etat = etat.clone();
+        std::thread::Builder::new()
+            .name("fileindex-owner".into())
+            .spawn(move || suivre_proprietaire(&suivi_etat))?;
+    }
 
     let veille_etat = etat.clone();
     std::thread::Builder::new()
@@ -388,7 +416,9 @@ fn sauvegarder_index(etat: &Etat, idx: &Index) -> bool {
 
 fn boucle_veille(etat: &Arc<Etat>) {
     let perimetre = watch::Perimetre::new(etat.config.roots.clone(), etat.filtres.clone());
-    let mut veilleur = match watch::Veilleur::surveille(perimetre) {
+    let plafond = processus::plafond(etat.config.max_watches, processus::limite_noyau());
+    etat.plafond_veilles.store(plafond, Ordering::Relaxed);
+    let mut veilleur = match watch::Veilleur::surveille(perimetre, plafond) {
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(
@@ -435,6 +465,8 @@ fn boucle_veille(etat: &Arc<Etat>) {
         if veilleur.entretenir(&lot) {
             publier_veilles(etat, &veilleur);
         }
+        etat.nb_veilles
+            .store(veilleur.nb_veilles(), Ordering::Relaxed);
         appliquer_lot(etat, lot);
     }
 }
@@ -449,6 +481,36 @@ fn publier_veilles(etat: &Etat, veilleur: &watch::Veilleur) {
         .cloned()
         .collect();
     *etat.veilles.lock().unwrap_or_else(|e| e.into_inner()) = veillees;
+    etat.nb_veilles
+        .store(veilleur.nb_veilles(), Ordering::Relaxed);
+}
+
+/// Suit la vie du propriétaire : à sa mort (et sans reprise par un autre
+/// hyprdesk entre-temps), sauvegarde puis sortie — l'index ne survit pas à
+/// la session qui l'a lancé.
+fn suivre_proprietaire(etat: &Arc<Etat>) {
+    loop {
+        let pid = etat.proprietaire.load(Ordering::SeqCst);
+        if pid == 0 {
+            return;
+        }
+        if processus::attendre_fin(pid, SUIVI_PROPRIETAIRE) == processus::Fin::Vivante {
+            continue;
+        }
+        // repris entre-temps : on suit le nouveau
+        if etat.proprietaire.load(Ordering::SeqCst) != pid {
+            continue;
+        }
+        tracing::info!(
+            "{}",
+            crate::tr!(
+                "hyprdesk (pid {pid}) arrêté : sauvegarde de l'index et sortie",
+                pid = pid
+            )
+        );
+        sauvegarder(etat);
+        std::process::exit(0);
+    }
 }
 
 /// Index déchargé (inactivité) : garde les actions pour le rechargement
@@ -585,6 +647,16 @@ fn vol_de(config: &IndexConfig, p: &Path) -> Option<u8> {
 // ——————————————————————— maintenance ———————————————————————
 
 fn boucle_maintenance(etat: &Arc<Etat>) {
+    // un seul index : les autres démons de l'utilisateur (autre session,
+    // orphelin, ancien binaire) s'arrêtent, snapshot sauvegardé, avant
+    // que celui-ci ne charge le sien
+    let n = processus::ecarter_doublons(std::process::id(), DELAI_DOUBLON);
+    if n > 0 {
+        tracing::info!(
+            "{}",
+            crate::tr!("{n} autre(s) démon(s) d'index arrêté(s)", n = n)
+        );
+    }
     while !etat.stop.load(Ordering::SeqCst) {
         // snapshot à charger : démarrage, ou requête après déchargement
         if etat.a_charger.swap(false, Ordering::SeqCst) {
@@ -784,6 +856,13 @@ fn traiter(etat: &Arc<Etat>, req: Request) -> Reply {
             etat.reveiller();
             Reply::Ok
         }
+        Request::Adopt { owner } => {
+            // un démon sans propriétaire (lancé à la main, systemd) le reste
+            if owner > 1 && etat.proprietaire.load(Ordering::SeqCst) != 0 {
+                etat.proprietaire.store(owner, Ordering::SeqCst);
+            }
+            Reply::Ok
+        }
     }
 }
 
@@ -846,6 +925,12 @@ fn statut_json(etat: &Arc<Etat>) -> String {
         "snapshot": store::snapshot_path().display().to_string(),
         "snapshot_size": taille_snapshot,
         "pid": std::process::id(),
+        "proprietaire": match etat.proprietaire.load(Ordering::Relaxed) {
+            0 => serde_json::Value::Null,
+            p => json!(p),
+        },
+        "surveillances": etat.nb_veilles.load(Ordering::Relaxed),
+        "plafond_surveillances": etat.plafond_veilles.load(Ordering::Relaxed),
     })
     .to_string()
 }
@@ -946,6 +1031,28 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn reprise_par_un_autre_hyprdesk() {
+        let etat = Arc::new(etat_test());
+        // sans propriétaire (lancé à la main) : le reste
+        assert!(matches!(
+            traiter(&etat, Request::Adopt { owner: 42 }),
+            Reply::Ok
+        ));
+        assert_eq!(etat.proprietaire.load(Ordering::SeqCst), 0);
+        assert!(statut_json(&etat).contains("\"proprietaire\":null"));
+        // lancé par hyprdesk : suit le nouveau
+        etat.proprietaire.store(7, Ordering::SeqCst);
+        traiter(&etat, Request::Adopt { owner: 42 });
+        assert_eq!(etat.proprietaire.load(Ordering::SeqCst), 42);
+        // init n'est pas un propriétaire
+        traiter(&etat, Request::Adopt { owner: 1 });
+        assert_eq!(etat.proprietaire.load(Ordering::SeqCst), 42);
+        let v: serde_json::Value = serde_json::from_str(&statut_json(&etat)).expect("json");
+        assert_eq!(v["proprietaire"], 42);
+        assert!(v["surveillances"].is_u64());
     }
 
     #[test]

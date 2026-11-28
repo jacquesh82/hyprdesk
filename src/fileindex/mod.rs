@@ -16,6 +16,7 @@
 // arrivent avec le démon.
 pub mod daemon;
 pub mod index;
+pub mod processus;
 pub mod proto;
 pub mod scan;
 pub mod store;
@@ -43,6 +44,10 @@ pub struct IndexConfig {
     /// Secondes entre deux rescans de sûreté (inotify peut rater des
     /// événements sur FUSE/NTFS ou saturer `max_user_watches`).
     pub interval: u64,
+    /// Plafond de surveillances inotify (0 : la moitié de
+    /// `max_user_watches`, voir [`processus::plafond`]) ; au-delà, le reste
+    /// des racines passe au rescan périodique.
+    pub max_watches: u64,
 }
 
 /// Rescan de sûreté toutes les six heures par défaut.
@@ -71,6 +76,7 @@ impl Default for IndexConfig {
             exclude_cat: Vec::new(),
             max_size: 0,
             interval: DEFAULT_INTERVAL_SECS,
+            max_watches: 0,
         }
     }
 }
@@ -90,6 +96,7 @@ impl IndexConfig {
         c.exclude_cat = g.index_exclude_cat.clone();
         c.max_size = g.index_max_size;
         c.interval = g.index_interval;
+        c.max_watches = g.index_max_watches;
         c
     }
 
@@ -194,6 +201,7 @@ mod tests {
             exclude_cat: vec!["vidéos".into()],
             max_size: 512,
             interval: 1,
+            max_watches: 0,
         };
         let ex = c.excludes();
         assert!(ex.contains(&".git".to_string()));

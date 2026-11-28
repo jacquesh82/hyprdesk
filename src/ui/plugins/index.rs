@@ -43,6 +43,10 @@ pub struct StatusView {
     pub snapshot: String,
     /// Taille du snapshot sur disque (octets).
     pub snapshot_size: u64,
+    /// Dossiers sous watch inotify et leur plafond (0 : démon antérieur
+    /// qui ne les annonce pas).
+    pub watches: u64,
+    pub watch_cap: u64,
 }
 
 pub fn parse_status(json: &str) -> Option<StatusView> {
@@ -67,6 +71,8 @@ pub fn parse_status(json: &str) -> Option<StatusView> {
         watched: v["veilles"].as_array().map(|a| a.len()).unwrap_or(0),
         snapshot: v["snapshot"].as_str().unwrap_or_default().to_string(),
         snapshot_size: v["snapshot_size"].as_u64().unwrap_or(0),
+        watches: v["surveillances"].as_u64().unwrap_or(0),
+        watch_cap: v["plafond_surveillances"].as_u64().unwrap_or(0),
     })
 }
 
@@ -317,6 +323,20 @@ impl App {
                         text(crate::tr!(
                             "Sans veille inotify sur {n} racine(s) : le rescan périodique les couvre.",
                             n = st.volumes.len() - st.watched
+                        ))
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0))
+                        .color(dim),
+                    );
+                }
+                // Coût de la veille : les surveillances inotify sont
+                // partagées avec toute la session (MLG-377).
+                if st.watch_cap > 0 {
+                    col = col.push(
+                        text(crate::tr!(
+                            "Veille inotify : {n} dossiers sur {m} au plus (index.max_watches)",
+                            n = crate::fileindex::processus::fmt_nombre(st.watches as usize),
+                            m = crate::fileindex::processus::fmt_nombre(st.watch_cap as usize)
                         ))
                         .font(self.font)
                         .size(crate::ui::tokens::ts(12.0))
@@ -932,6 +952,11 @@ mod tests {
         assert_eq!(st.watched, 1);
         assert_eq!(st.snapshot, "/cache/hyprdesk/index/snapshot.bin");
         assert_eq!(st.snapshot_size, 4321);
+        // démon antérieur : pas de compte de veille annoncé
+        assert_eq!((st.watches, st.watch_cap), (0, 0));
+        let j2 = r#"{"phase":"pret","surveillances":1200,"plafond_surveillances":262144}"#;
+        let st2 = parse_status(j2).expect("statut");
+        assert_eq!((st2.watches, st2.watch_cap), (1200, 262_144));
     }
 
     #[test]
