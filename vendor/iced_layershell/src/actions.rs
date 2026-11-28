@@ -20,6 +20,10 @@ pub struct IcedXdgWindowSettings {
     pub size: Option<(u32, u32)>,
     /// Request client-side decorations instead of the default server-side mode.
     pub client_side_decorations: bool,
+    /// hyprdesk (MLG-434) : handle xdg-foreign v2 de la fenêtre parente.
+    pub parent_handle: Option<String>,
+    /// hyprdesk (MLG-434) : modale pour son parent (xdg-dialog v1).
+    pub modal: bool,
 }
 
 impl From<IcedXdgWindowSettings> for NewXdgWindowSettings {
@@ -29,6 +33,8 @@ impl From<IcedXdgWindowSettings> for NewXdgWindowSettings {
             app_id: val.app_id,
             size: val.size,
             client_side_decorations: val.client_side_decorations,
+            parent_handle: val.parent_handle,
+            modal: val.modal,
         }
     }
 }

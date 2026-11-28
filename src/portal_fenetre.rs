@@ -1,0 +1,280 @@
+//! Fenêtre de dialogue du portail (MLG-434) : le mécanisme commun à tous les
+//! dialogues que hyprdesk sert pour xdg-desktop-portal (FileChooser,
+//! Wallpaper, Background, et ceux à venir : Access, AppChooser, Print…).
+//!
+//! Un dialogue est une vraie fenêtre `xdg_toplevel`, pas un calque
+//! wlr-layer-shell : Hyprland la déplace (Alt + glisser, `movewindow`), elle
+//! flotte, centrée sur l'application. Elle est rattachée à la fenêtre de
+//! l'application (`parent_window` du portail : `wayland:<handle>` importé par
+//! xdg-foreign v2) et modale pour elle seule (xdg-dialog v1) ; les autres
+//! fenêtres restent utilisables.
+//!
+//! Un dialogue naît ainsi, dans le démon comme dans le socle
+//! `hyprdesk-portal` (iced_layershell ouvre ses fenêtres xdg à côté de ses
+//! calques) :
+//!
+//! ```ignore
+//! poser_règle();
+//! Task::done(Msg::NewBaseWindow { settings: réglages(titre, taille, &parent), id })
+//! ```
+//!
+//! Sans parent `wayland:` (`x11:`, rien, ou un portail sans `parent_window`
+//! comme Background), [`centre_sur`] et [`déplacer_lua`] placent la fenêtre
+//! au centre de celle de l'application, trouvée par [`géométrie_de`].
+
+use iced_layershell::actions::IcedXdgWindowSettings;
+use serde_json::Value;
+
+/// Classe (`app_id`) de toutes les fenêtres de dialogue : une seule règle de
+/// fenêtre de Hyprland les tient.
+pub const CLASSE: &str = "hyprdesk-dialog";
+
+/// La fenêtre de l'application qui demande, telle que le portail la décrit
+/// (`parent_window`, spec « Window Identifiers »).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Parent {
+    /// Aucune fenêtre donnée (chaîne vide, ou forme inconnue).
+    Aucun,
+    /// `wayland:<handle>` : handle exporté par l'application (xdg-foreign v2).
+    Wayland(String),
+    /// `x11:<XID en hexadécimal>` : fenêtre XWayland.
+    X11(u32),
+}
+
+impl Parent {
+    pub fn parse(parent_window: &str) -> Parent {
+        let s = parent_window.trim();
+        if let Some(h) = s.strip_prefix("wayland:") {
+            let h = h.trim();
+            if h.is_empty() {
+                Parent::Aucun
+            } else {
+                Parent::Wayland(h.to_string())
+            }
+        } else if let Some(x) = s.strip_prefix("x11:") {
+            let x = x.trim();
+            let x = x
+                .strip_prefix("0x")
+                .or_else(|| x.strip_prefix("0X"))
+                .unwrap_or(x);
+            match u32::from_str_radix(x, 16) {
+                Ok(id) if id != 0 => Parent::X11(id),
+                _ => Parent::Aucun,
+            }
+        } else {
+            Parent::Aucun
+        }
+    }
+
+    /// Le handle xdg-foreign à importer, pour un parent `wayland:`.
+    pub fn handle(&self) -> Option<&str> {
+        match self {
+            Parent::Wayland(h) => Some(h),
+            _ => None,
+        }
+    }
+}
+
+/// Les réglages de la fenêtre d'un dialogue : classe commune, titre propre,
+/// taille de la carte, décorations du serveur (bordure, coins et ombre de
+/// Hyprland, comme toute fenêtre), parent importé et modalité. Modale
+/// seulement avec un parent : sans lui, rien à bloquer.
+pub fn réglages(titre: &str, taille: (u32, u32), parent: &Parent) -> IcedXdgWindowSettings {
+    let parent_handle = parent.handle().map(str::to_string);
+    IcedXdgWindowSettings {
+        title: Some(titre.to_string()),
+        app_id: Some(CLASSE.to_string()),
+        size: Some(taille),
+        client_side_decorations: false,
+        modal: parent_handle.is_some(),
+        parent_handle,
+    }
+}
+
+/// La règle de fenêtre des dialogues : flottants, centrés (Hyprland centre
+/// sur l'écran ; [`déplacer_lua`] recentre sur l'application au besoin).
+/// Idempotente : l'ancienne règle est retirée avant d'être reposée (un
+/// rechargement de la configuration de Hyprland l'efface).
+pub fn règle_lua() -> String {
+    format!(
+        "if __hyprdesk_dialog then pcall(function() __hyprdesk_dialog:set_enabled(false) end) end\n\
+         __hyprdesk_dialog = hl.window_rule({{ name = \"hyprdesk-dialog\", \
+         match = {{ class = \"^({CLASSE})$\" }}, float = true, center = true }})\n"
+    )
+}
+
+/// Pose la règle (bloquant, court) : à appeler avant d'ouvrir un dialogue.
+/// Hors Hyprland, rien : la fenêtre s'ouvre là où le compositeur la met.
+pub fn poser_règle() {
+    if let Err(e) = hyprpanel_core::ipc::eval(&règle_lua()) {
+        tracing::debug!("règle des dialogues non posée : {e}");
+    }
+}
+
+/// Position et taille (logiques) d'une fenêtre de `hyprctl clients -j`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Géométrie {
+    pub x: i32,
+    pub y: i32,
+    pub largeur: i32,
+    pub hauteur: i32,
+}
+
+/// La fenêtre de l'application : par son pid d'abord (appelant du bus), puis
+/// par sa classe (`app_id`, ou son dernier segment, casse ignorée, comme
+/// `filechooser::screen_of`). La plus récemment focalisée l'emporte ; les
+/// dialogues de hyprdesk eux-mêmes sont écartés.
+pub fn géométrie_de(clients: &Value, app_id: &str, pid: Option<u32>) -> Option<Géométrie> {
+    let list = clients.as_array()?;
+    let id = app_id.trim().trim_end_matches(".desktop").to_lowercase();
+    let last = id.rsplit('.').next().unwrap_or(&id).to_string();
+    let visibles = list.iter().filter(|c| {
+        c["mapped"].as_bool().unwrap_or(true)
+            && !c["hidden"].as_bool().unwrap_or(false)
+            && c["class"].as_str() != Some(CLASSE)
+    });
+    let par_pid = |c: &&Value| pid.is_some_and(|p| c["pid"].as_i64() == Some(i64::from(p)));
+    let par_classe = |c: &&Value| {
+        !id.is_empty()
+            && c["class"]
+                .as_str()
+                .or(c["initialClass"].as_str())
+                .map(str::to_lowercase)
+                .is_some_and(|k| k == id || k == last)
+    };
+    let récente = |c: &&Value| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX);
+    let choisie = visibles
+        .clone()
+        .filter(par_pid)
+        .min_by_key(récente)
+        .or_else(|| visibles.filter(par_classe).min_by_key(récente))?;
+    let pair = |k: &str| -> Option<(i32, i32)> {
+        let a = choisie[k].as_array()?;
+        Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))
+    };
+    let (x, y) = pair("at")?;
+    let (largeur, hauteur) = pair("size")?;
+    Some(Géométrie {
+        x,
+        y,
+        largeur,
+        hauteur,
+    })
+}
+
+/// Coin haut-gauche d'une fenêtre de `taille` centrée sur `parent`.
+pub fn centre_sur(parent: Géométrie, taille: (u32, u32)) -> (i32, i32) {
+    let (w, h) = (taille.0 as i32, taille.1 as i32);
+    (
+        parent.x + (parent.largeur - w) / 2,
+        parent.y + (parent.hauteur - h) / 2,
+    )
+}
+
+/// Le dispatcher qui pose la fenêtre `adresse` en `(x, y)` (coordonnées
+/// globales de Hyprland).
+pub fn déplacer_lua(adresse: &str, (x, y): (i32, i32)) -> String {
+    format!(
+        "hl.dsp.window.move({{ x = {x}, y = {y}, window = \"address:{}\" }})",
+        hyprpanel_core::ipc::lua_escape(adresse)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parent_du_portail() {
+        assert_eq!(Parent::parse(""), Parent::Aucun);
+        assert_eq!(
+            Parent::parse("wayland:7f3a-handle"),
+            Parent::Wayland("7f3a-handle".into())
+        );
+        assert_eq!(Parent::parse("wayland:"), Parent::Aucun);
+        assert_eq!(Parent::parse("x11:3a00004"), Parent::X11(0x3a0_0004));
+        assert_eq!(Parent::parse("x11:0x3a00004"), Parent::X11(0x3a0_0004));
+        assert_eq!(Parent::parse("x11:zz"), Parent::Aucun);
+        assert_eq!(Parent::parse("x11:0"), Parent::Aucun);
+        assert_eq!(Parent::parse("mir:1"), Parent::Aucun);
+        assert_eq!(Parent::Wayland("h".into()).handle(), Some("h"));
+        assert_eq!(Parent::X11(1).handle(), None);
+    }
+
+    #[test]
+    fn réglages_d_un_dialogue() {
+        let r = réglages("Ouvrir", (900, 600), &Parent::parse("wayland:abc"));
+        assert_eq!(r.app_id.as_deref(), Some(CLASSE));
+        assert_eq!(r.title.as_deref(), Some("Ouvrir"));
+        assert_eq!(r.size, Some((900, 600)));
+        assert_eq!(r.parent_handle.as_deref(), Some("abc"));
+        assert!(r.modal && !r.client_side_decorations);
+        // Sans parent wayland : ni import, ni modalité.
+        for p in ["", "x11:3a00004"] {
+            let r = réglages("Fond", (560, 400), &Parent::parse(p));
+            assert_eq!(r.parent_handle, None);
+            assert!(!r.modal);
+        }
+    }
+
+    #[test]
+    fn règle_des_dialogues() {
+        let l = règle_lua();
+        assert!(l.contains("class = \"^(hyprdesk-dialog)$\""));
+        assert!(l.contains("float = true") && l.contains("center = true"));
+        // Reposée sans s'empiler : l'ancienne est retirée d'abord.
+        assert!(l.find("set_enabled(false)") < l.find("hl.window_rule"));
+    }
+
+    fn clients() -> Value {
+        serde_json::json!([
+            {"class": "kitty", "pid": 10, "at": [0, 0], "size": [800, 600],
+             "focusHistoryID": 0, "mapped": true, "hidden": false},
+            {"class": "org.mozilla.firefox", "pid": 20, "at": [1920, 40], "size": [1600, 1000],
+             "focusHistoryID": 3, "mapped": true, "hidden": false},
+            {"class": "org.mozilla.firefox", "pid": 20, "at": [100, 100], "size": [1000, 800],
+             "focusHistoryID": 1, "mapped": true, "hidden": false},
+            {"class": "brave-browser", "pid": 30, "at": [5, 5], "size": [10, 10],
+             "focusHistoryID": 2, "mapped": true, "hidden": true},
+            {"class": "hyprdesk-dialog", "pid": 40, "at": [0, 0], "size": [10, 10],
+             "focusHistoryID": 0, "mapped": true, "hidden": false}
+        ])
+    }
+
+    #[test]
+    fn fenêtre_de_l_application() {
+        let c = clients();
+        // Par la classe (dernier segment aussi), la plus récente d'abord.
+        let g = géométrie_de(&c, "org.mozilla.firefox", None).unwrap();
+        assert_eq!((g.x, g.y, g.largeur, g.hauteur), (100, 100, 1000, 800));
+        assert_eq!(géométrie_de(&c, "Firefox.desktop", None), None);
+        assert_eq!(
+            géométrie_de(&c, "kitty.desktop", None).map(|g| g.largeur),
+            Some(800)
+        );
+        // Par le pid avant la classe.
+        assert_eq!(géométrie_de(&c, "kitty", Some(20)).map(|g| g.x), Some(100));
+        // Masquée, inconnue, ou un dialogue de hyprdesk : rien.
+        assert_eq!(géométrie_de(&c, "brave-browser", None), None);
+        assert_eq!(géométrie_de(&c, "", None), None);
+        assert_eq!(géométrie_de(&c, CLASSE, Some(40)), None);
+        assert_eq!(géométrie_de(&Value::Null, "kitty", None), None);
+    }
+
+    #[test]
+    fn centrée_sur_l_application() {
+        let p = Géométrie {
+            x: 100,
+            y: 100,
+            largeur: 1000,
+            hauteur: 800,
+        };
+        assert_eq!(centre_sur(p, (600, 400)), (300, 300));
+        // Plus grande que l'application : déborde également des deux côtés.
+        assert_eq!(centre_sur(p, (1200, 800)), (0, 100));
+        assert_eq!(
+            déplacer_lua("0xabc", (300, 300)),
+            "hl.dsp.window.move({ x = 300, y = 300, window = \"address:0xabc\" })"
+        );
+    }
+}

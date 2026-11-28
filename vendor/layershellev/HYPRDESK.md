@@ -14,6 +14,17 @@ appliqués dans `src/lib.rs`). L'original laissait l'`app_id` vide : les règles
 Hyprland ne pouvaient pas reconnaître la fenêtre d'aperçu du Panorama
 (app_id `hyprdesk-panorama-preview`, flottante et centrée, MLG-164).
 
+Ajout : dialogues rattachés et modaux (MLG-434). `NewXdgWindowSettings` porte
+`parent_handle` (handle xdg-foreign v2 que l'application a exporté, le
+`wayland:<handle>` d'un portail) et `modal`. `src/lib.rs` lie, s'ils sont
+annoncés, `zxdg_importer_v2` et `xdg_wm_dialog_v1` ; à la création de la
+fenêtre, `import_toplevel(handle).set_parent_of(surface)` et
+`get_xdg_dialog(toplevel).set_modal()`, objets gardés avec le toplevel
+(`DialogLinks`) et détruits avant lui. Sans ces protocoles, la fenêtre s'ouvre
+sans parent ni modalité. Les dialogues du portail de hyprdesk (cartes du
+dialogue de fichiers, Wallpaper, Background) deviennent ainsi de vraies
+fenêtres, déplaçables par Hyprland.
+
 Ajout : rappel de trame perdu (`FRAME_STALL` dans `src/lib.rs`). Une surface
 attend le rappel `wl_surface.frame` avant de redessiner ; Hyprland ne répond pas
 toujours à un rappel demandé pendant que l'écran est éteint (DPMS) ou la session

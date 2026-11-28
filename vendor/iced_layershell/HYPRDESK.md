@@ -40,6 +40,10 @@ Ajout : `title` et `app_id` dans `IcedXdgWindowSettings`
 vendor/layershellev/HYPRDESK.md). L'original imposait un titre vide et ne
 dérivait plus `Copy` faute de chaînes (MLG-164).
 
+Ajout : `parent_handle` et `modal` dans `IcedXdgWindowSettings`, transmis à
+layershellev (parent xdg-foreign, modalité xdg-dialog : dialogues du portail
+rattachés à l'application, MLG-434).
+
 ## Origine
 
 - Archive de départ : `iced_layershell-0.19.1.crate`, https://static.crates.io/crates/iced_layershell/iced_layershell-0.19.1.crate

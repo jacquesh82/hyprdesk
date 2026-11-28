@@ -73,6 +73,7 @@ pub mod policy;
 pub mod polkit;
 pub mod portal;
 pub mod portal_carte;
+pub mod portal_fenetre;
 pub mod portal_socle;
 pub mod processes;
 pub mod procfs;

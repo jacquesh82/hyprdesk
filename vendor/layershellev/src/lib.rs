@@ -213,6 +213,14 @@ use wayland_protocols::xdg::decoration::zv1::client::{
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
 };
+// hyprdesk (MLG-434) : dialogues du portail rattachés à la fenêtre de
+// l'application (xdg-foreign v2) et modaux pour elle (xdg-dialog v1).
+use wayland_protocols::xdg::dialog::v1::client::{
+    xdg_dialog_v1::XdgDialogV1, xdg_wm_dialog_v1::XdgWmDialogV1,
+};
+use wayland_protocols::xdg::foreign::zv2::client::{
+    zxdg_imported_v2::ZxdgImportedV2, zxdg_importer_v2::ZxdgImporterV2,
+};
 
 pub use calloop;
 use calloop::{
@@ -332,6 +340,25 @@ impl ZxdgOutputInfo {
 /// This is the unit, binding to per screen.
 /// Because layer_shell is so unique, on surface bind to only one
 /// wl_output, only one buffer, only one output, so it will store
+/// hyprdesk (MLG-434) : liens d'une fenêtre de dialogue — parent importé
+/// (xdg-foreign) et objet de dialogue (xdg-dialog), détruits avec elle.
+#[derive(Debug, Default)]
+struct DialogLinks {
+    imported: Option<ZxdgImportedV2>,
+    dialog: Option<XdgDialogV1>,
+}
+
+impl DialogLinks {
+    fn destroy(&self) {
+        if let Some(dialog) = &self.dialog {
+            dialog.destroy();
+        }
+        if let Some(imported) = &self.imported {
+            imported.destroy();
+        }
+    }
+}
+
 /// includes the information of ZxdgOutput, size, and layer_shell
 ///
 /// and it can set a binding, you to store the related data. like
@@ -341,7 +368,14 @@ impl ZxdgOutputInfo {
 enum Shell {
     LayerShell(ZwlrLayerSurfaceV1),
     PopUp((XdgPopup, XdgSurface)),
-    XdgTopLevel((XdgToplevel, XdgSurface, Option<ZxdgToplevelDecorationV1>)),
+    XdgTopLevel(
+        (
+            XdgToplevel,
+            XdgSurface,
+            Option<ZxdgToplevelDecorationV1>,
+            DialogLinks,
+        ),
+    ),
     InputPanel(#[allow(unused)] ZwpInputPanelSurfaceV1),
 }
 
@@ -366,7 +400,7 @@ impl PartialEq<XdgPopup> for Shell {
 impl PartialEq<XdgSurface> for Shell {
     fn eq(&self, other: &XdgSurface) -> bool {
         match self {
-            Self::PopUp((_, surface)) | Self::XdgTopLevel((_, surface, _)) => surface == other,
+            Self::PopUp((_, surface)) | Self::XdgTopLevel((_, surface, _, _)) => surface == other,
             _ => false,
         }
     }
@@ -374,7 +408,7 @@ impl PartialEq<XdgSurface> for Shell {
 impl PartialEq<XdgToplevel> for Shell {
     fn eq(&self, other: &XdgToplevel) -> bool {
         match self {
-            Self::XdgTopLevel((level, _, _)) => level == other,
+            Self::XdgTopLevel((level, _, _, _)) => level == other,
             _ => false,
         }
     }
@@ -386,7 +420,8 @@ impl Shell {
                 popup.destroy();
                 xdg_surface.destroy();
             }
-            Self::XdgTopLevel((top_level, xdg_surface, decoration)) => {
+            Self::XdgTopLevel((top_level, xdg_surface, decoration, links)) => {
+                links.destroy();
                 if let Some(decoration) = decoration {
                     decoration.destroy();
                 }
@@ -400,7 +435,7 @@ impl Shell {
 
     fn top_level(&self) -> Option<XdgToplevel> {
         match self {
-            Self::XdgTopLevel((level, _, _)) => Some(level.clone()),
+            Self::XdgTopLevel((level, _, _, _)) => Some(level.clone()),
             _ => None,
         }
     }
@@ -1009,6 +1044,8 @@ pub struct WindowState<T> {
     text_inputs: Vec<ZwpTextInputV3>,
 
     xdg_decoration_manager: Option<ZxdgDecorationManagerV1>,
+    xdg_importer: Option<ZxdgImporterV2>,
+    xdg_dialog_manager: Option<XdgWmDialogV1>,
 
     ime_purpose: ImePurpose,
     ime_allowed: bool,
@@ -1557,6 +1594,8 @@ impl<T> Default for WindowState<T> {
             ime_allowed: false,
 
             xdg_decoration_manager: None,
+            xdg_importer: None,
+            xdg_dialog_manager: None,
         }
     }
 }
@@ -2174,6 +2213,12 @@ delegate_noop!(@<T> WindowState<T>: ignore ZwpInputPanelV1);
 
 delegate_noop!(@<T> WindowState<T>: ignore ZxdgDecorationManagerV1);
 delegate_noop!(@<T> WindowState<T>: ignore ZxdgToplevelDecorationV1);
+delegate_noop!(@<T> WindowState<T>: ignore ZxdgImporterV2);
+// `destroyed` : le parent est parti, le lien tombe ; l'objet est détruit avec
+// la fenêtre (la fermeture du dialogue suit le départ de l'application).
+delegate_noop!(@<T> WindowState<T>: ignore ZxdgImportedV2);
+delegate_noop!(@<T> WindowState<T>: ignore XdgWmDialogV1);
+delegate_noop!(@<T> WindowState<T>: ignore XdgDialogV1);
 
 impl<T: 'static> WindowState<T> {
     /// build a new WindowState
@@ -2231,6 +2276,10 @@ impl<T: 'static> WindowState<T> {
             .ok();
 
         self.xdg_decoration_manager = decoration_manager;
+        // hyprdesk (MLG-434) : facultatifs — sans eux, la fenêtre s'ouvre
+        // sans parent ni modalité.
+        self.xdg_importer = globals.bind::<ZxdgImporterV2, _, _>(&qh, 1..=1, ()).ok();
+        self.xdg_dialog_manager = globals.bind::<XdgWmDialogV1, _, _>(&qh, 1..=1, ()).ok();
 
         let fractional_scale_manager = globals
             .bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ())
@@ -2479,6 +2528,8 @@ impl<T: 'static> WindowState<T> {
         let wmbase = self.wmbase.take().unwrap();
         let viewporter = self.viewporter.take();
         let zxdg_decoration_manager = self.xdg_decoration_manager.take();
+        let xdg_importer = self.xdg_importer.take();
+        let xdg_dialog_manager = self.xdg_dialog_manager.take();
 
         let cursor_update_context = CursorUpdateContext {
             cursor_manager,
@@ -2856,6 +2907,8 @@ impl<T: 'static> WindowState<T> {
                                 app_id,
                                 size,
                                 client_side_decorations,
+                                parent_handle,
+                                modal,
                             },
                             id,
                             info,
@@ -2884,6 +2937,25 @@ impl<T: 'static> WindowState<T> {
                             } else {
                                 None
                             };
+                            // hyprdesk (MLG-434) : parent exporté par
+                            // l'application (`wayland:<handle>` du portail),
+                            // posé avant la première validation.
+                            let imported = match (&xdg_importer, parent_handle) {
+                                (Some(importer), Some(handle)) if !handle.is_empty() => {
+                                    let imported = importer.import_toplevel(handle, &qh, ());
+                                    imported.set_parent_of(&wl_surface);
+                                    Some(imported)
+                                }
+                                _ => None,
+                            };
+                            let dialog = match &xdg_dialog_manager {
+                                Some(manager) if modal => {
+                                    let dialog = manager.get_xdg_dialog(&toplevel, &qh, ());
+                                    dialog.set_modal();
+                                    Some(dialog)
+                                }
+                                _ => None,
+                            };
                             let mut fractional_scale = None;
                             if let Some(ref fractional_scale_manager) = fractional_scale_manager {
                                 fractional_scale =
@@ -2904,7 +2976,12 @@ impl<T: 'static> WindowState<T> {
                                     qh.clone(),
                                     connection.display(),
                                     wl_surface,
-                                    Shell::XdgTopLevel((toplevel, wl_xdg_surface, decoration)),
+                                    Shell::XdgTopLevel((
+                                        toplevel,
+                                        wl_xdg_surface,
+                                        decoration,
+                                        DialogLinks { imported, dialog },
+                                    )),
                                 )
                                 .size(size.unwrap_or((300, 300)))
                                 .viewport(viewport)

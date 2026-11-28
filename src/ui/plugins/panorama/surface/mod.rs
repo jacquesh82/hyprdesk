@@ -2447,6 +2447,7 @@ impl App {
                     app_id: Some(PREVIEW_APP_ID.into()),
                     size: Some((w, h)),
                     client_side_decorations: false,
+                    ..Default::default()
                 },
                 id: win,
             },

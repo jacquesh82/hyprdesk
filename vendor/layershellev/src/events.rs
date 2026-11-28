@@ -146,6 +146,11 @@ pub struct NewXdgWindowSettings {
     pub size: Option<(u32, u32)>,
     /// Request client-side decorations instead of the default server-side mode.
     pub client_side_decorations: bool,
+    /// hyprdesk (MLG-434) : handle xdg-foreign v2 de la fenêtre parente
+    /// (`wayland:<handle>` d'un portail, sans le préfixe).
+    pub parent_handle: Option<String>,
+    /// hyprdesk (MLG-434) : modale pour son parent (xdg-dialog v1).
+    pub modal: bool,
 }
 
 /// input panel settings to create a new input panel surface
