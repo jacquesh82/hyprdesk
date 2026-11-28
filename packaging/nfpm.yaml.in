@@ -226,6 +226,7 @@ overrides:
       - poppler-utils
       - x11-xserver-utils
       - ffmpegthumbnailer
+      - "firefox-esr | firefox"
       - mpv
       - tesseract-ocr
       - tesseract-ocr-fra
@@ -288,6 +289,7 @@ overrides:
       - poppler-utils
       - xrdb
       - ffmpegthumbnailer
+      - firefox
       - mpv
       - tesseract
       - tesseract-langpack-fra
@@ -358,6 +360,7 @@ overrides:
       - "poppler: Coup d'œil, première page des PDF (pdftoppm)"
       - "xorg-xrdb: applications X11 à l'échelle des écrans (Xft.dpi, curseur)"
       - "ffmpegthumbnailer: Coup d'œil, vignette des vidéos"
+      - "firefox: Coup d'œil, rendu des pages HTML"
       - "mpv: fond vidéo fluide de l'écran de connexion"
       - "tesseract: Texte en direct, copier le texte d'une capture (OCR)"
       - "tesseract-data-fra: Texte en direct, français"

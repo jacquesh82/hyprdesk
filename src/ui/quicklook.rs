@@ -75,6 +75,17 @@ pub struct QuickLook {
     pub fenetre: bool,
     /// Rendus demandés : celui en cours (indicateur), les périmés ignorés.
     pub rendus: ql::Rendus,
+    /// Page HTML : sa source colorée montrée au lieu de son rendu (bouton
+    /// « Source », MLG-436) ; revient au rendu au fichier suivant.
+    pub source: bool,
+}
+
+/// Une page HTML rendue (MLG-436) : la capture de toute sa hauteur.
+#[derive(Debug, Clone)]
+pub struct Page {
+    pub image: image::Handle,
+    /// La page dépasse `ql::PAGE_MAX_H` : son début seul est montré.
+    pub truncated: bool,
 }
 
 /// Ce que la carte montre d'un chemin.
@@ -97,6 +108,8 @@ pub struct Content {
     pub default_app: Option<String>,
     /// Son ou vidéo : ce qu'en dit `ffprobe`.
     pub media: Option<ql::MediaInfo>,
+    /// Page HTML : son rendu ; `body` garde la source colorée.
+    pub page: Option<Page>,
 }
 
 #[derive(Debug, Clone)]
@@ -143,6 +156,8 @@ pub enum QlMsg {
     /// Ctrl + Entrée ou « Afficher dans le dossier » : le gestionnaire de
     /// fichiers, le fichier sélectionné (MLG-369), puis la carte se ferme.
     Reveal,
+    /// Page HTML : bouton « Source » ou « Page » (MLG-436).
+    Source,
 }
 
 pub(super) fn tilde(p: &Path) -> String {
@@ -184,6 +199,7 @@ pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
         mime: None,
         default_app: None,
         media: None,
+        page: None,
     };
     let Ok(meta) = std::fs::metadata(path) else {
         c.body = Body::Missing;
@@ -271,6 +287,29 @@ pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
         }
         _ => Body::Facts,
     };
+    // Une page HTML (MLG-436) : son rendu par Firefox ; la source colorée
+    // reste lue (bouton « Source »), et montrée si Firefox manque.
+    if meta.is_file() && ql::is_html(&c.name, c.mime.as_deref()) {
+        let present = crate::launch::executable;
+        match ql::page_missing_note(present) {
+            Some(note) => c.note = Some(note),
+            None => {
+                c.page = render_page(path, &meta);
+                if c.page.is_none() {
+                    c.note = Some(crate::tr!(
+                        "Aperçu indisponible : {outil} n'a pas pu lire ce fichier.",
+                        outil = ql::PAGE_TOOL
+                    ));
+                }
+            }
+        }
+        if c.page.as_ref().is_some_and(|p| p.truncated) {
+            c.note = Some(crate::tr!(
+                "Page longue : ses {px} premiers pixels sont montrés.",
+                px = ql::PAGE_MAX_H
+            ));
+        }
+    }
     if matches!(c.body, Body::Facts | Body::Dir(_) | Body::Audio(None)) {
         c.icon = crate::launch::file_image(path, icon_theme, ICON);
     }
@@ -302,7 +341,63 @@ pub fn fiche(path: &Path, icon_theme: Option<&str>, note: String) -> Content {
         mime: None,
         default_app: None,
         media: None,
+        page: None,
     }
+}
+
+/// Temps laissé à Firefox pour rendre une page (profil neuf compris).
+const PAGE_LIMIT: Duration = Duration::from_secs(12);
+
+/// Un rendu de page à la fois : Firefox refuse un profil déjà ouvert.
+static PAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Rendu d'une page HTML par Firefox sans interface, dans le cache (repris
+/// si la page n'a pas changé) : toute sa hauteur, ou son début au-delà de
+/// `ql::PAGE_MAX_H`. JavaScript et réseau coupés par le profil
+/// (`ql::page_prefs`).
+fn render_page(path: &Path, meta: &std::fs::Metadata) -> Option<Page> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = ql::cache_dir();
+    let out = ql::page_cache_file(&dir, path, meta.mtime(), meta.len());
+    if !out.is_file() {
+        let _lock = PAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let profile = ql::page_profile_dir();
+        std::fs::create_dir_all(&dir).ok()?;
+        std::fs::create_dir_all(&profile).ok()?;
+        // Réécrit à chaque rendu : un réglage changé ailleurs ne rouvre pas
+        // le réseau.
+        std::fs::write(profile.join("user.js"), ql::page_prefs()).ok()?;
+        // Écrite à côté puis renommée : jamais de capture à moitié écrite
+        // dans le cache.
+        let tmp = out.with_extension("part.png");
+        let run = |limit: Option<u32>| {
+            let _ = std::fs::remove_file(&tmp);
+            let (prog, args) = ql::page_command(path, &tmp, &profile, limit);
+            ql::run_tool(&prog, &args, PAGE_LIMIT).is_some() && tmp.is_file()
+        };
+        let mut ok = run(None);
+        // Une page plus haute que la borne : rendue de nouveau, bornée.
+        if ok && ::image::image_dimensions(&tmp).is_ok_and(|(_, h)| h > ql::PAGE_MAX_H) {
+            ok = run(Some(ql::PAGE_MAX_H));
+        }
+        if !ok || std::fs::rename(&tmp, &out).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return None;
+        }
+        ql::prune_cache(&dir);
+    }
+    let img = ::image::ImageReader::open(&out)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?
+        .to_rgba8();
+    let truncated = ql::page_truncated(img.height());
+    Some(Page {
+        image: image::Handle::from_rgba(img.width(), img.height(), img.into_raw()),
+        truncated,
+    })
 }
 
 /// Titre de la fenêtre du Coup d'œil : la retrouver pour la placer.
@@ -466,6 +561,7 @@ impl App {
             q.paths = paths;
             q.index = index;
             q.open_with = None;
+            q.source = false;
             return self.quicklook_load();
         }
         let win = Id::unique();
@@ -488,6 +584,7 @@ impl App {
             open_with: None,
             fenetre,
             rendus: ql::Rendus::default(),
+            source: false,
         });
         if fenetre {
             // Une vraie fenêtre (MLG-435) : la règle des dialogues la fait
@@ -732,7 +829,14 @@ impl App {
                 }
                 q.index = to;
                 q.open_with = None;
+                q.source = false;
                 self.quicklook_load()
+            }
+            QlMsg::Source => {
+                if let Some(q) = self.quicklook.as_mut() {
+                    q.source = !q.source;
+                }
+                Task::none()
             }
             QlMsg::Open => {
                 let path = self
@@ -920,6 +1024,19 @@ impl App {
                     .font(self.font)
                     .size(ts(12.0))
                     .color(dim),
+            );
+        }
+        // Page HTML rendue (MLG-436) : « Source » montre le texte coloré,
+        // « Page » revient au rendu.
+        if let Some((c, true)) = c
+            && c.page.is_some()
+        {
+            let label = if q.source { "Page" } else { "Source" };
+            head = head.push(
+                button(crate::i18n::text(label).font(self.font).size(ts(13.0)))
+                    .padding([6, 14])
+                    .style(button::secondary)
+                    .on_press(Msg::QuickLook(QlMsg::Source)),
             );
         }
         head = head.push(
@@ -1154,6 +1271,20 @@ impl App {
             .center(Length::Fill)
             .into()
         };
+        // Page HTML rendue (MLG-436) : la capture à la largeur de la carte,
+        // qui défile ; la source au bouton « Source ».
+        if let Some(p) = c.page.as_ref().filter(|_| !q.source) {
+            return scrollable(
+                image(p.image.clone())
+                    .content_fit(iced::ContentFit::Contain)
+                    .width(Length::Fill)
+                    .opacity(a)
+                    .border_radius(super::design::SMALL_RADIUS),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+        }
         match &c.body {
             Body::Image(h) => picture(h.clone()),
             Body::Frames(f) => {

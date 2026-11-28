@@ -834,6 +834,146 @@ pub fn cache_dir() -> PathBuf {
         .join("hyprdesk/quicklook")
 }
 
+// Pages HTML (MLG-436) : la page rendue par Firefox sans interface, en une
+// capture de toute sa hauteur. Firefox seul : Chromium et Brave sans
+// interface ne rendent pas sur un profil neuf, et ne savent pas capturer
+// toute la page ; une vue web demanderait WebKitGTK et ses crates (plan
+// MLG-436).
+
+/// Programme qui rend les pages HTML.
+pub const PAGE_TOOL: &str = "firefox";
+/// Largeur de la page rendue, en pixels CSS (une fenêtre de bureau étroite).
+pub const PAGE_WIDTH: u32 = 1024;
+/// Hauteur au-delà de laquelle la page n'est rendue que jusque-là : une page
+/// sans fin ne remplit pas la mémoire.
+pub const PAGE_MAX_H: u32 = 12_000;
+
+/// Vrai si le chemin est une page HTML, d'après son nom ou son type MIME.
+pub fn is_html(name: &str, mime: Option<&str>) -> bool {
+    matches!(extension(name).as_str(), "html" | "htm" | "xhtml" | "shtml")
+        || matches!(mime, Some("text/html" | "application/xhtml+xml"))
+}
+
+/// Réglages (`user.js`) du profil de Firefox qui rend les pages : JavaScript
+/// coupé ; tout le réseau envoyé vers un mandataire mort (`127.0.0.1:9`),
+/// boucle locale comprise, sans repli direct ; les services qui joignent
+/// Internet d'eux-mêmes coupés. Mesuré sous `strace` : aucune connexion
+/// hors du mandataire mort (plan MLG-436).
+pub fn page_prefs() -> &'static str {
+    concat!(
+        "// Écrit par hyprdesk (Coup d'œil) à chaque rendu : ne pas modifier.\n",
+        "user_pref(\"javascript.enabled\", false);\n",
+        "user_pref(\"network.proxy.type\", 1);\n",
+        "user_pref(\"network.proxy.socks\", \"127.0.0.1\");\n",
+        "user_pref(\"network.proxy.socks_port\", 9);\n",
+        "user_pref(\"network.proxy.socks_remote_dns\", true);\n",
+        "user_pref(\"network.proxy.allow_hijacking_localhost\", true);\n",
+        "user_pref(\"network.proxy.no_proxies_on\", \"\");\n",
+        "user_pref(\"network.proxy.failover_direct\", false);\n",
+        "user_pref(\"network.proxy.allow_bypass\", false);\n",
+        "user_pref(\"network.dns.disablePrefetch\", true);\n",
+        "user_pref(\"network.prefetch-next\", false);\n",
+        "user_pref(\"network.predictor.enabled\", false);\n",
+        "user_pref(\"network.http.speculative-parallel-limit\", 0);\n",
+        "user_pref(\"network.http.http3.enable\", false);\n",
+        "user_pref(\"network.trr.mode\", 5);\n",
+        "user_pref(\"network.captive-portal-service.enabled\", false);\n",
+        "user_pref(\"network.connectivity-service.enabled\", false);\n",
+        "user_pref(\"media.peerconnection.enabled\", false);\n",
+        "user_pref(\"geo.enabled\", false);\n",
+        "user_pref(\"browser.safebrowsing.malware.enabled\", false);\n",
+        "user_pref(\"browser.safebrowsing.phishing.enabled\", false);\n",
+        "user_pref(\"browser.safebrowsing.downloads.enabled\", false);\n",
+        "user_pref(\"browser.safebrowsing.update.enabled\", false);\n",
+        "user_pref(\"services.settings.server\", \"http://127.0.0.1:9/\");\n",
+        "user_pref(\"app.normandy.enabled\", false);\n",
+        "user_pref(\"app.update.enabled\", false);\n",
+        "user_pref(\"extensions.update.enabled\", false);\n",
+        "user_pref(\"extensions.getAddons.cache.enabled\", false);\n",
+        "user_pref(\"browser.region.update.enabled\", false);\n",
+        "user_pref(\"browser.region.network.url\", \"\");\n",
+        "user_pref(\"browser.shell.checkDefaultBrowser\", false);\n",
+        "user_pref(\"browser.ping-centre.telemetry\", false);\n",
+        "user_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\n",
+        "user_pref(\"datareporting.healthreport.uploadEnabled\", false);\n",
+        "user_pref(\"toolkit.telemetry.enabled\", false);\n",
+        "user_pref(\"toolkit.telemetry.unified\", false);\n",
+    )
+}
+
+/// Commande de Firefox qui écrit la capture de `src` dans `out` (PNG), avec
+/// le profil `profile` : toute la page (`limit` vide), ou ses `limit`
+/// premiers pixels.
+pub fn page_command(
+    src: &Path,
+    out: &Path,
+    profile: &Path,
+    limit: Option<u32>,
+) -> (String, Vec<std::ffi::OsString>) {
+    use std::ffi::OsString;
+    let size = match limit {
+        Some(h) => format!("{PAGE_WIDTH},{h}"),
+        None => PAGE_WIDTH.to_string(),
+    };
+    let url = file_url(src);
+    let args = vec![
+        OsString::from("--headless"),
+        OsString::from("--no-remote"),
+        OsString::from("--profile"),
+        profile.into(),
+        OsString::from("--window-size"),
+        OsString::from(size),
+        OsString::from("--screenshot"),
+        out.into(),
+        OsString::from(url),
+    ];
+    (PAGE_TOOL.to_string(), args)
+}
+
+/// URL `file://` d'un chemin, octets hors des caractères sûrs encodés
+/// (espaces, apostrophes, accents) : Firefox la lit telle quelle.
+pub fn file_url(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut url = String::from("file://");
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            url.push(b as char);
+        } else {
+            url.push_str(&format!("%{b:02X}"));
+        }
+    }
+    url
+}
+
+/// Capture d'une page de cette hauteur : bornée (le début seul est montré).
+pub fn page_truncated(height: u32) -> bool {
+    height >= PAGE_MAX_H
+}
+
+/// Fichier de cache de la capture d'une page : à côté des vignettes, dans le
+/// même cache borné, sous un nom à part.
+pub fn page_cache_file(dir: &Path, src: &Path, mtime: i64, size: u64) -> PathBuf {
+    let f = cache_file(dir, src, mtime, size);
+    let name = f
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    f.with_file_name(format!("page-{name}"))
+}
+
+/// Profil de Firefox propre au Coup d'œil, hors du cache des vignettes (qui
+/// ne garde que des fichiers).
+pub fn page_profile_dir() -> PathBuf {
+    cache_dir().with_file_name("quicklook-page-profile")
+}
+
+/// Ce que la carte annonce d'une page HTML quand Firefox manque : la source
+/// colorée est montrée à la place.
+pub fn page_missing_note(present: impl Fn(&str) -> bool) -> Option<String> {
+    (!present(PAGE_TOOL))
+        .then(|| crate::i18n::tr("Rendu de la page indisponible : installer Firefox.").to_string())
+}
+
 /// Applications qui ouvrent `mime` (« Ouvrir avec… ») : celles qui le
 /// déclarent, celles de `text/plain` pour un autre texte, celles d'un motif
 /// `<média>/*` ; l'application par défaut en tête, les autres par nom ; les
@@ -941,6 +1081,8 @@ impl Étape {
         use crate::fileindex::index::{CAT_VIDEOS, categorie_de};
         match kind_of(name, None, false) {
             Some(Kind::Pdf) => Étape::Conversion,
+            // Une page HTML passe par Firefox (MLG-436).
+            _ if is_html(name, None) => Étape::Conversion,
             _ if categorie_de(name) == CAT_VIDEOS => Étape::Conversion,
             _ => Étape::Chargement,
         }
@@ -1467,5 +1609,112 @@ mod tests {
         assert_eq!(neighbor(3, 0, 1), 1);
         assert_eq!(neighbor(3, 2, 1), 2);
         assert_eq!(neighbor(0, 0, 1), 0);
+    }
+
+    #[test]
+    fn page_html_d_apres_le_nom_ou_le_type() {
+        assert!(is_html("index.html", None));
+        assert!(is_html("Page.HTM", None));
+        assert!(is_html("a.xhtml", None));
+        assert!(is_html("page", Some("text/html")));
+        assert!(is_html("page", Some("application/xhtml+xml")));
+        assert!(!is_html("a.xml", Some("application/xml")));
+        assert!(!is_html("html", None));
+        assert!(!is_html("notes.md", Some("text/markdown")));
+        // Le type d'aperçu reste le texte coloré : la source.
+        assert_eq!(
+            kind_of("index.html", None, false),
+            Some(Kind::Text(Syntax::Markup))
+        );
+        // Firefox passe par une conversion.
+        assert_eq!(Étape::de("index.html"), Étape::Conversion);
+        assert_eq!(Étape::de("index.xml"), Étape::Chargement);
+    }
+
+    #[test]
+    fn commande_de_la_page_entiere_puis_bornee() {
+        let (prog, args) = page_command(
+            Path::new("/d/a b.html"),
+            Path::new("/c/o.png"),
+            Path::new("/c/p"),
+            None,
+        );
+        assert_eq!(prog, "firefox");
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "--headless",
+                "--no-remote",
+                "--profile",
+                "/c/p",
+                "--window-size",
+                "1024",
+                "--screenshot",
+                "/c/o.png",
+                "file:///d/a%20b.html",
+            ]
+        );
+        assert_eq!(
+            file_url(Path::new("/t/Coup d'œil.html")),
+            "file:///t/Coup%20d%27%C5%93il.html"
+        );
+        let (_, args) = page_command(
+            Path::new("/d/a.html"),
+            Path::new("/c/o.png"),
+            Path::new("/c/p"),
+            Some(PAGE_MAX_H),
+        );
+        assert_eq!(args[5], "1024,12000");
+        assert!(page_truncated(PAGE_MAX_H));
+        assert!(!page_truncated(PAGE_MAX_H - 1));
+    }
+
+    #[test]
+    fn profil_sans_javascript_ni_reseau() {
+        let p = page_prefs();
+        for pref in [
+            "\"javascript.enabled\", false",
+            "\"network.proxy.type\", 1",
+            "\"network.proxy.socks\", \"127.0.0.1\"",
+            "\"network.proxy.socks_port\", 9",
+            "\"network.proxy.socks_remote_dns\", true",
+            "\"network.proxy.allow_hijacking_localhost\", true",
+            "\"network.proxy.no_proxies_on\", \"\"",
+            "\"network.proxy.failover_direct\", false",
+            "\"network.trr.mode\", 5",
+            "\"media.peerconnection.enabled\", false",
+            "\"network.captive-portal-service.enabled\", false",
+        ] {
+            assert!(p.contains(&format!("user_pref({pref});")), "{pref}");
+        }
+        // Chaque ligne est un réglage ou un commentaire.
+        assert!(
+            p.lines()
+                .all(|l| l.starts_with("user_pref(") || l.starts_with("//"))
+        );
+    }
+
+    #[test]
+    fn capture_de_page_dans_le_cache_borne() {
+        let dir = Path::new("/c");
+        let page = page_cache_file(dir, Path::new("/d/a.html"), 10, 20);
+        let thumb = cache_file(dir, Path::new("/d/a.html"), 10, 20);
+        assert_eq!(page.parent(), Some(dir));
+        assert_ne!(page, thumb);
+        let name = page.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("page-") && name.ends_with(".png"));
+        assert_ne!(page, page_cache_file(dir, Path::new("/d/a.html"), 11, 20));
+        // Le profil n'est pas dans le cache des vignettes (que l'on vide).
+        assert_ne!(page_profile_dir().parent(), Some(cache_dir().as_path()));
+    }
+
+    #[test]
+    fn firefox_absent_annonce() {
+        assert!(page_missing_note(|_| false).is_some());
+        assert!(page_missing_note(|p| p == "firefox").is_none());
     }
 }

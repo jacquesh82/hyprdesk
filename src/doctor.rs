@@ -230,6 +230,13 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "firefox",
+        probe: Probe::Program(&["firefox"]),
+        package: "firefox",
+        feature: "Coup d'œil : rendu des pages HTML (sinon leur source)",
+        essential: false,
+    },
+    Dep {
         name: "ffprobe",
         probe: Probe::Program(&["ffprobe"]),
         package: "ffmpeg",

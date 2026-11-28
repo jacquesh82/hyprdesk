@@ -74,7 +74,16 @@ Chacun tient dans son dossier, rangé de la même façon :
   thème, avec le nom du fichier et « Chargement… » ou « Conversion… » (PDF,
   vidéo) ; un autre fichier ou Échap l'abandonne, un résultat périmé est
   ignoré, un rendu de plus de 20 s rend la fiche avec la raison
-  (`quicklook::Rendus`).
+  (`quicklook::Rendus`). Une page HTML (MLG-436) est montrée rendue : Firefox
+  sans interface en fait une capture de toute sa hauteur (`firefox --headless
+  --screenshot`, 1024 px de large, bornée à 12 000 px), qui défile, avec son
+  CSS et ses images relatifs ; un profil propre
+  (`~/.cache/hyprdesk/quicklook-page-profile`, `quicklook::page_prefs`) coupe
+  JavaScript et tout le réseau, boucle locale comprise ; la capture va dans le
+  cache borné des vignettes. Le bouton « Source » montre le texte coloré,
+  « Page » y revient. Sans Firefox, la source, et la carte comme `hyprdesk
+  doctor` disent de l'installer. Chromium et Brave sans interface ne rendent
+  pas sur un profil neuf ; une vue web (WebKitGTK) demanderait ses crates.
   **Afficher dans le dossier** (MLG-369, service du cœur `src/filemanager.rs`) :
   Ctrl+Entrée sur un résultat de `:f` ou dans le Coup d'œil, son bouton, et le
   menu d'une icône du bureau ouvrent le dossier dans le gestionnaire choisi

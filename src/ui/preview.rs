@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 212] = [
+const SCENES: [&str; 214] = [
     "desktop",
     "typography",
     "icons",
@@ -257,6 +257,10 @@ const SCENES: [&str; 212] = [
     "coup-doeil-son",
     // Coup d'œil : le menu « Ouvrir avec… » d'un code source.
     "coup-doeil-ouvrir-avec",
+    // Coup d'œil (MLG-436) : une page HTML rendue par Firefox, image et CSS
+    // relatifs compris ; sa source au bouton « Source ».
+    "coup-doeil-page",
+    "coup-doeil-page-source",
     // Dialogue de fichiers hyprdesk (MLG-380) : ouvrir, filtres et options
     // de l'application ; enregistrer, la confirmation avant d'écraser.
     "dialogue-fichiers-ouvrir",
@@ -1649,6 +1653,7 @@ impl Preview {
                 "coup-doeil-pdf" => quicklook_sample("pdf"),
                 "coup-doeil-video" => Some(root.join("assets/greeter/fond.mp4")),
                 "coup-doeil-son" => quicklook_sample("mp3"),
+                "coup-doeil-page" | "coup-doeil-page-source" => quicklook_sample("html"),
                 _ => None,
             };
             path.map(|p| {
@@ -1671,6 +1676,7 @@ impl Preview {
                     // L'aperçu encadre la carte comme Hyprland la fenêtre.
                     fenetre: false,
                     rendus: Default::default(),
+                    source: scene == "coup-doeil-page-source",
                 }
             })
         };
@@ -5027,6 +5033,16 @@ fn quicklook_sample(ext: &str) -> Option<std::path::PathBuf> {
     }
     match ext {
         "pdf" => std::fs::write(&out, sample_pdf()).ok()?,
+        "html" => {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            std::fs::copy(
+                root.join("assets/wizard/bar-island.jpg"),
+                dir.join("photo.jpg"),
+            )
+            .ok()?;
+            std::fs::write(dir.join("page.css"), SAMPLE_CSS).ok()?;
+            std::fs::write(&out, SAMPLE_HTML).ok()?;
+        }
         _ => {
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
             let made = std::process::Command::new("ffmpeg")
@@ -5060,6 +5076,19 @@ fn quicklook_sample(ext: &str) -> Option<std::path::PathBuf> {
     }
     Some(out)
 }
+
+/// Page HTML d'essai du Coup d'œil (MLG-436) : CSS et image relatifs, un
+/// script (coupé : le fond ne devient pas rouge), une image distante (le
+/// réseau est coupé).
+const SAMPLE_HTML: &str = "<!doctype html><html lang=fr><head><meta charset=utf-8>\n\
+<link rel=stylesheet href=page.css><title>Coup d'œil</title></head><body>\n\
+<h1>Coup d'œil</h1><p>Une page HTML montrée rendue, pas en source : \
+feuille de style et image relatives comprises.</p>\n<img src=photo.jpg alt=''>\n\
+<p>JavaScript et réseau coupés : <img src=https://example.com/x.png alt=distante></p>\n\
+<script>document.body.style.background = 'red';</script>\n</body></html>\n";
+const SAMPLE_CSS: &str = "body { font-family: sans-serif; margin: 40px; \
+background: #f6f2ea; color: #222; } h1 { color: #2a5bb0; } \
+img { max-width: 100%; border-radius: 12px; }";
 
 /// Un PDF d'une page A5, un titre et deux lignes, à la table de renvois
 /// calculée.
