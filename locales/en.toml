@@ -325,7 +325,7 @@
 "backend de portail : hyprdesk-portal ne répond pas (réinstallation ?)" = "portal backend: hyprdesk-portal does not answer (reinstall?)"
 "carte du dialogue : le démon tient {n}" = "dialog card: the daemon holds {n}"
 "carte du dialogue : le démon ne répond pas, les demandes partent à gtk" = "dialog card: the daemon does not answer, requests go to gtk"
-"dialogue hyprdesk : prêt, attend la prochaine version de hyprdesk (le fichier système hyprdesk.portal ne le déclare pas encore)" = "hyprdesk dialog: ready, waits for the next hyprdesk release (the system hyprdesk.portal file does not declare it yet)"
+"dialogue hyprdesk : prêt, mais aucun hyprdesk.portal ne le déclare (relancer scripts/install.sh, ou attendre la prochaine version de hyprdesk)" = "hyprdesk dialog: ready, but no hyprdesk.portal declares it (rerun scripts/install.sh, or wait for the next hyprdesk release)"
 "dialogue hyprdesk : hyprdesk-portal ne répond pas sur le bus (réinstallation ?)" = "hyprdesk dialog: hyprdesk-portal does not answer on the bus (reinstall?)"
 "Bienvenue dans hyprdesk" = "Welcome to hyprdesk"
 "Bluetooth" = "Bluetooth"

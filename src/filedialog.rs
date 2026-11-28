@@ -209,6 +209,24 @@ impl Roots {
         }
     }
 
+    /// Dossiers des fichiers `.portal`, dans l'ordre où le portail les lit :
+    /// celui de l'utilisateur, ceux de `$XDG_DATA_DIRS`, puis le dossier du
+    /// système s'il n'en fait pas partie.
+    pub fn portal_dirs(&self) -> Vec<PathBuf> {
+        let mut out = vec![self.data.join("xdg-desktop-portal").join("portals")];
+        out.extend(
+            self.data_dirs
+                .iter()
+                .map(|d| d.join("xdg-desktop-portal").join("portals")),
+        );
+        let system = self.system.join("portals");
+        if !out.contains(&system) {
+            out.push(system);
+        }
+        out.dedup();
+        out
+    }
+
     /// Préférences du portail pour la session hyprdesk (MLG-382).
     pub fn portals_conf(&self) -> PathBuf {
         self.config
@@ -274,19 +292,32 @@ pub fn portal_interfaces(content: &str) -> Vec<&str> {
 }
 
 /// Les implémentations installées qui savent dessiner le dialogue.
+///
+/// Le portail (1.18 et suivants) lit les fichiers `.portal` dans
+/// `$XDG_DATA_HOME/xdg-desktop-portal/portals`, puis dans chaque dossier de
+/// `$XDG_DATA_DIRS`, le premier fichier d'un nom l'emportant : la copie de
+/// l'utilisateur que pose `install.sh` depuis les sources suffit, sans geste
+/// root ni release (MLG-380).
 pub fn installed(roots: &Roots) -> Vec<Backend> {
     Backend::ALL
         .into_iter()
         .filter(|b| {
-            std::fs::read_to_string(
-                roots
-                    .system
-                    .join("portals")
-                    .join(format!("{}.portal", b.id())),
-            )
-            .is_ok_and(|c| portal_interfaces(&c).contains(&FILECHOOSER))
+            portal_file_of(roots, b.id()).is_some_and(|p| {
+                std::fs::read_to_string(p)
+                    .is_ok_and(|c| portal_interfaces(&c).contains(&FILECHOOSER))
+            })
         })
         .collect()
+}
+
+/// Le fichier `<id>.portal` que le portail retient : le premier trouvé dans
+/// l'ordre de [`Roots::portal_dirs`].
+pub fn portal_file_of(roots: &Roots, id: &str) -> Option<PathBuf> {
+    roots
+        .portal_dirs()
+        .into_iter()
+        .map(|d| d.join(format!("{id}.portal")))
+        .find(|p| p.is_file())
 }
 
 // --- Implémentations qui servent vraiment le dialogue (MLG-408) --------------
@@ -338,7 +369,7 @@ pub fn refus_texte(b: Backend, r: Refus, desktops: &[String]) -> String {
         // Le `.portal` du système (geste root du paquet) ne la déclare pas
         // encore : la carte vient avec la release qui le pose.
         Refus::NonInstalle if b == Backend::Hyprdesk => crate::i18n::tr(
-            "dialogue hyprdesk : prêt, attend la prochaine version de hyprdesk (le fichier système hyprdesk.portal ne le déclare pas encore)",
+            "dialogue hyprdesk : prêt, mais aucun hyprdesk.portal ne le déclare (relancer scripts/install.sh, ou attendre la prochaine version de hyprdesk)",
         )
         .to_string(),
         Refus::Muet if b == Backend::Hyprdesk => crate::i18n::tr(
@@ -1547,6 +1578,35 @@ mod tests {
         std::fs::create_dir_all(&r.config).unwrap();
         std::fs::create_dir_all(&r.data).unwrap();
         r
+    }
+
+    #[test]
+    fn declaration_de_l_utilisateur_suffit() {
+        // MLG-380 : la copie de ~/.local/share (install.sh depuis les
+        // sources) déclare le dialogue sans le fichier du système.
+        let r = roots("utilisateur");
+        assert!(!installed(&r).contains(&Backend::Hyprdesk));
+        let user = r.data.join("xdg-desktop-portal").join("portals");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(
+            user.join("hyprdesk.portal"),
+            format!("[portal]\nInterfaces={FILECHOOSER};\n"),
+        )
+        .unwrap();
+        assert!(installed(&r).contains(&Backend::Hyprdesk));
+        // Le premier fichier d'un nom l'emporte : celui de l'utilisateur
+        // masque une copie du système qui ne déclarerait pas le dialogue.
+        std::fs::write(
+            r.system.join("portals").join("hyprdesk.portal"),
+            "[portal]\nInterfaces=org.freedesktop.impl.portal.Wallpaper;\n",
+        )
+        .unwrap();
+        assert!(installed(&r).contains(&Backend::Hyprdesk));
+        assert_eq!(
+            portal_file_of(&r, "hyprdesk"),
+            Some(user.join("hyprdesk.portal"))
+        );
+        let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
     }
 
     #[test]
