@@ -555,11 +555,11 @@ pub static KEYS: &[Key] = keys![
             Ok(())
         },
         |s| s.hyprland_gpu = None;
-    "file_dialog", "apps", "gtk | kde | gnome | hyprdesk | none — dialogue d'ouverture et d'enregistrement de toutes les applications (portail FileChooser) ; none : celui de chacune",
-        |c| if c.general.file_dialog.is_empty() { "none".into() } else { c.general.file_dialog.clone() },
+    "file_dialog", "apps", "hyprdesk | gtk | kde | gnome | none — dialogue d'ouverture et d'enregistrement de toutes les applications (portail FileChooser) ; hyprdesk par défaut (gtk en repli) ; none : celui de chacune",
+        |c| crate::filedialog::value_of(crate::filedialog::choice(&c.general.file_dialog)),
         |s, v, c| {
             let v = v.trim();
-            let b = if matches!(v, "none" | "") {
+            let b = if v == crate::filedialog::NONE {
                 None
             } else {
                 Some(crate::filedialog::choice(v).ok_or_else(|| {
@@ -571,15 +571,21 @@ pub static KEYS: &[Key] = keys![
             if let Some(b) = b {
                 crate::filedialog::verifier(b)?;
             }
-            s.file_dialog = Some(b.map(|b| b.id().to_string()).unwrap_or_default());
+            s.file_dialog = Some(crate::filedialog::value_of(b));
             // Comme depuis l'écran : les fichiers du portail, de Qt, d'Electron.
             let qt = std::env::var("QT_QPA_PLATFORMTHEME").ok();
             crate::filedialog::apply(&crate::filedialog::Roots::from_env(), b, qt.as_deref())
                 .map(|_| ())
         },
         |s| {
+            // Retour au défaut (MLG-418) : le dialogue de hyprdesk, posé comme un choix.
             s.file_dialog = None;
-            if let Err(e) = crate::filedialog::apply(&crate::filedialog::Roots::from_env(), None, None) {
+            let qt = std::env::var("QT_QPA_PLATFORMTHEME").ok();
+            if let Err(e) = crate::filedialog::apply(
+                &crate::filedialog::Roots::from_env(),
+                crate::filedialog::choice(""),
+                qt.as_deref(),
+            ) {
                 tracing::warn!("{}", crate::tr!("dialogue de fichiers : {e}", e = e));
             }
         };
@@ -996,10 +1002,14 @@ pub static KEYS: &[Key] = keys![
         |c| c.bar.as_ref().map(|b| b.compact.as_str().to_string()).unwrap_or_default(),
         |s, v, c| { bar(s, c).compact = choice(v, crate::config::BarCompact::parse, "auto, always, never")?; Ok(()) },
         |s| { if let Some(b) = s.bar.as_mut() { b.compact = Default::default(); } };
-    "bar.global_menu", "bar", "on | off — menu global : les menus exportés par l'application active dans la barre (les applications Qt cachent alors leur barre de menus)",
-        |c| c.bar.as_ref().map(|b| on_off(b.global_menu)).unwrap_or_default(),
-        |s, v, c| { bar(s, c).global_menu = parse_bool(v)?; Ok(()) },
-        |s| { if let Some(b) = s.bar.as_mut() { b.global_menu = false; } };
+    "bar.global_menu", "bar", "auto | on | off — menu global : les menus exportés par l'application active dans la barre (les applications Qt cachent alors leur barre de menus) ; auto (défaut) : seulement si le focus ne suit pas la souris",
+        |c| c.bar.as_ref().map_or(crate::config::GlobalMenu::default(), |b| b.global_menu).as_str().to_string(),
+        |s, v, c| {
+            bar(s, c).global_menu = crate::config::GlobalMenu::parse(v)
+                .ok_or_else(|| crate::tr!("« {v} » : auto, on ou off", v = v.to_string()))?;
+            Ok(())
+        },
+        |s| { if let Some(b) = s.bar.as_mut() { b.global_menu = Default::default(); } };
     "bar.convex.frame_width", "bar", "0..20 — épaisseur du cadre Convex (px)",
         |c| c.bar.as_ref().map(|b| b.convex.frame_width.to_string()).unwrap_or_default(),
         |s,v,c| { bar(s,c).convex.frame_width=number(v,0u16,20)?; Ok(()) },

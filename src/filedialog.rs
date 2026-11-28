@@ -1,10 +1,13 @@
 //! Dialogue de fichiers unique (MLG-368) : un même dialogue d'ouverture et
 //! d'enregistrement pour toutes les applications, celui d'une implémentation
 //! du portail `xdg-desktop-portal` (FileChooser) choisie dans Réglages →
-//! Applications (`file_dialog = "gtk" | "kde" | "gnome" | "hyprdesk"`, vide :
-//! chaque application garde le sien). « hyprdesk » est la carte de hyprdesk
-//! (MLG-380, `filechooser`) : le portail l'appelle par le socle
-//! `hyprdesk-portal`, avec gtk en repli (`hyprdesk;gtk`).
+//! Applications (`file_dialog = "gtk" | "kde" | "gnome" | "hyprdesk"`,
+//! `"none"` : chaque application garde le sien). « hyprdesk » est la carte de
+//! hyprdesk (MLG-380, `filechooser`) : le portail l'appelle par le socle
+//! `hyprdesk-portal`, avec gtk en repli (`hyprdesk;gtk`). C'est le défaut
+//! (MLG-418, hyprdesk par défaut pour ce qu'il sert de freedesktop) : sans
+//! choix, à la première installation comme sur une installation existante ;
+//! une valeur posée reste ([`choice`], [`settle_default`]).
 //!
 //! Ce que le choix pose :
 //!
@@ -158,9 +161,78 @@ impl Backend {
     }
 }
 
-/// Le choix réglé (`file_dialog`) : `None` pour « chaque application ».
+/// Valeur de `file_dialog` pour « chaque application garde le sien ».
+pub const NONE: &str = "none";
+
+/// Le choix réglé (`file_dialog`) : `None` pour « chaque application »
+/// ([`NONE`]) ; sans valeur, hyprdesk, le défaut (MLG-418).
 pub fn choice(value: &str) -> Option<Backend> {
-    Backend::from_id(value)
+    match value.trim() {
+        "" => Some(DEFAULT),
+        NONE => None,
+        v => Backend::from_id(v),
+    }
+}
+
+/// Le dialogue sans choix fait : celui de hyprdesk, gtk en repli tant
+/// qu'aucun `hyprdesk.portal` ne le déclare (MLG-418).
+pub const DEFAULT: Backend = Backend::Hyprdesk;
+
+/// Valeur de `file_dialog` acceptée : vide (défaut), [`NONE`] ou une
+/// implémentation.
+pub fn valid(value: &str) -> bool {
+    matches!(value.trim(), "" | NONE) || Backend::from_id(value).is_some()
+}
+
+/// Valeur à écrire pour le choix `b` (Réglages, `config set`) : un choix
+/// explicite, « chaque application » compris, n'est jamais repris par le
+/// défaut.
+pub fn value_of(b: Option<Backend>) -> String {
+    b.map_or(NONE, Backend::id).to_string()
+}
+
+/// La ligne qui dit que le défaut est en jeu (aucun choix fait).
+pub fn default_line(value: &str) -> Option<String> {
+    value.trim().is_empty().then(|| {
+        crate::tr!(
+            "réglage : {l} par défaut (aucun choix fait)",
+            l = DEFAULT.label()
+        )
+    })
+}
+
+/// Défaut sans choix (MLG-418), une seule fois par `mark` (dossier d'état
+/// `state`) : tant que `file_dialog` n'a pas de valeur, le défaut est posé en
+/// entier ([`apply`] : portail, GTK, Qt, Electron), comme un choix fait dans
+/// Réglages. Au démarrage suivant, seul le fichier du portail est tenu
+/// d'accord ([`accorder`]). Rend le message à signaler.
+pub fn settle_default(
+    roots: &Roots,
+    state: &Path,
+    mark: &str,
+    value: &str,
+    qt_theme: Option<&str>,
+) -> Result<Option<String>, String> {
+    let mark = state.join(mark);
+    if mark.exists() || !value.trim().is_empty() {
+        return Ok(None);
+    }
+    // Un fichier du portail écrit par l'utilisateur vaut un choix : laissé.
+    let conf = std::fs::read_to_string(roots.portals_conf()).ok();
+    let done = if conf.is_some_and(|t| !t.starts_with(MARK)) {
+        Vec::new()
+    } else {
+        apply(roots, Some(DEFAULT), qt_theme)?
+    };
+    std::fs::create_dir_all(state).map_err(|e| format!("{} : {e}", state.display()))?;
+    std::fs::write(&mark, "").map_err(|e| format!("{} : {e}", mark.display()))?;
+    Ok((!done.is_empty()).then(|| {
+        crate::tr!(
+            "dialogue de fichiers : {l} par défaut ({d})",
+            l = DEFAULT.label(),
+            d = done.join(", ")
+        )
+    }))
 }
 
 /// Où sont les fichiers en jeu (les tests en prennent d'autres).
@@ -1479,7 +1551,8 @@ pub fn rapport(value: &str) -> String {
     let b = choice(value);
     let e = etat(&roots, b);
     let mut s = crate::i18n::tr("Dialogue de fichiers (Réglages → Applications) :").to_string();
-    let mut all = lines(&e, b);
+    let mut all: Vec<(bool, String)> = default_line(value).map(|l| (true, l)).into_iter().collect();
+    all.extend(lines(&e, b));
     // Le portail en cours : ses dossiers et ses bureaux, pas ceux de hyprdesk.
     let portail = portail_en_cours();
     let (proots, pdesktops) = match &portail {
@@ -1642,7 +1715,70 @@ mod tests {
         .unwrap();
         assert_eq!(installed(&r), vec![Backend::Gtk]);
         assert_eq!(Backend::from_id(" kde "), Some(Backend::Kde));
-        assert_eq!(choice(""), None);
+        // « chaque application » se dit `none` ; sans valeur, le défaut (MLG-418)
+        assert_eq!(choice("none"), None);
+        assert_eq!(choice(""), Some(Backend::Hyprdesk));
+    }
+
+    #[test]
+    fn hyprdesk_par_defaut() {
+        // MLG-418 : sans choix, le dialogue de hyprdesk ; un choix reste
+        assert_eq!(choice(""), Some(DEFAULT));
+        assert_eq!(choice("  "), Some(DEFAULT));
+        assert_eq!(DEFAULT.conf_value(), "hyprdesk;gtk", "gtk en repli");
+        assert_eq!(choice("gtk"), Some(Backend::Gtk));
+        assert_eq!(choice("kde"), Some(Backend::Kde));
+        assert_eq!(choice(NONE), None);
+        // le choix « chaque application » s'écrit, pour ne pas redevenir le défaut
+        assert_eq!(value_of(None), "none");
+        assert_eq!(value_of(Some(Backend::Gtk)), "gtk");
+        assert_eq!(choice(&value_of(None)), None);
+        for v in ["", "none", "gtk", "kde", "gnome", "hyprdesk"] {
+            assert!(valid(v), "{v}");
+        }
+        assert!(!valid("qt"));
+        assert!(default_line("").is_some_and(|l| l.contains("hyprdesk")));
+        assert_eq!(default_line("gtk"), None);
+        assert_eq!(default_line("none"), None);
+    }
+
+    #[test]
+    fn defaut_pose_une_fois() {
+        let r = roots("defaut");
+        let state = r.config.join("etat");
+        // sans choix : le portail désigne hyprdesk, gtk en repli
+        let m = settle_default(&r, &state, "m", "", None).unwrap();
+        assert!(m.is_some_and(|m| m.contains("hyprdesk")));
+        let conf = std::fs::read_to_string(r.portals_conf()).unwrap();
+        assert_eq!(
+            chosen_in_conf(&conf).as_deref(),
+            Some("hyprdesk;gtk"),
+            "{conf}"
+        );
+        assert!(state.join("m").exists());
+        // une fois seulement : « chaque application » choisi ensuite n'est pas repris
+        apply(&r, None, None).unwrap();
+        assert_eq!(settle_default(&r, &state, "m", "", None), Ok(None));
+        assert!(!r.portals_conf().exists());
+        let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
+    }
+
+    #[test]
+    fn defaut_laisse_un_choix() {
+        let r = roots("defaut-choix");
+        let state = r.config.join("etat");
+        // choix explicite (gtk, kde, none) : rien n'est posé
+        for v in ["gtk", "kde", "none"] {
+            assert_eq!(settle_default(&r, &state, v, v, None), Ok(None), "{v}");
+            assert!(!r.portals_conf().exists(), "{v}");
+        }
+        // fichier du portail écrit par l'utilisateur : laissé tel quel
+        let mine = "[preferred]\ndefault=gtk\n";
+        write(&r.portals_conf(), mine).unwrap();
+        assert_eq!(settle_default(&r, &state, "m", "", None), Ok(None));
+        assert_eq!(std::fs::read_to_string(r.portals_conf()).unwrap(), mine);
+        assert!(state.join("m").exists(), "tranché une fois");
+        let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
     }
 
     #[test]

@@ -54,8 +54,9 @@ pub struct BarSettings {
     /// Forme de la barre (MLG-277).
     pub shape: crate::config::BarShape,
     /// Menu global (MLG-367) : hyprdesk tient le registrar, la barre montre
-    /// les menus exportés par l'application active.
-    pub global_menu: bool,
+    /// les menus exportés par l'application active ; automatique par défaut
+    /// (MLG-418).
+    pub global_menu: crate::config::GlobalMenu,
 }
 
 impl crate::config::BarStyle {
@@ -93,7 +94,7 @@ impl Default for BarSettings {
             colors: Default::default(),
             convex: Default::default(),
             shape: Default::default(),
-            global_menu: false,
+            global_menu: Default::default(),
         }
     }
 }
@@ -1933,8 +1934,10 @@ impl Settings {
                 if b.compact != crate::config::BarCompact::Auto {
                     f.push(format!("compact = {}", q(b.compact.as_str())));
                 }
-                if b.global_menu {
-                    f.push("global_menu = true".into());
+                match b.global_menu {
+                    crate::config::GlobalMenu::Auto => {}
+                    crate::config::GlobalMenu::On => f.push("global_menu = true".into()),
+                    crate::config::GlobalMenu::Off => f.push("global_menu = false".into()),
                 }
                 let slots: Vec<String> = crate::config::BAR_COLOR_SLOTS
                     .iter()
@@ -2981,7 +2984,7 @@ mod tests {
         };
         s.bar.as_mut().unwrap().position = BarPosition::Bottom;
         s.bar.as_mut().unwrap().compact = crate::config::BarCompact::Always;
-        s.bar.as_mut().unwrap().global_menu = true;
+        s.bar.as_mut().unwrap().global_menu = crate::config::GlobalMenu::On;
         s.bar
             .as_mut()
             .unwrap()
@@ -3017,6 +3020,67 @@ mod tests {
         assert_eq!(
             Settings::from_config(&cfg).bar.map(|b| b.enabled),
             Some(false)
+        );
+    }
+
+    #[test]
+    fn defauts_freedesktop_et_choix_gardes() {
+        // MLG-418 : sans valeur, menu global automatique et dialogue de
+        // hyprdesk ; un choix explicite (off, none) s'écrit et revient.
+        let load = |s: &Settings| {
+            let lua = s.to_lua();
+            load_chunks(
+                &[(lua.clone(), "settings.lua".into(), Origin::Settings)],
+                Path::new("/cfg"),
+            )
+            .unwrap_or_else(|e| panic!("{e}\n{lua}"))
+            .config
+        };
+        let neuf = Settings {
+            bar: Some(BarSettings::default()),
+            ..Default::default()
+        };
+        let cfg = load(&neuf);
+        assert_eq!(
+            cfg.bar.as_ref().map(|b| b.global_menu),
+            Some(crate::config::GlobalMenu::Auto)
+        );
+        assert!(!neuf.to_lua().contains("global_menu"));
+        assert_eq!(
+            crate::filedialog::choice(&cfg.general.file_dialog),
+            Some(crate::filedialog::Backend::Hyprdesk)
+        );
+        for (menu, ecrit) in [
+            (crate::config::GlobalMenu::Off, "global_menu = false"),
+            (crate::config::GlobalMenu::On, "global_menu = true"),
+        ] {
+            let mut s = neuf.clone();
+            s.bar.as_mut().unwrap().global_menu = menu;
+            s.file_dialog = Some(crate::filedialog::value_of(None));
+            assert!(s.to_lua().contains(ecrit), "{}", s.to_lua());
+            let cfg = load(&s);
+            assert_eq!(cfg.bar.as_ref().map(|b| b.global_menu), Some(menu));
+            assert_eq!(cfg.general.file_dialog, "none");
+            assert_eq!(crate::filedialog::choice(&cfg.general.file_dialog), None);
+            assert_eq!(
+                Settings::from_config(&cfg).file_dialog.as_deref(),
+                Some("none")
+            );
+        }
+        // valeurs de texte acceptées dans la configuration écrite à la main
+        let cfg = load_chunks(
+            &[(
+                "hd.bar({ global_menu = \"auto\" })".into(),
+                "settings.lua".into(),
+                Origin::Settings,
+            )],
+            Path::new("/cfg"),
+        )
+        .unwrap()
+        .config;
+        assert_eq!(
+            cfg.bar.map(|b| b.global_menu),
+            Some(crate::config::GlobalMenu::Auto)
         );
     }
 

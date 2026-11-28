@@ -130,7 +130,7 @@ pub enum Msg {
     /// Barre compacte : auto (écrans étroits ou verticaux), toujours, jamais.
     Compact(crate::config::BarCompact),
     /// Menu global (MLG-367) : les menus exportés par l'application active.
-    GlobalMenu(bool),
+    GlobalMenu(crate::config::GlobalMenu),
     /// Éditer les modules des écrans verticaux (zones 3..=5) plutôt que l'ordinaire.
     EditPortrait(bool),
     /// Écrans verticaux : revenir aux mêmes modules que les autres.
@@ -667,18 +667,46 @@ impl App {
                     .vertical_spacing(8),
                 ),
             );
-            // Menu global (MLG-367) : la mise en garde dit pourquoi il est
-            // coupé par défaut ; l'état dit qui tient le registrar.
+            // Menu global (MLG-367) : automatique par défaut (MLG-418), actif
+            // seulement quand le focus ne suit pas la souris ; la ligne d'état
+            // dit pourquoi, puis qui tient le registrar.
+            use crate::config::GlobalMenu;
+            let menu = |label: &'static str, v: GlobalMenu| {
+                self.focusable(
+                    radio(crate::i18n::tr(label), v, Some(b.global_menu), |v| {
+                        wrap(Msg::GlobalMenu(v))
+                    })
+                    .font(self.font),
+                )
+            };
             col = col.push(self.field(
                 "Menus de l'application dans la barre",
                 crate::i18n::tr("Fichier, Édition… des applications qui exportent leur menu (Qt, GTK 3, X11). Les applications Qt cachent alors leur propre barre de menus."),
-                self.focusable(
-                    self.toggle(b.global_menu)
-                        .on_toggle(|v| wrap(Msg::GlobalMenu(v))),
-                ),
+                row![
+                    menu(
+                        crate::i18n::tr("Auto : si le focus ne suit pas la souris"),
+                        GlobalMenu::Auto
+                    ),
+                    menu("Toujours", GlobalMenu::On),
+                    menu("Jamais", GlobalMenu::Off),
+                ]
+                .spacing(16)
+                .wrap()
+                .vertical_spacing(8),
             ));
-            if b.global_menu {
-                let (state, tone) = self.global_menu_status();
+            let mut lines = Vec::new();
+            if let Some(why) = crate::globalmenu::auto_reason(b.global_menu, self.follow_mouse) {
+                let mut why = why;
+                if let Some(c) = why.get_mut(0..1) {
+                    c.make_ascii_uppercase();
+                }
+                why.push('.');
+                lines.push((why, false));
+            }
+            if self.global_menu_enabled() {
+                lines.push(self.global_menu_status());
+            }
+            for (state, tone) in lines {
                 col = col.push(
                     text(state)
                         .font(self.font)

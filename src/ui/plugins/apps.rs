@@ -356,6 +356,15 @@ impl App {
         }
         let selected = choices.iter().find(|c| c.backend == current).cloned();
         let mut status = column![].spacing(2);
+        // Aucun choix fait : le défaut est dit (MLG-418).
+        if let Some(line) = filedialog::default_line(&self.cfg.general.file_dialog) {
+            status = status.push(
+                text(format!("✓ {line}"))
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(dim),
+            );
+        }
         match etat {
             Some(e) => {
                 for (ok, line) in filedialog::lines(e, current) {
@@ -482,7 +491,7 @@ impl App {
                     crate::hypr::notify(3, 5000, &format!("hyprdesk : {raison}"));
                     return Task::none();
                 }
-                let value = b.map(|b| b.id().to_string()).unwrap_or_default();
+                let value = filedialog::value_of(b);
                 self.settings.file_dialog = Some(value.clone());
                 let saved = self.commit();
                 let files = Task::perform(

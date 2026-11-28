@@ -302,7 +302,17 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             }
             let roots = filedialog::Roots::from_env();
             let setting = filedialog::choice(&c.general.file_dialog);
+            // Sans choix, le dialogue de hyprdesk (MLG-418) : posé en entier
+            // une fois (portail, GTK, Qt, Electron), puis tenu d'accord.
+            let qt = std::env::var("QT_QPA_PLATFORMTHEME").ok();
             for r in [
+                filedialog::settle_default(
+                    &roots,
+                    &hyprdesk::layout::state_dir(),
+                    "dialogue-de-fichiers.defaut",
+                    &c.general.file_dialog,
+                    qt.as_deref(),
+                ),
                 filedialog::reprise(&roots, setting),
                 filedialog::accorder(&roots, setting),
             ] {
@@ -1972,7 +1982,7 @@ fn main() -> ExitCode {
             let menu_global = config::lua::load_settings_only(&config_path)
                 .ok()
                 .and_then(|c| c.bar.map(|b| b.global_menu))
-                .unwrap_or(false);
+                .unwrap_or_default();
             println!("\n{}", block_on(hyprdesk::globalmenu::rapport(menu_global)));
             // sauvegarde (MLG-374) : restic, trousseau, destination, minuteur, dernière copie
             let sauvegarde = config::lua::load_settings_only(&config_path)

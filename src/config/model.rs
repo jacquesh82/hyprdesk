@@ -1201,9 +1201,42 @@ pub struct BarDef {
     pub shape: BarShape,
     /// Menu global (MLG-367) : hyprdesk tient le registrar
     /// `com.canonical.AppMenu.Registrar` et la barre montre les menus que
-    /// l'application active y exporte. Désactivé par défaut : une application
-    /// Qt qui voit le registrar cache sa propre barre de menus.
-    pub global_menu: bool,
+    /// l'application active y exporte (une application Qt qui voit le
+    /// registrar cache alors sa propre barre de menus). Automatique par
+    /// défaut (MLG-418) : actif seulement quand le focus ne suit pas la
+    /// souris (`crate::globalmenu::active`).
+    pub global_menu: GlobalMenu,
+}
+
+/// Réglage du menu global (`bar.global_menu`, MLG-418).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GlobalMenu {
+    /// Actif quand le focus ne suit pas la souris (`input:follow_mouse`
+    /// différent de 1) : sinon le menu de la barre changerait dès que la
+    /// souris quitte la fenêtre.
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl GlobalMenu {
+    /// `auto`, `on`, `off` (et les booléens d'avant : `true`, `false`).
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s.trim() {
+            "auto" => GlobalMenu::Auto,
+            "on" | "true" => GlobalMenu::On,
+            "off" | "false" => GlobalMenu::Off,
+            _ => return None,
+        })
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GlobalMenu::Auto => "auto",
+            GlobalMenu::On => "on",
+            GlobalMenu::Off => "off",
+        }
+    }
 }
 
 /// Longueur de la barre le long de son bord.

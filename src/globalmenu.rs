@@ -7,9 +7,12 @@
 //! notification (`tray::submenu`).
 //!
 //! Le registrar est une spécification du bureau : il vit dans le cœur, et la
-//! barre n'en est que l'affichage. Le nom n'est pris que si le réglage
-//! `bar.global_menu` est activé : une application Qt qui voit le registrar
-//! cache sa propre barre de menus.
+//! barre n'en est que l'affichage. Le nom n'est pris que si le menu global
+//! est actif ([`active`]) : une application Qt qui voit le registrar cache sa
+//! propre barre de menus. Le réglage `bar.global_menu` est automatique par
+//! défaut (MLG-418) : actif seulement quand le focus ne suit pas la souris,
+//! sans quoi le menu de la barre changerait dès que la souris quitte la
+//! fenêtre ; `on` et `off` restent possibles.
 //!
 //! Sous Hyprland, l'identifiant de fenêtre inscrit (X11, ou `winId` de Qt)
 //! n'est pas relié aux fenêtres du compositeur : le menu d'une fenêtre est
@@ -28,6 +31,43 @@ use crate::tray::Node;
 pub const NAME: &str = "com.canonical.AppMenu.Registrar";
 /// Objet du registrar.
 pub const PATH: &str = "/com/canonical/AppMenu/Registrar";
+
+/// Le menu global est-il actif pour le réglage `setting` et la valeur en
+/// vigueur de `input:follow_mouse` (`None` : Hyprland ne l'a pas dite) ?
+/// L'automatique ne l'est que si le focus ne suit pas la souris (valeur
+/// différente de 1).
+pub fn active(setting: crate::config::GlobalMenu, follow_mouse: Option<i64>) -> bool {
+    use crate::config::GlobalMenu;
+    match setting {
+        GlobalMenu::On => true,
+        GlobalMenu::Off => false,
+        GlobalMenu::Auto => follow_mouse.is_some_and(|f| f != 1),
+    }
+}
+
+/// Pourquoi l'automatique est actif ou non (Réglages → Barre, `doctor`) ;
+/// rien pour `on` et `off`.
+pub fn auto_reason(
+    setting: crate::config::GlobalMenu,
+    follow_mouse: Option<i64>,
+) -> Option<String> {
+    if setting != crate::config::GlobalMenu::Auto {
+        return None;
+    }
+    Some(
+        crate::i18n::tr(match follow_mouse {
+            Some(1) => "automatique : inactif, le focus suit la souris (Réglages → Clavier et souris → Fenêtre active)",
+            Some(_) => "automatique : actif, le focus ne suit pas la souris",
+            None => "automatique : inactif, Hyprland n'a pas dit si le focus suit la souris",
+        })
+        .to_string(),
+    )
+}
+
+/// Valeur en vigueur de `input:follow_mouse` (appel à Hyprland).
+pub fn follow_mouse() -> Option<i64> {
+    crate::inputs::option("input:follow_mouse").and_then(|v| v.as_i64())
+}
 
 /// Inscriptions gardées au plus : au-delà, la plus ancienne part.
 const MAX_INSCRIPTIONS: usize = 512;
@@ -428,9 +468,9 @@ pub enum Notice {
     Failed(String),
 }
 
-/// Registrar du démon, tant que l'abonnement vit (réglage
-/// `bar.global_menu` activé) : le nom est pris à l'ouverture et rendu quand
-/// l'abonnement est retiré.
+/// Registrar du démon, tant que l'abonnement vit (menu global actif,
+/// [`active`]) : le nom est pris à l'ouverture et rendu quand l'abonnement
+/// est retiré.
 pub fn stream() -> impl iced::futures::Stream<Item = Notice> {
     use iced::futures::SinkExt;
     iced::stream::channel(
@@ -594,7 +634,10 @@ pub async fn owner(conn: &zbus::Connection) -> Owner {
 
 /// Section de `hyprdesk doctor` (MLG-367) : le réglage, qui tient le
 /// registrar, les fenêtres inscrites, le module GTK 3.
-pub async fn rapport(enabled: bool) -> String {
+pub async fn rapport(setting: crate::config::GlobalMenu) -> String {
+    let follow = follow_mouse();
+    let enabled = active(setting, follow);
+    let why = auto_reason(setting, follow);
     let conn = zbus::Connection::session().await.ok();
     let (owner, windows) = match &conn {
         Some(c) => {
@@ -608,7 +651,13 @@ pub async fn rapport(enabled: bool) -> String {
         }
         None => (None, None),
     };
-    render_rapport(enabled, owner.as_ref(), windows, gtk3_module_installed())
+    render_rapport(
+        enabled,
+        why.as_deref(),
+        owner.as_ref(),
+        windows,
+        gtk3_module_installed(),
+    )
 }
 
 /// Fenêtres inscrites auprès du registrar en place (`GetMenus`).
@@ -621,10 +670,12 @@ async fn registered_windows(conn: &zbus::Connection) -> Option<usize> {
     Some(menus.len())
 }
 
-/// Texte de la section de `doctor` pour un état relevé ; `owner` absent : bus
-/// de session injoignable.
+/// Texte de la section de `doctor` pour un état relevé ; `why` : la raison
+/// de l'automatique ([`auto_reason`]) ; `owner` absent : bus de session
+/// injoignable.
 pub fn render_rapport(
     enabled: bool,
+    why: Option<&str>,
     owner: Option<&Owner>,
     windows: Option<usize>,
     gtk3: bool,
@@ -633,10 +684,10 @@ pub fn render_rapport(
     let mut out = vec![format!(
         "{} {}",
         tr("Menu global (Réglages → Barre) :"),
-        if enabled {
-            tr("activé")
-        } else {
-            tr("désactivé")
+        match (enabled, why) {
+            (_, Some(why)) => why.to_string(),
+            (true, None) => tr("activé"),
+            (false, None) => tr("désactivé"),
         }
     )];
     let registrar = match (owner, enabled) {
@@ -1013,26 +1064,64 @@ mod tests {
 
     #[test]
     fn rapport_du_doctor() {
-        let r = render_rapport(true, Some(&Owner::Hyprdesk), Some(2), true);
+        let r = render_rapport(true, None, Some(&Owner::Hyprdesk), Some(2), true);
         assert!(r.lines().next().unwrap().ends_with("activé"), "{r}");
         assert!(r.contains("hyprdesk") && r.contains('2'), "{r}");
         assert!(r.contains("appmenu-gtk-module installé"), "{r}");
         let r = render_rapport(
             true,
+            None,
             Some(&Owner::Other(Some("plasmashell".into()))),
             None,
             false,
         );
         assert!(r.contains("plasmashell") && r.contains("absent"), "{r}");
-        let r = render_rapport(false, Some(&Owner::Free), None, false);
+        let r = render_rapport(false, None, Some(&Owner::Free), None, false);
         assert!(r.contains("désactivé") && r.contains("Qt"), "{r}");
-        assert!(render_rapport(true, None, None, true).contains("injoignable"));
+        assert!(render_rapport(true, None, None, None, true).contains("injoignable"));
         assert_eq!(
-            render_rapport(true, Some(&Owner::Free), None, true)
+            render_rapport(true, None, Some(&Owner::Free), None, true)
                 .lines()
                 .count(),
             3
         );
+    }
+
+    #[test]
+    fn actif_selon_le_suivi_du_focus() {
+        use crate::config::GlobalMenu;
+        // automatique (défaut) : actif seulement si le focus ne suit pas la souris
+        assert_eq!(GlobalMenu::default(), GlobalMenu::Auto);
+        assert!(
+            !active(GlobalMenu::Auto, Some(1)),
+            "le focus suit la souris"
+        );
+        for f in [0, 2, 3] {
+            assert!(active(GlobalMenu::Auto, Some(f)), "follow_mouse = {f}");
+        }
+        assert!(!active(GlobalMenu::Auto, None), "Hyprland muet");
+        // choix explicite : le suivi du focus n'y fait rien
+        for f in [None, Some(0), Some(1), Some(2)] {
+            assert!(active(GlobalMenu::On, f));
+            assert!(!active(GlobalMenu::Off, f));
+            assert_eq!(auto_reason(GlobalMenu::On, f), None);
+            assert_eq!(auto_reason(GlobalMenu::Off, f), None);
+        }
+        let inactif = auto_reason(GlobalMenu::Auto, Some(1)).unwrap();
+        assert!(inactif.contains("inactif") && inactif.contains("suit la souris"));
+        assert!(
+            auto_reason(GlobalMenu::Auto, Some(0))
+                .unwrap()
+                .contains("actif,")
+        );
+        assert!(
+            auto_reason(GlobalMenu::Auto, None)
+                .unwrap()
+                .contains("inactif")
+        );
+        // la raison remplace « activé » dans doctor
+        let r = render_rapport(false, Some(&inactif), Some(&Owner::Free), None, true);
+        assert!(r.lines().next().unwrap().ends_with(inactif.as_str()), "{r}");
     }
 
     #[test]

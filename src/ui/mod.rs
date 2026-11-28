@@ -339,6 +339,8 @@ pub enum Msg {
     GlobalMenu(crate::globalmenu::Notice),
     /// Menu exporté par l'application active, relu (MLG-367).
     GlobalMenuRead(Option<crate::globalmenu::Menu>),
+    /// `input:follow_mouse` relu (MLG-418).
+    FollowMouse(Option<i64>),
     /// Menu du tray relu pendant qu'il est ouvert (clé du popover, entrées).
     MenuRefreshed(String, Vec<config::MenuEntry>),
     /// Touches de modification (relâcher Alt valide le sélecteur de fenêtres).
@@ -690,6 +692,9 @@ pub struct App {
     global_registry: Option<crate::globalmenu::Shared>,
     global_menu: Option<crate::globalmenu::Menu>,
     global_taken: Option<crate::globalmenu::Owner>,
+    /// `input:follow_mouse` en vigueur (MLG-418) : le menu global
+    /// automatique n'est actif que si le focus ne suit pas la souris.
+    follow_mouse: Option<i64>,
     /// Arbre d'accessibilité de la page des Réglages (HIG ACC-01) : ouvert
     /// le temps d'un dessin de la page pour l'arbre, ses primitives y
     /// déposent leurs nœuds ; fermé (`None`) pendant le dessin de l'écran.
@@ -1256,6 +1261,7 @@ impl App {
             global_registry: None,
             global_menu: None,
             global_taken: None,
+            follow_mouse: None,
             a11y_collect: Default::default(),
             volume: None,
             screens_off: None,
@@ -1326,6 +1332,9 @@ impl App {
             Msg::Apps,
         );
         let mut tasks = vec![app.load_config(), apps];
+        if !preview {
+            tasks.push(app.read_follow_mouse());
+        }
         if !preview && OPEN_WIZARD_AT_START.swap(false, std::sync::atomic::Ordering::Relaxed) {
             // Écrans et configuration connus d'abord ; la version courte
             // (la personnalisation attend les Réglages, HIG DAT-01).
@@ -4794,6 +4803,7 @@ impl App {
                 self.global_menu = m;
                 Task::none()
             }
+            Msg::FollowMouse(f) => self.follow_mouse_known(f),
             Msg::Hypr(hypr::Update::Urgent(addr)) => {
                 // La relecture des fenêtres suit dans le flux : la barre saura
                 // où placer son losange.
@@ -5013,6 +5023,8 @@ impl App {
                     self.sync_tiling(),
                     self.sync_fx(),
                     self.sync_hypr(false),
+                    // Menu global automatique : le focus a pu changer (MLG-418).
+                    self.read_follow_mouse(),
                 ];
                 if self.in_submap {
                     self.in_submap = false;
@@ -7540,6 +7552,7 @@ fn msg_name(m: &Msg) -> &'static str {
         Msg::MenuRefreshed(..) => "MenuRefreshed",
         Msg::GlobalMenu(..) => "GlobalMenu",
         Msg::GlobalMenuRead(..) => "GlobalMenuRead",
+        Msg::FollowMouse(..) => "FollowMouse",
         Msg::Modifiers(..) => "Modifiers",
         Msg::WidgetValue(..) => "WidgetValue",
         Msg::Cursor(..) => "Cursor",
@@ -8694,7 +8707,7 @@ mod regression_tests {
         app.monitors = vec![tall, wide];
         Arc::make_mut(&mut app.cfg).bar = Some(config::BarDef {
             shape: Default::default(),
-            global_menu: false,
+            global_menu: crate::config::GlobalMenu::Off,
             monitors: None,
             position: config::BarPosition::Top,
             height: 40,

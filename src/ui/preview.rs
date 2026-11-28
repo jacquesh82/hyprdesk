@@ -530,7 +530,7 @@ impl Preview {
         cfg.widgets.push(controls);
         cfg.bar = Some(BarDef {
             shape: Default::default(),
-            global_menu: false,
+            global_menu: crate::config::GlobalMenu::Off,
             monitors: None,
             position: BarPosition::Top,
             height: 44,
@@ -3131,7 +3131,7 @@ impl Preview {
             // ancre provisoire.
             if SCENES[self.scene] == "bar-menu-global" {
                 if let Some(b) = Arc::make_mut(&mut self.app.cfg).bar.as_mut() {
-                    b.global_menu = true;
+                    b.global_menu = crate::config::GlobalMenu::On;
                 }
                 self.app.active_window = Some(("kate".into(), "notes.md — Kate".into()));
                 self.app.global_registry = Some(Default::default());

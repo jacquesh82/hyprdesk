@@ -1309,9 +1309,9 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
     }
     if let Some(s) = opt_string(t, "file_dialog", CTX)? {
         let s = s.trim();
-        if !s.is_empty() && crate::filedialog::choice(s).is_none() {
+        if !crate::filedialog::valid(s) {
             return Err(err(crate::tr!(
-                "{CTX} : file_dialog « {s} » inconnu (gtk, kde, gnome, hyprdesk, ou vide)",
+                "{CTX} : file_dialog « {s} » inconnu (gtk, kde, gnome, hyprdesk, none, ou vide)",
                 CTX = CTX,
                 s = s.to_string()
             )));
@@ -2471,7 +2471,28 @@ fn hd_bar(lua: &Lua, b: &mut Builder, v: Value) -> mlua::Result<()> {
         colors,
         convex,
         shape,
-        global_menu: opt_bool(&t, "global_menu", CTX)?.unwrap_or(false),
+        global_menu: match t.get::<Value>("global_menu")? {
+            Value::Nil => GlobalMenu::Auto,
+            Value::Boolean(true) => GlobalMenu::On,
+            Value::Boolean(false) => GlobalMenu::Off,
+            Value::String(s) => {
+                let s = s.to_str()?.to_string();
+                GlobalMenu::parse(&s).ok_or_else(|| {
+                    err(crate::tr!(
+                        "{CTX} : global_menu « {s} » inconnu (auto, on, off)",
+                        CTX = CTX,
+                        s = s
+                    ))
+                })?
+            }
+            v => {
+                return Err(err(crate::tr!(
+                    "{CTX} : global_menu doit être \"auto\", true ou false, pas {p0}",
+                    CTX = CTX,
+                    p0 = v.type_name()
+                )));
+            }
+        },
     });
     Ok(())
 }

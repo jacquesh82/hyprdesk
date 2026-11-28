@@ -558,6 +558,11 @@ impl App {
             self.settings.keyboard_access = Some(v);
             return self.commit();
         }
+        // Menu global automatique : il suit le focus choisi ici (MLG-418),
+        // posé à chaud sans relecture de Hyprland.
+        if let Msg::Set(i) = &m {
+            self.follow_mouse = Some(i.follow_mouse);
+        }
         let path = self.config_path.clone();
         let Some(p) = self.panel.as_mut() else {
             return Task::none();

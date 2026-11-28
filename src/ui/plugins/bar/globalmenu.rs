@@ -36,9 +36,38 @@ pub(in crate::ui) fn titles(app: &App) -> Vec<(String, String, popover::Request)
 }
 
 impl App {
-    /// Réglage `bar.global_menu` : hyprdesk tient le registrar.
+    /// Menu global actif : hyprdesk tient le registrar. Le réglage
+    /// `bar.global_menu`, automatique par défaut, suit le focus de Hyprland
+    /// (MLG-418, `crate::globalmenu::active`).
     pub(in crate::ui) fn global_menu_enabled(&self) -> bool {
-        self.cfg.bar.as_ref().is_some_and(|b| b.global_menu)
+        self.cfg
+            .bar
+            .as_ref()
+            .is_some_and(|b| crate::globalmenu::active(b.global_menu, self.follow_mouse))
+    }
+
+    /// Relit `input:follow_mouse` hors du fil de l'interface (démarrage,
+    /// relecture de la configuration de Hyprland).
+    pub(in crate::ui) fn read_follow_mouse(&self) -> Task<Msg> {
+        Task::perform(
+            async {
+                tokio::task::spawn_blocking(crate::globalmenu::follow_mouse)
+                    .await
+                    .ok()
+                    .flatten()
+            },
+            Msg::FollowMouse,
+        )
+    }
+
+    /// Valeur de `input:follow_mouse` connue : le menu global automatique
+    /// s'ouvre ou se ferme avec elle.
+    pub(in crate::ui) fn follow_mouse_known(&mut self, f: Option<i64>) -> Task<Msg> {
+        if self.follow_mouse == f {
+            return Task::none();
+        }
+        self.follow_mouse = f;
+        self.global_menu_refresh()
     }
 
     /// Titres du menu exporté, s'il est celui de la fenêtre active et que le
@@ -201,7 +230,7 @@ mod tests {
         let bar = std::sync::Arc::make_mut(&mut app.cfg)
             .bar
             .get_or_insert_with(|| crate::config::BarDef {
-                global_menu: false,
+                global_menu: crate::config::GlobalMenu::Off,
                 shape: Default::default(),
                 monitors: None,
                 position: crate::config::BarPosition::Top,
@@ -214,7 +243,7 @@ mod tests {
                 colors: Default::default(),
                 convex: Default::default(),
             });
-        bar.global_menu = true;
+        bar.global_menu = crate::config::GlobalMenu::On;
         app.global_registry = Some(Default::default());
         app
     }
@@ -294,13 +323,44 @@ mod tests {
             .bar
             .as_mut()
             .unwrap()
-            .global_menu = false;
+            .global_menu = crate::config::GlobalMenu::Off;
         assert!(app.global_titles().is_empty());
         let _ = app.global_menu_refresh();
         assert_eq!(app.global_menu, None);
         // Sans fenêtre active, ni menu de l'application ni menu exporté.
         app.active_window = None;
         assert!(labels(&app).iter().all(|l| l != "Fichier"));
+    }
+
+    /// Automatique (MLG-418) : le menu suit le focus de Hyprland, en direct.
+    #[test]
+    fn automatique_suit_le_focus() {
+        let mut app = app();
+        std::sync::Arc::make_mut(&mut app.cfg)
+            .bar
+            .as_mut()
+            .unwrap()
+            .global_menu = crate::config::GlobalMenu::Auto;
+        app.active_window = Some(("org.kde.kate".into(), "notes.md — Kate".into()));
+        app.global_menu = Some(kate());
+        // focus inconnu, puis focus qui suit la souris : inactif
+        assert!(!app.global_menu_enabled());
+        let _ = app.follow_mouse_known(Some(1));
+        assert!(!app.global_menu_enabled() && app.global_titles().is_empty());
+        assert_eq!(app.global_menu, None, "relecture : menu oublié");
+        // focus au clic : actif
+        let _ = app.follow_mouse_known(Some(0));
+        assert!(app.global_menu_enabled());
+        app.global_menu = Some(kate());
+        assert_eq!(app.global_titles().len(), 3);
+        // choix explicite : le focus n'y fait rien
+        std::sync::Arc::make_mut(&mut app.cfg)
+            .bar
+            .as_mut()
+            .unwrap()
+            .global_menu = crate::config::GlobalMenu::On;
+        let _ = app.follow_mouse_known(Some(1));
+        assert!(app.global_menu_enabled());
     }
 
     /// Un autre programme tient le registrar : la table est oubliée.

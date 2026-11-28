@@ -97,7 +97,11 @@ Entrée, glisser sur un espace de la rangée du haut pour y envoyer la fenêtre.
 
 **Dialogue de fichiers hyprdesk** (cœur, implémentation FileChooser du
 portail ; pas un plugin) : Réglages → Applications → Dialogue de fichiers,
-`file_dialog = "hyprdesk"` (préférences du portail `hyprdesk;gtk`). Le socle
+`file_dialog = "hyprdesk"` (préférences du portail `hyprdesk;gtk`), le défaut
+sans choix fait, à la première installation comme sur une installation
+existante (MLG-418 ; posé une fois en entier, marque
+`dialogue-de-fichiers.defaut`) ; `gtk`, `kde` ou `none` (chaque application
+garde le sien) restent tels quels. Le socle
 `hyprdesk-portal` sert l'interface sous le nom du backend et passe chaque
 appel au démon (nom privé `today.mindlog.hyprdesk.FileChooser`), qui montre
 la carte (`src/filechooser/`, logique et service ; `src/ui/filechooser.rs`,
@@ -107,10 +111,14 @@ fichier système `hyprdesk.portal` qui la déclare vient avec le paquet ;
 Réglages et `hyprdesk doctor` disent son état.
 
 **Menu global** (cœur, registrar `com.canonical.AppMenu.Registrar` ; pas
-un plugin) : `hd.bar({ global_menu = true })`, Réglages → Barre → Général,
-`config set bar.global_menu on` (désactivé par défaut : une application Qt
-qui voit le registrar cache sa propre barre de menus). Le démon tient le
-nom tant que le réglage est activé et le rend quand il est coupé
+un plugin) : `hd.bar({ global_menu = "auto" | true | false })`, Réglages →
+Barre → Général, `config set bar.global_menu auto|on|off` (une application
+Qt qui voit le registrar cache sa propre barre de menus). Automatique par
+défaut (MLG-418) : actif seulement quand le focus ne suit pas la souris
+(`input:follow_mouse` différent de 1, relu à chaque relecture de Hyprland et
+au choix de Réglages → Clavier et souris), sans quoi le menu changerait dès
+que la souris quitte la fenêtre ; la page Barre et `hyprdesk doctor` disent
+pourquoi. Le démon tient le nom tant que le menu est actif et le rend sinon
 (`src/globalmenu.rs`, table des inscriptions, menu d'une fenêtre par le
 processus de l'application) ; la barre montre, après le menu de
 l'application active, les titres du premier niveau de son menu exporté et
