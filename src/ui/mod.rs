@@ -4208,6 +4208,24 @@ impl App {
             (keyboard::Key::Named(Named::Enter), Some((i, _))) => {
                 return self.launch_from(Some(id), i);
             }
+            // Coup d'œil (MLG-362) sur l'icône choisie d'un fichier ; les
+            // flèches de la carte passent aux autres fichiers du bureau.
+            (keyboard::Key::Named(Named::Space), Some((i, _))) => {
+                let mut files: Vec<(Cell, usize)> = placed.iter().map(|(i, c)| (*c, *i)).collect();
+                files.sort();
+                let paths: Vec<(usize, std::path::PathBuf)> = files
+                    .into_iter()
+                    .filter_map(|(_, i)| match &self.cfg.icons.get(i)?.kind {
+                        config::IconKind::Path(p) => Some((i, p.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                let Some(at) = paths.iter().position(|(k, _)| *k == i) else {
+                    return Task::none();
+                };
+                return self.quicklook_open(paths.into_iter().map(|(_, p)| p).collect(), at);
+            }
+            (keyboard::Key::Named(Named::Space), None) => return Task::none(),
             (keyboard::Key::Named(Named::Enter), None) => None,
             (_, None) => placed
                 .iter()
@@ -6269,6 +6287,32 @@ impl App {
                 // les flèches passent au fichier voisin.
                 if self.quicklook.as_ref().is_some_and(|q| q.win == id) {
                     use keyboard::key::Named;
+                    // Menu « Ouvrir avec… » ouvert : ses touches d'abord ;
+                    // Échap ne referme que lui.
+                    if self
+                        .quicklook
+                        .as_ref()
+                        .is_some_and(|q| q.open_with.is_some())
+                    {
+                        let m = match key {
+                            keyboard::Key::Named(Named::Escape) => {
+                                Some(quicklook::QlMsg::OpenWithMenu)
+                            }
+                            keyboard::Key::Named(Named::ArrowDown | Named::Tab) => {
+                                Some(quicklook::QlMsg::MenuStep(true))
+                            }
+                            keyboard::Key::Named(Named::ArrowUp) => {
+                                Some(quicklook::QlMsg::MenuStep(false))
+                            }
+                            keyboard::Key::Named(Named::Enter) => {
+                                Some(quicklook::QlMsg::MenuChoose)
+                            }
+                            _ => None,
+                        };
+                        if let Some(m) = m {
+                            return self.quicklook_update(m);
+                        }
+                    }
                     return match key {
                         keyboard::Key::Named(Named::Escape | Named::Space) => {
                             self.quicklook_update(quicklook::QlMsg::Close)
@@ -6371,6 +6415,9 @@ impl App {
                     use keyboard::key::Named;
                     return match key {
                         keyboard::Key::Named(Named::Escape) => self.close_search(),
+                        // `:f` : Espace ouvre le Coup d'œil quand la sélection
+                        // a été déplacée aux flèches, Maj + Espace toujours.
+                        keyboard::Key::Named(Named::Space) => self.search_space_key(),
                         keyboard::Key::Named(Named::ArrowDown) => self.search_move(true),
                         keyboard::Key::Named(Named::ArrowUp) => self.search_move(false),
                         // Grille : gauche et droite d'une tuile (le champ garde
@@ -8637,6 +8684,20 @@ mod regression_tests {
         let now = quicklook::load(std::path::Path::new("/b.txt"), None, true);
         let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Loaded(Box::new(now))));
         assert!(app.quicklook.as_ref().unwrap().content.is_some());
+        // « Ouvrir avec… » : Échap ne referme que le menu ; sans application
+        // connue pour le type, une ligne grisée, que Entrée ne lance pas.
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::OpenWithMenu));
+        assert_eq!(app.quicklook.as_ref().unwrap().open_with, Some(None));
+        assert!(!app.quicklook_open_with_lines().is_empty());
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::ArrowDown)));
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::Enter)));
+        assert!(app.quicklook.is_some());
+        let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::Escape)));
+        assert!(
+            app.quicklook
+                .as_ref()
+                .is_some_and(|q| q.open_with.is_none())
+        );
         let _ = app.update_inner(Msg::Key(win, key(keyboard::key::Named::Space)));
         assert!(app.quicklook.is_none());
     }

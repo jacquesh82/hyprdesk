@@ -737,6 +737,32 @@ pub fn run_tool(prog: &str, args: &[std::ffi::OsString], limit: Duration) -> Opt
     ok.then_some(s)
 }
 
+/// Vrai si `after` est `before` avec une seule espace insérée (à n'importe
+/// quelle place) : la barre d'espace tapée dans le champ de `:f`.
+pub fn one_space_inserted(before: &str, after: &str) -> bool {
+    if after.len() != before.len() + 1 {
+        return false;
+    }
+    let i = before
+        .bytes()
+        .zip(after.bytes())
+        .position(|(a, b)| a != b)
+        .unwrap_or(before.len());
+    after.as_bytes()[i] == b' ' && after[..i] == before[..i] && after[i + 1..] == before[i..]
+}
+
+/// Identifiant (`.desktop` retiré) de l'application qui ouvre `mime` par
+/// défaut, selon `xdg-mime`. À appeler hors du fil de l'interface.
+pub fn default_app(mime: &str) -> Option<String> {
+    let out = run_tool(
+        "xdg-mime",
+        &["query".into(), "default".into(), mime.into()],
+        Duration::from_secs(2),
+    )?;
+    let id = out.trim().trim_end_matches(".desktop").to_string();
+    (!id.is_empty()).then_some(id)
+}
+
 /// Vignettes gardées au plus dans le cache.
 pub const CACHE_KEEP: usize = 400;
 
@@ -1166,6 +1192,18 @@ mod tests {
         assert_ne!(a, cache_file(d, Path::new("/y.pdf"), 10, 5));
         assert_eq!(a.parent(), Some(d));
         assert_eq!(a.extension().unwrap(), "png");
+    }
+
+    #[test]
+    fn espace_inseree() {
+        assert!(one_space_inserted(":f note", ":f note "));
+        assert!(one_space_inserted(":f note", ":f no te"));
+        assert!(one_space_inserted(":f  a", ":f   a"));
+        assert!(!one_space_inserted(":f note", ":f notes"));
+        assert!(!one_space_inserted(":f note", ":f note  "));
+        assert!(!one_space_inserted(":f note", ":f not"));
+        assert!(!one_space_inserted(":f é", ":f é"));
+        assert!(one_space_inserted(":f é", ":f é "));
     }
 
     #[test]

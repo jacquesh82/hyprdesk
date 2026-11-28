@@ -178,6 +178,12 @@ pub struct Search {
     pub apercu: Option<(String, Apercu)>,
     /// Astuce montrée à cette ouverture (HIG DAT-07).
     pub tip: Option<&'static crate::tips::Tip>,
+    /// Mode fichiers : la sélection a été déplacée aux flèches depuis la
+    /// dernière frappe ; Espace ouvre alors le Coup d'œil (MLG-362).
+    pub in_list: bool,
+    /// Espace a ouvert le Coup d'œil avant que le champ ne l'écrive : la
+    /// requête qui arrive avec cette espace en plus est ignorée.
+    pub space_eaten: bool,
 }
 
 impl Search {
@@ -527,6 +533,8 @@ impl App {
             settings: Vec::new(),
             apercu: None,
             tip: None,
+            in_list: false,
+            space_eaten: false,
         });
         let mut tasks = vec![Task::done(Msg::NewLayerShell {
             settings: NewLayerShellSettings {
@@ -682,6 +690,7 @@ impl App {
         {
             let n = s.results.len() as i64;
             s.selected = (s.selected as i64 + d).rem_euclid(n) as usize;
+            s.in_list = s.fichier_choisi().is_some();
         }
         self.file_preview()
     }
@@ -854,7 +863,70 @@ impl App {
         )
     }
 
+    /// Coup d'œil sur les résultats de `:f`, à partir de la sélection.
+    fn search_quicklook(&mut self) -> Task<Msg> {
+        let Some(s) = self.search.as_ref() else {
+            return Task::none();
+        };
+        let Some(f) = s.files.as_ref() else {
+            return Task::none();
+        };
+        let paths: Vec<std::path::PathBuf> = s
+            .results
+            .iter()
+            .filter_map(|&i| f.hits.get(i))
+            .map(|h| std::path::PathBuf::from(&h.path))
+            .collect();
+        let index = s.selected;
+        self.quicklook_open(paths, index)
+    }
+
+    /// Espace tenu pour le Coup d'œil plutôt que pour la requête : mode
+    /// `:f`, un fichier choisi, et la sélection déplacée aux flèches (ou
+    /// Maj tenu).
+    fn space_for_quicklook(&self) -> bool {
+        self.search.as_ref().is_some_and(|s| {
+            s.fichier_choisi().is_some() && (s.in_list || s.space_eaten || self.mods.shift())
+        })
+    }
+
+    /// Touche Espace dans la recherche ; le champ écrira aussi l'espace :
+    /// la requête qui suit est alors ignorée (`space_eaten`).
+    pub(super) fn search_space_key(&mut self) -> Task<Msg> {
+        if self.quicklook.is_some() || !self.space_for_quicklook() {
+            return Task::none();
+        }
+        if let Some(s) = self.search.as_mut() {
+            s.space_eaten = true;
+        }
+        self.search_quicklook()
+    }
+
     pub(super) fn search_update(&mut self, m: SMsg) -> Task<Msg> {
+        // `:f` : l'espace qui ouvre le Coup d'œil n'entre pas dans la requête
+        // (MLG-362), que la touche soit vue avant ou après le champ.
+        if let SMsg::Query(q) = &m
+            && let Some(s) = self.search.as_ref()
+        {
+            let space =
+                crate::quicklook::one_space_inserted(&s.query, q) && self.space_for_quicklook();
+            if space {
+                if let Some(s) = self.search.as_mut() {
+                    s.space_eaten = false;
+                }
+                return if self.quicklook.is_some() {
+                    Task::none()
+                } else {
+                    self.search_quicklook()
+                };
+            }
+            if let Some(s) = self.search.as_mut()
+                && s.query != *q
+            {
+                s.in_list = false;
+                s.space_eaten = false;
+            }
+        }
         // Un préfixe tapé (`:f`, `:r`, `:clip`) : sa fonction est connue, son
         // astuce ne revient plus (HIG DAT-07). Avant les bras gardés du mode.
         let used = match &m {
@@ -1712,7 +1784,14 @@ impl App {
                 .apercu
                 .as_ref()
                 .filter(|(p, _)| selected && *p == h.path)
-                .map(|(_, a)| self.file_preview_row(a, h.mtime, dim));
+                .map(|(_, a)| {
+                    let hint = if s.in_list {
+                        tr("Espace : Coup d'œil")
+                    } else {
+                        tr("Maj+Espace : Coup d'œil")
+                    };
+                    self.file_preview_row(a, h.mtime, dim, hint)
+                });
             let (contenu, haut): (Element<'_, Msg>, f32) = match apercu {
                 Some(a) => (
                     column![
@@ -1748,7 +1827,13 @@ impl App {
     /// Rangée d'aperçu sous le résultat sélectionné, alignée sur le nom :
     /// vignette d'image ou premières lignes d'un texte, puis la date de
     /// modification. Hauteur fixe : la liste ne saute pas à l'arrivée.
-    fn file_preview_row<'a>(&self, a: &Apercu, mtime: i64, dim: Color) -> Element<'a, Msg> {
+    fn file_preview_row<'a>(
+        &self,
+        a: &Apercu,
+        mtime: i64,
+        dim: Color,
+        hint: &str,
+    ) -> Element<'a, Msg> {
         let petit = |t: String| {
             text(t)
                 .font(self.font)
@@ -1768,7 +1853,7 @@ impl App {
                         .to_string()
                 )
             })
-            .unwrap_or_default();
+            .map_or_else(|| hint.to_string(), |d| format!("{d} · {hint}"));
         let corps: Element<'a, Msg> = match a {
             Apercu::Image(h) => row![
                 container(
@@ -2315,5 +2400,62 @@ mod tests {
         let _ = app.search_step(1);
         let s = app.search.as_ref().unwrap();
         assert!(matches!(&s.apercu, Some((p, Apercu::Attente)) if p == "/b/notes.md"));
+    }
+
+    /// MLG-362 : en `:f`, Espace écrit dans la requête tant qu'on tape ;
+    /// après une flèche, il ouvre le Coup d'œil sur la sélection (les autres
+    /// résultats pour voisins), que le champ ait écrit l'espace avant ou
+    /// après la touche ; l'espace n'entre pas dans la requête.
+    #[test]
+    fn espace_en_f_ouvre_le_coup_d_oeil() {
+        let mut app = App::boot_with(
+            std::path::PathBuf::from("/tmp/hyprdesk-ui-test/config.lua"),
+            true,
+        )
+        .0;
+        let _ = app.toggle_search();
+        let hit = |p: &str| crate::fileindex::index::Hit {
+            path: p.into(),
+            name: p.rsplit('/').next().unwrap_or(p).into(),
+            kind: crate::fileindex::index::KIND_FILE,
+            size: 10,
+            mtime: 1_700_000_000,
+            fs: "ext4".into(),
+        };
+        let fill = |app: &mut App, q: &str| {
+            let s = app.search.as_mut().unwrap();
+            s.query = q.into();
+            s.files = Some(FilesState {
+                hits: vec![hit("/a/note.txt"), hit("/b/notes.md")],
+                ..Default::default()
+            });
+            s.results = vec![0, 1];
+            s.selected = 0;
+        };
+        fill(&mut app, ":f note");
+        // On tape : l'espace va dans la requête.
+        let _ = app.search_space_key();
+        let _ = app.search_update(SMsg::Query(":f note ".into()));
+        assert!(app.quicklook.is_none());
+        assert_eq!(app.search.as_ref().unwrap().query, ":f note ");
+        // Après une flèche, le champ écrit l'espace d'abord, la touche suit.
+        fill(&mut app, ":f note");
+        let _ = app.search_step(1);
+        let _ = app.search_update(SMsg::Query(":f note ".into()));
+        let _ = app.search_space_key();
+        let q = app.quicklook.as_ref().expect("Coup d'œil ouvert");
+        assert_eq!(q.index, 1);
+        assert_eq!(q.paths.len(), 2);
+        assert_eq!(app.search.as_ref().unwrap().query, ":f note");
+        let _ = app.close_quicklook();
+        // La touche d'abord, le champ ensuite : la même chose.
+        let _ = app.search_space_key();
+        assert!(app.quicklook.is_some());
+        let _ = app.search_update(SMsg::Query(":f note ".into()));
+        assert_eq!(app.search.as_ref().unwrap().query, ":f note");
+        let _ = app.close_quicklook();
+        // Une lettre tapée rend Espace à la requête.
+        let _ = app.search_update(SMsg::Query(":f notes".into()));
+        assert!(!app.search.as_ref().unwrap().in_list);
     }
 }

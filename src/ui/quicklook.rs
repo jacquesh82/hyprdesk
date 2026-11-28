@@ -19,6 +19,7 @@ use iced_layershell::reexport::{
     Anchor as LsAnchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
 };
 
+use super::menu::{Item, Line};
 use super::{App, Fade, Msg, color};
 
 pub const NAMESPACE: &str = "hyprdesk-quicklook";
@@ -37,6 +38,9 @@ const ANIM_MAX_BYTES: usize = 160 * 1024 * 1024;
 const ANIM_SIDE: u32 = 760;
 /// Taille de la grande icône de la fiche.
 const ICON: u16 = 128;
+/// Menu « Ouvrir avec… » : largeur, hauteur au-delà de laquelle il défile.
+const MENU_W: f32 = 280.0;
+const MENU_MAX_H: f32 = 330.0;
 /// Cadence de l'horloge d'une image animée.
 pub const ANIM_TICK: Duration = Duration::from_millis(40);
 
@@ -54,6 +58,8 @@ pub struct QuickLook {
     pub opening: Fade,
     /// Début de l'animation de l'image montrée.
     pub anim_start: Instant,
+    /// Menu « Ouvrir avec… » ouvert, et l'entrée choisie au clavier.
+    pub open_with: Option<Option<usize>>,
 }
 
 /// Ce que la carte montre d'un chemin.
@@ -71,6 +77,9 @@ pub struct Content {
     pub body: Body,
     /// Ce qui manque à un aperçu complet (outil absent, image illisible).
     pub note: Option<String>,
+    /// Type MIME, et l'application qui l'ouvre par défaut (« Ouvrir avec… »).
+    pub mime: Option<String>,
+    pub default_app: Option<String>,
     /// Son ou vidéo : ce qu'en dit `ffprobe`.
     pub media: Option<ql::MediaInfo>,
 }
@@ -105,6 +114,16 @@ pub enum QlMsg {
     Close,
     /// Horloge d'une image animée.
     Tick,
+    /// Bouton « Ouvrir avec… » : le menu s'ouvre ou se ferme.
+    OpenWithMenu,
+    /// Menu ouvert : entrée suivante (vrai) ou précédente.
+    MenuStep(bool),
+    /// Menu ouvert : Entrée lance l'entrée choisie.
+    MenuChoose,
+    /// Ouvre le fichier avec cette application (identifiant `.desktop`).
+    OpenWith(String),
+    /// Commande prête (`Exec` de l'application, avec le fichier).
+    Run(String),
 }
 
 fn tilde(p: &Path) -> String {
@@ -140,6 +159,8 @@ pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
         icon: None,
         body: Body::Facts,
         note: None,
+        mime: None,
+        default_app: None,
         media: None,
     };
     let Ok(meta) = std::fs::metadata(path) else {
@@ -154,6 +175,8 @@ pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
     let mime = (!meta.is_dir())
         .then(|| crate::launch::mime_type(path))
         .flatten();
+    c.default_app = mime.as_deref().and_then(ql::default_app);
+    c.mime = mime.clone();
     c.kind = ql::kind_of(&c.name, mime.as_deref(), meta.is_dir()).unwrap_or_else(|| {
         if meta.is_file() {
             ql::sniff(&head(path))
@@ -368,8 +391,12 @@ impl App {
         }
         let index = index.min(paths.len() - 1);
         if let Some(q) = self.quicklook.as_mut() {
+            if q.paths == paths && q.index == index {
+                return Task::none();
+            }
             q.paths = paths;
             q.index = index;
+            q.open_with = None;
             return self.quicklook_load();
         }
         let win = Id::unique();
@@ -386,6 +413,7 @@ impl App {
                 dur: crate::ui::tokens::duration(180),
             },
             anim_start: now,
+            open_with: None,
         });
         Task::batch([
             self.close_switcher(),
@@ -437,9 +465,51 @@ impl App {
 
     pub(super) fn close_quicklook(&mut self) -> Task<Msg> {
         match self.quicklook.take() {
+            // La recherche de `:f` reprend la saisie là où elle était.
+            Some(q) if self.search.is_some() => Task::batch([
+                iced::window::close(q.win),
+                iced::widget::operation::focus(super::search::INPUT_ID),
+            ]),
             Some(q) => iced::window::close(q.win),
             None => Task::none(),
         }
+    }
+
+    /// Lignes du menu « Ouvrir avec… » : les applications du type,
+    /// l'application par défaut en tête ; aucune : une ligne grisée.
+    pub(super) fn quicklook_open_with_lines(&self) -> Vec<Line<QlMsg>> {
+        let Some(c) = self.quicklook.as_ref().and_then(|q| q.content.as_ref()) else {
+            return Vec::new();
+        };
+        let mime = match (&c.mime, c.kind) {
+            (Some(m), _) => m.as_str(),
+            (None, Kind::Dir) => "inode/directory",
+            (None, _) => "application/octet-stream",
+        };
+        let apps = ql::apps_for(mime, &self.apps, c.default_app.as_deref());
+        if apps.is_empty() {
+            return vec![
+                Item::new(
+                    crate::i18n::tr("Aucune application pour ce type"),
+                    "",
+                    QlMsg::Close,
+                )
+                .enabled(false)
+                .into(),
+            ];
+        }
+        apps.iter()
+            .map(|a| {
+                let default = c.default_app.as_deref() == Some(a.id.as_str());
+                Item::new(
+                    a.name.clone(),
+                    a.icon.as_deref().unwrap_or(""),
+                    QlMsg::OpenWith(a.id.clone()),
+                )
+                .detail(default.then(|| crate::i18n::tr("par défaut").to_string()))
+                .into()
+            })
+            .collect()
     }
 
     /// Une image animée est montrée, mouvement non réduit : l'horloge tourne.
@@ -470,6 +540,7 @@ impl App {
                     return Task::none();
                 }
                 q.index = to;
+                q.open_with = None;
                 self.quicklook_load()
             }
             QlMsg::Open => {
@@ -509,6 +580,74 @@ impl App {
                 }
             }
             QlMsg::Close => self.close_quicklook(),
+            QlMsg::OpenWithMenu => {
+                let Some(q) = self.quicklook.as_mut() else {
+                    return Task::none();
+                };
+                if q.open_with.take().is_some() {
+                    return Task::none();
+                }
+                q.open_with = Some(None);
+                let lines = self.quicklook_open_with_lines();
+                let icons = super::menu::icons(&lines);
+                Task::batch(icons.iter().map(|n| self.want_icon(n)).collect::<Vec<_>>())
+            }
+            QlMsg::MenuStep(down) => {
+                let lines = self.quicklook_open_with_lines();
+                if let Some(q) = self.quicklook.as_mut()
+                    && let Some(sel) = q.open_with.as_mut()
+                {
+                    *sel = super::menu::step(&lines, *sel, down);
+                }
+                Task::none()
+            }
+            QlMsg::MenuChoose => {
+                let lines = self.quicklook_open_with_lines();
+                let chosen = self
+                    .quicklook
+                    .as_ref()
+                    .and_then(|q| q.open_with.flatten())
+                    .and_then(|i| match lines.get(i) {
+                        Some(Line::Item(it)) if it.enabled => Some(it.msg.clone()),
+                        _ => None,
+                    });
+                match chosen {
+                    Some(m) => self.quicklook_update(m),
+                    None => Task::none(),
+                }
+            }
+            QlMsg::OpenWith(id) => {
+                let path = self
+                    .quicklook
+                    .as_ref()
+                    .and_then(|q| q.paths.get(q.index))
+                    .cloned();
+                let close = self.close_quicklook();
+                let Some(path) = path else {
+                    return close;
+                };
+                let open = Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let entry = crate::launch::find_desktop_file(&id)
+                                .and_then(|f| std::fs::read_to_string(f).ok())
+                                .and_then(|s| {
+                                    crate::launch::parse_desktop_entry(&s, crate::i18n::code())
+                                })?;
+                            Some(ql::exec_with(&entry.exec, &path))
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    },
+                    |cmd| match cmd {
+                        Some(cmd) => Msg::QuickLook(QlMsg::Run(cmd)),
+                        None => Msg::Noop,
+                    },
+                );
+                Task::batch([close, open])
+            }
+            QlMsg::Run(cmd) => self.run_from_desktop(cmd, false),
             // Rien à changer : le rendu suivant choisit l'image du moment.
             QlMsg::Tick => Task::none(),
         }
@@ -562,6 +701,16 @@ impl App {
             );
         }
         head = head.push(
+            button(
+                crate::i18n::text("Ouvrir avec…")
+                    .font(self.font)
+                    .size(ts(13.0)),
+            )
+            .padding([6, 14])
+            .style(button::secondary)
+            .on_press(Msg::QuickLook(QlMsg::OpenWithMenu)),
+        );
+        head = head.push(
             button(crate::i18n::text("Ouvrir").font(self.font).size(ts(13.0)))
                 .padding([6, 14])
                 .style(button::primary)
@@ -593,29 +742,68 @@ impl App {
         if let Some(note) = c.and_then(|(c, _)| c.note.clone()) {
             foot = foot.push(text(note).font(self.font).size(ts(12.0)).color(accent));
         }
-        let card = container(
-            column![head, container(body).height(Length::Fill), foot]
-                .spacing(12)
-                .width(Length::Fill)
-                .height(Length::Fill),
-        )
-        .padding(18)
-        .width(WIDTH)
-        .height(HEIGHT)
-        .style(move |_| container::Style {
-            background: Some(bg.into()),
-            border: Border::default()
-                .rounded(super::design::RADIUS)
-                .width(1)
-                .color(Color { a: 0.12 * a, ..fg }),
-            shadow: Shadow {
-                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45 * a),
-                offset: Vector::new(0.0, 10.0),
-                blur_radius: 24.0,
-            },
-            text_color: Some(fg),
-            ..Default::default()
-        });
+        let inner = column![head, container(body).height(Length::Fill), foot]
+            .spacing(12)
+            .width(Length::Fill)
+            .height(Length::Fill);
+        // « Ouvrir avec… » : le menu commun, posé sous les boutons de la tête.
+        let inner: Element<'_, Msg> = match q.open_with {
+            Some(sel) => {
+                let lines = self.quicklook_open_with_lines();
+                let ink = self.menu_ink(a);
+                let h = super::menu::height(&lines).min(MENU_MAX_H);
+                let menu = container(
+                    scrollable(self.menu_lines(ink, &lines, sel, Msg::QuickLook))
+                        .height(h)
+                        .width(Length::Fill),
+                )
+                .padding(6)
+                .width(MENU_W)
+                .style(move |_| container::Style {
+                    background: Some(bg.into()),
+                    border: Border::default()
+                        .rounded(super::design::SMALL_RADIUS)
+                        .width(1)
+                        .color(Color { a: 0.16 * a, ..fg }),
+                    shadow: Shadow {
+                        color: Color::from_rgba(0.0, 0.0, 0.0, 0.35 * a),
+                        offset: Vector::new(0.0, 6.0),
+                        blur_radius: 18.0,
+                    },
+                    ..Default::default()
+                });
+                iced::widget::stack![
+                    inner,
+                    container(menu)
+                        .width(Length::Fill)
+                        .align_right(Length::Fill)
+                        .padding(iced::Padding {
+                            top: 40.0,
+                            ..iced::Padding::ZERO
+                        }),
+                ]
+                .into()
+            }
+            None => inner.into(),
+        };
+        let card = container(inner)
+            .padding(18)
+            .width(WIDTH)
+            .height(HEIGHT)
+            .style(move |_| container::Style {
+                background: Some(bg.into()),
+                border: Border::default()
+                    .rounded(super::design::RADIUS)
+                    .width(1)
+                    .color(Color { a: 0.12 * a, ..fg }),
+                shadow: Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.45 * a),
+                    offset: Vector::new(0.0, 10.0),
+                    blur_radius: 24.0,
+                },
+                text_color: Some(fg),
+                ..Default::default()
+            });
         let card = super::glass::over(card, crate::config::Place::Menus, super::design::RADIUS, fg);
         // Entrée : la carte monte de quelques pixels en se dévoilant ; en
         // mouvement réduit, le fondu seul.

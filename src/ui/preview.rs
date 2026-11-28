@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 199] = [
+const SCENES: [&str; 200] = [
     "desktop",
     "typography",
     "icons",
@@ -248,6 +248,8 @@ const SCENES: [&str; 199] = [
     "coup-doeil-pdf",
     "coup-doeil-video",
     "coup-doeil-son",
+    // Coup d'œil : le menu « Ouvrir avec… » d'un code source.
+    "coup-doeil-ouvrir-avec",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -1599,7 +1601,7 @@ impl Preview {
         self.app.quicklook = {
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
             let path = match scene {
-                "coup-doeil-texte" => Some(root.join("src/control.rs")),
+                "coup-doeil-texte" | "coup-doeil-ouvrir-avec" => Some(root.join("src/control.rs")),
                 "coup-doeil-image" => Some(root.join("assets/wizard/bar-island.jpg")),
                 "coup-doeil-dossier" => Some(root.join("assets/wizard")),
                 "coup-doeil-pdf" => quicklook_sample("pdf"),
@@ -1623,9 +1625,26 @@ impl Preview {
                         dur: std::time::Duration::ZERO,
                     },
                     anim_start: now,
+                    open_with: (scene == "coup-doeil-ouvrir-avec").then_some(Some(0)),
                 }
             })
         };
+        // Icônes du menu « Ouvrir avec… », résolues tout de suite.
+        if self
+            .app
+            .quicklook
+            .as_ref()
+            .is_some_and(|q| q.open_with.is_some())
+        {
+            for name in super::menu::icons(&self.app.quicklook_open_with_lines()) {
+                if !self.app.named_icons.contains_key(&name) {
+                    let path = launch::lookup_icon(&name, None, 32)
+                        .or_else(|| launch::lookup_icon(&name, Some("Adwaita"), 32));
+                    let gen_ = self.app.icons_gen;
+                    let _ = self.app.update_inner(Msg::IconResolved(gen_, name, path));
+                }
+            }
+        }
         // L'affichage à l'écran n'appartient qu'à sa scène.
         if SCENES[self.scene] != "osd" {
             self.app.osd = None;
