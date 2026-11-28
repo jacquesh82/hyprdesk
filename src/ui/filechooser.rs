@@ -1,0 +1,1524 @@
+//! Dialogue de fichiers hyprdesk (MLG-380), côté démon : la carte qui répond
+//! aux demandes `OpenFile`, `SaveFile` et `SaveFiles` du portail.
+//!
+//! Le démon tient le nom privé [`UI_BUS_NAME`](crate::filechooser::UI_BUS_NAME)
+//! et y sert la même interface `org.freedesktop.impl.portal.FileChooser` que
+//! le socle (`hyprdesk-portal`, MLG-384), qui lui passe l'appel tel quel.
+//! Chaque demande ouvre une carte du calque overlay, centrée, clavier
+//! exclusif, matière des menus du thème : barre latérale (dossier
+//! personnel, Récents, signets partagés avec GTK, volumes, l'ordinateur),
+//! liste du dossier (dossiers d'abord, ordre naturel, filtres du demandeur,
+//! cachés à Ctrl+H), champ du nom (enregistrement) ou du chemin (ouverture :
+//! sa frappe choisit la ligne qui commence ainsi, Tab complète), filtres et
+//! `choices`, confirmation avant d'écraser. Entrée valide, Échap annule.
+//!
+//! Une seule carte à la fois : une demande arrivée pendant qu'une carte est
+//! ouverte est lâchée, et le service la relaie aussitôt à gtk.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use iced::futures::{SinkExt, Stream};
+use iced::widget::{Space, text_input};
+use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text};
+use iced::window::Id;
+use iced::{Alignment, Border, Color, Element, Length, Shadow, Task, Vector};
+use iced_layershell::reexport::{
+    Anchor as LsAnchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
+};
+
+use super::{App, Fade, Msg, color};
+use crate::filechooser::bus::{self, Answer, Event, Responder};
+use crate::filechooser::{self as fc, Choice, Entry, Method, NameError, Request};
+use crate::ui::tokens::Shown as _;
+
+pub const NAMESPACE: &str = "hyprdesk-filechooser";
+const WIDTH: f32 = 860.0;
+const HEIGHT: f32 = 560.0;
+/// Marge de la surface autour de la carte, pour son ombre et son entrée.
+const SHADOW: f32 = 24.0;
+const SIDE_W: f32 = 190.0;
+/// Hauteur d'une ligne de la liste (le défilement suit la ligne choisie).
+pub const ROW_H: f32 = 30.0;
+pub const INPUT_ID: &str = "hyprdesk-filechooser-input";
+const LIST_ID: &str = "hyprdesk-filechooser-list";
+const DOUBLE_CLICK: Duration = Duration::from_millis(450);
+
+/// Ce que la liste montre.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Location {
+    Dir(PathBuf),
+    /// Les fichiers récents (`recently-used.xbel`), du plus récent au plus ancien.
+    Recent,
+}
+
+/// Une entrée de la barre latérale.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub label: String,
+    pub icon: &'static str,
+    pub at: Location,
+}
+
+/// Un dossier lu, hors du fil de l'interface.
+#[derive(Debug, Clone)]
+pub struct Listing {
+    pub at: Location,
+    pub entries: Vec<Entry>,
+    pub error: Option<String>,
+}
+
+/// La carte ouverte.
+pub struct FileChooser {
+    pub win: Id,
+    /// Numéro de la demande chez le service (`Event::Close`).
+    pub id: u64,
+    pub req: Request,
+    reply: Responder,
+    pub places: Vec<Place>,
+    pub at: Location,
+    pub entries: Vec<Entry>,
+    /// Dossier illisible : ce que la liste dit à la place.
+    pub error: Option<String>,
+    pub loading: bool,
+    pub hidden: bool,
+    /// Filtre en place : indice dans `req.filters`.
+    pub filter: Option<usize>,
+    pub choices: Vec<Choice>,
+    /// Nom à enregistrer, ou chemin saisi à l'ouverture.
+    pub field: String,
+    /// Nom proposé par l'application (gardé quand on change de dossier).
+    pub proposed: String,
+    /// Ligne choisie au clavier : indice dans [`FileChooser::shown`].
+    pub cursor: Option<usize>,
+    /// Lignes retenues (choix multiple, Ctrl + clic).
+    pub picked: BTreeSet<PathBuf>,
+    /// Fichiers qui existent déjà : la carte demande avant d'écraser.
+    pub confirm: Option<Vec<PathBuf>>,
+    /// Ce qui empêche de valider (nom vide, introuvable…).
+    pub notice: Option<String>,
+    pub opening: Fade,
+    /// Défilement de la liste et hauteur visible.
+    pub offset: f32,
+    pub view_h: f32,
+    last_click: Option<(usize, Instant)>,
+}
+
+#[derive(Debug, Clone)]
+pub enum FcMsg {
+    /// Demande du service.
+    Bus(Event),
+    Listed(Box<Listing>),
+    Go(Location),
+    /// Dossier parent.
+    Up,
+    Click(usize),
+    Field(String),
+    /// Entrée.
+    Accept,
+    /// Le bouton de validation (en choix de dossier, il choisit le dossier
+    /// au lieu d'y entrer).
+    AcceptButton,
+    Cancel,
+    Filter(FilterItem),
+    Choice(usize, String),
+    Hidden(bool),
+    /// Écraser (vrai) ou revenir (faux).
+    Confirm(bool),
+    Scrolled(f32, f32),
+}
+
+/// Un filtre du menu (son indice et son nom).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterItem(pub usize, pub String);
+
+impl std::fmt::Display for FilterItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+/// Une option d'une liste de `choices` (identifiant, texte).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptItem(pub String, pub String);
+
+impl std::fmt::Display for OptItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/".into()))
+}
+
+/// Les emplacements de la barre latérale : dossier personnel, Récents, les
+/// signets GTK (partagés avec le gestionnaire de fichiers) qui sont des
+/// dossiers locaux, les volumes montés, l'ordinateur. `is_dir` dit si un
+/// signet existe encore.
+pub fn places(
+    home: &Path,
+    bookmarks: &str,
+    mountinfo: &str,
+    user: &str,
+    is_dir: impl Fn(&Path) -> bool,
+) -> Vec<Place> {
+    let mut out = vec![
+        Place {
+            label: crate::i18n::tr("Dossier personnel").to_string(),
+            icon: "user-home",
+            at: Location::Dir(home.to_path_buf()),
+        },
+        Place {
+            label: crate::i18n::tr("Récents").to_string(),
+            icon: "document-open-recent",
+            at: Location::Recent,
+        },
+    ];
+    for b in crate::filedialog::gtk_bookmarks(bookmarks) {
+        let Some(p) = fc::path_of_uri(&b.uri) else {
+            continue;
+        };
+        if p == home || !is_dir(&p) || out.iter().any(|x| x.at == Location::Dir(p.clone())) {
+            continue;
+        }
+        let label = b.name.clone().unwrap_or_else(|| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| p.display().to_string())
+        });
+        out.push(Place {
+            label,
+            icon: "folder",
+            at: Location::Dir(p),
+        });
+    }
+    for m in fc::mounts(mountinfo, user) {
+        out.push(Place {
+            label: m.name,
+            icon: "drive-removable-media",
+            at: Location::Dir(m.path),
+        });
+    }
+    out.push(Place {
+        label: crate::i18n::tr("Ordinateur").to_string(),
+        icon: "drive-harddisk",
+        at: Location::Dir(PathBuf::from("/")),
+    });
+    out
+}
+
+/// Icône d'une ligne, d'après ce qui est déjà lu (aucun accès au disque).
+pub fn entry_icon(e: &Entry, home: &Path) -> &'static str {
+    if e.dir {
+        return if e.path == home {
+            "user-home"
+        } else {
+            "folder"
+        };
+    }
+    match e.mime.as_deref() {
+        Some(m) if m.starts_with("image/") => "image-x-generic",
+        Some(m) if m.starts_with("audio/") => "audio-x-generic",
+        Some(m) if m.starts_with("video/") => "video-x-generic",
+        Some("application/pdf") => "application-pdf",
+        _ => "text-x-generic",
+    }
+}
+
+/// Taille courte d'une ligne : « 1,4 Mo », sans le compte des octets.
+pub fn short_size(n: u64) -> String {
+    let full = super::context::human_size(n);
+    match full.split_once(" (") {
+        Some((short, _)) => short.to_string(),
+        None => full,
+    }
+}
+
+/// Défilement qui garde visible la ligne `top..top + h` dans une vue de
+/// hauteur `view` défilée de `offset`.
+pub fn follow(offset: f32, view: f32, top: f32, h: f32) -> f32 {
+    if view <= 0.0 {
+        return offset;
+    }
+    if top < offset {
+        top
+    } else if top + h > offset + view {
+        (top + h - view).max(0.0)
+    } else {
+        offset
+    }
+}
+
+/// Ce que montre un emplacement, lu sur le disque.
+pub fn list(at: &Location) -> Listing {
+    let mime = |p: &Path| crate::launch::mime_type(p);
+    match at {
+        Location::Dir(d) => match fc::read_dir(d, mime) {
+            Ok(entries) => Listing {
+                at: at.clone(),
+                entries,
+                error: None,
+            },
+            Err(e) => Listing {
+                at: at.clone(),
+                entries: Vec::new(),
+                error: Some(crate::tr!("Dossier illisible : {e}", e = e)),
+            },
+        },
+        Location::Recent => {
+            let roots = crate::filedialog::Roots::from_env();
+            let xbel =
+                std::fs::read_to_string(roots.data.join("recently-used.xbel")).unwrap_or_default();
+            let entries = fc::recent_files(&xbel)
+                .into_iter()
+                .filter_map(|path| {
+                    let meta = std::fs::metadata(&path).ok()?;
+                    let dir = meta.is_dir();
+                    Some(Entry {
+                        name: path.file_name()?.to_string_lossy().into_owned(),
+                        mime: if dir { None } else { mime(&path) },
+                        dir,
+                        size: meta.len(),
+                        modified: meta.modified().ok(),
+                        path,
+                    })
+                })
+                .collect();
+            Listing {
+                at: at.clone(),
+                entries,
+                error: None,
+            }
+        }
+    }
+}
+
+/// Abonnement : tient le nom privé de la carte et relaie ses demandes. Le
+/// nom tenu par un autre démon (redémarrage) : en file, repris quand il le
+/// rend.
+pub fn stream() -> impl Stream<Item = Event> {
+    iced::stream::channel(
+        8,
+        async move |mut out: iced::futures::channel::mpsc::Sender<Event>| {
+            let conn = match zbus::Connection::session().await {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::warn!("dialogue de fichiers : bus de session : {e}");
+                    return;
+                }
+            };
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            match bus::start(&conn, Some(tx), crate::filechooser::UI_BUS_NAME).await {
+                Ok(true) => tracing::info!(
+                    "dialogue de fichiers : carte servie sous {}",
+                    crate::filechooser::UI_BUS_NAME
+                ),
+                Ok(false) => {
+                    tracing::info!(
+                        "dialogue de fichiers : {} tenu par un autre programme",
+                        crate::filechooser::UI_BUS_NAME
+                    );
+                    return;
+                }
+                Err(e) => {
+                    tracing::warn!("dialogue de fichiers : {e}");
+                    return;
+                }
+            }
+            while let Some(ev) = rx.recv().await {
+                if out.send(ev).await.is_err() {
+                    break;
+                }
+            }
+            drop(conn);
+        },
+    )
+}
+
+impl FileChooser {
+    /// La carte d'une demande, sur son dossier de départ (rien n'est lu ici).
+    pub fn new(win: Id, id: u64, req: Request, reply: Responder, places: Vec<Place>) -> Self {
+        let home = home();
+        let start = req.start_folder(&home);
+        let proposed = if req.method == Method::Save {
+            req.start_name()
+        } else {
+            String::new()
+        };
+        let filter = req
+            .current_filter
+            .or((!req.filters.is_empty()).then_some(0));
+        let now = Instant::now();
+        FileChooser {
+            win,
+            id,
+            choices: req.choices.clone(),
+            req,
+            reply,
+            places,
+            at: Location::Dir(start),
+            entries: Vec::new(),
+            error: None,
+            loading: true,
+            hidden: false,
+            filter,
+            field: proposed.clone(),
+            proposed,
+            cursor: None,
+            picked: BTreeSet::new(),
+            confirm: None,
+            notice: None,
+            opening: Fade {
+                from: 0.0,
+                to: 1.0,
+                start: now,
+                dur: crate::ui::tokens::duration(180),
+            },
+            offset: 0.0,
+            view_h: 0.0,
+            last_click: None,
+        }
+    }
+
+    /// Le dossier où l'on est (Récents : le dossier personnel).
+    pub fn folder(&self) -> PathBuf {
+        match &self.at {
+            Location::Dir(d) => d.clone(),
+            Location::Recent => home(),
+        }
+    }
+
+    /// Les lignes montrées : filtre, cachés, dossiers seuls en choix de
+    /// dossier ; Récents gardent leur ordre (le plus récent d'abord).
+    pub fn shown(&self) -> Vec<&Entry> {
+        let filter = self.filter.and_then(|i| self.req.filters.get(i));
+        match self.at {
+            Location::Dir(_) => fc::visible(&self.entries, filter, self.hidden, self.req.directory),
+            Location::Recent => self
+                .entries
+                .iter()
+                .filter(|e| self.hidden || !e.hidden())
+                .filter(|e| {
+                    if self.req.directory {
+                        e.dir
+                    } else {
+                        e.dir || filter.is_none_or(|f| f.accepts(&e.name, e.mime.as_deref()))
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    fn reset_cursor(&mut self) {
+        self.cursor = None;
+        // En enregistrement, la ligne du fichier proposé est choisie.
+        if self.req.method == Method::Save && !self.field.is_empty() {
+            let f = self.field.clone();
+            self.cursor = self.shown().iter().position(|e| e.name == f);
+        }
+    }
+
+    /// Ce que valide la carte à l'ouverture : les lignes retenues, sinon
+    /// celle du curseur.
+    fn selection(&self) -> Vec<Entry> {
+        let shown = self.shown();
+        if self.req.multiple && !self.picked.is_empty() {
+            return shown
+                .into_iter()
+                .filter(|e| self.picked.contains(&e.path))
+                .cloned()
+                .collect();
+        }
+        self.cursor
+            .and_then(|i| shown.get(i).copied().cloned())
+            .into_iter()
+            .collect()
+    }
+
+    fn chosen_filter(&self) -> Option<fc::Filter> {
+        self.filter.and_then(|i| self.req.filters.get(i).cloned())
+    }
+
+    fn accept_label(&self) -> String {
+        if let Some(l) = &self.req.accept_label {
+            return l.clone();
+        }
+        match self.req.method {
+            Method::Open if self.req.directory => crate::i18n::tr("Choisir").to_string(),
+            Method::Open => crate::i18n::tr("Ouvrir").to_string(),
+            Method::Save | Method::SaveMany => crate::i18n::tr("Enregistrer").to_string(),
+        }
+    }
+}
+
+/// Texte d'un nom refusé.
+fn name_error(e: NameError) -> String {
+    match e {
+        NameError::Empty => crate::i18n::tr("Donnez un nom au fichier.").to_string(),
+        NameError::Reserved => crate::i18n::tr("Ce nom est réservé.").to_string(),
+        NameError::NoFolder => crate::i18n::tr("Ce dossier n'existe pas.").to_string(),
+    }
+}
+
+/// Ce que fait une validation.
+enum Act {
+    Go(PathBuf),
+    Answer(Vec<PathBuf>),
+    Confirm(Vec<PathBuf>),
+    Notice(String),
+    Nothing,
+}
+
+impl FileChooser {
+    /// Ce que veut dire Entrée (ou le bouton, `button`) dans l'état présent.
+    fn decide(&self, button: bool) -> Act {
+        let home = home();
+        let folder = self.folder();
+        let typed = self.field.trim();
+        match self.req.method {
+            Method::Open => {
+                if !typed.is_empty() {
+                    let p = fc::resolve_typed(typed, &folder, &home);
+                    if p.is_dir() {
+                        return if self.req.directory && button {
+                            Act::Answer(vec![p])
+                        } else {
+                            Act::Go(p)
+                        };
+                    }
+                    if p.exists() && !self.req.directory {
+                        return Act::Answer(vec![p]);
+                    }
+                    // La frappe a choisi une ligne : elle compte.
+                    let low = typed.to_lowercase();
+                    let hit = self
+                        .cursor
+                        .and_then(|i| self.shown().get(i).copied().cloned())
+                        .filter(|e| e.name.to_lowercase().starts_with(&low));
+                    return match hit {
+                        Some(e) => self.open_entries(vec![e], button),
+                        None => Act::Notice(crate::tr!("Introuvable : {n}", n = typed)),
+                    };
+                }
+                let sel = self.selection();
+                if sel.is_empty() {
+                    return if self.req.directory {
+                        Act::Answer(vec![folder])
+                    } else {
+                        Act::Nothing
+                    };
+                }
+                self.open_entries(sel, button)
+            }
+            Method::Save => {
+                // Un dossier choisi dans la liste, le nom laissé tel quel : on y entre.
+                if let Some(e) = self
+                    .cursor
+                    .and_then(|i| self.shown().get(i).copied().cloned())
+                    && e.dir
+                    && !button
+                    && (typed.is_empty() || typed == self.proposed)
+                    && e.name != typed
+                {
+                    return Act::Go(e.path);
+                }
+                match fc::save_target(&folder, &self.field, &home) {
+                    Ok(t) if t.is_dir() => Act::Go(t),
+                    Ok(t) if t.exists() => Act::Confirm(vec![t]),
+                    Ok(t) => Act::Answer(vec![t]),
+                    Err(e) => Act::Notice(name_error(e)),
+                }
+            }
+            Method::SaveMany => {
+                let sel = self.selection();
+                let into = match sel.as_slice() {
+                    [e] if e.dir && !button => return Act::Go(e.path.clone()),
+                    [e] if e.dir => e.path.clone(),
+                    _ => folder,
+                };
+                let (targets, taken) = fc::save_many(&into, &self.req.files, |p| p.exists());
+                if taken.is_empty() {
+                    Act::Answer(targets)
+                } else {
+                    Act::Confirm(targets)
+                }
+            }
+        }
+    }
+
+    /// Valider des lignes à l'ouverture : un dossier seul s'ouvre (sauf au
+    /// bouton d'un choix de dossier), sinon les fichiers (ou dossiers) partent.
+    fn open_entries(&self, sel: Vec<Entry>, button: bool) -> Act {
+        if let [e] = sel.as_slice()
+            && e.dir
+            && !(self.req.directory && button)
+        {
+            return Act::Go(e.path.clone());
+        }
+        let paths: Vec<PathBuf> = sel
+            .into_iter()
+            .filter(|e| e.dir == self.req.directory)
+            .map(|e| e.path)
+            .collect();
+        if paths.is_empty() {
+            Act::Nothing
+        } else {
+            Act::Answer(paths)
+        }
+    }
+}
+
+impl App {
+    /// Une demande du service : la carte s'ouvre (une seule à la fois ;
+    /// la suivante, lâchée, part à gtk).
+    pub(super) fn filechooser_bus(&mut self, ev: Event) -> Task<Msg> {
+        match ev {
+            Event::Ask { id, req, reply } => {
+                if self.filechooser.is_some() {
+                    tracing::info!(
+                        "dialogue de fichiers : demande {id} ({}) pendant une carte ouverte : relayée à gtk",
+                        req.app_id
+                    );
+                    drop(reply);
+                    return Task::none();
+                }
+                let home = home();
+                let roots = crate::filedialog::Roots::from_env();
+                let places = places(
+                    &home,
+                    &std::fs::read_to_string(roots.gtk_bookmarks()).unwrap_or_default(),
+                    &std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(),
+                    &std::env::var("USER").unwrap_or_default(),
+                    Path::is_dir,
+                );
+                let win = Id::unique();
+                reply.shown();
+                self.filechooser = Some(FileChooser::new(win, id, *req, reply, places));
+                let icons: Vec<Task<Msg>> = [
+                    "user-home",
+                    "document-open-recent",
+                    "folder",
+                    "drive-removable-media",
+                    "drive-harddisk",
+                    "image-x-generic",
+                    "audio-x-generic",
+                    "video-x-generic",
+                    "application-pdf",
+                    "text-x-generic",
+                ]
+                .iter()
+                .map(|n| self.want_icon(n))
+                .collect();
+                Task::batch([
+                    self.close_switcher(),
+                    self.close_force_quit(),
+                    self.close_quicklook(),
+                    Task::done(Msg::NewLayerShell {
+                        settings: NewLayerShellSettings {
+                            size: Some((
+                                (WIDTH + 2.0 * SHADOW) as u32,
+                                (HEIGHT + 2.0 * SHADOW) as u32,
+                            )),
+                            layer: Layer::Overlay,
+                            anchor: LsAnchor::empty(),
+                            exclusive_zone: Some(-1),
+                            keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                            output_option: OutputOption::Active,
+                            namespace: Some(NAMESPACE.into()),
+                            ..Default::default()
+                        },
+                        id: win,
+                    }),
+                    self.filechooser_load(),
+                    iced::widget::operation::focus(INPUT_ID),
+                    Task::batch(icons),
+                ])
+            }
+            Event::Close { id } => match self.filechooser.take() {
+                // L'application renonce : la carte se ferme sans réponse
+                // (le service a déjà répondu « autre »).
+                Some(f) if f.id == id => iced::window::close(f.win),
+                other => {
+                    self.filechooser = other;
+                    Task::none()
+                }
+            },
+        }
+    }
+
+    fn filechooser_load(&mut self) -> Task<Msg> {
+        let Some(f) = self.filechooser.as_mut() else {
+            return Task::none();
+        };
+        f.loading = true;
+        let at = f.at.clone();
+        Task::perform(
+            async move { tokio::task::spawn_blocking(move || list(&at)).await.ok() },
+            |l| match l {
+                Some(l) => Msg::FileChooser(FcMsg::Listed(Box::new(l))),
+                None => Msg::Noop,
+            },
+        )
+    }
+
+    /// Répond et ferme la carte.
+    fn filechooser_answer(&mut self, a: Answer) -> Task<Msg> {
+        match self.filechooser.take() {
+            Some(f) => {
+                f.reply.send(a);
+                iced::window::close(f.win)
+            }
+            None => Task::none(),
+        }
+    }
+
+    /// La surface de la carte s'est fermée sans réponse : annulé.
+    pub(super) fn filechooser_closed(&mut self, id: Id) -> bool {
+        if self.filechooser.as_ref().is_some_and(|f| f.win == id) {
+            if let Some(f) = self.filechooser.take() {
+                f.reply.send(Answer::Cancelled);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn filechooser_scroll(&mut self) -> Task<Msg> {
+        use iced::widget::operation::{AbsoluteOffset, scroll_to};
+        let Some(f) = self.filechooser.as_mut() else {
+            return Task::none();
+        };
+        let Some(i) = f.cursor else {
+            return Task::none();
+        };
+        let to = follow(f.offset, f.view_h, i as f32 * ROW_H, ROW_H);
+        if (to - f.offset).abs() < 0.5 {
+            return Task::none();
+        }
+        f.offset = to;
+        scroll_to(LIST_ID, AbsoluteOffset { x: 0.0, y: to })
+    }
+
+    fn filechooser_act(&mut self, act: Act) -> Task<Msg> {
+        match act {
+            Act::Go(p) => self.filechooser_update(FcMsg::Go(Location::Dir(p))),
+            Act::Answer(paths) => {
+                let Some(f) = self.filechooser.as_ref() else {
+                    return Task::none();
+                };
+                let a = Answer::Chosen {
+                    paths,
+                    choices: f.choices.clone(),
+                    filter: f.chosen_filter(),
+                };
+                self.filechooser_answer(a)
+            }
+            Act::Confirm(paths) => {
+                if let Some(f) = self.filechooser.as_mut() {
+                    f.confirm = Some(paths);
+                }
+                Task::none()
+            }
+            Act::Notice(n) => {
+                if let Some(f) = self.filechooser.as_mut() {
+                    f.notice = Some(n);
+                }
+                Task::none()
+            }
+            Act::Nothing => Task::none(),
+        }
+    }
+
+    pub(super) fn filechooser_update(&mut self, m: FcMsg) -> Task<Msg> {
+        if let FcMsg::Bus(ev) = m {
+            return self.filechooser_bus(ev);
+        }
+        let Some(f) = self.filechooser.as_mut() else {
+            return Task::none();
+        };
+        match m {
+            FcMsg::Bus(_) => Task::none(),
+            FcMsg::Listed(l) => {
+                if l.at == f.at {
+                    f.entries = l.entries;
+                    f.error = l.error;
+                    f.loading = false;
+                    f.reset_cursor();
+                    return self.filechooser_scroll();
+                }
+                Task::none()
+            }
+            FcMsg::Go(at) => {
+                if at == f.at && !f.loading {
+                    return Task::none();
+                }
+                f.at = at;
+                f.entries.clear();
+                f.error = None;
+                f.cursor = None;
+                f.picked.clear();
+                f.confirm = None;
+                f.notice = None;
+                f.offset = 0.0;
+                f.last_click = None;
+                // Le chemin saisi a servi ; le nom à enregistrer reste.
+                f.field = if f.req.method == Method::Save {
+                    let typed = f.field.trim();
+                    if typed.contains('/') || typed.starts_with('~') {
+                        f.proposed.clone()
+                    } else {
+                        f.field.clone()
+                    }
+                } else {
+                    String::new()
+                };
+                use iced::widget::operation::{AbsoluteOffset, scroll_to};
+                Task::batch([
+                    scroll_to(LIST_ID, AbsoluteOffset { x: 0.0, y: 0.0 }),
+                    self.filechooser_load(),
+                ])
+            }
+            FcMsg::Up => match &f.at {
+                Location::Dir(d) => match d.parent() {
+                    Some(p) => {
+                        let p = p.to_path_buf();
+                        self.filechooser_update(FcMsg::Go(Location::Dir(p)))
+                    }
+                    None => Task::none(),
+                },
+                Location::Recent => Task::none(),
+            },
+            FcMsg::Click(i) => {
+                let now = Instant::now();
+                let double = f
+                    .last_click
+                    .is_some_and(|(j, at)| j == i && now.duration_since(at) < DOUBLE_CLICK);
+                let Some(e) = f.shown().get(i).copied().cloned() else {
+                    return Task::none();
+                };
+                f.notice = None;
+                f.confirm = None;
+                if double {
+                    f.last_click = None;
+                    f.cursor = Some(i);
+                    if f.req.method == Method::Save && !e.dir {
+                        f.field = e.name.clone();
+                    }
+                    if f.req.method == Method::Open {
+                        f.field.clear();
+                        let act = f.open_entries(vec![e], false);
+                        return self.filechooser_act(act);
+                    }
+                    if e.dir {
+                        return self.filechooser_act(Act::Go(e.path));
+                    }
+                    let act = f.decide(false);
+                    return self.filechooser_act(act);
+                }
+                f.last_click = Some((i, now));
+                if f.req.multiple && self.mods.control() {
+                    if !f.picked.remove(&e.path) {
+                        f.picked.insert(e.path.clone());
+                    }
+                } else {
+                    f.picked = [e.path.clone()].into();
+                }
+                f.cursor = Some(i);
+                match f.req.method {
+                    Method::Save if !e.dir => f.field = e.name,
+                    Method::Open => f.field.clear(),
+                    _ => {}
+                }
+                Task::none()
+            }
+            FcMsg::Field(s) => {
+                f.notice = None;
+                f.confirm = None;
+                f.field = s;
+                // À l'ouverture, la frappe choisit la première ligne qui
+                // commence ainsi (un chemin saisi, non).
+                let t = f.field.trim().to_lowercase();
+                if f.req.method == Method::Open
+                    && !t.is_empty()
+                    && !t.contains('/')
+                    && !t.starts_with('~')
+                    && let Some(i) = f
+                        .shown()
+                        .iter()
+                        .position(|e| e.name.to_lowercase().starts_with(&t))
+                {
+                    f.cursor = Some(i);
+                    f.picked.clear();
+                    return self.filechooser_scroll();
+                }
+                Task::none()
+            }
+            FcMsg::Accept | FcMsg::AcceptButton => {
+                if let Some(paths) = f.confirm.clone() {
+                    return self.filechooser_act(Act::Answer(paths));
+                }
+                let act = f.decide(matches!(m, FcMsg::AcceptButton));
+                self.filechooser_act(act)
+            }
+            FcMsg::Cancel => self.filechooser_answer(Answer::Cancelled),
+            FcMsg::Filter(FilterItem(i, _)) => {
+                f.filter = Some(i);
+                f.cursor = None;
+                f.picked.clear();
+                Task::none()
+            }
+            FcMsg::Choice(i, v) => {
+                if let Some(c) = f.choices.get_mut(i) {
+                    c.value = v;
+                }
+                Task::none()
+            }
+            FcMsg::Hidden(on) => {
+                f.hidden = on;
+                f.cursor = None;
+                Task::none()
+            }
+            FcMsg::Confirm(yes) => match f.confirm.take() {
+                Some(paths) if yes => self.filechooser_act(Act::Answer(paths)),
+                _ => Task::none(),
+            },
+            FcMsg::Scrolled(y, h) => {
+                f.offset = y;
+                f.view_h = h;
+                Task::none()
+            }
+        }
+    }
+
+    /// Touches de la carte : Entrée valide, Échap annule (ou revient de la
+    /// confirmation), flèches haut et bas changent de ligne, Alt + haut
+    /// remonte, Tab complète le chemin saisi, Ctrl + H montre les cachés,
+    /// Ctrl + L va au champ, Ctrl + A retient tout en choix multiple.
+    pub(super) fn filechooser_key(&mut self, key: &iced::keyboard::Key) -> Task<Msg> {
+        use iced::keyboard::{Key, key::Named};
+        let Some(f) = self.filechooser.as_mut() else {
+            return Task::none();
+        };
+        let (ctrl, alt) = (self.mods.control(), self.mods.alt());
+        match key {
+            Key::Named(Named::Escape) if f.confirm.is_some() => {
+                self.filechooser_update(FcMsg::Confirm(false))
+            }
+            Key::Named(Named::Escape) => self.filechooser_update(FcMsg::Cancel),
+            Key::Named(Named::Enter) => self.filechooser_update(FcMsg::Accept),
+            Key::Named(Named::ArrowUp) if alt => self.filechooser_update(FcMsg::Up),
+            Key::Named(n @ (Named::ArrowUp | Named::ArrowDown | Named::Home | Named::End)) => {
+                let n_rows = f.shown().len();
+                if n_rows == 0 {
+                    return Task::none();
+                }
+                let last = n_rows - 1;
+                let to = match (n, f.cursor) {
+                    (Named::Home, _) => 0,
+                    (Named::End, _) => last,
+                    (Named::ArrowDown, None) => 0,
+                    (Named::ArrowDown, Some(i)) => (i + 1).min(last),
+                    (_, Some(i)) => i.saturating_sub(1),
+                    (_, None) => last,
+                };
+                f.cursor = Some(to);
+                f.confirm = None;
+                f.notice = None;
+                let e = f.shown()[to].clone();
+                f.picked = [e.path.clone()].into();
+                match f.req.method {
+                    Method::Save if !e.dir => f.field = e.name,
+                    Method::Open => f.field.clear(),
+                    _ => {}
+                }
+                self.filechooser_scroll()
+            }
+            Key::Named(Named::Tab) => {
+                let typed = f.field.clone();
+                let (dir_part, partial) = match typed.rfind('/') {
+                    Some(i) => (&typed[..=i], &typed[i + 1..]),
+                    None => ("", typed.as_str()),
+                };
+                let names: Vec<(String, bool)> = if dir_part.is_empty() {
+                    f.entries
+                        .iter()
+                        .filter(|e| f.hidden || !e.hidden() || partial.starts_with('.'))
+                        .map(|e| (e.name.clone(), e.dir))
+                        .collect()
+                } else {
+                    let d = fc::resolve_typed(dir_part, &f.folder(), &home());
+                    std::fs::read_dir(d)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| {
+                            (
+                                e.file_name().to_string_lossy().into_owned(),
+                                e.path().is_dir(),
+                            )
+                        })
+                        .collect()
+                };
+                let done = match fc::complete(partial, names.iter().map(|(n, _)| n.as_str())) {
+                    Some(c) => c,
+                    None => partial.to_string(),
+                };
+                let mut out = format!("{dir_part}{done}");
+                // Un seul dossier qui commence ainsi : la barre suit, pour la suite.
+                let matching: Vec<&(String, bool)> =
+                    names.iter().filter(|(n, _)| n.starts_with(&done)).collect();
+                if let [(n, true)] = matching.as_slice()
+                    && *n == done
+                {
+                    out.push('/');
+                }
+                if out == typed {
+                    return Task::none();
+                }
+                let caret = iced::widget::operation::move_cursor_to_end(INPUT_ID);
+                Task::batch([self.filechooser_update(FcMsg::Field(out)), caret])
+            }
+            Key::Character(c) if ctrl && c.as_str().eq_ignore_ascii_case("h") => {
+                let on = !f.hidden;
+                self.filechooser_update(FcMsg::Hidden(on))
+            }
+            Key::Character(c) if ctrl && c.as_str().eq_ignore_ascii_case("l") => Task::batch([
+                iced::widget::operation::focus(INPUT_ID),
+                iced::widget::operation::select_all(INPUT_ID),
+            ]),
+            Key::Character(c) if ctrl && f.req.multiple && c.as_str().eq_ignore_ascii_case("a") => {
+                let all: BTreeSet<PathBuf> = f
+                    .shown()
+                    .iter()
+                    .filter(|e| e.dir == f.req.directory)
+                    .map(|e| e.path.clone())
+                    .collect();
+                f.picked = all;
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    pub(in crate::ui) fn view_filechooser(&self) -> Element<'_, Msg> {
+        let Some(f) = &self.filechooser else {
+            return Space::new().into();
+        };
+        let a = f.opening.value(Instant::now()).clamp(0.0, 1.0);
+        let th = &self.cfg.general.theme;
+        let fg = color(th.fg, a);
+        let dim = Color { a: 0.6 * a, ..fg };
+        let faint = Color { a: 0.12 * a, ..fg };
+        let accent = color(th.accent, a);
+        let bg = color(
+            th.bg,
+            th.shown(crate::config::Place::Menus).opacity.max(0.97) * a,
+        );
+        let ts = crate::ui::tokens::ts;
+        let home = home();
+        let wrap = |m: FcMsg| Msg::FileChooser(m);
+
+        // Tête : titre de la demande, l'application qui demande.
+        let title = if f.req.title.trim().is_empty() {
+            f.accept_label()
+        } else {
+            f.req.title.clone()
+        };
+        let mut head = row![
+            text(title)
+                .font(self.title_font())
+                .size(ts(15.0))
+                .color(fg)
+                .width(Length::Fill)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+        if !f.req.app_id.is_empty() {
+            head = head.push(
+                text(f.req.app_id.clone())
+                    .font(self.font)
+                    .size(ts(12.0))
+                    .color(dim),
+            );
+        }
+
+        // Champ : le nom à enregistrer, ou un chemin (ou un début de nom) à
+        // l'ouverture. Sans `SaveFiles`, qui n'a pas de nom à donner.
+        let edge = Color { a: 0.22 * a, ..fg };
+        let field: Option<Element<'_, Msg>> = (f.req.method != Method::SaveMany).then(|| {
+            let placeholder = match f.req.method {
+                Method::Save => crate::i18n::tr("Nom du fichier"),
+                _ => crate::i18n::tr("Tapez un nom ou un chemin (~/…, /…)"),
+            };
+            let input = text_input(placeholder, &f.field)
+                .id(INPUT_ID)
+                .font(self.font)
+                .size(ts(13.0))
+                .padding([7, 10])
+                .width(Length::Fill)
+                .on_input(move |s| wrap(FcMsg::Field(s)))
+                .style(move |_, status| text_input::Style {
+                    background: Color { a: 0.06 * a, ..fg }.into(),
+                    border: Border::default()
+                        .rounded(super::design::SMALL_RADIUS)
+                        .width(1)
+                        .color(match status {
+                            text_input::Status::Focused { .. } => accent,
+                            _ => edge,
+                        }),
+                    icon: fg,
+                    placeholder: dim,
+                    value: fg,
+                    selection: Color {
+                        a: 0.4 * a,
+                        ..accent
+                    },
+                });
+            let label = match f.req.method {
+                Method::Save => crate::i18n::tr("Enregistrer sous :"),
+                _ => crate::i18n::tr("Aller à :"),
+            };
+            row![text(label).font(self.font).size(ts(13.0)).color(dim), input]
+                .spacing(10)
+                .align_y(Alignment::Center)
+                .into()
+        });
+
+        // Où l'on est, et le dossier parent.
+        let here = match &f.at {
+            Location::Dir(d) => super::quicklook::tilde(d),
+            Location::Recent => crate::i18n::tr("Récents").to_string(),
+        };
+        let up = button(text("↑").font(self.font).size(ts(13.0)))
+            .padding([4, 10])
+            .style(button::secondary)
+            .on_press_maybe(
+                matches!(&f.at, Location::Dir(d) if d.parent().is_some()).then(|| wrap(FcMsg::Up)),
+            );
+        let crumb = row![
+            up,
+            text(here)
+                .font(self.font)
+                .size(ts(12.0))
+                .color(dim)
+                .width(Length::Fill)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            checkbox(f.hidden)
+                .label(crate::i18n::tr("Cachés"))
+                .font(self.font)
+                .text_size(ts(12.0))
+                .on_toggle(move |on| wrap(FcMsg::Hidden(on))),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+
+        // Barre latérale.
+        let mut side = column![].spacing(2);
+        for p in &f.places {
+            let on = p.at == f.at;
+            let icon: Element<'_, Msg> = self
+                .icon_named(p.icon, 16.0, fg)
+                .unwrap_or_else(|| Space::new().width(16).height(16).into());
+            side = side.push(
+                button(
+                    row![
+                        icon,
+                        text(p.label.clone())
+                            .font(self.font)
+                            .size(ts(13.0))
+                            .color(fg)
+                            .wrapping(iced::widget::text::Wrapping::None),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding([5, 10])
+                .width(Length::Fill)
+                .style(move |_, st| button::Style {
+                    background: (on || matches!(st, button::Status::Hovered)).then(|| {
+                        Color {
+                            a: if on { 0.22 } else { 0.08 },
+                            ..accent
+                        }
+                        .into()
+                    }),
+                    border: Border::default().rounded(super::design::SMALL_RADIUS),
+                    text_color: fg,
+                    ..Default::default()
+                })
+                .on_press(wrap(FcMsg::Go(p.at.clone()))),
+            );
+        }
+        let side = container(scrollable(side).height(Length::Fill))
+            .width(SIDE_W)
+            .height(Length::Fill);
+
+        // La liste.
+        let shown = f.shown();
+        let body: Element<'_, Msg> = if let Some(e) = &f.error {
+            container(text(e.clone()).font(self.font).size(ts(13.0)).color(dim))
+                .center(Length::Fill)
+                .into()
+        } else if shown.is_empty() {
+            let msg = if f.loading {
+                crate::i18n::tr("Lecture…")
+            } else {
+                crate::i18n::tr("Dossier vide")
+            };
+            container(text(msg).font(self.font).size(ts(13.0)).color(dim))
+                .center(Length::Fill)
+                .into()
+        } else {
+            let mut list = column![];
+            for (i, e) in shown.iter().enumerate() {
+                let on = f.cursor == Some(i) || f.picked.contains(&e.path);
+                let icon: Element<'_, Msg> = self
+                    .icon_named(entry_icon(e, &home), 18.0, fg)
+                    .unwrap_or_else(|| Space::new().width(18).height(18).into());
+                let size = if e.dir {
+                    String::new()
+                } else {
+                    short_size(e.size)
+                };
+                let when = e.modified.map(super::quicklook::date).unwrap_or_default();
+                list = list.push(
+                    button(
+                        row![
+                            icon,
+                            text(e.name.clone())
+                                .font(self.font)
+                                .size(ts(13.0))
+                                .color(fg)
+                                .width(Length::Fill)
+                                .wrapping(iced::widget::text::Wrapping::None),
+                            text(size)
+                                .font(self.font)
+                                .size(ts(12.0))
+                                .color(dim)
+                                .width(80)
+                                .align_x(iced::alignment::Horizontal::Right)
+                                .wrapping(iced::widget::text::Wrapping::None),
+                            text(when)
+                                .font(self.font)
+                                .size(ts(12.0))
+                                .color(dim)
+                                .width(170)
+                                .wrapping(iced::widget::text::Wrapping::None),
+                        ]
+                        .spacing(10)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([0, 10])
+                    .height(ROW_H)
+                    .width(Length::Fill)
+                    .style(move |_, st| button::Style {
+                        background: (on || matches!(st, button::Status::Hovered)).then(|| {
+                            Color {
+                                a: if on { 0.24 } else { 0.08 },
+                                ..accent
+                            }
+                            .into()
+                        }),
+                        border: Border::default().rounded(super::design::SMALL_RADIUS),
+                        text_color: fg,
+                        ..Default::default()
+                    })
+                    .on_press(wrap(FcMsg::Click(i))),
+                );
+            }
+            scrollable(list)
+                .id(LIST_ID)
+                .on_scroll(move |v| wrap(FcMsg::Scrolled(v.absolute_offset().y, v.bounds().height)))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        };
+        let body = container(body)
+            .padding(4)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Color { a: 0.04 * a, ..fg }.into()),
+                border: Border::default()
+                    .rounded(super::design::SMALL_RADIUS)
+                    .width(1)
+                    .color(faint),
+                ..Default::default()
+            });
+        let middle = row![side, body].spacing(12).height(Length::Fill);
+
+        // Pied : filtres et options de l'application, puis les commandes ; ou
+        // la confirmation avant d'écraser.
+        let btn = |label: String, primary: bool, msg: FcMsg| {
+            button(text(label).font(self.font).size(ts(13.0)))
+                .padding([6, 14])
+                .style(if primary {
+                    button::primary
+                } else {
+                    button::secondary
+                })
+                .on_press(wrap(msg))
+        };
+        let foot: Element<'_, Msg> = match &f.confirm {
+            Some(paths) => {
+                let q = match paths.as_slice() {
+                    [p] => crate::tr!(
+                        "« {n} » existe déjà. Le remplacer ?",
+                        n = p
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    ),
+                    _ => {
+                        let n = paths.iter().filter(|p| p.exists()).count();
+                        crate::tr!("{n} fichiers existent déjà. Les remplacer ?", n = n)
+                    }
+                };
+                row![
+                    text(q)
+                        .font(self.font)
+                        .size(ts(13.0))
+                        .color(accent)
+                        .width(Length::Fill)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                    btn(
+                        crate::i18n::tr("Annuler").to_string(),
+                        false,
+                        FcMsg::Confirm(false)
+                    ),
+                    btn(
+                        crate::i18n::tr("Remplacer").to_string(),
+                        true,
+                        FcMsg::Confirm(true)
+                    ),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center)
+                .into()
+            }
+            None => {
+                let mut r = row![].spacing(10).align_y(Alignment::Center);
+                if !f.req.filters.is_empty() {
+                    let items: Vec<FilterItem> = f
+                        .req
+                        .filters
+                        .iter()
+                        .enumerate()
+                        .map(|(i, x)| FilterItem(i, x.name.clone()))
+                        .collect();
+                    let sel = f.filter.and_then(|i| items.get(i).cloned());
+                    r = r.push(
+                        pick_list(items, sel, move |x| wrap(FcMsg::Filter(x)))
+                            .font(self.font)
+                            .text_size(ts(13.0))
+                            .padding([5, 10]),
+                    );
+                }
+                for (i, c) in f.choices.iter().enumerate() {
+                    if c.is_check() {
+                        r = r.push(
+                            checkbox(c.value == "true")
+                                .label(c.label.clone())
+                                .font(self.font)
+                                .text_size(ts(13.0))
+                                .on_toggle(move |on| {
+                                    wrap(FcMsg::Choice(i, if on { "true" } else { "false" }.into()))
+                                }),
+                        );
+                    } else {
+                        let items: Vec<OptItem> = c
+                            .options
+                            .iter()
+                            .map(|(id, l)| OptItem(id.clone(), l.clone()))
+                            .collect();
+                        let sel = items.iter().find(|o| o.0 == c.value).cloned();
+                        r = r.push(
+                            row![
+                                text(c.label.clone())
+                                    .font(self.font)
+                                    .size(ts(13.0))
+                                    .color(dim),
+                                pick_list(items, sel, move |o: OptItem| {
+                                    wrap(FcMsg::Choice(i, o.0))
+                                })
+                                .font(self.font)
+                                .text_size(ts(13.0))
+                                .padding([5, 10]),
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        );
+                    }
+                }
+                r = r.push(Space::new().width(Length::Fill));
+                r = r.push(btn(
+                    crate::i18n::tr("Annuler").to_string(),
+                    false,
+                    FcMsg::Cancel,
+                ));
+                r = r.push(btn(f.accept_label(), true, FcMsg::AcceptButton));
+                r.into()
+            }
+        };
+
+        let mut inner = column![head].spacing(12);
+        if let Some(field) = field {
+            inner = inner.push(field);
+        }
+        inner = inner.push(crumb).push(middle);
+        if let Some(n) = &f.notice {
+            inner = inner.push(text(n.clone()).font(self.font).size(ts(12.0)).color(accent));
+        }
+        inner = inner.push(foot);
+        let card = container(inner.width(Length::Fill).height(Length::Fill))
+            .padding(18)
+            .width(WIDTH)
+            .height(HEIGHT)
+            .style(move |_| container::Style {
+                background: Some(bg.into()),
+                border: Border::default()
+                    .rounded(super::design::RADIUS)
+                    .width(1)
+                    .color(faint),
+                shadow: Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.45 * a),
+                    offset: Vector::new(0.0, 10.0),
+                    blur_radius: 24.0,
+                },
+                text_color: Some(fg),
+                ..Default::default()
+            });
+        let card = super::glass::over(card, crate::config::Place::Menus, super::design::RADIUS, fg);
+        // Entrée : la carte monte de quelques pixels en se dévoilant ; en
+        // mouvement réduit, le fondu seul.
+        let rise = if crate::ui::tokens::motion().reduced {
+            0.0
+        } else {
+            (1.0 - a) * 14.0
+        };
+        container(container(card).padding(iced::Padding {
+            top: rise,
+            ..iced::Padding::ZERO
+        }))
+        .padding(SHADOW)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .into()
+    }
+
+    /// Aperçu (`hyprdesk preview`) : la carte d'une demande, son dossier lu
+    /// aussitôt (les scènes n'exécutent pas les tâches).
+    pub(in crate::ui) fn filechooser_preview(&mut self, req: Request, at: PathBuf, confirm: bool) {
+        let home = home();
+        let roots = crate::filedialog::Roots::from_env();
+        let places = places(
+            &home,
+            &std::fs::read_to_string(roots.gtk_bookmarks()).unwrap_or_default(),
+            "",
+            "",
+            Path::is_dir,
+        );
+        let mut f = FileChooser::new(Id::unique(), 0, req, Responder::detached(), places);
+        f.opening = Fade {
+            from: 1.0,
+            to: 1.0,
+            start: Instant::now(),
+            dur: Duration::ZERO,
+        };
+        f.at = Location::Dir(at);
+        let l = list(&f.at);
+        f.entries = l.entries;
+        f.error = l.error;
+        f.loading = false;
+        f.reset_cursor();
+        if f.cursor.is_none() && !f.shown().is_empty() {
+            f.cursor = Some(1.min(f.shown().len() - 1));
+        }
+        if confirm {
+            f.confirm = f
+                .cursor
+                .and_then(|i| f.shown().get(i).map(|e| vec![e.path.clone()]));
+        }
+        self.filechooser = Some(f);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emplacements_de_la_barre_laterale() {
+        let home = Path::new("/home/u");
+        let bookmarks = "file:///home/u/Projets Mes projets\nfile:///home/u\nfile:///gone\nsftp://srv/x\nfile:///home/u/Projets\nfile:///home/u/Images\n";
+        let mountinfo = "36 1 8:1 / /run/media/u/CLÉ rw - vfat /dev/sdb1 rw\n";
+        let p = places(home, bookmarks, mountinfo, "u", |p| p != Path::new("/gone"));
+        let labels: Vec<&str> = p.iter().map(|x| x.label.as_str()).collect();
+        assert_eq!(labels.len(), 6, "{labels:?}");
+        assert_eq!(p[0].at, Location::Dir(home.into()));
+        assert_eq!(p[1].at, Location::Recent);
+        // Signet nommé, sans doublon, le dossier personnel et l'absent sautés.
+        assert_eq!(labels[2], "Mes projets");
+        assert_eq!(labels[3], "Images");
+        assert_eq!(p[4].at, Location::Dir("/run/media/u/CLÉ".into()));
+        assert_eq!(p[4].icon, "drive-removable-media");
+        assert_eq!(p[5].at, Location::Dir("/".into()));
+    }
+
+    #[test]
+    fn icones_des_lignes_sans_disque() {
+        let e = |name: &str, dir: bool, mime: Option<&str>| Entry {
+            name: name.into(),
+            path: PathBuf::from("/h").join(name),
+            dir,
+            size: 0,
+            modified: None,
+            mime: mime.map(String::from),
+        };
+        let home = Path::new("/h/u");
+        assert_eq!(entry_icon(&e("u", true, None), home), "user-home");
+        assert_eq!(entry_icon(&e("d", true, None), home), "folder");
+        assert_eq!(
+            entry_icon(&e("a.png", false, Some("image/png")), home),
+            "image-x-generic"
+        );
+        assert_eq!(
+            entry_icon(&e("a.pdf", false, Some("application/pdf")), home),
+            "application-pdf"
+        );
+        assert_eq!(
+            entry_icon(&e("a.ogg", false, Some("audio/ogg")), home),
+            "audio-x-generic"
+        );
+        assert_eq!(entry_icon(&e("a", false, None), home), "text-x-generic");
+    }
+
+    #[test]
+    fn taille_courte() {
+        assert!(!short_size(1_468_006).contains('('));
+        assert!(short_size(1_468_006).starts_with("1"));
+        assert_eq!(short_size(12), super::super::context::human_size(12));
+    }
+
+    #[test]
+    fn defilement_qui_suit_la_ligne() {
+        // Visible : rien ne bouge ; au-dessus : la ligne en haut ; dessous : en bas.
+        assert_eq!(follow(0.0, 300.0, 60.0, 30.0), 0.0);
+        assert_eq!(follow(120.0, 300.0, 60.0, 30.0), 60.0);
+        assert_eq!(follow(0.0, 300.0, 300.0, 30.0), 30.0);
+        // Hauteur encore inconnue : rien.
+        assert_eq!(follow(10.0, 0.0, 900.0, 30.0), 10.0);
+    }
+
+    #[test]
+    fn dossier_illisible_et_recents() {
+        let l = list(&Location::Dir("/nonexistent/hyprdesk-fc".into()));
+        assert!(l.entries.is_empty());
+        assert!(l.error.is_some());
+    }
+}

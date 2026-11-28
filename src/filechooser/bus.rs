@@ -79,6 +79,18 @@ impl Responder {
         })))
     }
 
+    /// Un `Responder` relié à ses deux bouts : `shown`, puis la réponse
+    /// (ce que [`Broker::ask`] attend ; les tests de la carte aussi).
+    pub fn channel() -> (Responder, oneshot::Receiver<()>, oneshot::Receiver<Answer>) {
+        let (shown_tx, shown_rx) = oneshot::channel();
+        let (answer_tx, answer_rx) = oneshot::channel();
+        let r = Responder(Arc::new(Mutex::new(Slots {
+            shown: Some(shown_tx),
+            answer: Some(answer_tx),
+        })));
+        (r, shown_rx, answer_rx)
+    }
+
     /// La carte est ouverte : le service ne relaiera plus à gtk.
     pub fn shown(&self) {
         if let Some(tx) = self.slots().shown.take() {
@@ -148,12 +160,7 @@ impl Broker {
             return Outcome::Relay(close);
         };
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let (shown_tx, shown_rx) = oneshot::channel();
-        let (answer_tx, answer_rx) = oneshot::channel();
-        let reply = Responder(Arc::new(Mutex::new(Slots {
-            shown: Some(shown_tx),
-            answer: Some(answer_tx),
-        })));
+        let (reply, shown_rx, answer_rx) = Responder::channel();
         let (choices, filters) = (req.choices.clone(), req.filters.clone());
         let ev = Event::Ask {
             id,
@@ -390,20 +397,39 @@ async fn relay(
     }
 }
 
-/// Publie l'implémentation sur `conn` et prend [`BUS_NAME`], ou se met en
-/// file ; `Ok(false)` si le nom est refusé.
+/// Prend `name` sans drapeau : primaire, ou en file derrière son teneur
+/// actuel (repris quand il le rend), jamais pris de force — la même prise
+/// que celle du socle (`portal_socle::prendre_le_nom`), pour un autre nom.
+async fn request_name(
+    conn: &zbus::Connection,
+    name: &str,
+) -> zbus::Result<zbus::fdo::RequestNameReply> {
+    conn.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "RequestName",
+        &(name, 0u32),
+    )
+    .await?
+    .body()
+    .deserialize::<zbus::fdo::RequestNameReply>()
+}
+
+/// Publie l'implémentation sur `conn` et prend `name` ([`BUS_NAME`](super::BUS_NAME) pour le
+/// socle, [`UI_BUS_NAME`](super::UI_BUS_NAME) pour la carte du démon), ou se met en file ;
+/// `Ok(false)` si le nom est refusé.
 pub async fn start(
     conn: &zbus::Connection,
     ui: Option<mpsc::UnboundedSender<Event>>,
+    name: &str,
 ) -> zbus::Result<bool> {
     let chooser = Chooser {
         broker: Broker::new(ui),
     };
     conn.object_server().at(OBJECT_PATH, chooser).await?;
-    // La prise du nom passe par le socle (MLG-384) : drapeaux nuls, en file
-    // derrière le teneur actuel, jamais pris de force — voir prendre_le_nom.
     use zbus::fdo::RequestNameReply;
-    match crate::portal_socle::prendre_le_nom(conn).await? {
+    match request_name(conn, name).await? {
         RequestNameReply::PrimaryOwner
         | RequestNameReply::AlreadyOwner
         | RequestNameReply::InQueue => Ok(true),
@@ -573,7 +599,7 @@ mod tests {
         // Le service, sur sa connexion ; une carte qui choisit `/x`.
         let svc = zbus::Connection::session().await.unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel();
-        assert!(start(&svc, Some(tx)).await.unwrap());
+        assert!(start(&svc, Some(tx), BUS_NAME).await.unwrap());
         tokio::spawn(async move {
             while let Some(ev) = rx.recv().await {
                 if let Event::Ask { reply, req, .. } = ev {

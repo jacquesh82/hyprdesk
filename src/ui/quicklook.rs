@@ -129,7 +129,7 @@ pub enum QlMsg {
     Reveal,
 }
 
-fn tilde(p: &Path) -> String {
+pub(super) fn tilde(p: &Path) -> String {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
@@ -138,7 +138,7 @@ fn tilde(p: &Path) -> String {
     }
 }
 
-fn date(t: std::time::SystemTime) -> String {
+pub(super) fn date(t: std::time::SystemTime) -> String {
     let d: chrono::DateTime<chrono::Local> = t.into();
     d.format_localized("%-d %B %Y, %H:%M", crate::lock::locale())
         .to_string()

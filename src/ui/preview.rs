@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 204] = [
+const SCENES: [&str; 206] = [
     "desktop",
     "typography",
     "icons",
@@ -254,6 +254,10 @@ const SCENES: [&str; 204] = [
     "coup-doeil-son",
     // Coup d'œil : le menu « Ouvrir avec… » d'un code source.
     "coup-doeil-ouvrir-avec",
+    // Dialogue de fichiers hyprdesk (MLG-380) : ouvrir, filtres et options
+    // de l'application ; enregistrer, la confirmation avant d'écraser.
+    "dialogue-fichiers-ouvrir",
+    "dialogue-fichiers-enregistrer",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -1666,6 +1670,77 @@ impl Preview {
                         .or_else(|| launch::lookup_icon(&name, Some("Adwaita"), 32));
                     let gen_ = self.app.icons_gen;
                     let _ = self.app.update_inner(Msg::IconResolved(gen_, name, path));
+                }
+            }
+        }
+        // Dialogue de fichiers (MLG-380) : sur le dossier des sources du dépôt.
+        self.app.filechooser = None;
+        if matches!(
+            scene,
+            "dialogue-fichiers-ouvrir" | "dialogue-fichiers-enregistrer"
+        ) {
+            use crate::filechooser::{Choice, Filter, Method, Request, Rule};
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            let save = scene == "dialogue-fichiers-enregistrer";
+            let req = Request {
+                method: if save { Method::Save } else { Method::Open },
+                app_id: "org.mozilla.firefox".into(),
+                parent_window: String::new(),
+                title: if save {
+                    crate::i18n::tr("Enregistrer la page").into()
+                } else {
+                    crate::i18n::tr("Envoyer un fichier").into()
+                },
+                accept_label: None,
+                modal: true,
+                multiple: !save,
+                directory: false,
+                filters: vec![
+                    Filter {
+                        name: crate::i18n::tr("Sources Rust").into(),
+                        rules: vec![Rule::Glob("*.rs".into())],
+                    },
+                    Filter {
+                        name: crate::i18n::tr("Tous les fichiers").into(),
+                        rules: vec![Rule::Glob("*".into())],
+                    },
+                ],
+                current_filter: Some(if save { 1 } else { 0 }),
+                choices: if save {
+                    Vec::new()
+                } else {
+                    vec![Choice {
+                        id: "ro".into(),
+                        label: crate::i18n::tr("Lecture seule").into(),
+                        options: Vec::new(),
+                        value: "true".into(),
+                    }]
+                },
+                current_name: save.then(|| "Cargo.toml".into()),
+                current_folder: Some(root.to_path_buf()),
+                current_file: None,
+                files: Vec::new(),
+            };
+            let at = if save {
+                root.to_path_buf()
+            } else {
+                root.join("src")
+            };
+            self.app.filechooser_preview(req, at, save);
+            for name in [
+                "user-home",
+                "document-open-recent",
+                "folder",
+                "drive-harddisk",
+                "text-x-generic",
+            ] {
+                if !self.app.named_icons.contains_key(name) {
+                    let path = launch::lookup_icon(name, None, 32)
+                        .or_else(|| launch::lookup_icon(name, Some("Adwaita"), 32));
+                    let gen_ = self.app.icons_gen;
+                    let _ = self
+                        .app
+                        .update_inner(Msg::IconResolved(gen_, name.to_string(), path));
                 }
             }
         }
@@ -4501,6 +4576,15 @@ impl Preview {
         if self.app.quicklook.is_some() {
             layers.push(
                 container(self.app.view_quicklook())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into(),
+            );
+        }
+        // Dialogue de fichiers (MLG-380) : carte du calque overlay, au-dessus.
+        if self.app.filechooser.is_some() {
+            layers.push(
+                container(self.app.view_filechooser())
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .into(),
