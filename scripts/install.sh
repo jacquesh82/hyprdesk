@@ -464,12 +464,17 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
         mv -f -- "$HYPRDESK_INSTALL_STAGE" "$BIN_DIR/$HYPRDESK_INSTALL_NAME"
         trap - EXIT
     done
+    bash packaging/hyprfiles/install.sh --bin-dir "$BIN_DIR" --binary target/release/hyprdesk-scout
 else
     # Une ancienne copie dans ~/.local/bin (installations d'avant, ou une
     # compilation) passerait devant /usr/bin dans le PATH : retirée.
     if [[ -e "$BIN_DIR/hyprdesk" || -L "$BIN_DIR/hyprdesk" ]]; then
         rm -f -- "$BIN_DIR/hyprdesk"
         hd_note "$(t "ancienne copie retirée : $BIN_DIR/hyprdesk (le paquet fait foi)" "old copy removed: $BIN_DIR/hyprdesk (the package is the reference)")"
+    fi
+    # Nettoyer l'installation source quand le paquet fournit Scout.
+    if [[ -x /usr/bin/hyprdesk-scout ]]; then
+        bash packaging/hyprfiles/uninstall.sh --bin-dir "$BIN_DIR"
     fi
     for HYPRDESK_INSTALL_NAME in "${HYPRDESK_COMPANIONS[@]}"; do
         rm -f -- "${BIN_DIR:?}/$HYPRDESK_INSTALL_NAME"

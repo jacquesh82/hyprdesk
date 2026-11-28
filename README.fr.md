@@ -31,6 +31,8 @@ annulé.
 
 ![bureau hyprdesk : barre en haut, raccourcis d'applications, horloge, calendrier, widgets système, et un dock](assets/screenshots/desktop.png)
 
+Hyprdesk inclut [HyprFiles](docs/hyprfiles/README.md), son gestionnaire de fichiers natif en Rust et Iced. Le binaire `hyprdesk-scout` s’installe aussi seul.
+
 ## Points forts
 
 ### Un bureau à la demande

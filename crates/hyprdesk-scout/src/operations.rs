@@ -1,0 +1,671 @@
+use crate::{
+    fs::{Cancel, cancelled, trash_data_path},
+    model::valid_name,
+    preview::open_regular,
+};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
+use std::{
+    ffi::{OsStr, OsString},
+    fs,
+    io::{self, Read},
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    path::{Component, Path, PathBuf},
+    process::{Command, Stdio},
+    sync::atomic::AtomicBool,
+    thread,
+    time::Duration,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Collision {
+    Stop,
+    Skip,
+    KeepBoth,
+}
+
+#[derive(Debug, Clone)]
+pub enum Operation {
+    Create {
+        parent: PathBuf,
+        name: String,
+        directory: bool,
+    },
+    Rename {
+        source: PathBuf,
+        name: String,
+    },
+    Transfer {
+        sources: Vec<PathBuf>,
+        destination: PathBuf,
+        cut: bool,
+        collision: Collision,
+    },
+    Trash(Vec<PathBuf>),
+    Restore(Vec<trash::TrashItem>),
+    Purge(Vec<trash::TrashItem>),
+    Erase(Vec<PathBuf>),
+    Link {
+        source: PathBuf,
+        destination: PathBuf,
+        symbolic: bool,
+    },
+    Undo(Vec<Undo>),
+    Tags {
+        paths: Vec<PathBuf>,
+        db: PathBuf,
+        tag: String,
+        set: bool,
+    },
+}
+
+impl Operation {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Transfer { sources, .. } | Self::Trash(sources) | Self::Erase(sources) => {
+                sources.len()
+            }
+            Self::Restore(items) | Self::Purge(items) => items.len(),
+            Self::Undo(items) => items.len(),
+            Self::Tags { paths, .. } => paths.len(),
+            _ => 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Undo {
+    path: PathBuf,
+    identity: Identity,
+    original: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Identity(u64, u64, i64, i64);
+
+impl From<&fs::Metadata> for Identity {
+    fn from(meta: &fs::Metadata) -> Self {
+        Self(meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+    }
+}
+
+impl Undo {
+    fn capture(path: PathBuf, original: Option<PathBuf>) -> Option<Self> {
+        let identity = (&fs::symlink_metadata(&path).ok()?).into();
+        Some(Self {
+            path,
+            identity,
+            original,
+        })
+    }
+
+    fn apply(self) -> io::Result<()> {
+        let metadata = fs::symlink_metadata(&self.path)?;
+        if self.identity != Identity::from(&metadata) {
+            return Err(io::Error::other(
+                "File changed since the operation / Fichier modifié depuis l’opération",
+            ));
+        }
+        if let Some(original) = self.original {
+            move_noreplace(&self.path, &original)
+        } else if metadata.is_dir() {
+            fs::remove_dir(&self.path)
+        } else {
+            fs::remove_file(&self.path)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Outcome {
+    pub completed: usize,
+    pub skipped: usize,
+    pub errors: Vec<String>,
+    pub cancelled: bool,
+    pub undo: Vec<Undo>,
+    pub relocations: Vec<(PathBuf, PathBuf)>,
+}
+
+pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(usize)) -> Outcome {
+    let mut outcome = Outcome::default();
+    let mut undone = Vec::new();
+    let mut apply = |path: &Path, result: io::Result<Option<Undo>>| -> bool {
+        match result {
+            Ok(undo) => {
+                outcome.completed += 1;
+                if let Some(Undo {
+                    path,
+                    original: Some(original),
+                    ..
+                }) = &undo
+                {
+                    outcome.relocations.push((original.clone(), path.clone()));
+                }
+                outcome.undo.extend(undo);
+                report(outcome.completed + outcome.skipped);
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                outcome.cancelled = true;
+                return false;
+            }
+            Err(e) => {
+                outcome.errors.push(format!("{} · {e}", path.display()));
+                return false;
+            }
+        }
+        true
+    };
+    match operation {
+        Operation::Create {
+            parent,
+            name,
+            directory,
+        } => {
+            let result = child(&parent, &name).and_then(|target| {
+                if directory {
+                    fs::create_dir(&target)?;
+                } else {
+                    fs::File::create_new(&target)?;
+                }
+                Ok(Undo::capture(target, None))
+            });
+            apply(&parent, result);
+        }
+        Operation::Rename { source, name } => {
+            let result = source
+                .parent()
+                .ok_or_else(|| io::Error::other("Missing parent"))
+                .and_then(|parent| {
+                    let target = child(parent, &name)?;
+                    if target == source {
+                        return Ok(None);
+                    }
+                    move_noreplace(&source, &target)?;
+                    Ok(Undo::capture(target, Some(source.clone())))
+                });
+            apply(&source, result);
+        }
+        Operation::Transfer {
+            sources,
+            destination,
+            cut,
+            collision,
+        } => {
+            return transfer_all(sources, &destination, cut, collision, cancel, report);
+        }
+        Operation::Trash(paths) => {
+            for path in paths {
+                let result =
+                    cancelled(cancel).and_then(|_| trash::delete(&path).map_err(io::Error::other));
+                if !apply(&path, result.map(|_| None)) {
+                    break;
+                }
+            }
+        }
+        Operation::Restore(items) => {
+            for item in items {
+                let original = item.original_path();
+                if !apply(
+                    &original,
+                    cancelled(cancel).and_then(|_| restore(&item)).map(|_| None),
+                ) {
+                    break;
+                }
+            }
+        }
+        Operation::Purge(items) => {
+            for item in items {
+                let original = item.original_path();
+                let result = cancelled(cancel)
+                    .and_then(|_| trash::os_limited::purge_all([item]).map_err(io::Error::other));
+                if !apply(&original, result.map(|_| None)) {
+                    break;
+                }
+            }
+        }
+        Operation::Erase(paths) => {
+            for path in paths {
+                let result = cancelled(cancel).and_then(|_| {
+                    if path.file_name().is_none() {
+                        return Err(io::Error::other("Invalid target"));
+                    }
+                    if fs::symlink_metadata(&path)?.is_dir() {
+                        fs::remove_dir_all(&path)
+                    } else {
+                        fs::remove_file(&path)
+                    }
+                });
+                if !apply(&path, result.map(|_| None)) {
+                    break;
+                }
+            }
+        }
+        Operation::Link {
+            source,
+            destination,
+            symbolic,
+        } => {
+            let result = if symbolic {
+                std::os::unix::fs::symlink(&source, &destination)
+            } else {
+                fs::hard_link(&source, &destination)
+            };
+            apply(
+                &destination,
+                result.map(|_| Undo::capture(destination.clone(), None)),
+            );
+        }
+        Operation::Undo(items) => {
+            for item in items.into_iter().rev() {
+                let path = item.path.clone();
+                let original = item.original.clone();
+                if !apply(
+                    &path,
+                    cancelled(cancel).and_then(|_| item.apply()).map(|_| None),
+                ) {
+                    break;
+                }
+                if let Some(original) = original {
+                    undone.push((path, original));
+                }
+            }
+        }
+        Operation::Tags {
+            paths,
+            db,
+            tag,
+            set,
+        } => match crate::metadata::Store::open(&db, true) {
+            Ok(store) => {
+                for path in paths {
+                    let result = cancelled(cancel).and_then(|_| {
+                        store
+                            .toggle(std::slice::from_ref(&path), &tag, set)
+                            .map_err(io::Error::other)
+                    });
+                    if !apply(&path, result.map(|_| None)) {
+                        break;
+                    }
+                }
+            }
+            Err(error) => {
+                apply(&db, Err(io::Error::other(error)));
+            }
+        },
+    }
+    outcome.relocations.extend(undone);
+    outcome
+}
+
+fn restore(item: &trash::TrashItem) -> io::Result<()> {
+    let source = trash_data_path(item).ok_or_else(|| io::Error::other("Invalid trash entry"))?;
+    if !item.original_parent.is_absolute()
+        || item
+            .original_parent
+            .components()
+            .any(|c| c == Component::ParentDir)
+        || Path::new(&item.name).file_name() != Some(item.name.as_os_str())
+    {
+        return Err(io::Error::other("Invalid original path"));
+    }
+    fs::create_dir_all(&item.original_parent)?;
+    move_noreplace(&source, &item.original_path())?;
+    fs::remove_file(&item.id)
+}
+
+fn child(parent: &Path, name: &str) -> io::Result<PathBuf> {
+    if valid_name(name) {
+        Ok(parent.join(name))
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid name / Nom invalide",
+        ))
+    }
+}
+
+fn move_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
+}
+
+fn transfer_all(
+    sources: Vec<PathBuf>,
+    destination: &Path,
+    cut: bool,
+    collision: Collision,
+    cancel: &AtomicBool,
+    mut report: impl FnMut(usize),
+) -> Outcome {
+    let mut outcome = Outcome::default();
+    let directory = match destination.canonicalize() {
+        Ok(directory) => directory,
+        Err(error) => {
+            outcome
+                .errors
+                .push(format!("{} · {error}", destination.display()));
+            return outcome;
+        }
+    };
+    for source in sources {
+        let result = transfer(&source, &directory, cut, collision, cancel);
+        match result {
+            Ok(Transfer::Applied(undo)) => {
+                outcome.completed += 1;
+                if let Some(Undo {
+                    path,
+                    original: Some(original),
+                    ..
+                }) = &undo
+                {
+                    outcome.relocations.push((original.clone(), path.clone()));
+                }
+                outcome.undo.extend(undo);
+            }
+            Ok(Transfer::Skipped) => outcome.skipped += 1,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                outcome.cancelled = true;
+                break;
+            }
+            Err(error) => {
+                outcome
+                    .errors
+                    .push(format!("{} · {error}", source.display()));
+                break;
+            }
+        }
+        report(outcome.completed + outcome.skipped);
+    }
+    outcome
+}
+
+enum Transfer {
+    Applied(Option<Undo>),
+    Skipped,
+}
+
+fn transfer(
+    source: &Path,
+    directory: &Path,
+    cut: bool,
+    collision: Collision,
+    cancel: &AtomicBool,
+) -> io::Result<Transfer> {
+    cancelled(cancel)?;
+    let name = source
+        .file_name()
+        .ok_or_else(|| io::Error::other("Invalid source name"))?;
+    let metadata = fs::symlink_metadata(source)?;
+    if metadata.is_dir() && directory.starts_with(source.canonicalize()?) {
+        return Err(io::Error::other(
+            "Destination is inside the source / Destination dans le dossier source",
+        ));
+    }
+    let source_parent = source
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing source directory"))?
+        .canonicalize()?;
+    if cut && source_parent == directory {
+        return Ok(Transfer::Skipped);
+    }
+    let mut staged = None;
+    let mut cross_device = false;
+    for index in 0..10_000 {
+        cancelled(cancel)?;
+        let target = directory.join(unique_name(name, index));
+        match fs::symlink_metadata(&target) {
+            Ok(_) => match collision {
+                Collision::Skip => return Ok(Transfer::Skipped),
+                Collision::KeepBoth => continue,
+                Collision::Stop => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        target.display().to_string(),
+                    ));
+                }
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        if cut && !cross_device {
+            match move_noreplace(source, &target) {
+                Ok(()) => {
+                    return Ok(Transfer::Applied(Undo::capture(
+                        target,
+                        Some(source.to_path_buf()),
+                    )));
+                }
+                Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {
+                    if !metadata.is_file() && !metadata.is_symlink() {
+                        return Err(io::Error::other(
+                            "Cross-volume folder move: copy, verify, then trash the source / Dossier intervolume : copier, vérifier, puis mettre la source à la corbeille",
+                        ));
+                    }
+                    cross_device = true;
+                }
+                Err(error)
+                    if error.kind() == io::ErrorKind::AlreadyExists
+                        && collision == Collision::KeepBoth =>
+                {
+                    continue;
+                }
+                Err(error)
+                    if error.kind() == io::ErrorKind::AlreadyExists
+                        && collision == Collision::Skip =>
+                {
+                    return Ok(Transfer::Skipped);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if staged.is_none() {
+            let stage = tempfile::Builder::new()
+                .prefix(".hyprfiles-copy-")
+                .tempdir_in(directory)?;
+            copy(source, &stage.path().join("item"), cancel)?;
+            staged = Some(stage);
+        }
+        let item = staged.as_ref().unwrap().path().join("item");
+        if cross_device {
+            verify(source, &item, &metadata, cancel)?;
+        }
+        cancelled(cancel)?;
+        match move_noreplace(&item, &target) {
+            Ok(()) => {
+                if cross_device {
+                    finish_cross_volume_move(source, &target, &metadata, cancel).map_err(|e| {
+                        io::Error::other(format!("Copy kept / Copie conservée · {e}"))
+                    })?;
+                    return Ok(Transfer::Applied(None));
+                }
+                // An entire copied tree is left intact. Its children may have changed independently.
+                let undo = (!metadata.is_dir())
+                    .then(|| Undo::capture(target, None))
+                    .flatten();
+                return Ok(Transfer::Applied(undo));
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::AlreadyExists
+                    && collision == Collision::KeepBoth => {}
+            Err(error)
+                if error.kind() == io::ErrorKind::AlreadyExists && collision == Collision::Skip =>
+            {
+                return Ok(Transfer::Skipped);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "No available name / Aucun nom disponible",
+    ))
+}
+
+fn unique_name(name: &OsStr, index: usize) -> OsString {
+    if index == 0 {
+        return name.to_os_string();
+    }
+    let path = Path::new(name);
+    let mut result = path.file_stem().unwrap_or(name).to_os_string();
+    result.push(format!(" ({index})"));
+    if let Some(extension) = path.extension() {
+        result.push(".");
+        result.push(extension);
+    }
+    result
+}
+
+fn copy(source: &Path, target: &Path, cancel: &AtomicBool) -> io::Result<()> {
+    let error_log = tempfile::tempfile()?;
+    let mut process = Command::new("cp")
+        .args(["--archive", "--reflink=auto", "--"])
+        .arg(source)
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(error_log.try_clone()?)
+        .spawn()?;
+    loop {
+        if let Err(error) = cancelled(cancel) {
+            let _ = process.kill();
+            let _ = process.wait();
+            return Err(error);
+        }
+        match process.try_wait()? {
+            Some(status) if status.success() => return Ok(()),
+            Some(status) => {
+                use std::io::{Seek, SeekFrom};
+                let mut log = error_log;
+                log.seek(SeekFrom::Start(0))?;
+                let mut bytes = Vec::new();
+                log.take(2048).read_to_end(&mut bytes)?;
+                return Err(io::Error::other(format!(
+                    "{status} · {}",
+                    String::from_utf8_lossy(&bytes).trim()
+                )));
+            }
+            None => thread::sleep(Duration::from_millis(35)),
+        }
+    }
+}
+
+fn finish_cross_volume_move(
+    source: &Path,
+    target: &Path,
+    original: &fs::Metadata,
+    cancel: &AtomicBool,
+) -> io::Result<()> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing destination directory"))?;
+    fs::File::open(parent)?.sync_all()?;
+    cancelled(cancel)?;
+    if Identity::from(&fs::symlink_metadata(source)?) != Identity::from(original) {
+        return Err(io::Error::other("Source changed / Source modifiée"));
+    }
+    let parent = source
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing source directory"))?;
+    let stage = tempfile::Builder::new()
+        .prefix(".hyprfiles-source-")
+        .tempdir_in(parent)?;
+    let staged_source = stage.path().join("source");
+    move_noreplace(source, &staged_source)?;
+    let result = (|| {
+        let current = fs::symlink_metadata(&staged_source)?;
+        if (current.dev(), current.ino()) != (original.dev(), original.ino()) {
+            return Err(io::Error::other(
+                "Source was replaced / La source a été remplacée",
+            ));
+        }
+        verify(&staged_source, target, &current, cancel)?;
+        cancelled(cancel)?;
+        fs::remove_file(&staged_source)
+    })();
+    if let Err(error) = result {
+        if let Err(restore_error) = move_noreplace(&staged_source, source) {
+            let recovery = stage.keep();
+            return Err(io::Error::other(format!(
+                "{} · {error} · {restore_error}",
+                recovery.join("source").display()
+            )));
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn xattrs(path: &Path) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    let mut names = vec![0; 65_536];
+    let count = match rustix::fs::llistxattr(path, names.as_mut_slice()) {
+        Ok(count) => count,
+        Err(rustix::io::Errno::NOTSUP) => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut values = Vec::new();
+    for name in names[..count]
+        .split(|byte| *byte == 0)
+        .filter(|name| !name.is_empty())
+    {
+        let mut value = vec![0; 65_536];
+        let count = rustix::fs::lgetxattr(path, OsStr::from_bytes(name), value.as_mut_slice())?;
+        value.truncate(count);
+        values.push((name.to_vec(), value));
+    }
+    values.sort_unstable();
+    Ok(values)
+}
+
+fn verify(
+    source: &Path,
+    target: &Path,
+    original: &fs::Metadata,
+    cancel: &AtomicBool,
+) -> io::Result<()> {
+    let copied = fs::symlink_metadata(target)?;
+    if (
+        original.mode(),
+        original.uid(),
+        original.gid(),
+        original.mtime(),
+        original.mtime_nsec(),
+    ) != (
+        copied.mode(),
+        copied.uid(),
+        copied.gid(),
+        copied.mtime(),
+        copied.mtime_nsec(),
+    ) || xattrs(source)? != xattrs(target)?
+    {
+        return Err(io::Error::other(
+            "Metadata could not be preserved / Métadonnées non préservées",
+        ));
+    }
+    if original.is_symlink() {
+        if fs::read_link(source)? != fs::read_link(target)? {
+            return Err(io::Error::other("Link changed / Lien modifié"));
+        }
+    } else {
+        let mut source_file = open_regular(source)?;
+        let mut target_file = open_regular(target)?;
+        if source_file.metadata()?.len() != target_file.metadata()?.len() {
+            return Err(io::Error::other("Size mismatch / Tailles différentes"));
+        }
+        let mut a = vec![0; 128 * 1024];
+        let mut b = vec![0; 128 * 1024];
+        loop {
+            cancelled(cancel)?;
+            let count = source_file.read(&mut a)?;
+            target_file.read_exact(&mut b[..count])?;
+            if a[..count] != b[..count] {
+                return Err(io::Error::other("Content mismatch / Contenu différent"));
+            }
+            if count == 0 {
+                break;
+            }
+        }
+        target_file.sync_all()?;
+    }
+    if Identity::from(&fs::symlink_metadata(source)?) != Identity::from(original) {
+        return Err(io::Error::other("Source changed / Source modifiée"));
+    }
+    Ok(())
+}

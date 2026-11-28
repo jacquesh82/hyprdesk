@@ -480,6 +480,12 @@ fi
 hd_section "🗑" "Fichiers" "Files"
 rm_path "$BIN_DIR/hyprdesk" "$DATA/fonts/hyprdesk" "$CFG/hyprpanel/context.d/hyprdesk.md" \
     "$CFG/hyprdesk-mimeapps.list"
+if [[ -L "$BIN_DIR/hyprfiles" && $(readlink -- "$BIN_DIR/hyprfiles") == hyprdesk-scout ]]; then
+    rm_path "$BIN_DIR/hyprfiles"
+fi
+scout_id=io.github.jacquesh82.HyprFiles
+rm_path "$BIN_DIR/hyprdesk-scout" "$DATA/applications/$scout_id.desktop" "$DATA/icons/hicolor/scalable/apps/$scout_id.svg" \
+    "$DATA/metainfo/$scout_id.metainfo.xml" "$DATA/licenses/hyprdesk-scout/OFL-Mindlog.txt"
 for b in "${HYPRDESK_COMPANIONS[@]}"; do rm_path "$BIN_DIR/$b"; done
 [[ "$DRY" == 1 ]] || { command -v fc-cache >/dev/null 2>&1 && fc-cache -f >/dev/null 2>&1; } || true
 if [[ "$PURGE" == 1 ]]; then

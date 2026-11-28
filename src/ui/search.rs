@@ -1489,10 +1489,16 @@ impl App {
                     let reveal = self.reveal_path(std::path::PathBuf::from(&hit.path));
                     return Task::batch([close, reveal]);
                 }
+                let apps = self.settings.apps.clone();
                 let ouvre = Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            crate::launch::open_path_checked(Path::new(&hit.path))
+                            let path = Path::new(&hit.path);
+                            if path.is_dir() {
+                                crate::filemanager::browse(&apps, path)
+                            } else {
+                                crate::launch::open_path_checked(path)
+                            }
                         })
                         .await
                         .unwrap_or(Err("tâche interrompue".into()))

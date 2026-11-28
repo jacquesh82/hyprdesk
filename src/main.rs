@@ -2116,6 +2116,23 @@ fn main() -> ExitCode {
                 }
             }
         }
+        "browse" if args.len() <= 2 => {
+            let path = args
+                .get(1)
+                .map(std::path::PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+                .unwrap_or_else(|| "/".into());
+            let apps = config::lua::load_settings_only(&config_path)
+                .map(|c| c.general.apps)
+                .unwrap_or_default();
+            match hyprdesk::filemanager::browse(&apps, &path) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{}", hyprdesk::tr!("hyprdesk : {e}", e = e));
+                    ExitCode::FAILURE
+                }
+            }
+        }
         // Afficher dans le dossier (MLG-369) : le gestionnaire choisi, le
         // fichier sélectionné.
         "reveal" if args.len() == 2 => {

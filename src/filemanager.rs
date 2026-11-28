@@ -1,6 +1,6 @@
-//! Gestionnaire de fichiers intégré (MLG-369) : hyprdesk n'écrit pas de
-//! Finder, il relie au bureau celui qui est choisi (rôle « Fichiers » de
-//! `crate::apps`, type `inode/directory`).
+//! Intégration du rôle « Fichiers » de `crate::apps` (`inode/directory`).
+//! Scout fournit sa propre navigation et son aperçu. Les gestionnaires
+//! externes peuvent s'intégrer avec leurs commandes et menus natifs.
 //!
 //! - **Afficher dans le dossier** : le dossier du fichier s'ouvre dans le
 //!   gestionnaire, le fichier sélectionné — Thunar par son interface
@@ -33,6 +33,7 @@ const FILE_ID: &str = "hyprdesk-quicklook";
 /// Gestionnaire de fichiers connu, d'après son entrée `.desktop`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    Scout,
     Thunar,
     Nautilus,
     Dolphin,
@@ -47,6 +48,7 @@ impl Kind {
         let id = desktop_id.trim_end_matches(".desktop").to_ascii_lowercase();
         let last = id.rsplit('.').next().unwrap_or(&id);
         match last {
+            "hyprfiles" | "hyprdesk-scout" => Self::Scout,
             "thunar" => Self::Thunar,
             "nautilus" => Self::Nautilus,
             "dolphin" => Self::Dolphin,
@@ -57,6 +59,7 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Scout => "HyprFiles",
             Self::Thunar => "Thunar",
             Self::Nautilus => "Nautilus",
             Self::Dolphin => "Dolphin",
@@ -75,8 +78,15 @@ impl Kind {
 /// Comment montrer un fichier dans le gestionnaire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reveal {
+    Scout {
+        program: String,
+        path: PathBuf,
+    },
     /// Thunar : `DisplayFolderAndSelect(dossier, nom, écran, démarrage)`.
-    Xfce { folder_uri: String, name: String },
+    Xfce {
+        folder_uri: String,
+        name: String,
+    },
     /// Commande du gestionnaire (`nautilus --select <chemin>`).
     Command(Vec<String>),
     /// Le dossier s'ouvre, sans sélection.
@@ -87,6 +97,12 @@ pub enum Reveal {
 /// `kind` ; `program` : le programme de son entrée (`nautilus`). La racine,
 /// sans dossier parent, s'ouvre elle-même.
 pub fn reveal_plan(kind: Kind, program: &str, path: &Path) -> Reveal {
+    if kind == Kind::Scout {
+        return Reveal::Scout {
+            program: program.into(),
+            path: path.to_path_buf(),
+        };
+    }
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Reveal::OpenFolder(path.to_path_buf());
     };
@@ -100,15 +116,23 @@ pub fn reveal_plan(kind: Kind, program: &str, path: &Path) -> Reveal {
             "--select".into(),
             path.display().to_string(),
         ]),
-        Kind::Nemo | Kind::Other => Reveal::OpenFolder(parent.to_path_buf()),
+        Kind::Scout | Kind::Nemo | Kind::Other => Reveal::OpenFolder(parent.to_path_buf()),
     }
 }
 
-/// Le gestionnaire choisi : réglage du rôle « Fichiers », sinon celui du
-/// système (`inode/directory`).
+/// Préférence explicite du rôle « Fichiers », puis Scout s’il est livré,
+/// puis l’association système (`inode/directory`).
 pub fn chosen(apps: &std::collections::BTreeMap<String, String>) -> Option<String> {
+    if apps.get("files").is_some_and(|value| value == "@system") {
+        return crate::apps::role("files").and_then(crate::apps::system_default);
+    }
     apps.get("files")
         .cloned()
+        .or_else(|| {
+            (crate::launch::executable("hyprdesk-scout")
+                && crate::launch::find_desktop_file(SCOUT_DESKTOP_ID).is_some())
+            .then(|| SCOUT_DESKTOP_ID.to_owned())
+        })
         .or_else(|| crate::apps::role("files").and_then(crate::apps::system_default))
         .map(|v| v.trim_end_matches(".desktop").to_string())
 }
@@ -166,24 +190,55 @@ fn run(plan: Reveal) -> Result<(), String> {
                 None => Err(folder_uri),
             }
         }
+        Reveal::Scout { program, path } => {
+            detached(&program, [std::ffi::OsStr::new("reveal"), path.as_os_str()])
+        }
         Reveal::Command(argv) => {
             let (prog, args) = argv.split_first().ok_or("commande vide")?;
-            Command::new("setsid")
-                .arg("-f")
-                .arg(prog)
-                .args(args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map_err(|e| format!("{prog} : {e}"))
-                .and_then(|s| {
-                    s.success()
-                        .then_some(())
-                        .ok_or_else(|| format!("{prog} : {s}"))
-                })
+            detached(prog, args)
         }
         Reveal::OpenFolder(dir) => crate::launch::open_path_checked(&dir),
+    }
+}
+
+fn detached(
+    program: &str,
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    Command::new("setsid")
+        .arg("-f")
+        .arg(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("{program} : {e}"))
+        .and_then(|status| {
+            status
+                .success()
+                .then_some(())
+                .ok_or_else(|| format!("{program} : {status}"))
+        })
+}
+
+pub const SCOUT_DESKTOP_ID: &str = "io.github.jacquesh82.HyprFiles";
+
+/// Ouvre un dossier avec le gestionnaire choisi dans Hyprdesk.
+pub fn browse(
+    apps: &std::collections::BTreeMap<String, String>,
+    path: &Path,
+) -> Result<(), String> {
+    if let Some(id) = chosen(apps)
+        && Kind::of(&id) == Kind::Scout
+    {
+        detached(
+            &program_of(&id),
+            [std::ffi::OsStr::new("open"), path.as_os_str()],
+        )
+    } else {
+        crate::launch::open_path_checked(path)
     }
 }
 
@@ -228,7 +283,7 @@ pub fn action_file(kind: Kind, roots: &Roots, label: &str) -> Option<PathBuf> {
             .data
             .join("nemo/actions")
             .join(format!("{FILE_ID}.nemo_action")),
-        Kind::Other => return None,
+        Kind::Scout | Kind::Other => return None,
     })
 }
 
@@ -366,7 +421,7 @@ pub fn pose_action(kind: Kind, roots: &Roots, exe: &str) -> Result<Option<Posed>
         Kind::Nautilus => nautilus_script(exe),
         Kind::Dolphin => dolphin_servicemenu(exe, label),
         Kind::Nemo => nemo_action(exe, label, description),
-        Kind::Other => return Ok(None),
+        Kind::Scout | Kind::Other => return Ok(None),
     };
     let ours = |s: &str| s.contains(UCA_ID) || s.contains("Posé par hyprdesk (MLG-369)");
     let existed = old.as_deref().is_some_and(ours);
@@ -506,7 +561,7 @@ pub fn lines(e: &Etat) -> Vec<(bool, String)> {
     };
     let mut out = Vec::new();
     out.push(match kind {
-        Kind::Thunar | Kind::Nautilus | Kind::Dolphin => (
+        Kind::Scout | Kind::Thunar | Kind::Nautilus | Kind::Dolphin => (
             true,
             crate::tr!(
                 "Afficher dans le dossier : {m} ouvre le dossier, le fichier sélectionné",
@@ -521,6 +576,14 @@ pub fn lines(e: &Etat) -> Vec<(bool, String)> {
             ),
         ),
     });
+    if kind == Kind::Scout {
+        out.push((true, tr("Coup d'œil : espace dans HyprFiles").to_string()));
+        out.push((
+            true,
+            tr("Thème : HyprFiles suit la palette publiée par hyprdesk").to_string(),
+        ));
+        return out;
+    }
     out.push(match (&e.action, kind) {
         (_, Kind::Other) => (
             false,
@@ -666,6 +729,20 @@ mod tests {
     }
 
     const UCA: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<actions>\n<action>\n\t<icon>utilities-terminal</icon>\n\t<name>Open Terminal Here</name>\n\t<unique-id>1772390230213352-1</unique-id>\n\t<command>exo-open --working-directory %f --launch TerminalEmulator</command>\n\t<directories/>\n</action>\n</actions>\n";
+
+    #[test]
+    fn scout_reveals_a_raw_linux_path() {
+        use std::os::unix::ffi::OsStringExt;
+        let path = PathBuf::from(std::ffi::OsString::from_vec(b"/tmp/essai \xff".to_vec()));
+        assert_eq!(Kind::of(SCOUT_DESKTOP_ID), Kind::Scout);
+        assert_eq!(
+            reveal_plan(Kind::Scout, "hyprdesk-scout", &path),
+            Reveal::Scout {
+                program: "hyprdesk-scout".into(),
+                path
+            }
+        );
+    }
 
     #[test]
     fn action_thunar_ajoutee_puis_mise_a_jour() {

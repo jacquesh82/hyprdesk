@@ -158,6 +158,15 @@ impl App {
                 .into_iter()
                 .map(|(value, label)| Choice { value, label })
                 .collect();
+            if r.id == "files" {
+                choices.insert(
+                    0,
+                    Choice {
+                        value: "@system".into(),
+                        label: crate::i18n::tr("Celle du système").to_string(),
+                    },
+                );
+            }
             // Choix en place hors de la liste : une commande, ou une
             // application désinstallée depuis (signalée, pas proposée ailleurs).
             if let Some(v) = &current
@@ -177,6 +186,13 @@ impl App {
             }
             let selected = current
                 .as_ref()
+                .or_else(|| {
+                    if r.id == "files" {
+                        p.apps.fm.as_ref().and_then(|state| state.id.as_ref())
+                    } else {
+                        None
+                    }
+                })
                 .and_then(|v| choices.iter().find(|c| &c.value == v).cloned());
             let system = p.apps.system.get(r.id).cloned().flatten();
             let missing = |s: &str| {
@@ -219,9 +235,13 @@ impl App {
                 controls = controls.push(
                     self.focusable(
                         button(
-                            text("Système")
-                                .font(self.font)
-                                .size(crate::ui::tokens::ts(12.0)),
+                            text(if r.id == "files" {
+                                crate::i18n::tr("Par défaut")
+                            } else {
+                                crate::i18n::tr("Système")
+                            })
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(12.0)),
                         )
                         .padding([4, 8])
                         .style(button::secondary)
@@ -283,7 +303,12 @@ impl App {
                         ),
                     );
                 } else if e.action.is_none()
-                    && kind.is_some_and(|k| k != crate::filemanager::Kind::Other)
+                    && kind.is_some_and(|k| {
+                        !matches!(
+                            k,
+                            crate::filemanager::Kind::Scout | crate::filemanager::Kind::Other
+                        )
+                    })
                 {
                     actions = actions.push(
                         self.focusable(
@@ -552,7 +577,11 @@ impl App {
             }
             Msg::UseSystem(r) => {
                 self.settings.apps.remove(&r);
-                self.commit()
+                let saved = self.commit();
+                if r == "files" {
+                    return Task::batch([saved, self.update_inner(wrap(Msg::FmPose))]);
+                }
+                saved
             }
             Msg::Pick(r, v) => {
                 let v = v.trim_end_matches(".desktop").to_string();

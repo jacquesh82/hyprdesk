@@ -1,0 +1,2465 @@
+use crate::{
+    browser::*,
+    cli::Request,
+    config::{self, Appearance, Roots, SavedSearch, SavedWindow, Settings},
+    fs::{self, Cancel, Listing},
+    ipc,
+    locale::Lang,
+    model::{Entry, Kind, Mode, Place, display_name, encode_path, parse_path, valid_name},
+    operations::{self, Collision, Operation, Outcome, Undo},
+    preview::{self, Preview, Thumbnails},
+    watch,
+};
+use hyprdesk_theme_client::Palette;
+use iced::{
+    Element, Event, Size, Subscription, Task, Theme, event, keyboard,
+    widget::operation::{self, AbsoluteOffset},
+    window,
+};
+use keyboard::{Key, Modifiers, key::Named};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::Ordering},
+};
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Act(window::Id, Action),
+    Loaded(window::Id, u64, usize, u64, Result<Listing, String>),
+    Previewed(window::Id, u64, u64, PathBuf, Result<Preview, String>),
+    Thumbnails(
+        window::Id,
+        u64,
+        u64,
+        Vec<(preview::Key, Option<iced::widget::image::Handle>)>,
+    ),
+    Scroll(window::Id, u64, usize, u64, f32, Size),
+    Film(window::Id, u64, u64, f32, f32),
+    Resize(window::Id, Size),
+    Focused(window::Id),
+    Key(window::Id, Key, Modifiers, bool),
+    Modifiers(window::Id, Modifiers),
+    Close(window::Id),
+    Closed(window::Id),
+    Watch(window::Id, Vec<PathBuf>),
+    Palette(Palette),
+    Begin(Request),
+    Opened(window::Id, Result<Entry, String>, OpenTarget),
+    RequestReady(Vec<(Place, Option<PathBuf>)>, bool, Inspection),
+    JobProgress(u64, usize),
+    JobDone(u64, Outcome),
+    Feedback(Option<window::Id>, Result<(), String>),
+    Drop(window::Id, PathBuf),
+    TagsLoaded(
+        window::Id,
+        u64,
+        Result<std::collections::HashSet<String>, String>,
+    ),
+    Noop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenTarget {
+    Current,
+    Tab,
+    Window,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inspection {
+    None,
+    Preview,
+    Properties,
+}
+
+type Revision = Arc<tokio::sync::Mutex<u64>>;
+
+pub struct App {
+    pub roots: Roots,
+    pub settings: Settings,
+    pub lang: Lang,
+    pub browsers: HashMap<window::Id, Browser>,
+    pub looks: HashMap<window::Id, Look>,
+    pub user_dirs: Vec<(String, PathBuf)>,
+    pub volumes: Vec<PathBuf>,
+    pub palette: Option<Palette>,
+    pub design: crate::theme::Design,
+    theme: Theme,
+    pub thumbnails: Thumbnails,
+    pub jobs: VecDeque<Job>,
+    pub clipboard: Option<Clipboard>,
+    pub undo: Vec<Vec<Undo>>,
+    pub next_id: u64,
+    active_job: Option<u64>,
+    io: Arc<tokio::sync::Semaphore>,
+    decode: Arc<tokio::sync::Semaphore>,
+    settings_revision: Revision,
+    session_revision: Revision,
+    settings_valid: bool,
+    startup_error: Option<String>,
+    server: Option<Arc<ipc::Server>>,
+    focused: Option<window::Id>,
+}
+
+const START_SIZE: Size = Size::new(1140., 725.);
+
+impl App {
+    pub fn boot(
+        roots: Roots,
+        request: Request,
+        server: Option<Arc<ipc::Server>>,
+    ) -> (Self, Task<Message>) {
+        let (settings, startup_error) = Settings::load(&roots).map_or_else(
+            |error| (Settings::default(), Some(error)),
+            |settings| (settings, None),
+        );
+        let design = crate::theme::Design::new(&settings, None);
+        let theme = crate::theme::theme(design);
+        let mut app = Self {
+            design,
+            theme,
+            user_dirs: roots.user_dirs(),
+            volumes: fs::mounts(),
+            lang: Lang::new(settings.language.as_deref()),
+            roots,
+            settings,
+            browsers: HashMap::new(),
+            looks: HashMap::new(),
+            palette: None,
+            thumbnails: Thumbnails::default(),
+            jobs: VecDeque::new(),
+            clipboard: None,
+            undo: vec![],
+            next_id: 1,
+            active_job: None,
+            io: Arc::new(tokio::sync::Semaphore::new(4)),
+            decode: Arc::new(tokio::sync::Semaphore::new(2)),
+            settings_revision: Revision::default(),
+            session_revision: Revision::default(),
+            settings_valid: startup_error.is_none(),
+            startup_error,
+            server,
+            focused: None,
+        };
+        if matches!(request, Request::Restore) && app.settings.restore_session {
+            let previous = config::read::<Vec<SavedWindow>>(&app.roots.state.join("session.json"));
+            match previous {
+                Ok(Some(previous)) if !previous.is_empty() => {
+                    let tasks = previous
+                        .into_iter()
+                        .take(12)
+                        .filter(|win| !win.tabs.is_empty())
+                        .map(|win| {
+                            let tabs: Vec<_> = win
+                                .tabs
+                                .into_iter()
+                                .take(48)
+                                .map(|saved| {
+                                    let (root, mode) = saved.into_path();
+                                    let root = if root.is_absolute() {
+                                        root
+                                    } else {
+                                        app.roots.home.clone()
+                                    };
+                                    app.new_tab(Place::Local(root), mode)
+                                })
+                                .collect();
+                            let active = win.active.min(tabs.len() - 1);
+                            app.new_browser(tabs, active)
+                        })
+                        .collect::<Vec<_>>();
+                    if !tasks.is_empty() {
+                        return (app, Task::batch(tasks));
+                    }
+                }
+                Err(error) => app.startup_error = Some(error),
+                _ => {}
+            }
+        }
+        (app, Task::done(Message::Begin(request)))
+    }
+
+    fn id(&mut self) -> u64 {
+        let value = self.next_id;
+        self.next_id += 1;
+        value
+    }
+
+    fn new_tab(&mut self, place: Place, mode: Mode) -> Tab {
+        Tab::new(self.id(), place, mode)
+    }
+
+    fn new_browser(&mut self, tabs: Vec<Tab>, active: usize) -> Task<Message> {
+        let (id, open) = window::open(window_settings(
+            START_SIZE,
+            "io.github.jacquesh82.HyprFiles",
+        ));
+        let mut browser = Browser::new(Pane::new(tabs, active), START_SIZE);
+        browser.status = self.startup_error.take();
+        let index = browser.tab().slots.len() - 1;
+        let load = self.load(id, browser.tab_mut(), index);
+        self.browsers.insert(id, browser);
+        Task::batch([open.map(|_| Message::Noop), load])
+    }
+
+    pub fn title(&self, id: window::Id) -> String {
+        if self.looks.contains_key(&id) {
+            self.lang.get("Quick Look").to_owned()
+        } else if let Some(browser) = self.browsers.get(&id) {
+            format!(
+                "{} · {}",
+                location_label(browser.tab().place(), &self.roots.home, self.lang),
+                self.settings.name
+            )
+        } else {
+            self.settings.name.clone()
+        }
+    }
+
+    pub fn theme(&self, _id: window::Id) -> Theme {
+        self.theme.clone()
+    }
+
+    pub fn view(&self, id: window::Id) -> Element<'_, Message> {
+        crate::ui::view(self, id)
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut values = vec![event::listen_with(events)];
+        if let Some(server) = &self.server {
+            values.push(Subscription::run_with(server.clone(), ipc::subscription));
+        }
+        if self.settings.appearance == Appearance::Hyprdesk {
+            values.push(Subscription::run(watch::palette));
+        }
+        if self.settings.file_manager_dbus {
+            values.push(Subscription::run(crate::dbus::subscription));
+        }
+        for (id, browser) in &self.browsers {
+            let mut paths = browser
+                .panes
+                .iter()
+                .flat_map(|p| &p.tab().slots)
+                .filter_map(|slot| match &slot.place {
+                    Place::Local(path) => Some(path.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            paths.sort();
+            paths.dedup();
+            if !paths.is_empty() {
+                values.push(Subscription::run_with((*id, paths), watch::directories));
+            }
+        }
+        Subscription::batch(values)
+    }
+
+    fn load(&mut self, id: window::Id, tab: &mut Tab, index: usize) -> Task<Message> {
+        let slot = &mut tab.slots[index];
+        if let Some(old) = slot.cancel.take() {
+            old.store(true, Ordering::Relaxed);
+        }
+        let generation = self.id();
+        let cancel = Cancel::default();
+        slot.generation = generation;
+        slot.cancel = Some(cancel.clone());
+        slot.error = None;
+        let place = slot.place.clone();
+        let (tab, sort, descending, hidden) =
+            (tab.id, tab.sort, tab.descending, self.settings.show_hidden);
+        let pool = self.io.clone();
+        let tags = matches!(place, Place::Search { .. }).then(|| fs::TagSearch {
+            db: self.roots.data.join("tags.sqlite"),
+            tags: self.settings.tags.clone(),
+        });
+        Task::perform(
+            async move {
+                let _permit = pool.acquire().await.map_err(|e| e.to_string())?;
+                tokio::task::spawn_blocking(move || {
+                    fs::list(&place, hidden, sort, descending, &cancel, tags.as_ref())
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            },
+            move |result| Message::Loaded(id, tab, index, generation, result),
+        )
+    }
+
+    fn update_preview(
+        &mut self,
+        id: window::Id,
+        browser: &mut Browser,
+        force: bool,
+    ) -> Task<Message> {
+        let enabled = force
+            || self.settings.inspector
+            || browser.quicklook.is_some()
+            || matches!(browser.dialog, Some(Dialog::Properties))
+            || browser.tab().mode == Mode::Gallery
+            || browser.tab().mode == Mode::Columns;
+        let tab = browser.tab_mut();
+        if !enabled || tab.slot().selected.len() != 1 || tab.slot().current().is_none() {
+            tab.clear_previews();
+            return Task::none();
+        }
+        let entry = tab.slot().current().unwrap().clone();
+        if tab
+            .preview
+            .as_ref()
+            .is_some_and(|(path, _)| *path == entry.path)
+        {
+            return Task::none();
+        }
+        if let Some(cancel) = tab.preview_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        let generation = self.id();
+        tab.preview_generation = generation;
+        tab.preview = None;
+        let cancel = Cancel::default();
+        tab.preview_cancel = Some(cancel.clone());
+        let pool = self.decode.clone();
+        let path = entry.path.clone();
+        let tab_id = tab.id;
+        let page = tab.preview_page;
+        Task::perform(
+            async move {
+                let _permit = pool.acquire().await.map_err(|e| e.to_string())?;
+                tokio::task::spawn_blocking(move || preview::load_page(&entry, 1600, page, &cancel))
+                    .await
+                    .map_err(|e| e.to_string())?
+            },
+            move |result| Message::Previewed(id, tab_id, generation, path.clone(), result),
+        )
+    }
+
+    fn update_thumbnails(&mut self, id: window::Id, tab: &mut Tab) -> Task<Message> {
+        let mode = tab.mode;
+        let slot = tab.slot();
+        let range = match mode {
+            Mode::Icons => {
+                let width = slot.scroll.width.max(1.);
+                let columns = grid_columns(width, self.settings.icon_size);
+                grid_entries(
+                    slot.entries.len(),
+                    columns,
+                    grid_pitch(self.settings.icon_size, self.settings.text_size),
+                    slot.scroll.offset,
+                    slot.scroll.height.max(300.),
+                )
+            }
+            Mode::Gallery => visible(
+                slot.entries.len(),
+                FILM_PITCH,
+                tab.film_scroll.offset,
+                tab.film_scroll.width.max(360.),
+            ),
+            _ => 0..0,
+        };
+        if range == tab.thumbnail_range {
+            return Task::none();
+        }
+        let edge = thumb_edge(mode, self.settings.icon_size);
+        let queue: Vec<_> = slot.entries[range.clone()]
+            .iter()
+            .filter(|entry| entry.kind == Kind::Image && !entry.link)
+            .filter_map(|entry| {
+                let key = preview::Key::new(entry, edge);
+                self.thumbnails.needs(&key).then(|| (key, entry.clone()))
+            })
+            .take(100)
+            .collect();
+        tab.thumbnail_range = range;
+        if let Some(cancel) = tab.thumbnail_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        let generation = self.id();
+        tab.thumbnail_generation = generation;
+        if queue.is_empty() {
+            return Task::none();
+        }
+        let cancel = Cancel::default();
+        tab.thumbnail_cancel = Some(cancel.clone());
+        let tab_id = tab.id;
+        let pool = self.decode.clone();
+        let (send, receive) = tokio::sync::mpsc::channel(8);
+        let worker = Task::future(async move {
+            for (key, entry) in queue {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Ok(permit) = pool.clone().acquire_owned().await else {
+                    break;
+                };
+                let flag = cancel.clone();
+                let handle = tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    if let Ok(Preview::Image { handle, .. }) = preview::load(&entry, edge, &flag) {
+                        Some(handle)
+                    } else {
+                        None
+                    }
+                })
+                .await
+                .ok()
+                .flatten();
+                if cancel.load(Ordering::Relaxed) || send.send((key, handle)).await.is_err() {
+                    break;
+                }
+            }
+            Message::Noop
+        });
+        let receive = iced::futures::stream::unfold(receive, move |mut receive| async move {
+            let mut batch = Vec::with_capacity(8);
+            batch.push(receive.recv().await?);
+            while let Ok(item) = receive.try_recv() {
+                batch.push(item);
+            }
+            Some((Message::Thumbnails(id, tab_id, generation, batch), receive))
+        });
+        Task::batch([worker, Task::stream(receive)])
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Begin(request) => return self.begin(request),
+            Message::RequestReady(entries, windows, inspection) => {
+                let quicklook = inspection == Inspection::Preview;
+                let properties = inspection == Inspection::Properties;
+                let mut tabs: Vec<_> = entries
+                    .into_iter()
+                    .map(|(place, reveal)| {
+                        let mut tab = self.new_tab(place, self.settings.default_mode);
+                        tab.reveal = reveal;
+                        tab
+                    })
+                    .collect();
+                if tabs.is_empty() {
+                    tabs.push(self.new_tab(
+                        Place::Local(self.roots.home.clone()),
+                        self.settings.default_mode,
+                    ));
+                }
+                if !windows && let Some(id) = self.target_window() {
+                    return self.with_browser(id, |app, browser| {
+                        let index = browser.pane().tabs.len();
+                        browser.pane_mut().tabs.append(&mut tabs);
+                        let switch = app.switch_tab(id, browser, index);
+                        if properties {
+                            browser.dialog = Some(Dialog::Properties);
+                        }
+                        let look = if quicklook && browser.quicklook.is_none() {
+                            app.quicklook(id, browser)
+                        } else if let Some(look) = browser.quicklook.filter(|_| quicklook) {
+                            window::gain_focus(look)
+                        } else {
+                            Task::none()
+                        };
+                        Task::batch([window::gain_focus(id), switch, look])
+                    });
+                }
+                let task = if windows {
+                    Task::batch(
+                        tabs.into_iter()
+                            .map(|tab| self.new_browser(vec![tab], 0))
+                            .collect::<Vec<_>>(),
+                    )
+                } else {
+                    self.new_browser(tabs, 0)
+                };
+                if (quicklook || properties)
+                    && let Some(id) = self.target_window()
+                {
+                    return Task::batch([
+                        task,
+                        self.with_browser(id, |app, browser| {
+                            if quicklook {
+                                app.quicklook(id, browser)
+                            } else {
+                                browser.dialog = Some(Dialog::Properties);
+                                Task::none()
+                            }
+                        }),
+                    ]);
+                }
+                return task;
+            }
+            Message::Act(id, action) => {
+                if self.looks.contains_key(&id) {
+                    return self.look_action(id, action);
+                }
+                return self.with_browser(id, |app, browser| app.action(id, browser, action));
+            }
+            Message::Loaded(id, tab_id, index, generation, result) => {
+                return self.with_browser(id, |app, browser| {
+                    let active = browser.is_active(tab_id);
+                    let Some(tab) = browser.find(tab_id) else {
+                        return Task::none();
+                    };
+                    let Some(slot) = tab
+                        .slots
+                        .get_mut(index)
+                        .filter(|slot| slot.generation == generation)
+                    else {
+                        return Task::none();
+                    };
+                    slot.cancel = None;
+                    let cursor = slot.current().map(|item| item.path.clone());
+                    let reveal = tab.reveal.take();
+                    match result {
+                        Ok(listing) => {
+                            slot.entries = listing.entries;
+                            slot.partial = listing.partial;
+                            if !slot.selected.is_empty() {
+                                let paths: std::collections::HashSet<_> =
+                                    slot.entries.iter().map(|item| &item.path).collect();
+                                slot.selected.retain(|p| paths.contains(p));
+                            }
+                            slot.cursor = reveal
+                                .as_ref()
+                                .or(cursor.as_ref())
+                                .and_then(|p| slot.entries.iter().position(|item| &item.path == p));
+                            if reveal.is_some()
+                                && let Some(cursor) = slot.cursor
+                            {
+                                slot.select(cursor, false, false);
+                            } else if tab.mode == Mode::Gallery
+                                && slot.selected.is_empty()
+                                && !slot.entries.is_empty()
+                            {
+                                slot.select(0, false, false);
+                            }
+                            slot.anchor = slot.cursor;
+                        }
+                        Err(error) => {
+                            slot.error = Some(error);
+                        }
+                    }
+                    tab.thumbnail_range = 0..0;
+                    if !active {
+                        return Task::none();
+                    }
+                    let scroll = if reveal.is_some() {
+                        app.reveal_cursor(tab, index)
+                    } else {
+                        let slot = &tab.slots[index];
+                        scroll_vertical(
+                            scroll_id(tab.id, index, slot.generation),
+                            slot.scroll.offset,
+                        )
+                    };
+                    let thumbs = app.update_thumbnails(id, tab);
+                    Task::batch([scroll, thumbs, app.update_preview(id, browser, false)])
+                });
+            }
+            Message::Previewed(id, tab_id, generation, path, result) => {
+                if let Some(tab) = self.browsers.get_mut(&id).and_then(|b| b.find(tab_id))
+                    && tab.preview_generation == generation
+                    && tab.preview_cancel.is_some()
+                {
+                    tab.preview_cancel = None;
+                    tab.preview = Some((path, result));
+                }
+            }
+            Message::Thumbnails(id, tab, generation, values) => {
+                if self
+                    .browsers
+                    .get_mut(&id)
+                    .and_then(|b| b.find(tab))
+                    .is_some_and(|tab| tab.thumbnail_generation == generation)
+                {
+                    for (key, handle) in values {
+                        self.thumbnails.insert(key, handle);
+                    }
+                }
+            }
+            Message::Scroll(id, tab, slot, generation, offset, size) => {
+                return self.with_browser(id, |app, browser| {
+                    let Some(tab) = browser.find(tab) else {
+                        return Task::none();
+                    };
+                    let Some(slot) = tab
+                        .slots
+                        .get_mut(slot)
+                        .filter(|slot| slot.generation == generation)
+                    else {
+                        return Task::none();
+                    };
+                    slot.scroll = Viewport {
+                        offset,
+                        width: size.width,
+                        height: size.height,
+                    };
+                    app.update_thumbnails(id, tab)
+                });
+            }
+            Message::Film(id, tab, generation, offset, width) => {
+                return self.with_browser(id, |app, browser| {
+                    let Some(tab) = browser.find(tab) else {
+                        return Task::none();
+                    };
+                    if tab.slot().generation != generation {
+                        return Task::none();
+                    }
+                    tab.film_scroll = Viewport {
+                        offset,
+                        width,
+                        height: 0.,
+                    };
+                    app.update_thumbnails(id, tab)
+                });
+            }
+            Message::Focused(id) => {
+                if self.browsers.contains_key(&id) {
+                    self.focused = Some(id);
+                }
+            }
+            Message::Resize(id, size) => {
+                if let Some(browser) = self.browsers.get_mut(&id) {
+                    browser.size = size;
+                }
+            }
+            Message::Modifiers(id, modifiers) => {
+                if let Some(browser) = self.browsers.get_mut(&id) {
+                    browser.modifiers = modifiers;
+                }
+            }
+            Message::Key(id, key, modifiers, captured) => {
+                return self.key(id, key, modifiers, captured);
+            }
+            Message::Close(id) => return self.close(id),
+            Message::Closed(id) => {
+                self.browsers.remove(&id);
+                if let Some(look) = self.looks.remove(&id)
+                    && let Some(browser) = self.browsers.get_mut(&look.browser)
+                {
+                    browser.quicklook = None;
+                }
+                if self.browsers.is_empty() && self.looks.is_empty() {
+                    return iced::exit();
+                }
+            }
+            Message::Watch(id, paths) => {
+                return self.with_browser(id, |app, browser| {
+                    let mut tasks = Vec::new();
+                    for pane in &mut browser.panes {
+                        let tab = pane.tab_mut();
+                        for index in 0..tab.slots.len() {
+                            let slot = &tab.slots[index];
+                            if let Place::Local(path) = &slot.place
+                                && paths.contains(path)
+                            {
+                                if tab.active == index {
+                                    tab.clear_previews();
+                                }
+                                tasks.push(app.load(id, tab, index));
+                            }
+                        }
+                    }
+                    Task::batch(tasks)
+                });
+            }
+            Message::Palette(palette) => {
+                if self
+                    .palette
+                    .as_ref()
+                    .is_none_or(|p| p.revision != palette.revision)
+                {
+                    self.palette = Some(palette);
+                    self.refresh_theme();
+                }
+            }
+            Message::Opened(id, result, target) => {
+                return self.with_browser(id, |app, browser| match result {
+                    Ok(entry) => app.open_entry(id, browser, entry, target),
+                    Err(error) => {
+                        browser.status = Some(error);
+                        Task::none()
+                    }
+                });
+            }
+            Message::JobProgress(id, progress) => {
+                if let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) {
+                    job.progress = progress;
+                }
+            }
+            Message::JobDone(id, mut outcome) => {
+                let error = outcome.errors.first().cloned();
+                if !outcome.undo.is_empty() {
+                    self.undo.push(std::mem::take(&mut outcome.undo));
+                    if self.undo.len() > 32 {
+                        self.undo.remove(0);
+                    }
+                }
+                if let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) {
+                    job.outcome = Some(outcome);
+                }
+                self.active_job = None;
+                let ids: Vec<_> = self.browsers.keys().copied().collect();
+                let tasks = ids
+                    .into_iter()
+                    .map(|id| {
+                        self.with_browser(id, |app, browser| {
+                            browser.status = error.clone();
+                            app.refresh(id, browser)
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                return Task::batch(tasks.into_iter().chain([self.start_job()]));
+            }
+            Message::Feedback(id, Err(error)) => {
+                let target = id
+                    .filter(|id| self.browsers.contains_key(id))
+                    .or_else(|| self.browsers.keys().next().copied());
+                let browser = target.and_then(|id| self.browsers.get_mut(&id));
+                if let Some(browser) = browser {
+                    browser.status = Some(error);
+                }
+            }
+            Message::Drop(id, path) => {
+                return self.with_browser(id, |_, browser| {
+                    let Some(destination) = local_destination(browser) else {
+                        return Task::none();
+                    };
+                    if let Some(Dialog::Transfer {
+                        sources,
+                        destination: current,
+                        cut: false,
+                    }) = &mut browser.dialog
+                        && destination == *current
+                    {
+                        if !sources.contains(&path) {
+                            sources.push(path);
+                        }
+                    } else {
+                        browser.dialog = Some(Dialog::Transfer {
+                            sources: vec![path],
+                            destination,
+                            cut: false,
+                        });
+                    }
+                    Task::none()
+                });
+            }
+            Message::TagsLoaded(id, tab, values) => {
+                if let Some(browser) = self.browsers.get_mut(&id)
+                    && browser.tab().id == tab
+                    && let Some(Dialog::Tags { common, .. }) = &mut browser.dialog
+                {
+                    match values {
+                        Ok(values) => *common = Some(values),
+                        Err(error) => {
+                            browser.status = Some(error);
+                            *common = Some(Default::default());
+                        }
+                    }
+                }
+            }
+            Message::Feedback(_, Ok(())) | Message::Noop => {}
+        }
+        Task::none()
+    }
+
+    fn begin(&mut self, request: Request) -> Task<Message> {
+        if matches!(request, Request::Restore | Request::Settings)
+            && let Some(id) = self.target_window()
+        {
+            if matches!(request, Request::Settings)
+                && let Some(browser) = self.browsers.get_mut(&id)
+            {
+                browser.dialog = Some(Dialog::Settings);
+            }
+            return window::gain_focus(id);
+        }
+        let (place, dialog) = match request {
+            Request::Restore => (Place::Local(self.roots.home.clone()), None),
+            Request::Settings => (
+                Place::Local(self.roots.home.clone()),
+                Some(Dialog::Settings),
+            ),
+            Request::Trash => (Place::Trash, None),
+            Request::Search(query, root) => (Place::Search { root, query }, None),
+            Request::Open { paths, windows } => {
+                return self.resolve_request(paths, windows, false, Inspection::None);
+            }
+            Request::Reveal(path) => {
+                return self.resolve_request(vec![path], false, true, Inspection::None);
+            }
+            Request::RevealItems { paths, properties } => {
+                return self.resolve_request(
+                    paths,
+                    false,
+                    true,
+                    if properties {
+                        Inspection::Properties
+                    } else {
+                        Inspection::None
+                    },
+                );
+            }
+            Request::Preview(path) => {
+                return self.resolve_request(vec![path], false, true, Inspection::Preview);
+            }
+        };
+        if let Some(id) = self.target_window() {
+            return self.with_browser(id, |app, browser| {
+                Task::batch([
+                    window::gain_focus(id),
+                    app.push_tab(id, browser, place, app.settings.default_mode),
+                ])
+            });
+        }
+        let tab = self.new_tab(place, self.settings.default_mode);
+        let id = tab.id;
+        let task = self.new_browser(vec![tab], 0);
+        if let Some(browser) = self.browsers.values_mut().find(|b| b.tab().id == id) {
+            browser.dialog = dialog;
+        }
+        task
+    }
+
+    fn resolve_request(
+        &self,
+        paths: Vec<PathBuf>,
+        windows: bool,
+        reveal: bool,
+        inspection: Inspection,
+    ) -> Task<Message> {
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    paths
+                        .into_iter()
+                        .take(48)
+                        .map(|path| {
+                            if (path.is_dir() && !reveal) || path.parent().is_none() {
+                                (Place::Local(path), None)
+                            } else {
+                                let parent = path.parent().unwrap().to_owned();
+                                (Place::Local(parent), Some(path))
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await
+                .unwrap_or_default()
+            },
+            move |result| Message::RequestReady(result, windows, inspection),
+        )
+    }
+
+    fn target_window(&self) -> Option<window::Id> {
+        self.focused
+            .filter(|id| self.browsers.contains_key(id))
+            .or_else(|| self.browsers.keys().copied().max())
+    }
+
+    fn with_browser(
+        &mut self,
+        id: window::Id,
+        f: impl FnOnce(&mut Self, &mut Browser) -> Task<Message>,
+    ) -> Task<Message> {
+        let Some(mut browser) = self.browsers.remove(&id) else {
+            return Task::none();
+        };
+        let task = f(self, &mut browser);
+        self.browsers.insert(id, browser);
+        task
+    }
+
+    fn close(&mut self, id: window::Id) -> Task<Message> {
+        if self.looks.contains_key(&id) {
+            return window::close(id);
+        }
+        if !self.browsers.contains_key(&id) {
+            return Task::none();
+        }
+        if self.browsers.len() == 1 && self.active_job.is_some() {
+            if let Some(browser) = self.browsers.get_mut(&id) {
+                browser.status = Some(
+                    self.lang
+                        .get("Wait for the current operation or cancel it before closing")
+                        .into(),
+                );
+                browser.dialog = Some(Dialog::Jobs);
+            }
+            return Task::none();
+        }
+        let look = self.browsers.get(&id).and_then(|browser| browser.quicklook);
+        let close = Task::batch(std::iter::once(window::close(id)).chain(look.map(window::close)));
+        let only = (self.browsers.len() == 1).then_some(id);
+        self.save_session(only).chain(close)
+    }
+
+    fn save_session(&mut self, skip: Option<window::Id>) -> Task<Message> {
+        if !self.settings.restore_session {
+            return Task::none();
+        }
+        let mut values: Vec<_> = self
+            .browsers
+            .iter()
+            .filter(|(id, _)| Some(**id) != skip || self.browsers.len() == 1)
+            .map(|(id, browser)| (*id, browser.saved(&self.roots.home)))
+            .collect();
+        values.sort_by_key(|(id, _)| *id);
+        let windows = values
+            .into_iter()
+            .map(|(_, window)| window)
+            .collect::<Vec<_>>();
+        let sequence = self.id();
+        persist(
+            self.roots.state.join("session.json"),
+            windows,
+            sequence,
+            self.session_revision.clone(),
+            None,
+        )
+    }
+
+    fn refresh_theme(&mut self) {
+        self.design = crate::theme::Design::new(&self.settings, self.palette.as_ref());
+        self.theme = crate::theme::theme(self.design);
+    }
+
+    fn save_settings(&mut self, id: window::Id) -> Task<Message> {
+        if !self.settings_valid {
+            return Task::none();
+        }
+        let sequence = self.id();
+        persist(
+            self.roots.settings(),
+            self.settings.clone(),
+            sequence,
+            self.settings_revision.clone(),
+            Some(id),
+        )
+    }
+
+    fn refresh(&mut self, id: window::Id, browser: &mut Browser) -> Task<Message> {
+        let mut tasks = Vec::new();
+        for pane in &mut browser.panes {
+            let tab = pane.tab_mut();
+            tab.clear_previews();
+            for index in 0..tab.slots.len() {
+                tasks.push(self.load(id, tab, index));
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    fn navigate(
+        &mut self,
+        id: window::Id,
+        browser: &mut Browser,
+        place: Place,
+        record: bool,
+    ) -> Task<Message> {
+        browser.path_input = None;
+        browser.status = None;
+        browser.search_input = if let Place::Search { query, .. } = &place {
+            query.clone()
+        } else {
+            String::new()
+        };
+        let tab = browser.tab_mut();
+        tab.navigate(place, record);
+        self.load(id, tab, 0)
+    }
+
+    fn switch_tab(&mut self, id: window::Id, browser: &mut Browser, index: usize) -> Task<Message> {
+        let pane = browser.pane_mut();
+        if index >= pane.tabs.len() {
+            return Task::none();
+        }
+        pane.active = index;
+        browser.path_input = None;
+        browser.status = None;
+        browser.search_input = match browser.tab().place() {
+            Place::Search { query, .. } => query.clone(),
+            _ => String::new(),
+        };
+        self.activate(id, browser)
+    }
+
+    fn activate(&mut self, id: window::Id, browser: &mut Browser) -> Task<Message> {
+        let tab = browser.tab_mut();
+        let tasks = tab
+            .slots
+            .iter()
+            .enumerate()
+            .flat_map(|(index, slot)| {
+                [scroll_vertical(
+                    scroll_id(tab.id, index, slot.generation),
+                    slot.scroll.offset,
+                )]
+            })
+            .collect::<Vec<_>>();
+        let pending = (0..tab.slots.len())
+            .filter(|index| tab.slots[*index].generation == 0)
+            .collect::<Vec<_>>();
+        let loads = pending
+            .into_iter()
+            .map(|index| self.load(id, tab, index))
+            .collect::<Vec<_>>();
+        tab.thumbnail_range = 0..0;
+        let thumbs = self.update_thumbnails(id, tab);
+        Task::batch(
+            tasks
+                .into_iter()
+                .chain(loads)
+                .chain([thumbs, self.update_preview(id, browser, false)]),
+        )
+    }
+
+    fn push_tab(
+        &mut self,
+        id: window::Id,
+        browser: &mut Browser,
+        place: Place,
+        mode: Mode,
+    ) -> Task<Message> {
+        let tab = self.new_tab(place, mode);
+        let index = browser.pane().tabs.len();
+        browser.pane_mut().tabs.push(tab);
+        self.switch_tab(id, browser, index)
+    }
+
+    fn remove_tab(&mut self, id: window::Id, browser: &mut Browser, index: usize) -> Task<Message> {
+        let pane = browser.pane_mut();
+        if index >= pane.tabs.len() {
+            return Task::none();
+        }
+        if pane.tabs.len() == 1 {
+            if browser.panes.len() == 2 {
+                browser.panes.remove(browser.active);
+                browser.active = 0;
+                return self.activate(id, browser);
+            }
+            return Task::done(Message::Close(id));
+        }
+        let tab = pane.tabs.remove(index);
+        pane.closed.push((tab.place().clone(), tab.mode));
+        if pane.closed.len() > 24 {
+            pane.closed.remove(0);
+        }
+        let active = if index < pane.active {
+            pane.active - 1
+        } else {
+            pane.active.min(pane.tabs.len() - 1)
+        };
+        self.switch_tab(id, browser, active)
+    }
+
+    fn open_entry(
+        &mut self,
+        id: window::Id,
+        browser: &mut Browser,
+        entry: Entry,
+        target: OpenTarget,
+    ) -> Task<Message> {
+        if entry.trash.is_some() {
+            return self.quicklook(id, browser);
+        }
+        if entry.is_dir() {
+            let place = Place::Local(entry.path);
+            match target {
+                OpenTarget::Current => self.navigate(id, browser, place, true),
+                OpenTarget::Tab => self.push_tab(id, browser, place, browser.tab().mode),
+                OpenTarget::Window => {
+                    let tab = self.new_tab(place, browser.tab().mode);
+                    self.new_browser(vec![tab], 0)
+                }
+            }
+        } else if entry.kind == Kind::Special {
+            self.quicklook(id, browser)
+        } else {
+            external(
+                id,
+                "xdg-open".into(),
+                vec![entry.path.into_os_string()],
+                None,
+            )
+        }
+    }
+
+    fn select_entry(
+        &mut self,
+        id: window::Id,
+        browser: &mut Browser,
+        tab_id: u64,
+        slot: usize,
+        index: usize,
+        intent: (bool, bool),
+    ) -> Task<Message> {
+        let (open, menu) = intent;
+        if let Some(pane) = browser
+            .panes
+            .iter()
+            .position(|pane| pane.tab().id == tab_id)
+        {
+            browser.active = pane;
+        }
+        let modifiers = browser.modifiers;
+        let tab = browser.tab_mut();
+        if tab.id != tab_id
+            || !tab
+                .slots
+                .get(slot)
+                .is_some_and(|slot| index < slot.entries.len())
+        {
+            return Task::none();
+        }
+        if tab.active != slot || tab.slot().cursor != Some(index) {
+            tab.preview_page = 1;
+        }
+        tab.active = slot;
+        if !menu
+            || !tab
+                .slot()
+                .selected
+                .contains(&tab.slot().entries[index].path)
+        {
+            tab.slot_mut().select(
+                index,
+                modifiers.shift() && !open && !menu,
+                modifiers.control() && !open && !menu,
+            );
+        }
+        let entry = tab.slot().entries[index].clone();
+        let columns = tab.mode == Mode::Columns && matches!(tab.slot().place, Place::Local(_));
+        if !menu && open && (!columns || !entry.is_dir()) {
+            return self.open_entry(id, browser, entry, OpenTarget::Current);
+        }
+        let mut task = Task::none();
+        if columns && !menu && !modifiers.shift() && !modifiers.control() {
+            let next = entry.is_dir().then_some(Place::Local(entry.path));
+            if tab.slots.get(slot + 1).map(|s| &s.place) != next.as_ref()
+                || tab.slots.len() > slot + 2
+            {
+                let previous = tab.place().clone();
+                tab.slots.truncate(slot + 1);
+                if let Some(next) = next {
+                    tab.slots.push(Slot::new(next));
+                    task = self
+                        .load(id, tab, slot + 1)
+                        .chain(operation::snap_to::<Message>(
+                            column_scroll_id(tab.id),
+                            operation::RelativeOffset {
+                                x: Some(1.),
+                                y: None,
+                            },
+                        ));
+                }
+                if &previous != tab.place() {
+                    tab.back.push(previous);
+                    if tab.back.len() > 128 {
+                        tab.back.remove(0);
+                    }
+                    tab.forward.clear();
+                }
+            }
+        }
+        if menu {
+            browser.dialog = Some(Dialog::Context);
+        }
+        Task::batch([
+            task,
+            self.update_preview(id, browser, menu && self.settings.inspector),
+        ])
+    }
+
+    fn reveal_cursor(&self, tab: &mut Tab, slot: usize) -> Task<Message> {
+        let view = &mut tab.slots[slot];
+        let Some(index) = view.cursor else {
+            return Task::none();
+        };
+        if tab.mode == Mode::Gallery {
+            let pitch = FILM_PITCH;
+            let x = reveal_offset(tab.film_scroll.offset, tab.film_scroll.width, index, pitch);
+            tab.film_scroll.offset = x;
+            return operation::scroll_to(
+                film_id(tab.id),
+                AbsoluteOffset {
+                    x: Some(x),
+                    y: None,
+                },
+            );
+        }
+        let (row, pitch) = if tab.mode == Mode::Icons {
+            (
+                index / grid_columns(view.scroll.width, self.settings.icon_size),
+                grid_pitch(self.settings.icon_size, self.settings.text_size),
+            )
+        } else {
+            (index, list_pitch(&self.settings))
+        };
+        let y = reveal_offset(view.scroll.offset, view.scroll.height, row, pitch);
+        view.scroll.offset = y;
+        scroll_vertical(scroll_id(tab.id, slot, view.generation), y)
+    }
+
+    fn action(&mut self, id: window::Id, browser: &mut Browser, action: Action) -> Task<Message> {
+        match action {
+            Action::Navigate(route) => return self.navigate(id, browser, route.into(), true),
+            Action::Back | Action::Forward => {
+                let tab = browser.tab_mut();
+                let reverse = matches!(action, Action::Back);
+                let next = if reverse {
+                    tab.back.pop()
+                } else {
+                    tab.forward.pop()
+                };
+                if let Some(place) = next {
+                    let old = tab.place().clone();
+                    if reverse {
+                        tab.forward.push(old);
+                    } else {
+                        tab.back.push(old);
+                    }
+                    return self.navigate(id, browser, place, false);
+                }
+            }
+            Action::Parent => {
+                let next = match browser.tab().place() {
+                    Place::Local(path) => {
+                        path.parent().map(|path| Place::Local(path.to_path_buf()))
+                    }
+                    Place::Search { root, .. } => Some(Place::Local(root.clone())),
+                    Place::Trash => Some(Place::Local(self.roots.home.clone())),
+                };
+                if let Some(place) = next {
+                    return self.navigate(id, browser, place, true);
+                }
+            }
+            Action::Reload => {
+                self.volumes = fs::mounts();
+                return self.refresh(id, browser);
+            }
+            Action::Hidden => {
+                self.settings.show_hidden = !self.settings.show_hidden;
+                return Task::batch([self.refresh(id, browser), self.save_settings(id)]);
+            }
+            Action::NewTab => {
+                return self.push_tab(
+                    id,
+                    browser,
+                    Place::Local(self.roots.home.clone()),
+                    self.settings.default_mode,
+                );
+            }
+            Action::NewWindow => {
+                let tab = self.new_tab(browser.tab().place().clone(), browser.tab().mode);
+                return self.new_browser(vec![tab], 0);
+            }
+            Action::Tab(index) => return self.switch_tab(id, browser, index),
+            Action::TabMenu(index) => {
+                browser.dialog = Some(Dialog::Actions);
+                return self.switch_tab(id, browser, index);
+            }
+            Action::CloseTab(index) => return self.remove_tab(id, browser, index),
+            Action::ReopenTab => {
+                if let Some((place, mode)) = browser.pane_mut().closed.pop() {
+                    return self.push_tab(id, browser, place, mode);
+                }
+            }
+            Action::DuplicateTab => {
+                browser.dialog = None;
+                return self.push_tab(
+                    id,
+                    browser,
+                    browser.tab().place().clone(),
+                    browser.tab().mode,
+                );
+            }
+            Action::DetachTab => {
+                browser.dialog = None;
+                let index = browser.pane().active;
+                if browser.pane().tabs.len() < 2 {
+                    return Task::none();
+                }
+                let tab = browser.pane_mut().tabs.remove(index);
+                let active = index.min(browser.pane().tabs.len() - 1);
+                return Task::batch([
+                    self.new_browser(vec![tab], 0),
+                    self.switch_tab(id, browser, active),
+                ]);
+            }
+            Action::Pane(index) => {
+                if index < browser.panes.len() {
+                    browser.active = index;
+                    return self.switch_tab(id, browser, browser.pane().active);
+                }
+            }
+            Action::Mode(mode) => {
+                browser.dialog = None;
+                let tab = browser.tab_mut();
+                if tab.mode == mode {
+                    return Task::none();
+                }
+                if tab.slots.len() > 1 {
+                    let last = tab.slots.pop().unwrap();
+                    tab.slots.clear();
+                    tab.slots.push(last);
+                    tab.active = 0;
+                }
+                tab.mode = mode;
+                tab.slot_mut().scroll.offset = 0.;
+                if mode == Mode::Gallery && tab.slot().selected.is_empty() {
+                    tab.slot_mut().select(0, false, false);
+                }
+                tab.clear_previews();
+                return self.activate(id, browser);
+            }
+            Action::Split => {
+                browser.dialog = None;
+                if browser.panes.len() == 2 {
+                    browser.panes.remove(1 - browser.active);
+                    browser.active = 0;
+                } else {
+                    let tab = self.new_tab(
+                        Place::Local(browser.primary_path(&self.roots.home)),
+                        browser.tab().mode,
+                    );
+                    browser.panes.push(Pane::new(vec![tab], 0));
+                    let second = browser.panes[1].tab_mut();
+                    return self.load(id, second, 0);
+                }
+            }
+            Action::Sort(sort) => {
+                let tab = browser.tab_mut();
+                if tab.sort == sort {
+                    tab.descending = !tab.descending;
+                } else {
+                    tab.sort = sort;
+                    tab.descending = false;
+                }
+                browser.dialog = None;
+                return self.refresh(id, browser);
+            }
+            Action::SelectAll => {
+                let slot = browser.tab_mut().slot_mut();
+                slot.selected = slot.entries.iter().map(|item| item.path.clone()).collect();
+                slot.cursor = (!slot.entries.is_empty()).then_some(0);
+                return self.update_preview(id, browser, false);
+            }
+            Action::ClearSelection => {
+                let slot = browser.tab_mut().slot_mut();
+                slot.selected.clear();
+                slot.cursor = None;
+                slot.anchor = None;
+                return self.update_preview(id, browser, false);
+            }
+            Action::Entry {
+                tab,
+                slot,
+                index,
+                path,
+                open,
+                menu,
+            } => {
+                if browser
+                    .find(tab)
+                    .and_then(|tab| tab.slots.get(slot))
+                    .and_then(|slot| slot.entries.get(index))
+                    .is_some_and(|entry| entry.path == path)
+                {
+                    return self.select_entry(id, browser, tab, slot, index, (open, menu));
+                }
+            }
+            Action::MoveCursor(delta, extend) => {
+                return self.move_cursor(id, browser, delta, extend);
+            }
+            Action::OpenSelected | Action::OpenSelectedTab | Action::OpenSelectedWindow => {
+                browser.dialog = None;
+                if let Some(entry) = browser.tab().slot().current().cloned() {
+                    let target = match action {
+                        Action::OpenSelectedTab => OpenTarget::Tab,
+                        Action::OpenSelectedWindow => OpenTarget::Window,
+                        _ => OpenTarget::Current,
+                    };
+                    return self.open_entry(id, browser, entry, target);
+                }
+            }
+            Action::EditPath => {
+                browser.dialog = None;
+                browser.path_input = Some(
+                    browser
+                        .primary_path(&self.roots.home)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+                return focus_input(input_id(id, "path"));
+            }
+            Action::PathInput(value) => browser.path_input = Some(value),
+            Action::SubmitPath => {
+                if let Some(value) = browser.path_input.take() {
+                    let path = parse_path(
+                        value.as_ref(),
+                        &browser.primary_path(&self.roots.home),
+                        &self.roots.home,
+                    );
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                fs::entry(path).map_err(|e| e.to_string())
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?
+                        },
+                        move |result| Message::Opened(id, result, OpenTarget::Current),
+                    );
+                }
+            }
+            Action::FocusSearch => {
+                browser.dialog = None;
+                browser.show_search = true;
+                return focus_input(input_id(id, "search"));
+            }
+            Action::SearchInput(value) => browser.search_input = value,
+            Action::SubmitSearch => {
+                let root = browser.primary_path(&self.roots.home);
+                let query = browser.search_input.trim();
+                let place = if query.is_empty() {
+                    Place::Local(root)
+                } else {
+                    Place::Search {
+                        root,
+                        query: query.into(),
+                    }
+                };
+                return self.navigate(id, browser, place, true);
+            }
+            Action::SaveSearch => {
+                if let Place::Search { query, .. } = browser.tab().place() {
+                    browser.dialog = Some(Dialog::Text {
+                        command: TextCommand::SaveSearch,
+                        value: query.clone(),
+                    });
+                    return focus_input(input_id(id, "form"));
+                }
+            }
+            Action::RemoveSearch(index) => {
+                if index < self.settings.smart.len() {
+                    self.settings.smart.remove(index);
+                    return self.save_settings(id);
+                }
+            }
+            Action::Sidebar => {
+                self.settings.sidebar = !self.settings.sidebar;
+                return self.save_settings(id);
+            }
+            Action::Inspector => {
+                browser.dialog = None;
+                self.settings.inspector = !self.settings.inspector;
+                return Task::batch([
+                    self.save_settings(id),
+                    self.update_preview(id, browser, false),
+                ]);
+            }
+            Action::Section(index) => {
+                if let Some(section) = browser.sidebar_sections.get_mut(index) {
+                    *section = !*section;
+                }
+            }
+            Action::AddFavorite => {
+                browser.dialog = None;
+                let location = browser
+                    .tab()
+                    .slot()
+                    .current()
+                    .filter(|entry| entry.is_dir() && entry.trash.is_none())
+                    .map(|entry| entry.path.clone())
+                    .or_else(|| browser.tab().place().root().map(Path::to_path_buf));
+                if let Some(location) = location {
+                    let path = encode_path(&location);
+                    if !self.settings.favorites.contains(&path) {
+                        self.settings.favorites.push(path);
+                        return self.save_settings(id);
+                    }
+                }
+            }
+            Action::RemoveFavorite(path) => {
+                self.settings
+                    .favorites
+                    .retain(|favorite| *favorite != encode_path(&path));
+                return self.save_settings(id);
+            }
+            Action::Actions => browser.dialog = Some(Dialog::Actions),
+            Action::Settings => browser.dialog = Some(Dialog::Settings),
+            Action::Jobs => browser.dialog = Some(Dialog::Jobs),
+            Action::Palette => {
+                browser.dialog = Some(Dialog::Palette(String::new()));
+                return focus_input(input_id(id, "palette"));
+            }
+            Action::PaletteInput(value) => browser.dialog = Some(Dialog::Palette(value)),
+            Action::PaletteSubmit => {
+                let Some(Dialog::Palette(query)) = browser.dialog.take() else {
+                    return Task::none();
+                };
+                if let Some((_, action)) = palette_actions(self.lang, &query).into_iter().next() {
+                    return self.action(id, browser, action);
+                }
+            }
+            Action::Properties => {
+                browser.dialog = Some(Dialog::Properties);
+                return self.update_preview(id, browser, true);
+            }
+            Action::Tags => {
+                browser.status = None;
+                let paths = selected_paths(browser);
+                let tab = browser.tab().id;
+                let db = self.roots.data.join("tags.sqlite");
+                browser.dialog = Some(Dialog::Tags {
+                    value: String::new(),
+                    common: None,
+                    rename: None,
+                });
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let store = crate::metadata::Store::open(&db, false)?;
+                            let mut common: Option<std::collections::HashSet<String>> = None;
+                            for path in paths {
+                                let tags = store.get(&path)?;
+                                if let Some(common) = &mut common {
+                                    common.retain(|id| tags.contains(id));
+                                } else {
+                                    common = Some(tags.into_iter().collect());
+                                }
+                            }
+                            Ok(common.unwrap_or_default())
+                        })
+                        .await
+                        .map_err(|error| error.to_string())?
+                    },
+                    move |values| Message::TagsLoaded(id, tab, values),
+                );
+            }
+            Action::TagInput(input) => {
+                if let Some(Dialog::Tags { value, .. }) = &mut browser.dialog {
+                    *value = input;
+                }
+            }
+            Action::SaveTag => {
+                let Some(Dialog::Tags {
+                    value,
+                    rename,
+                    common: Some(_),
+                    ..
+                }) = &browser.dialog
+                else {
+                    return Task::none();
+                };
+                let name = value.trim();
+                if name.is_empty()
+                    || name.len() > 64
+                    || name.contains('"')
+                    || name.chars().any(char::is_control)
+                    || self.settings.tags.iter().any(|tag| {
+                        Some(&tag.id) != rename.as_ref() && tag.name.eq_ignore_ascii_case(name)
+                    })
+                {
+                    browser.status = Some(self.lang.get("Choose a unique tag name").into());
+                    return Task::none();
+                }
+                let paths = selected_paths(browser);
+                let job = if let Some(rename) = rename {
+                    if let Some(tag) = self.settings.tags.iter_mut().find(|tag| &tag.id == rename) {
+                        tag.name = name.to_owned();
+                    }
+                    Task::none()
+                } else {
+                    let tag = crate::metadata::Tag::new(name.to_owned(), self.settings.tags.len());
+                    let job = self.enqueue(Operation::Tags {
+                        paths,
+                        db: self.roots.data.join("tags.sqlite"),
+                        tag: tag.id.clone(),
+                        set: true,
+                    });
+                    self.settings.tags.push(tag);
+                    job
+                };
+                browser.dialog = None;
+                return Task::batch([job, self.save_settings(id)]);
+            }
+            Action::ToggleTag(tag) => {
+                if let Some(Dialog::Tags {
+                    common: Some(common),
+                    ..
+                }) = &browser.dialog
+                {
+                    let set = !common.contains(&tag);
+                    let paths = selected_paths(browser);
+                    browser.dialog = None;
+                    return self.enqueue(Operation::Tags {
+                        paths,
+                        db: self.roots.data.join("tags.sqlite"),
+                        tag,
+                        set,
+                    });
+                }
+            }
+            Action::RemoveTag(tag) => {
+                self.settings.tags.retain(|item| item.id != tag);
+                return self.save_settings(id);
+            }
+            Action::RenameTag(tag) => {
+                if let Some(name) = self
+                    .settings
+                    .tags
+                    .iter()
+                    .find(|item| item.id == tag)
+                    .map(|item| item.name.clone())
+                {
+                    browser.dialog = Some(Dialog::Tags {
+                        value: name,
+                        common: Some(Default::default()),
+                        rename: Some(tag),
+                    });
+                    return focus_input(input_id(id, "tag"));
+                }
+            }
+            Action::Appearance(value) => {
+                self.settings.appearance = value;
+                self.refresh_theme();
+                return self.save_settings(id);
+            }
+            Action::DefaultMode(value) => {
+                self.settings.default_mode = value;
+                return self.save_settings(id);
+            }
+            Action::IconSize(value) => {
+                self.settings.icon_size = value;
+                browser.tab_mut().thumbnail_range = 0..0;
+                return Task::batch([
+                    self.update_thumbnails(id, browser.tab_mut()),
+                    self.save_settings(id),
+                ]);
+            }
+            Action::TextSize(value) => {
+                self.settings.text_size = value;
+                return self.save_settings(id);
+            }
+            Action::SidebarWidth(value) => {
+                self.settings.sidebar_width = value;
+                return self.save_settings(id);
+            }
+            Action::InspectorWidth(value) => {
+                self.settings.inspector_width = value;
+                return self.save_settings(id);
+            }
+            Action::RestoreSession(value) => {
+                self.settings.restore_session = value;
+                return self.save_settings(id);
+            }
+            Action::Form(command) => {
+                let value = match command {
+                    TextCommand::Rename => {
+                        let Some(entry) = browser
+                            .tab()
+                            .slot()
+                            .current()
+                            .filter(|entry| entry.trash.is_none())
+                        else {
+                            return Task::none();
+                        };
+                        entry.name.to_str().unwrap_or_default().to_owned()
+                    }
+                    _ => String::new(),
+                };
+                browser.dialog = Some(Dialog::Text { command, value });
+                return focus_input(input_id(id, "form"));
+            }
+            Action::FormInput(value) => {
+                if let Some(Dialog::Text { value: input, .. }) = &mut browser.dialog {
+                    *input = value;
+                }
+            }
+            Action::SubmitForm => return self.submit_form(id, browser),
+            Action::Dismiss => {
+                if browser.dialog.take().is_none() {
+                    if browser.path_input.take().is_some()
+                        || std::mem::take(&mut browser.show_search)
+                    {
+                        return Task::none();
+                    }
+                    return self.action(id, browser, Action::ClearSelection);
+                }
+            }
+            Action::Copy(cut) => {
+                browser.dialog = None;
+                let paths = selected_paths(browser);
+                if !paths.is_empty() {
+                    self.clipboard = Some(Clipboard { paths, cut });
+                }
+            }
+            Action::Paste => {
+                if let Some(clipboard) = &self.clipboard {
+                    let Some(destination) = local_destination(browser) else {
+                        return self.unavailable_destination(browser);
+                    };
+                    browser.dialog = Some(Dialog::Transfer {
+                        sources: clipboard.paths.clone(),
+                        destination,
+                        cut: clipboard.cut,
+                    });
+                }
+            }
+            Action::Duplicate => {
+                browser.dialog = None;
+                let Some(destination) = local_destination(browser) else {
+                    return self.unavailable_destination(browser);
+                };
+                return self.enqueue(Operation::Transfer {
+                    sources: selected_paths(browser),
+                    destination,
+                    cut: false,
+                    collision: Collision::KeepBoth,
+                });
+            }
+            Action::OtherPane(cut) => {
+                if browser.panes.len() == 2 {
+                    let Place::Local(destination) = browser.panes[1 - browser.active].tab().place()
+                    else {
+                        return self.unavailable_destination(browser);
+                    };
+                    browser.dialog = Some(Dialog::Transfer {
+                        sources: selected_paths(browser),
+                        destination: destination.clone(),
+                        cut,
+                    });
+                }
+            }
+            Action::CopyPath => {
+                browser.dialog = None;
+                let path = browser
+                    .tab()
+                    .slot()
+                    .current()
+                    .map(|entry| {
+                        entry
+                            .trash
+                            .as_ref()
+                            .map_or_else(|| entry.path.clone(), |item| item.original_path())
+                    })
+                    .or_else(|| browser.tab().place().root().map(Path::to_path_buf));
+                if let Some(path) = path {
+                    return iced::clipboard::write(path.to_string_lossy().into_owned());
+                }
+            }
+            Action::Link(symbolic) => {
+                browser.dialog = None;
+                let Some(entry) = browser
+                    .tab()
+                    .slot()
+                    .current()
+                    .filter(|entry| entry.trash.is_none())
+                else {
+                    return Task::none();
+                };
+                let Some(destination) = local_destination(browser) else {
+                    return self.unavailable_destination(browser);
+                };
+                let mut name = entry.name.clone();
+                name.push(".link");
+                return self.enqueue(Operation::Link {
+                    source: entry.path.clone(),
+                    destination: destination.join(name),
+                    symbolic,
+                });
+            }
+            Action::Terminal => {
+                browser.dialog = None;
+                let directory = browser
+                    .tab()
+                    .slot()
+                    .current()
+                    .filter(|entry| entry.is_dir() && entry.trash.is_none())
+                    .map(|entry| entry.path.clone())
+                    .unwrap_or_else(|| browser.primary_path(&self.roots.home));
+                let (program, args) = self.settings.terminal.split_first().map_or_else(
+                    || ("xdg-terminal-exec".into(), Vec::new()),
+                    |(program, args)| (program.into(), args.iter().map(Into::into).collect()),
+                );
+                return external(id, program, args, Some(directory));
+            }
+            Action::Trash => {
+                browser.dialog = None;
+                return self.enqueue(Operation::Trash(selected_paths(browser)));
+            }
+            Action::Restore => {
+                browser.dialog = None;
+                return self.enqueue(Operation::Restore(selected_trash(browser)));
+            }
+            Action::Purge => {
+                let items = selected_trash(browser);
+                if !items.is_empty() {
+                    browser.dialog = Some(Dialog::Purge(items));
+                }
+            }
+            Action::Erase => {
+                let paths = selected_paths(browser);
+                if !paths.is_empty() {
+                    browser.dialog = Some(Dialog::Erase(paths));
+                }
+            }
+            Action::ConfirmPurge => match browser.dialog.take() {
+                Some(Dialog::Purge(items)) => return self.enqueue(Operation::Purge(items)),
+                Some(Dialog::Erase(paths)) => return self.enqueue(Operation::Erase(paths)),
+                _ => {}
+            },
+            Action::Transfer(collision) => {
+                if let Some(Dialog::Transfer {
+                    sources,
+                    destination,
+                    cut,
+                }) = browser.dialog.take()
+                {
+                    return self.enqueue(Operation::Transfer {
+                        sources,
+                        destination,
+                        cut,
+                        collision,
+                    });
+                }
+            }
+            Action::Undo => {
+                browser.dialog = None;
+                if let Some(items) = self.undo.pop() {
+                    return self.enqueue(Operation::Undo(items));
+                }
+            }
+            Action::CancelJob => {
+                if let Some(job) = self
+                    .jobs
+                    .iter()
+                    .find(|job| job.id == self.active_job.unwrap_or_default())
+                {
+                    job.cancel.store(true, Ordering::Relaxed);
+                }
+            }
+            Action::QuickLook => return self.quicklook(id, browser),
+            Action::Zoom(_)
+            | Action::Rotate
+            | Action::Fullscreen
+            | Action::LookStep(_)
+            | Action::PreviewPage(_) => {}
+        }
+        Task::none()
+    }
+
+    fn submit_form(&mut self, id: window::Id, browser: &mut Browser) -> Task<Message> {
+        let Some(Dialog::Text { command, value }) = &browser.dialog else {
+            return Task::none();
+        };
+        let (command, value) = (*command, value.clone());
+        if matches!(command, TextCommand::SaveSearch) {
+            if let Place::Search { root, query } = browser.tab().place()
+                && !value.trim().is_empty()
+            {
+                self.settings.smart.push(SavedSearch {
+                    name: value,
+                    root: encode_path(root),
+                    query: query.clone(),
+                });
+                browser.dialog = None;
+                return self.save_settings(id);
+            }
+            return Task::none();
+        }
+        if !valid_name(&value) {
+            browser.status = Some(self.lang.get("Invalid file name").into());
+            return Task::none();
+        }
+        let operation = match command {
+            TextCommand::Folder | TextCommand::File => {
+                let Some(parent) = local_destination(browser) else {
+                    return self.unavailable_destination(browser);
+                };
+                Operation::Create {
+                    parent,
+                    name: value,
+                    directory: matches!(command, TextCommand::Folder),
+                }
+            }
+            TextCommand::Rename => {
+                let Some(entry) = browser
+                    .tab()
+                    .slot()
+                    .current()
+                    .filter(|entry| entry.trash.is_none())
+                else {
+                    return Task::none();
+                };
+                Operation::Rename {
+                    source: entry.path.clone(),
+                    name: value,
+                }
+            }
+            TextCommand::SaveSearch => unreachable!(),
+        };
+        browser.dialog = None;
+        self.enqueue(operation)
+    }
+
+    fn unavailable_destination(&self, browser: &mut Browser) -> Task<Message> {
+        browser.dialog = None;
+        browser.status = Some(
+            self.lang
+                .get("The destination must be a local folder")
+                .into(),
+        );
+        Task::none()
+    }
+
+    fn move_cursor(
+        &mut self,
+        id: window::Id,
+        browser: &mut Browser,
+        delta: isize,
+        extend: bool,
+    ) -> Task<Message> {
+        let tab = browser.tab_mut();
+        tab.preview_page = 1;
+        let slot = tab.slot();
+        if slot.entries.is_empty() {
+            return Task::none();
+        }
+        let index = slot
+            .cursor
+            .map_or(0, |idx| idx.saturating_add_signed(delta))
+            .min(slot.entries.len() - 1);
+        if tab.mode == Mode::Columns && !extend {
+            let (tab_id, slot) = (tab.id, tab.active);
+            let select = self.select_entry(id, browser, tab_id, slot, index, (false, false));
+            let scroll = self.reveal_cursor(browser.tab_mut(), slot);
+            return Task::batch([select, scroll]);
+        }
+        tab.slot_mut().select(index, extend, false);
+        let scroll = self.reveal_cursor(tab, tab.active);
+        Task::batch([
+            scroll,
+            self.update_thumbnails(id, tab),
+            self.update_preview(id, browser, false),
+        ])
+    }
+
+    fn quicklook(&mut self, id: window::Id, browser: &mut Browser) -> Task<Message> {
+        browser.dialog = None;
+        if let Some(look) = browser.quicklook {
+            return window::close(look);
+        }
+        if browser.tab().slot().current().is_none() && browser.tab().reveal.is_none() {
+            return Task::none();
+        }
+        let (look, open) = window::open(window_settings(
+            Size::new(830., 610.),
+            "io.github.jacquesh82.HyprFiles.QuickLook",
+        ));
+        self.looks.insert(
+            look,
+            Look {
+                browser: id,
+                zoom: 1.,
+                turns: 0,
+                full: false,
+            },
+        );
+        browser.quicklook = Some(look);
+        Task::batch([
+            open.map(|_| Message::Noop),
+            self.update_preview(id, browser, true),
+        ])
+    }
+
+    fn look_action(&mut self, id: window::Id, action: Action) -> Task<Message> {
+        let Some(look) = self.looks.get_mut(&id) else {
+            return Task::none();
+        };
+        match action {
+            Action::Dismiss | Action::QuickLook => return window::close(id),
+            Action::Zoom(amount) => {
+                look.zoom = if amount == 0. {
+                    1.
+                } else {
+                    (look.zoom + amount).clamp(1., 4.)
+                }
+            }
+            Action::Rotate => look.turns = (look.turns + 1) % 4,
+            Action::Fullscreen => {
+                look.full = !look.full;
+                return window::set_mode(
+                    id,
+                    if look.full {
+                        window::Mode::Fullscreen
+                    } else {
+                        window::Mode::Windowed
+                    },
+                );
+            }
+            Action::PreviewPage(delta) => {
+                let browser = look.browser;
+                return self.with_browser(browser, |app, browser_state| {
+                    let tab = browser_state.tab_mut();
+                    let page = tab
+                        .preview_page
+                        .saturating_add_signed(delta)
+                        .clamp(1, 10_000);
+                    if page == tab.preview_page {
+                        return Task::none();
+                    }
+                    tab.preview_page = page;
+                    tab.clear_previews();
+                    app.update_preview(browser, browser_state, true)
+                });
+            }
+            Action::LookStep(delta) => {
+                let browser_id = look.browser;
+                look.zoom = 1.;
+                look.turns = 0;
+                return self.with_browser(browser_id, |app, browser| {
+                    app.move_cursor(browser_id, browser, delta, false)
+                });
+            }
+            Action::OpenSelected => {
+                let browser = look.browser;
+                return self.with_browser(browser, |app, browser_state| {
+                    app.action(browser, browser_state, Action::OpenSelected)
+                });
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    fn enqueue(&mut self, operation: Operation) -> Task<Message> {
+        let total = operation.len();
+        if total == 0 {
+            return Task::none();
+        }
+        let id = self.id();
+        self.jobs.push_back(Job {
+            id,
+            total,
+            progress: 0,
+            cancel: Cancel::default(),
+            outcome: None,
+            operation,
+        });
+        while self.jobs.len() > 36 && self.jobs.front().is_some_and(|job| job.outcome.is_some()) {
+            self.jobs.pop_front();
+        }
+        self.start_job()
+    }
+
+    fn start_job(&mut self) -> Task<Message> {
+        if self.active_job.is_some() {
+            return Task::none();
+        }
+        let Some(job) = self.jobs.iter().find(|job| job.outcome.is_none()) else {
+            return Task::none();
+        };
+        let (id, operation, cancel) = (job.id, job.operation.clone(), job.cancel.clone());
+        self.active_job = Some(id);
+        let (sender, receiver) = tokio::sync::watch::channel(0);
+        let db = self.roots.data.join("tags.sqlite");
+        let task = Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let mut outcome = operations::execute(operation, &cancel, |done| {
+                        let _ = sender.send(done);
+                    });
+                    if !outcome.relocations.is_empty() {
+                        let reconcile = || -> Result<(), String> {
+                            let mut store = crate::metadata::Store::open(&db, false)?;
+                            for (from, to) in &outcome.relocations {
+                                store.relocate(from, to)?;
+                            }
+                            Ok(())
+                        };
+                        if let Err(error) = reconcile() {
+                            outcome.errors.push(error);
+                        }
+                    }
+                    outcome
+                })
+                .await
+                .unwrap_or_else(|error| Outcome {
+                    errors: vec![error.to_string()],
+                    ..Outcome::default()
+                })
+            },
+            move |outcome| Message::JobDone(id, outcome),
+        );
+        let progress = iced::futures::stream::unfold(receiver, move |mut rx| async move {
+            rx.changed().await.ok()?;
+            let value = *rx.borrow_and_update();
+            Some((Message::JobProgress(id, value), rx))
+        });
+        Task::batch([task, Task::stream(progress)])
+    }
+
+    fn key(
+        &mut self,
+        id: window::Id,
+        key: Key,
+        modifiers: Modifiers,
+        captured: bool,
+    ) -> Task<Message> {
+        if self.looks.contains_key(&id) {
+            return match key {
+                Key::Named(Named::Escape | Named::Space) => self.look_action(id, Action::Dismiss),
+                Key::Named(Named::ArrowLeft | Named::ArrowUp) => {
+                    self.look_action(id, Action::LookStep(-1))
+                }
+                Key::Named(Named::ArrowRight | Named::ArrowDown) => {
+                    self.look_action(id, Action::LookStep(1))
+                }
+                Key::Named(Named::F11) => self.look_action(id, Action::Fullscreen),
+                _ => Task::none(),
+            };
+        }
+        self.with_browser(id, |app, browser| {
+            if key == Key::Named(Named::Escape) {
+                return app.action(id, browser, Action::Dismiss);
+            }
+            if captured {
+                return Task::none();
+            }
+            if key == Key::Named(Named::Tab) && !modifiers.control() {
+                return if modifiers.shift() {
+                    operation::focus_previous()
+                } else {
+                    operation::focus_next()
+                };
+            }
+            if browser.dialog.is_some() {
+                if key == Key::Named(Named::Enter)
+                    && matches!(browser.dialog, Some(Dialog::Text { .. }))
+                {
+                    return app.action(id, browser, Action::SubmitForm);
+                }
+                return Task::none();
+            }
+            let action = if modifiers.control() && !modifiers.alt() {
+                let pane = browser.pane();
+                match key.as_ref() {
+                    Key::Character("n") if modifiers.shift() => Action::Form(TextCommand::Folder),
+                    Key::Character("n") => Action::NewWindow,
+                    Key::Character("t") if modifiers.shift() => Action::ReopenTab,
+                    Key::Character("t") => Action::NewTab,
+                    Key::Character("w") => Action::CloseTab(pane.active),
+                    Key::Named(Named::Tab) => {
+                        let len = pane.tabs.len();
+                        Action::Tab(
+                            (pane.active + if modifiers.shift() { len - 1 } else { 1 }) % len,
+                        )
+                    }
+                    Key::Character("1") => Action::Mode(Mode::Icons),
+                    Key::Character("2") => Action::Mode(Mode::List),
+                    Key::Character("3") => Action::Mode(Mode::Columns),
+                    Key::Character("4") => Action::Mode(Mode::Gallery),
+                    Key::Character("5") => Action::Split,
+                    Key::Character("a") => Action::SelectAll,
+                    Key::Character("c") => Action::Copy(false),
+                    Key::Character("x") => Action::Copy(true),
+                    Key::Character("v") => Action::Paste,
+                    Key::Character("z") => Action::Undo,
+                    Key::Character("l") => Action::EditPath,
+                    Key::Character("f") => Action::FocusSearch,
+                    Key::Character("h") => Action::Hidden,
+                    Key::Character("d") => Action::AddFavorite,
+                    Key::Character("p") => Action::Palette,
+                    _ => return Task::none(),
+                }
+            } else if modifiers.alt() {
+                match key {
+                    Key::Named(Named::ArrowLeft) => Action::Back,
+                    Key::Named(Named::ArrowRight) => Action::Forward,
+                    Key::Named(Named::ArrowUp) => Action::Parent,
+                    Key::Named(Named::Enter) => Action::Properties,
+                    _ => return Task::none(),
+                }
+            } else {
+                let mode = browser.tab().mode;
+                let shift = modifiers.shift();
+                let stride = if mode == Mode::Icons {
+                    grid_columns(browser.tab().slot().scroll.width, app.settings.icon_size) as isize
+                } else {
+                    1
+                };
+                match key {
+                    Key::Named(Named::Space) => Action::QuickLook,
+                    Key::Named(Named::Enter) => Action::OpenSelected,
+                    Key::Named(Named::Delete) if shift => {
+                        if matches!(browser.tab().place(), Place::Trash) {
+                            Action::Purge
+                        } else {
+                            Action::Erase
+                        }
+                    }
+                    Key::Named(Named::Delete) => {
+                        if matches!(browser.tab().place(), Place::Trash) {
+                            Action::Purge
+                        } else {
+                            Action::Trash
+                        }
+                    }
+                    Key::Named(Named::F2) => Action::Form(TextCommand::Rename),
+                    Key::Named(Named::F5) => Action::Reload,
+                    Key::Named(Named::ContextMenu) => Action::Actions,
+                    Key::Named(Named::ArrowUp) => Action::MoveCursor(-stride, shift),
+                    Key::Named(Named::ArrowDown) => Action::MoveCursor(stride, shift),
+                    Key::Named(Named::ArrowLeft | Named::ArrowRight) if mode == Mode::Columns => {
+                        let tab = browser.tab_mut();
+                        let next = tab.active.saturating_add_signed(
+                            if key == Key::Named(Named::ArrowLeft) {
+                                -1
+                            } else {
+                                1
+                            },
+                        );
+                        if next >= tab.slots.len() {
+                            return Task::none();
+                        }
+                        tab.active = next;
+                        if tab.slot().cursor.is_none() {
+                            tab.slot_mut().select(0, false, false);
+                        }
+                        return app.update_preview(id, browser, false);
+                    }
+                    Key::Named(Named::ArrowLeft) => Action::MoveCursor(-1, shift),
+                    Key::Named(Named::ArrowRight) => Action::MoveCursor(1, shift),
+                    Key::Named(Named::Home) => Action::MoveCursor(isize::MIN, shift),
+                    Key::Named(Named::End) => Action::MoveCursor(isize::MAX, shift),
+                    _ => return Task::none(),
+                }
+            };
+            app.action(id, browser, action)
+        })
+    }
+}
+
+fn events(event: Event, status: event::Status, id: window::Id) -> Option<Message> {
+    match event {
+        Event::Window(window::Event::Focused) => Some(Message::Focused(id)),
+        Event::Window(window::Event::Resized(size)) => Some(Message::Resize(id, size)),
+        Event::Window(window::Event::CloseRequested) => Some(Message::Close(id)),
+        Event::Window(window::Event::Closed) => Some(Message::Closed(id)),
+        Event::Window(window::Event::FileDropped(path)) => Some(Message::Drop(id, path)),
+        Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+            Some(Message::Modifiers(id, modifiers))
+        }
+        Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => Some(Message::Key(
+            id,
+            key,
+            modifiers,
+            status == event::Status::Captured,
+        )),
+        _ => None,
+    }
+}
+
+fn window_settings(size: Size, id: &str) -> window::Settings {
+    window::Settings {
+        size,
+        position: window::Position::Centered,
+        min_size: Some(Size::new(590., 420.)),
+        exit_on_close_request: false,
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: id.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn selected_paths(browser: &Browser) -> Vec<PathBuf> {
+    let slot = browser.tab().slot();
+    slot.entries
+        .iter()
+        .filter(|entry| entry.trash.is_none() && slot.selected.contains(&entry.path))
+        .map(|entry| entry.path.clone())
+        .collect()
+}
+
+fn selected_trash(browser: &Browser) -> Vec<trash::TrashItem> {
+    let slot = browser.tab().slot();
+    slot.entries
+        .iter()
+        .filter(|entry| slot.selected.contains(&entry.path))
+        .filter_map(|entry| entry.trash.clone())
+        .collect()
+}
+
+fn local_destination(browser: &Browser) -> Option<PathBuf> {
+    if let Place::Local(path) = browser.tab().place() {
+        Some(path.clone())
+    } else {
+        None
+    }
+}
+
+pub fn location_label(place: &Place, home: &Path, lang: Lang) -> String {
+    match place {
+        Place::Local(path) if path == home => lang.get("Home").into(),
+        Place::Local(path) => display_name(path),
+        Place::Trash => lang.get("Trash").into(),
+        Place::Search { query, .. } => query.clone(),
+    }
+}
+
+pub fn input_id(id: window::Id, name: &str) -> String {
+    format!("scout-{id}-{name}")
+}
+
+pub fn scroll_id(tab: u64, slot: usize, generation: u64) -> String {
+    format!("scout-scroll-{tab}-{slot}-{generation}")
+}
+
+pub fn column_scroll_id(tab: u64) -> String {
+    format!("scout-columns-{tab}")
+}
+
+pub fn film_id(tab: u64) -> String {
+    format!("scout-film-{tab}")
+}
+
+pub fn thumb_edge(mode: Mode, icon_size: f32) -> u32 {
+    if mode == Mode::Gallery || icon_size > 64. {
+        256
+    } else {
+        128
+    }
+}
+
+fn focus_input(id: String) -> Task<Message> {
+    operation::focus(id.clone()).chain(operation::select_all(id))
+}
+
+fn reveal_offset(offset: f32, extent: f32, index: usize, pitch: f32) -> f32 {
+    let top = index as f32 * pitch;
+    if top < offset {
+        top
+    } else if extent > 0. && top + pitch > offset + extent {
+        (top + pitch - extent).max(0.)
+    } else if extent == 0. && top > 250. {
+        top
+    } else {
+        offset
+    }
+}
+
+fn scroll_vertical(id: String, y: f32) -> Task<Message> {
+    operation::scroll_to(
+        id,
+        AbsoluteOffset {
+            x: None,
+            y: Some(y),
+        },
+    )
+}
+
+fn persist(
+    path: PathBuf,
+    value: impl serde::Serialize + Send + 'static,
+    sequence: u64,
+    revision: Revision,
+    id: Option<window::Id>,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            let mut latest = revision.lock_owned().await;
+            if sequence < *latest {
+                return Ok(());
+            }
+            *latest = sequence;
+            tokio::task::spawn_blocking(move || {
+                let _latest = latest;
+                config::save(&path, &value)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        },
+        move |result| Message::Feedback(id, result),
+    )
+}
+
+fn external(
+    id: window::Id,
+    program: std::ffi::OsString,
+    args: Vec<std::ffi::OsString>,
+    directory: Option<PathBuf>,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let mut command = std::process::Command::new(&program);
+                command.args(args);
+                if let Some(directory) = directory {
+                    command.current_dir(directory);
+                }
+                let mut child = command
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .map_err(|e| format!("{} · {e}", program.to_string_lossy()))?;
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                Ok(())
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        },
+        move |result| Message::Feedback(Some(id), result),
+    )
+}
+
+pub fn palette_actions(lang: Lang, query: &str) -> Vec<(&'static str, Action)> {
+    let query = query.trim().to_lowercase();
+    let actions = [
+        ("Open in terminal", Action::Terminal),
+        ("New tab", Action::NewTab),
+        ("New window", Action::NewWindow),
+        ("Create folder", Action::Form(TextCommand::Folder)),
+        ("Create file", Action::Form(TextCommand::File)),
+        ("Refresh", Action::Reload),
+        ("Show hidden files", Action::Hidden),
+        ("Add to favorites", Action::AddFavorite),
+        ("Quick Look", Action::QuickLook),
+        ("Get Info", Action::Properties),
+        ("Edit path", Action::EditPath),
+        ("Search", Action::FocusSearch),
+        ("Split view", Action::Split),
+        ("Operations", Action::Jobs),
+        ("Settings", Action::Settings),
+        ("Icons", Action::Mode(Mode::Icons)),
+        ("List", Action::Mode(Mode::List)),
+        ("Columns", Action::Mode(Mode::Columns)),
+        ("Gallery", Action::Mode(Mode::Gallery)),
+    ];
+    let mut scored: Vec<_> = actions
+        .into_iter()
+        .filter_map(|(label, action)| {
+            let translated = lang.get(label);
+            let text = translated.to_lowercase();
+            let score = text.find(&query).or_else(|| {
+                let mut chars = text.char_indices();
+                query.chars().try_fold(20, |score, wanted| {
+                    chars
+                        .find(|(_, c)| *c == wanted)
+                        .map(|(idx, _)| score + idx)
+                })
+            })?;
+            Some((score, translated, action))
+        })
+        .collect();
+    scored.sort_by_key(|&(score, _, _)| score);
+    scored
+        .into_iter()
+        .map(|(_, label, action)| (label, action))
+        .collect()
+}

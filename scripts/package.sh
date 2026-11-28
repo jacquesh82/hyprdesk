@@ -81,6 +81,7 @@ for b in hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk
     install -m755 "$(dirname "$BIN")/$b" "$STAGE/usr/bin/$b"
     strip --strip-unneeded "$STAGE/usr/bin/$b" 2>/dev/null || true
 done
+bash packaging/hyprfiles/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-scout"
 # Backend de portail (MLG-384) : le .portal du backend, son activation D-Bus
 # et son unité systemd utilisateur, Exec sur /usr/bin.
 install -m644 assets/hyprdesk.portal "$STAGE/usr/share/xdg-desktop-portal/portals/hyprdesk.portal"
