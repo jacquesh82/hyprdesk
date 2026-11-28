@@ -46,6 +46,25 @@ const NOTIFICATIONS: &str = "notifications";
 /// Dossier des documents du shell, tel que le paquet l'installe.
 const GUIDE_DIR: &str = "/usr/share/doc/hyprdesk";
 
+/// Clef du menu de l'application active (MLG-366).
+pub(in crate::ui) const APP: &str = "menus:app";
+
+/// Titres des menus tels que la barre les montre : le menu de l'application
+/// prend le nom de l'application de la fenêtre active (MLG-366), et se
+/// retire sans fenêtre active ; les autres, leur libellé traduit.
+pub(in crate::ui) fn live_titles(app: &App) -> Vec<(&'static str, String, popover::Request)> {
+    titles()
+        .into_iter()
+        .filter_map(|(key, label, request)| {
+            if key != APP {
+                return Some((key, crate::i18n::tr(label).to_string(), request));
+            }
+            let (class, _) = app.active_window.as_ref().filter(|(c, _)| !c.is_empty())?;
+            Some((key, super::appmenu::title(class, &app.apps), request))
+        })
+        .collect()
+}
+
 /// Titres des menus, dans l'ordre de la barre : clef d'ancre de la carte,
 /// libellé, contenu demandé. « Fenêtres » liste toutes les fenêtres ouvertes
 /// (un clic y mène, sur leur espace) ; « Espaces » ouvre la carte des espaces
@@ -54,6 +73,9 @@ const GUIDE_DIR: &str = "/usr/share/doc/hyprdesk";
 pub(in crate::ui) fn titles() -> Vec<(&'static str, &'static str, popover::Request)> {
     vec![
         ("menus:hyprdesk", "hyprdesk", popover::Request::Shell),
+        // Libellé de remplacement : la barre y écrit le nom de l'application
+        // active (`live_titles`).
+        (APP, "Application", popover::Request::App),
         ("menus:windows", "Fenêtres", popover::Request::Windows),
         ("menus:workspaces", "Espaces", popover::Request::Workspaces),
         ("menus:help", "Aide", popover::Request::Help),
@@ -642,19 +664,49 @@ mod tests {
         assert_eq!(trash(&entries(None)), Some((false, None)));
     }
 
+    /// Le menu de l'application porte le nom de l'application active, juste
+    /// après « hyprdesk » (MLG-366) ; sans fenêtre active, il se retire.
+    #[test]
+    fn menu_de_l_application_active_nomme() {
+        let mut app = App::boot_with(
+            std::path::PathBuf::from("/tmp/hyprdesk-menus-tests/config.lua"),
+            true,
+        )
+        .0;
+        app.active_window = None;
+        assert!(live_titles(&app).iter().all(|(k, ..)| *k != APP));
+        app.apps = std::sync::Arc::new(vec![crate::launch::AppInfo {
+            id: "org.mozilla.firefox".into(),
+            name: "Firefox".into(),
+            icon: None,
+            wm_class: None,
+            mime_types: Vec::new(),
+            categories: Vec::new(),
+            available: true,
+        }]);
+        app.active_window = Some(("firefox".into(), "Accueil".into()));
+        let t = live_titles(&app);
+        assert_eq!(t[1].0, APP);
+        assert_eq!(t[1].1, "Firefox");
+        assert!(matches!(t[1].2, popover::Request::App));
+        assert!(app.bar_title_live(&t[1].2));
+    }
+
     #[test]
     fn titres_dans_l_ordre_de_la_barre() {
         let t = titles();
         assert_eq!(
             t.iter().map(|x| x.1).collect::<Vec<_>>(),
-            ["hyprdesk", "Fenêtres", "Espaces", "Aide"]
+            ["hyprdesk", "Application", "Fenêtres", "Espaces", "Aide"]
         );
-        // « hyprdesk » d'abord ; puis la liste des fenêtres et la carte des
-        // espaces ; « Aide » en dernier (HIG MENU-05).
+        // « hyprdesk » d'abord, puis le menu de l'application active
+        // (MLG-366) ; puis la liste des fenêtres et la carte des espaces ;
+        // « Aide » en dernier (HIG MENU-05).
         assert!(matches!(
             t.iter().map(|x| &x.2).collect::<Vec<_>>().as_slice(),
             [
                 popover::Request::Shell,
+                popover::Request::App,
                 popover::Request::Windows,
                 popover::Request::Workspaces,
                 popover::Request::Help

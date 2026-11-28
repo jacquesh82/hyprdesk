@@ -12,6 +12,7 @@
 //!
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
+pub(in crate::ui) mod appmenu;
 pub(in crate::ui) mod keyboard;
 pub(in crate::ui) mod layout;
 pub(in crate::ui) mod menus;

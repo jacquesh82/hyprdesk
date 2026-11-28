@@ -1916,6 +1916,18 @@
 "Notifications des captures, de la batterie et de LYRA" = "Notifications from screenshots, battery and LYRA"
 "Dossiers Images et Vidéos des captures" = "Pictures and Videos folders for screenshots"
 "Corbeille du bureau" = "Desktop trash"
+"Menu de l'application : version et paquet de l'application active" = "Application menu: version and package of the active application"
+
+# Menu de l'application active dans la barre (MLG-366).
+"À propos de {name}" = "About {name}"
+"inconnue" = "unknown"
+"Paquet" = "Package"
+"installée dans le dossier personnel" = "installed in the home folder"
+"pacman absent" = "pacman missing"
+"Masquer {name}" = "Hide {name}"
+"Masquer les autres" = "Hide Others"
+"Quitter {name}" = "Quit {name}"
+"Quitter {name} et fermer ses {n} fenêtres ?" = "Quit {name} and close its {n} windows?"
 
 # Lanceur d'applications : grande feuille, carte centrée, réglages.
 "Suggestions" = "Suggestions"

@@ -505,8 +505,8 @@ and disabled bindings are kept. A hand-written file is copied
 
 ### Bar menus
 
-The bar starts with four menus, in every style: **hyprdesk**, **Window**,
-**Workspaces** and **Help**. They belong to the bar, not to the module catalogue: always
+The bar starts with its menus, in every style: **hyprdesk**, the active
+application's menu (under its name), **Window**, **Workspaces** and **Help**. They belong to the bar, not to the module catalogue: always
 first, never folded into “More commands”, and Settings → Bar does not move
 them.
 
@@ -515,6 +515,17 @@ them.
   Shut down… Restart, Shut down and Move to trash ask for confirmation.
   “Move to trash” targets the selected desktop icon (click or arrow keys)
   when it is a file or a folder; otherwise it stays visible and inactive.
+- The **application menu** carries the name, in bold, of the active window's
+  application, as on macOS; without an active window it goes away. It works
+  for every application, GTK4/libadwaita and Electron included: it asks
+  nothing of the application, everything comes from its `.desktop`, its
+  package and the compositor. “About …” shows its description, version and
+  package (read with `pacman`; without it the version is unknown, and
+  `hyprdesk doctor` reports it). Then come “New window” and the other
+  `.desktop` actions, “Hide …” (its windows go to the minimised ones),
+  “Hide Others” (the other applications' windows on the shown workspaces)
+  and “Quit …”, which closes all its windows cleanly, asking first when there
+  are several. From the keyboard: `hyprdesk menu app`.
 - **Window** is the menu of the active window, the same as the one on its
   title in the bar. A right-click on a window in the spaces overview opens
   this menu for that window. Without an active window it stays visible and

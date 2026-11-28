@@ -33,6 +33,9 @@ pub struct DesktopEntry {
     pub categories: Vec<String>,
     /// Actions de l'application, dans l'ordre de `Actions=` (MLG-308).
     pub actions: Vec<DesktopAction>,
+    /// `Comment` (localisé), sinon `GenericName` : ce que fait l'application
+    /// (« À propos » du menu de l'application, MLG-366).
+    pub comment: Option<String>,
 }
 
 /// Action d'une application (`[Desktop Action <id>]`, listée par `Actions=`) :
@@ -67,6 +70,9 @@ pub fn parse_desktop_entry(src: &str, lang: &str) -> Option<DesktopEntry> {
     // Actions trouvées, avec leurs noms localisés (complet, court).
     let mut actions: Vec<(DesktopAction, Option<String>, Option<String>)> = Vec::new();
     let (mut name_full, mut name_short) = (None, None);
+    // `Comment` et `GenericName`, chacun : défaut, localisé complet, court.
+    let mut comment: [Option<String>; 3] = Default::default();
+    let mut generic: [Option<String>; 3] = Default::default();
     for line in src.lines() {
         let line = line.trim();
         if let Some(head) = line.strip_prefix('[') {
@@ -150,10 +156,22 @@ pub fn parse_desktop_entry(src: &str, lang: &str) -> Option<DesktopEntry> {
                         .collect()
                 }
                 "Type" => e.is_app = v == "Application",
+                "Comment" => comment[0] = Some(v.to_string()),
+                "GenericName" => generic[0] = Some(v.to_string()),
                 _ => match localized(k, "Name") {
                     Some(true) => name_full = Some(v.to_string()),
                     Some(false) => name_short = Some(v.to_string()),
-                    None => {}
+                    None => {
+                        for (key, slot) in
+                            [("Comment", &mut comment), ("GenericName", &mut generic)]
+                        {
+                            match localized(k, key) {
+                                Some(true) => slot[1] = Some(v.to_string()),
+                                Some(false) => slot[2] = Some(v.to_string()),
+                                None => {}
+                            }
+                        }
+                    }
                 },
             },
         }
@@ -161,6 +179,10 @@ pub fn parse_desktop_entry(src: &str, lang: &str) -> Option<DesktopEntry> {
     if let Some(n) = name_full.or(name_short) {
         e.name = n;
     }
+    let pick = |[d, full, short]: [Option<String>; 3]| {
+        full.or(short).or(d).filter(|s| !s.trim().is_empty())
+    };
+    e.comment = pick(comment).or_else(|| pick(generic));
     // Seules les actions listées par `Actions=` comptent (spécification
     // freedesktop), dans son ordre ; une action sans nom ni commande est ignorée.
     e.actions = listed
@@ -983,5 +1005,29 @@ mod tests {
         );
         let en = parse_desktop_entry(src, "en_US.UTF-8").unwrap();
         assert_eq!(en.actions[0].name, "New Window");
+    }
+
+    /// Ce que fait l'application (MLG-366) : `Comment` dans la langue, sinon
+    /// le défaut ; sans lui, `GenericName` ; le `Comment` d'une action n'est
+    /// jamais celui de l'application.
+    #[test]
+    fn description_de_l_application() {
+        let src = "[Desktop Entry]\nName=Files\nExec=nautilus\nGenericName=File Manager\n\
+                   GenericName[fr]=Gestionnaire de fichiers\nComment=Access and organize files\n\
+                   Comment[fr]=Accéder aux fichiers et les organiser\nActions=w;\n\
+                   [Desktop Action w]\nName=W\nExec=nautilus -w\nComment=Autre\n";
+        let fr = parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
+        assert_eq!(
+            fr.comment.as_deref(),
+            Some("Accéder aux fichiers et les organiser")
+        );
+        let de = parse_desktop_entry(src, "de_DE.UTF-8").unwrap();
+        assert_eq!(de.comment.as_deref(), Some("Access and organize files"));
+        let generic = "[Desktop Entry]\nName=Files\nExec=nautilus\nGenericName=File Manager\n\
+                       GenericName[fr]=Gestionnaire de fichiers\nComment=\n";
+        let e = parse_desktop_entry(generic, "fr_FR.UTF-8").unwrap();
+        assert_eq!(e.comment.as_deref(), Some("Gestionnaire de fichiers"));
+        let bare = parse_desktop_entry("[Desktop Entry]\nName=A\nExec=a\n", "fr").unwrap();
+        assert_eq!(bare.comment, None);
     }
 }

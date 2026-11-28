@@ -5570,6 +5570,45 @@ impl App {
                             source: popover::MenuSource::Shell,
                         },
                     )),
+                    // Menu de l'application active (MLG-366) : son `.desktop`
+                    // et son paquet lus hors du fil de l'interface ; sans
+                    // fenêtre active, rien.
+                    popover::Request::App => {
+                        let Some(class) = self
+                            .active_window
+                            .as_ref()
+                            .map(|(c, _)| c.clone())
+                            .filter(|c| !c.is_empty())
+                        else {
+                            return Task::none();
+                        };
+                        let apps = self.apps.clone();
+                        let clients = self.clients.clone();
+                        let shown = self.shown_workspaces();
+                        Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    let t = plugins::bar::appmenu::read(&class, &apps);
+                                    let e = plugins::bar::appmenu::entries(&t, &clients, &shown);
+                                    (t, e)
+                                })
+                                .await
+                                .ok()
+                            },
+                            move |r| match r {
+                                Some((t, entries)) => Msg::PopoverReady(
+                                    request,
+                                    bar_id,
+                                    key.clone(),
+                                    popover::Kind::Menu {
+                                        entries,
+                                        source: popover::MenuSource::App(Box::new(t)),
+                                    },
+                                ),
+                                None => Msg::Noop,
+                            },
+                        )
+                    }
                     // Menu contextuel d'un module de barre (HIG ENT-07) : les
                     // commandes du module, lues à l'ouverture ; hors d'un
                     // module qui en a un, rien.

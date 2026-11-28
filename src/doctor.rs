@@ -266,6 +266,13 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "pacman",
+        probe: Probe::Program(&["pacman"]),
+        package: "pacman",
+        feature: "Menu de l'application : version et paquet de l'application active",
+        essential: false,
+    },
+    Dep {
         name: "rfkill",
         probe: Probe::Program(&["rfkill"]),
         package: "util-linux",

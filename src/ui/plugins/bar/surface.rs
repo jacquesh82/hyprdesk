@@ -2151,7 +2151,7 @@ impl App {
         let size = shape
             .font_size
             .unwrap_or((s.height as f32 * 0.38).clamp(11.0, 18.0));
-        super::menus::titles()
+        super::menus::live_titles(self)
             .into_iter()
             .map(|(key, label, request)| {
                 let open = self.bar_menu_open(id, key);
@@ -2161,13 +2161,19 @@ impl App {
                     color(pal.fg, 0.92)
                 };
                 let actionable = self.bar_title_live(&request);
-                let title = text(truncate(label, 16))
+                let title = text(truncate(&label, 16))
                     .wrapping(iced::widget::text::Wrapping::None)
                     .font(self.font)
                     .size(crate::ui::tokens::ts(size))
                     .color(fg)
-                    // Titres de menus : semibold (DESIGN.md, HIG MENU-07).
-                    .font(self.ui_font(iced::font::Weight::Semibold));
+                    // Titres de menus : semibold (DESIGN.md, HIG MENU-07) ;
+                    // le nom de l'application active en gras, comme sur
+                    // macOS (MLG-366).
+                    .font(self.ui_font(if key == super::menus::APP {
+                        iced::font::Weight::Bold
+                    } else {
+                        iced::font::Weight::Semibold
+                    }));
                 // Le menu hyprdesk porte le logo, comme la pomme de macOS ;
                 // son nom reste à l'arbre d'accessibilité (`titles`).
                 let title: Element<'a, Msg> = match (key == "menus:hyprdesk")
@@ -2244,11 +2250,18 @@ impl App {
     /// fenêtre active, lui, n'a rien à montrer sans elle (désactiver plutôt
     /// que retirer).
     pub(in crate::ui) fn bar_title_live(&self, request: &Request) -> bool {
-        !matches!(request, Request::Window)
-            || self
+        match request {
+            Request::Window => self
                 .active_window
                 .as_ref()
-                .is_some_and(|(_, t)| !t.is_empty())
+                .is_some_and(|(_, t)| !t.is_empty()),
+            // Le menu de l'application suit la classe de la fenêtre active (MLG-366).
+            Request::App => self
+                .active_window
+                .as_ref()
+                .is_some_and(|(c, _)| !c.is_empty()),
+            _ => true,
+        }
     }
 
     pub(in crate::ui) fn bar_item_alpha<'a>(

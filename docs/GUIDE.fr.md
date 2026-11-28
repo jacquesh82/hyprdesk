@@ -525,8 +525,8 @@ application : `hyprdesk binds generate --write`.
 
 ### Menus de la barre
 
-La barre commence par quatre menus, dans tous ses styles : **hyprdesk**,
-**Fenêtre**, **Espaces** et **Aide**. Ils font partie de la barre et non du catalogue
+La barre commence par ses menus, dans tous ses styles : **hyprdesk**, le
+menu de l'application active (à son nom), **Fenêtre**, **Espaces** et **Aide**. Ils font partie de la barre et non du catalogue
 des modules : toujours en tête, jamais dans « Autres commandes », et la page
 Réglages → Barre ne les déplace pas.
 
@@ -536,6 +536,18 @@ Réglages → Barre ne les déplace pas.
   éteindre et mettre à la corbeille demandent une confirmation. « Mettre à la
   corbeille » vise l'icône du bureau sélectionnée (clic ou flèches) quand
   c'est un fichier ou un dossier ; sans cela, elle reste affichée et inactive.
+- Le **menu de l'application** porte le nom, en gras, de l'application de la
+  fenêtre active, comme sur macOS ; sans fenêtre active, il se retire. Il vaut
+  pour toutes les applications, GTK4/libadwaita et Electron compris : il ne
+  demande rien à l'application, tout vient de son `.desktop`, de son paquet
+  et du compositeur. « À propos de … » montre sa description, sa version et
+  son paquet (lus par `pacman` ; sans lui, version inconnue, et
+  `hyprdesk doctor` le signale). Suivent « Nouvelle fenêtre » et les autres
+  actions du `.desktop`, « Masquer … » (ses fenêtres vont aux réduites),
+  « Masquer les autres » (les fenêtres des autres applications sur les
+  espaces affichés) et « Quitter … », qui ferme proprement toutes ses
+  fenêtres, avec une confirmation quand il y en a plusieurs. Au clavier :
+  `hyprdesk menu app`.
 - **Fenêtre** est le menu de la fenêtre active, le même que celui de son
   titre dans la barre. Un clic droit sur une fenêtre de l'aperçu des espaces
   ouvre ce menu pour cette fenêtre. Sans fenêtre active, il reste affiché

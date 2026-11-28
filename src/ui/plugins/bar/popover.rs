@@ -62,6 +62,8 @@ pub enum Request {
     Windows,
     /// Menu du shell « hyprdesk », toujours en tête de la barre (HIG MENU-01).
     Shell,
+    /// Menu de l'application active, au nom de l'application (MLG-366).
+    App,
     /// Menu « Aide », en dernier des titres de la barre (HIG MENU-05).
     Help,
     /// Vue étendue de la bulle qui occupe la pilule Island : son corps, ses
@@ -1098,6 +1100,9 @@ pub enum MenuSource {
     },
     /// Menu « hyprdesk » : les commandes du shell (`bar::menus`).
     Shell,
+    /// Menu de l'application active (`bar::appmenu`, MLG-366) : l'application
+    /// lue à l'ouverture.
+    App(Box<super::appmenu::Target>),
     /// Fin du Silence : l'action de l'entrée est son rang (`toasts::silence_command`).
     Silence,
     /// Menu contextuel d'un module de barre : les commandes du module
@@ -2205,6 +2210,7 @@ impl App {
                     | MenuSource::Window { .. }
                     | MenuSource::Windows { .. }
                     | MenuSource::Silence
+                    | MenuSource::App(_)
                     | MenuSource::Module => Task::none(),
                 };
                 Task::batch([t, self.close_popover()])
@@ -2553,6 +2559,8 @@ impl App {
             }
             // Menu « hyprdesk » (HIG MENU-01).
             MenuSource::Shell => super::menus::act(self, action),
+            // Menu de l'application active (MLG-366).
+            MenuSource::App(target) => self.app_menu_act(&target, action),
             MenuSource::Silence => {
                 // Fin choisie du Silence (HIG PAT-04) : le rang de
                 // l'entrée dit la fin.

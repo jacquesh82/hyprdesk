@@ -100,11 +100,11 @@ impl App {
                     .get(&bar_id)
                     .is_none_or(|b| !b.position.vertical());
                 let titles = || {
-                    crate::ui::plugins::bar::menus::titles()
+                    crate::ui::plugins::bar::menus::live_titles(self)
                         .into_iter()
                         .filter(move |_| upright)
                         .map(|(key, label, request)| {
-                            let n = Node::new(Role::PushButton, tr(label))
+                            let n = Node::new(Role::PushButton, label)
                                 .key(key)
                                 .state(State::Focusable)
                                 .state(State::HasPopup);
@@ -542,10 +542,10 @@ impl App {
         // Nom : le titre du menu de la barre, sinon le libellé du module
         // qui l'ouvre, sinon « Menu » ; jamais une clé interne.
         let module = crate::ui::plugins::bar::popover::module_key(&p.key);
-        let name = crate::ui::plugins::bar::menus::titles()
+        let name = crate::ui::plugins::bar::menus::live_titles(self)
             .into_iter()
             .find(|(key, ..)| *key == p.key)
-            .map(|(_, title, _)| tr(title).to_string())
+            .map(|(_, title, _)| title)
             .or_else(|| {
                 crate::config::BAR_ITEMS
                     .iter()
@@ -1150,7 +1150,7 @@ mod tests {
         // titre de menu du shell (le module `menus`) et par autre module,
         // une seule `Frame`.
         let items = app.cfg.bar.as_ref().unwrap().zones.iter().flatten().count();
-        let titles = crate::ui::plugins::bar::menus::titles().len();
+        let titles = crate::ui::plugins::bar::menus::live_titles(&app).len();
         assert_eq!(surfaces[0].children.len(), titles + items - 1);
         assert_eq!(
             surfaces[0]
