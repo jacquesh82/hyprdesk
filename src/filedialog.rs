@@ -585,6 +585,8 @@ pub fn apply(
             Some(_) => continue,
             // La valeur d'avant hyprdesk, s'il l'avait changée.
             None => match std::fs::read_to_string(bak_of(&f)) {
+                // Inchangé depuis : la copie revient à l'octet près.
+                Ok(old) if ini_set(&old, QT_SECTION, QT_KEY, Some(QT_PORTAL)) == text => old,
                 Ok(old) => ini_set(
                     &text,
                     QT_SECTION,
@@ -610,7 +612,12 @@ pub fn apply(
             {
                 flags_add("")
             }
-            (None, Some(t)) => flags_remove(t),
+            (None, Some(t)) => match std::fs::read_to_string(bak_of(&f)) {
+                // Inchangé depuis : la copie revient à l'octet près (fin de
+                // ligne comprise ; un lien vers des dotfiles n'en garde rien).
+                Ok(old) if flags_add(&old) == *t => old,
+                _ => flags_remove(t),
+            },
             _ => continue,
         };
         if (b.is_none() && next.is_empty() && !bak_of(&f).exists()) && f.is_file() {
@@ -1042,7 +1049,10 @@ mod tests {
         std::fs::create_dir_all(qt6.parent().unwrap()).unwrap();
         std::fs::write(&qt6, "[Appearance]\nstandard_dialogs=gtk3\n").unwrap();
         let flags = r.config.join("electron-flags.conf");
-        std::fs::write(&flags, "--ozone-platform-hint=auto").unwrap();
+        // Fichier de dotfiles, lié dans ~/.config.
+        let dot = r.data.join("dotfiles-electron-flags.conf");
+        std::fs::write(&dot, "--ozone-platform-hint=auto").unwrap();
+        std::os::unix::fs::symlink(&dot, &flags).unwrap();
         std::fs::create_dir_all(r.config.join("gtk-3.0")).unwrap();
         std::fs::write(r.gtk_bookmarks(), "file:///srv Serveur\n").unwrap();
         std::fs::write(r.kde_places(), XBEL).unwrap();
@@ -1082,9 +1092,17 @@ mod tests {
             std::fs::read_to_string(&qt6).unwrap(),
             "[Appearance]\nstandard_dialogs=gtk3\n"
         );
+        // À l'octet près, à travers le lien : la fin de ligne absente
+        // d'avant reste absente.
+        assert!(
+            std::fs::symlink_metadata(&flags)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert_eq!(
             std::fs::read_to_string(&flags).unwrap(),
-            "--ozone-platform-hint=auto\n"
+            "--ozone-platform-hint=auto"
         );
 
         // Un fichier du portail de l'utilisateur revient tel quel.
