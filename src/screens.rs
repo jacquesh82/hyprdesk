@@ -159,24 +159,36 @@ impl ColorMode {
         }
     }
 
-    /// Champs de `hl.monitor` : seulement ce qui s'écarte du défaut de
-    /// Hyprland, pour qu'un écran jamais réglé garde sa ligne d'avant.
-    fn lua_fields(&self) -> Vec<String> {
+    /// Champs de `hl.monitor`. Pour `monitors.lua` (`full` faux) : seulement
+    /// ce qui s'écarte du défaut de Hyprland, pour qu'un écran jamais réglé
+    /// garde sa ligne d'avant. À chaud (`full` vrai) : tous, dès que Hyprland
+    /// les donne — un champ absent laisse la valeur en cours (vu sur 0.57 :
+    /// 10 bits restés après une ligne sans `bitdepth`), et le retour arrière
+    /// doit pouvoir revenir à 8 bits et à sRGB.
+    fn lua_fields(&self, full: bool) -> Vec<String> {
         let mut f = Vec::new();
-        if self.bitdepth != 8 {
+        if full && !self.reported {
+            return f;
+        }
+        if full || self.bitdepth != 8 {
             f.push(format!("bitdepth = {}", self.bitdepth));
         }
-        if !matches!(self.preset.as_str(), "srgb" | "") {
-            f.push(format!("cm = \"{}\"", ipc::lua_escape(&self.preset)));
+        let preset = if self.preset.is_empty() {
+            "srgb"
+        } else {
+            self.preset.as_str()
+        };
+        if full || preset != "srgb" {
+            f.push(format!("cm = \"{}\"", ipc::lua_escape(preset)));
         }
         let near = |v: f32| (v - 1.0).abs() < 0.005;
-        if !near(self.sdr_brightness) {
+        if full || !near(self.sdr_brightness) {
             f.push(format!(
                 "sdrbrightness = {}",
                 scale_str(self.sdr_brightness)
             ));
         }
-        if !near(self.sdr_saturation) {
+        if full || !near(self.sdr_saturation) {
             f.push(format!(
                 "sdrsaturation = {}",
                 scale_str(self.sdr_saturation)
@@ -289,8 +301,18 @@ impl Screen {
         true
     }
 
-    /// Ligne `hl.monitor` de cet écran.
+    /// Ligne `hl.monitor` de cet écran, pour `monitors.lua`.
     pub fn lua(&self) -> String {
+        self.lua_line(false)
+    }
+
+    /// Ligne `hl.monitor` appliquée à chaud : la couleur y est entière (un
+    /// champ absent garderait la valeur en cours).
+    pub fn lua_live(&self) -> String {
+        self.lua_line(true)
+    }
+
+    fn lua_line(&self, live: bool) -> String {
         let q = |s: &str| format!("\"{}\"", ipc::lua_escape(s));
         if !self.enabled {
             return format!(
@@ -309,7 +331,7 @@ impl Screen {
             f.push(format!("mirror = {}", q(&self.mirror)));
         }
         f.push(format!("vrr = {}", u8::from(self.vrr)));
-        f.extend(self.color.lua_fields());
+        f.extend(self.color.lua_fields(live));
         // Profil ICC choisi dans Réglages → Couleurs des écrans.
         if let Some(icc) = crate::colors::icc_for(&self.name) {
             f.push(format!("icc = {}", q(&icc)));
@@ -417,7 +439,7 @@ pub fn detect() -> Result<Vec<Screen>, ipc::IpcError> {
 
 /// Applique une disposition à chaud.
 pub fn apply(list: &[Screen]) -> Result<(), String> {
-    let lua: Vec<String> = list.iter().map(Screen::lua).collect();
+    let lua: Vec<String> = list.iter().map(Screen::lua_live).collect();
     let r = ipc::eval(&lua.join("\n")).map_err(|e| e.to_string())?;
     if r.trim() != "ok" {
         return Err(r.trim().to_string());
@@ -901,6 +923,20 @@ mod tests {
         // Retour en sRGB : la profondeur choisie reste.
         s.color.set_gamut(Gamut::Srgb);
         assert!(s.lua().contains("bitdepth = 10") && !s.lua().contains("cm ="));
+        // À chaud, tout est écrit : revenir à 8 bits et à sRGB doit défaire.
+        s.color.bitdepth = 8;
+        s.color.sdr_brightness = 1.0;
+        assert!(
+            s.lua_live().ends_with(
+                r#"vrr = 0, bitdepth = 8, cm = "srgb", sdrbrightness = 1, sdrsaturation = 1 })"#
+            ),
+            "{}",
+            s.lua_live()
+        );
+        assert!(!s.lua().contains("bitdepth"));
+        // Version de Hyprland sans ces champs : rien d'ajouté, même à chaud.
+        let ancien = &bureau()[1];
+        assert_eq!(ancien.lua_live(), ancien.lua());
     }
 
     #[test]
