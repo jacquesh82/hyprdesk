@@ -141,6 +141,8 @@ pub struct Demande {
     pub boîte: (u32, u32),
     pub volume: f64,
     pub muet: bool,
+    /// Une vidéo qui joue retient la veille (`idle_video::coup_d_oeil_retient`).
+    pub veille: bool,
 }
 
 impl std::hash::Hash for Demande {
@@ -719,6 +721,7 @@ fn lecteur_par(programme: PathBuf, d: Demande) -> impl iced::futures::Stream<Ite
                 volume: d.volume,
                 muet: d.muet,
                 pause: false,
+                veille: d.veille,
             });
             let mut cmd = tokio::process::Command::new(&programme);
             cmd.args(&args)
@@ -1211,6 +1214,8 @@ impl App {
     /// entre dans les abonnements, qui le lancent.
     fn quicklook_play(&mut self, numéro: u64, chemin: PathBuf) {
         let boîte = self.quicklook_boîte();
+        let veille =
+            crate::idle_video::coup_d_oeil_retient(&self.cfg.general.idle, crate::policy::get());
         let Some(q) = self.quicklook.as_mut() else {
             return;
         };
@@ -1221,6 +1226,7 @@ impl App {
                 boîte,
                 volume: q.média.volume,
                 muet: q.média.muet,
+                veille,
             },
             commandes: None,
             état: None,
@@ -2354,6 +2360,7 @@ mod tests {
             boîte: (640, 480),
             volume: 5.0,
             muet: true,
+            veille: false,
         };
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {

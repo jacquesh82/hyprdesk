@@ -54,6 +54,21 @@ lives in its own folder, laid out the same way:
   dock button, `keys.search`); the search engine (`ui/search.rs`) stays
   shared. Its page: Applications, Shape, Shortcut. It is part of the core
   (`CORE_PLUGINS`): turning the dock off does not turn it off.
+  **Quick Look** (core service, `src/quicklook.rs` + `src/ui/quicklook.rs`;
+  Space in `:f`, on a desktop icon or in the file dialog, `hyprdesk quicklook
+  <path>`): a video or a sound plays (MLG-437) in a separate process
+  (`hyprdesk media-player`, `src/media_player.rs`: libmpv loaded at run time,
+  software rendering in memory, frames and state over a pipe), started when
+  the file is shown and killed on close or on the next file. Play and pause
+  by clicking the picture, the button or K (Space still closes); seek bar,
+  elapsed time and duration; mute (button, M) and volume, kept for the next
+  file. A sound shows its cover, else its waveform in theme colours, with
+  title and artist. While a video plays, the player holds
+  `org.freedesktop.ScreenSaver.Inhibit` (served by hypridle, as for Firefox
+  or VLC) and releases it on pause, at the end and on close; a sound alone
+  does not; same setting as idle-during-video (`idle_video`), and nothing
+  when the machine policy enforces locking. Without libmpv (package `mpv`):
+  the thumbnail, "Playback unavailable", and a line in `hyprdesk doctor`.
 - **Panorama**: `surface/` (pages, gestures, tiles in `surface/modules/`),
   `design.rs` and `modules.rs` (Settings tabs); logic in `src/panorama/`.
 

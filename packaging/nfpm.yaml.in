@@ -229,6 +229,7 @@ overrides:
       - "firefox-esr | firefox"
       - libreoffice-core
       - mpv
+      - libmpv2
       - tesseract-ocr
       - tesseract-ocr-fra
       - tesseract-ocr-eng
@@ -293,6 +294,7 @@ overrides:
       - firefox
       - libreoffice-core
       - mpv
+      - mpv-libs
       - tesseract
       - tesseract-langpack-fra
       - tesseract-langpack-eng
@@ -364,7 +366,7 @@ overrides:
       - "ffmpegthumbnailer: Coup d'œil, vignette des vidéos"
       - "firefox: Coup d'œil, rendu des pages HTML"
       - "libreoffice: Coup d'œil, pages des documents de bureautique"
-      - "mpv: fond vidéo fluide de l'écran de connexion"
+      - "mpv: Coup d'œil, lecture des sons et des vidéos (libmpv) ; fond vidéo fluide de l'écran de connexion"
       - "tesseract: Texte en direct, copier le texte d'une capture (OCR)"
       - "tesseract-data-fra: Texte en direct, français"
       - "tesseract-data-eng: Texte en direct, anglais"

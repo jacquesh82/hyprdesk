@@ -268,6 +268,9 @@ pub struct Options {
     pub volume: f64,
     pub muet: bool,
     pub pause: bool,
+    /// Retenir la veille tant qu'une vidéo joue (`--hold-idle` :
+    /// `org.freedesktop.ScreenSaver.Inhibit`, voir [`geste_veille`]).
+    pub veille: bool,
 }
 
 /// Arguments du lecteur, dans l'ordre où le démon les donne.
@@ -286,6 +289,9 @@ pub fn arguments(o: &Options) -> Vec<std::ffi::OsString> {
     if o.pause {
         v.push("--pause".into());
     }
+    if o.veille {
+        v.push("--hold-idle".into());
+    }
     v.push("--".into());
     v.push(o.fichier.clone().into());
     v
@@ -300,6 +306,7 @@ pub fn lire_arguments(args: &[String]) -> Result<Options, String> {
         volume: 100.0,
         muet: false,
         pause: false,
+        veille: false,
     };
     let mut fichier = None;
     let mut it = args.iter();
@@ -318,6 +325,7 @@ pub fn lire_arguments(args: &[String]) -> Result<Options, String> {
             }
             "--mute" => o.muet = true,
             "--pause" => o.pause = true,
+            "--hold-idle" => o.veille = true,
             "--" => {
                 fichier = it.next().cloned();
                 break;
@@ -635,8 +643,162 @@ impl Tampon {
     }
 }
 
-/// `hyprdesk media-player [--box L H] [--volume V] [--mute] [--pause] [--]
-/// <fichier>`.
+// ---------------------------------------------------------------------------
+// Veille retenue pendant une vidéo.
+//
+// Le lecteur demande lui-même à l'économiseur d'écran freedesktop
+// (`org.freedesktop.ScreenSaver`, tenu par hypridle) de retenir la veille,
+// comme Firefox, Chromium ou VLC (`crate::idle_video`) : la sortie `libmpv`
+// de mpv ne le fait pas, elle n'a pas de fenêtre. Retenue tant qu'une vidéo
+// joue (`État::vidéo_qui_joue`), rendue à la pause, à la fin et à l'arrêt ;
+// lecteur tué, sa connexion au bus tombe et hypridle lâche la retenue de
+// lui-même (« App with owner … disconnected »). Personne ne tient le nom :
+// rien, et aucun service démarré pour l'occasion.
+
+/// Nom de bus, chemin et interface de l'économiseur d'écran freedesktop.
+pub const ÉCONOMISEUR: &str = "org.freedesktop.ScreenSaver";
+const ÉCONOMISEUR_CHEMIN: &str = "/org/freedesktop/ScreenSaver";
+/// Raison donnée avec la retenue (lue par hypridle, dans son journal).
+const RAISON_VEILLE: &str = "Quick Look: video playing";
+/// Un appel au bus qui ne répond pas ne retient pas le lecteur.
+const APPEL_MAX: Duration = Duration::from_secs(2);
+
+/// Ce que la veille demande : la retenir, ou la rendre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Geste {
+    Retenir,
+    Rendre,
+}
+
+/// Le geste à faire, d'après la retenue tenue et celle voulue (une vidéo
+/// joue) ; rien si les deux concordent.
+pub fn geste_veille(tenue: bool, voulue: bool) -> Option<Geste> {
+    match (tenue, voulue) {
+        (false, true) => Some(Geste::Retenir),
+        (true, false) => Some(Geste::Rendre),
+        _ => None,
+    }
+}
+
+/// Le fil de la retenue : il suit la valeur voulue, et rend la retenue
+/// quand on le quitte (expéditeur lâché).
+struct Veille {
+    voulue: tokio::sync::watch::Sender<bool>,
+    fil: std::thread::JoinHandle<()>,
+}
+
+impl Veille {
+    fn lancer() -> Option<Veille> {
+        let (voulue, mut rx) = tokio::sync::watch::channel(false);
+        let fil = std::thread::Builder::new()
+            .name("veille".into())
+            .spawn(move || {
+                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                rt.block_on(async move {
+                    let (mut conn, mut cookie) = (None, None);
+                    loop {
+                        let fini = rx.changed().await.is_err();
+                        let veut = !fini && *rx.borrow_and_update();
+                        match geste_veille(cookie.is_some(), veut) {
+                            Some(Geste::Retenir) => cookie = retenir(&mut conn).await,
+                            Some(Geste::Rendre) => {
+                                if let (Some(c), Some(k)) = (conn.as_ref(), cookie.take()) {
+                                    rendre(c, k).await;
+                                }
+                            }
+                            None => {}
+                        }
+                        if fini {
+                            break;
+                        }
+                    }
+                });
+            })
+            .ok()?;
+        Some(Veille { voulue, fil })
+    }
+
+    /// Une vidéo joue, ou plus : la retenue suit.
+    fn suivre(&self, joue: bool) {
+        self.voulue.send_if_modified(|v| {
+            let changé = *v != joue;
+            *v = joue;
+            changé
+        });
+    }
+
+    /// Rend la retenue et attend que ce soit fait (borné par [`APPEL_MAX`]).
+    fn finir(self) {
+        drop(self.voulue);
+        let _ = self.fil.join();
+    }
+}
+
+/// `Inhibit` de l'économiseur : son cookie, ou rien (bus absent, nom sans
+/// propriétaire, refus).
+async fn retenir(conn: &mut Option<zbus::Connection>) -> Option<u32> {
+    if conn.is_none() {
+        *conn = tokio::time::timeout(APPEL_MAX, zbus::Connection::session())
+            .await
+            .ok()?
+            .ok();
+    }
+    let c = conn.as_ref()?;
+    // Sans propriétaire, pas d'appel : il démarrerait un service par
+    // activation D-Bus.
+    let nom = zbus::names::BusName::try_from(ÉCONOMISEUR).ok()?;
+    let bus = zbus::fdo::DBusProxy::new(c).await.ok()?;
+    let tenu = tokio::time::timeout(APPEL_MAX, bus.name_has_owner(nom))
+        .await
+        .ok()?
+        .ok()?;
+    if !tenu {
+        eprintln!("hyprdesk media-player : {ÉCONOMISEUR} sans propriétaire, veille non retenue");
+        return None;
+    }
+    let r = tokio::time::timeout(
+        APPEL_MAX,
+        c.call_method(
+            Some(ÉCONOMISEUR),
+            ÉCONOMISEUR_CHEMIN,
+            Some(ÉCONOMISEUR),
+            "Inhibit",
+            &("hyprdesk", RAISON_VEILLE),
+        ),
+    )
+    .await
+    .ok()?;
+    match r {
+        Ok(m) => m.body().deserialize::<u32>().ok(),
+        Err(e) => {
+            eprintln!("hyprdesk media-player : {ÉCONOMISEUR}.Inhibit : {e}");
+            None
+        }
+    }
+}
+
+/// `UnInhibit` du cookie.
+async fn rendre(c: &zbus::Connection, cookie: u32) {
+    let _ = tokio::time::timeout(
+        APPEL_MAX,
+        c.call_method(
+            Some(ÉCONOMISEUR),
+            ÉCONOMISEUR_CHEMIN,
+            Some(ÉCONOMISEUR),
+            "UnInhibit",
+            &(cookie,),
+        ),
+    )
+    .await;
+}
+
+/// `hyprdesk media-player [--box L H] [--volume V] [--mute] [--pause]
+/// [--hold-idle] [--] <fichier>`.
 pub fn cli(args: &[String]) -> std::process::ExitCode {
     use std::process::ExitCode;
     let o = match lire_arguments(args) {
@@ -842,6 +1004,7 @@ pub fn cli(args: &[String]) -> std::process::ExitCode {
         })
     };
 
+    let veille = o.veille.then(Veille::lancer).flatten();
     let fichier = o.fichier.to_string_lossy().into_owned();
     mpv.commande(&["loadfile", &fichier, "replace"]);
     let mut boîte = o.boîte;
@@ -903,6 +1066,9 @@ pub fn cli(args: &[String]) -> std::process::ExitCode {
             }
         }
         let é = mpv.état(&base);
+        if let Some(v) = &veille {
+            v.suivre(é.vidéo_qui_joue());
+        }
         let taille = é.image.map(|s| taille_trame(boîte, s));
         voulue.store(taille.map(emballe).unwrap_or(0), Ordering::SeqCst);
         if taille.is_some() {
@@ -924,6 +1090,10 @@ pub fn cli(args: &[String]) -> std::process::ExitCode {
     }
     arrêt.store(true, Ordering::SeqCst);
     rendu_réveil.sonne();
+    // La veille rendue d'abord : la dernière image peut attendre.
+    if let Some(v) = veille {
+        v.finir();
+    }
     let _ = fil_rendu.join();
     // SAFETY : plus aucun fil ne touche au contexte ni à la poignée.
     unsafe {
@@ -1080,6 +1250,7 @@ mod tests {
             volume: 35.0,
             muet: true,
             pause: false,
+            veille: true,
         };
         let a: Vec<String> = arguments(&o)
             .into_iter()
@@ -1090,6 +1261,18 @@ mod tests {
         // Défauts, et erreurs dites.
         let d = lire_arguments(&["son.mp3".into()]).unwrap();
         assert_eq!((d.volume, d.muet, d.pause), (100.0, false, false));
+        // La veille n'est retenue que sur demande.
+        assert!(!d.veille);
+        let sans = Options {
+            veille: false,
+            ..o.clone()
+        };
+        let a: Vec<String> = arguments(&sans)
+            .into_iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        assert!(!a.iter().any(|x| x == "--hold-idle"));
+        assert_eq!(lire_arguments(&a[1..]).unwrap(), sans);
         assert!(lire_arguments(&[]).is_err());
         assert!(lire_arguments(&["--box".into(), "8".into()]).is_err());
         assert!(lire_arguments(&["--danse".into(), "a".into()]).is_err());
@@ -1128,6 +1311,35 @@ mod tests {
         ] {
             assert!(!é.vidéo_qui_joue(), "{é:?}");
         }
+    }
+
+    #[test]
+    fn veille_retenue_puis_rendue() {
+        // Une vidéo démarre : retenir ; elle joue encore : rien ; pause, fin
+        // ou arrêt : rendre ; rien de tenu, rien de voulu : rien.
+        assert_eq!(geste_veille(false, true), Some(Geste::Retenir));
+        assert_eq!(geste_veille(true, true), None);
+        assert_eq!(geste_veille(true, false), Some(Geste::Rendre));
+        assert_eq!(geste_veille(false, false), None);
+        // Le fil suit l'état du lecteur : pause → rendue, reprise → retenue.
+        let joue = État {
+            prêt: true,
+            image: Some((640, 360)),
+            ..Default::default()
+        };
+        let pause = État {
+            pause: true,
+            ..joue.clone()
+        };
+        let mut tenue = false;
+        let mut gestes = Vec::new();
+        for é in [&joue, &joue, &pause, &joue] {
+            if let Some(g) = geste_veille(tenue, é.vidéo_qui_joue()) {
+                tenue = g == Geste::Retenir;
+                gestes.push(g);
+            }
+        }
+        assert_eq!(gestes, [Geste::Retenir, Geste::Rendre, Geste::Retenir]);
     }
 
     #[test]

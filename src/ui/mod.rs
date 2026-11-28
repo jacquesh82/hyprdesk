@@ -9294,6 +9294,13 @@ mod regression_tests {
         assert_eq!(d.numéro, n);
         assert_eq!(d.boîte, app.quicklook_boîte());
         assert_eq!((d.volume, d.muet), (100.0, false));
+        // Il retient la veille d'après le réglage `idle_video` (défaut : on)
+        // et la politique du poste.
+        assert!(app.cfg.general.idle.video);
+        assert_eq!(
+            d.veille,
+            crate::idle_video::coup_d_oeil_retient(&app.cfg.general.idle, crate::policy::get())
+        );
         // Le lecteur tourne : ses commandes passent ; la fenêtre grandit, la
         // boîte suit.
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -9318,7 +9325,9 @@ mod regression_tests {
         let c = quicklook::load(std::path::Path::new("/f.mp4"), None, true);
         let _ = app.update_inner(Msg::QuickLook(QlMsg::Loaded(n, Box::new(c))));
         assert!(app.quicklook.as_ref().unwrap().content.is_some());
-        // Fichier suivant : un autre lecteur, l'ancien périmé.
+        // Fichier suivant : un autre lecteur, l'ancien périmé ; réglage
+        // `idle_video` coupé entre-temps : il ne retient plus la veille.
+        Arc::make_mut(&mut app.cfg).general.idle.video = false;
         let _ = app.update_inner(Msg::Key(
             win,
             keyboard::Key::Named(keyboard::key::Named::ArrowRight),
@@ -9326,6 +9335,7 @@ mod regression_tests {
         let d2 = app.quicklook_lecteur().expect("lecteur du son");
         assert_eq!(d2.chemin, std::path::PathBuf::from("/s.mp3"));
         assert_ne!(d2.numéro, n);
+        assert!(!d2.veille);
         let _ = app.update_inner(ev(n, LecteurÉv::Trame(trame)));
         assert!(app.quicklook_vidéo().is_none());
         // libmpv absente : dite sous l'aperçu, l'ouverture finie.

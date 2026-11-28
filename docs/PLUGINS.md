@@ -97,6 +97,23 @@ Chacun tient dans son dossier, rangé de la même façon :
   l'aperçu passe à un autre fichier ou se ferme (`run_tool_tant_que`). Sans
   LibreOffice, la fiche, et la carte comme `hyprdesk doctor` disent de
   l'installer.
+  Une vidéo ou un son se lit (MLG-437) : la vignette ou la pochette d'abord,
+  puis le lecteur, un processus à part (`hyprdesk media-player`,
+  `src/media_player.rs` : libmpv chargée à l'exécution, rendu logiciel en
+  mémoire, trames et état sur un tube), lancé à l'ouverture et tué à la
+  fermeture comme au fichier suivant. L'image remplit la place de la fenêtre,
+  à sa taille, suivie au redimensionnement. Lecture et pause au clic sur
+  l'image, au bouton et par K (Espace ferme toujours) ; barre de position
+  cliquable et glissable, temps écoulé et durée ; muet au bouton et par M,
+  volume au curseur, gardés au fichier suivant. Un son montre sa pochette,
+  sinon sa forme d'onde aux couleurs du thème (ffmpeg, en cache), avec titre
+  et artiste. Tant qu'une vidéo joue, le lecteur retient la veille par
+  `org.freedesktop.ScreenSaver.Inhibit` (tenu par hypridle, comme pour
+  Firefox ou VLC) et la rend à la pause, à la fin et à la fermeture ; un son
+  seul ne la retient pas ; même réglage que la veille pendant les vidéos
+  (`idle_video`), et rien quand la politique du poste impose le verrouillage.
+  Sans libmpv (paquet `mpv`), la vignette et « Lecture indisponible »,
+  et `hyprdesk doctor` le dit.
   **Afficher dans le dossier** (MLG-369, service du cœur `src/filemanager.rs`) :
   Ctrl+Entrée sur un résultat de `:f` ou dans le Coup d'œil, son bouton, et le
   menu d'une icône du bureau ouvrent le dossier dans le gestionnaire choisi

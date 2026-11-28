@@ -18,6 +18,13 @@
 //! aucun des maillons d'inhibition au-dessus n'a joué. Un lecteur sans MPRIS
 //! ni inhibition propre reste hors de portée : rien ne dit alors qu'une
 //! vidéo joue.
+//!
+//! Le Coup d'œil (MLG-437) se retient comme les navigateurs : son lecteur
+//! (`crate::media_player`) demande `org.freedesktop.ScreenSaver.Inhibit`
+//! tant qu'une vidéo joue et le rend à la pause, à la fin et à la fermeture.
+//! Il suit le même réglage `idle_video` et la même exception de la politique
+//! du poste ([`coup_d_oeil_retient`]) ; un son seul ne retient rien, comme
+//! une musique dédiée ici.
 
 use std::collections::HashMap;
 
@@ -182,6 +189,14 @@ fn adresse_vidéo(url: &str) -> bool {
     EXTENSIONS_VIDÉO.contains(&ext.to_lowercase().as_str())
 }
 
+/// Le Coup d'œil retient la veille pendant une vidéo : réglage `idle_video`
+/// en place, et pas de politique du poste qui impose le verrouillage — la
+/// retenue de l'économiseur tiendrait aussi le verrou, qu'une machine
+/// administrée prend, film ou pas (comme le verrou exempt du filet MPRIS).
+pub fn coup_d_oeil_retient(c: &crate::config::IdleCfg, p: &crate::policy::Policy) -> bool {
+    c.video && p.idle_lock_max.is_none()
+}
+
 /// Le shell qui retient : sortie 0 tant qu'une vidéo joue, 1 sinon — la
 /// négation du `condition_cmd` de hypridle (« 0 = procéder »).
 pub fn condition() -> String {
@@ -285,6 +300,26 @@ mod tests {
         assert!(trace_navigateur("/org/chromium/MediaSession/1"));
         assert!(!trace_navigateur("/com/spotify/track/9"));
         assert!(!trace_navigateur("/org/mpris/MediaPlayer2/mpv"));
+    }
+
+    #[test]
+    fn coup_d_oeil_suit_le_réglage_et_la_politique() {
+        let on = crate::config::IdleCfg {
+            video: true,
+            ..Default::default()
+        };
+        let off = crate::config::IdleCfg {
+            video: false,
+            ..Default::default()
+        };
+        let libre = crate::policy::Policy::default();
+        let imposée = crate::policy::Policy {
+            idle_lock_max: Some(600),
+            ..Default::default()
+        };
+        assert!(coup_d_oeil_retient(&on, &libre));
+        assert!(!coup_d_oeil_retient(&off, &libre));
+        assert!(!coup_d_oeil_retient(&on, &imposée));
     }
 
     #[test]

@@ -12,11 +12,42 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Comment savoir qu'une dépendance est là : un des programmes dans le PATH,
-/// ou un des fichiers présent.
+/// un des fichiers présent, ou une des bibliothèques dans les dossiers du
+/// chargeur (cherchée sans être chargée : ses dépendances restent hors du
+/// démon).
 #[derive(Debug)]
 pub enum Probe {
     Program(&'static [&'static str]),
     File(&'static [&'static str]),
+    Library(&'static [&'static str]),
+}
+
+/// Dossiers où le chargeur dynamique trouve une bibliothèque par son nom :
+/// ceux de `LD_LIBRARY_PATH`, puis ceux des distributions (multiarch Debian
+/// compris).
+pub fn library_dirs(ld_library_path: Option<&str>) -> Vec<String> {
+    let mut v: Vec<String> = ld_library_path
+        .unwrap_or("")
+        .split(':')
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+        .collect();
+    for d in [
+        "/usr/lib",
+        "/usr/lib64",
+        "/lib",
+        "/lib64",
+        "/usr/local/lib",
+        "/usr/lib/x86_64-linux-gnu",
+        "/usr/lib/aarch64-linux-gnu",
+        "/usr/lib/riscv64-linux-gnu",
+        "/usr/lib/i386-linux-gnu",
+    ] {
+        if !v.iter().any(|x| x == d) {
+            v.push(d.to_string());
+        }
+    }
+    v
 }
 
 #[derive(Debug)]
@@ -251,6 +282,14 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "libmpv",
+        // Les noms que le lecteur charge (`media_player::BIBLIOTHÈQUES`).
+        probe: Probe::Library(&crate::media_player::BIBLIOTHÈQUES),
+        package: "mpv",
+        feature: "Coup d'œil : lecture des sons et des vidéos (libmpv)",
+        essential: false,
+    },
+    Dep {
         name: "mpv",
         probe: Probe::Program(&["mpv"]),
         package: "mpv",
@@ -407,6 +446,13 @@ fn probe_with(
     match p {
         Probe::Program(names) => names.iter().find(|n| has_program(n)).map(|n| n.to_string()),
         Probe::File(paths) => paths.iter().find(|f| has_file(f)).map(|f| f.to_string()),
+        Probe::Library(names) => {
+            let dirs = library_dirs(std::env::var("LD_LIBRARY_PATH").ok().as_deref());
+            names
+                .iter()
+                .flat_map(|n| dirs.iter().map(move |d| format!("{d}/{n}")))
+                .find(|p| has_file(p))
+        }
     }
 }
 
@@ -516,6 +562,34 @@ mod tests {
             probe_with(&f, |_| true, |p| p == "/b").as_deref(),
             Some("/b")
         );
+        // Bibliothèque : cherchée par son nom dans les dossiers du chargeur,
+        // le premier nom trouvé d'abord.
+        let l = Probe::Library(&["libmpv.so.2", "libmpv.so"]);
+        assert_eq!(
+            probe_with(
+                &l,
+                |_| true,
+                |p| p == "/usr/lib/x86_64-linux-gnu/libmpv.so.2"
+            )
+            .as_deref(),
+            Some("/usr/lib/x86_64-linux-gnu/libmpv.so.2")
+        );
+        assert_eq!(
+            probe_with(&l, |_| true, |p| p == "/usr/lib/libmpv.so").as_deref(),
+            Some("/usr/lib/libmpv.so")
+        );
+        assert_eq!(probe_with(&l, |_| true, |_| false), None);
+    }
+
+    #[test]
+    fn dossiers_du_chargeur() {
+        let d = library_dirs(Some("/opt/mpv/lib::/usr/lib"));
+        assert_eq!(d[0], "/opt/mpv/lib");
+        // Pas de doublon, pas de dossier vide ; ceux des distributions suivent.
+        assert_eq!(d.iter().filter(|x| *x == "/usr/lib").count(), 1);
+        assert!(!d.iter().any(String::is_empty));
+        assert!(d.contains(&"/usr/lib/x86_64-linux-gnu".to_string()));
+        assert_eq!(library_dirs(None)[0], "/usr/lib");
     }
 
     #[test]

@@ -1699,6 +1699,7 @@ impl Preview {
                                 boîte: (784, 444),
                                 volume: 60.0,
                                 muet: false,
+                                veille: false,
                             },
                             commandes: None,
                             état: Some(crate::media_player::État {

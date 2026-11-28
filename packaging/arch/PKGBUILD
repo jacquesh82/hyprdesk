@@ -71,7 +71,7 @@ optdepends=(
   'firefox: Quick Look, rendering of HTML pages'
   'libreoffice: Quick Look, pages of office documents (docx, odt, xlsx, pptx…)'
   'ffmpeg: video wallpapers; Quick Look, duration and cover of media (ffprobe)'
-  'mpv: smooth video background of the login screen'
+  'mpv: Quick Look, playback of audio and video (libmpv); smooth video background of the login screen'
   'tesseract: Live Text, copy the text of a screenshot (OCR)'
   'tesseract-data-fra: Live Text, French'
   'tesseract-data-eng: Live Text, English'
