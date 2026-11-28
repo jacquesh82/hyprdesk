@@ -75,10 +75,17 @@ hyprdesk_missing() {
     esac
 }
 
-# Exécute en root : directement, ou par sudo.
+# Exécute en root : directement ; par pkexec quand l'assistant iced conduit
+# l'installation et qu'un agent polkit tient la session (HYPRDESK_ROOT_VIA=pkexec,
+# MLG-423 : l'autorisation se demande dans une fenêtre) ; sinon par sudo.
+# pkexec part du dossier de root avec un environnement vidé : la commande est
+# relancée depuis le dossier courant (chemins relatifs du dépôt).
 hyprdesk_root() {
     if [ "$(id -u)" = 0 ]; then
         "$@"
+    elif [ "${HYPRDESK_ROOT_VIA:-}" = pkexec ] && command -v pkexec >/dev/null 2>&1; then
+        # shellcheck disable=SC2016
+        pkexec /bin/sh -c 'cd -- "$1" || exit 1; shift; exec "$@"' hyprdesk-root "$PWD" "$@"
     elif command -v sudo >/dev/null 2>&1; then
         sudo "$@"
     else

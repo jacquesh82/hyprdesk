@@ -2029,6 +2029,14 @@ fn main() -> ExitCode {
                 })
                 .unwrap_or_default();
             println!("\n{}", block_on(hyprdesk::fdo_services::rapport(fdo)));
+            // installation (MLG-423) : mode retenu, écran de connexion, session
+            let mode = config::lua::load_settings_only(&config_path)
+                .map(|c| c.general.install_mode)
+                .unwrap_or_default();
+            println!(
+                "\n{}",
+                hyprdesk::install_plan::report(&hyprdesk::install_plan::installed(&mode))
+            );
             // sauvegarde (MLG-374) : restic, trousseau, destination, minuteur, dernière copie
             let sauvegarde = config::lua::load_settings_only(&config_path)
                 .map(|c| hyprdesk::backup::options(&c.general))

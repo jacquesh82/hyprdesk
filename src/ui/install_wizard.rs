@@ -8,7 +8,9 @@
 //! l'assistant texte. Les réponses redeviennent des options de `install.sh`,
 //! lancé avec `--no-gui` ; l'avancement suit ses évènements
 //! (`HYPRDESK_INSTALL_EVENTS`) et la queue de son journal. Les gestes root
-//! passent par sudo, au terminal d'où l'installation est partie.
+//! passent par pkexec quand un agent polkit tient la session
+//! (`HYPRDESK_ROOT_VIA=pkexec`), sinon par sudo au terminal d'où
+//! l'installation est partie, la raison dite au récapitulatif.
 //!
 //! `--dry-run` : les mêmes pages, puis une installation simulée (les étapes
 //! des réponses, relues par `install.sh --plan <options>`), sans rien lancer.
@@ -248,9 +250,25 @@ pub struct Wizard {
     accent: Color,
     font: Font,
     title_font: Font,
+    /// Gestes root : pkexec (agent polkit en place) ou sudo au terminal.
+    root: ip::Root,
 }
 
 impl Wizard {
+    /// Comment les gestes root se feront, pour le récapitulatif.
+    fn root_text(&self) -> String {
+        match &self.root {
+            ip::Root::Pkexec(agent) => crate::tr!(
+                "Les gestes root (paquets, clavier du système, écran de connexion) demandent une autorisation dans une fenêtre ({a}, par pkexec) ; Hyprbars, s'il est coché, la demande au terminal (hyprpm appelle sudo).",
+                a = agent.clone()
+            ),
+            ip::Root::Sudo(why) => crate::tr!(
+                "sudo demande votre mot de passe dans le terminal d'où l'installation est partie (paquets, clavier du système, écran de connexion) : {r}.",
+                r = why.clone()
+            ),
+        }
+    }
+
     fn new(plan: Plan, script: PathBuf, dry_run: bool, cfg: &crate::config::Config) -> Self {
         let th = &cfg.general.theme;
         let font = match &cfg.general.font {
@@ -283,6 +301,7 @@ impl Wizard {
                 weight: iced::font::Weight::Bold,
                 ..font
             },
+            root: ip::Root::Sudo(String::new()),
         }
     }
 
@@ -431,6 +450,7 @@ impl Wizard {
             .args(&args)
             .env("HYPRDESK_INSTALL_EVENTS", &events)
             .env("HYPRDESK_WIZARD", "0")
+            .env("HYPRDESK_ROOT_VIA", self.root.via())
             .spawn();
         let mut child = match child {
             Ok(c) => c,
@@ -933,11 +953,13 @@ impl Wizard {
         };
         let cmd = self.args().map(|a| command_line(&a)).unwrap_or_else(|e| e);
         let root = if self.dry_run {
-            crate::tr!("Simulation : install.sh n'est pas lancé, rien n'est modifié.")
-        } else {
-            crate::tr!(
-                "sudo demande votre mot de passe dans le terminal d'où l'installation est partie (paquets, clavier du système, écran de connexion)."
+            format!(
+                "{} {}",
+                crate::tr!("Simulation : install.sh n'est pas lancé, rien n'est modifié."),
+                self.root_text()
             )
+        } else {
+            self.root_text()
         };
         column![
             text(crate::tr!("Récapitulatif")).size(20).font(self.title_font),
@@ -1066,9 +1088,14 @@ impl Wizard {
         }
         if !self.dry_run && self.running {
             journal = journal.push(
-                text(crate::tr!(
-                    "Les gestes root demandent votre mot de passe dans le terminal."
-                ))
+                text(match self.root {
+                    ip::Root::Pkexec(_) => {
+                        crate::tr!("Les autorisations root s'ouvrent dans une fenêtre (pkexec).")
+                    }
+                    ip::Root::Sudo(_) => {
+                        crate::tr!("Les gestes root demandent votre mot de passe dans le terminal.")
+                    }
+                })
                 .size(12)
                 .font(self.font)
                 .color(crate::ui::tone::warning()),
@@ -1115,6 +1142,7 @@ fn preview_state(running: bool) -> Wizard {
         false,
         &crate::config::Config::default(),
     );
+    w.root = ip::Root::Pkexec(crate::companion::POLKIT.into());
     if running {
         w.steps = Some(Ok(steps.clone()));
         w.progress = Progress::new(&steps);
@@ -1220,12 +1248,15 @@ pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
         }
     };
     let cfg = crate::config::lua::load_settings_only(config_path).unwrap_or_default();
+    let has_pkexec = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).any(|d| d.join("pkexec").is_file()))
+        .unwrap_or(false);
+    let root = ip::root_method(ip::polkit_agent(), has_pkexec);
     let r = iced::application(
         move || {
-            (
-                Wizard::new(plan.clone(), script.clone(), dry_run, &cfg),
-                Task::none(),
-            )
+            let mut w = Wizard::new(plan.clone(), script.clone(), dry_run, &cfg);
+            w.root = root.clone();
+            (w, Task::none())
         },
         Wizard::update,
         Wizard::view,

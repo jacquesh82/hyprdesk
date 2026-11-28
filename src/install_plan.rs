@@ -310,6 +310,188 @@ pub fn parse(text: &str) -> Result<Plan, String> {
     Ok(plan)
 }
 
+// -- Gestes root ---------------------------------------------------------------------
+// Sous l'assistant iced, les gestes root d'install.sh (`hyprdesk_root`,
+// scripts/deps.sh) passent par pkexec quand un agent polkit tient la session :
+// l'autorisation se demande dans une fenêtre, pas au terminal. Sans agent (ou
+// sans pkexec), sudo au terminal d'où l'installation est partie, raison dite.
+
+/// Comment install.sh obtient les droits root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Root {
+    /// pkexec, avec l'agent polkit nommé.
+    Pkexec(String),
+    /// sudo au terminal ; la raison (pas d'agent, pas de pkexec).
+    Sudo(String),
+}
+
+impl Root {
+    /// Valeur de `HYPRDESK_ROOT_VIA` pour install.sh.
+    pub fn via(&self) -> &'static str {
+        match self {
+            Root::Pkexec(_) => "pkexec",
+            Root::Sudo(_) => "sudo",
+        }
+    }
+}
+
+/// Le moyen d'après l'agent polkit en place et la présence de pkexec.
+pub fn root_method(agent: Option<String>, has_pkexec: bool) -> Root {
+    match agent {
+        Some(a) if has_pkexec => Root::Pkexec(a),
+        Some(_) => Root::Sudo(crate::tr!("pkexec absent").to_string()),
+        None => Root::Sudo(crate::tr!("aucun agent polkit dans la session").to_string()),
+    }
+}
+
+/// Agent polkit de la session : celui de hyprdesk (`hyprdesk-polkit`), ou
+/// un autre (hyprpolkitagent, polkit-gnome…).
+pub fn polkit_agent() -> Option<String> {
+    let ours = crate::companion::POLKIT;
+    crate::procfs::mine()
+        .iter()
+        .any(|p| p.comm() == ours[..ours.len().min(15)])
+        .then(|| ours.to_string())
+        .or_else(crate::takeover::polkit_holder)
+}
+
+// -- État de l'installation (doctor, Réglages) ----------------------------------------
+
+/// Ce qui est en place, d'après la configuration et le système.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Installed {
+    /// Mode retenu (`install_mode`) ; `None` : installation d'avant MLG-423,
+    /// ou paquet posé sans install.sh.
+    pub mode: Option<Mode>,
+    /// L'écran de connexion de hyprdesk tient la connexion (greetd).
+    pub greeter_ours: bool,
+    /// Gestionnaire de connexion en place (unité systemd), s'il y en a un.
+    pub dm: Option<String>,
+    /// Session « hyprdesk » dans wayland-sessions.
+    pub session: bool,
+}
+
+/// Fichier de la session « hyprdesk » (bureau complet).
+pub const SESSION_FILE: &str = "/usr/share/wayland-sessions/hyprdesk.desktop";
+
+/// Relevé pour `hyprdesk doctor` et Réglages → À propos.
+pub fn installed(install_mode: &str) -> Installed {
+    let st = crate::greeter_setup::status();
+    Installed {
+        mode: retained(install_mode),
+        greeter_ours: st.ours && st.on_greetd(),
+        dm: st.dm.clone(),
+        session: std::path::Path::new(SESSION_FILE).exists(),
+    }
+}
+
+/// Une ligne : le mode et ce qu'il tient (Réglages → À propos).
+pub fn summary(i: &Installed) -> String {
+    let screen = if i.greeter_ours {
+        crate::tr!("écran de connexion de hyprdesk").to_string()
+    } else {
+        match &i.dm {
+            Some(dm) => crate::tr!(
+                "écran de connexion : {dm}",
+                dm = crate::greeter_setup::dm_label(dm)
+            ),
+            None => crate::tr!("sans gestionnaire de connexion").to_string(),
+        }
+    };
+    match i.mode {
+        Some(m) => format!("{} · {screen}", m.label()),
+        None => crate::tr!("mode non retenu · {s}", s = screen),
+    }
+}
+
+/// Section « Installation » de `hyprdesk doctor` : le mode, ce qui doit
+/// l'accompagner, ce qui ne va pas et comment y remédier.
+pub fn report(i: &Installed) -> String {
+    let mut lines: Vec<(bool, String)> = Vec::new();
+    match i.mode {
+        Some(m) => lines.push((
+            true,
+            crate::tr!("mode : {m} ({d})", m = m.label(), d = m.detail()),
+        )),
+        None => lines.push((
+            false,
+            crate::tr!(
+                "mode non retenu (installation d'avant ce choix, ou paquet seul) : ./scripts/install.sh --mode full|hyprland le fixe"
+            )
+            .to_string(),
+        )),
+    }
+    let dm =
+        i.dm.as_deref()
+            .map(crate::greeter_setup::dm_label)
+            .unwrap_or_else(|| crate::tr!("aucun").to_string());
+    match i.mode {
+        Some(Mode::Full) => {
+            lines.push(if i.greeter_ours {
+                (
+                    true,
+                    crate::tr!("écran de connexion : celui de hyprdesk (greetd)").to_string(),
+                )
+            } else {
+                (
+                    false,
+                    crate::tr!(
+                        "écran de connexion : {dm}, pas celui de hyprdesk ; ./scripts/install.sh --mode full le pose",
+                        dm = dm.clone()
+                    ),
+                )
+            });
+            lines.push(if i.session {
+                (
+                    true,
+                    crate::tr!("session « hyprdesk » : {f}", f = SESSION_FILE),
+                )
+            } else {
+                (
+                    false,
+                    crate::tr!(
+                        "session « hyprdesk » absente ({f}) : ./scripts/install.sh --mode full la pose",
+                        f = SESSION_FILE
+                    ),
+                )
+            });
+        }
+        Some(Mode::Hyprland) => lines.push(if i.greeter_ours {
+            (
+                false,
+                crate::tr!(
+                    "écran de connexion de hyprdesk encore en place : ./scripts/install.sh --mode hyprland rend le gestionnaire d'avant"
+                )
+                .to_string(),
+            )
+        } else {
+            (
+                true,
+                crate::tr!("écran de connexion : {dm}, gardé", dm = dm.clone()),
+            )
+        }),
+        None => lines.push((
+            true,
+            if i.greeter_ours {
+                crate::tr!("écran de connexion : celui de hyprdesk (greetd)").to_string()
+            } else {
+                crate::tr!("écran de connexion : {dm}", dm = dm.clone())
+            },
+        )),
+    }
+    let mut s = crate::i18n::tr("Installation :").to_string();
+    for (ok, l) in lines {
+        s += &format!("\n  {} {l}", if ok { "✓" } else { "✗" });
+    }
+    s += &format!(
+        "\n  · {}",
+        crate::tr!(
+            "changer de mode : ./scripts/install.sh --mode full|hyprland (sous Wayland, l'assistant iced ; --no-gui : au terminal)"
+        )
+    );
+    s
+}
+
 // -- Évènements de l'installation ---------------------------------------------------
 // `install.sh` conduit par l'assistant iced écrit une ligne par évènement dans
 // le fichier `HYPRDESK_INSTALL_EVENTS` (`hd_event` de scripts/ui.sh), champs
@@ -821,6 +1003,62 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
         assert_eq!(log_tail(log, 3), ["✔ deux", "✔ fini", "quatre"]);
         assert_eq!(log_tail(log, 10).len(), 4);
         assert!(log_tail("", 5).is_empty());
+    }
+
+    #[test]
+    fn gestes_root() {
+        assert_eq!(
+            root_method(Some("hyprdesk-polkit".into()), true),
+            Root::Pkexec("hyprdesk-polkit".into())
+        );
+        assert_eq!(root_method(Some("x".into()), true).via(), "pkexec");
+        assert!(
+            matches!(root_method(Some("x".into()), false), Root::Sudo(r) if r.contains("pkexec"))
+        );
+        assert!(matches!(root_method(None, true), Root::Sudo(r) if r.contains("polkit")));
+        assert_eq!(root_method(None, true).via(), "sudo");
+    }
+
+    #[test]
+    fn rapport_d_installation() {
+        let full = Installed {
+            mode: Some(Mode::Full),
+            greeter_ours: true,
+            dm: Some("greetd.service".into()),
+            session: true,
+        };
+        let r = report(&full);
+        assert!(r.starts_with("Installation :"));
+        assert!(!r.contains('✗'), "{r}");
+        assert!(summary(&full).contains("écran de connexion de hyprdesk"));
+        // Bureau complet sans son écran ni sa session : deux remèdes.
+        let r = report(&Installed {
+            greeter_ours: false,
+            dm: Some("gdm.service".into()),
+            session: false,
+            ..full.clone()
+        });
+        assert_eq!(r.matches('✗').count(), 2, "{r}");
+        assert!(r.contains("GDM") && r.contains("--mode full"));
+        // Dans Hyprland : l'écran de hyprdesk resté en place est signalé.
+        let h = Installed {
+            mode: Some(Mode::Hyprland),
+            greeter_ours: true,
+            dm: Some("greetd.service".into()),
+            session: true,
+        };
+        assert!(report(&h).contains("✗ écran de connexion de hyprdesk encore en place"));
+        let h = Installed {
+            greeter_ours: false,
+            dm: Some("sddm.service".into()),
+            ..h
+        };
+        assert!(!report(&h).contains('✗'));
+        assert!(summary(&h).contains("SDDM"));
+        // Mode non retenu : dit comment le fixer.
+        let n = Installed::default();
+        assert!(report(&n).contains("✗ mode non retenu"));
+        assert!(summary(&n).starts_with("mode non retenu"));
     }
 
     #[test]

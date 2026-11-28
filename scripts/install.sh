@@ -762,7 +762,8 @@ if [[ "$HYPRBARS" == 1 ]]; then
             # l'utilisateur répond lui-même aux questions de hyprpm.
             hb_hyprpm() { # hb_hyprpm <libellé> <arguments de hyprpm…>
                 local label="$1" rc=0; shift
-                hd_sudo_ready "$label" || return 1
+                # hyprpm appelle sudo lui-même : au terminal, même sous pkexec.
+                HYPRDESK_ROOT_VIA=sudo hd_sudo_ready "$label" || return 1
                 hd_info "$label"
                 printf '\n### %s — %s\n$ hyprpm %s\n' "$(date +%T)" "$label" "$*" >>"$HD_LOG"
                 hyprpm "$@" > >(tee -a "$HD_LOG") 2>&1 || rc=$?

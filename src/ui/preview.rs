@@ -2037,6 +2037,7 @@ impl Preview {
                 os: "Arch Linux".into(),
                 kernel: "7.2.15-arch1-1".into(),
                 hyprland: "v0.57.0 (3f1a2c4)".into(),
+                install: "bureau complet · écran de connexion de hyprdesk".into(),
                 lyra: Some("~/.local/bin/hyprpanel-chat".into()),
                 deps: (21, 23),
                 smartui_icons: 6,

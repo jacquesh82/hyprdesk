@@ -39,6 +39,8 @@ pub struct Facts {
     pub adopted: usize,
     /// Historique : nombre d'instantanés, et le plus récent (date, motif).
     pub history: (usize, Option<String>),
+    /// Mode d'installation et écran de connexion (MLG-423).
+    pub install: String,
 }
 
 #[derive(Default)]
@@ -157,7 +159,11 @@ fn facts(config_path: &std::path::Path) -> Facts {
     let smartui_icons = std::fs::read_dir(crate::smartui::theme_dir().join("scalable/apps"))
         .map(|d| d.flatten().count())
         .unwrap_or(0);
+    let mode = crate::config::lua::load_settings_only(config_path)
+        .map(|c| c.general.install_mode)
+        .unwrap_or_default();
     Facts {
+        install: crate::install_plan::summary(&crate::install_plan::installed(&mode)),
         os,
         kernel,
         hyprland,
@@ -199,6 +205,7 @@ impl App {
             format!("{} : {}", crate::i18n::tr("Système"), or(&f.os)),
             format!("{} : {}", crate::i18n::tr("Noyau"), or(&f.kernel)),
             format!("Hyprland : {}", or(&f.hyprland)),
+            format!("{} : {}", crate::i18n::tr("Installation"), or(&f.install)),
             format!(
                 "LYRA : {}",
                 f.lyra
@@ -340,6 +347,10 @@ impl App {
             ]
             .spacing(10)
             .align_y(Alignment::Center),
+            text("Le mode d'installation (bureau complet, ou dans Hyprland) se change en relançant ./scripts/install.sh --mode full|hyprland depuis le dépôt de hyprdesk.")
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
             text("Pour un rapport de bogue : copiez ces informations, et joignez « hyprdesk doctor ».")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))

@@ -283,8 +283,15 @@ hd_run() {
 
 # hd_sudo_ready <raison> : demande le mot de passe sudo avant une attente animée
 # (sinon l'invite se mélangerait à l'animation). Vrai si root ou sudo accepté.
+# Sous pkexec (HYPRDESK_ROOT_VIA=pkexec) : rien à préparer au terminal,
+# l'autorisation s'ouvre dans une fenêtre à chaque geste.
 hd_sudo_ready() {
     [[ "$(id -u)" == 0 ]] && return 0
+    if [[ "${HYPRDESK_ROOT_VIA:-}" == pkexec ]] && command -v pkexec >/dev/null 2>&1; then
+        printf '  %s%s%s %s\n' "$C_YELLOW" "$(hd_icon '🔑' '[pkexec]')" "$C_RESET" \
+            "$(hyprdesk_t "autorisation demandée dans une fenêtre pour $1" "authorization asked in a window to $1")"
+        return 0
+    fi
     command -v sudo >/dev/null 2>&1 || return 0
     sudo -n true 2>/dev/null && return 0
     printf '  %s%s%s %s\n' "$C_YELLOW" "$(hd_icon '🔑' '[sudo]')" "$C_RESET" \
