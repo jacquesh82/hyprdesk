@@ -219,7 +219,7 @@ pub const DEPS: &[Dep] = &[
         name: "pdftoppm",
         probe: Probe::Program(&["pdftoppm"]),
         package: "poppler",
-        feature: "Coup d'œil : première page des PDF",
+        feature: "Coup d'œil : pages des PDF et des documents de bureautique",
         essential: false,
     },
     Dep {
@@ -234,6 +234,13 @@ pub const DEPS: &[Dep] = &[
         probe: Probe::Program(&["firefox"]),
         package: "firefox",
         feature: "Coup d'œil : rendu des pages HTML (sinon leur source)",
+        essential: false,
+    },
+    Dep {
+        name: "soffice",
+        probe: Probe::Program(&["soffice"]),
+        package: "libreoffice-fresh",
+        feature: "Coup d'œil : pages des documents de bureautique (docx, odt, xlsx, pptx…)",
         essential: false,
     },
     Dep {

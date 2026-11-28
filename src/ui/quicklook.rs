@@ -123,6 +123,9 @@ pub enum Body {
         more: bool,
     },
     Dir(ql::DirStats),
+    /// Les premières pages d'un PDF ou d'un document converti (MLG-416),
+    /// l'une sous l'autre.
+    Pages(Arc<Vec<image::Handle>>),
     /// Un son : sa pochette s'il en a une, ses titre, artiste et album.
     Audio(Option<image::Handle>),
     /// La fiche seule.
@@ -178,6 +181,28 @@ pub(super) fn date(t: std::time::SystemTime) -> String {
 /// Lit l'aperçu d'un chemin (hors du fil de l'interface). `still` : mouvement
 /// réduit, une image animée reste sur sa première image.
 pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
+    load_tant_que(path, icon_theme, still, &|| true)
+}
+
+/// Génération des aperçus : chaque demande, fermeture ou abandon l'avance ;
+/// une conversion lancée pour une autre génération est abandonnée, son
+/// outil tué (MLG-416).
+static GÉNÉRATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Une génération nouvelle : les conversions en cours sont abandonnées.
+/// Rend son numéro.
+fn nouvelle_génération() -> u64 {
+    GÉNÉRATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
+/// [`load`], abandonné dès que `garder` devient faux : l'aperçu a été
+/// quitté, ou un autre fichier demandé (la conversion est tuée).
+pub fn load_tant_que(
+    path: &Path,
+    icon_theme: Option<&str>,
+    still: bool,
+    garder: &dyn Fn() -> bool,
+) -> Content {
     // Sans thème d'icônes réglé, le repli des autres surfaces (`want_icon`) :
     // Adwaita, qui a dossiers et types génériques ; hicolor ne les a pas.
     let icon_theme = icon_theme.or(Some("Adwaita"));
@@ -256,7 +281,61 @@ pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
             200_000,
             Instant::now() + Duration::from_millis(1500),
         )),
-        Kind::Pdf | Kind::Video | Kind::Audio => {
+        // Les premières pages, qui défilent (MLG-416).
+        Kind::Pdf => {
+            c.note = ql::missing_note(c.kind, crate::launch::executable);
+            match c
+                .note
+                .is_none()
+                .then(|| render_pages(path, path, &meta, garder))
+            {
+                Some(Some((pages, total))) => {
+                    c.note = ql::pages_more_note(total, pages.len());
+                    Body::Pages(Arc::new(pages))
+                }
+                Some(None) => {
+                    c.note = Some(crate::tr!(
+                        "Aperçu indisponible : {outil} n'a pas pu lire ce fichier.",
+                        outil = ql::Tool::Pdftoppm.program()
+                    ));
+                    Body::Facts
+                }
+                None => Body::Facts,
+            }
+        }
+        // Converti en PDF par LibreOffice, puis comme un PDF (MLG-416).
+        Kind::Office if meta.is_file() => {
+            c.note = ql::office_missing_note(crate::launch::executable);
+            let pdf = c
+                .note
+                .is_none()
+                .then(|| office_pdf(path, &meta, garder))
+                .flatten();
+            let pages = pdf
+                .as_deref()
+                .and_then(|pdf| render_pages(pdf, path, &meta, garder));
+            match pages {
+                Some((pages, total)) => {
+                    c.note = ql::pages_more_note(total, pages.len());
+                    Body::Pages(Arc::new(pages))
+                }
+                None => {
+                    if c.note.is_none() && garder() {
+                        let outil = if pdf.is_none() {
+                            "LibreOffice"
+                        } else {
+                            ql::Tool::Pdftoppm.program()
+                        };
+                        c.note = Some(crate::tr!(
+                            "Aperçu indisponible : {outil} n'a pas pu lire ce fichier.",
+                            outil = outil
+                        ));
+                    }
+                    Body::Facts
+                }
+            }
+        }
+        Kind::Video | Kind::Audio => {
             let present = crate::launch::executable;
             c.note = ql::missing_note(c.kind, present);
             if matches!(c.kind, Kind::Video | Kind::Audio) && present("ffprobe") {
@@ -343,6 +422,108 @@ pub fn fiche(path: &Path, icon_theme: Option<&str>, note: String) -> Content {
         media: None,
         page: None,
     }
+}
+
+/// Temps laissé à `pdftoppm` pour les premières pages d'un PDF.
+const PAGES_LIMIT: Duration = Duration::from_secs(15);
+
+/// Les premières pages de `pdf` (au plus `ql::PAGES_MAX`), dans le cache
+/// sous la clé de `key` (le PDF lui-même, ou le document converti : chemin,
+/// date, taille), et le nombre de pages du PDF s'il se lit (`pdfinfo`).
+fn render_pages(
+    pdf: &Path,
+    key: &Path,
+    meta: &std::fs::Metadata,
+    garder: &dyn Fn() -> bool,
+) -> Option<(Vec<image::Handle>, Option<u32>)> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = ql::cache_dir();
+    let at = |n: u32| ql::pages_cache_file(&dir, key, meta.mtime(), meta.len(), n);
+    let total = crate::launch::executable("pdfinfo")
+        .then(|| ql::run_tool_tant_que("pdfinfo", &[pdf.into()], TOOL_LIMIT, garder))
+        .flatten()
+        .and_then(|o| ql::parse_pdfinfo_pages(&o));
+    if !at(1).is_file() {
+        // Écrites dans un dossier de travail, puis renommées : jamais de page
+        // à moitié écrite dans le cache.
+        let work = ql::office_work_dir().join(format!("pages-{}", std::process::id()));
+        let _lock = PAGES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).ok()?;
+        std::fs::create_dir_all(&dir).ok()?;
+        let (prog, args) = ql::pages_command(pdf, &work.join("p"));
+        // Un outil arrêté au délai a pu écrire ses premières pages : gardées.
+        let _ = ql::run_tool_tant_que(&prog, &args, PAGES_LIMIT, garder);
+        // Abandonné : rien n'entre au cache, une page coupée non plus.
+        if !garder() {
+            let _ = std::fs::remove_dir_all(&work);
+            return None;
+        }
+        let names: Vec<String> = std::fs::read_dir(&work)
+            .ok()?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        let order = ql::page_order(&names, "p");
+        // La dernière d'un outil arrêté peut être incomplète : écartée.
+        let keep = if order.len() < ql::PAGES_MAX as usize
+            && total.is_some_and(|t| t as usize > order.len())
+        {
+            order.len().saturating_sub(1)
+        } else {
+            order.len()
+        };
+        for (i, n) in order.iter().take(keep).enumerate() {
+            let _ = std::fs::rename(work.join(n), at(i as u32 + 1));
+        }
+        let _ = std::fs::remove_dir_all(&work);
+        ql::prune_cache(&dir);
+    }
+    let pages: Vec<image::Handle> = (1..=ql::PAGES_MAX)
+        .map(at)
+        .take_while(|p| p.is_file())
+        .map_while(|p| still_image(&p))
+        .collect();
+    (!pages.is_empty()).then_some((pages, total))
+}
+
+/// Pages en cours d'écriture : un rendu à la fois (même dossier de travail).
+static PAGES_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Une conversion LibreOffice à la fois : sur un profil déjà ouvert, la
+/// seconde serait passée à la première.
+static OFFICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// PDF d'un document de bureautique, converti par LibreOffice sur un profil
+/// à part, dans le cache (repris si le document n'a pas changé). Abandonné,
+/// LibreOffice est tué.
+fn office_pdf(path: &Path, meta: &std::fs::Metadata, garder: &dyn Fn() -> bool) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = ql::cache_dir();
+    let out = ql::office_cache_file(&dir, path, meta.mtime(), meta.len());
+    if out.is_file() {
+        return Some(out);
+    }
+    let _lock = OFFICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !garder() {
+        return None;
+    }
+    let profile = ql::office_profile_dir();
+    let work = ql::office_work_dir().join(format!("office-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).ok()?;
+    std::fs::create_dir_all(&profile).ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let (prog, args) = ql::office_command(path, &work, &profile);
+    let ok = ql::run_tool_tant_que(&prog, &args, ql::OFFICE_LIMIT, garder).is_some();
+    let pdf = ql::office_output(&work, path);
+    let ok = ok && pdf.is_file() && std::fs::rename(&pdf, &out).is_ok();
+    let _ = std::fs::remove_dir_all(&work);
+    if !ok {
+        return None;
+    }
+    ql::prune_cache(&dir);
+    Some(out)
 }
 
 /// Temps laissé à Firefox pour rendre une page (profil neuf compris).
@@ -652,11 +833,15 @@ impl App {
         let n = q.rendus.commence(ql::Étape::de(&name), Instant::now());
         let theme = self.cfg.general.icon_theme.clone();
         let still = crate::ui::tokens::motion().reduced;
+        let g = nouvelle_génération();
+        let garder = move || GÉNÉRATION.load(std::sync::atomic::Ordering::SeqCst) == g;
         Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || load(&path, theme.as_deref(), still))
-                    .await
-                    .ok()
+                tokio::task::spawn_blocking(move || {
+                    load_tant_que(&path, theme.as_deref(), still, &garder)
+                })
+                .await
+                .ok()
             },
             move |c| match c {
                 Some(c) => Msg::QuickLook(QlMsg::Loaded(n, Box::new(c))),
@@ -707,6 +892,7 @@ impl App {
         let Some(q) = self.quicklook.take() else {
             return Task::none();
         };
+        nouvelle_génération();
         if !q.fenetre {
             return Task::none();
         }
@@ -722,6 +908,8 @@ impl App {
     }
 
     fn close_quicklook_surface(&mut self) -> Task<Msg> {
+        // Une conversion en cours est abandonnée, son outil tué.
+        nouvelle_génération();
         match self.quicklook.take() {
             // La recherche de `:f` reprend la saisie là où elle était.
             Some(q) if self.search.is_some() => Task::batch([
@@ -960,12 +1148,14 @@ impl App {
             QlMsg::Tick => {
                 let theme = self.cfg.general.icon_theme.clone();
                 if let Some(q) = self.quicklook.as_mut()
-                    && q.rendus.abandonne_si_dépassé(Instant::now()).is_some()
+                    && let Some(gone) = q.rendus.abandonne_si_dépassé(Instant::now())
                     && let Some(path) = q.paths.get(q.index)
                 {
+                    // L'outil qui tournait encore est tué.
+                    nouvelle_génération();
                     let note = crate::tr!(
                         "Aperçu abandonné : le rendu a dépassé {s} s.",
-                        s = ql::RENDU_DÉLAI.as_secs()
+                        s = gone.étape.délai().as_secs()
                     );
                     q.content = Some(fiche(path, theme.as_deref(), note));
                 }
@@ -1227,7 +1417,7 @@ impl App {
         }
         let what = match r.étape {
             ql::Étape::Chargement => crate::i18n::tr("Chargement…"),
-            ql::Étape::Conversion => crate::i18n::tr("Conversion…"),
+            ql::Étape::Conversion | ql::Étape::Bureautique => crate::i18n::tr("Conversion…"),
         };
         container(
             column![
@@ -1287,6 +1477,24 @@ impl App {
         }
         match &c.body {
             Body::Image(h) => picture(h.clone()),
+            // Les pages à la largeur de la carte, l'une sous l'autre, qui
+            // défilent (MLG-416).
+            Body::Pages(pages) => {
+                let mut col = column![].spacing(14).width(Length::Fill);
+                for h in pages.iter() {
+                    col = col.push(
+                        image(h.clone())
+                            .content_fit(iced::ContentFit::Contain)
+                            .width(Length::Fill)
+                            .opacity(a)
+                            .border_radius(super::design::SMALL_RADIUS),
+                    );
+                }
+                scrollable(col)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            }
             Body::Frames(f) => {
                 let delays: Vec<Duration> = f.iter().map(|(_, d)| *d).collect();
                 let i = if crate::ui::tokens::motion().reduced {

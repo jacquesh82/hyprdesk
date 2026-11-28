@@ -54,6 +54,7 @@ pkgbase = hyprdesk
 	optdepends = xorg-xrdb: X11 applications at the screens scale (Xft.dpi, cursor)
 	optdepends = ffmpegthumbnailer: Quick Look, video thumbnails
 	optdepends = firefox: Quick Look, rendering of HTML pages
+	optdepends = libreoffice: Quick Look, pages of office documents (docx, odt, xlsx, pptx…)
 	optdepends = ffmpeg: video wallpapers; Quick Look, duration and cover of media (ffprobe)
 	optdepends = mpv: smooth video background of the login screen
 	optdepends = tesseract: Live Text, copy the text of a screenshot (OCR)

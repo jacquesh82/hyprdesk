@@ -29,6 +29,9 @@ pub enum Kind {
     /// Texte ou code, coloré selon sa famille.
     Text(Syntax),
     Pdf,
+    /// Document de bureautique (Writer, Calc, Impress, Word, Excel,
+    /// PowerPoint, RTF) : converti en PDF par LibreOffice (MLG-416).
+    Office,
     Video,
     Audio,
     Dir,
@@ -70,6 +73,9 @@ pub fn kind_of(name: &str, mime: Option<&str>, is_dir: bool) -> Option<Kind> {
         return Some(Kind::Dir);
     }
     let ext = extension(name);
+    if OFFICE_EXT.contains(&ext.as_str()) {
+        return Some(Kind::Office);
+    }
     if let Some(s) = syntax_of_ext(&ext) {
         return Some(Kind::Text(s));
     }
@@ -89,6 +95,9 @@ pub fn kind_of(name: &str, mime: Option<&str>, is_dir: bool) -> Option<Kind> {
     }
     if mime == "image/svg+xml" {
         return Some(Kind::Vector);
+    }
+    if is_office_mime(mime) {
+        return Some(Kind::Office);
     }
     let (media, sub) = mime.split_once('/')?;
     match media {
@@ -724,15 +733,31 @@ pub fn thumb_command(
 /// Lance un outil et attend sa fin au plus `limit` ; au-delà, il est tué.
 /// Rend sa sortie standard s'il a réussi.
 pub fn run_tool(prog: &str, args: &[std::ffi::OsString], limit: Duration) -> Option<String> {
+    run_tool_tant_que(prog, args, limit, &|| true)
+}
+
+/// [`run_tool`], abandonné dès que `garder` devient faux (aperçu quitté,
+/// autre fichier demandé). L'outil est lancé dans son propre groupe de
+/// processus, tué en entier : LibreOffice (`soffice`, un script) laisse
+/// sinon `soffice.bin` derrière lui.
+pub fn run_tool_tant_que(
+    prog: &str,
+    args: &[std::ffi::OsString],
+    limit: Duration,
+    garder: &dyn Fn() -> bool,
+) -> Option<String> {
     use std::io::Read;
+    use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     let mut child = Command::new(prog)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .process_group(0)
         .spawn()
         .ok()?;
+    let group = child.id() as i32;
     // La sortie est lue à part : un tuyau plein bloquerait l'outil.
     let mut out = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
@@ -744,14 +769,27 @@ pub fn run_tool(prog: &str, args: &[std::ffi::OsString], limit: Duration) -> Opt
     let ok = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st.success(),
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(30)),
+            Ok(None) if Instant::now() < end && garder() => {
+                std::thread::sleep(Duration::from_millis(30))
+            }
             _ => {
+                // SAFETY : signal envoyé au groupe que l'outil mène seul.
+                unsafe {
+                    libc::kill(-group, libc::SIGKILL);
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 break false;
             }
         }
     };
+    // Le groupe aussi, l'outil fini : un descendant qui garderait la sortie
+    // ouverte bloquerait la lecture.
+    if !ok {
+        unsafe {
+            libc::kill(-group, libc::SIGKILL);
+        }
+    }
     let s = reader.join().unwrap_or_default();
     ok.then_some(s)
 }
@@ -974,6 +1012,184 @@ pub fn page_missing_note(present: impl Fn(&str) -> bool) -> Option<String> {
         .then(|| crate::i18n::tr("Rendu de la page indisponible : installer Firefox.").to_string())
 }
 
+// Pages d'un PDF (MLG-416) : les premières, l'une sous l'autre, qui
+// défilent ; un document de bureautique y passe après sa conversion en PDF
+// par LibreOffice.
+
+/// Pages d'un PDF montrées au plus (chacune à [`THUMB_SIZE`] de côté : une
+/// dizaine de Mo en mémoire).
+pub const PAGES_MAX: u32 = 10;
+
+/// Commande de `pdftoppm` qui écrit les [`PAGES_MAX`] premières pages de
+/// `pdf` sous `prefix-<n>.png`.
+pub fn pages_command(pdf: &Path, prefix: &Path) -> (String, Vec<std::ffi::OsString>) {
+    use std::ffi::OsString;
+    let s = |x: &str| OsString::from(x);
+    let args = vec![
+        s("-png"),
+        s("-f"),
+        s("1"),
+        s("-l"),
+        s(&PAGES_MAX.to_string()),
+        s("-scale-to"),
+        s(&THUMB_SIZE.to_string()),
+        pdf.into(),
+        prefix.into(),
+    ];
+    (Tool::Pdftoppm.program().to_string(), args)
+}
+
+/// Les pages écrites par [`pages_command`] (`<prefix>-<n>.png`, `n` sans
+/// zéros ou avec, selon le nombre de pages), dans l'ordre des pages ; les
+/// autres noms écartés.
+pub fn page_order(names: &[String], prefix: &str) -> Vec<String> {
+    let mut v: Vec<(u32, String)> = names
+        .iter()
+        .filter_map(|n| {
+            let num = n
+                .strip_prefix(prefix)?
+                .strip_prefix('-')?
+                .strip_suffix(".png")?;
+            Some((num.parse().ok()?, n.clone()))
+        })
+        .collect();
+    v.sort();
+    v.into_iter().map(|(_, n)| n).collect()
+}
+
+/// Nombre de pages d'un PDF, d'après la sortie de `pdfinfo`.
+pub fn parse_pdfinfo_pages(out: &str) -> Option<u32> {
+    out.lines()
+        .find_map(|l| l.strip_prefix("Pages:"))
+        .and_then(|n| n.trim().parse().ok())
+}
+
+/// Fichier de cache de la page `n` (dès 1) d'un PDF ou d'un document : le
+/// nom change avec la date et la taille du fichier.
+pub fn pages_cache_file(dir: &Path, src: &Path, mtime: i64, size: u64, n: u32) -> PathBuf {
+    let f = cache_file(dir, src, mtime, size);
+    let stem = f
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    f.with_file_name(format!("pages-{stem}-{n:02}.png"))
+}
+
+/// Ce que la carte dit d'un PDF plus long que les pages montrées.
+pub fn pages_more_note(total: Option<u32>, shown: usize) -> Option<String> {
+    let total = total?;
+    (total as usize > shown).then(|| {
+        crate::tr!(
+            "Document de {total} pages : les {shown} premières sont montrées.",
+            total = total,
+            shown = shown
+        )
+    })
+}
+
+/// Programme qui convertit les documents de bureautique.
+pub const OFFICE_TOOL: &str = "soffice";
+/// Temps laissé à LibreOffice pour convertir un document.
+pub const OFFICE_LIMIT: Duration = Duration::from_secs(45);
+
+/// Extensions des documents de bureautique que LibreOffice convertit.
+const OFFICE_EXT: &[&str] = &[
+    // Texte (`.dot` est aussi Graphviz : laissé au texte)
+    "doc", "docx", "docm", "dotx", "dotm", "odt", "ott", "fodt", "rtf", "wpd",
+    // Classeurs
+    "xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "ods", "ots", "fods",
+    // Présentations (`.pot` est aussi gettext, `.key` une clé : laissés)
+    "ppt", "pptx", "pptm", "pps", "ppsx", "potx", "odp", "otp", "fodp", // Dessins
+    "odg", "otg", "fodg",
+];
+
+/// Vrai si le type MIME est celui d'un document de bureautique.
+fn is_office_mime(mime: &str) -> bool {
+    mime.starts_with("application/vnd.oasis.opendocument.")
+        || mime.starts_with("application/vnd.openxmlformats-officedocument.")
+        || mime.starts_with("application/vnd.ms-excel")
+        || mime.starts_with("application/vnd.ms-powerpoint")
+        || mime.starts_with("application/vnd.ms-word")
+        || matches!(
+            mime,
+            "application/msword" | "application/rtf" | "text/rtf" | "application/vnd.wordperfect"
+        )
+}
+
+/// Commande de LibreOffice qui convertit `src` en PDF dans `outdir`
+/// (`<nom sans extension>.pdf`), sur le profil `profile`, à part de celui
+/// de l'utilisateur : un LibreOffice ouvert n'est ni joint ni gêné (sur le
+/// même profil, la conversion lui serait passée).
+pub fn office_command(
+    src: &Path,
+    outdir: &Path,
+    profile: &Path,
+) -> (String, Vec<std::ffi::OsString>) {
+    use std::ffi::OsString;
+    let s = |x: &str| OsString::from(x);
+    let args = vec![
+        s(&format!("-env:UserInstallation={}", file_url(profile))),
+        s("--headless"),
+        s("--invisible"),
+        s("--norestore"),
+        s("--nologo"),
+        s("--nodefault"),
+        s("--nolockcheck"),
+        s("--convert-to"),
+        s("pdf"),
+        s("--outdir"),
+        outdir.into(),
+        src.into(),
+    ];
+    (OFFICE_TOOL.to_string(), args)
+}
+
+/// Nom du PDF que LibreOffice écrit pour `src` : son nom, extension
+/// remplacée par `.pdf`.
+pub fn office_output(outdir: &Path, src: &Path) -> PathBuf {
+    let stem = src.file_stem().unwrap_or(src.as_os_str());
+    let mut name = stem.to_os_string();
+    name.push(".pdf");
+    outdir.join(name)
+}
+
+/// Fichier de cache du PDF converti d'un document.
+pub fn office_cache_file(dir: &Path, src: &Path, mtime: i64, size: u64) -> PathBuf {
+    let f = cache_file(dir, src, mtime, size);
+    let stem = f
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    f.with_file_name(format!("office-{stem}.pdf"))
+}
+
+/// Profil LibreOffice propre au Coup d'œil, et dossier de travail de ses
+/// conversions (hors du cache des vignettes, qui ne garde que des fichiers).
+pub fn office_profile_dir() -> PathBuf {
+    cache_dir().with_file_name("quicklook-office-profile")
+}
+
+pub fn office_work_dir() -> PathBuf {
+    cache_dir().with_file_name("quicklook-office-work")
+}
+
+/// Ce que la carte annonce d'un document quand un outil manque : la fiche
+/// est montrée, avec l'outil à installer.
+pub fn office_missing_note(present: impl Fn(&str) -> bool) -> Option<String> {
+    let tr = |s: &str| crate::i18n::tr(s).to_string();
+    if !present(OFFICE_TOOL) {
+        Some(tr(
+            "Aperçu du document indisponible : installer LibreOffice (soffice).",
+        ))
+    } else if !present(Tool::Pdftoppm.program()) {
+        Some(tr(
+            "Aperçu de la page indisponible : installer poppler (pdftoppm).",
+        ))
+    } else {
+        None
+    }
+}
+
 /// Applications qui ouvrent `mime` (« Ouvrir avec… ») : celles qui le
 /// déclarent, celles de `text/plain` pour un autre texte, celles d'un motif
 /// `<média>/*` ; l'application par défaut en tête, les autres par nom ; les
@@ -1063,14 +1279,22 @@ pub const RENDU_SEUIL: Duration = Duration::from_millis(150);
 /// paraît, avec la raison. Au-dessus de deux appels d'outil bornés
 /// (`ffprobe` puis la vignette, 8 s chacun).
 pub const RENDU_DÉLAI: Duration = Duration::from_secs(20);
+/// Délai d'un document de bureautique : LibreOffice démarre (1,5 s sur un
+/// profil neuf, 0,7 s ensuite, mesuré), puis convertit ; un gros classeur
+/// ou une présentation chargée prend bien plus. Au-dessus de la conversion
+/// bornée ([`OFFICE_LIMIT`]) suivie des pages (`pdftoppm`).
+pub const RENDU_DÉLAI_OFFICE: Duration = Duration::from_secs(60);
 
 /// Ce qui se passe pendant un rendu, dit par l'indicateur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Étape {
     /// Lecture du fichier : image, texte, dossier.
     Chargement,
-    /// Passage par un outil : première page d'un PDF, vignette d'une vidéo.
+    /// Passage par un outil : pages d'un PDF, vignette d'une vidéo.
     Conversion,
+    /// Conversion d'un document par LibreOffice, plus lente (MLG-416) : un
+    /// délai plus long ([`RENDU_DÉLAI_OFFICE`]).
+    Bureautique,
 }
 
 impl Étape {
@@ -1081,10 +1305,19 @@ impl Étape {
         use crate::fileindex::index::{CAT_VIDEOS, categorie_de};
         match kind_of(name, None, false) {
             Some(Kind::Pdf) => Étape::Conversion,
+            Some(Kind::Office) => Étape::Bureautique,
             // Une page HTML passe par Firefox (MLG-436).
             _ if is_html(name, None) => Étape::Conversion,
             _ if categorie_de(name) == CAT_VIDEOS => Étape::Conversion,
             _ => Étape::Chargement,
+        }
+    }
+
+    /// Durée au-delà de laquelle un rendu de cette étape est abandonné.
+    pub fn délai(self) -> Duration {
+        match self {
+            Étape::Bureautique => RENDU_DÉLAI_OFFICE,
+            _ => RENDU_DÉLAI,
         }
     }
 }
@@ -1103,9 +1336,10 @@ impl Rendu {
         now.saturating_duration_since(self.début) >= RENDU_SEUIL
     }
 
-    /// Le rendu dure depuis [`RENDU_DÉLAI`] : à abandonner.
+    /// Le rendu dure depuis le délai de son étape ([`Étape::délai`]) : à
+    /// abandonner.
     pub fn dépassé(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.début) >= RENDU_DÉLAI
+        now.saturating_duration_since(self.début) >= self.étape.délai()
     }
 }
 
@@ -1716,5 +1950,183 @@ mod tests {
     fn firefox_absent_annonce() {
         assert!(page_missing_note(|_| false).is_some());
         assert!(page_missing_note(|p| p == "firefox").is_none());
+    }
+
+    /// MLG-416 : les documents de bureautique, d'après le nom ou le type ;
+    /// les homonymes de texte (Graphviz, gettext, clés) restent du texte ou
+    /// à décider au contenu.
+    #[test]
+    fn document_de_bureautique_d_apres_le_nom_ou_le_type() {
+        for n in [
+            "a.docx", "a.ODT", "a.doc", "a.rtf", "a.xlsx", "a.ods", "a.xls", "a.pptx", "a.odp",
+            "a.ppt", "a.fodt", "a.odg",
+        ] {
+            assert_eq!(kind_of(n, None, false), Some(Kind::Office), "{n}");
+        }
+        for m in [
+            "application/vnd.oasis.opendocument.text",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/vnd.ms-excel",
+            "application/vnd.ms-powerpoint",
+            "application/msword",
+            "text/rtf",
+        ] {
+            assert_eq!(
+                kind_of("sans-nom", Some(m), false),
+                Some(Kind::Office),
+                "{m}"
+            );
+        }
+        assert_eq!(kind_of("g.dot", None, false), None);
+        assert_eq!(kind_of("fr.pot", None, false), None);
+        assert_eq!(kind_of("id.key", None, false), None);
+        assert_eq!(
+            kind_of("t.csv", None, false),
+            Some(Kind::Text(Syntax::Plain))
+        );
+        // Conversion plus lente : son étape, et son délai plus long.
+        assert_eq!(Étape::de("rapport.docx"), Étape::Bureautique);
+        assert_eq!(Étape::Bureautique.délai(), RENDU_DÉLAI_OFFICE);
+        assert_eq!(Étape::Conversion.délai(), RENDU_DÉLAI);
+        assert!(RENDU_DÉLAI_OFFICE > OFFICE_LIMIT + Duration::from_secs(8));
+        let t0 = Instant::now();
+        let mut r = Rendus::default();
+        let n = r.commence(Étape::de("budget.xlsx"), t0);
+        assert_eq!(r.abandonne_si_dépassé(t0 + RENDU_DÉLAI), None);
+        let gone = r.abandonne_si_dépassé(t0 + RENDU_DÉLAI_OFFICE);
+        assert_eq!(
+            gone.map(|x| (x.numéro, x.étape.délai())),
+            Some((n, RENDU_DÉLAI_OFFICE))
+        );
+    }
+
+    /// Profil LibreOffice à part, PDF écrit dans le dossier de travail.
+    #[test]
+    fn commande_de_libreoffice() {
+        let src = Path::new("/d/Mon budget.xlsx");
+        let (p, a) = office_command(src, Path::new("/w"), Path::new("/c/profil é"));
+        assert_eq!(p, "soffice");
+        assert_eq!(a[0], "-env:UserInstallation=file:///c/profil%20%C3%A9");
+        assert!(a.iter().any(|x| x == "--headless"));
+        assert!(
+            a.windows(2)
+                .any(|w| w[0] == "--convert-to" && w[1] == "pdf")
+        );
+        assert!(a.windows(2).any(|w| w[0] == "--outdir" && w[1] == "/w"));
+        assert_eq!(a.last().unwrap(), "/d/Mon budget.xlsx");
+        assert_eq!(
+            office_output(Path::new("/w"), src),
+            Path::new("/w/Mon budget.pdf")
+        );
+        assert_eq!(
+            office_output(Path::new("/w"), Path::new("/d/x.tar.docx")),
+            Path::new("/w/x.tar.pdf")
+        );
+        // Profil et travail hors du cache des vignettes (que l'on vide).
+        assert_ne!(office_profile_dir().parent(), Some(cache_dir().as_path()));
+        assert_ne!(office_work_dir(), office_profile_dir());
+    }
+
+    /// PDF converti et pages en cache par chemin, date et taille.
+    #[test]
+    fn cache_du_document_et_de_ses_pages() {
+        let d = Path::new("/c");
+        let src = Path::new("/d/a.docx");
+        let pdf = office_cache_file(d, src, 10, 20);
+        assert_eq!(pdf.parent(), Some(d));
+        let name = pdf.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("office-") && name.ends_with(".pdf"));
+        assert_ne!(pdf, office_cache_file(d, src, 11, 20));
+        assert_ne!(pdf, office_cache_file(d, src, 10, 21));
+        assert_ne!(pdf, office_cache_file(d, Path::new("/d/b.docx"), 10, 20));
+        let p1 = pages_cache_file(d, src, 10, 20, 1);
+        let p2 = pages_cache_file(d, src, 10, 20, 2);
+        assert_ne!(p1, p2);
+        assert!(p1.to_string_lossy().ends_with("-01.png"));
+        assert_ne!(p1, pages_cache_file(d, src, 11, 20, 1));
+        assert_ne!(p1, cache_file(d, src, 10, 20));
+    }
+
+    /// Pages de pdftoppm dans l'ordre, nombre de pages de pdfinfo.
+    #[test]
+    fn pages_d_un_pdf() {
+        let (p, a) = pages_command(Path::new("/c/x.pdf"), Path::new("/w/p"));
+        assert_eq!(p, "pdftoppm");
+        assert!(a.windows(2).any(|w| w[0] == "-l" && w[1] == "10"));
+        assert_eq!(a.last().unwrap(), "/w/p");
+        let names: Vec<String> = [
+            "p-10.png", "p-2.png", "p-1.png", "q-3.png", "p-x.png", "p-3.ppm",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(page_order(&names, "p"), ["p-1.png", "p-2.png", "p-10.png"]);
+        let z: Vec<String> = ["p-02.png", "p-01.png"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(page_order(&z, "p"), ["p-01.png", "p-02.png"]);
+        let info = "Creator:         Writer\nPages:           3\nEncrypted:       no\n";
+        assert_eq!(parse_pdfinfo_pages(info), Some(3));
+        assert_eq!(parse_pdfinfo_pages("Encrypted: no"), None);
+        assert!(pages_more_note(Some(3), 3).is_none());
+        assert!(pages_more_note(None, 10).is_none());
+        let n = pages_more_note(Some(42), 10).unwrap();
+        assert!(n.contains("42") && n.contains("10"));
+    }
+
+    /// Sans LibreOffice, ou sans pdftoppm : l'outil qui manque est dit.
+    #[test]
+    fn libreoffice_absent_annonce() {
+        assert!(
+            office_missing_note(|_| false)
+                .unwrap()
+                .contains("LibreOffice")
+        );
+        assert!(
+            office_missing_note(|p| p == "soffice")
+                .unwrap()
+                .contains("pdftoppm")
+        );
+        assert!(office_missing_note(|_| true).is_none());
+    }
+
+    /// Un outil abandonné (aperçu quitté) est tué tout de suite, avec ses
+    /// descendants : LibreOffice est un script qui en lance un autre.
+    #[test]
+    fn outil_abandonne_tue_avec_son_groupe() {
+        let dir = std::env::temp_dir().join(format!("hyprdesk-ql-groupe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pidf = dir.join("pid");
+        let script = format!("sleep 30 & echo $! > '{}'; wait", pidf.display());
+        let t = Instant::now();
+        let stop = move || t.elapsed() < Duration::from_millis(300);
+        assert!(
+            run_tool_tant_que(
+                "sh",
+                &["-c".into(), script.into()],
+                Duration::from_secs(20),
+                &stop
+            )
+            .is_none()
+        );
+        assert!(t.elapsed() < Duration::from_secs(5));
+        let pid: i32 = std::fs::read_to_string(&pidf)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // Le petit-enfant est mort (ou zombie en attente de son nouveau parent).
+        let gone = (0..50).any(|_| {
+            let st = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            let dead = st.is_empty() || st.split_whitespace().nth(2) == Some("Z");
+            if !dead {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            dead
+        });
+        assert!(gone);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

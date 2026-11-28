@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 214] = [
+const SCENES: [&str; 215] = [
     "desktop",
     "typography",
     "icons",
@@ -261,6 +261,9 @@ const SCENES: [&str; 214] = [
     // relatifs compris ; sa source au bouton « Source ».
     "coup-doeil-page",
     "coup-doeil-page-source",
+    // Coup d'œil (MLG-416) : un document de bureautique converti par
+    // LibreOffice, ses pages qui défilent.
+    "coup-doeil-document",
     // Dialogue de fichiers hyprdesk (MLG-380) : ouvrir, filtres et options
     // de l'application ; enregistrer, la confirmation avant d'écraser.
     "dialogue-fichiers-ouvrir",
@@ -1654,6 +1657,7 @@ impl Preview {
                 "coup-doeil-video" => Some(root.join("assets/greeter/fond.mp4")),
                 "coup-doeil-son" => quicklook_sample("mp3"),
                 "coup-doeil-page" | "coup-doeil-page-source" => quicklook_sample("html"),
+                "coup-doeil-document" => quicklook_sample("fodt"),
                 _ => None,
             };
             path.map(|p| {
@@ -5043,6 +5047,7 @@ fn quicklook_sample(ext: &str) -> Option<std::path::PathBuf> {
             std::fs::write(dir.join("page.css"), SAMPLE_CSS).ok()?;
             std::fs::write(&out, SAMPLE_HTML).ok()?;
         }
+        "fodt" => std::fs::write(&out, SAMPLE_FODT).ok()?,
         _ => {
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
             let made = std::process::Command::new("ffmpeg")
@@ -5080,6 +5085,22 @@ fn quicklook_sample(ext: &str) -> Option<std::path::PathBuf> {
 /// Page HTML d'essai du Coup d'œil (MLG-436) : CSS et image relatifs, un
 /// script (coupé : le fond ne devient pas rouge), une image distante (le
 /// réseau est coupé).
+/// Document du Coup d'œil (MLG-416) : un ODT plat de deux pages.
+const SAMPLE_FODT: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<office:document xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" office:version=\"1.3\" office:mimetype=\"application/vnd.oasis.opendocument.text\">
+ <office:automatic-styles>
+  <style:style style:name=\"T\" style:family=\"paragraph\"><style:text-properties fo:font-size=\"28pt\" fo:font-weight=\"bold\" fo:color=\"#2050c0\"/></style:style>
+  <style:style style:name=\"S\" style:family=\"paragraph\"><style:paragraph-properties fo:break-before=\"page\"/><style:text-properties fo:font-size=\"20pt\" fo:font-weight=\"bold\"/></style:style>
+ </office:automatic-styles>
+ <office:body><office:text>
+  <text:p text:style-name=\"T\">Rapport trimestriel</text:p>
+  <text:p>Un document de bureautique montré par le Coup d'œil : LibreOffice le convertit en PDF, puis ses pages défilent.</text:p>
+  <text:p text:style-name=\"S\">Deuxième page</text:p>
+  <text:p>La suite du document.</text:p>
+ </office:text></office:body>
+</office:document>
+";
+
 const SAMPLE_HTML: &str = "<!doctype html><html lang=fr><head><meta charset=utf-8>\n\
 <link rel=stylesheet href=page.css><title>Coup d'œil</title></head><body>\n\
 <h1>Coup d'œil</h1><p>Une page HTML montrée rendue, pas en source : \

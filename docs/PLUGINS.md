@@ -72,8 +72,8 @@ Chacun tient dans son dossier, rangé de la même façon :
   le lanceur, elle reste une carte overlay : son voile plein écran couvre les
   fenêtres. Un rendu qui dure plus de 150 ms montre un indicateur animé, au
   thème, avec le nom du fichier et « Chargement… » ou « Conversion… » (PDF,
-  vidéo) ; un autre fichier ou Échap l'abandonne, un résultat périmé est
-  ignoré, un rendu de plus de 20 s rend la fiche avec la raison
+  document, vidéo) ; un autre fichier ou Échap l'abandonne, un résultat périmé est
+  ignoré, un rendu de plus de 20 s (60 s pour un document) rend la fiche avec la raison
   (`quicklook::Rendus`). Une page HTML (MLG-436) est montrée rendue : Firefox
   sans interface en fait une capture de toute sa hauteur (`firefox --headless
   --screenshot`, 1024 px de large, bornée à 12 000 px), qui défile, avec son
@@ -84,6 +84,19 @@ Chacun tient dans son dossier, rangé de la même façon :
   « Page » y revient. Sans Firefox, la source, et la carte comme `hyprdesk
   doctor` disent de l'installer. Chromium et Brave sans interface ne rendent
   pas sur un profil neuf ; une vue web (WebKitGTK) demanderait ses crates.
+  Un PDF montre ses dix premières pages, l'une sous l'autre, qui défilent
+  (`pdftoppm`, `quicklook::pages_command`, nombre de pages par `pdfinfo`).
+  Un document de bureautique (MLG-416 : docx, doc, odt, rtf, xlsx, xls, ods,
+  pptx, ppt, odp, odg…) est converti en PDF par LibreOffice sans interface
+  (`soffice --headless --convert-to pdf`, `quicklook::office_command`), sur un
+  profil à part (`-env:UserInstallation`, `~/.cache/hyprdesk/quicklook-office-profile`)
+  qui ne joint ni ne gêne un LibreOffice ouvert, puis montré comme un PDF ;
+  PDF et pages vont au cache borné, par chemin, taille et date. La conversion
+  tourne hors du fil de l'interface, une à la fois, bornée à 45 s (rendu
+  abandonné à 60 s), et LibreOffice est tué avec ses descendants quand
+  l'aperçu passe à un autre fichier ou se ferme (`run_tool_tant_que`). Sans
+  LibreOffice, la fiche, et la carte comme `hyprdesk doctor` disent de
+  l'installer.
   **Afficher dans le dossier** (MLG-369, service du cœur `src/filemanager.rs`) :
   Ctrl+Entrée sur un résultat de `:f` ou dans le Coup d'œil, son bouton, et le
   menu d'une icône du bureau ouvrent le dossier dans le gestionnaire choisi

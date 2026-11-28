@@ -227,6 +227,7 @@ overrides:
       - x11-xserver-utils
       - ffmpegthumbnailer
       - "firefox-esr | firefox"
+      - libreoffice-core
       - mpv
       - tesseract-ocr
       - tesseract-ocr-fra
@@ -290,6 +291,7 @@ overrides:
       - xrdb
       - ffmpegthumbnailer
       - firefox
+      - libreoffice-core
       - mpv
       - tesseract
       - tesseract-langpack-fra
@@ -361,6 +363,7 @@ overrides:
       - "xorg-xrdb: applications X11 à l'échelle des écrans (Xft.dpi, curseur)"
       - "ffmpegthumbnailer: Coup d'œil, vignette des vidéos"
       - "firefox: Coup d'œil, rendu des pages HTML"
+      - "libreoffice: Coup d'œil, pages des documents de bureautique"
       - "mpv: fond vidéo fluide de l'écran de connexion"
       - "tesseract: Texte en direct, copier le texte d'une capture (OCR)"
       - "tesseract-data-fra: Texte en direct, français"
