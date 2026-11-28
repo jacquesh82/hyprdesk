@@ -427,14 +427,19 @@ pub fn propose_install(config_path: &Path, langs: &[&str], data_only: bool) {
 
 /// `hyprdesk capture texte` : zone choisie, puis son texte copié.
 pub fn region(config_path: &Path) -> std::io::Result<()> {
-    if !available() {
-        propose_install(config_path, &wanted_data(&system()), false);
-        return Ok(());
-    }
-    // Une capture déjà en cours : celle-ci est ignorée, sans bruit.
+    // Une capture déjà en cours : celle-ci est ignorée, sans bruit. CTRL +
+    // Impr est lié deux fois (touche multimédia et essentiel, comme Impr) :
+    // le second appel s'arrête ici.
     let Ok(lock) = crate::capture::selection_lock() else {
         return Ok(());
     };
+    if !available() {
+        // Le verrou tenu un instant : le second appel ne double pas la bulle.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        drop(lock);
+        propose_install(config_path, &wanted_data(&system()), false);
+        return Ok(());
+    }
     let sel = Command::new("slurp").stderr(Stdio::null()).output()?;
     drop(lock);
     if !sel.status.success() {

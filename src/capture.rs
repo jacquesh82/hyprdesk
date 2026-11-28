@@ -3,7 +3,7 @@
 //!
 //! `hyprdesk capture <zone|fenetre|ecran>` : capture enregistrée dans
 //! Images/Captures et copiée dans le presse-papiers (hyprshot notifie).
-//! `hyprdesk capture texte` : zone choisie, son texte copié (OCR par
+//! `hyprdesk capture texte [image]` : zone choisie (ou image donnée), son texte copié (OCR par
 //! tesseract, MLG-370, voir `crate::ocr`) ; la notification d'une capture
 //! enregistrée propose aussi « Copier le texte ».
 //! `hyprdesk capture enregistrer [zone]` : démarre l'enregistrement (écran
@@ -36,11 +36,13 @@ impl Shot {
 }
 
 /// Action demandée en ligne de commande.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Shot(Shot),
     /// Texte en direct : le texte d'une zone, copié (MLG-370).
     Text,
+    /// Le texte d'une image déjà enregistrée, copié.
+    TextOf(PathBuf),
     /// Enregistrer (ou arrêter) : zone choisie, sinon l'écran actif.
     Record {
         region: bool,
@@ -48,7 +50,8 @@ pub enum Action {
     Stop,
 }
 
-pub const USAGE: &str = "hyprdesk capture <zone|fenetre|ecran|texte|enregistrer [zone]|arreter>";
+pub const USAGE: &str =
+    "hyprdesk capture <zone|fenetre|ecran|texte [image]|enregistrer [zone]|arreter>";
 
 pub fn parse(args: &[String]) -> Result<Action, String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -57,6 +60,7 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
         ["fenetre" | "window"] => Action::Shot(Shot::Window),
         ["ecran" | "output" | "screen"] => Action::Shot(Shot::Output),
         ["texte" | "text" | "ocr"] => Action::Text,
+        ["texte" | "text" | "ocr", file] => Action::TextOf(PathBuf::from(file)),
         ["enregistrer" | "record"] => Action::Record { region: false },
         ["enregistrer" | "record", "zone" | "region"] => Action::Record { region: true },
         ["arreter" | "stop"] => Action::Stop,
@@ -339,6 +343,7 @@ pub fn run(a: Action, config_path: &Path) -> std::io::Result<()> {
     match (a, current()) {
         (Action::Shot(s), _) => shot(s, config_path),
         (Action::Text, _) => crate::ocr::region(config_path),
+        (Action::TextOf(f), _) => crate::ocr::copy_text_of(&f, config_path),
         (Action::Record { .. } | Action::Stop, Some(r)) => stop(&r),
         (Action::Record { region }, None) => match start(region) {
             Ok(_) => Ok(()),
@@ -368,6 +373,10 @@ mod tests {
         assert_eq!(parse(&args(&["ecran"])), Ok(Action::Shot(Shot::Output)));
         assert_eq!(parse(&args(&["texte"])), Ok(Action::Text));
         assert_eq!(parse(&args(&["ocr"])), Ok(Action::Text));
+        assert_eq!(
+            parse(&args(&["texte", "/i/a.png"])),
+            Ok(Action::TextOf(PathBuf::from("/i/a.png")))
+        );
         assert_eq!(
             parse(&args(&["enregistrer"])),
             Ok(Action::Record { region: false })
