@@ -1,5 +1,6 @@
 -- Captures et enregistrement de l'écran : menu de captures (zone, fenêtre,
--- écran ; copiées et enregistrées dans Images/Captures) et enregistrement
+-- écran ; copiées et enregistrées dans Images/Captures), texte d'une zone
+-- copié (tesseract) et enregistrement
 -- vidéo, avec un indicateur rouge et la durée tant qu'il tourne.
 --
 -- Tout passe par `hyprdesk capture …` (hyprshot, wf-recorder, slurp), comme
@@ -61,6 +62,17 @@ return {
         m[#m + 1] = { label = hd.t("Zone"), detail = hd.t("Impr"), action = function() cmd("zone") end }
         m[#m + 1] = { label = hd.t("Fenêtre"), detail = hd.t("Alt+Impr"), action = function() cmd("fenetre") end }
         m[#m + 1] = { label = hd.t("Écran"), detail = hd.t("Maj+Impr"), action = function() cmd("ecran") end }
+        -- Texte en direct (MLG-370) : grisé sans tesseract, l'installation
+        -- proposée juste dessous.
+        local ocr = hd.exec("command -v tesseract") ~= ""
+        m[#m + 1] = { label = hd.t("Copier le texte d'une zone"), icon = "edit-copy-symbolic",
+                      detail = ocr and hd.t("Ctrl+Impr") or hd.t("tesseract absent"),
+                      disabled = not ocr, action = function() cmd("texte") end }
+        if not ocr then
+            m[#m + 1] = { label = hd.t("Installer tesseract (lecture du texte)…"),
+                          icon = "application-x-addon-symbolic",
+                          action = function() cmd("texte") end }
+        end
         m[#m + 1] = { header = hd.t("Enregistrer") }
         m[#m + 1] = { label = hd.t("Enregistrer l'écran"), icon = "media-record-symbolic",
                       action = function() cmd("enregistrer") end }

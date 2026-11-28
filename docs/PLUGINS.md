@@ -97,6 +97,16 @@ depuis Unicode et CLDR). Entrée colle dans la fenêtre active (`wl-copy` puis
 Contrôle-V, Contrôle-Maj-V dans un terminal), Maj + Entrée copie seulement ;
 `wl-clipboard` absent : dit au pied et dans `hyprdesk doctor`.
 
+**Texte en direct** (cœur, `src/ocr.rs` ; pas un plugin) : `hyprdesk capture
+texte`, CTRL + Impr (essentiel « Capturer · texte »), entrée « Copier le texte
+d'une zone » du menu Capture de la barre, action « Copier le texte » de la
+notification d'une capture. Zone choisie avec `slurp`, capturée par `grim` à
+l'échelle 2, lue par `tesseract` dans les langues du système (français et
+anglais par défaut) ; texte au presse-papiers et début dans une bulle. Une
+langue du système sans ses données est dite dans la bulle ; `tesseract`
+absent : entrée grisée, bulle « Installer » (commande de la distribution dans
+le terminal), ligne de `hyprdesk doctor`.
+
 ## 1. Paquets de réglages
 
 ### Contrat

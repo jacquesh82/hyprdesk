@@ -223,6 +223,13 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "tesseract",
+        probe: Probe::Program(&["tesseract"]),
+        package: "tesseract",
+        feature: "Texte en direct : copier le texte d'une capture (OCR ; données tesseract-data-fra, -eng)",
+        essential: false,
+    },
+    Dep {
         name: "wvkbd",
         probe: Probe::Program(&["wvkbd-mobintl", "wvkbd-deskintl", "wvkbd"]),
         package: "wvkbd",

@@ -684,6 +684,8 @@ pub const MEDIA_KEYS: &[(&str, &str, bool)] = &[
     ("Print", "capture zone", false),
     ("SHIFT + Print", "capture ecran", false),
     ("ALT + Print", "capture fenetre", false),
+    // Texte en direct (MLG-370) : le texte d'une zone, copié.
+    ("CTRL + Print", "capture texte", false),
 ];
 
 pub fn build_keys_lua(

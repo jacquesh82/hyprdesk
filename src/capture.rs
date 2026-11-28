@@ -3,6 +3,9 @@
 //!
 //! `hyprdesk capture <zone|fenetre|ecran>` : capture enregistrée dans
 //! Images/Captures et copiée dans le presse-papiers (hyprshot notifie).
+//! `hyprdesk capture texte` : zone choisie, son texte copié (OCR par
+//! tesseract, MLG-370, voir `crate::ocr`) ; la notification d'une capture
+//! enregistrée propose aussi « Copier le texte ».
 //! `hyprdesk capture enregistrer [zone]` : démarre l'enregistrement (écran
 //! actif, ou zone choisie avec slurp) dans Vidéos/Enregistrements, ou
 //! l'arrête s'il tourne ; à l'arrêt, une notification propose « Ouvrir ».
@@ -36,6 +39,8 @@ impl Shot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Shot(Shot),
+    /// Texte en direct : le texte d'une zone, copié (MLG-370).
+    Text,
     /// Enregistrer (ou arrêter) : zone choisie, sinon l'écran actif.
     Record {
         region: bool,
@@ -43,7 +48,7 @@ pub enum Action {
     Stop,
 }
 
-pub const USAGE: &str = "hyprdesk capture <zone|fenetre|ecran|enregistrer [zone]|arreter>";
+pub const USAGE: &str = "hyprdesk capture <zone|fenetre|ecran|texte|enregistrer [zone]|arreter>";
 
 pub fn parse(args: &[String]) -> Result<Action, String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -51,6 +56,7 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
         ["zone" | "region"] => Action::Shot(Shot::Region),
         ["fenetre" | "window"] => Action::Shot(Shot::Window),
         ["ecran" | "output" | "screen"] => Action::Shot(Shot::Output),
+        ["texte" | "text" | "ocr"] => Action::Text,
         ["enregistrer" | "record"] => Action::Record { region: false },
         ["enregistrer" | "record", "zone" | "region"] => Action::Record { region: true },
         ["arreter" | "stop"] => Action::Stop,
@@ -215,7 +221,7 @@ pub fn selection_lock() -> Result<Option<std::fs::File>, Busy> {
 /// Capture d'écran. hyprshot reste silencieux : la notification vient
 /// d'ici (« Capture enregistrée », avec « Ouvrir ») — celle de hyprshot
 /// n'arrivait pas toujours jusqu'au centre de notifications.
-pub fn shot(s: Shot) -> std::io::Result<()> {
+pub fn shot(s: Shot, config_path: &Path) -> std::io::Result<()> {
     let dir = shots_dir();
     std::fs::create_dir_all(&dir)?;
     // Une capture déjà en cours : celle-ci est ignorée, sans bruit.
@@ -235,19 +241,32 @@ pub fn shot(s: Shot) -> std::io::Result<()> {
     let Some(file) = newest_since(&dir, since) else {
         return Ok(());
     };
+    // Texte en direct (MLG-370) : « Copier le texte » si tesseract est là,
+    // sinon l'action dit qu'il manque et propose de l'installer.
+    let text_action = if crate::ocr::available() {
+        crate::i18n::tr("Copier le texte")
+    } else {
+        crate::i18n::tr("Copier le texte (installer tesseract)")
+    };
     let out = Command::new("notify-send")
         .args(["-a", "hyprdesk", "-i"])
         .arg(&file)
         .arg("-A")
         .arg(format!("open={}", crate::i18n::tr("Ouvrir")))
+        .arg("-A")
+        .arg(format!("text={text_action}"))
         .arg(crate::i18n::tr("Capture enregistrée"))
         .arg(crate::tr!(
             "{f} — copiée dans le presse-papiers",
             f = file.display()
         ))
         .output()?;
-    if String::from_utf8_lossy(&out.stdout).trim() == "open" {
-        let _ = Command::new("xdg-open").arg(&file).spawn();
+    match String::from_utf8_lossy(&out.stdout).trim() {
+        "open" => {
+            let _ = Command::new("xdg-open").arg(&file).spawn();
+        }
+        "text" => return crate::ocr::copy_text_of(&file, config_path),
+        _ => {}
     }
     Ok(())
 }
@@ -316,9 +335,10 @@ pub fn stop(r: &Recording) -> std::io::Result<()> {
 }
 
 /// Exécute une commande `hyprdesk capture …`.
-pub fn run(a: Action) -> std::io::Result<()> {
+pub fn run(a: Action, config_path: &Path) -> std::io::Result<()> {
     match (a, current()) {
-        (Action::Shot(s), _) => shot(s),
+        (Action::Shot(s), _) => shot(s, config_path),
+        (Action::Text, _) => crate::ocr::region(config_path),
         (Action::Record { .. } | Action::Stop, Some(r)) => stop(&r),
         (Action::Record { region }, None) => match start(region) {
             Ok(_) => Ok(()),
@@ -346,6 +366,8 @@ mod tests {
         assert_eq!(parse(&args(&["zone"])), Ok(Action::Shot(Shot::Region)));
         assert_eq!(parse(&args(&["window"])), Ok(Action::Shot(Shot::Window)));
         assert_eq!(parse(&args(&["ecran"])), Ok(Action::Shot(Shot::Output)));
+        assert_eq!(parse(&args(&["texte"])), Ok(Action::Text));
+        assert_eq!(parse(&args(&["ocr"])), Ok(Action::Text));
         assert_eq!(
             parse(&args(&["enregistrer"])),
             Ok(Action::Record { region: false })

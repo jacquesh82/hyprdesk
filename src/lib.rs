@@ -59,6 +59,7 @@ pub mod lid;
 pub mod lock;
 pub mod mymfa;
 pub mod notifications;
+pub mod ocr;
 pub mod osd;
 pub mod panorama;
 pub mod perf;
@@ -190,6 +191,8 @@ Commandes :
                     Panorama) : key Up, key Return, key f, key Tab SHIFT
   capture <zone|fenetre|ecran>
                     capture d'écran (Images/Captures, copiée ; touches Impr)
+  capture texte
+                    copie le texte d'une zone (tesseract ; CTRL + Impr)
   capture enregistrer [zone] | capture arreter
                     enregistre l'écran actif ou une zone (Vidéos/Enregistrements),
                     ou arrête l'enregistrement en cours

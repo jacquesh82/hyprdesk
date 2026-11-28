@@ -188,6 +188,7 @@ const DETAILS: &[&str] = &[
     "zone",
     "écran",
     "fenêtre",
+    "texte",
 ];
 
 /// Libellés à traduire (catalogue anglais vérifié par `libelles_traduits`).
@@ -601,6 +602,14 @@ impl Ctx {
                     "fenetre",
                     "window",
                     &["capturefenetre", "capturewindow"][..],
+                ),
+                // Texte en direct (MLG-370) : le texte d'une zone, copié.
+                (
+                    "texte",
+                    "CTRL + Print",
+                    "texte",
+                    "text",
+                    &["capturetexte", "capturetext", "captureocr"][..],
                 ),
             ]
             .into_iter()
@@ -1420,6 +1429,11 @@ hl.bind("Print", hl.dsp.exec_cmd("hyprshot -m region --clipboard-only"), { subma
         assert_eq!(screen.combo, "SUPER + Print");
         assert_eq!(screen.lua, "hl.dsp.exec_cmd(\"hyprdesk capture ecran\")");
         assert_eq!(find(&lines, "capture", "fenêtre").combo, "ALT + Print");
+        // Texte en direct (MLG-370) : posé sur CTRL + Impr, libre.
+        let text = find(&lines, "capture", "texte");
+        assert_eq!(text.state, State::Installed);
+        assert_eq!(text.combo, "CTRL + Print");
+        assert_eq!(text.lua, "hl.dsp.exec_cmd(\"hyprdesk capture texte\")");
     }
 
     #[test]

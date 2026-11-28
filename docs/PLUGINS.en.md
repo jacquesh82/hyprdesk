@@ -85,6 +85,15 @@ the active window (`wl-copy` then Control-V, Control-Shift-V in a terminal),
 Shift + Enter only copies; missing `wl-clipboard` is said in the footer and in
 `hyprdesk doctor`.
 
+**Live Text** (core, `src/ocr.rs`; not a plugin): `hyprdesk capture texte`,
+CTRL + Print (the "Capture · text" essential), the bar Capture menu's "Copy
+text from an area", the "Copy text" action of a screenshot's notification. The
+area is chosen with `slurp`, captured by `grim` at scale 2, read by `tesseract`
+in the system's languages (French and English by default); the text goes to the
+clipboard and its start to a bubble. A system language without its data is said
+in the bubble; missing `tesseract`: greyed entry, an "Install" bubble (the
+distribution's command in the terminal), a `hyprdesk doctor` line.
+
 ## 1. Settings packages
 
 ### Contract

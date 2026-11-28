@@ -1435,7 +1435,7 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            match capture::run(action) {
+            match capture::run(action, &config_path) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("{}", hyprdesk::tr!("hyprdesk capture : {e}", e = e));
