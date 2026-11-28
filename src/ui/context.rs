@@ -414,16 +414,7 @@ fn clip(s: &str, n: usize) -> String {
 
 /// `file://` d'un chemin, octets réservés encodés (RFC 3986).
 fn file_uri(p: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
-    let mut out = String::from("file://");
-    for &b in p.as_os_str().as_bytes() {
-        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+    crate::filechooser::file_uri(p)
 }
 
 /// Chemin raccourci (~ pour le dossier personnel).
