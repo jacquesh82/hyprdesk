@@ -147,7 +147,7 @@ impl App {
             s,
             Length::Fixed(width),
             size,
-            crate::i18n::tr("Rechercher une application… (:f, :clip, :2fa, :mdp, :r)"),
+            crate::i18n::tr("Rechercher une application… (:f, :e, :clip, :2fa, :mdp, :r)"),
         )
     }
 

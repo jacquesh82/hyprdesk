@@ -14,6 +14,11 @@
 //! (`crate::fileindex`) : chaque frappe interroge le démon d'indexation
 //! (socket unix, démarré au besoin), Entrée ouvre le fichier choisi avec
 //! l'application par défaut.
+//!
+//! `:e` (alias `:emoji`) est le visualiseur de caractères (MLG-365,
+//! `crate::charview`) : grille d'emoji et de caractères spéciaux par
+//! catégorie, récents, teintes de peau ; Entrée insère dans la fenêtre
+//! active, Maj + Entrée copie seulement.
 
 use std::path::Path;
 
@@ -36,6 +41,49 @@ const SHADOW: f32 = 18.0;
 const CLIP_ICON: &str = "edit-paste-symbolic";
 /// Icône des codes et mots de passe du coffre.
 const MFA_ICON: &str = "system-lock-screen";
+
+/// Côté d'une case de la grille des caractères (`:e`).
+const CHAR_CELL: f32 = 44.0;
+/// Identifiant de la grille des caractères (défilement au clavier).
+const CHARS_GRID: &str = "hyprdesk-search-chars";
+
+/// État du mode caractères (`:e`, MLG-365).
+#[derive(Debug, Clone, Default)]
+pub struct CharsState {
+    /// Catégorie montrée sans mot cherché (indice dans
+    /// `charview::CATEGORIES`).
+    pub cat: usize,
+    /// Teinte choisie et récents, lus à l'entrée dans le mode.
+    pub state: crate::charview::State,
+    /// Première rangée visible de la grille.
+    pub first_row: usize,
+    /// wl-copy est là (lu à l'entrée dans le mode) : sinon, le pied le dit.
+    pub copy_ok: bool,
+}
+
+/// Colonnes de la grille des caractères, dans la carte du lanceur.
+pub(super) fn chars_columns() -> usize {
+    let w = super::apps_grid::spot_width() - 2.0 * 16.0 - 2.0 * 14.0 - 12.0;
+    ((w / CHAR_CELL).floor() as usize).max(4)
+}
+
+/// Rangées visibles de la grille, sous les puces et au-dessus du pied.
+fn chars_rows() -> usize {
+    let h = super::apps_grid::spot_height(true) - 58.0 - 12.0 - 2.0 * 16.0 - 34.0 - 22.0 - 70.0;
+    ((h / CHAR_CELL).floor() as usize).max(2)
+}
+
+/// Première rangée à montrer pour que `row` soit visible, depuis `first`
+/// (`visible` rangées à l'écran).
+pub(super) fn scroll_row(first: usize, row: usize, visible: usize) -> usize {
+    if row < first {
+        row
+    } else if row >= first + visible {
+        row + 1 - visible
+    } else {
+        first
+    }
+}
 
 /// État du mode fichiers (`:f`) : la dernière réponse du démon d'index.
 #[derive(Debug, Clone, Default)]
@@ -161,6 +209,8 @@ pub struct Search {
     pub selected: usize,
     /// Historique du presse-papiers, lu à l'entrée en mode `:clip`.
     pub clips: Option<Vec<crate::clipboard::Entry>>,
+    /// Mode caractères (`:e`) : catégorie, teinte et récents.
+    pub chars: Option<CharsState>,
     /// Mode fichiers (`:f`) : dernière réponse du démon d'index.
     pub files: Option<FilesState>,
     /// Grille plein écran des applications (`hyprdesk apps`, bouton du dock).
@@ -208,6 +258,37 @@ impl Search {
         crate::clipboard::query(&self.query)
     }
 
+    /// Mode caractères (`:e …`) : le mot cherché.
+    pub fn chars_query(&self) -> Option<&str> {
+        crate::charview::query(&self.query)
+    }
+
+    /// Mode caractères : le caractère sélectionné, dans la teinte choisie.
+    pub fn char_choisi(&self) -> Option<(&'static crate::charview::Char, &'static str)> {
+        self.chars_query()?;
+        let c = crate::charview::all().get(*self.results.get(self.selected)?)?;
+        let tone = self.chars.as_ref().map_or(0, |st| st.state.tone);
+        Some((c, c.with_tone(tone)))
+    }
+
+    /// Mode caractères : la catégorie montrée, ou les résultats du mot.
+    fn rank_chars(&mut self) {
+        let Some(q) = crate::charview::query(&self.query) else {
+            return;
+        };
+        let all = crate::charview::all();
+        let st = self.chars.get_or_insert_with(Default::default);
+        self.results = if !q.is_empty() {
+            crate::charview::search(q)
+        } else if st.cat == crate::charview::RECENT {
+            st.state.indices(all)
+        } else {
+            crate::charview::in_category(all, st.cat)
+        };
+        st.first_row = 0;
+        self.selected = 0;
+    }
+
     /// Mode réglages (`:r …`) : la requête dans l'index des réglages.
     pub fn setting_query(&self) -> Option<&str> {
         super::settings_search::query(&self.query)
@@ -224,6 +305,8 @@ impl Search {
             3
         } else if self.setting_query().is_some() {
             4
+        } else if self.chars_query().is_some() {
+            5
         } else {
             0
         }
@@ -307,6 +390,10 @@ pub enum SMsg {
     FileFilter(Option<u8>),
     /// Catégorie demandée dans l'UI fichiers (None : toutes).
     CatFilter(Option<u8>),
+    /// Mode caractères : catégorie choisie (le mot cherché est effacé).
+    CharCat(usize),
+    /// Mode caractères : teinte de peau choisie (0 : sans teinte).
+    CharTone(u8),
     /// Carte affichée : le champ prend le focus (la surface existe enfin).
     Shown,
     /// Bouton Clear du champ : la requête est vidée et le champ reprend le focus.
@@ -525,6 +612,7 @@ impl App {
             results,
             selected: 0,
             clips: None,
+            chars: None,
             files: None,
             grid: sheet,
             category: None,
@@ -674,13 +762,50 @@ impl App {
     /// Flèches : sélection suivante ou précédente (en boucle) ; dans la
     /// grille, haut et bas sautent d'une rangée.
     pub(super) fn search_move(&mut self, down: bool) -> Task<Msg> {
-        let step = self
-            .search
-            .as_ref()
-            .filter(|s| s.grid)
-            .map(|_| super::apps_grid::columns() as i64)
-            .unwrap_or(1);
+        let step = match self.search.as_ref() {
+            Some(s) if s.grid => super::apps_grid::columns() as i64,
+            // Caractères (`:e`) : haut et bas sautent d'une rangée.
+            Some(s) if s.chars_query().is_some() => chars_columns() as i64,
+            _ => 1,
+        };
         self.search_step(if down { step } else { -step })
+    }
+
+    /// Mode caractères : la grille défile pour montrer la sélection.
+    fn chars_scroll(&mut self) -> Task<Msg> {
+        let Some(s) = self.search.as_mut() else {
+            return Task::none();
+        };
+        let row = s.selected / chars_columns();
+        if s.chars_query().is_none() {
+            return Task::none();
+        }
+        let Some(st) = s.chars.as_mut() else {
+            return Task::none();
+        };
+        let first = scroll_row(st.first_row, row, chars_rows());
+        if first == st.first_row {
+            return Task::none();
+        }
+        st.first_row = first;
+        iced::widget::operation::scroll_to(
+            CHARS_GRID,
+            iced::widget::scrollable::AbsoluteOffset {
+                x: None,
+                y: Some(first as f32 * CHAR_CELL),
+            },
+        )
+    }
+
+    /// Mode caractères : la grille revient en haut (catégorie, mot changés).
+    fn chars_top() -> Task<Msg> {
+        iced::widget::operation::scroll_to(
+            CHARS_GRID,
+            iced::widget::scrollable::AbsoluteOffset {
+                x: None,
+                y: Some(0.0),
+            },
+        )
     }
 
     /// Déplace la sélection de `d` (en boucle).
@@ -692,7 +817,8 @@ impl App {
             s.selected = (s.selected as i64 + d).rem_euclid(n) as usize;
             s.in_list = s.fichier_choisi().is_some();
         }
-        self.file_preview()
+        let scroll = self.chars_scroll();
+        Task::batch([self.file_preview(), scroll])
     }
 
     /// Astuce à montrer à l'ouverture de `surface` (HIG DAT-07) : marquée
@@ -1074,6 +1200,149 @@ impl App {
                         Task::perform(crate::mymfa::copy_login(id, "password"), report),
                     ]),
                 }
+            }
+            // Caractères (`:e`, MLG-365) : une catégorie de la grille, ou
+            // les résultats du mot cherché.
+            SMsg::Query(q) if crate::charview::query(&q).is_some() => {
+                let preview = self.preview;
+                let Some(s) = self.search.as_mut() else {
+                    return Task::none();
+                };
+                let avant = s.view_kind();
+                let mot_avant = s.chars_query().map(str::to_string);
+                s.query = q;
+                if s.chars.is_none() {
+                    let state = if preview {
+                        crate::charview::State {
+                            tone: 0,
+                            recent: ["😀", "👍", "❤️", "🎉", "→", "€", "✅", "👋"]
+                                .map(String::from)
+                                .to_vec(),
+                        }
+                    } else {
+                        crate::charview::load_state()
+                    };
+                    // Les récents d'abord, s'il y en a.
+                    let cat = if state.recent.is_empty() {
+                        1
+                    } else {
+                        crate::charview::RECENT
+                    };
+                    s.chars = Some(CharsState {
+                        cat,
+                        state,
+                        first_row: 0,
+                        copy_ok: preview || crate::charview::available(),
+                    });
+                } else if mot_avant.as_deref() == s.chars_query() {
+                    // Une espace de plus : le mot n'a pas changé.
+                    return Task::none();
+                }
+                s.rank_chars();
+                let refocus = s.view_kind() != avant;
+                let mut t = vec![Self::chars_top()];
+                if refocus {
+                    t.push(iced::widget::operation::focus(INPUT_ID));
+                }
+                Task::batch(t)
+            }
+            SMsg::CharCat(c) => {
+                if let Some(s) = self.search.as_mut()
+                    && s.chars_query().is_some()
+                    && c < crate::charview::CATEGORIES.len()
+                {
+                    s.chars.get_or_insert_with(Default::default).cat = c;
+                    // Une catégorie choisie efface le mot cherché.
+                    s.query = format!("{} ", crate::charview::PREFIX);
+                    s.rank_chars();
+                }
+                Task::batch([Self::chars_top(), iced::widget::operation::focus(INPUT_ID)])
+            }
+            SMsg::CharTone(t) => {
+                let saved = self
+                    .search
+                    .as_mut()
+                    .and_then(|s| s.chars.as_mut())
+                    .map(|st| {
+                        st.state.tone = t.min(5);
+                        st.state.clone()
+                    });
+                if let Some(st) = saved
+                    && !self.preview
+                {
+                    save_chars(st);
+                }
+                iced::widget::operation::focus(INPUT_ID)
+            }
+            SMsg::Launch(k)
+                if self
+                    .search
+                    .as_ref()
+                    .is_some_and(|s| s.chars_query().is_some()) =>
+            {
+                let pick = self.search.as_mut().and_then(|s| {
+                    s.selected = k;
+                    let (c, ch) = s.char_choisi()?;
+                    Some((c.ch, ch))
+                });
+                let Some((base, ch)) = pick else {
+                    return Task::none();
+                };
+                // Maj + Entrée (ou Maj + clic) : la copie seule.
+                let copy_only = self.mods.shift();
+                let saved = self
+                    .search
+                    .as_mut()
+                    .and_then(|s| s.chars.as_mut())
+                    .map(|st| {
+                        st.state.push(base);
+                        st.state.clone()
+                    });
+                let close = self.close_search();
+                if self.preview {
+                    return close;
+                }
+                if let Some(st) = saved {
+                    save_chars(st);
+                }
+                let insert = Task::perform(
+                    async move {
+                        let r = tokio::task::spawn_blocking(move || {
+                            // Le collage attend que le lanceur ait rendu le
+                            // clavier à la fenêtre.
+                            crate::charview::insert(
+                                ch,
+                                copy_only,
+                                std::time::Duration::from_millis(220),
+                            )
+                        })
+                        .await
+                        .unwrap_or(Err("tâche interrompue".into()));
+                        (ch, r)
+                    },
+                    |(ch, r)| {
+                        match r {
+                            Ok(crate::charview::Inserted::Pasted) => {}
+                            Ok(crate::charview::Inserted::Copied) => crate::hypr::notify(
+                                1,
+                                3000,
+                                &crate::tr!("« {ch} » copié dans le presse-papiers.", ch = ch),
+                            ),
+                            // L'échec est montré, pas seulement journalisé
+                            // (HIG PAT-11).
+                            Err(e) => {
+                                tracing::warn!("{}", crate::tr!("caractères : {e}", e = e));
+                                crate::hypr::notify(
+                                    0,
+                                    8000,
+                                    &crate::tr!("Insertion impossible : {e}", e = e),
+                                );
+                            }
+                        }
+                        Msg::Noop
+                    },
+                );
+                Task::batch([close, insert])
             }
             SMsg::Query(q) if crate::clipboard::query(&q).is_some() => {
                 let Some(s) = self.search.as_mut() else {
@@ -1590,6 +1859,25 @@ impl App {
                 .padding(if s.visibility.is_some() { 0.0 } else { SHADOW })
                 .into();
         }
+        if let Some(mot) = s.chars_query() {
+            // Caractères (`:e`, MLG-365) : la même carte, une grille.
+            let th = &self.cfg.general.theme;
+            let r = crate::theme::readable(th.fg, th.bg, th.accent);
+            let (fg, dim, accent) = (color(r.fg, 1.0), color(r.dim, 1.0), color(r.focus, 1.0));
+            let bg = color(th.bg, 1.0);
+            let input = self.launcher_field(
+                s,
+                Length::Fill,
+                22.0,
+                crate::i18n::tr("Rechercher un emoji ou un symbole…"),
+            );
+            let body = self.view_chars(s, mot, fg, dim, accent, bg);
+            return container(self.search_card(s, input, body, bg, fg))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .padding(if s.visibility.is_some() { 0.0 } else { SHADOW })
+                .into();
+        }
         if s.clip_query().is_none() {
             return if s.grid {
                 self.view_apps_grid(s)
@@ -1606,13 +1894,200 @@ impl App {
             s,
             Length::Fill,
             22.0,
-            crate::i18n::tr("Rechercher une application… (:f, :clip, :2fa, :mdp, :r)"),
+            crate::i18n::tr("Rechercher une application… (:f, :e, :clip, :2fa, :mdp, :r)"),
         );
         container(self.search_card(s, input, self.view_clips(s, fg, dim, accent), bg, fg))
             .center_x(Length::Fill)
             .center_y(Length::Fill)
             .padding(if s.visibility.is_some() { 0.0 } else { SHADOW })
             .into()
+    }
+
+    /// Mode caractères (`:e`, MLG-365) : puces des catégories, grille, pied
+    /// avec le caractère choisi (nom, points de code) et les teintes.
+    fn view_chars<'a>(
+        &'a self,
+        s: &'a Search,
+        mot: &str,
+        fg: Color,
+        dim: Color,
+        accent: Color,
+        bg: Color,
+    ) -> Element<'a, Msg> {
+        use crate::charview::{CATEGORIES, TONE_LABELS, TONE_SWATCHES};
+        use crate::i18n::tr;
+        use iced::widget::text::Shaping;
+        use iced::widget::tooltip::Position;
+        // Les emoji prennent la police couleur quand elle est là (une
+        // police de texte en dessine certains en noir et blanc) ; les
+        // caractères spéciaux, la police par défaut.
+        let glyph = move |g: &'static str, size: f32, emoji: bool| {
+            let t = text(g).size(size).shaping(Shaping::Advanced).color(fg);
+            if emoji {
+                t.font(iced::Font::with_name(crate::charview::EMOJI_FONT))
+            } else {
+                t
+            }
+        };
+        let font = self.font;
+        let bulle = move |b: Element<'a, Msg>, label: &'static str| -> Element<'a, Msg> {
+            iced::widget::tooltip(
+                b,
+                container(
+                    text(tr(label))
+                        .font(font)
+                        .size(crate::ui::tokens::ts(12.0))
+                        .color(fg),
+                )
+                .padding([4, 8])
+                .style(move |_| container::Style {
+                    background: Some(bg.into()),
+                    border: Border::default().rounded(6),
+                    ..Default::default()
+                }),
+                Position::Bottom,
+            )
+            .into()
+        };
+        let puce = move |actif: bool| {
+            move |_: &iced::Theme, status: button::Status| button::Style {
+                background: (actif || matches!(status, button::Status::Hovered)).then(|| {
+                    Color {
+                        a: if actif { 0.35 } else { 0.12 },
+                        ..accent
+                    }
+                    .into()
+                }),
+                border: Border::default().rounded(8),
+                text_color: fg,
+                ..Default::default()
+            }
+        };
+        let st = s.chars.as_ref();
+        let cat = st.map_or(1, |c| c.cat);
+        let tone = st.map_or(0, |c| c.state.tone);
+
+        // Puces des catégories : la catégorie montrée est marquée tant
+        // qu'aucun mot n'est cherché.
+        let mut chips = row![].spacing(2);
+        for (i, c) in CATEGORIES.iter().enumerate() {
+            let b = button(
+                container(glyph(c.glyph, 17.0, c.emoji()))
+                    .center_x(26)
+                    .center_y(24),
+            )
+            .padding([1, 3])
+            .style(puce(mot.is_empty() && i == cat))
+            .on_press(Msg::Search(SMsg::CharCat(i)));
+            chips = chips.push(bulle(b.into(), c.label));
+        }
+        let titre = if mot.is_empty() {
+            tr(CATEGORIES.get(cat).map_or("", |c| c.label))
+        } else {
+            tr("Résultats")
+        };
+        let titre = text(titre)
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim);
+
+        // Grille : une case par caractère, dans la teinte choisie.
+        let all = crate::charview::all();
+        let cols = chars_columns();
+        let radius = f32::from(super::apps_grid::shape().selection_radius).min(10.0);
+        let mut grid = column![];
+        for (r, chunk) in s.results.chunks(cols).enumerate() {
+            let mut line = row![];
+            for (j, &i) in chunk.iter().enumerate() {
+                let Some(c) = all.get(i) else { continue };
+                let k = r * cols + j;
+                let selected = k == s.selected;
+                line = line.push(
+                    button(
+                        container(glyph(c.with_tone(tone), 26.0, c.emoji()))
+                            .center_x(Length::Fill)
+                            .center_y(Length::Fill),
+                    )
+                    .padding(0)
+                    .width(CHAR_CELL)
+                    .height(CHAR_CELL)
+                    .style(move |_, status| {
+                        crate::ui::tokens::item(accent, fg, selected, status, radius)
+                    })
+                    .on_press(Msg::Search(SMsg::Launch(k))),
+                );
+            }
+            grid = grid.push(line);
+        }
+        let vide = if !s.results.is_empty() {
+            None
+        } else if !mot.is_empty() {
+            Some(tr("Aucun caractère ne correspond."))
+        } else {
+            Some(tr("Les caractères choisis apparaîtront ici."))
+        };
+        if let Some(msg) = vide {
+            grid = grid.push(
+                text(msg)
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0))
+                    .color(dim),
+            );
+        }
+        let grid = iced::widget::scrollable(grid)
+            .id(CHARS_GRID)
+            .width(Length::Fill)
+            .height(chars_rows() as f32 * CHAR_CELL);
+
+        // Pied : le caractère choisi, puis les teintes de peau.
+        let choisi: Element<'a, Msg> = match s.char_choisi() {
+            Some((c, ch)) => row![
+                container(glyph(ch, 32.0, c.emoji()))
+                    .center_x(44)
+                    .center_y(44),
+                column![
+                    text(c.name())
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(13.0))
+                        .color(fg),
+                    text(crate::charview::codepoints(ch))
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(11.0))
+                        .color(dim),
+                ]
+                .spacing(2),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .into(),
+            None => iced::widget::Space::new().height(44).into(),
+        };
+        let mut teintes = row![].spacing(2);
+        for (t, (sw, label)) in TONE_SWATCHES.iter().zip(TONE_LABELS).enumerate() {
+            let b = button(container(glyph(sw, 17.0, true)).center_x(24).center_y(24))
+                .padding([1, 2])
+                .style(puce(t == usize::from(tone)))
+                .on_press(Msg::Search(SMsg::CharTone(t as u8)));
+            teintes = teintes.push(bulle(b.into(), label));
+        }
+        let pied = row![
+            choisi,
+            iced::widget::Space::new().width(Length::Fill),
+            teintes
+        ]
+        .align_y(Alignment::Center);
+        let aide = if st.is_none_or(|c| c.copy_ok) {
+            tr("Entrée : insérer dans la fenêtre active · Maj + Entrée : copier seulement")
+        } else {
+            tr(
+                "wl-clipboard n'est pas installé : ni copie ni insertion (Réglages → Bureau → Dépendances).",
+            )
+        };
+        let aide = text(aide)
+            .font(self.font)
+            .size(crate::ui::tokens::ts(11.0))
+            .color(dim);
+        column![chips, titre, grid, pied, aide].spacing(6).into()
     }
 
     /// Résultats du mode fichiers (`:f`) : icône par type de fichier, nom,
@@ -1904,7 +2379,7 @@ impl App {
             s,
             Length::Fill,
             22.0,
-            crate::i18n::tr("Rechercher une application… (:f, :clip, :2fa, :mdp, :r)"),
+            crate::i18n::tr("Rechercher une application… (:f, :e, :clip, :2fa, :mdp, :r)"),
         );
         use crate::i18n::tr;
         let mut list = column![].spacing(2);
@@ -2206,6 +2681,16 @@ impl App {
     }
 }
 
+/// Teinte et récents du visualiseur de caractères, écrits hors du fil de
+/// l'interface.
+fn save_chars(st: crate::charview::State) {
+    std::thread::spawn(move || {
+        if let Err(e) = crate::charview::save_state(&st) {
+            tracing::warn!("{}", crate::tr!("caractères : {e}", e = e));
+        }
+    });
+}
+
 /// Écrit l'état des astuces hors du fil de l'interface.
 fn save_tips(st: crate::tips::State) -> Task<Msg> {
     Task::perform(
@@ -2457,5 +2942,58 @@ mod tests {
         // Une lettre tapée rend Espace à la requête.
         let _ = app.search_update(SMsg::Query(":f notes".into()));
         assert!(!app.search.as_ref().unwrap().in_list);
+    }
+
+    #[test]
+    fn defilement_des_caracteres() {
+        // La sélection reste visible : la grille ne bouge que si elle sort.
+        assert_eq!(scroll_row(0, 2, 5), 0);
+        assert_eq!(scroll_row(0, 5, 5), 1);
+        assert_eq!(scroll_row(3, 1, 5), 1);
+        assert_eq!(scroll_row(3, 7, 5), 3);
+        assert!(chars_columns() >= 4 && chars_rows() >= 2);
+    }
+
+    #[test]
+    fn mode_caracteres() {
+        // MLG-365 : `:e` montre la grille, les récents d'abord.
+        let mut app = App::boot_with(
+            std::path::PathBuf::from("/tmp/hyprdesk-ui-test/config.lua"),
+            true,
+        )
+        .0;
+        let _ = app.toggle_search();
+        let _ = app.search_update(SMsg::Query(":e ".into()));
+        let s = app.search.as_ref().unwrap();
+        assert_eq!(s.view_kind(), 5);
+        assert_eq!(s.chars.as_ref().unwrap().cat, crate::charview::RECENT);
+        assert_eq!(s.char_choisi().unwrap().1, "😀");
+        // Une catégorie : ses caractères, dans l'ordre d'Unicode.
+        let _ = app.search_update(SMsg::CharCat(9));
+        let s = app.search.as_ref().unwrap();
+        assert!(s.results.len() > 200);
+        assert_eq!(s.char_choisi().unwrap().0.cat, 9);
+        // Flèche bas : une rangée plus loin ; droite : la case suivante.
+        let _ = app.search_move(true);
+        let _ = app.search_step(1);
+        assert_eq!(app.search.as_ref().unwrap().selected, chars_columns() + 1);
+        // Un mot : cherché dans toutes les catégories, en deux langues.
+        let _ = app.search_update(SMsg::Query(":e coeur rouge".into()));
+        let s = app.search.as_ref().unwrap();
+        assert_eq!(s.char_choisi().unwrap().1, "❤️");
+        assert_eq!(s.selected, 0);
+        // La teinte choisie s'applique à la grille et à l'insertion.
+        let _ = app.search_update(SMsg::Query(":e waving hand".into()));
+        let _ = app.search_update(SMsg::CharTone(5));
+        assert_eq!(app.search.as_ref().unwrap().char_choisi().unwrap().1, "👋🏿");
+        // Une catégorie choisie efface le mot.
+        let _ = app.search_update(SMsg::CharCat(1));
+        assert_eq!(app.search.as_ref().unwrap().query, ":e ");
+        // Le caractère choisi passe en tête des récents, sans sa teinte.
+        let _ = app.search_update(SMsg::Query(":e waving".into()));
+        let _ = app.search_update(SMsg::Launch(0));
+        if let Some(s) = app.search.as_ref() {
+            assert_eq!(s.chars.as_ref().unwrap().state.recent[0], "👋");
+        }
     }
 }

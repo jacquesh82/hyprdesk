@@ -49,6 +49,12 @@ pub const TIPS: &[Tip] = &[
         text: "Tapez :clip pour retrouver ce que vous avez copié.",
     },
     Tip {
+        id: "lanceur-emoji",
+        surface: Surface::Launcher,
+        icon: "face-smile-symbolic",
+        text: "Tapez :e pour insérer un emoji ou un symbole (ou SUPER + CTRL + Espace).",
+    },
+    Tip {
         id: "apercu-glisser",
         surface: Surface::Overview,
         icon: "view-grid",
@@ -189,6 +195,8 @@ pub fn launcher_use(query: &str) -> Option<&'static str> {
         Some("lanceur-fichiers")
     } else if crate::clipboard::query(query).is_some() {
         Some("lanceur-presse-papiers")
+    } else if crate::charview::query(query).is_some() {
+        Some("lanceur-emoji")
     } else {
         None
     }
@@ -217,6 +225,10 @@ mod tests {
         let c = st.eligible(Surface::Launcher, t0 + CADENCE).unwrap();
         assert_eq!(c.id, "lanceur-presse-papiers");
         st.mark_used("lanceur-presse-papiers");
+        // Le visualiseur de caractères (MLG-365) ensuite.
+        let e = st.eligible(Surface::Launcher, t0 + CADENCE).unwrap();
+        assert_eq!(e.id, "lanceur-emoji");
+        st.mark_used("lanceur-emoji");
         assert!(st.eligible(Surface::Launcher, t0 + CADENCE).is_none());
         assert_eq!(
             st.eligible(Surface::Overview, t0 + CADENCE).map(|t| t.id),
@@ -263,6 +275,7 @@ mod tests {
     fn requetes_du_lanceur() {
         assert_eq!(launcher_use(":f rapport"), Some("lanceur-fichiers"));
         assert_eq!(launcher_use(":clip"), Some("lanceur-presse-papiers"));
+        assert_eq!(launcher_use(":e coeur"), Some("lanceur-emoji"));
         assert_eq!(launcher_use("firefox"), None);
     }
 

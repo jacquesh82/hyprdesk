@@ -1740,6 +1740,8 @@ pub struct Keys {
     pub overview: String,
     /// Exposé : les fenêtres de l'espace en vignettes (`hyprdesk expose`).
     pub expose: String,
+    /// Visualiseur de caractères et emoji (`hyprdesk characters`, MLG-365).
+    pub characters: String,
     /// Ouvrir ou refermer LYRA, l'assistant IA (`hyprdesk assistant`).
     pub assistant: String,
     /// Le clavier va à la barre de l'écran actif (`hyprdesk focus bar`).
@@ -1791,6 +1793,9 @@ impl Default for Keys {
             // Exposé (MLG-363), sur le modèle de macOS : Contrôle-Flèche bas,
             // l'Exposé des applications.
             expose: "CTRL + Down".into(),
+            // Visualiseur de caractères (MLG-365), sur le modèle de macOS :
+            // Contrôle-Commande-Espace.
+            characters: "SUPER + CTRL + Space".into(),
             assistant: "SUPER + SHIFT + L".into(),
             // Un raccourci par surface du shell (HIG ENT-02), sur le modèle
             // de macOS : Control-F2, F3, F6 ; F8, libre, pour le centre.

@@ -265,7 +265,7 @@ pub const DEPS: &[Dep] = &[
         name: "wl-paste",
         probe: Probe::Program(&["wl-paste"]),
         package: "wl-clipboard",
-        feature: "Presse-papiers",
+        feature: "Presse-papiers ; emoji et symboles (insertion)",
         essential: false,
     },
     Dep {

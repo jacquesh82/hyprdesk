@@ -636,6 +636,10 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.keys.expose.clone(),
         |s, v, c| { s.key_expose = Some(combo(v)?); Ok(()) },
         |s| s.key_expose = None;
+    "keys.characters", "keys", "raccourci | none — emoji et symboles : le visualiseur de caractères (SUPER + CTRL + Space, hyprdesk characters)",
+        |c| c.general.keys.characters.clone(),
+        |s, v, c| { s.key_characters = Some(combo(v)?); Ok(()) },
+        |s| s.key_characters = None;
     "keys.assistant", "keys", "raccourci | none — ouvrir ou refermer LYRA, l'assistant IA (hyprdesk assistant, SUPER + SHIFT + L)",
         |c| c.general.keys.assistant.clone(),
         |s, v, c| { s.key_assistant = Some(combo(v)?); Ok(()) },
@@ -2989,6 +2993,11 @@ mod tests {
         // Exposé (MLG-363) : Contrôle-Flèche bas, comme l'Exposé des
         // applications de macOS.
         assert_eq!(run_s(&p, &["get", "keys.expose"]).unwrap(), "CTRL + Down");
+        // Visualiseur de caractères (MLG-365) : Contrôle-Commande-Espace.
+        assert_eq!(
+            run_s(&p, &["get", "keys.characters"]).unwrap(),
+            "SUPER + CTRL + Space"
+        );
         // Accès clavier complet (HIG ENT-01) : Control-F1, activé par défaut.
         assert_eq!(
             run_s(&p, &["get", "keys.keyboard_access"]).unwrap(),

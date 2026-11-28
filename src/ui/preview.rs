@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 202] = [
+const SCENES: [&str; 204] = [
     "desktop",
     "typography",
     "icons",
@@ -72,6 +72,8 @@ const SCENES: [&str; 202] = [
     "probleme",
     "recherche",
     "presse-papiers",
+    "caracteres",
+    "caracteres-recherche",
     "reglages",
     "son",
     "energie",
@@ -1472,6 +1474,21 @@ impl Preview {
             let _ = self
                 .app
                 .search_update(super::search::SMsg::Query("fi".into()));
+        } else if SCENES[self.scene] == "caracteres" || SCENES[self.scene] == "caracteres-recherche"
+        {
+            // Visualiseur de caractères (MLG-365) : les récents, puis « :e coeur ».
+            self.app.search = None;
+            let _ = self.app.toggle_search();
+            let _ = self
+                .app
+                .search_update(super::search::SMsg::Query(":e ".into()));
+            if SCENES[self.scene] == "caracteres-recherche" {
+                let _ = self.app.search_update(super::search::SMsg::CharTone(3));
+                let _ = self
+                    .app
+                    .search_update(super::search::SMsg::Query(":e main".into()));
+                let _ = self.app.search_step(2);
+            }
         } else if SCENES[self.scene] == "presse-papiers" {
             // Recherche dans l'historique du presse-papiers : « :clip ».
             self.app.search = None;

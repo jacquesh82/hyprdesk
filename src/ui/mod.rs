@@ -4603,6 +4603,16 @@ impl App {
                 control::Command::Search => self.toggle_search(),
                 control::Command::Files => self.open_search_with(":f "),
                 control::Command::Clipboard => self.open_search_with(":clip "),
+                // Le même raccourci referme le visualiseur (MLG-365).
+                control::Command::Characters
+                    if self
+                        .search
+                        .as_ref()
+                        .is_some_and(|s| crate::charview::query(&s.query).is_some()) =>
+                {
+                    self.close_search()
+                }
+                control::Command::Characters => self.open_search_with(":e "),
                 control::Command::Mymfa(a) => match a.as_str() {
                     "lock" => self.mfa_update(mymfa::MMsg::Lock),
                     "setup" => self.mfa_update(mymfa::MMsg::Setup(None)),
@@ -6483,13 +6493,20 @@ impl App {
                         keyboard::Key::Named(Named::ArrowUp) => self.search_move(false),
                         // Grille : gauche et droite d'une tuile (le champ garde
                         // ces touches quand on y tape).
+                        // Caractères (`:e`, MLG-365) : la grille aussi.
                         keyboard::Key::Named(Named::ArrowRight)
-                            if self.search.as_ref().is_some_and(|s| s.grid) =>
+                            if self
+                                .search
+                                .as_ref()
+                                .is_some_and(|s| s.grid || s.chars_query().is_some()) =>
                         {
                             self.search_step(1)
                         }
                         keyboard::Key::Named(Named::ArrowLeft)
-                            if self.search.as_ref().is_some_and(|s| s.grid) =>
+                            if self
+                                .search
+                                .as_ref()
+                                .is_some_and(|s| s.grid || s.chars_query().is_some()) =>
                         {
                             self.search_step(-1)
                         }

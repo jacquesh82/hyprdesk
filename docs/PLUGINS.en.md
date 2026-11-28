@@ -76,6 +76,15 @@ captured by `grim -T` (icon when `grim` is missing, said in the footer and in
 `hyprdesk doctor`); typing filters, arrows, Enter, drag onto a workspace in the
 top row to send the window there.
 
+**Emoji & Symbols** (core, the launcher's `:e` mode; not a plugin):
+`hyprdesk characters`, `keys.characters` (SUPER + CTRL + Space), the bar's
+hyprdesk menu. A grid by category with recents, search by French and English
+names, skin tones (`src/charview.rs`, embedded data `assets/charview/chars.tsv`
+rebuilt by `scripts/charview-data.py` from Unicode and CLDR). Enter pastes into
+the active window (`wl-copy` then Control-V, Control-Shift-V in a terminal),
+Shift + Enter only copies; missing `wl-clipboard` is said in the footer and in
+`hyprdesk doctor`.
+
 ## 1. Settings packages
 
 ### Contract

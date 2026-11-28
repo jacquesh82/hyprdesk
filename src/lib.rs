@@ -16,6 +16,7 @@ pub mod bar_offer;
 pub mod binds_file;
 pub mod brightness;
 pub mod capture;
+pub mod charview;
 pub mod chat;
 pub mod cli_config;
 pub mod cli_tools;
@@ -134,6 +135,9 @@ Commandes :
   expose [all]      Exposé : les fenêtres de l'espace en vignettes (all : tous les espaces) ;
                     flèches, Entrée, frappe pour filtrer, Échap ; la même commande referme
                     (raccourci keys.expose, quatre doigts vers le haut)
+  characters        emoji et symboles : le lanceur en mode :e (catégories, récents, teintes) ;
+                    Entrée insère dans la fenêtre active, Maj + Entrée copie seulement
+                    (raccourci keys.characters, SUPER + CTRL + Space) ; la même commande referme
   notifications [list | dnd [on [1h|soir] | off] | clear]
                     notifications de hyprdesk : historique, Ne pas déranger (une heure, jusqu'à ce soir)
   ask <titre> <texte>

@@ -862,6 +862,7 @@ impl App {
             k.force_quit.clone(),
             k.keyboard_access.clone(),
             k.expose.clone(),
+            k.characters.clone(),
         ];
         self.panel = Some(p);
         let from = self

@@ -71,6 +71,8 @@ pub enum Command {
     Files,
     /// Ouvre la recherche sur l'historique du presse-papiers (`:clip`).
     Clipboard,
+    /// Visualiseur de caractères et emoji (MLG-365) : le lanceur en mode `:e`.
+    Characters,
     /// Ouvre ou referme la grille des applications (plein écran).
     Apps,
     /// Vue d'ensemble des fenêtres (plugin de Hyprland, sinon le sélecteur).
@@ -123,6 +125,7 @@ impl Command {
             "search" => Command::Search,
             "files" => Command::Files,
             "clipboard" | "clip" => Command::Clipboard,
+            "characters" | "chars" | "emoji" => Command::Characters,
             "apps" => Command::Apps,
             "overview" => Command::Overview,
             "expose" => Command::Expose(false),
@@ -226,6 +229,7 @@ impl Command {
             Command::Search => "search",
             Command::Files => "files",
             Command::Clipboard => "clipboard",
+            Command::Characters => "characters",
             Command::Apps => "apps",
             Command::Overview => "overview",
             Command::Expose(false) => "expose",
@@ -503,6 +507,7 @@ mod tests {
             Command::Wizard,
             Command::Expose(false),
             Command::Expose(true),
+            Command::Characters,
         ] {
             assert_eq!(
                 Command::parse(&format!("{}\n", c.to_line())),

@@ -125,7 +125,7 @@ components! {
     ] + [DesktopModes];
     "keys" => [
         key_toggle, key_launcher, key_hide, key_settings, key_lock, key_switch,
-        key_search, key_search_desktop, key_overview, key_expose, key_assistant, key_take, overview_command,
+        key_search, key_search_desktop, key_overview, key_expose, key_characters, key_assistant, key_take, overview_command,
         key_focus_bar, key_focus_dock, key_focus_notifications, key_focus_settings,
         key_force_quit, key_keyboard_access,
         key_leave, key_media, key_essentials, key_essentials_off,

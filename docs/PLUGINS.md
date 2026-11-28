@@ -88,6 +88,15 @@ fenêtres de l'espace en vignettes sans recouvrement (`src/expose.rs`, logique ;
 manque, dit au pied et dans `hyprdesk doctor`) ; frappe qui filtre, flèches,
 Entrée, glisser sur un espace de la rangée du haut pour y envoyer la fenêtre.
 
+**Emoji et symboles** (cœur, mode `:e` du lanceur ; pas un plugin) :
+`hyprdesk characters`, `keys.characters` (SUPER + CTRL + Space), menu
+« hyprdesk » de la barre. Grille par catégorie avec les récents, recherche
+par nom en français et en anglais, teintes de peau (`src/charview.rs`, données
+embarquées `assets/charview/chars.tsv` refaites par `scripts/charview-data.py`
+depuis Unicode et CLDR). Entrée colle dans la fenêtre active (`wl-copy` puis
+Contrôle-V, Contrôle-Maj-V dans un terminal), Maj + Entrée copie seulement ;
+`wl-clipboard` absent : dit au pied et dans `hyprdesk doctor`.
+
 ## 1. Paquets de réglages
 
 ### Contrat
