@@ -40,6 +40,9 @@ pub struct State {
     pub drag: Option<Drag>,
     /// Mise à l'échelle des applications relevée (MLG-372).
     pub scaling: Option<crate::scaling::Report>,
+    /// Dernière couleur demandée (écran, profondeur, préréglage), pour dire
+    /// quand Hyprland ou l'écran l'a refusée (MLG-373).
+    pub color_asked: Option<(String, u8, String)>,
 }
 
 /// Plan des écrans : échelle et décalages (px du plan ↔ px logiques).
@@ -146,6 +149,12 @@ pub enum Msg {
     ScalingLoaded(Box<crate::scaling::Report>),
     /// Mise à l'échelle homogène des applications (MLG-372), ou laissée à chacune.
     AppScaling(bool),
+    /// Profondeur de couleur de l'écran sélectionné, en bits (MLG-373).
+    ScreenBitdepth(u8),
+    /// Espace colorimétrique de l'écran sélectionné.
+    ScreenGamut(screens::Gamut),
+    /// Luminosité du contenu SDR quand l'écran est en HDR.
+    ScreenSdrBrightness(f32),
 }
 
 /// Relève la mise à l'échelle des applications, après `delay` (le temps que
@@ -853,6 +862,7 @@ impl App {
                 ),
             )
             .push(self.app_scaling_view(&s.name))
+            .push(self.screen_color_view(s))
             .push(small(
                 "Chaque changement s'applique tout de suite ; gardez-le, sinon l'affichage \
                  d'avant revient de lui-même. La disposition est écrite dans monitors.lua."
@@ -1352,6 +1362,9 @@ impl App {
         let Some((previous, _)) = self.screens_pending.take() else {
             return Task::none();
         };
+        if let Some(p) = self.panel.as_mut() {
+            p.screens.color_asked = None;
+        }
         self.screens = previous.clone();
         apply_screens(previous)
     }
@@ -1551,6 +1564,9 @@ impl App {
                 Task::batch([saved, self.scaling_apply()])
             }
             Msg::ScreensRevert => self.screens_revert(),
+            Msg::ScreenBitdepth(bits) => self.edit_color(|c| c.bitdepth = bits),
+            Msg::ScreenGamut(g) => self.edit_color(|c| c.set_gamut(g)),
+            Msg::ScreenSdrBrightness(v) => self.edit_color(|c| c.sdr_brightness = v),
         }
     }
 }
@@ -1604,6 +1620,176 @@ impl App {
             },
         )
         .chain(reload)
+    }
+
+    /// Change la couleur de l'écran sélectionné, appliquée à chaud avec le
+    /// même retour arrière que la disposition (MLG-373).
+    fn edit_color(&mut self, f: impl FnOnce(&mut screens::ColorMode)) -> Task<UiMsg> {
+        let Some(sel) = self.screen_sel() else {
+            return Task::none();
+        };
+        let Some(mut c) = self
+            .screens
+            .iter()
+            .find(|s| s.name == sel)
+            .map(|s| s.color.clone())
+        else {
+            return Task::none();
+        };
+        f(&mut c);
+        if let Some(p) = self.panel.as_mut() {
+            p.screens.color_asked = Some((sel, c.bitdepth, c.preset.clone()));
+        }
+        self.edit_selected(move |s| s.color = c)
+    }
+
+    /// Couleur de l'écran : profondeur, espace colorimétrique, luminosité SDR
+    /// en HDR ; un choix que Hyprland ou l'écran ne gèrent pas est dit, avec
+    /// sa raison, au lieu d'être proposé (MLG-373).
+    fn screen_color_view(&self, s: &Screen) -> Element<'_, UiMsg> {
+        use screens::Gamut;
+        let dim = self.ink().dim;
+        let note = |t: String| {
+            text(t)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim)
+        };
+        let c = &s.color;
+        let mut col = column![].spacing(10);
+        if !c.reported {
+            return col
+                .push(
+                    self.field(
+                        "Couleur",
+                        "",
+                        note(
+                            crate::i18n::tr(
+                                "Profondeur, gamme étendue et HDR indisponibles : cette version de \
+                         Hyprland ne donne pas la gestion des couleurs des écrans.",
+                            )
+                            .into(),
+                        ),
+                    ),
+                )
+                .into();
+        }
+        col = col.push(
+            self.field(
+                "Profondeur de couleur",
+                "",
+                row([8u8, 10].into_iter().map(|b| {
+                    self.focusable(
+                        radio(crate::tr!("{n} bits", n = b), b, Some(c.bitdepth), |v| {
+                            wrap(Msg::ScreenBitdepth(v))
+                        })
+                        .font(self.font),
+                    )
+                }))
+                .spacing(18),
+            ),
+        );
+        let offered: Vec<Gamut> = Gamut::ALL
+            .into_iter()
+            .filter(|g| c.unavailable(*g).is_none())
+            .collect();
+        let current = Gamut::of(&c.preset);
+        let mut gamut = column![].spacing(6);
+        if offered.len() > 1 || current.is_none_or(|g| !offered.contains(&g)) {
+            let radios = row(offered.iter().map(|g| {
+                self.focusable(
+                    radio(g.label(), *g, current, |v| wrap(Msg::ScreenGamut(v))).font(self.font),
+                )
+            }))
+            .spacing(18);
+            gamut = gamut.push(radios);
+        } else {
+            gamut = gamut.push(
+                text(Gamut::Srgb.label())
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0)),
+            );
+        }
+        if current.is_none() {
+            gamut = gamut.push(note(crate::tr!(
+                "Préréglage « {p} » posé hors de hyprdesk : gardé tel quel.",
+                p = c.preset
+            )));
+        }
+        for g in Gamut::ALL {
+            if let Some(why) = c.unavailable(g) {
+                gamut = gamut.push(note(crate::tr!(
+                    "{choix} indisponible : {raison}.",
+                    choix = g.label(),
+                    raison = why
+                )));
+            }
+        }
+        if crate::colors::icc_for(&s.name).is_some() {
+            gamut = gamut.push(note(
+                crate::i18n::tr(
+                    "Un profil ICC est choisi pour cet écran (Couleurs des écrans) : \
+                 Hyprland l'applique à la place de l'espace colorimétrique.",
+                )
+                .into(),
+            ));
+        }
+        col = col.push(self.field("Espace colorimétrique", "", gamut));
+        if c.hdr() {
+            let label = |v: f32| format!("{:.0} %", v * 100.0);
+            let mut steps: Vec<String> =
+                screens::SDR_BRIGHTNESS.iter().map(|v| label(*v)).collect();
+            if !steps.contains(&label(c.sdr_brightness)) {
+                steps.insert(0, label(c.sdr_brightness));
+            }
+            col = col.push(
+                self.field(
+                    "Luminosité SDR en HDR",
+                    "",
+                    column![
+                    self.choosable(
+                        pick_list(steps, Some(label(c.sdr_brightness)), move |l| {
+                            let v = screens::SDR_BRIGHTNESS
+                                .iter()
+                                .copied()
+                                .find(|v| label(*v) == l)
+                                .unwrap_or(1.0);
+                            wrap(Msg::ScreenSdrBrightness(v))
+                        })
+                        .font(self.font)
+                        .width(140),
+                    ),
+                    note(crate::i18n::tr(
+                        "Fenêtres et surfaces ordinaires (SDR) affichées sur l'écran en HDR.",
+                    ).into()),
+                ]
+                    .spacing(6),
+                ),
+            );
+        }
+        // Demande refusée : Hyprland a gardé l'état d'avant.
+        let asked = self
+            .panel
+            .as_ref()
+            .and_then(|p| p.screens.color_asked.as_ref())
+            .filter(|(n, ..)| *n == s.name);
+        if let Some((_, bits, preset)) = asked {
+            if *bits != c.bitdepth {
+                col = col.push(note(crate::tr!(
+                    "L'écran ou son pilote a refusé {n} bits : il reste en {m} bits.",
+                    n = bits,
+                    m = c.bitdepth
+                )));
+            } else if Gamut::of(preset) != Gamut::of(&c.preset) {
+                col = col.push(note(
+                    crate::i18n::tr(
+                        "Hyprland a refusé cet espace colorimétrique : l'écran garde le précédent.",
+                    )
+                    .into(),
+                ));
+            }
+        }
+        col.into()
     }
 
     /// Mise à l'échelle des applications, sous l'échelle de l'écran `name` :

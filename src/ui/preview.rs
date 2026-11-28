@@ -430,7 +430,11 @@ impl Preview {
         app.screens = crate::screens::parse(&serde_json::json!([
             { "name": "HDMI-A-2", "description": "ROG PG279Q", "width": 2560, "height": 1440,
               "refreshRate": 59.951, "x": 0, "y": 0, "scale": 1.0, "transform": 0,
-              "availableModes": ["2560x1440@59.95Hz", "1920x1080@60.00Hz"] },
+              "availableModes": ["2560x1440@59.95Hz", "1920x1080@60.00Hz"],
+              // Couleur et HDR (MLG-373) : un écran qui les gère.
+              "currentFormat": "XRGB2101010", "colorManagementPreset": "hdr",
+              "sdrBrightness": 1.2, "sdrSaturation": 1.0,
+              "hardwareDetails": { "hdr": true, "bt2020": true } },
             { "name": "DP-1", "description": "PX7 Prime", "width": 2560, "height": 1440,
               "refreshRate": 59.951, "x": 2560, "y": -560, "scale": 1.0, "transform": 1,
               "availableModes": ["2560x1440@59.95Hz", "2560x1440@165.00Hz"] },

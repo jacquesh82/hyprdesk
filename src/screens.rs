@@ -33,6 +33,165 @@ pub struct Screen {
     /// Écran recopié, ou vide.
     pub mirror: String,
     pub vrr: bool,
+    /// Couleur : profondeur, espace colorimétrique, HDR (MLG-373).
+    pub color: ColorMode,
+}
+
+/// Couleur d'un écran telle que Hyprland la sert (MLG-373), et ce que
+/// Hyprland et l'écran en gèrent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColorMode {
+    /// Bits par composante du format de sortie (8, 10).
+    pub bitdepth: u8,
+    /// Préréglage `cm` de Hyprland : `srgb`, `wide`, `edid`, `hdr`…
+    pub preset: String,
+    /// Luminosité et saturation du contenu SDR quand l'écran est en HDR.
+    pub sdr_brightness: f32,
+    pub sdr_saturation: f32,
+    /// Hyprland donne ces réglages (`colorManagementPreset` dans `monitors`) :
+    /// faux pour une version trop ancienne.
+    pub reported: bool,
+    /// Gestion des couleurs de Hyprland active (`render:cm_enabled`).
+    pub managed: bool,
+    /// L'écran annonce le HDR (PQ) et une gamme étendue (BT.2020) dans son EDID.
+    pub hdr_capable: bool,
+    pub wide_capable: bool,
+}
+
+impl Default for ColorMode {
+    fn default() -> Self {
+        Self {
+            bitdepth: 8,
+            preset: "srgb".into(),
+            sdr_brightness: 1.0,
+            sdr_saturation: 1.0,
+            reported: false,
+            managed: true,
+            hdr_capable: false,
+            wide_capable: false,
+        }
+    }
+}
+
+/// Espace colorimétrique proposé dans Réglages → Écrans.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gamut {
+    Srgb,
+    Wide,
+    Hdr,
+}
+
+impl Gamut {
+    pub const ALL: [Gamut; 3] = [Gamut::Srgb, Gamut::Wide, Gamut::Hdr];
+
+    /// Préréglage `cm` écrit pour ce choix.
+    pub fn preset(self) -> &'static str {
+        match self {
+            Gamut::Srgb => "srgb",
+            Gamut::Wide => "wide",
+            Gamut::Hdr => "hdr",
+        }
+    }
+
+    /// Choix correspondant à un préréglage relevé ; `None` pour un préréglage
+    /// posé ailleurs (`edid`, `dcip3`…), montré tel quel.
+    pub fn of(preset: &str) -> Option<Gamut> {
+        match preset {
+            "srgb" | "auto" | "" => Some(Gamut::Srgb),
+            "wide" => Some(Gamut::Wide),
+            "hdr" | "hdredid" => Some(Gamut::Hdr),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Gamut::Srgb => crate::i18n::tr("sRGB (standard)"),
+            Gamut::Wide => crate::i18n::tr("Gamme étendue (BT.2020)"),
+            Gamut::Hdr => crate::i18n::tr("HDR"),
+        }
+    }
+}
+
+/// Luminosités SDR proposées en HDR (1 = celle du SDR de référence).
+pub const SDR_BRIGHTNESS: [f32; 7] = [0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0];
+
+/// Bits par composante d'un format DRM (`XRGB8888`, `XRGB2101010`…).
+pub fn format_bits(format: &str) -> u8 {
+    if format.contains("2101010") {
+        10
+    } else if format.contains("16161616") {
+        16
+    } else {
+        8
+    }
+}
+
+impl ColorMode {
+    /// L'écran est en HDR.
+    pub fn hdr(&self) -> bool {
+        Gamut::of(&self.preset) == Some(Gamut::Hdr)
+    }
+
+    /// Ce choix est-il possible ? Sinon, la raison (pour l'interface).
+    pub fn unavailable(&self, g: Gamut) -> Option<&'static str> {
+        if g == Gamut::Srgb {
+            return None;
+        }
+        if !self.reported {
+            return Some(crate::i18n::tr(
+                "cette version de Hyprland ne donne pas la gestion des couleurs des écrans",
+            ));
+        }
+        if !self.managed {
+            return Some(crate::i18n::tr(
+                "gestion des couleurs coupée dans Hyprland (render:cm_enabled)",
+            ));
+        }
+        match g {
+            Gamut::Wide if !self.wide_capable => Some(crate::i18n::tr(
+                "l'écran n'annonce pas de gamme étendue (BT.2020) dans son EDID",
+            )),
+            Gamut::Hdr if !self.hdr_capable => Some(crate::i18n::tr(
+                "l'écran n'annonce pas le HDR dans son EDID",
+            )),
+            _ => None,
+        }
+    }
+
+    /// Champs de `hl.monitor` : seulement ce qui s'écarte du défaut de
+    /// Hyprland, pour qu'un écran jamais réglé garde sa ligne d'avant.
+    fn lua_fields(&self) -> Vec<String> {
+        let mut f = Vec::new();
+        if self.bitdepth != 8 {
+            f.push(format!("bitdepth = {}", self.bitdepth));
+        }
+        if !matches!(self.preset.as_str(), "srgb" | "") {
+            f.push(format!("cm = \"{}\"", ipc::lua_escape(&self.preset)));
+        }
+        let near = |v: f32| (v - 1.0).abs() < 0.005;
+        if !near(self.sdr_brightness) {
+            f.push(format!(
+                "sdrbrightness = {}",
+                scale_str(self.sdr_brightness)
+            ));
+        }
+        if !near(self.sdr_saturation) {
+            f.push(format!(
+                "sdrsaturation = {}",
+                scale_str(self.sdr_saturation)
+            ));
+        }
+        f
+    }
+
+    /// Choisit un espace colorimétrique ; le HDR demande 10 bits.
+    pub fn set_gamut(&mut self, g: Gamut) {
+        self.preset = g.preset().to_string();
+        if g == Gamut::Hdr && self.bitdepth < 10 {
+            self.bitdepth = 10;
+        }
+    }
 }
 
 /// Côté où se place un écran par rapport à un autre.
@@ -150,6 +309,7 @@ impl Screen {
             f.push(format!("mirror = {}", q(&self.mirror)));
         }
         f.push(format!("vrr = {}", u8::from(self.vrr)));
+        f.extend(self.color.lua_fields());
         // Profil ICC choisi dans Réglages → Couleurs des écrans.
         if let Some(icc) = crate::colors::icc_for(&self.name) {
             f.push(format!("icc = {}", q(&icc)));
@@ -211,15 +371,48 @@ pub fn parse(v: &Value) -> Vec<Screen> {
                     mirror.to_string()
                 },
                 vrr: m["vrr"].as_bool().unwrap_or(false),
+                color: parse_color(m),
                 name,
             })
         })
         .collect()
 }
 
+/// Couleur d'un écran de `j/monitors` (MLG-373).
+fn parse_color(m: &Value) -> ColorMode {
+    let d = ColorMode::default();
+    let Some(preset) = m["colorManagementPreset"].as_str() else {
+        return d;
+    };
+    let hw = &m["hardwareDetails"];
+    ColorMode {
+        bitdepth: m["currentFormat"].as_str().map_or(8, format_bits),
+        preset: preset.to_string(),
+        sdr_brightness: m["sdrBrightness"].as_f64().unwrap_or(1.0) as f32,
+        sdr_saturation: m["sdrSaturation"].as_f64().unwrap_or(1.0) as f32,
+        reported: true,
+        managed: true,
+        hdr_capable: hw["hdr"].as_bool().unwrap_or(false),
+        wide_capable: hw["bt2020"].as_bool().unwrap_or(false),
+    }
+}
+
 /// Écrans détectés, désactivés compris.
 pub fn detect() -> Result<Vec<Screen>, ipc::IpcError> {
-    Ok(parse(&ipc::query_json("monitors all")?))
+    let mut list = parse(&ipc::query_json("monitors all")?);
+    // Gestion des couleurs coupée : ni gamme étendue ni HDR.
+    let managed = ipc::query_json("getoption render:cm_enabled")
+        .ok()
+        .and_then(|v| {
+            v["bool"]
+                .as_bool()
+                .or_else(|| v["int"].as_i64().map(|i| i != 0))
+        })
+        .unwrap_or(true);
+    for s in &mut list {
+        s.color.managed = managed;
+    }
+    Ok(list)
 }
 
 /// Applique une disposition à chaud.
@@ -651,6 +844,83 @@ mod tests {
         assert!(!overlapping(&l));
         l[0].x = 100;
         assert!(overlapping(&l));
+    }
+
+    /// Écran d'une version récente de Hyprland, avec sa couleur.
+    fn couleur(format: &str, preset: &str, hdr: bool, bt2020: bool) -> Screen {
+        let json = serde_json::json!([
+            { "name": "DP-3", "description": "OLED", "width": 3840, "height": 2160,
+              "refreshRate": 120.0, "x": 0, "y": 0, "scale": 1.5, "transform": 0,
+              "disabled": false, "mirrorOf": "none", "vrr": false,
+              "currentFormat": format, "colorManagementPreset": preset,
+              "sdrBrightness": 1.2, "sdrSaturation": 1, "sdrMinLuminance": 0.2,
+              "sdrMaxLuminance": 80,
+              "hardwareDetails": { "backend": "drm", "hdr": hdr, "chroma": true,
+                                   "bt2020": bt2020, "vrrCapable": true } }
+        ]);
+        parse(&json).remove(0)
+    }
+
+    #[test]
+    fn couleur_relevee() {
+        assert_eq!(format_bits("XRGB8888"), 8);
+        assert_eq!(format_bits("XRGB2101010"), 10);
+        assert_eq!(format_bits("XBGR2101010"), 10);
+        assert_eq!(format_bits("XBGR16161616F"), 16);
+        let s = couleur("XRGB2101010", "hdr", true, true);
+        assert_eq!(s.color.bitdepth, 10);
+        assert!(s.color.reported && s.color.hdr());
+        assert!((s.color.sdr_brightness - 1.2).abs() < 1e-6);
+        assert!(s.color.hdr_capable && s.color.wide_capable);
+        // Version de Hyprland sans ces champs : rien de relevé.
+        let ancien = bureau();
+        assert!(!ancien[0].color.reported);
+        assert_eq!(ancien[0].color, ColorMode::default());
+    }
+
+    #[test]
+    fn couleur_dans_monitors_lua() {
+        // Écran jamais réglé : sa ligne ne change pas.
+        let s = couleur("XRGB8888", "srgb", false, false);
+        assert!(!s.lua().contains("bitdepth"));
+        assert!(!s.lua().contains("cm ="));
+        // sdrbrightness relevé à 1,2 mais hors HDR : écrit quand même (état réel).
+        assert!(s.lua().contains("sdrbrightness = 1.2"));
+        let mut s = couleur("XRGB8888", "srgb", true, true);
+        s.color.sdr_brightness = 1.0;
+        s.color.set_gamut(Gamut::Hdr);
+        assert_eq!(s.color.bitdepth, 10, "le HDR demande 10 bits");
+        assert!(
+            s.lua()
+                .ends_with(r#"vrr = 0, bitdepth = 10, cm = "hdr" })"#),
+            "{}",
+            s.lua()
+        );
+        s.color.sdr_brightness = 1.6;
+        assert!(s.lua().contains(r#"cm = "hdr", sdrbrightness = 1.6 })"#));
+        // Retour en sRGB : la profondeur choisie reste.
+        s.color.set_gamut(Gamut::Srgb);
+        assert!(s.lua().contains("bitdepth = 10") && !s.lua().contains("cm ="));
+    }
+
+    #[test]
+    fn couleur_choix_et_raisons() {
+        let s = couleur("XRGB8888", "srgb", false, false);
+        assert_eq!(s.color.unavailable(Gamut::Srgb), None);
+        assert!(s.color.unavailable(Gamut::Wide).is_some());
+        assert!(s.color.unavailable(Gamut::Hdr).is_some());
+        let mut s = couleur("XRGB8888", "srgb", true, true);
+        assert_eq!(s.color.unavailable(Gamut::Hdr), None);
+        assert_eq!(s.color.unavailable(Gamut::Wide), None);
+        s.color.managed = false;
+        assert!(s.color.unavailable(Gamut::Hdr).is_some());
+        // Préréglage posé ailleurs : montré tel quel, gardé dans la ligne.
+        let s = couleur("XRGB8888", "edid", false, false);
+        assert_eq!(Gamut::of(&s.color.preset), None);
+        assert!(s.lua().contains(r#"cm = "edid""#));
+        assert_eq!(Gamut::of("hdredid"), Some(Gamut::Hdr));
+        let ancien = &bureau()[0];
+        assert!(ancien.color.unavailable(Gamut::Hdr).is_some());
     }
 
     #[test]
