@@ -671,6 +671,29 @@ pub fn children<'a>(nodes: &'a [Node], dir: &Path) -> Vec<&'a Node> {
     v
 }
 
+/// Dossier où commence le parcours d'un instantané : le dossier personnel
+/// s'il y est (cas courant), sinon le premier dossier sauvegardé.
+pub fn browse_root(snapshot: &Snapshot, home: &Path) -> PathBuf {
+    let paths: Vec<PathBuf> = snapshot.paths.iter().map(PathBuf::from).collect();
+    if paths.is_empty() || paths.iter().any(|p| home.starts_with(p)) {
+        return home.to_path_buf();
+    }
+    paths[0].clone()
+}
+
+/// Dossier parent dans le parcours, sans remonter au-dessus de `root`.
+pub fn browse_up(dir: &Path, root: &Path) -> Option<PathBuf> {
+    if dir == root || !dir.starts_with(root) {
+        return None;
+    }
+    dir.parent().map(Path::to_path_buf)
+}
+
+/// Instantanés du plus récent au plus ancien, les `limit` premiers.
+pub fn recent_first(list: &[Snapshot], limit: usize) -> Vec<(usize, &Snapshot)> {
+    list.iter().enumerate().rev().take(limit).collect()
+}
+
 /// Sens d'un code de sortie de restic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exit {
@@ -1608,6 +1631,53 @@ mod tests {
         let dest = disk_destination(Path::new("/run/media/jacques/Mon Disque"));
         assert_eq!(dest, "/run/media/jacques/Mon Disque/hyprdesk-sauvegarde");
         assert!(Destination::parse(&dest, &home()).unwrap().removable());
+    }
+
+    fn snap(id: &str, time: &str, paths: &[&str]) -> Snapshot {
+        Snapshot {
+            id: id.into(),
+            short_id: id.into(),
+            time: DateTime::parse_from_rfc3339(time).unwrap(),
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+            hostname: "poste".into(),
+            files: 0,
+            bytes: 0,
+        }
+    }
+
+    #[test]
+    fn parcours_d_un_instantane() {
+        let h = home();
+        let s = snap("a", "2026-11-28T18:04:00+01:00", &["/home/u"]);
+        assert_eq!(browse_root(&s, &h), h);
+        // Dossiers choisis hors du dossier personnel : le premier.
+        let s = snap(
+            "b",
+            "2026-11-28T18:04:00+01:00",
+            &["/srv/photos", "/srv/docs"],
+        );
+        assert_eq!(browse_root(&s, &h), PathBuf::from("/srv/photos"));
+        // Dossier personnel sous un dossier sauvegardé (« / »).
+        let s = snap("c", "2026-11-28T18:04:00+01:00", &["/"]);
+        assert_eq!(browse_root(&s, &h), h);
+        // Remonter, jamais au-dessus du départ.
+        assert_eq!(
+            browse_up(Path::new("/home/u/Documents/a"), &h),
+            Some(PathBuf::from("/home/u/Documents"))
+        );
+        assert_eq!(browse_up(&h, &h), None);
+        assert_eq!(browse_up(Path::new("/etc"), &h), None);
+        // Du plus récent au plus ancien, rang d'origine gardé.
+        let list = vec![
+            snap("1", "2026-11-26T10:00:00+01:00", &[]),
+            snap("2", "2026-11-27T10:00:00+01:00", &[]),
+            snap("3", "2026-11-28T10:00:00+01:00", &[]),
+        ];
+        let r: Vec<(usize, &str)> = recent_first(&list, 2)
+            .into_iter()
+            .map(|(i, s)| (i, s.id.as_str()))
+            .collect();
+        assert_eq!(r, vec![(2, "3"), (1, "2")]);
     }
 
     #[test]

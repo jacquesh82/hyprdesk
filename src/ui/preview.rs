@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 208] = [
+const SCENES: [&str; 209] = [
     "desktop",
     "typography",
     "icons",
@@ -262,6 +262,8 @@ const SCENES: [&str; 208] = [
     // Réglages → Sauvegarde (MLG-374) : disque externe choisi, copie d'il y
     // a 12 min, un second disque branché.
     "sauvegarde",
+    // Réglages → Sauvegarde : une copie parcourue, un fichier supprimé depuis.
+    "sauvegarde-restaurer",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -1105,7 +1107,7 @@ impl Preview {
             "clavier-souris" | "acces-clavier" => Some("input"),
             "ecran-connexion" => Some("login"),
             "mots-de-passe" => Some("passwords"),
-            "sauvegarde" => Some("backup"),
+            "sauvegarde" | "sauvegarde-restaurer" => Some("backup"),
             "ia-services" | "smartui" => Some("assistant"),
             "a-propos" => Some("about"),
             "raccourcis" | "raccourcis-essentiels" => Some("keys"),
@@ -2053,7 +2055,7 @@ impl Preview {
             });
         }
         // Sauvegarde : dépôt sur un disque externe, à jour, un second disque.
-        if SCENES[self.scene] == "sauvegarde" {
+        if matches!(SCENES[self.scene], "sauvegarde" | "sauvegarde-restaurer") {
             let disk = std::path::PathBuf::from("/run/media/jacques/Sauvegardes");
             Arc::make_mut(&mut self.app.cfg)
                 .general
@@ -2083,6 +2085,43 @@ impl Preview {
                     summary: crate::backup::Summary::UpToDate { last },
                     foreign_repo: false,
                 };
+                if SCENES[self.scene] == "sauvegarde-restaurer" {
+                    use crate::backup::{Node, NodeKind, Snapshot};
+                    let home = std::path::PathBuf::from("/home/jacques");
+                    let snaps: Vec<Snapshot> = (0..30)
+                        .map(|i| Snapshot {
+                            id: format!("{i:08x}"),
+                            short_id: format!("{i:08x}"),
+                            time: chrono::DateTime::from_timestamp(last - (29 - i) * 3600, 0)
+                                .unwrap_or_default()
+                                .fixed_offset(),
+                            paths: vec![home.to_string_lossy().into_owned()],
+                            hostname: "poste".into(),
+                            files: 120_000,
+                            bytes: 0,
+                        })
+                        .collect();
+                    let docs = home.join("Documents");
+                    let node = |name: &str, kind: NodeKind, size: u64| Node {
+                        name: name.into(),
+                        kind,
+                        path: docs.join(name),
+                        size,
+                        mtime: None,
+                    };
+                    let b = &mut p.backup;
+                    b.snapshot = snaps.last().cloned();
+                    b.snapshots = Some(snaps);
+                    b.root = home;
+                    b.dir = docs.clone();
+                    b.nodes = Some(vec![
+                        (node("Factures", NodeKind::Dir, 0), true),
+                        (node("Projets", NodeKind::Dir, 0), true),
+                        (node("contrat.pdf", NodeKind::File, 412_000), true),
+                        (node("rapport.odt", NodeKind::File, 1_830_000), false),
+                    ]);
+                    b.restored = Some(docs.join("notes (sauvegarde du 2026-11-28 18h04).md"));
+                }
             }
         }
         // Mots de passe : coffre ouvert, gnome-keyring encore là, reprise à confirmer.

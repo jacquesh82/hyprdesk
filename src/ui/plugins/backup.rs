@@ -116,7 +116,25 @@ pub struct State {
     pub new_password: Option<String>,
     /// Résultat de la dernière action : (réussi, message).
     pub outcome: Option<(bool, String)>,
+    /// Restauration : copies du dépôt (`None` : pas encore lues).
+    pub snapshots: Option<Vec<backup::Snapshot>>,
+    /// Toutes les copies montrées (sinon les plus récentes).
+    pub all_snapshots: bool,
+    /// Copie parcourue, son dossier de départ et le dossier affiché.
+    pub snapshot: Option<backup::Snapshot>,
+    pub root: PathBuf,
+    pub dir: PathBuf,
+    /// Contenu du dossier affiché, et si chaque élément existe encore sur
+    /// le disque (`None` : lecture en cours).
+    pub nodes: Option<Vec<(backup::Node, bool)>>,
+    /// Lecture du dépôt ou restauration en cours.
+    pub reading: bool,
+    /// Dernier élément restauré.
+    pub restored: Option<PathBuf>,
 }
+
+/// Copies montrées avant « Toutes les copies ».
+const RECENT: usize = 12;
 
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -142,6 +160,53 @@ pub enum Msg {
     Draft(Field, String),
     Apply,
     Rescheduled(Result<String, String>),
+    /// Lit les copies du dépôt.
+    LoadSnapshots,
+    Snapshots(Result<Vec<backup::Snapshot>, String>),
+    AllSnapshots,
+    /// Parcourt la copie de ce rang (dans `snapshots`).
+    OpenSnapshot(usize),
+    CloseSnapshot,
+    Browse(PathBuf),
+    Listed(PathBuf, Result<Vec<(backup::Node, bool)>, String>),
+    /// Restaure cet élément de la copie parcourue, à côté de l'original.
+    Restore(PathBuf),
+    Restored(Result<PathBuf, String>),
+    /// Ouvre le dossier qui contient l'élément restauré.
+    Reveal(PathBuf),
+}
+
+/// Oublie le parcours (destination changée : un autre dépôt).
+fn forget_browse(s: &mut State) {
+    s.snapshots = None;
+    s.all_snapshots = false;
+    s.snapshot = None;
+    s.nodes = None;
+    s.reading = false;
+    s.restored = None;
+}
+
+/// Lit le contenu de `dir` dans la copie, hors du fil de l'interface.
+fn list_dir(o: backup::Options, snapshot: String, dir: PathBuf) -> Task<UiMsg> {
+    let at = dir.clone();
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                backup::list(&o, &snapshot, &dir).map(|nodes| {
+                    nodes
+                        .into_iter()
+                        .map(|n| {
+                            let here = std::fs::symlink_metadata(&n.path).is_ok();
+                            (n, here)
+                        })
+                        .collect()
+                })
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))
+        },
+        move |r| wrap(Msg::Listed(at.clone(), r)),
+    )
 }
 
 /// Valeurs d'un réglage à liste, telles que la page les montre.
@@ -281,6 +346,11 @@ impl App {
         )?;
         let saved = self.commit();
         let after = backup::options(&self.cfg.general);
+        if before.destination.trim() != after.destination.trim()
+            && let Some(p) = self.panel.as_mut()
+        {
+            forget_browse(&mut p.backup);
+        }
         let mut tasks = vec![saved];
         if backup::needs_reschedule(&before, &after) {
             if let Some(p) = self.panel.as_mut() {
@@ -291,6 +361,198 @@ impl App {
             tasks.push(load(self));
         }
         Ok(Task::batch(tasks))
+    }
+
+    /// Restauration : les copies par date, le parcours d'une copie, la
+    /// restauration d'un élément à côté de l'original.
+    fn backup_restore_section<'a>(&'a self, st: &'a State, ready: bool) -> Element<'a, UiMsg> {
+        let g = &self.cfg.general;
+        let fg = color(g.theme.fg, 1.0);
+        let dim = self.ink().dim;
+        let warn = crate::ui::tone::warning();
+        let font = self.font;
+        let small = move |t: String, c: Color| -> Element<'a, UiMsg> {
+            text(t)
+                .font(font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(c)
+                .into()
+        };
+        let mut col = column![self.section("Restaurer")].spacing(10);
+        if !ready {
+            col = col.push(small(
+                crate::i18n::tr(
+                    "Les copies se parcourent une fois la destination choisie et le dépôt prêt.",
+                )
+                .to_string(),
+                dim,
+            ));
+            return col.into();
+        }
+        if let Some(r) = &st.restored {
+            col = col.push(
+                row![
+                    small(crate::tr!("Restauré : {p}", p = r.display()), fg),
+                    self.backup_button("Montrer", Some(Msg::Reveal(r.clone()))),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .wrap(),
+            );
+        }
+        let Some(list) = &st.snapshots else {
+            col = col.push(small(
+                crate::i18n::tr(
+                    "Retrouvez un fichier ou un dossier tel qu'il était à une date : il revient à côté de l'original, qui n'est pas touché.",
+                )
+                .to_string(),
+                dim,
+            ));
+            col = col.push(if st.reading {
+                small(crate::i18n::tr("Lecture des copies…").to_string(), dim)
+            } else {
+                self.backup_button("Parcourir les copies", Some(Msg::LoadSnapshots))
+            });
+            return col.into();
+        };
+        // À l'heure locale (une copie faite ailleurs garde son instant).
+        let date = |s: &backup::Snapshot| {
+            s.time
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        };
+        let Some(snap) = &st.snapshot else {
+            if list.is_empty() {
+                col = col.push(small(
+                    crate::i18n::tr("Aucune copie encore.").to_string(),
+                    dim,
+                ));
+                return col.into();
+            }
+            let now = chrono::Utc::now().timestamp();
+            let limit = if st.all_snapshots { list.len() } else { RECENT };
+            for (i, s) in backup::recent_first(list, limit) {
+                col = col.push(
+                    row![
+                        text(date(s))
+                            .font(font)
+                            .size(crate::ui::tokens::ts(13.0))
+                            .color(fg),
+                        small(backup::ago_text(now - s.time.timestamp()), dim),
+                        iced::widget::Space::new().width(Length::Fill),
+                        self.backup_button("Parcourir", Some(Msg::OpenSnapshot(i))),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                );
+            }
+            if list.len() > limit {
+                col = col.push(self.backup_button_owned(
+                    crate::tr!("Toutes les copies ({n})", n = list.len()),
+                    Some(Msg::AllSnapshots),
+                ));
+            }
+            return col.into();
+        };
+        // Une copie parcourue.
+        col = col.push(
+            row![
+                text(crate::tr!("Copie du {d}", d = date(snap)))
+                    .font(font)
+                    .size(crate::ui::tokens::ts(13.0))
+                    .color(fg),
+                iced::widget::Space::new().width(Length::Fill),
+                self.backup_button("Autres copies", Some(Msg::CloseSnapshot)),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+        let up = backup::browse_up(&st.dir, &st.root);
+        col = col.push(
+            text(st.dir.to_string_lossy().into_owned())
+                .font(font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
+        );
+        col = col.push(
+            row![
+                self.backup_button("Dossier parent", up.map(Msg::Browse)),
+                self.backup_button(
+                    "Restaurer ce dossier",
+                    // Le dossier de départ (le dossier personnel) : trop gros
+                    // pour revenir d'un bloc à côté de lui-même.
+                    (!st.reading && st.dir != st.root).then(|| Msg::Restore(st.dir.clone())),
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .wrap(),
+        );
+        let Some(nodes) = &st.nodes else {
+            col = col.push(small(crate::i18n::tr("Lecture…").to_string(), dim));
+            return col.into();
+        };
+        if nodes.is_empty() {
+            col = col.push(small(crate::i18n::tr("Dossier vide.").to_string(), dim));
+        }
+        for (n, here) in nodes {
+            let is_dir = n.kind == backup::NodeKind::Dir;
+            let name: Element<'_, UiMsg> = if is_dir {
+                self.focusable(
+                    button(
+                        text(format!("{}/", n.name))
+                            .font(font)
+                            .size(crate::ui::tokens::ts(13.0)),
+                    )
+                    .padding([2, 0])
+                    .style(move |_, status| button::Style {
+                        background: None,
+                        text_color: if matches!(status, button::Status::Hovered) {
+                            color(g.theme.accent, 1.0)
+                        } else {
+                            fg
+                        },
+                        ..Default::default()
+                    })
+                    .on_press(wrap(Msg::Browse(n.path.clone()))),
+                )
+            } else {
+                text(n.name.clone())
+                    .font(font)
+                    .size(crate::ui::tokens::ts(13.0))
+                    .color(fg)
+                    .into()
+            };
+            let mut line = row![name].spacing(10).align_y(Alignment::Center);
+            if !is_dir {
+                line = line.push(small(backup::size_text(n.size), dim));
+            }
+            if !here {
+                line = line.push(small(crate::i18n::tr("supprimé depuis").to_string(), warn));
+            }
+            line = line.push(iced::widget::Space::new().width(Length::Fill));
+            line = line.push(self.backup_button(
+                "Restaurer",
+                (!st.reading).then(|| Msg::Restore(n.path.clone())),
+            ));
+            col = col.push(line);
+        }
+        col.into()
+    }
+
+    fn backup_button_owned<'a>(&self, label: String, msg: Option<Msg>) -> Element<'a, UiMsg> {
+        let on = msg.is_some();
+        self.focusable_when(
+            button(
+                text(label)
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0)),
+            )
+            .padding([6, 14])
+            .on_press_maybe(msg.map(wrap)),
+            on,
+        )
     }
 
     pub(in crate::ui) fn backup_page(&self) -> Element<'_, UiMsg> {
@@ -405,6 +667,11 @@ impl App {
             && pr.availability != Some(Availability::DiskAbsent);
         col =
             col.push(self.backup_button("Sauvegarder maintenant", can_run.then_some(Msg::RunNow)));
+
+        // — Restaurer —
+        col = col.push(
+            self.backup_restore_section(st, dest.is_some() && pr.restic.is_some() && pr.password),
+        );
 
         // — Destination —
         col = col.push(self.section("Destination"));
@@ -819,6 +1086,141 @@ impl App {
                 }
                 Task::batch([saved, load(self)])
             }
+            Msg::LoadSnapshots => {
+                let o = backup::options(&self.cfg.general);
+                let Some(p) = self.panel.as_mut() else {
+                    return Task::none();
+                };
+                p.backup.reading = true;
+                p.backup.outcome = None;
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || backup::snapshots(&o))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    |r| wrap(Msg::Snapshots(r)),
+                )
+            }
+            Msg::Snapshots(r) => {
+                let Some(p) = self.panel.as_mut() else {
+                    return Task::none();
+                };
+                p.backup.reading = false;
+                match r {
+                    Ok(list) => p.backup.snapshots = Some(list),
+                    Err(e) => p.backup.outcome = Some((false, e)),
+                }
+                Task::none()
+            }
+            Msg::AllSnapshots => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.backup.all_snapshots = true;
+                }
+                Task::none()
+            }
+            Msg::OpenSnapshot(i) => {
+                let o = backup::options(&self.cfg.general);
+                let Some(p) = self.panel.as_mut() else {
+                    return Task::none();
+                };
+                let Some(snap) = p.backup.snapshots.as_ref().and_then(|l| l.get(i)).cloned() else {
+                    return Task::none();
+                };
+                let root = backup::browse_root(&snap, &backup::home());
+                p.backup.root = root.clone();
+                p.backup.dir = root.clone();
+                p.backup.nodes = None;
+                let id = snap.id.clone();
+                p.backup.snapshot = Some(snap);
+                list_dir(o, id, root)
+            }
+            Msg::CloseSnapshot => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.backup.snapshot = None;
+                    p.backup.nodes = None;
+                }
+                Task::none()
+            }
+            Msg::Browse(dir) => {
+                let o = backup::options(&self.cfg.general);
+                let Some(p) = self.panel.as_mut() else {
+                    return Task::none();
+                };
+                let Some(id) = p.backup.snapshot.as_ref().map(|s| s.id.clone()) else {
+                    return Task::none();
+                };
+                p.backup.dir = dir.clone();
+                p.backup.nodes = None;
+                list_dir(o, id, dir)
+            }
+            Msg::Listed(dir, r) => {
+                let Some(p) = self.panel.as_mut() else {
+                    return Task::none();
+                };
+                // Réponse d'un dossier quitté entre-temps : ignorée.
+                if p.backup.dir != dir {
+                    return Task::none();
+                }
+                match r {
+                    Ok(nodes) => p.backup.nodes = Some(nodes),
+                    Err(e) => {
+                        p.backup.nodes = Some(Vec::new());
+                        p.backup.outcome = Some((false, e));
+                    }
+                }
+                Task::none()
+            }
+            Msg::Restore(path) => {
+                let o = backup::options(&self.cfg.general);
+                let Some(p) = self.panel.as_mut() else {
+                    return Task::none();
+                };
+                let Some(snap) = p.backup.snapshot.clone() else {
+                    return Task::none();
+                };
+                p.backup.reading = true;
+                p.backup.outcome = None;
+                p.backup.restored = None;
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || backup::restore(&o, &snap, &path))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    |r| wrap(Msg::Restored(r)),
+                )
+            }
+            Msg::Restored(r) => {
+                let o = backup::options(&self.cfg.general);
+                let Some(p) = self.panel.as_mut() else {
+                    return Task::none();
+                };
+                p.backup.reading = false;
+                match r {
+                    Ok(dest) => {
+                        p.backup.restored = Some(dest);
+                        // L'élément restauré existe maintenant : relu.
+                        match p.backup.snapshot.as_ref().map(|s| s.id.clone()) {
+                            Some(id) => list_dir(o, id, p.backup.dir.clone()),
+                            None => Task::none(),
+                        }
+                    }
+                    Err(e) => {
+                        p.backup.outcome = Some((false, e));
+                        Task::none()
+                    }
+                }
+            }
+            Msg::Reveal(path) => {
+                let dir = path.parent().map(PathBuf::from).unwrap_or(path);
+                if !cfg!(test)
+                    && let Err(e) = crate::launch::open_path(&dir)
+                {
+                    tracing::warn!("{}", crate::tr!("sauvegarde : {e}", e = e));
+                }
+                Task::none()
+            }
             Msg::Rescheduled(r) => {
                 if let Some(p) = self.panel.as_mut() {
                     p.backup.busy = false;
@@ -836,6 +1238,119 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn app() -> App {
+        let mut app = App::boot_with(
+            PathBuf::from("/tmp/hyprdesk-backup-ui-tests/config.lua"),
+            true,
+        )
+        .0;
+        let mut p = super::super::super::panel::Panel::new(iced::window::Id::unique());
+        p.tab = INFO.id;
+        app.panel = Some(p);
+        init_fields(&mut app);
+        app
+    }
+
+    fn st(app: &App) -> &State {
+        &app.panel.as_ref().unwrap().backup
+    }
+
+    fn snap(id: &str, time: &str) -> backup::Snapshot {
+        backup::Snapshot {
+            id: id.into(),
+            short_id: id.into(),
+            time: chrono::DateTime::parse_from_rfc3339(time).unwrap(),
+            paths: vec![backup::home().to_string_lossy().into_owned()],
+            hostname: "poste".into(),
+            files: 3,
+            bytes: 10,
+        }
+    }
+
+    fn node(path: &std::path::Path, kind: backup::NodeKind) -> backup::Node {
+        backup::Node {
+            name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            kind,
+            path: path.to_path_buf(),
+            size: 5,
+            mtime: None,
+        }
+    }
+
+    #[test]
+    fn parcours_d_une_copie() {
+        let mut a = app();
+        let home = backup::home();
+        let _ = a.backup_update(Msg::Snapshots(Ok(vec![
+            snap("ancienne", "2026-11-27T10:00:00+01:00"),
+            snap("recente", "2026-11-28T18:00:00+01:00"),
+        ])));
+        assert_eq!(st(&a).snapshots.as_ref().map(Vec::len), Some(2));
+        let _ = a.backup_update(Msg::OpenSnapshot(1));
+        assert_eq!(st(&a).snapshot.as_ref().unwrap().id, "recente");
+        assert_eq!(st(&a).root, home);
+        assert_eq!(st(&a).dir, home);
+        assert!(st(&a).nodes.is_none(), "lecture en cours");
+        // Réponse d'un autre dossier : ignorée.
+        let docs = home.join("Documents");
+        let _ = a.backup_update(Msg::Listed(docs.clone(), Ok(Vec::new())));
+        assert!(st(&a).nodes.is_none());
+        let _ = a.backup_update(Msg::Listed(
+            home.clone(),
+            Ok(vec![(node(&docs, backup::NodeKind::Dir), true)]),
+        ));
+        assert_eq!(st(&a).nodes.as_ref().map(Vec::len), Some(1));
+        let _ = a.backup_update(Msg::Browse(docs.clone()));
+        assert_eq!(st(&a).dir, docs);
+        assert!(st(&a).nodes.is_none());
+        // La page se dessine à chaque étape.
+        let _ = a.backup_page();
+        let _ = a.backup_update(Msg::Restored(Ok(home.join("Documents/a (copie).txt"))));
+        assert!(st(&a).restored.is_some());
+        let _ = a.backup_update(Msg::Restored(Err("disque absent".into())));
+        assert_eq!(st(&a).outcome, Some((false, "disque absent".into())));
+        let _ = a.backup_update(Msg::CloseSnapshot);
+        assert!(st(&a).snapshot.is_none());
+        let _ = a.backup_page();
+    }
+
+    #[test]
+    fn destination_choisie() {
+        let mut a = app();
+        let _ = a.backup_update(Msg::Snapshots(Ok(vec![snap(
+            "x",
+            "2026-11-28T18:00:00+01:00",
+        )])));
+        let disk = PathBuf::from("/run/media/u/Disque");
+        let _ = a.backup_update(Msg::UseDisk(disk.clone()));
+        assert_eq!(
+            crate::design_options::choice(&a.cfg.general, "backup.destination"),
+            backup::disk_destination(&disk)
+        );
+        // Un autre dépôt : le parcours de l'ancien est oublié.
+        assert!(st(&a).snapshots.is_none());
+        assert!(st(&a).busy, "minuteur à refaire");
+        let _ = a.backup_update(Msg::Rescheduled(Ok("ok".into())));
+        assert!(!st(&a).busy);
+        // Chemin relatif refusé, rien de changé.
+        let _ = a.backup_update(Msg::DestDraft("relatif/x".into()));
+        let _ = a.backup_update(Msg::DestApply);
+        assert!(matches!(st(&a).outcome, Some((false, _))));
+        assert_eq!(
+            crate::design_options::choice(&a.cfg.general, "backup.destination"),
+            backup::disk_destination(&disk)
+        );
+        // Rétention : nombre attendu.
+        let _ = a.backup_update(Msg::Draft(Field::KeepDaily, "beaucoup".into()));
+        let _ = a.backup_update(Msg::Apply);
+        assert!(matches!(st(&a).outcome, Some((false, _))));
+        let _ = a.backup_update(Msg::Draft(Field::KeepDaily, "7".into()));
+        let _ = a.backup_update(Msg::Apply);
+        assert_eq!(backup::options(&a.cfg.general).keep.daily, 7);
+        let _ = a.backup_update(Msg::DestClear);
+        assert!(backup::options(&a.cfg.general).destination.is_empty());
+    }
 
     #[test]
     fn listes_montrees() {
