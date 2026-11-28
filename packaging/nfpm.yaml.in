@@ -39,6 +39,26 @@ contents:
     dst: /usr/bin/hyprdesk-theme-engine
     file_info:
       mode: 0755
+  # Backend de portail (MLG-384) : le socle tient le nom du backend sur le
+  # bus de session, activé par D-Bus ou supervisé par systemd.
+  - src: "@STAGE@/usr/bin/hyprdesk-portal"
+    dst: /usr/bin/hyprdesk-portal
+    file_info:
+      mode: 0755
+  # Déclaration du backend auprès du portail, son activation D-Bus et son
+  # unité systemd utilisateur.
+  - src: "@STAGE@/usr/share/xdg-desktop-portal/portals/hyprdesk.portal"
+    dst: /usr/share/xdg-desktop-portal/portals/hyprdesk.portal
+    file_info:
+      mode: 0644
+  - src: "@STAGE@/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service"
+    dst: /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service
+    file_info:
+      mode: 0644
+  - src: "@STAGE@/usr/lib/systemd/user/hyprdesk-portal.service"
+    dst: /usr/lib/systemd/user/hyprdesk-portal.service
+    file_info:
+      mode: 0644
   # Unit systemd utilisateur : ExecStart sur /usr/bin (la version de
   # scripts/install.sh vise ~/.local/bin).
   - src: "@STAGE@/usr/lib/systemd/user/hyprdesk.service"

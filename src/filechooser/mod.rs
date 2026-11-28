@@ -17,8 +17,8 @@
 //! fichier `hyprdesk.portal` et du service D-Bus ([`portal_file`],
 //! [`dbus_service`]).
 //!
-//! Le service D-Bus est dans [`bus`] (tenu par le démon) ; la carte, dans
-//! `ui/filechooser.rs`.
+//! Le service D-Bus est dans [`bus`] (tenu par le socle `hyprdesk-portal`,
+//! MLG-384) ; la carte, dans `ui/filechooser.rs`.
 
 pub mod bus;
 
@@ -768,19 +768,21 @@ pub fn mounts(mountinfo: &str, user: &str) -> Vec<Mount> {
 
 // --- Installation ----------------------------------------------------------------
 
-/// Texte de `/usr/share/xdg-desktop-portal/portals/hyprdesk.portal`.
+/// Texte de `/usr/share/xdg-desktop-portal/portals/hyprdesk.portal`. Le nom
+/// du backend et son `UseIn` ; sans interface servie pour l'instant (MLG-384)
+/// — le socle tient le nom et attend —, les interfaces servies s'y ajoutent
+/// avec leurs tickets (FDO.5 et suivants), chacune en même temps que le
+/// socle saura y répondre.
 pub fn portal_file() -> String {
-    format!(
-        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};\nUseIn=Hyprland\n",
-        crate::filedialog::FILECHOOSER
-    )
+    format!("[portal]\nDBusName={BUS_NAME}\nInterfaces=\nUseIn=hyprdesk;Hyprland\n")
 }
 
-/// Service D-Bus qui démarre le démon de hyprdesk quand le portail appelle
-/// l'implémentation avant que le démon ne tienne son nom.
+/// Service D-Bus qui démarre le socle du backend (`hyprdesk-portal`,
+/// MLG-384) quand le portail appelle l'implémentation avant qu'il ne tienne
+/// son nom ; supervisé sinon par son unit systemd de l'utilisateur.
 pub fn dbus_service(exe: &Path) -> String {
     format!(
-        "[D-BUS Service]\nName={BUS_NAME}\nExec={} daemon\nSystemdService=hyprdesk.service\n",
+        "[D-BUS Service]\nName={BUS_NAME}\nExec={}\nSystemdService=hyprdesk-portal.service\n",
         exe.display()
     )
 }
@@ -1175,16 +1177,30 @@ mod tests {
 
     #[test]
     fn fichiers_d_installation() {
+        // Le fichier .portal livré et son générateur ne doivent pas diverger
+        // (les interfaces y sont ajoutées avec leurs tickets, FDO.5 et suivants).
+        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("hyprdesk.portal");
+        assert_eq!(std::fs::read_to_string(asset).unwrap(), portal_file());
         let p = portal_file();
         assert!(p.contains(&format!("DBusName={BUS_NAME}\n")));
+        assert!(p.contains("UseIn=hyprdesk;Hyprland\n"));
+        // Sans interface servie (MLG-384) : le portail n'appelle pas encore
+        // le socle ; les interfaces arrivent avec leurs tickets (FDO.5+).
+        assert_eq!(crate::filedialog::portal_interfaces(&p), Vec::<&str>::new());
+        // Le service D-Bus activé : le socle, plus le démon.
+        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("hyprdesk-portal.dbus.service");
         assert_eq!(
-            crate::filedialog::portal_interfaces(&p),
-            vec![crate::filedialog::FILECHOOSER]
+            std::fs::read_to_string(asset).unwrap(),
+            dbus_service(Path::new("/usr/bin/hyprdesk-portal"))
         );
-        let s = dbus_service(Path::new("/usr/bin/hyprdesk"));
+        let s = dbus_service(Path::new("/usr/bin/hyprdesk-portal"));
         assert!(s.starts_with("[D-BUS Service]\n"));
         assert!(s.contains(&format!("Name={BUS_NAME}\n")));
-        assert!(s.contains("Exec=/usr/bin/hyprdesk daemon\n"));
-        assert!(s.contains("SystemdService=hyprdesk.service\n"));
+        assert!(s.contains("Exec=/usr/bin/hyprdesk-portal\n"));
+        assert!(s.contains("SystemdService=hyprdesk-portal.service\n"));
     }
 }

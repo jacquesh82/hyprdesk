@@ -1,7 +1,7 @@
-//! Service D-Bus du dialogue de fichiers hyprdesk (MLG-380) : le démon tient
-//! [`BUS_NAME`] et sert `org.freedesktop.impl.portal.FileChooser` à
-//! [`OBJECT_PATH`], que `xdg-desktop-portal` appelle quand `file_dialog =
-//! "hyprdesk"`.
+//! Service D-Bus du dialogue de fichiers hyprdesk (MLG-380) : le socle
+//! `hyprdesk-portal` (MLG-384) tient [`BUS_NAME`] et sert
+//! `org.freedesktop.impl.portal.FileChooser` à [`OBJECT_PATH`], que
+//! `xdg-desktop-portal` appelle quand `file_dialog = "hyprdesk"`.
 //!
 //! Chaque appel :
 //!
@@ -26,8 +26,8 @@ use zbus::object_server::ObjectServer;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 
 use super::{
-    BUS_NAME, Choice, Filter, Method, OBJECT_PATH, RESPONSE_CANCELLED, RESPONSE_OK, RESPONSE_OTHER,
-    Request, results,
+    Choice, Filter, Method, OBJECT_PATH, RESPONSE_CANCELLED, RESPONSE_OK, RESPONSE_OTHER, Request,
+    results,
 };
 use crate::filedialog::{Backend, FILECHOOSER};
 
@@ -217,20 +217,6 @@ fn reply_of(a: Answer, asked_choices: &[Choice], asked_filters: &[Filter]) -> Re
     }
 }
 
-/// Objet `Request` d'un appel en cours.
-struct RequestObj {
-    close: Mutex<Option<oneshot::Sender<()>>>,
-}
-
-#[zbus::interface(name = "org.freedesktop.impl.portal.Request")]
-impl RequestObj {
-    fn close(&self) {
-        if let Some(tx) = self.close.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = tx.send(());
-        }
-    }
-}
-
 /// L'implémentation servie.
 pub struct Chooser {
     broker: Broker,
@@ -250,13 +236,15 @@ impl Chooser {
         options: HashMap<String, OwnedValue>,
     ) -> Reply {
         let req = Request::parse(method, &app_id, &parent_window, &title, &options);
-        let (close_tx, close_rx) = oneshot::channel();
-        let obj = RequestObj {
-            close: Mutex::new(Some(close_tx)),
+        let close_rx = match crate::portal_socle::publier_request(server, &handle.as_ref()).await {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!("dialogue de fichiers : objet Request {handle} : {e}");
+                // La demande continue sans objet Request : l'application ne
+                // peut pas renoncer, elle attend la réponse.
+                tokio::sync::oneshot::channel().1
+            }
         };
-        if let Err(e) = server.at(handle.as_ref(), obj).await {
-            tracing::warn!("dialogue de fichiers : objet Request {handle} : {e}");
-        }
         let reply = match self.broker.ask(req, close_rx).await {
             Outcome::Done(r) => r,
             Outcome::Relay(close) => {
@@ -271,7 +259,7 @@ impl Chooser {
                 .await
             }
         };
-        let _ = server.remove::<RequestObj, _>(handle.as_ref()).await;
+        crate::portal_socle::retirer_request(server, &handle.as_ref()).await;
         reply
     }
 }
@@ -412,27 +400,24 @@ pub async fn start(
         broker: Broker::new(ui),
     };
     conn.object_server().at(OBJECT_PATH, chooser).await?;
-    // Tenu par un autre démon hyprdesk (redémarrage en cours) : en file, et
-    // repris quand il le rend ; jamais pris de force à une autre session.
+    // La prise du nom passe par le socle (MLG-384) : drapeaux nuls, en file
+    // derrière le teneur actuel, jamais pris de force — voir prendre_le_nom.
     use zbus::fdo::RequestNameReply;
-    match conn
-        .request_name_with_flags(BUS_NAME, Default::default())
-        .await
-    {
-        Ok(RequestNameReply::PrimaryOwner)
-        | Ok(RequestNameReply::AlreadyOwner)
-        | Ok(RequestNameReply::InQueue) => Ok(true),
-        Ok(_) | Err(zbus::Error::NameTaken) => {
+    match crate::portal_socle::prendre_le_nom(conn).await? {
+        RequestNameReply::PrimaryOwner
+        | RequestNameReply::AlreadyOwner
+        | RequestNameReply::InQueue => Ok(true),
+        _ => {
             let _ = conn.object_server().remove::<Chooser, _>(OBJECT_PATH).await;
             Ok(false)
         }
-        Err(e) => Err(e),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::filechooser::BUS_NAME;
     use std::path::PathBuf;
 
     fn req(choices: bool) -> Request {

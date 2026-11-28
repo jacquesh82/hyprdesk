@@ -1,0 +1,19 @@
+# Unit systemd user pour le backend de portail hyprdesk — déposée par
+# scripts/install.sh. Tenu par D-Bus ou par systemd, jamais par le démon :
+# redémarrer ou mettre à jour hyprdesk ne le coupe pas (MLG-384).
+[Unit]
+Description=hyprdesk - backend de portail freedesktop
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/hyprdesk-portal
+# Nom tenu par un autre programme : sortie propre, sans relance en boucle.
+# Une erreur D-Bus sort en erreur : relance.
+Restart=on-failure
+RestartSec=3
+Slice=session.slice
+
+[Install]
+WantedBy=graphical-session.target

@@ -223,6 +223,20 @@ if [[ -e /usr/share/xdg-desktop-portal/hyprdesk-portals.conf ]]; then
                      "portal preferences not removed: sudo rm /usr/share/xdg-desktop-portal/hyprdesk-portals.conf")"
     fi
 fi
+# La déclaration du backend et son activation D-Bus (MLG-384), copie système.
+for F in /usr/share/xdg-desktop-portal/portals/hyprdesk.portal \
+    /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service; do
+    if [[ -e "$F" ]]; then
+        if [[ "$DRY" == 1 ]]; then
+            hd_info "$(t "ferait :" "would:") sudo rm $F"
+        elif hd_sudo_ready "$(t "retirer la déclaration du backend de portail" "remove the portal backend declaration")" \
+            && hyprdesk_root rm -f "$F"; then
+            hd_ok "$(t "retiré :" "removed:") $F"
+        else
+            hd_warn "$(t "non retiré :" "not removed:") sudo rm $F"
+        fi
+    fi
+done
 
 # -- 2. myMFA et LYRA (demandés) ----------------------------------------------------------
 if [[ "$MYMFA" == 1 ]]; then
@@ -257,7 +271,14 @@ if [[ "$IN_SESSION" == 1 && -x "$BIN" && "$DRY" == 0 ]] && "$BIN" status >/dev/n
 fi
 do_ "$(t "hyprdesk.service arrêté et désactivé" "hyprdesk.service stopped and disabled")" \
     systemctl --user disable --now hyprdesk.service || true
-rm_path "$UNIT_DIR/hyprdesk.service" "$UNIT_DIR/hyprdesk.service.d"
+# Le backend de portail arrêté et retiré avec lui (MLG-384) : le socle ne
+# tourne plus, son activation D-Bus saute avec le fichier ci-dessous.
+do_ "$(t "hyprdesk-portal.service arrêté et désactivé" "hyprdesk-portal.service stopped and disabled")" \
+    systemctl --user disable --now hyprdesk-portal.service || true
+rm_path "$UNIT_DIR/hyprdesk.service" "$UNIT_DIR/hyprdesk.service.d" \
+    "$UNIT_DIR/hyprdesk-portal.service" \
+    "$DATA/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service" \
+    "$DATA/xdg-desktop-portal/portals/hyprdesk.portal"
 [[ "$DRY" == 1 ]] || systemctl --user daemon-reload >/dev/null 2>&1 || true
 
 # -- 4. hyprland.lua et binds.lua ---------------------------------------------------------

@@ -1200,6 +1200,19 @@ pub fn portal_version() -> Option<u32> {
     .and_then(parse_version)
 }
 
+/// Le socle du backend tient le nom sur le bus (`hyprdesk-portal`,
+/// MLG-384) : le portail peut l'appeler quand une interface lui est confiée.
+pub fn socle_responds() -> bool {
+    busctl(&[
+        "call",
+        crate::filechooser::BUS_NAME,
+        "/org/freedesktop/portal/desktop",
+        "org.freedesktop.DBus.Peer",
+        "Ping",
+    ])
+    .is_some()
+}
+
 /// Lignes d'état (Réglages et `doctor`) : le portail, le dialogue choisi,
 /// ceux qui ne servent pas le dialogue ici (grisés), Qt et les signets.
 pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
@@ -1398,6 +1411,25 @@ pub fn rapport(value: &str) -> String {
     for (ok, l) in all {
         s += &format!("\n  {} {l}", if ok { "✓" } else { "✗" });
     }
+    // Le socle du backend tient-il le nom (MLG-384) ?
+    s += &if socle_responds() {
+        format!(
+            "\n  {} {}",
+            "✓",
+            crate::tr!(
+                "backend de portail : {n} tient son nom",
+                n = crate::filechooser::BUS_NAME
+            )
+        )
+    } else {
+        format!(
+            "\n  {} {}",
+            "✗",
+            crate::i18n::tr(
+                "backend de portail : hyprdesk-portal ne répond pas (réinstallation ?)"
+            )
+        )
+    };
     s
 }
 
