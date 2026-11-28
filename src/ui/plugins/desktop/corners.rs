@@ -180,24 +180,50 @@ pub fn wanted(
     out
 }
 
-/// Placement du disque du retour visuel (deux fois la surface) pour que
-/// son centre tombe au coin de l'écran : seul le quart intérieur se voit.
-/// (iced borne le rayon d'un angle à la moitié du côté : un seul angle
-/// arrondi ne ferait pas un quart de disque.)
-fn flash_align(corner: Corner) -> (iced::alignment::Horizontal, iced::alignment::Vertical) {
-    use iced::alignment::{Horizontal, Vertical};
-    (
-        if corner.left() {
-            Horizontal::Right
-        } else {
-            Horizontal::Left
-        },
-        if corner.top() {
-            Vertical::Bottom
-        } else {
-            Vertical::Top
-        },
-    )
+/// Contour du quart de disque du retour visuel, centré au coin de l'écran,
+/// dans une surface `w` × `h` : le coin, puis l'arc tourné vers l'intérieur.
+fn sector(corner: Corner, w: f32, h: f32, r: f32) -> Vec<(f32, f32)> {
+    let (cx, sx) = if corner.left() { (0.0, 1.0) } else { (w, -1.0) };
+    let (cy, sy) = if corner.top() { (0.0, 1.0) } else { (h, -1.0) };
+    let mut out = vec![(cx, cy)];
+    for i in 0..=24 {
+        let t = std::f32::consts::FRAC_PI_2 * i as f32 / 24.0;
+        out.push((cx + sx * r * t.cos(), cy + sy * r * t.sin()));
+    }
+    out
+}
+
+/// Le retour visuel dessiné (un quart de disque à l'accent).
+struct Flash {
+    corner: Corner,
+    color: iced::Color,
+}
+
+impl iced::widget::canvas::Program<Msg> for Flash {
+    type State = ();
+
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &iced::Renderer,
+        _: &iced::Theme,
+        bounds: iced::Rectangle,
+        _: iced::mouse::Cursor,
+    ) -> Vec<iced::widget::canvas::Geometry> {
+        use iced::widget::canvas;
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let r = bounds.width.min(bounds.height);
+        let points = sector(self.corner, bounds.width, bounds.height, r);
+        let path = canvas::Path::new(|p| {
+            for (i, (x, y)) in points.iter().enumerate() {
+                let pt = iced::Point::new(*x, *y);
+                if i == 0 { p.move_to(pt) } else { p.line_to(pt) }
+            }
+            p.close();
+        });
+        frame.fill(&path, self.color);
+        vec![frame.into_geometry()]
+    }
 }
 
 /// Message des coins actifs.
@@ -453,23 +479,13 @@ impl App {
                     0.38
                 };
                 let accent = color(self.cfg.general.theme.accent, alpha);
-                let side = 2.0 * FLASH as f32;
-                let disc = container(Space::new().width(side).height(side))
-                    .width(side)
-                    .height(side)
-                    .style(move |_| container::Style {
-                        background: Some(accent.into()),
-                        border: Border::default().rounded(FLASH as f32),
-                        ..container::Style::default()
-                    });
-                let (x, y) = flash_align(corner);
-                container(disc)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .align_x(x)
-                    .align_y(y)
-                    .clip(true)
-                    .into()
+                iced::widget::canvas(Flash {
+                    corner,
+                    color: accent,
+                })
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
             }
             _ => Space::new().width(Length::Fill).height(Length::Fill).into(),
         };
@@ -666,16 +682,20 @@ mod tests {
     }
 
     #[test]
-    fn le_disque_est_centre_au_coin() {
-        use iced::alignment::{Horizontal, Vertical};
-        assert_eq!(
-            flash_align(Corner::BottomLeft),
-            (Horizontal::Right, Vertical::Top)
-        );
-        assert_eq!(
-            flash_align(Corner::TopRight),
-            (Horizontal::Left, Vertical::Bottom)
-        );
+    fn le_quart_de_disque_part_du_coin() {
+        let w = FLASH as f32;
+        for c in Corner::ALL {
+            let pts = sector(c, w, w, w);
+            let corner = pts[0];
+            assert_eq!(corner.0 == 0.0, c.left(), "{c:?}");
+            assert_eq!(corner.1 == 0.0, c.top(), "{c:?}");
+            // Tout le contour tient dans la surface, à un rayon du coin.
+            for (x, y) in &pts {
+                assert!((-0.01..=w + 0.01).contains(x) && (-0.01..=w + 0.01).contains(y));
+                let d = ((x - corner.0).powi(2) + (y - corner.1).powi(2)).sqrt();
+                assert!(d <= w + 0.01);
+            }
+        }
     }
 
     #[test]
