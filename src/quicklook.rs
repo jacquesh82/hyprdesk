@@ -6,7 +6,7 @@
 //! qui savent ouvrir le type. La carte elle-même est dans `ui/quicklook.rs`.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Lignes d'un texte montrées au plus.
 pub const TEXT_LINES: usize = 200;
@@ -702,6 +702,71 @@ pub fn thumb_command(tool: Tool, src: &Path, out: &Path) -> (String, Vec<std::ff
     (tool.program().to_string(), args)
 }
 
+/// Lance un outil et attend sa fin au plus `limit` ; au-delà, il est tué.
+/// Rend sa sortie standard s'il a réussi.
+pub fn run_tool(prog: &str, args: &[std::ffi::OsString], limit: Duration) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(prog)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    // La sortie est lue à part : un tuyau plein bloquerait l'outil.
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        s
+    });
+    let end = Instant::now() + limit;
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st.success(),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(30)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let s = reader.join().unwrap_or_default();
+    ok.then_some(s)
+}
+
+/// Vignettes gardées au plus dans le cache.
+pub const CACHE_KEEP: usize = 400;
+
+/// Entrées d'un cache à retirer pour n'en garder que `keep`, les plus
+/// récemment écrites.
+pub fn stale_entries(mut entries: Vec<(PathBuf, SystemTime)>, keep: usize) -> Vec<PathBuf> {
+    entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    entries.into_iter().skip(keep).map(|(p, _)| p).collect()
+}
+
+/// Ramène le cache des vignettes à [`CACHE_KEEP`] fichiers.
+pub fn prune_cache(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let entries: Vec<(PathBuf, SystemTime)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let t = e.metadata().ok()?.modified().ok()?;
+            Some((e.path(), t))
+        })
+        .collect();
+    if entries.len() <= CACHE_KEEP {
+        return;
+    }
+    for p in stale_entries(entries, CACHE_KEEP) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 /// Fichier de cache de la vignette d'un chemin : le nom change avec la date
 /// et la taille du fichier, une vignette périmée n'est jamais reprise.
 pub fn cache_file(dir: &Path, src: &Path, mtime: i64, size: u64) -> PathBuf {
@@ -1067,6 +1132,31 @@ mod tests {
     }
 
     #[test]
+    fn outil_borne_dans_le_temps() {
+        assert_eq!(
+            run_tool(
+                "sh",
+                &["-c".into(), "printf ok".into()],
+                Duration::from_secs(5)
+            )
+            .as_deref(),
+            Some("ok")
+        );
+        assert!(
+            run_tool(
+                "sh",
+                &["-c".into(), "exit 3".into()],
+                Duration::from_secs(5)
+            )
+            .is_none()
+        );
+        let t = Instant::now();
+        assert!(run_tool("sleep", &["5".into()], Duration::from_millis(200)).is_none());
+        assert!(t.elapsed() < Duration::from_secs(3));
+        assert!(run_tool("hyprdesk-outil-absent", &[], Duration::from_secs(1)).is_none());
+    }
+
+    #[test]
     fn cache_suit_la_date_et_la_taille() {
         let d = Path::new("/c");
         let a = cache_file(d, Path::new("/x.pdf"), 10, 5);
@@ -1076,6 +1166,19 @@ mod tests {
         assert_ne!(a, cache_file(d, Path::new("/y.pdf"), 10, 5));
         assert_eq!(a.parent(), Some(d));
         assert_eq!(a.extension().unwrap(), "png");
+    }
+
+    #[test]
+    fn cache_garde_les_plus_recentes() {
+        let t = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        let e = vec![
+            (PathBuf::from("/c/a.png"), t(10)),
+            (PathBuf::from("/c/b.png"), t(30)),
+            (PathBuf::from("/c/c.png"), t(20)),
+        ];
+        assert_eq!(stale_entries(e.clone(), 2), vec![PathBuf::from("/c/a.png")]);
+        assert!(stale_entries(e.clone(), 3).is_empty());
+        assert_eq!(stale_entries(e, 0).len(), 3);
     }
 
     fn app(id: &str, name: &str, mimes: &[&str], available: bool) -> crate::launch::AppInfo {

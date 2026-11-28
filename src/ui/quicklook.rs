@@ -71,6 +71,8 @@ pub struct Content {
     pub body: Body,
     /// Ce qui manque à un aperçu complet (outil absent, image illisible).
     pub note: Option<String>,
+    /// Son ou vidéo : ce qu'en dit `ffprobe`.
+    pub media: Option<ql::MediaInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +86,8 @@ pub enum Body {
         more: bool,
     },
     Dir(ql::DirStats),
+    /// Un son : sa pochette s'il en a une, ses titre, artiste et album.
+    Audio(Option<image::Handle>),
     /// La fiche seule.
     Facts,
     /// Le chemin n'existe plus.
@@ -136,6 +140,7 @@ pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
         icon: None,
         body: Body::Facts,
         note: None,
+        media: None,
     };
     let Ok(meta) = std::fs::metadata(path) else {
         c.body = Body::Missing;
@@ -190,12 +195,58 @@ pub fn load(path: &Path, icon_theme: Option<&str>, still: bool) -> Content {
             200_000,
             Instant::now() + Duration::from_millis(1500),
         )),
+        Kind::Pdf | Kind::Video | Kind::Audio => {
+            let present = crate::launch::executable;
+            c.note = ql::missing_note(c.kind, present);
+            if matches!(c.kind, Kind::Video | Kind::Audio) && present("ffprobe") {
+                c.media = ql::run_tool("ffprobe", &ql::ffprobe_args(path), TOOL_LIMIT)
+                    .and_then(|o| ql::parse_ffprobe(&o));
+            }
+            // Un son sans pochette n'a rien à demander à ffmpeg.
+            let wants = c.kind != Kind::Audio || c.media.as_ref().is_some_and(|m| m.cover);
+            let tool = wants.then(|| ql::thumb_tool(c.kind, present)).flatten();
+            let thumb = tool.and_then(|t| thumbnail(t, path, &meta));
+            if let (Some(t), None) = (tool, &thumb) {
+                c.note.get_or_insert_with(|| {
+                    crate::tr!(
+                        "Aperçu indisponible : {outil} n'a pas pu lire ce fichier.",
+                        outil = t.program()
+                    )
+                });
+            }
+            match (c.kind, thumb) {
+                (Kind::Audio, cover) => Body::Audio(cover),
+                (_, Some(h)) => Body::Image(h),
+                (_, None) => Body::Facts,
+            }
+        }
         _ => Body::Facts,
     };
-    if matches!(c.body, Body::Facts | Body::Dir(_)) {
+    if matches!(c.body, Body::Facts | Body::Dir(_) | Body::Audio(None)) {
         c.icon = crate::launch::file_image(path, icon_theme, ICON);
     }
     c
+}
+
+/// Temps laissé à un outil de vignette ou à `ffprobe`.
+const TOOL_LIMIT: Duration = Duration::from_secs(8);
+
+/// Vignette d'un PDF, d'une vidéo ou d'une pochette, faite par `tool` dans
+/// le cache (reprise si le fichier n'a pas changé).
+fn thumbnail(tool: ql::Tool, path: &Path, meta: &std::fs::Metadata) -> Option<image::Handle> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = ql::cache_dir();
+    let out = ql::cache_file(&dir, path, meta.mtime(), meta.len());
+    if !out.is_file() {
+        std::fs::create_dir_all(&dir).ok()?;
+        let (prog, args) = ql::thumb_command(tool, path, &out);
+        if ql::run_tool(&prog, &args, TOOL_LIMIT).is_none() {
+            let _ = std::fs::remove_file(&out);
+            return None;
+        }
+        ql::prune_cache(&dir);
+    }
+    still_image(&out)
 }
 
 /// Les 4 premiers Kio d'un fichier ordinaire.
@@ -680,6 +731,44 @@ impl App {
                     .into()
             }
             Body::Dir(st) => self.quicklook_sheet(c, Some(dir_line(st)), fg, dim, a),
+            Body::Audio(cover) => {
+                let info = c.media.clone().unwrap_or_default();
+                let title = info.title.clone().unwrap_or_else(|| c.name.clone());
+                let by: Vec<String> = [info.artist.clone(), info.album.clone()]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                let art: Element<'a, Msg> = match cover {
+                    Some(h) => image(h.clone())
+                        .width(240)
+                        .height(240)
+                        .content_fit(iced::ContentFit::Cover)
+                        .opacity(a)
+                        .border_radius(super::design::SMALL_RADIUS)
+                        .into(),
+                    None => self.quicklook_icon(c, fg, a),
+                };
+                let mut col = column![
+                    art,
+                    text(title)
+                        .font(self.title_font())
+                        .size(ts(17.0))
+                        .color(fg)
+                        .align_x(Alignment::Center)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                ]
+                .spacing(10)
+                .align_x(Alignment::Center);
+                if !by.is_empty() {
+                    col = col.push(
+                        text(by.join(" — "))
+                            .font(self.font)
+                            .size(ts(13.0))
+                            .color(dim),
+                    );
+                }
+                container(col).center(Length::Fill).into()
+            }
             Body::Facts => self.quicklook_sheet(c, None, fg, dim, a),
             Body::Missing => self.quicklook_sheet(
                 c,
@@ -701,7 +790,26 @@ impl App {
         a: f32,
     ) -> Element<'a, Msg> {
         let ts = crate::ui::tokens::ts;
-        let icon: Element<'a, Msg> = match &c.icon {
+        let mut col = column![
+            self.quicklook_icon(c, fg, a),
+            text(c.name.clone())
+                .font(self.title_font())
+                .size(ts(17.0))
+                .color(fg)
+                .align_x(Alignment::Center)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        ]
+        .spacing(10)
+        .align_x(Alignment::Center);
+        if let Some(l) = line {
+            col = col.push(text(l).font(self.font).size(ts(13.0)).color(dim));
+        }
+        container(col).center(Length::Fill).into()
+    }
+
+    /// La grande icône d'un chemin (thème d'icônes, sinon pastille de repli).
+    fn quicklook_icon<'a>(&'a self, c: &'a Content, fg: Color, a: f32) -> Element<'a, Msg> {
+        match &c.icon {
             Some(p) if p.extension().is_some_and(|e| e == "svg") => svg(svg::Handle::from_path(p))
                 .width(f32::from(ICON))
                 .height(f32::from(ICON))
@@ -724,28 +832,21 @@ impl App {
                     self.title_font(),
                 )
             }
-        };
-        let mut col = column![
-            icon,
-            text(c.name.clone())
-                .font(self.title_font())
-                .size(ts(17.0))
-                .color(fg)
-                .align_x(Alignment::Center)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-        ]
-        .spacing(10)
-        .align_x(Alignment::Center);
-        if let Some(l) = line {
-            col = col.push(text(l).font(self.font).size(ts(13.0)).color(dim));
         }
-        container(col).center(Length::Fill).into()
     }
 }
 
 /// Pied de la carte : taille, date, emplacement.
 fn facts_line(c: &Content) -> String {
     let mut parts: Vec<String> = Vec::new();
+    if let Some(m) = &c.media {
+        if let Some(d) = m.duration {
+            parts.push(ql::format_duration(d));
+        }
+        if let Some((w, h)) = m.size {
+            parts.push(format!("{w} × {h}"));
+        }
+    }
     if let Some(s) = c.size {
         parts.push(super::context::human_size(s));
     }

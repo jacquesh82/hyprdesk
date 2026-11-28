@@ -5167,3 +5167,7 @@
 "1 élément" = "1 item"
 "{items} · {size}" = "{items} · {size}"
 "{items} · au moins {size}" = "{items} · at least {size}"
+"Coup d'œil : première page des PDF" = "Quick Look: first page of PDFs"
+"Coup d'œil : vignette des vidéos (sinon ffmpeg)" = "Quick Look: video thumbnails (otherwise ffmpeg)"
+"Coup d'œil : durée, titre et pochette des sons et des vidéos" = "Quick Look: duration, title and cover of audio and video files"
+"Aperçu indisponible : {outil} n'a pas pu lire ce fichier." = "Preview unavailable: {outil} could not read this file."

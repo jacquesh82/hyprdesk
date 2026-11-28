@@ -178,6 +178,27 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "pdftoppm",
+        probe: Probe::Program(&["pdftoppm"]),
+        package: "poppler",
+        feature: "Coup d'œil : première page des PDF",
+        essential: false,
+    },
+    Dep {
+        name: "ffmpegthumbnailer",
+        probe: Probe::Program(&["ffmpegthumbnailer"]),
+        package: "ffmpegthumbnailer",
+        feature: "Coup d'œil : vignette des vidéos (sinon ffmpeg)",
+        essential: false,
+    },
+    Dep {
+        name: "ffprobe",
+        probe: Probe::Program(&["ffprobe"]),
+        package: "ffmpeg",
+        feature: "Coup d'œil : durée, titre et pochette des sons et des vidéos",
+        essential: false,
+    },
+    Dep {
         name: "mpv",
         probe: Probe::Program(&["mpv"]),
         package: "mpv",

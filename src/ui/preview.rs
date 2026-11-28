@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 196] = [
+const SCENES: [&str; 199] = [
     "desktop",
     "typography",
     "icons",
@@ -243,6 +243,11 @@ const SCENES: [&str; 196] = [
     "coup-doeil-texte",
     "coup-doeil-image",
     "coup-doeil-dossier",
+    // Coup d'œil : la première page d'un PDF, la vignette d'une vidéo, un son
+    // et sa pochette (fiches, avec l'outil manquant, sans poppler ou ffmpeg).
+    "coup-doeil-pdf",
+    "coup-doeil-video",
+    "coup-doeil-son",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -1597,6 +1602,9 @@ impl Preview {
                 "coup-doeil-texte" => Some(root.join("src/control.rs")),
                 "coup-doeil-image" => Some(root.join("assets/wizard/bar-island.jpg")),
                 "coup-doeil-dossier" => Some(root.join("assets/wizard")),
+                "coup-doeil-pdf" => quicklook_sample("pdf"),
+                "coup-doeil-video" => Some(root.join("assets/greeter/fond.mp4")),
+                "coup-doeil-son" => quicklook_sample("mp3"),
                 _ => None,
             };
             path.map(|p| {
@@ -4598,4 +4606,90 @@ impl Preview {
         .height(Length::Fill)
         .into()
     }
+}
+
+/// Fichier d'essai du Coup d'œil, écrit à la volée (le dépôt ne garde ni PDF
+/// ni son) : un PDF d'une page, ou un son de trois secondes avec titre,
+/// artiste et pochette fait par `ffmpeg` (absent : un fichier vide, montré
+/// en fiche).
+fn quicklook_sample(ext: &str) -> Option<std::path::PathBuf> {
+    let dir = std::env::temp_dir().join("hyprdesk-preview-quicklook");
+    std::fs::create_dir_all(&dir).ok()?;
+    let out = dir.join(format!("Coup d'œil.{ext}"));
+    if out.is_file() {
+        return Some(out);
+    }
+    match ext {
+        "pdf" => std::fs::write(&out, sample_pdf()).ok()?,
+        _ => {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            let made = std::process::Command::new("ffmpeg")
+                .args(["-y", "-v", "error", "-f", "lavfi", "-i", "sine=d=3", "-i"])
+                .arg(root.join("assets/wizard/bar-island.jpg"))
+                .args([
+                    "-map",
+                    "0",
+                    "-map",
+                    "1",
+                    "-c:a",
+                    "libmp3lame",
+                    "-c:v",
+                    "mjpeg",
+                    "-disposition:v",
+                    "attached_pic",
+                    "-metadata",
+                    "title=Aurore boréale",
+                    "-metadata",
+                    "artist=hyprdesk",
+                    "-metadata",
+                    "album=Coup d'œil",
+                ])
+                .arg(&out)
+                .status()
+                .is_ok_and(|s| s.success());
+            if !made {
+                std::fs::write(&out, b"").ok()?;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Un PDF d'une page A5, un titre et deux lignes, à la table de renvois
+/// calculée.
+fn sample_pdf() -> Vec<u8> {
+    let content = "BT /F1 28 Tf 60 500 Td (Coup d'oeil) Tj /F1 14 Tf 0 -40 Td \
+                   (La premiere page d'un PDF, sans l'ouvrir.) Tj 0 -22 Td \
+                   (Espace ou Echap referme, Entree ouvre.) Tj ET";
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_string(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1));
+    }
+    let xref = pdf.len();
+    pdf.push_str(&format!(
+        "xref\n0 {}\n0000000000 65535 f \n",
+        objs.len() + 1
+    ));
+    for o in offsets {
+        pdf.push_str(&format!("{o:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objs.len() + 1
+    ));
+    pdf.into_bytes()
 }
