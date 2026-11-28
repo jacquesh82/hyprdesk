@@ -4,6 +4,7 @@
 //! présente leur menu `com.canonical.dbusmenu` dans un menu déroulant natif.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::{Mutex, OnceCell};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
@@ -21,6 +22,49 @@ async fn bus() -> zbus::Result<&'static zbus::Connection> {
         Ok::<_, zbus::Error>(conn)
     })
     .await
+}
+
+/// La barre montre la zone de notification (un hôte est là).
+static HOST: AtomicBool = AtomicBool::new(false);
+/// Le démon a demandé le nom du watcher (une fois).
+static SERVED: AtomicBool = AtomicBool::new(false);
+
+/// Le démon doit-il (re)passer par [`serve`] : premier appel, ou la barre
+/// vient de prendre ou de perdre la zone de notification. Retient l'état
+/// aussitôt, pour qu'un seul appel parte.
+pub fn sync_needed(host: bool) -> bool {
+    let first = !SERVED.swap(true, Ordering::Relaxed);
+    let changed = HOST.swap(host, Ordering::Relaxed) != host;
+    first || changed
+}
+
+/// Le watcher `org.kde.StatusNotifierWatcher` tenu par le démon, que la
+/// barre ait la zone de notification ou non (MLG-419, service du cœur) :
+/// les applications s'inscrivent dès l'ouverture de session. Pris seulement
+/// s'il est libre (un watcher externe reste maître). `host` : la barre
+/// montre la zone ; son arrivée est annoncée (`StatusNotifierHostRegistered`).
+pub async fn serve(host: bool) {
+    let Ok(conn) = bus().await else {
+        return;
+    };
+    if registered(conn).await.is_err() {
+        let _ = conn
+            .request_name_with_flags(WATCHER, zbus::fdo::RequestNameFlags::DoNotQueue.into())
+            .await;
+    }
+    if let Ok(interface) = conn
+        .object_server()
+        .interface::<_, Watcher>("/StatusNotifierWatcher")
+        .await
+    {
+        let w = interface.get().await;
+        let _ = w
+            .is_status_notifier_host_registered_changed(interface.signal_emitter())
+            .await;
+        if host {
+            let _ = Watcher::status_notifier_host_registered(interface.signal_emitter()).await;
+        }
+    }
 }
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -84,9 +128,12 @@ impl Watcher {
         self.items.lock().await.clone()
     }
 
+    /// Vrai seulement quand la barre montre la zone de notification
+    /// (MLG-419) : sans hôte, une application ne se cache pas dans une zone
+    /// que personne ne voit.
     #[zbus(property)]
     fn is_status_notifier_host_registered(&self) -> bool {
-        true
+        HOST.load(Ordering::Relaxed)
     }
 
     #[zbus(property)]
@@ -753,6 +800,20 @@ mod tests {
         assert_eq!(c(&[&[], &["F1"], &["F2"]]).as_deref(), Some("F1"));
         assert_eq!(c(&[]), None);
         assert_eq!(c(&[&[" "]]), None);
+    }
+
+    #[test]
+    fn watcher_servi_puis_hote_selon_la_barre() {
+        // Premier passage : le démon prend le watcher, sans hôte (barre sans
+        // zone de notification) ; puis seulement quand la barre change.
+        assert!(sync_needed(false));
+        assert!(!HOST.load(Ordering::Relaxed));
+        assert!(!sync_needed(false));
+        assert!(sync_needed(true));
+        assert!(HOST.load(Ordering::Relaxed));
+        assert!(!sync_needed(true));
+        assert!(sync_needed(false));
+        assert!(!sync_needed(false));
     }
 
     #[test]

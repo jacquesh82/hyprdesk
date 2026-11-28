@@ -1984,6 +1984,17 @@ fn main() -> ExitCode {
                 .and_then(|c| c.bar.map(|b| b.global_menu))
                 .unwrap_or_default();
             println!("\n{}", block_on(hyprdesk::globalmenu::rapport(menu_global)));
+            // services freedesktop (MLG-419) : qui tient chacun, hyprdesk par défaut
+            let fdo = config::lua::load_settings_only(&config_path)
+                .map(|c| hyprdesk::fdo_services::Settings {
+                    autostart: c.general.autostart,
+                    global_menu: hyprdesk::globalmenu::active(
+                        c.bar.map(|b| b.global_menu).unwrap_or_default(),
+                        hyprdesk::globalmenu::follow_mouse(),
+                    ),
+                })
+                .unwrap_or_default();
+            println!("\n{}", block_on(hyprdesk::fdo_services::rapport(fdo)));
             // sauvegarde (MLG-374) : restic, trousseau, destination, minuteur, dernière copie
             let sauvegarde = config::lua::load_settings_only(&config_path)
                 .map(|c| hyprdesk::backup::options(&c.general))

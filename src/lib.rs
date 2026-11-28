@@ -32,6 +32,7 @@ pub mod desktop_focus;
 pub mod doctor;
 pub mod essentials;
 pub mod expose;
+pub mod fdo_services;
 pub mod filechooser;
 pub mod filedialog;
 pub mod fileindex;

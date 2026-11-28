@@ -3733,7 +3733,13 @@ impl App {
             }
             tasks.push(Task::perform(bar::read_light(known), Msg::LightValue));
         }
-        if self.bar_has(&config::BarItem::Tray)
+        // Watcher de la zone de notification tenu par le démon, module de
+        // la barre ou non (MLG-419) ; l'hôte suit la barre.
+        let shows_tray = self.bar_has(&config::BarItem::Tray);
+        if !self.preview && crate::tray::sync_needed(shows_tray) {
+            tasks.push(Task::perform(crate::tray::serve(shows_tray), |_| Msg::Noop));
+        }
+        if shows_tray
             && !self.pending_widgets.contains("bar:tray")
             && self
                 .last_poll

@@ -194,6 +194,18 @@ copie, pourcentage, échec en rouge, disque absent en ambre ; menu
 « Sauvegarder maintenant ») et `hyprdesk doctor` ; `restic` absent est dit
 dans les trois.
 
+**Services freedesktop** (cœur, `src/fdo_services.rs` ; pas un plugin) :
+hyprdesk est le choix par défaut de chaque interface freedesktop qu'il sert
+(MLG-419), un choix explicite restant tel quel. Le démon tient le watcher
+`org.kde.StatusNotifierWatcher` que la barre ait la zone de notification ou
+non (`IsStatusNotifierHostRegistered` dit si elle la montre) ; les
+préférences du portail qu'il écrit confient le fond d'écran et l'inhibition
+de veille à `hyprdesk;gtk` quand leur ligne manque. `hyprdesk doctor`
+(section « Services freedesktop ») dit qui tient les notifications, la zone
+de notification, l'agent polkit, le Secret Service, les interfaces du
+portail, le menu global, AT-SPI, les applications par défaut et le
+démarrage XDG.
+
 ## 1. Paquets de réglages
 
 ### Contrat

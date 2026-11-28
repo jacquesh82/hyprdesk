@@ -523,8 +523,14 @@ impl Portail {
         }
     }
 
+    /// Le `.portal` déclare `iface`.
+    pub fn sait(&self, iface: &str) -> bool {
+        self.interfaces.iter().any(|i| i == iface)
+    }
+
+    #[cfg(test)]
     fn sait_le_dialogue(&self) -> bool {
-        self.interfaces.iter().any(|i| i == FILECHOOSER)
+        self.sait(FILECHOOSER)
     }
 }
 
@@ -562,10 +568,21 @@ pub fn backend_du_portail<'a>(
     portails: &'a [Portail],
     desktops: &[String],
 ) -> Option<&'a Portail> {
-    let savent = || portails.iter().filter(|p| p.sait_le_dialogue());
-    if let Some(v) = conf.and_then(|t| {
-        ini_get(t, "preferred", FILECHOOSER).or_else(|| ini_get(t, "preferred", "default"))
-    }) {
+    implementation_du_portail(conf, portails, desktops, FILECHOOSER)
+}
+
+/// [`backend_du_portail`] pour une interface `iface` quelconque du portail
+/// (MLG-419 : fond d'écran, inhibition de veille).
+pub fn implementation_du_portail<'a>(
+    conf: Option<&str>,
+    portails: &'a [Portail],
+    desktops: &[String],
+    iface: &str,
+) -> Option<&'a Portail> {
+    let savent = || portails.iter().filter(|p| p.sait(iface));
+    if let Some(v) = conf
+        .and_then(|t| ini_get(t, "preferred", iface).or_else(|| ini_get(t, "preferred", "default")))
+    {
         for n in v.split(';').map(str::trim).filter(|n| !n.is_empty()) {
             match n {
                 "none" => return None,
@@ -673,7 +690,35 @@ pub fn portals_conf(base: &str, b: Backend) -> String {
         );
         out.push(line);
     }
-    out.join("\n") + "\n"
+    with_served(out).join("\n") + "\n"
+}
+
+/// Interfaces du portail que hyprdesk sert lui-même (son socle
+/// `hyprdesk-portal`) et qu'il prend par défaut (MLG-419) : le fond d'écran
+/// (MLG-385) et l'inhibition de veille (MLG-386). gtk en repli, si
+/// `hyprdesk.portal` n'est pas posé.
+pub const SERVED: [&str; 2] = [crate::portal_socle::WALLPAPER, crate::portal_socle::INHIBIT];
+
+/// Valeur des lignes de [`SERVED`].
+const SERVED_VALUE: &str = "hyprdesk;gtk";
+
+/// Les lignes de [`SERVED`] absentes de `[preferred]`, ajoutées après celle
+/// du dialogue : une copie écrite avant MLG-385 confiait ces interfaces à
+/// `default`. Une ligne présente est un choix, elle reste.
+fn with_served(mut out: Vec<String>) -> Vec<String> {
+    let text = out.join("\n");
+    let missing: Vec<String> = SERVED
+        .iter()
+        .filter(|k| ini_get(&text, "preferred", k).is_none())
+        .map(|k| format!("{k}={SERVED_VALUE}"))
+        .collect();
+    let at = out
+        .iter()
+        .position(|l| l.trim().starts_with(&format!("{FILECHOOSER}=")))
+        .map(|i| i + 1)
+        .unwrap_or(out.len());
+    out.splice(at..at, missing);
+    out
 }
 
 /// Implémentation du dialogue nommée par des préférences du portail.
@@ -751,7 +796,11 @@ pub fn accorder(roots: &Roots, setting: Option<Backend>) -> Result<Option<String
         return Ok(None);
     }
     let dit = texte.as_deref().and_then(chosen_in_conf);
-    if dit.as_deref() == setting.map(Backend::conf_value) {
+    let d_accord = dit.as_deref() == setting.map(Backend::conf_value);
+    // D'accord sur le dialogue, notre copie peut encore manquer des
+    // interfaces servies par hyprdesk (MLG-419) : elle est complétée.
+    let complete = |t: &str| setting.is_none_or(|b| portals_conf(t, b) == t);
+    if d_accord && texte.as_deref().is_none_or(complete) {
         return Ok(None);
     }
     let changed = match setting {
@@ -767,6 +816,12 @@ pub fn accorder(roots: &Roots, setting: Option<Backend>) -> Result<Option<String
         return Ok(None);
     }
     relancer_portail();
+    if d_accord {
+        return Ok(Some(crate::tr!(
+            "préférences du portail : fond d'écran et inhibition de veille confiés à hyprdesk ({c})",
+            c = conf.display()
+        )));
+    }
     Ok(Some(crate::tr!(
         "dialogue de fichiers : {c} remis d'accord avec le réglage ({v})",
         c = conf.display(),
@@ -1545,6 +1600,22 @@ pub fn lignes_du_portail(
     out
 }
 
+/// Dossiers et bureaux du portail en cours (son environnement), et s'il
+/// tourne ; arrêté : ceux de `roots` et de cette session.
+pub fn contexte_du_portail(roots: &Roots) -> (Roots, Vec<String>, bool) {
+    match portail_en_cours() {
+        Some(env) => {
+            let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            (
+                Roots::from_vars(get),
+                bureaux(&get("XDG_CURRENT_DESKTOP").unwrap_or_default()),
+                true,
+            )
+        }
+        None => (roots.clone(), crate::autostart::current_desktops(), false),
+    }
+}
+
 /// Section « Dialogue de fichiers » de `hyprdesk doctor`.
 pub fn rapport(value: &str) -> String {
     let roots = Roots::from_env();
@@ -1554,23 +1625,9 @@ pub fn rapport(value: &str) -> String {
     let mut all: Vec<(bool, String)> = default_line(value).map(|l| (true, l)).into_iter().collect();
     all.extend(lines(&e, b));
     // Le portail en cours : ses dossiers et ses bureaux, pas ceux de hyprdesk.
-    let portail = portail_en_cours();
-    let (proots, pdesktops) = match &portail {
-        Some(env) => {
-            let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-            (
-                Roots::from_vars(get),
-                bureaux(&get("XDG_CURRENT_DESKTOP").unwrap_or_default()),
-            )
-        }
-        None => (roots.clone(), crate::autostart::current_desktops()),
-    };
+    let (proots, pdesktops, en_cours) = contexte_du_portail(&roots);
     all.extend(lignes_du_portail(
-        &proots,
-        &pdesktops,
-        portail.is_some(),
-        b,
-        introspect,
+        &proots, &pdesktops, en_cours, b, introspect,
     ));
     for (ok, l) in all {
         s += &format!("\n  {} {l}", if ok { "✓" } else { "✗" });
@@ -1784,9 +1841,15 @@ mod tests {
     #[test]
     fn preferences_du_portail() {
         let c = portals_conf(SYSTEM, Backend::Kde);
+        // Les interfaces que hyprdesk sert lui reviennent, après le dialogue
+        // (MLG-419).
+        let w = crate::portal_socle::WALLPAPER;
+        let i = crate::portal_socle::INHIBIT;
         assert_eq!(
             c,
-            format!("{MARK}\n[preferred]\n{FILECHOOSER}=kde\ndefault=hyprland;gtk\n")
+            format!(
+                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\ndefault=hyprland;gtk\n"
+            )
         );
         // Rejouée, rien ne bouge ; un autre choix remplace la ligne.
         assert_eq!(portals_conf(&c, Backend::Kde), c);
@@ -1804,6 +1867,65 @@ mod tests {
             "[preferred]\ndefault=hyprland;kde\norg.freedesktop.impl.portal.Secret=kwallet\n";
         let p = portals_conf(perso, Backend::Gtk);
         assert!(p.contains("Secret=kwallet") && p.contains("default=hyprland;kde"));
+        // Une ligne posée pour une interface servie est un choix : gardée.
+        let choisi = format!("[preferred]\n{w}=gnome\n");
+        let q = portals_conf(&choisi, Backend::Gtk);
+        assert!(q.contains(&format!("{w}=gnome")) && !q.contains(&format!("{w}=hyprdesk")));
+        assert!(q.contains(&format!("{i}=hyprdesk;gtk")));
+        assert_eq!(q.matches(w).count(), 1);
+    }
+
+    #[test]
+    fn interfaces_servies_par_defaut() {
+        // Copie écrite avant MLG-385 (dialogue d'accord, ni fond d'écran ni
+        // inhibition) : complétée au démarrage, puis plus rien.
+        let r = roots("interfaces-servies");
+        let conf = r.portals_conf();
+        std::fs::create_dir_all(conf.parent().unwrap()).unwrap();
+        let ancien = format!("{MARK}\n[preferred]\n{FILECHOOSER}=hyprdesk;gtk\ndefault=gtk\n");
+        std::fs::write(&conf, &ancien).unwrap();
+        let msg = accorder(&r, Some(Backend::Hyprdesk))
+            .unwrap()
+            .expect("copie complétée");
+        assert!(msg.contains("fond d'écran"), "{msg}");
+        let t = std::fs::read_to_string(&conf).unwrap();
+        assert_eq!(
+            ini_get(&t, "preferred", crate::portal_socle::WALLPAPER).as_deref(),
+            Some("hyprdesk;gtk")
+        );
+        assert_eq!(
+            ini_get(&t, "preferred", crate::portal_socle::INHIBIT).as_deref(),
+            Some("hyprdesk;gtk")
+        );
+        assert_eq!(chosen_in_conf(&t).as_deref(), Some("hyprdesk;gtk"));
+        assert_eq!(accorder(&r, Some(Backend::Hyprdesk)).unwrap(), None);
+        // Le portail confie alors le fond d'écran à hyprdesk s'il le déclare,
+        // à gtk sinon (gtk ne le sert pas : personne).
+        let ps = [
+            Portail::lire(
+                "hyprdesk",
+                "[portal]\nInterfaces=org.freedesktop.impl.portal.Wallpaper;org.freedesktop.impl.portal.Inhibit;\n",
+            ),
+            Portail::lire(
+                "gtk",
+                "[portal]\nInterfaces=org.freedesktop.impl.portal.Inhibit;\n",
+            ),
+        ];
+        let w = crate::portal_socle::WALLPAPER;
+        let i = crate::portal_socle::INHIBIT;
+        let nom = |iface: &str, ps: &[Portail]| {
+            implementation_du_portail(Some(&t), ps, &[], iface).map(|p| p.nom.clone())
+        };
+        assert_eq!(nom(w, &ps).as_deref(), Some("hyprdesk"));
+        assert_eq!(nom(i, &ps).as_deref(), Some("hyprdesk"));
+        assert_eq!(nom(i, &ps[1..]).as_deref(), Some("gtk"));
+        assert_eq!(nom(w, &ps[1..]), None);
+        // Le fichier de l'utilisateur, même sans ces lignes, reste à lui.
+        let perso = format!("[preferred]\n{FILECHOOSER}=hyprdesk;gtk\n");
+        std::fs::write(&conf, &perso).unwrap();
+        assert_eq!(accorder(&r, Some(Backend::Hyprdesk)).unwrap(), None);
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), perso);
+        let _ = std::fs::remove_dir_all(r.config.parent().unwrap());
     }
 
     #[test]

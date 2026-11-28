@@ -107,6 +107,17 @@ once to the bar: last backup, percentage, failure in red, disk not connected
 in amber; "Back up now" menu) and `hyprdesk doctor`; missing `restic` is said
 in all three.
 
+**freedesktop services** (core, `src/fdo_services.rs`; not a plugin):
+hyprdesk is the default for every freedesktop interface it serves
+(MLG-419); an explicit choice is left as is. The daemon holds the
+`org.kde.StatusNotifierWatcher` watcher whether or not the bar shows the
+system tray (`IsStatusNotifierHostRegistered` says whether it does); the
+portal preferences it writes hand the wallpaper and sleep inhibition to
+`hyprdesk;gtk` when their line is missing. `hyprdesk doctor`
+(“freedesktop services” section) says who holds notifications, the system
+tray, the polkit agent, the Secret Service, the portal interfaces, the
+global menu, AT-SPI, default applications and XDG autostart.
+
 ## 1. Settings packages
 
 ### Contract
