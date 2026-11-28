@@ -140,6 +140,12 @@ Commandes :
   quicklook <chemin>…
                     Coup d'œil : aperçu du premier fichier ; Espace ou Échap referme, les flèches passent au suivant, Entrée ouvre, Ctrl + Entrée affiche dans le dossier ; la même commande referme
   reveal <chemin>   Afficher dans le dossier : le gestionnaire de fichiers choisi ouvre le dossier, le fichier sélectionné
+  backup [status]   sauvegarde des données (restic) : état, destination, mot de passe au trousseau, minuteur
+  backup init [--password-stdin] | run | schedule | snapshots
+                    crée le dépôt ou s'y relie (mot de passe tiré au hasard, montré une fois), copie maintenant,
+                    pose ou retire le minuteur selon backup.schedule, liste les copies
+  backup ls <copie> <dossier> | restore <copie> <chemin>
+                    parcourt une copie ; restaure à côté de l'original, jamais par-dessus (copie : début d'identifiant, ou latest)
   apps              ouvre ou referme la grille des applications (plein écran, catégories)
   overview          vue d'ensemble des fenêtres (overview_command, sinon le sélecteur)
   expose [all]      Exposé : les fenêtres de l'espace en vignettes (all : tous les espaces) ;

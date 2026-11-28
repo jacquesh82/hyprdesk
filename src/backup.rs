@@ -27,7 +27,9 @@
 //! restic, lecture de ses sorties `--json` et de ses codes de sortie, état et
 //! résumé, unités systemd, nom d'un élément restauré.
 
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use chrono::{DateTime, FixedOffset, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -934,6 +936,587 @@ pub fn state_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("backup"))
 }
 
+/// Durée écoulée lisible (« à l'instant », « il y a 5 min », « il y a 3 h »,
+/// « il y a 2 j »).
+pub fn ago_text(seconds: i64) -> String {
+    let s = seconds.max(0);
+    if s < 60 {
+        crate::i18n::tr("à l'instant").to_string()
+    } else if s < 3600 {
+        crate::tr!("il y a {n} min", n = s / 60)
+    } else if s < 86_400 {
+        crate::tr!("il y a {n} h", n = s / 3600)
+    } else {
+        crate::tr!("il y a {n} j", n = s / 86_400)
+    }
+}
+
+/// Ce que la barre, les Réglages et la commande disent de l'état.
+pub fn summary_text(s: &Summary, now: i64) -> String {
+    match s {
+        Summary::Unconfigured => crate::i18n::tr("Sauvegarde non configurée").to_string(),
+        Summary::Running { percent } => crate::tr!(
+            "Sauvegarde en cours : {p} %",
+            p = (percent * 100.0).round() as i64
+        ),
+        Summary::Failed { at, message } => {
+            crate::tr!("Échec {t} : {m}", t = ago_text(now - at), m = message)
+        }
+        Summary::Waiting { last: Some(l) } => crate::tr!(
+            "Disque de sauvegarde absent ; dernière copie {t}",
+            t = ago_text(now - l)
+        ),
+        Summary::Waiting { last: None } => {
+            crate::i18n::tr("Disque de sauvegarde absent ; aucune copie encore").to_string()
+        }
+        Summary::Never => crate::i18n::tr("Aucune sauvegarde encore").to_string(),
+        Summary::Late { last } => crate::tr!(
+            "En retard : dernière sauvegarde {t}",
+            t = ago_text(now - last)
+        ),
+        Summary::UpToDate { last } => {
+            crate::tr!("Dernière sauvegarde {t}", t = ago_text(now - last))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Exécution : restic, trousseau, état, minuteur
+
+/// Réglages de la sauvegarde lus de la configuration (`backup.*`).
+pub fn options(g: &crate::config::General) -> Options {
+    use crate::design_options::{choice, num};
+    let value = |k: &str| choice(g, &format!("backup.{k}"));
+    let keep = |k: &str| num(g, &format!("backup.{k}")).clamp(0.0, 10_000.0) as u32;
+    Options {
+        destination: value("destination"),
+        sources: split_list(&value("sources")),
+        exclude: split_list(&value("exclude")),
+        schedule: Schedule::parse(&value("schedule")).unwrap_or_default(),
+        keep: Keep {
+            hourly: keep("keep_hourly"),
+            daily: keep("keep_daily"),
+            weekly: keep("keep_weekly"),
+        },
+    }
+}
+
+/// Dossier personnel.
+pub fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn mounts() -> String {
+    std::fs::read_to_string("/proc/self/mounts").unwrap_or_default()
+}
+
+pub fn state_path() -> PathBuf {
+    state_dir().join("state.json")
+}
+
+pub fn load_state() -> State {
+    std::fs::read_to_string(state_path())
+        .map(|s| State::parse(&s))
+        .unwrap_or_default()
+}
+
+fn save_state(st: &State) {
+    let path = state_path();
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, st.to_json()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// Le processus d'une copie tourne-t-il encore (et c'est bien elle) ?
+pub fn copy_alive(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| {
+        let args: Vec<&[u8]> = c.split(|b| *b == 0).collect();
+        args.iter().any(|a| a.ends_with(b"hyprdesk")) && args.contains(&b"backup".as_slice())
+    })
+}
+
+/// Résumé de l'état pour ces réglages.
+pub fn summary(o: &Options) -> Summary {
+    summarize(
+        &load_state(),
+        o.destination(&home()).is_some(),
+        o.schedule,
+        now(),
+        copy_alive,
+    )
+}
+
+/// Version de restic installée (`None` : absent).
+pub fn restic_version() -> Option<String> {
+    let out = Command::new("restic")
+        .arg("version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let t = String::from_utf8_lossy(&out.stdout);
+    out.status
+        .success()
+        .then(|| t.split_whitespace().nth(1).unwrap_or("?").to_string())
+}
+
+/// `secret-tool` est-il là ?
+pub fn secret_tool_present() -> bool {
+    crate::launch::executable("secret-tool")
+}
+
+/// Le trousseau a-t-il le mot de passe de ce dépôt ?
+pub fn has_password(repo: &str) -> bool {
+    Command::new("secret-tool")
+        .arg("lookup")
+        .args(keyring_attrs(repo))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|o| o.status.success() && !o.stdout.trim_ascii().is_empty())
+}
+
+/// Range le mot de passe du dépôt dans le trousseau.
+pub fn store_password(repo: &str, password: &str) -> Result<(), String> {
+    if password.trim().is_empty() {
+        return Err(crate::i18n::tr("mot de passe vide").into());
+    }
+    let mut child = Command::new("secret-tool")
+        .arg("store")
+        .arg(format!("--label=hyprdesk : sauvegarde {repo}"))
+        .args(keyring_attrs(repo))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            crate::tr!(
+                "secret-tool introuvable (paquet libsecret) : {e}",
+                e = e.to_string()
+            )
+        })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(password.as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(crate::tr!(
+            "trousseau : {e}",
+            e = String::from_utf8_lossy(&out.stderr).trim().to_string()
+        ))
+    }
+}
+
+/// Efface le mot de passe du dépôt du trousseau.
+pub fn clear_password(repo: &str) -> Result<(), String> {
+    let out = Command::new("secret-tool")
+        .arg("clear")
+        .args(keyring_attrs(repo))
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// Destination réglée, restic présent, disque là : le dépôt, ou pourquoi pas.
+fn ready(o: &Options) -> Result<Destination, String> {
+    let d = o.destination(&home()).ok_or_else(|| {
+        crate::i18n::tr("Aucune destination : choisissez-la dans Réglages → Sauvegarde").to_string()
+    })?;
+    if restic_version().is_none() {
+        return Err(crate::i18n::tr("restic n'est pas installé (paquet restic)").into());
+    }
+    if d.availability(&mounts()) == Availability::DiskAbsent {
+        return Err(crate::i18n::tr("Le disque de sauvegarde n'est pas branché").into());
+    }
+    Ok(d)
+}
+
+fn restic(repo: &str, args: &[String]) -> Command {
+    let mut c = Command::new("restic");
+    c.args(args).envs(env(repo)).stdin(Stdio::null());
+    c
+}
+
+/// Message d'erreur d'une commande restic terminée.
+fn failure(out: &std::process::Output) -> String {
+    let all = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let detail = all
+        .lines()
+        .filter_map(parse_event)
+        .find_map(|e| match e {
+            Event::Exit { message, .. } => Some(message),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .rfind(|l| !l.trim().is_empty())
+                .unwrap_or_default()
+                .to_string()
+        });
+    Exit::of(out.status.code()).message(&detail)
+}
+
+/// Crée le dépôt (ou s'y relie s'il existe déjà) ; le mot de passe donné,
+/// sinon tiré au hasard, va d'abord au trousseau. Rend le mot de passe tiré
+/// au hasard, à montrer une fois.
+pub fn init(o: &Options, password: Option<String>) -> Result<Option<String>, String> {
+    let d = ready(o)?;
+    let repo = d.repository();
+    let generated = password.is_none();
+    let pw = password.unwrap_or_else(|| generate_password(&mut rand::rng()));
+    // Mot de passe déjà au trousseau et rien de neuf : on le garde.
+    let keep_existing = generated && has_password(&repo);
+    if !keep_existing {
+        store_password(&repo, &pw)?;
+    }
+    if let Destination::Disk(p) | Destination::Folder(p) = &d {
+        let _ = std::fs::create_dir_all(p);
+    }
+    let out = restic(&repo, &init_args())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok((generated && !keep_existing).then_some(pw));
+    }
+    // Dépôt déjà là : on s'y relie si le mot de passe l'ouvre.
+    let check = restic(&repo, &["cat".into(), "config".into()])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if check.status.success() {
+        return Ok(None);
+    }
+    Err(failure(&check))
+}
+
+/// Une copie : `backup` puis `forget --prune`. État tenu à jour ; un échec
+/// prévient aussi par une notification. Rend le message du résultat.
+pub fn run(o: &Options) -> Result<String, String> {
+    let mut st = load_state();
+    if let Some(r) = &st.running
+        && r.pid != std::process::id()
+        && copy_alive(r.pid)
+    {
+        return Err(crate::i18n::tr("Une sauvegarde est déjà en cours").into());
+    }
+    let d = match o.destination(&home()) {
+        Some(d) => d,
+        None => return Err(ready(o).err().unwrap_or_default()),
+    };
+    if d.availability(&mounts()) == Availability::DiskAbsent {
+        st.waiting = Some(now());
+        save_state(&st);
+        return Ok(
+            crate::i18n::tr("Disque de sauvegarde absent : la copie attend son retour").into(),
+        );
+    }
+    let fail = |st: &mut State, message: String| {
+        st.running = None;
+        st.last_failure = Some(Failure {
+            at: now(),
+            message: message.clone(),
+        });
+        save_state(st);
+        notify_failure(&message);
+        Err(message)
+    };
+    if let Err(e) = ready(o) {
+        return fail(&mut st, e);
+    }
+    let repo = d.repository();
+    if !has_password(&repo) {
+        return fail(
+            &mut st,
+            crate::i18n::tr("Mot de passe du dépôt absent du trousseau : reliez la destination dans Réglages → Sauvegarde").into(),
+        );
+    }
+    let h = home();
+    let dir = state_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let exclude = dir.join("exclude.txt");
+    if let Err(e) = std::fs::write(&exclude, o.exclude_file(&h)) {
+        return fail(&mut st, format!("{} : {e}", exclude.display()));
+    }
+    st.running = Some(Running {
+        pid: std::process::id(),
+        started: now(),
+        percent: 0.0,
+    });
+    save_state(&st);
+
+    let child = restic(&repo, &backup_args(o, &h, &exclude))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => return fail(&mut st, e.to_string()),
+    };
+    let stderr = child.stderr.take().map(|mut e| {
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = e.read_to_string(&mut s);
+            s
+        })
+    });
+    let mut summary = None;
+    let mut exit_message = String::new();
+    let mut unreadable = 0u64;
+    let mut saved_at = std::time::Instant::now();
+    if let Some(out) = child.stdout.take() {
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            match parse_event(&line) {
+                Some(Event::Status { percent, .. }) => {
+                    if let Some(r) = st.running.as_mut() {
+                        r.percent = percent;
+                    }
+                    if saved_at.elapsed() >= std::time::Duration::from_secs(2) {
+                        save_state(&st);
+                        saved_at = std::time::Instant::now();
+                    }
+                }
+                Some(Event::Error { .. }) => unreadable += 1,
+                Some(Event::Summary(s)) => summary = Some(s),
+                Some(Event::Exit { message, .. }) => exit_message = message,
+                _ => {}
+            }
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string());
+    let err_text = stderr.and_then(|t| t.join().ok()).unwrap_or_default();
+    let exit = Exit::of(status.ok().and_then(|s| s.code()));
+    if !exit.saved() {
+        if exit_message.is_empty() {
+            exit_message = err_text
+                .lines()
+                .rfind(|l| !l.trim().is_empty())
+                .unwrap_or_default()
+                .to_string();
+        }
+        return fail(&mut st, exit.message(&exit_message));
+    }
+    st.running = None;
+    st.last_success = Some(now());
+    st.last_unreadable = unreadable;
+    if let Some(s) = &summary {
+        st.last_snapshot = Some(s.snapshot_id.clone());
+        st.last_added = s.data_added;
+    }
+    save_state(&st);
+
+    let mut msg = exit.message("");
+    if let Some(s) = &summary {
+        msg = crate::tr!(
+            "{m} : {n} fichiers, {a} ajoutés",
+            m = msg,
+            n = s.total_files,
+            a = size_text(s.data_added)
+        );
+    }
+    // Rétention : un échec ici ne défait pas la copie.
+    match restic(&repo, &forget_args(o.keep)).output() {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => {
+            msg = crate::tr!(
+                "{m} (nettoyage des anciennes copies : {e})",
+                m = msg,
+                e = failure(&out)
+            )
+        }
+        Err(e) => msg = crate::tr!("{m} (nettoyage des anciennes copies : {e})", m = msg, e = e),
+    }
+    Ok(msg)
+}
+
+fn notify_failure(message: &str) {
+    let _ = Command::new("notify-send")
+        .args([
+            "-a",
+            "hyprdesk",
+            "-u",
+            "critical",
+            "-i",
+            "drive-harddisk",
+            crate::i18n::tr("Sauvegarde"),
+            message,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Taille lisible (« 1,2 Go »), comme `ui::context::human_size` sans le détail.
+pub fn size_text(bytes: u64) -> String {
+    let units = ["octets", "Ko", "Mo", "Go", "To"];
+    let mut v = bytes as f64;
+    let mut u = 0;
+    while v >= 1024.0 && u < units.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    if u == 0 {
+        format!("{bytes} {}", crate::i18n::tr("octets"))
+    } else {
+        format!(
+            "{} {}",
+            format!("{v:.1}").replace('.', crate::i18n::tr(",")),
+            crate::i18n::tr(units[u])
+        )
+    }
+}
+
+/// Instantanés de hyprdesk dans le dépôt, du plus ancien au plus récent.
+pub fn snapshots(o: &Options) -> Result<Vec<Snapshot>, String> {
+    let d = ready(o)?;
+    let out = restic(&d.repository(), &snapshots_args())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(failure(&out));
+    }
+    Ok(parse_snapshots(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Contenu de `dir` dans un instantané (enfants directs).
+pub fn list(o: &Options, snapshot: &str, dir: &Path) -> Result<Vec<Node>, String> {
+    let d = ready(o)?;
+    let out = restic(&d.repository(), &ls_args(snapshot, dir))
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(failure(&out));
+    }
+    let nodes = parse_ls(&String::from_utf8_lossy(&out.stdout));
+    Ok(children(&nodes, dir).into_iter().cloned().collect())
+}
+
+/// Restaure `path` de l'instantané à côté de l'original, jamais par-dessus ;
+/// rend le chemin restauré.
+pub fn restore(o: &Options, snapshot: &Snapshot, path: &Path) -> Result<PathBuf, String> {
+    let d = ready(o)?;
+    let parent = path
+        .parent()
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| crate::tr!("chemin absolu attendu : {p}", p = path.display()))?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("{} : {e}", parent.display()))?;
+    // Dossier de passage sur le même système de fichiers : un simple
+    // renommage pose ensuite l'élément à sa place.
+    let staging = parent.join(format!(".hyprdesk-restauration-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    let out = restic(&d.repository(), &restore_args(&snapshot.id, path, &staging))
+        .output()
+        .map_err(|e| e.to_string());
+    let result = (|| {
+        let out = out?;
+        if !out.status.success() {
+            return Err(failure(&out));
+        }
+        let rel = path.strip_prefix("/").unwrap_or(path);
+        let got = staging.join(rel);
+        let meta = std::fs::symlink_metadata(&got).map_err(|_| {
+            crate::tr!(
+                "{p} n'est pas dans la sauvegarde du {d}",
+                p = path.display(),
+                d = snapshot.time.format("%Y-%m-%d %H:%M")
+            )
+        })?;
+        let dest = restore_name(path, meta.is_dir(), &snapshot.time, |p| {
+            std::fs::symlink_metadata(p).is_ok()
+        });
+        std::fs::rename(&got, &dest).map_err(|e| format!("{} : {e}", dest.display()))?;
+        Ok(dest)
+    })();
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
+/// Dossier des unités systemd de l'utilisateur.
+fn units_dir() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".config"))
+        .join("systemd/user")
+}
+
+fn systemctl(args: &[&str]) -> bool {
+    Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Pose ou retire le minuteur selon les réglages (rien si rien ne change).
+pub fn schedule(o: &Options) -> Result<String, String> {
+    let dir = units_dir();
+    let service = dir.join(format!("{UNIT}.service"));
+    let timer = dir.join(format!("{UNIT}.timer"));
+    let wanted = o.destination(&home()).and_then(|_| timer_unit(o.schedule));
+    let Some(timer_text) = wanted else {
+        if timer.exists() || service.exists() {
+            systemctl(&["disable", "--now", &format!("{UNIT}.timer")]);
+            let _ = std::fs::remove_file(&timer);
+            let _ = std::fs::remove_file(&service);
+            systemctl(&["daemon-reload"]);
+        }
+        return Ok(crate::i18n::tr("Sauvegardes automatiques coupées").into());
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let service_text = service_unit(&exe.to_string_lossy());
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+    let mut changed = false;
+    for (p, t) in [(&service, &service_text), (&timer, &timer_text)] {
+        if std::fs::read_to_string(p).ok().as_deref() != Some(t.as_str()) {
+            std::fs::write(p, t).map_err(|e| format!("{} : {e}", p.display()))?;
+            changed = true;
+        }
+    }
+    if changed {
+        systemctl(&["daemon-reload"]);
+    }
+    if !systemctl(&["enable", "--now", &format!("{UNIT}.timer")]) {
+        return Err(crate::tr!(
+            "activation de {u} impossible",
+            u = format!("{UNIT}.timer")
+        ));
+    }
+    Ok(match o.schedule {
+        Schedule::Daily => crate::i18n::tr("Sauvegarde chaque jour"),
+        _ => crate::i18n::tr("Sauvegarde toutes les heures"),
+    }
+    .into())
+}
+
+/// Le minuteur est-il actif ?
+pub fn timer_active() -> bool {
+    systemctl(&["is-active", "--quiet", &format!("{UNIT}.timer")])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1368,5 +1951,51 @@ mod tests {
             restore_name(Path::new("/home/u/a.txt"), false, &when, taken),
             PathBuf::from("/home/u/a (sauvegarde du 2026-11-28 18h04, 3).txt")
         );
+    }
+
+    #[test]
+    fn textes_de_l_etat() {
+        assert_eq!(ago_text(-5), "à l'instant");
+        assert_eq!(ago_text(59), "à l'instant");
+        assert_eq!(ago_text(300), "il y a 5 min");
+        assert_eq!(ago_text(3 * 3600 + 10), "il y a 3 h");
+        assert_eq!(ago_text(2 * 86_400), "il y a 2 j");
+        let now = 10_000;
+        assert_eq!(
+            summary_text(&Summary::Running { percent: 0.426 }, now),
+            "Sauvegarde en cours : 43 %"
+        );
+        assert_eq!(
+            summary_text(&Summary::UpToDate { last: now - 600 }, now),
+            "Dernière sauvegarde il y a 10 min"
+        );
+        assert!(
+            summary_text(
+                &Summary::Failed {
+                    at: now,
+                    message: "dépôt".into()
+                },
+                now
+            )
+            .ends_with(": dépôt")
+        );
+        assert!(summary_text(&Summary::Waiting { last: None }, now).contains("absent"));
+        assert_eq!(size_text(512), "512 octets");
+        assert_eq!(size_text(1536), "1,5 Ko");
+        assert_eq!(size_text(3 * 1024 * 1024 * 1024), "3,0 Go");
+    }
+
+    #[test]
+    fn reglages_lus_de_la_configuration() {
+        let g = crate::config::General::default();
+        let o = options(&g);
+        assert_eq!(o.destination, "");
+        assert_eq!(o.schedule, Schedule::Hourly);
+        assert_eq!(o.keep, Keep::default());
+        assert_eq!(
+            o.source_paths(Path::new("/home/u")),
+            vec![PathBuf::from("/home/u")]
+        );
+        assert!(o.exclude.is_empty());
     }
 }

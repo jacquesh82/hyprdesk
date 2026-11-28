@@ -1720,7 +1720,7 @@ mod tests {
     /// option ajoutée au registre sans onglet ne disparaît pas des Réglages.
     #[test]
     fn options_des_composants_rangees_une_fois() {
-        let elsewhere = ["dock", "icons", "screen", "corners"];
+        let elsewhere = ["dock", "icons", "screen", "corners", "backup"];
         for o in OPTIONS.iter().filter(|o| !elsewhere.contains(&o.component)) {
             let places = COMPONENT_TABS
                 .iter()

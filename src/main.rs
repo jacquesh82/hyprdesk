@@ -448,6 +448,171 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
         .block_on(f)
 }
 
+/// `hyprdesk backup …` : sauvegarde des données par restic (MLG-374).
+fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
+    use hyprdesk::backup;
+    let o = config::lua::load_settings_only(config_path)
+        .map(|c| backup::options(&c.general))
+        .unwrap_or_default();
+    let fail = |e: String| {
+        eprintln!("{}", hyprdesk::tr!("hyprdesk backup : {e}", e = e));
+        ExitCode::FAILURE
+    };
+    let done = |r: Result<String, String>| match r {
+        Ok(m) => {
+            println!("{m}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(e),
+    };
+    // Instantané désigné par le début de son identifiant, ou « latest ».
+    let find = |id: &str| -> Result<backup::Snapshot, String> {
+        let list = backup::snapshots(&o)?;
+        let found = if id == "latest" {
+            list.last()
+        } else {
+            list.iter().rev().find(|s| s.id.starts_with(id))
+        };
+        found
+            .cloned()
+            .ok_or_else(|| hyprdesk::tr!("instantané introuvable : {id}", id = id))
+    };
+    let now = chrono::Utc::now().timestamp();
+    match args.first().map(String::as_str).unwrap_or("status") {
+        "status" => {
+            let h = backup::home();
+            let dest = o.destination(&h);
+            println!("{}", backup::summary_text(&backup::summary(&o), now));
+            match &dest {
+                Some(d) => {
+                    let repo = d.repository();
+                    println!("{}", hyprdesk::tr!("Destination : {d}", d = repo));
+                    println!(
+                        "{}",
+                        if backup::has_password(&repo) {
+                            hyprdesk::i18n::tr("Mot de passe : dans le trousseau")
+                        } else {
+                            hyprdesk::i18n::tr(
+                                "Mot de passe : absent du trousseau (hyprdesk backup init)",
+                            )
+                        }
+                    );
+                }
+                None => println!(
+                    "{}",
+                    hyprdesk::i18n::tr(
+                        "Destination : aucune (hyprdesk config set backup.destination <chemin>)"
+                    )
+                ),
+            }
+            println!(
+                "{}",
+                match backup::restic_version() {
+                    Some(v) => hyprdesk::tr!("restic {v}", v = v),
+                    None => hyprdesk::i18n::tr("restic : absent (paquet restic)").to_string(),
+                }
+            );
+            println!(
+                "{}",
+                hyprdesk::tr!(
+                    "Fréquence : {f} ; minuteur {t}",
+                    f = o.schedule.id(),
+                    t = if backup::timer_active() {
+                        hyprdesk::i18n::tr("actif")
+                    } else {
+                        hyprdesk::i18n::tr("inactif")
+                    }
+                )
+            );
+            ExitCode::SUCCESS
+        }
+        "init" => {
+            let password = if args.iter().any(|a| a == "--password-stdin") {
+                let mut s = String::new();
+                if let Err(e) = std::io::stdin().read_line(&mut s) {
+                    return fail(e.to_string());
+                }
+                Some(s.trim_end_matches(['\n', '\r']).to_string())
+            } else {
+                None
+            };
+            match backup::init(&o, password) {
+                Ok(Some(pw)) => {
+                    println!(
+                        "{}",
+                        hyprdesk::i18n::tr(
+                            "Dépôt prêt. Mot de passe tiré au hasard, rangé dans le trousseau ; notez-le ailleurs : sans lui, la sauvegarde est illisible."
+                        )
+                    );
+                    println!("{pw}");
+                    ExitCode::SUCCESS
+                }
+                Ok(None) => {
+                    println!("{}", hyprdesk::i18n::tr("Dépôt prêt."));
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
+        }
+        "run" => done(backup::run(&o)),
+        "schedule" => done(backup::schedule(&o)),
+        "snapshots" => match backup::snapshots(&o) {
+            Ok(list) => {
+                for s in list.iter().rev() {
+                    println!(
+                        "{}  {}  {}",
+                        s.short_id,
+                        s.time
+                            .with_timezone(&chrono::Local)
+                            .format("%Y-%m-%d %H:%M"),
+                        hyprdesk::tr!("{n} fichiers", n = s.files)
+                    );
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(e),
+        },
+        "ls" if args.len() == 3 => {
+            let r = find(&args[1])
+                .and_then(|s| backup::list(&o, &s.id, std::path::Path::new(&args[2])));
+            match r {
+                Ok(nodes) => {
+                    for n in nodes {
+                        let slash = if n.kind == backup::NodeKind::Dir {
+                            "/"
+                        } else {
+                            ""
+                        };
+                        println!("{}{slash}", n.name);
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
+        }
+        "restore" if args.len() == 3 => {
+            let path = std::path::Path::new(&args[2]);
+            let r = find(&args[1]).and_then(|s| backup::restore(&o, &s, path));
+            match r {
+                Ok(p) => {
+                    println!("{}", hyprdesk::tr!("Restauré : {p}", p = p.display()));
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
+        }
+        _ => {
+            eprintln!(
+                "{}",
+                hyprdesk::i18n::tr(
+                    "usage : hyprdesk backup [status | init [--password-stdin] | run | schedule | snapshots | ls <instantané> <dossier> | restore <instantané> <chemin>]"
+                )
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `hyprdesk index daemon|query|status|rebuild|stop` — démon et client de
 /// l'index de fichiers (recherche :f du lanceur).
 fn index_cli(args: &[String]) -> ExitCode {
@@ -1882,6 +2047,8 @@ fn main() -> ExitCode {
         }
         // Index de fichiers : démon + client (recherche :f du lanceur).
         "index" => index_cli(&args[1..]),
+        // Sauvegarde des données (restic) : service du cœur (MLG-374).
+        "backup" => backup_cli(&config_path, &args[1..]),
         other => match control::Command::parse(&args.join(" ")) {
             Some(c) => match control::send(c) {
                 Ok(r) => {

@@ -408,6 +408,63 @@ pub static OPTIONS: &[Opt] = &[
         "Délai avant déclenchement",
         "0..2000 — temps passé au coin avant que son action parte (ms)",
     ),
+    // Sauvegarde des données (MLG-374) : Réglages → Sauvegarde.
+    opt(
+        "backup",
+        "destination",
+        Kind::Text,
+        Def::Str(""),
+        "Destination",
+        "chemin (disque externe, dossier) ou sftp:utilisateur@hôte:/chemin ; vide : aucune sauvegarde",
+    ),
+    opt(
+        "backup",
+        "sources",
+        Kind::Text,
+        Def::Str("~"),
+        "Dossiers sauvegardés",
+        "dossiers séparés par des virgules (~ : dossier personnel)",
+    ),
+    opt(
+        "backup",
+        "exclude",
+        Kind::Text,
+        Def::Str(""),
+        "Exclusions",
+        "motifs restic séparés par des virgules, en plus des caches, de la corbeille et de node_modules",
+    ),
+    opt(
+        "backup",
+        "schedule",
+        Kind::Choice(crate::backup::Schedule::ALL),
+        Def::Str("hourly"),
+        "Fréquence",
+        "off | hourly | daily — copie automatique (off : à la demande)",
+    ),
+    opt(
+        "backup",
+        "keep_hourly",
+        Kind::Int(0, 1000),
+        Def::Num(24.0),
+        "Copies horaires gardées",
+        "0..1000 — copies horaires gardées",
+    ),
+    opt(
+        "backup",
+        "keep_daily",
+        Kind::Int(0, 1000),
+        Def::Num(30.0),
+        "Copies quotidiennes gardées",
+        "0..1000 — copies quotidiennes gardées",
+    ),
+    opt(
+        "backup",
+        "keep_weekly",
+        Kind::Int(0, 1000),
+        Def::Num(52.0),
+        "Copies hebdomadaires gardées",
+        "0..1000 — copies hebdomadaires gardées",
+    ),
 ];
 
 /// Actions d'un coin actif (MLG-364), dans l'ordre des Réglages.
