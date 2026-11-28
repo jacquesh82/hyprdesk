@@ -421,6 +421,8 @@ pub struct Node {
     pub toggle: Option<bool>,
     pub enabled: bool,
     pub icon: Option<String>,
+    /// Raccourci de l'entrée (`shortcut`), lisible (« Ctrl+Maj+S »).
+    pub shortcut: Option<String>,
     pub children: Vec<Node>,
 }
 
@@ -435,9 +437,56 @@ impl Default for Node {
             toggle: None,
             enabled: true,
             icon: None,
+            shortcut: None,
             children: Vec::new(),
         }
     }
+}
+
+/// Nom d'une touche dbusmenu (`shortcut`, noms de GDK et de Qt) tel que le
+/// menu le montre.
+fn key_name(k: &str) -> String {
+    let tr = |s: &str| crate::i18n::tr(s).to_string();
+    match k {
+        "Control" | "Ctrl" => tr("Ctrl"),
+        "Shift" => tr("Maj"),
+        "Alt" => "Alt".into(),
+        "Super" | "Meta" => "Super".into(),
+        // « Entrée » est déjà au catalogue pour un champ de saisie : la
+        // flèche vaut dans toutes les langues.
+        "Return" | "Enter" | "KP_Enter" => "↵".into(),
+        "Escape" | "Esc" => tr("Échap"),
+        "Delete" | "Del" => tr("Suppr"),
+        "BackSpace" | "Backspace" => "⌫".into(),
+        "space" | "Space" => tr("Espace"),
+        "Tab" => "Tab".into(),
+        "plus" => "+".into(),
+        "minus" => "-".into(),
+        "equal" => "=".into(),
+        "comma" => ",".into(),
+        "period" => ".".into(),
+        "slash" => "/".into(),
+        k if k.chars().count() == 1 => k.to_uppercase(),
+        k => k.to_string(),
+    }
+}
+
+/// Raccourci d'une entrée dbusmenu (`aas` : une suite de combinaisons, chacune
+/// ses touches) : la première combinaison, touches jointes par « + »
+/// (`[["Control", "Shift", "s"]]` → « Ctrl+Maj+S »). Rien si elle est vide.
+pub fn shortcut_text(combos: &[Vec<String>]) -> Option<String> {
+    let first = combos
+        .iter()
+        .find(|c| c.iter().any(|k| !k.trim().is_empty()))?;
+    Some(
+        first
+            .iter()
+            .map(|k| k.trim())
+            .filter(|k| !k.is_empty())
+            .map(key_name)
+            .collect::<Vec<_>>()
+            .join("+"),
+    )
 }
 
 /// Arbre dbusmenu (profondeur bornée).
@@ -466,6 +515,8 @@ fn nodes(children: Vec<OwnedValue>, depth: u8) -> Vec<Node> {
                 },
                 enabled: get::<bool>(&props, "enabled").unwrap_or(true),
                 icon: get::<String>(&props, "icon-name").filter(|s| !s.is_empty()),
+                shortcut: get::<Vec<Vec<String>>>(&props, "shortcut")
+                    .and_then(|c| shortcut_text(&c)),
                 children,
             })
         })
@@ -543,7 +594,7 @@ fn walk(nodes: &[Node], path: &str, out: &mut Vec<MenuEntry>, budget: &mut usize
         }
         out.push(MenuEntry::Item {
             label: n.label.clone(),
-            detail: None,
+            detail: n.shortcut.clone(),
             icon: n.icon.clone(),
             checked: n.toggle,
             enabled: n.enabled,
@@ -562,10 +613,13 @@ fn trim(out: &mut Vec<MenuEntry>) {
     }
 }
 
-async fn layout(
+/// Arbre sous l'entrée `parent` (0 : la racine), à `depth` niveaux (-1 : tout).
+pub async fn layout_at(
     conn: &zbus::Connection,
     bus_name: &str,
     menu_path: &str,
+    parent: i32,
+    depth: i32,
 ) -> Result<Vec<Node>, String> {
     let reply = conn
         .call_method(
@@ -573,8 +627,7 @@ async fn layout(
             menu_path,
             Some(MENU),
             "GetLayout",
-            // Profondeur -1 : tout l'arbre.
-            &(0i32, -1i32, Vec::<String>::new()),
+            &(parent, depth, Vec::<String>::new()),
         )
         .await
         .map_err(|e| e.to_string())?;
@@ -586,6 +639,18 @@ async fn layout(
 /// Menu d'un élément (dbusmenu).
 pub async fn menu(bus_name: &str, menu_path: &str) -> Result<Vec<MenuEntry>, String> {
     let conn = bus().await.map_err(|e| e.to_string())?;
+    submenu(conn, bus_name, menu_path, 0).await
+}
+
+/// Entrées sous l'entrée `parent` d'un menu dbusmenu (0 : tout le menu), sur
+/// la connexion `conn` : la zone de notification et le menu global
+/// (`globalmenu`) les lisent de la même façon.
+pub async fn submenu(
+    conn: &zbus::Connection,
+    bus_name: &str,
+    menu_path: &str,
+    parent: i32,
+) -> Result<Vec<MenuEntry>, String> {
     let about = |id: i32| {
         let conn = conn.clone();
         async move {
@@ -595,8 +660,9 @@ pub async fn menu(bus_name: &str, menu_path: &str) -> Result<Vec<MenuEntry>, Str
         }
     };
     // Certaines applications ne remplissent leur menu qu'à l'ouverture.
-    about(0).await;
-    let mut tree = layout(conn, bus_name, menu_path).await?;
+    about(parent).await;
+    // Profondeur -1 : tout l'arbre.
+    let mut tree = layout_at(conn, bus_name, menu_path, parent, -1).await?;
     // Sous-menus vides : les ouvrir, puis relire l'arbre (une fois).
     let mut empty = Vec::new();
     empty_submenus(&tree, &mut empty);
@@ -604,7 +670,7 @@ pub async fn menu(bus_name: &str, menu_path: &str) -> Result<Vec<MenuEntry>, Str
         for id in empty.into_iter().take(32) {
             about(id).await;
         }
-        tree = layout(conn, bus_name, menu_path).await?;
+        tree = layout_at(conn, bus_name, menu_path, parent, -1).await?;
     }
     let mut out = Vec::new();
     flatten(&tree, "", &mut out);
@@ -614,6 +680,11 @@ pub async fn menu(bus_name: &str, menu_path: &str) -> Result<Vec<MenuEntry>, Str
 /// Clic sur une entrée du menu.
 pub async fn menu_event(bus_name: &str, menu_path: &str, id: i32) {
     let Ok(conn) = bus().await else { return };
+    clicked(conn, bus_name, menu_path, id).await;
+}
+
+/// Clic sur l'entrée `id` d'un menu dbusmenu, sur la connexion `conn`.
+pub async fn clicked(conn: &zbus::Connection, bus_name: &str, menu_path: &str, id: i32) {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as u32)
@@ -654,6 +725,48 @@ mod tests {
             children,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn raccourcis_lisibles() {
+        let c = |v: &[&[&str]]| {
+            shortcut_text(
+                &v.iter()
+                    .map(|k| k.iter().map(|s| s.to_string()).collect())
+                    .collect::<Vec<Vec<String>>>(),
+            )
+        };
+        assert_eq!(
+            c(&[&["Control", "Shift", "s"]]).as_deref(),
+            Some(format!("{}+{}+S", crate::i18n::tr("Ctrl"), crate::i18n::tr("Maj")).as_str())
+        );
+        assert_eq!(c(&[&["Alt", "F4"]]).as_deref(), Some("Alt+F4"));
+        assert_eq!(
+            c(&[&["Control", "Return"]]).as_deref(),
+            Some(format!("{}+↵", crate::i18n::tr("Ctrl")).as_str())
+        );
+        assert_eq!(
+            c(&[&["Control", "plus"]]).as_deref(),
+            Some(format!("{}++", crate::i18n::tr("Ctrl")).as_str())
+        );
+        // La première combinaison non vide seule.
+        assert_eq!(c(&[&[], &["F1"], &["F2"]]).as_deref(), Some("F1"));
+        assert_eq!(c(&[]), None);
+        assert_eq!(c(&[&[" "]]), None);
+    }
+
+    #[test]
+    fn raccourci_en_detail_de_l_entree() {
+        let tree = vec![Node {
+            shortcut: Some("Ctrl+O".into()),
+            ..item(1, "Ouvrir")
+        }];
+        let mut out = Vec::new();
+        flatten(&tree, "", &mut out);
+        assert!(matches!(
+            &out[0],
+            MenuEntry::Item { detail: Some(d), action: Some(1), .. } if d == "Ctrl+O"
+        ));
     }
 
     #[test]

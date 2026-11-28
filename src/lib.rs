@@ -38,6 +38,7 @@ pub mod filemanager;
 pub mod fonts;
 pub mod fx;
 pub mod genfiles;
+pub mod globalmenu;
 pub mod gpu;
 pub mod greeter;
 pub mod greeter_setup;
