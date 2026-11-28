@@ -81,6 +81,81 @@ pub(crate) async fn retirer_request(server: &ObjectServer, handle: &ObjectPath<'
     let _ = server.remove::<RequestObj, _>(handle).await;
 }
 
+/// Objet `Session` publié au chemin de session d'une interface en cours :
+/// `Close` de l'application d'un côté, signal `Closed` et retrait de l'autre.
+pub(crate) struct SessionObj {
+    close: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+#[zbus::interface(name = "org.freedesktop.impl.portal.Session")]
+impl SessionObj {
+    /// L'application demande la fermeture : l'interface le reçoit sur le canal
+    /// rendu par [`publier_session`], ferme ce qu'elle tient, puis appelle
+    /// [`fermer_session`] (signal `Closed` à l'application, objet retiré).
+    fn close(&self) {
+        if let Some(tx) = self.close.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = tx.send(());
+        }
+    }
+
+    /// La session se ferme côté backend : signalé à l'application.
+    #[zbus(signal)]
+    async fn closed(signal_emitter: &zbus::object_server::SignalEmitter<'_>) -> zbus::Result<()>;
+}
+
+/// Chemin de session d'une demande : le même envoyeur que le handle de
+/// requête reçu (`request/<sender>/<jeton>` → `session/<sender>/s<n°>`), un
+/// jeton propre au socle, compté.
+pub fn chemin_session(
+    handle: &ObjectPath<'_>,
+    numero: u64,
+) -> Option<zbus::zvariant::OwnedObjectPath> {
+    let suite = handle
+        .as_str()
+        .strip_prefix("/org/freedesktop/portal/desktop/request/")?;
+    // Le jeton de la demande (dernier segment) ne passe pas : la session a le
+    // sien, compté par le socle.
+    let sender = suite.rsplit_once('/')?.0;
+    zbus::zvariant::OwnedObjectPath::try_from(format!(
+        "/org/freedesktop/portal/desktop/session/{sender}/s{numero}"
+    ))
+    .ok()
+}
+
+/// Publie l'objet `Session` au chemin donné ( [`chemin_session`]) et rend le
+/// canal qui reçoit `Close`. À fermer par [`fermer_session`].
+pub async fn publier_session(
+    server: &ObjectServer,
+    chemin: &ObjectPath<'_>,
+) -> zbus::Result<oneshot::Receiver<()>> {
+    let (tx, rx) = oneshot::channel();
+    let obj = SessionObj {
+        close: Mutex::new(Some(tx)),
+    };
+    server.at(chemin, obj).await?;
+    Ok(rx)
+}
+
+/// Ferme la session proprement : le signal `Closed` à l'application, puis
+/// l'objet retiré. Rend vrai si l'objet était servi ; sur un chemin non
+/// publié, rien ne part et faux est rendu.
+pub async fn fermer_session(conn: &Connection, chemin: &ObjectPath<'_>) -> zbus::Result<bool> {
+    // Le signal émis par la déclaration elle-même (une seule source pour
+    // `Closed`), depuis l'objet servi ; puis le retrait.
+    match conn
+        .object_server()
+        .interface::<_, SessionObj>(chemin)
+        .await
+    {
+        Err(zbus::Error::InterfaceNotFound) => Ok(false),
+        Err(e) => Err(e),
+        Ok(réf) => {
+            SessionObj::closed(réf.signal_emitter()).await?;
+            conn.object_server().remove::<SessionObj, _>(chemin).await
+        }
+    }
+}
+
 /// Le service : le nom tenu jusqu'à l'arrêt (SIGTERM, SIGINT), rendu
 /// proprement. Les interfaces servies par hyprdesk s'ajoutent ici.
 pub async fn service() -> ExitCode {
@@ -130,6 +205,7 @@ pub async fn service() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::futures::StreamExt;
 
     /// Le nom pris par le socle, puis en file pour un second ; l'objet
     /// `Request` publié répond à `Close`. Multi-thread : l'exécuteur de zbus
@@ -170,5 +246,67 @@ mod tests {
         retirer_request(conn.object_server(), &handle).await;
         // Le nom rendu proprement : plus tenu par personne.
         assert!(conn.release_name(BUS_NAME).await.is_ok());
+    }
+
+    /// La session de l'étape 3 : chemin déduit du handle, `Close` de
+    /// l'application reçu, signal `Closed` émis à la fermeture, objet retiré.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn session_sur_le_bus() {
+        let conn = zbus::Connection::session().await.unwrap();
+        let autre = zbus::Connection::session().await.unwrap();
+        let handle =
+            ObjectPath::try_from("/org/freedesktop/portal/desktop/request/org_example/1").unwrap();
+        // Chemin de session : même envoyeur que la demande, jeton au socle.
+        let chemin = chemin_session(&handle, 1).unwrap();
+        assert_eq!(
+            chemin.as_str(),
+            "/org/freedesktop/portal/desktop/session/org_example/s1"
+        );
+        let close = publier_session(conn.object_server(), &chemin)
+            .await
+            .unwrap();
+        // L'application s'abonne au signal `Closed` AVANT de demander `Close`.
+        let dest = conn.unique_name().unwrap().to_string();
+        let p = zbus::Proxy::new(
+            &autre,
+            dest.clone(),
+            chemin.clone(),
+            "org.freedesktop.impl.portal.Session",
+        )
+        .await
+        .unwrap();
+        let mut fermées = p.receive_signal("Closed").await.unwrap();
+        autre
+            .call_method(
+                Some(dest.as_str()),
+                chemin.clone(),
+                Some("org.freedesktop.impl.portal.Session"),
+                "Close",
+                &(),
+            )
+            .await
+            .unwrap();
+        assert!(close.await.is_ok());
+        // Fermeture côté backend : le signal `Closed` à l'application, objet
+        // retiré.
+        assert!(fermer_session(&conn, &chemin).await.unwrap());
+        tokio::time::timeout(std::time::Duration::from_secs(5), fermées.next())
+            .await
+            .expect("signal Closed reçu")
+            .expect("signal lisible");
+        // Plus servi : un second appel Close échoue (objet retiré).
+        assert!(
+            autre
+                .call_method(
+                    Some(dest.as_str()),
+                    chemin.clone(),
+                    Some("org.freedesktop.impl.portal.Session"),
+                    "Close",
+                    &(),
+                )
+                .await
+                .is_err()
+        );
     }
 }
