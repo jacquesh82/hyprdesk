@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 207] = [
+const SCENES: [&str; 208] = [
     "desktop",
     "typography",
     "icons",
@@ -259,6 +259,9 @@ const SCENES: [&str; 207] = [
     // de l'application ; enregistrer, la confirmation avant d'écraser.
     "dialogue-fichiers-ouvrir",
     "dialogue-fichiers-enregistrer",
+    // Réglages → Sauvegarde (MLG-374) : disque externe choisi, copie d'il y
+    // a 12 min, un second disque branché.
+    "sauvegarde",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -1102,6 +1105,7 @@ impl Preview {
             "clavier-souris" | "acces-clavier" => Some("input"),
             "ecran-connexion" => Some("login"),
             "mots-de-passe" => Some("passwords"),
+            "sauvegarde" => Some("backup"),
             "ia-services" | "smartui" => Some("assistant"),
             "a-propos" => Some("about"),
             "raccourcis" | "raccourcis-essentiels" => Some("keys"),
@@ -2047,6 +2051,39 @@ impl Preview {
                 adopted: 99,
                 history: (14, Some("16/11 09:42 · Réglages".into())),
             });
+        }
+        // Sauvegarde : dépôt sur un disque externe, à jour, un second disque.
+        if SCENES[self.scene] == "sauvegarde" {
+            let disk = std::path::PathBuf::from("/run/media/jacques/Sauvegardes");
+            Arc::make_mut(&mut self.app.cfg)
+                .general
+                .plugin_options
+                .entry("ui.backup".to_string())
+                .or_default()
+                .insert(
+                    "destination".to_string(),
+                    crate::tiling::OptValue::Str(crate::backup::disk_destination(&disk)),
+                );
+            let last = chrono::Utc::now().timestamp() - 12 * 60;
+            super::plugins::backup::init_fields(&mut self.app);
+            if let Some(p) = self.app.panel.as_mut() {
+                p.backup.loaded = true;
+                p.backup.probe = super::plugins::backup::Probe {
+                    restic: Some("0.20.0".into()),
+                    secret_tool: true,
+                    password: true,
+                    availability: Some(crate::backup::Availability::Ready),
+                    timer: true,
+                    disks: vec![disk, "/run/media/jacques/Photos".into()],
+                    state: crate::backup::State {
+                        last_success: Some(last),
+                        last_added: 48_300_000,
+                        ..Default::default()
+                    },
+                    summary: crate::backup::Summary::UpToDate { last },
+                    foreign_repo: false,
+                };
+            }
         }
         // Mots de passe : coffre ouvert, gnome-keyring encore là, reprise à confirmer.
         if SCENES[self.scene] == "mots-de-passe"

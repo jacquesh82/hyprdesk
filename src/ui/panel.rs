@@ -166,6 +166,7 @@ pub struct Panel {
     /// Empreintes digitales (Verrouillage).
     pub fingerprints: plugins::lock::State,
     pub passwords: plugins::passwords::State,
+    pub backup: plugins::backup::State,
     pub apps: plugins::apps::State,
     pub plugins: plugins::plugins::State,
     pub assistant: plugins::assistant::State,
@@ -516,6 +517,7 @@ impl Panel {
             login: Default::default(),
             fingerprints: Default::default(),
             passwords: Default::default(),
+            backup: Default::default(),
             apps: Default::default(),
             plugins: Default::default(),
             assistant: Default::default(),

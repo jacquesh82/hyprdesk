@@ -2773,6 +2773,11 @@ pub fn run(config_path: &Path, args: &[String]) -> Result<String, String> {
                                 .map(|l| format!("fx.anim.{}", l.name)),
                         )
                         .collect(),
+                    "backup" => crate::design_options::OPTIONS
+                        .iter()
+                        .filter(|o| o.component == "backup")
+                        .map(|o| o.name())
+                        .collect(),
                     "performance" => std::iter::once("perf.profile".to_string())
                         .chain(crate::perf::items().map(|i| format!("fx.{}", i.path)))
                         .collect(),
@@ -2874,6 +2879,17 @@ pub fn run(config_path: &Path, args: &[String]) -> Result<String, String> {
             {
                 tracing::warn!("{}", crate::tr!("moteur de thème : {e}", e = e));
             }
+            // Sauvegarde (MLG-374) : destination ou fréquence changées, le
+            // minuteur systemd est refait tout de suite.
+            let (bb, ba) = (
+                crate::backup::options(&c.general),
+                crate::backup::options(&after.general),
+            );
+            let backup_note =
+                (!cfg!(test) && crate::backup::needs_reschedule(&bb, &ba)).then(|| {
+                    crate::backup::schedule(&ba)
+                        .unwrap_or_else(|e| crate::tr!("minuteur : {e}", e = e))
+                });
             let now = KEYS
                 .iter()
                 .find(|k| k.name == key)
@@ -2881,6 +2897,9 @@ pub fn run(config_path: &Path, args: &[String]) -> Result<String, String> {
                 .or_else(|| dynamic_get(key, &after))
                 .unwrap_or_default();
             let mut msg = format!("{key} = {}", if now.is_empty() { "—" } else { &now });
+            if let Some(n) = backup_note {
+                msg += &format!("\n{n}");
+            }
             if overridden(key, &after) {
                 msg += crate::i18n::tr("  (fixé dans hyprdesk.lua : sans effet tant qu'il y est)");
             }

@@ -19,6 +19,7 @@ pub mod apps;
 pub mod apptheme;
 pub mod assistant;
 pub mod autostart;
+pub mod backup;
 pub mod bar;
 pub mod bluetooth;
 pub mod colors;
@@ -104,6 +105,7 @@ pub const BUILTIN: &[PluginInfo] = &[
     lock::INFO,
     login::INFO,
     passwords::INFO,
+    backup::INFO,
     share::INFO,
     plugins::INFO,
     history::INFO,
@@ -162,6 +164,7 @@ pub const GROUPS: &[Group] = &[
             "datetime",
             "notifications",
             "passwords",
+            "backup",
         ],
     },
     Group {
@@ -607,6 +610,7 @@ pub fn find(id: &str) -> Option<&'static PluginInfo> {
         "connexion" | "ecran-connexion" | "écran-connexion" | "greeter" | "greetd" | "gdm"
         | "display-manager" => "login",
         "mots-de-passe" | "mdp" | "mymfa" | "trousseau" | "keyring" | "2fa" => "passwords",
+        "sauvegarde" | "sauvegardes" | "backups" | "restic" | "time-machine" => "backup",
         other => other,
     };
     BUILTIN.iter().find(|p| p.id == id)
@@ -646,6 +650,7 @@ pub enum PluginMsg {
     Colors(colors::Msg),
     Login(login::Msg),
     Passwords(passwords::Msg),
+    Backup(backup::Msg),
     Effects(effects::Msg),
     Theme(theme::Msg),
     AppTheme(apptheme::Msg),
@@ -686,6 +691,7 @@ pub(in crate::ui) fn update(app: &mut App, m: PluginMsg) -> Task<Msg> {
         PluginMsg::Colors(m) => app.colors_update(m),
         PluginMsg::Login(m) => app.login_update(m),
         PluginMsg::Passwords(m) => app.passwords_update(m),
+        PluginMsg::Backup(m) => app.backup_update(m),
         PluginMsg::Effects(m) => app.effects_update(m),
         PluginMsg::Theme(m) => app.theme_update(m),
         PluginMsg::AppTheme(m) => app.apptheme_update(m),
@@ -758,6 +764,7 @@ fn page<'a>(app: &'a App, p: &'a Panel, id: &str) -> Element<'a, Msg> {
         "colors" => app.colors_page(),
         "login" => app.login_page(),
         "passwords" => app.passwords_page(),
+        "backup" => app.backup_page(),
         "theme" => app.theme_page(),
         "apptheme" => app.apptheme_page(),
         _ => {
@@ -809,6 +816,10 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
         "login" => login::load(),
         "lock" => lock::load(),
         "passwords" => passwords::load(),
+        "backup" => {
+            backup::init_fields(app);
+            backup::load(app)
+        }
         "assistant" => assistant::on_show(app),
         "about" => about::load(app.config_path.clone()),
         "theme" => Task::batch([

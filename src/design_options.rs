@@ -415,7 +415,7 @@ pub static OPTIONS: &[Opt] = &[
         Kind::Text,
         Def::Str(""),
         "Destination",
-        "chemin (disque externe, dossier) ou sftp:utilisateur@hôte:/chemin ; vide : aucune sauvegarde",
+        "chemin | sftp:utilisateur@hôte:/chemin — destination des copies (disque externe, dossier) ; vide : aucune sauvegarde",
     ),
     opt(
         "backup",
@@ -423,7 +423,7 @@ pub static OPTIONS: &[Opt] = &[
         Kind::Text,
         Def::Str("~"),
         "Dossiers sauvegardés",
-        "dossiers séparés par des virgules (~ : dossier personnel)",
+        "dossiers — séparés par des virgules (~ : dossier personnel)",
     ),
     opt(
         "backup",
@@ -431,7 +431,7 @@ pub static OPTIONS: &[Opt] = &[
         Kind::Text,
         Def::Str(""),
         "Exclusions",
-        "motifs restic séparés par des virgules, en plus des caches, de la corbeille et de node_modules",
+        "motifs restic — séparés par des virgules, en plus des caches, de la corbeille et de node_modules",
     ),
     opt(
         "backup",

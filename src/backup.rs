@@ -174,6 +174,44 @@ pub fn mount_of(path: &Path, mounts: &str) -> Option<String> {
         .max_by_key(|m| m.len())
 }
 
+/// Disques amovibles montés (sous `/run/media/<utilisateur>/`, `/media/` ou
+/// `/mnt/`), proposés comme destination dans Réglages → Sauvegarde : les
+/// points de montage eux-mêmes, sans les dossiers intermédiaires
+/// (`/run/media/jacques`), dans l'ordre de `mounts`.
+pub fn removable_mounts(mounts: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for m in mounts
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .map(unescape_mount)
+    {
+        let Some(rest) = REMOVABLE_ROOTS.iter().find_map(|r| m.strip_prefix(r)) else {
+            continue;
+        };
+        // `/run/media/<utilisateur>/<disque>` : deux niveaux ; ailleurs un.
+        let depth = rest.split('/').filter(|s| !s.is_empty()).count();
+        let wanted = if m.starts_with("/run/media/") { 2 } else { 1 };
+        let p = PathBuf::from(&m);
+        if depth >= wanted && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Dossier du dépôt sur un disque choisi dans la page.
+pub fn disk_destination(mount: &Path) -> String {
+    mount
+        .join("hyprdesk-sauvegarde")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Le minuteur est-il à refaire ? Destination ou fréquence changées.
+pub fn needs_reschedule(before: &Options, after: &Options) -> bool {
+    before.destination.trim() != after.destination.trim() || before.schedule != after.schedule
+}
+
 // ---------------------------------------------------------------------------
 // Réglages
 
@@ -1549,6 +1587,44 @@ mod tests {
         assert_eq!(d.repository(), "/run/media/jacques/Mon Disque/hyprdesk");
         assert!(Destination::parse("/media/x/y", &h).unwrap().removable());
         assert!(!Destination::parse("/srv/x", &h).unwrap().removable());
+    }
+
+    #[test]
+    fn disques_proposes() {
+        let mounts = format!(
+            "{MOUNTS}tmpfs /run/media/jacques tmpfs rw 0 0\n\
+             /dev/sdd1 /media/cle ext4 rw 0 0\n\
+             /dev/sdb1 /run/media/jacques/Mon\\040Disque exfat rw 0 0\n"
+        );
+        assert_eq!(
+            removable_mounts(&mounts),
+            vec![
+                PathBuf::from("/run/media/jacques/Mon Disque"),
+                PathBuf::from("/mnt/sauve"),
+                PathBuf::from("/media/cle"),
+            ]
+        );
+        assert!(removable_mounts("/dev/a / ext4 rw 0 0\n").is_empty());
+        let dest = disk_destination(Path::new("/run/media/jacques/Mon Disque"));
+        assert_eq!(dest, "/run/media/jacques/Mon Disque/hyprdesk-sauvegarde");
+        assert!(Destination::parse(&dest, &home()).unwrap().removable());
+    }
+
+    #[test]
+    fn minuteur_a_refaire() {
+        let a = Options {
+            destination: "/mnt/sauve/repo".into(),
+            ..Default::default()
+        };
+        let mut b = a.clone();
+        b.keep.daily = 3;
+        b.exclude = vec!["*.iso".into()];
+        assert!(!needs_reschedule(&a, &b), "rétention et exclusions : rien");
+        b.schedule = Schedule::Daily;
+        assert!(needs_reschedule(&a, &b));
+        let mut c = a.clone();
+        c.destination = " ".into();
+        assert!(needs_reschedule(&a, &c));
     }
 
     #[test]
