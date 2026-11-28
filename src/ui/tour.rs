@@ -100,7 +100,7 @@ pub const STEPS: &[Step] = &[
                 "history",
                 "Rien n'est perdu",
                 "Chaque changement s'enregistre aussitôt, après une copie de l'état précédent \
-                 (Configuration → Historique). Et « ./scripts/uninstall.sh --restore » remet \
+                 (Général → Historique). Et « ./scripts/uninstall.sh --restore » remet \
                  toute la machine comme avant hyprdesk.",
             ),
         ],

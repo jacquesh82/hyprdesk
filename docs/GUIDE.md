@@ -263,7 +263,7 @@ nothing is recorded and the next notification asks again. "Decline": nothing
 more from that application, neither bubble nor history. Until the permission is
 given, nothing enters the history.
 
-Settings → Notifications (System group) takes these decisions back, application
+Settings → Notifications (Power & Notifications group) takes these decisions back, application
 by application: the "Allow" switch, once off, revokes the permission like a
 decline; the delivery style says what becomes of a notification from the
 application — "Banners" (the bubble goes away after its delay), "Alerts" (the

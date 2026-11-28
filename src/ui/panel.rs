@@ -1383,6 +1383,9 @@ impl App {
         let searching = !query.is_empty();
         let entry = |label: &'static str, icon: &'static str, tab: Tab| -> Element<'_, Msg> {
             let active = p.tab == tab;
+            // Volet « à venir » : entrée en gris clair, il n'y a rien à
+            // régler encore (corps `plugins::a_venir`).
+            let gris = plugins::A_VENIR.contains(&tab);
             let n = count(tab);
             // Trait du libellé voisin, en Medium (HIG ICO-12).
             let glyph: Element<'_, Msg> =
@@ -1392,7 +1395,13 @@ impl App {
                             .width(18)
                             .height(18)
                             .style(move |_, _| iced::widget::svg::Style {
-                                color: Some(if active { accent } else { fg }),
+                                color: Some(if active {
+                                    accent
+                                } else if gris {
+                                    dim
+                                } else {
+                                    fg
+                                }),
                             })
                             .into()
                     })
@@ -1461,8 +1470,15 @@ impl App {
                         None
                     },
                     // Choisi : icône en accent, texte plein (l'accent sur son
-                    // propre fond teinté se lit mal).
-                    text_color: if active { ink.fg } else { fg },
+                    // propre fond teinté se lit mal). Volet « à venir » :
+                    // texte gris clair, il n'y a rien à régler encore.
+                    text_color: if active {
+                        ink.fg
+                    } else if gris {
+                        dim
+                    } else {
+                        fg
+                    },
                     border: Border::default().rounded(11),
                     ..Default::default()
                 });

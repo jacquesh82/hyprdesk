@@ -236,11 +236,26 @@ line would not have this safety net.
 
 ### Navigation and advanced settings
 
-The Settings navigation groups packages (`plugins::GROUPS`): Desktop,
-Appearance, Bar and launcher, Windows and screens, Applications, System. A new
-package goes into one group (a test checks that each package is in exactly
-one). Wide drawer: the selected package's tabs appear under it as sub-entries;
+The Settings navigation groups packages (`plugins::GROUPS`), following the
+sidebar of macOS System Settings: Network & Bluetooth, Power & Notifications,
+General, Appearance, Accessibility, Control Center, Assistant, Spotlight,
+Privacy & Security, Desktop & Dock, Windows, Displays & wallpaper, Lock &
+accounts, Keyboard & mouse, Printers & Scanners, Configuration. A new package
+goes into one group (a test checks that each package is in exactly one).
+Wide drawer: the selected package's tabs appear under it as sub-entries;
 narrow drawer: as pills above the page.
+
+The macOS System Settings panes hyprdesk does not have yet stand at their
+place in the navigation, announced as “to come” (common body
+`plugins::a_venir`: the banner “This pane arrives in a future release of
+hyprdesk” and the list of what the pane will cover): `focus` (Focus) and
+`screentime` (Screen Time) in Power & Notifications, `storage` (Storage) and
+`language` (Language & Region) in General, `accessibility` (Accessibility),
+`privacy` (Privacy & Security), `screensaver` (Screen Saver) in Displays &
+wallpaper, `users` (Users & Groups) and `accounts` (Internet Accounts) in
+Lock & accounts, `printers` (Printers & Scanners). Each will be filled in a
+future release: the package module replaces the `a_venir` call with its real
+page.
 
 “Advanced settings” (drawer header, key `advanced_settings`): checked, everything
 is shown; unchecked, only the essentials. Hidden then: the packages of

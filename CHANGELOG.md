@@ -10,6 +10,23 @@ and this project adheres to
 
 ### Added
 
+- **The macOS panes hyprdesk does not have yet, announced “to come”**:
+  Concentration (`focus`, the Do Not Disturb of the notification centre is
+  already in place), Screen Time (`screentime`), Storage (`storage`) and
+  Language & Region (`language`) in General, Accessibility (`accessibility`,
+  where the existing AT-SPI bridge, Full Keyboard Access and Theme's
+  contrast/transparency/motion settings will gather), Privacy & Security
+  (`privacy`), Screen Saver (`screensaver`), Users & Groups (`users`),
+  Internet Accounts (`accounts`) and Printers & Scanners (`printers`). Each
+  opens on a common body (`plugins::a_venir`): « Ce volet arrive dans une
+  version future de hyprdesk » and the list of what the pane will cover.
+  Each is navigable like any page — sidebar, settings search,
+  `hyprdesk settings <id>` (aliases: `concentration`, `temps-ecran`,
+  `stockage`, `langue`, `a11y`, `securite`, `economiseur`, `utilisateurs`,
+  `goa`, `cups`…), keyboard, accessibility tree, `hyprdesk config
+  plugin.<id>` — and drawn glyphs join the icon set (printer, disk, shield,
+  hourglass, globe, two users, flag, accessibility figure, starry screen).
+  Filling one, later, is replacing its `a_venir` call with the real page.
 - **Background portal served by hyprdesk**: a sandboxed application that
   wants to run in the background (or autostart) meets a themed card —
   « Autoriser » / « Fermer » with a checkbox to also launch it at login.
@@ -105,6 +122,30 @@ and this project adheres to
   « Background opacity » (slider, Blur, Adaptive), the same setting as
   Theme → Surfaces → Dock (`theme.effects.dock`), where the glass material
   stays.
+
+### Changed
+
+- **Settings navigation follows the macOS System Settings sidebar** (the
+  osimulator « macOS 27 » organisation): sixteen groups in the pane order —
+  « Réseau et Bluetooth » (Network, Bluetooth), « Énergie et notifications »
+  (Power, Notifications, Sound, and the to-come Concentration and Screen
+  Time), « Général » (About opens it, like macOS General: Storage, Autostart,
+  Language & Region, Date and time, Backup, History, Sharing), « Apparence »
+  (Theme, Theme modules, Animations), « Accessibilité », « Centre de
+  contrôle » (Bar, Panorama, Modules), « Assistant » (LYRA), « Spotlight »
+  (Launcher, File index), « Confidentialité et sécurité », « Bureau et Dock »
+  (Desktop, Dock, Icons, Widgets, Applications), « Fenêtres » (tiling, which
+  macOS folds into Desktop & Dock), « Écrans et fond d'écran » (Screens,
+  Screen colours, Wallpaper, Screen Saver), « Verrouillage et comptes »
+  (Lock screen, Passwords, Login screen, Users & Groups, Internet Accounts),
+  « Clavier et souris », « Imprimantes et scanners », and at the end
+  « Configuration » (Installed, Performance, Hyprland configuration). The
+  panes hyprdesk does not have yet open on the common “to come” body (see
+  Added); the others keep their ids and labels (`hyprdesk settings <id>`,
+  `hyprdesk config plugin.<id>`, preview scenes, the tour); `BUILTIN`
+  follows the navigation order, so the settings search, `hyprdesk config` and
+  LYRA's prompt read the sidebar top to bottom (a test keeps BUILTIN and the
+  groups in step).
 
 ### Fixed
 
