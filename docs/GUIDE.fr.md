@@ -678,7 +678,17 @@ lanceur sont partagées ; aucun second dock flottant n'est créé sur ces
   Accessibilité), le contenu ne dérive plus, et la touche multimédia
   Lecture et pause agit comme le bouton du morceau en cours. Le texte suit
   la taille réglée (Thème → Accessibilité), à l'écran de verrouillage comme
-  à l'écran de connexion une fois son profil réinstallé.
+  à l'écran de connexion une fois son profil réinstallé. À l'onglet
+  **Veille**, les délais d'assombrissement, de verrouillage, d'extinction
+  des écrans et de mise en veille sont écrits pour `hypridle` et supervisés ;
+  une lecture vidéo (mpv, VLC, SMPlayer, un navigateur — repérée par MPRIS)
+  retient chaque étape tant qu'elle dure, même si le lecteur ne se signale
+  pas d'eux-mêmes : hypridle la redemande toutes les 5 s (`hyprdesk idle
+  video-playing`) et la veille reprend à la fin de la lecture ou à la pause.
+  Le réglage `idle_video` coupe la retenue ; le verrou n'attend pas une
+  vidéo quand la politique du poste impose le verrouillage. Les lecteurs qui
+  demandent eux-mêmes d'être tenus (écran de veille D-Bus, portail Inhibit,
+  inhibition Wayland) étaient déjà écoutés.
 - **Configuration de Hyprland** signale les erreurs, les liaisons ou démarrages
   en double, et les programmes qui font doublon avec les services intégrés.
   « Tout ranger » sauvegarde `hyprland.lua` et applique les corrections sûres.

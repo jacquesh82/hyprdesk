@@ -884,6 +884,10 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.idle.suspend.to_string(),
         |s, v, c| { s.idle_suspend = Some(number(v, 0u32, 86_400)?); Ok(()) },
         |s| s.idle_suspend = None;
+    "idle_video", "lock", "on | off — une lecture vidéo (MPRIS : lecteurs, navigateurs) retient la veille et le verrou, même si le lecteur ne se signale pas d'eux-mêmes ; la politique du poste exempte le verrou",
+        |c| on_off(c.general.idle.video),
+        |s, v, c| { s.idle_video = Some(parse_bool(v)?); Ok(()) },
+        |s| s.idle_video = None;
     "idle_wake_volume", "lock", "on | off — écrans éteints à la main (Panorama → Système → Veille des écrans) : un changement de volume les rallume",
         |c| on_off(c.general.idle.wake_volume),
         |s, v, c| { s.idle_wake_volume = Some(parse_bool(v)?); Ok(()) },

@@ -17,6 +17,10 @@ pub const POLKIT: &str = "hyprdesk-polkit";
 /// Backend de portail de la session (`hyprdesk-portal`, MLG-384) : activé
 /// par D-Bus ou supervisé par systemd, jamais par le démon.
 pub const PORTAL: &str = "hyprdesk-portal";
+/// Le contrôle « une vidéo joue-t-elle ? » de la veille
+/// (`hyprdesk-idle-video` : repli sur `hyprdesk idle video-playing`,
+/// `crate::idle_video`).
+pub const IDLE_VIDEO: &str = "hyprdesk-idle-video";
 
 /// Le binaire dédié `name` posé à côté de `exe`, s'il est exécutable.
 pub fn beside(exe: &Path, name: &str) -> Option<PathBuf> {

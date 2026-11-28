@@ -175,8 +175,8 @@ components! {
     "lock" => [
         lock_blur, lock_dim, lock_image, lock_show_user, lock_show_battery,
         lock_show_media, lock_fingerprint, idle_manage, idle_dim, idle_lock,
-        idle_dpms, idle_suspend, idle_wake_volume, idle_lid_battery, idle_lid_ac,
-        idle_lid_docked,
+        idle_dpms, idle_suspend, idle_video, idle_wake_volume, idle_lid_battery,
+        idle_lid_ac, idle_lid_docked,
     ];
     "plugins" => [disabled_plugins, update_commands];
     "hyprconfig" => [];
