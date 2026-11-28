@@ -94,7 +94,10 @@ Entrée, glisser sur un espace de la rangée du haut pour y envoyer la fenêtre.
 par nom en français et en anglais, teintes de peau (`src/charview.rs`, données
 embarquées `assets/charview/chars.tsv` refaites par `scripts/charview-data.py`
 depuis Unicode et CLDR). Entrée colle dans la fenêtre active (`wl-copy` puis
-Contrôle-V, Contrôle-Maj-V dans un terminal), Maj + Entrée copie seulement ;
+Contrôle-V, Contrôle-Maj-V dans un terminal) sans toucher au presse-papiers :
+son contenu est gardé puis remis (`wl-paste`, son type principal), le
+caractère de passage n'entre pas dans cliphist (`wl-copy --sensitive`) ;
+Maj + Entrée copie seulement ;
 `wl-clipboard` absent : dit au pied et dans `hyprdesk doctor`.
 
 **Texte en direct** (cœur, `src/ocr.rs` ; pas un plugin) : `hyprdesk capture

@@ -5317,6 +5317,7 @@
 "wl-clipboard n'est pas installé : ni copie ni insertion (Réglages → Bureau → Dépendances)." = "wl-clipboard is not installed: no copy, no insertion (Settings → Desktop → Dependencies)."
 "« {ch} » copié dans le presse-papiers." = "“{ch}” copied to the clipboard."
 "caractères : {e}" = "characters: {e}"
+"caractères : presse-papiers non remis : {e}" = "characters: clipboard not restored: {e}"
 "Insertion impossible : {e}" = "Insertion failed: {e}"
 "Tapez :e pour insérer un emoji ou un symbole (ou SUPER + CTRL + Espace)." = "Type :e to insert an emoji or a symbol (or SUPER + CTRL + Space)."
 # Rendu du texte de toutes les applications (MLG-371).

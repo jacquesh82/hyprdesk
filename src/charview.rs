@@ -5,6 +5,9 @@
 //! les récents, la recherche par nom en français et en anglais et les
 //! teintes de peau. Entrée insère le caractère dans la fenêtre active
 //! (presse-papiers puis collage) ; Maj + Entrée le copie seulement.
+//! L'insertion ne touche pas au presse-papiers, comme sur macOS (MLG-413) :
+//! son contenu est gardé avant le collage puis remis, et le caractère de
+//! passage est marqué sensible pour que cliphist ne le garde pas.
 //!
 //! Les données sont un fichier embarqué, `assets/charview/chars.tsv`,
 //! fabriqué par `scripts/charview-data.py` depuis les fichiers d'Unicode
@@ -15,6 +18,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 /// Préfixe du mode dans le lanceur (`:e sourire`).
 pub const PREFIX: &str = ":e";
@@ -441,7 +445,13 @@ pub fn available() -> bool {
 
 /// Met `ch` dans le presse-papiers.
 pub fn copy(ch: &str) -> Result<(), String> {
+    wl_copy(&[], ch.as_bytes())
+}
+
+/// `wl-copy args`, `data` sur l'entrée.
+fn wl_copy(args: &[String], data: &[u8]) -> Result<(), String> {
     let mut child = Command::new("wl-copy")
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -449,7 +459,7 @@ pub fn copy(ch: &str) -> Result<(), String> {
         .map_err(|e| format!("wl-copy : {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
-            .write_all(ch.as_bytes())
+            .write_all(data)
             .map_err(|e| format!("wl-copy : {e}"))?;
     }
     let st = child.wait().map_err(|e| format!("wl-copy : {e}"))?;
@@ -485,18 +495,278 @@ pub enum Inserted {
     Copied,
 }
 
-/// Insère `ch` : copie, puis, sauf `copy_only` ou sans fenêtre active, le
-/// collage dans la fenêtre active une fois le lanceur refermé (`wait`).
-pub fn insert(ch: &str, copy_only: bool, wait: std::time::Duration) -> Result<Inserted, String> {
-    let target = if copy_only { None } else { target() };
-    copy(ch)?;
+/// Délai entre le collage et la remise du presse-papiers (MLG-413) : le
+/// temps que l'application ait lu le caractère.
+pub const RESTORE_DELAY: Duration = Duration::from_millis(600);
+/// Contenu gardé au plus : une grande capture d'écran passe, pas plus.
+const SAVE_MAX: usize = 64 << 20;
+/// Lecture du presse-papiers au plus : l'application qui le tient peut être
+/// figée, l'insertion ne l'attend pas.
+const READ_TIMEOUT: Duration = Duration::from_secs(2);
+/// Type par lequel une application marque une copie sensible (gestionnaire
+/// de mots de passe) ; `wl-copy --sensitive` le pose, et cliphist ne garde
+/// pas ce qui le porte.
+pub const SENSITIVE_HINT: &str = "x-kde-passwordManagerHint";
+/// Type du texte remis quand l'application ne l'offrait que sous un nom X11.
+const PLAIN: &str = "text/plain;charset=utf-8";
+/// Noms X11 du texte (application XWayland).
+const X11_TEXT: [&str; 3] = ["UTF8_STRING", "STRING", "TEXT"];
+
+/// Le presse-papiers d'avant une insertion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Saved {
+    /// Rien n'était copié : il est vidé après le collage.
+    Empty,
+    /// Un contenu, sous son type principal ([`main_type`]).
+    Content {
+        /// Type sous lequel il est remis.
+        mime: String,
+        data: Vec<u8>,
+        /// Copie marquée sensible : remise marquée de même.
+        sensitive: bool,
+    },
+    /// Illisible (wl-paste absent, application figée, contenu trop gros) :
+    /// le caractère reste dans le presse-papiers, faute de mieux.
+    Unknown,
+}
+
+/// Types offerts, un par ligne (`wl-paste --list-types`).
+pub fn parse_types(out: &str) -> Vec<String> {
+    out.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Type à garder parmi ceux qu'offre le presse-papiers. `wl-copy` ne remet
+/// qu'un type (avec les alias du texte) : celui du collage le plus probable.
+/// Une liste de fichiers d'abord (le gestionnaire de fichiers offre aussi
+/// les chemins en texte), puis le texte brut (un tableur offre aussi une
+/// image du tableau), puis une image (le navigateur offre l'image et son
+/// HTML), sinon le premier type de données.
+pub fn main_type(types: &[String]) -> Option<&str> {
+    let has = |t: &str| types.iter().find(|x| x.eq_ignore_ascii_case(t));
+    has("text/uri-list")
+        .or_else(|| has(PLAIN))
+        .or_else(|| has("text/plain"))
+        .or_else(|| types.iter().find(|t| t.starts_with("text/plain;")))
+        .or_else(|| has("image/png"))
+        .or_else(|| types.iter().find(|t| t.starts_with("image/")))
+        .or_else(|| X11_TEXT.iter().find_map(|t| has(t)))
+        .or_else(|| {
+            types
+                .iter()
+                .find(|t| t.contains('/') && !t.eq_ignore_ascii_case(SENSITIVE_HINT))
+        })
+        .map(String::as_str)
+}
+
+/// Contenu à garder : `list` est la sortie de `wl-paste --list-types`
+/// (réussite, octets ; `None` si illisible), `read` lit un type.
+pub fn save_with(
+    list: Option<(bool, Vec<u8>)>,
+    read: impl FnOnce(&str) -> Option<Vec<u8>>,
+) -> Saved {
+    let Some((ok, out)) = list else {
+        return Saved::Unknown;
+    };
+    let types = parse_types(&String::from_utf8_lossy(&out));
+    // « Nothing is copied » : wl-paste échoue sans rien écrire.
+    if types.is_empty() {
+        return if ok { Saved::Unknown } else { Saved::Empty };
+    }
+    let Some(mime) = main_type(&types) else {
+        return Saved::Unknown;
+    };
+    let Some(data) = read(mime).filter(|d| d.len() <= SAVE_MAX) else {
+        return Saved::Unknown;
+    };
+    Saved::Content {
+        mime: if X11_TEXT.contains(&mime) {
+            PLAIN.into()
+        } else {
+            mime.into()
+        },
+        data,
+        sensitive: types.iter().any(|t| t.eq_ignore_ascii_case(SENSITIVE_HINT)),
+    }
+}
+
+/// Arguments de `wl-copy` qui remettent `saved` (`None` : ne rien faire).
+/// `sensitive_ok` : ce wl-copy connaît `--sensitive`.
+pub fn restore_args(saved: &Saved, sensitive_ok: bool) -> Option<Vec<String>> {
+    match saved {
+        Saved::Empty => Some(vec!["--clear".into()]),
+        Saved::Content {
+            mime, sensitive, ..
+        } => {
+            let mut a = vec!["--type".to_string(), mime.clone()];
+            if *sensitive && sensitive_ok {
+                a.push("--sensitive".into());
+            }
+            Some(a)
+        }
+        Saved::Unknown => None,
+    }
+}
+
+/// L'aide de wl-copy annonce-t-elle `--sensitive` (wl-clipboard 2.2 et
+/// suivants) ?
+pub fn help_has_sensitive(help: &str) -> bool {
+    help.contains("--sensitive")
+}
+
+/// Ce que fait une insertion au-dehors : le vrai presse-papiers et Hyprland
+/// ([`System`]), simulés dans les tests.
+pub trait Clip {
+    /// Fenêtre qui recevra le collage.
+    fn target(&self) -> Option<(String, String)>;
+    /// Garde le presse-papiers.
+    fn save(&self) -> Saved;
+    /// Met `ch` dans le presse-papiers ; `transient` : copie de passage, que
+    /// l'historique ne garde pas.
+    fn copy(&self, ch: &str, transient: bool) -> Result<(), String>;
+    /// Colle dans la fenêtre `address`.
+    fn paste(&self, address: &str, class: &str) -> Result<(), String>;
+    /// Remet ce qui avait été gardé.
+    fn restore(&self, saved: &Saved) -> Result<(), String>;
+    fn sleep(&self, d: Duration);
+}
+
+/// Insère `ch` dans la fenêtre active une fois le lanceur refermé (`wait`) :
+/// le presse-papiers est gardé, le caractère y passe le temps du collage
+/// (sans entrer dans l'historique), puis le contenu d'avant est remis, comme
+/// sur macOS (MLG-413). Avec `copy_only`, ou sans fenêtre active, le
+/// caractère est copié et y reste : c'est ce qui est demandé.
+pub fn insert_with(
+    c: &impl Clip,
+    ch: &str,
+    copy_only: bool,
+    wait: Duration,
+) -> Result<Inserted, String> {
+    let target = if copy_only { None } else { c.target() };
     let Some((address, class)) = target else {
+        c.copy(ch, false)?;
         return Ok(Inserted::Copied);
     };
-    std::thread::sleep(wait);
-    hyprpanel_core::ipc::eval(&paste_lua(&address, &class))
-        .map(|_| Inserted::Pasted)
-        .map_err(|e| e.to_string())
+    let saved = c.save();
+    c.copy(ch, true)?;
+    c.sleep(wait);
+    let pasted = c.paste(&address, &class);
+    if pasted.is_ok() {
+        c.sleep(RESTORE_DELAY);
+    }
+    // Remis même si le collage a échoué : la copie de l'utilisateur prime.
+    if let Err(e) = c.restore(&saved) {
+        tracing::warn!(
+            "{}",
+            crate::tr!("caractères : presse-papiers non remis : {e}", e = e)
+        );
+    }
+    pasted.map(|_| Inserted::Pasted)
+}
+
+/// Insère `ch` (voir [`insert_with`]).
+pub fn insert(ch: &str, copy_only: bool, wait: Duration) -> Result<Inserted, String> {
+    insert_with(&System, ch, copy_only, wait)
+}
+
+/// Le vrai presse-papiers (wl-clipboard) et Hyprland.
+pub struct System;
+
+/// Lance `wl-paste args` et lit sa sortie, [`READ_TIMEOUT`] au plus :
+/// (réussite, octets), `None` si l'outil manque, traîne ou déborde.
+fn wl_paste(args: &[&str]) -> Option<(bool, Vec<u8>)> {
+    use std::io::Read;
+    let mut child = Command::new("wl-paste")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let r = (&mut out)
+            .take(SAVE_MAX as u64 + 1)
+            .read_to_end(&mut buf)
+            .map(|_| buf);
+        let _ = tx.send(r);
+    });
+    match rx.recv_timeout(READ_TIMEOUT) {
+        Ok(Ok(buf)) if buf.len() <= SAVE_MAX => {
+            let ok = child.wait().ok()?.success();
+            Some((ok, buf))
+        }
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            None
+        }
+    }
+}
+
+/// Ce wl-copy connaît-il `--sensitive` ? (lu une fois)
+fn sensitive_ok() -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    *OK.get_or_init(|| {
+        Command::new("wl-copy")
+            .arg("--help")
+            .stdin(Stdio::null())
+            .output()
+            .map(|o| {
+                help_has_sensitive(&String::from_utf8_lossy(&o.stdout))
+                    || help_has_sensitive(&String::from_utf8_lossy(&o.stderr))
+            })
+            .unwrap_or(false)
+    })
+}
+
+impl Clip for System {
+    fn target(&self) -> Option<(String, String)> {
+        target()
+    }
+
+    fn save(&self) -> Saved {
+        save_with(wl_paste(&["--list-types"]), |mime| {
+            wl_paste(&["--no-newline", "--type", mime])
+                .filter(|(ok, _)| *ok)
+                .map(|(_, d)| d)
+        })
+    }
+
+    fn copy(&self, ch: &str, transient: bool) -> Result<(), String> {
+        let args: Vec<String> = if transient && sensitive_ok() {
+            vec!["--sensitive".into()]
+        } else {
+            Vec::new()
+        };
+        wl_copy(&args, ch.as_bytes())
+    }
+
+    fn paste(&self, address: &str, class: &str) -> Result<(), String> {
+        hyprpanel_core::ipc::eval(&paste_lua(address, class))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    fn restore(&self, saved: &Saved) -> Result<(), String> {
+        let Some(args) = restore_args(saved, sensitive_ok()) else {
+            return Ok(());
+        };
+        let data = match saved {
+            Saved::Content { data, .. } => data.as_slice(),
+            _ => &[],
+        };
+        wl_copy(&args, data)
+    }
+
+    fn sleep(&self, d: Duration) {
+        std::thread::sleep(d)
+    }
 }
 
 #[cfg(test)]
@@ -659,5 +929,274 @@ people\t\tvide\tvide\t\t\n";
                 .chain(TONE_LABELS.iter().copied()),
         );
         assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    /// Ce qu'offre le presse-papiers simulé : (type, octets), marque sensible.
+    type Offer = Option<(Vec<(String, Vec<u8>)>, bool)>;
+
+    /// Presse-papiers simulé : ce qu'il offre, la fenêtre active et le
+    /// journal des gestes.
+    struct FakeClip {
+        offer: std::cell::RefCell<Offer>,
+        window: Option<(String, String)>,
+        paste_fails: bool,
+        log: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl FakeClip {
+        fn new(offer: &[(&str, &[u8])], sensitive: bool) -> FakeClip {
+            let offer = (!offer.is_empty()).then(|| {
+                (
+                    offer
+                        .iter()
+                        .map(|(t, d)| (t.to_string(), d.to_vec()))
+                        .collect(),
+                    sensitive,
+                )
+            });
+            FakeClip {
+                offer: std::cell::RefCell::new(offer),
+                window: Some(("0xabc".into(), "kitty".into())),
+                paste_fails: false,
+                log: Default::default(),
+            }
+        }
+
+        /// Contenu offert sous `mime`, et la marque sensible.
+        fn get(&self, mime: &str) -> Option<(Vec<u8>, bool)> {
+            let offer = self.offer.borrow();
+            let (types, sensitive) = offer.as_ref()?;
+            types
+                .iter()
+                .find(|(t, _)| t == mime)
+                .map(|(_, d)| (d.clone(), *sensitive))
+        }
+
+        fn log(&self) -> Vec<String> {
+            self.log.borrow().clone()
+        }
+    }
+
+    impl Clip for FakeClip {
+        fn target(&self) -> Option<(String, String)> {
+            self.window.clone()
+        }
+
+        fn save(&self) -> Saved {
+            self.log.borrow_mut().push("save".into());
+            // Comme wl-paste : la liste des types (la marque comprise),
+            // échec sans rien écrire quand rien n'est copié.
+            let list = match &*self.offer.borrow() {
+                None => (false, Vec::new()),
+                Some((types, sensitive)) => {
+                    let mut l: Vec<&str> = types.iter().map(|(t, _)| t.as_str()).collect();
+                    if *sensitive {
+                        l.push(SENSITIVE_HINT);
+                    }
+                    (true, l.join("\n").into_bytes())
+                }
+            };
+            save_with(Some(list), |mime| self.get(mime).map(|(d, _)| d))
+        }
+
+        fn copy(&self, ch: &str, transient: bool) -> Result<(), String> {
+            self.log.borrow_mut().push(format!("copy {ch} {transient}"));
+            *self.offer.borrow_mut() = Some((vec![(PLAIN.into(), ch.into())], transient));
+            Ok(())
+        }
+
+        fn paste(&self, address: &str, _class: &str) -> Result<(), String> {
+            // Ce que l'application lit au collage.
+            let got = self
+                .get(PLAIN)
+                .map(|(d, _)| String::from_utf8(d).unwrap())
+                .unwrap_or_default();
+            self.log.borrow_mut().push(format!("paste {address} {got}"));
+            if self.paste_fails {
+                Err("refusé".into())
+            } else {
+                Ok(())
+            }
+        }
+
+        fn restore(&self, saved: &Saved) -> Result<(), String> {
+            self.log.borrow_mut().push("restore".into());
+            match saved {
+                Saved::Empty => *self.offer.borrow_mut() = None,
+                Saved::Content {
+                    mime,
+                    data,
+                    sensitive,
+                } => {
+                    *self.offer.borrow_mut() =
+                        Some((vec![(mime.clone(), data.clone())], *sensitive))
+                }
+                Saved::Unknown => {}
+            }
+            Ok(())
+        }
+
+        fn sleep(&self, d: Duration) {
+            self.log
+                .borrow_mut()
+                .push(format!("sleep {}", d.as_millis()));
+        }
+    }
+
+    const WAIT: Duration = Duration::from_millis(220);
+
+    #[test]
+    fn insertion_remet_le_texte() {
+        let c = FakeClip::new(&[("text/plain;charset=utf-8", b"bonjour")], false);
+        assert_eq!(insert_with(&c, "😀", false, WAIT), Ok(Inserted::Pasted));
+        // Le caractère est collé, de passage (hors de l'historique), puis la
+        // copie d'avant revient après le délai.
+        assert_eq!(
+            c.log(),
+            [
+                "save",
+                "copy 😀 true",
+                "sleep 220",
+                "paste 0xabc 😀",
+                "sleep 600",
+                "restore"
+            ]
+        );
+        assert_eq!(c.get(PLAIN), Some((b"bonjour".to_vec(), false)));
+    }
+
+    #[test]
+    fn insertion_remet_une_image() {
+        let png: &[u8] = &[0x89, b'P', b'N', b'G', 0, 1, 2];
+        // Le navigateur offre l'image et son HTML : l'image est gardée.
+        let c = FakeClip::new(&[("text/html", b"<img src=x>"), ("image/png", png)], false);
+        assert_eq!(insert_with(&c, "→", false, WAIT), Ok(Inserted::Pasted));
+        assert!(c.log().contains(&"paste 0xabc →".to_string()));
+        assert_eq!(c.get("image/png"), Some((png.to_vec(), false)));
+        assert_eq!(c.get(PLAIN), None);
+    }
+
+    #[test]
+    fn insertion_dans_un_presse_papiers_vide() {
+        let c = FakeClip::new(&[], false);
+        assert_eq!(insert_with(&c, "€", false, WAIT), Ok(Inserted::Pasted));
+        assert!(c.log().contains(&"paste 0xabc €".to_string()));
+        // Vide avant, vide après.
+        assert!(c.offer.borrow().is_none());
+    }
+
+    #[test]
+    fn copie_seule_garde_le_caractere() {
+        let c = FakeClip::new(&[("text/plain", b"bonjour")], false);
+        assert_eq!(insert_with(&c, "😀", true, WAIT), Ok(Inserted::Copied));
+        // Rien de gardé ni remis ; le caractère reste, comme une copie de
+        // l'utilisateur (l'historique le garde).
+        assert_eq!(c.log(), ["copy 😀 false"]);
+        assert_eq!(c.get(PLAIN), Some(("😀".as_bytes().to_vec(), false)));
+        // Sans fenêtre active, de même.
+        let mut c = FakeClip::new(&[("text/plain", b"bonjour")], false);
+        c.window = None;
+        assert_eq!(insert_with(&c, "😀", false, WAIT), Ok(Inserted::Copied));
+        assert_eq!(c.log(), ["copy 😀 false"]);
+    }
+
+    #[test]
+    fn copie_sensible_remise_sensible() {
+        let c = FakeClip::new(&[("text/plain", b"secret")], true);
+        insert_with(&c, "😀", false, WAIT).unwrap();
+        assert_eq!(c.get("text/plain"), Some((b"secret".to_vec(), true)));
+    }
+
+    #[test]
+    fn collage_refuse_remet_quand_meme() {
+        let mut c = FakeClip::new(&[("text/plain", b"bonjour")], false);
+        c.paste_fails = true;
+        assert!(insert_with(&c, "😀", false, WAIT).is_err());
+        assert_eq!(c.log().last().map(String::as_str), Some("restore"));
+        assert_eq!(c.get("text/plain"), Some((b"bonjour".to_vec(), false)));
+    }
+
+    #[test]
+    fn type_garde() {
+        let t = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Gestionnaire de fichiers : la liste de fichiers, pas les chemins.
+        let files = t(&[
+            "x-special/gnome-copied-files",
+            "text/uri-list",
+            "text/plain",
+        ]);
+        assert_eq!(main_type(&files), Some("text/uri-list"));
+        // Tableur : le texte, pas l'image du tableau.
+        let calc = t(&[
+            "application/x-openoffice-embed-source-xml",
+            "text/html",
+            "image/png",
+            "text/plain;charset=utf-8",
+        ]);
+        assert_eq!(main_type(&calc), Some(PLAIN));
+        // Capture d'écran.
+        assert_eq!(main_type(&t(&["image/jpeg"])), Some("image/jpeg"));
+        // Application X11 : remise en texte UTF-8.
+        let x11 = t(&["TARGETS", "UTF8_STRING", "STRING"]);
+        assert_eq!(main_type(&x11), Some("UTF8_STRING"));
+        let s = save_with(Some((true, b"TARGETS\nUTF8_STRING\n".to_vec())), |m| {
+            (m == "UTF8_STRING").then(|| b"abc".to_vec())
+        });
+        assert_eq!(
+            s,
+            Saved::Content {
+                mime: PLAIN.into(),
+                data: b"abc".to_vec(),
+                sensitive: false
+            }
+        );
+        // Autre type de données ; la marque seule ne compte pas.
+        assert_eq!(
+            main_type(&t(&["application/x-thing", SENSITIVE_HINT])),
+            Some("application/x-thing")
+        );
+        assert_eq!(main_type(&t(&[SENSITIVE_HINT, "TARGETS"])), None);
+    }
+
+    #[test]
+    fn presse_papiers_illisible() {
+        // wl-paste absent ou figé : rien à remettre.
+        assert_eq!(save_with(None, |_| None), Saved::Unknown);
+        // Type listé mais illisible, ou trop gros.
+        let list = Some((true, b"text/plain\n".to_vec()));
+        assert_eq!(save_with(list.clone(), |_| None), Saved::Unknown);
+        assert_eq!(
+            save_with(list, |_| Some(vec![0; SAVE_MAX + 1])),
+            Saved::Unknown
+        );
+        // Rien de copié : wl-paste échoue sans rien écrire.
+        assert_eq!(save_with(Some((false, Vec::new())), |_| None), Saved::Empty);
+        assert_eq!(restore_args(&Saved::Unknown, true), None);
+    }
+
+    #[test]
+    fn arguments_de_remise() {
+        let a = |s: &Saved, ok| restore_args(s, ok).unwrap().join(" ");
+        assert_eq!(a(&Saved::Empty, true), "--clear");
+        let mut s = Saved::Content {
+            mime: "image/png".into(),
+            data: vec![1],
+            sensitive: false,
+        };
+        assert_eq!(a(&s, true), "--type image/png");
+        if let Saved::Content { sensitive, .. } = &mut s {
+            *sensitive = true;
+        }
+        assert_eq!(a(&s, true), "--type image/png --sensitive");
+        // wl-copy trop ancien : remis sans la marque plutôt que pas du tout.
+        assert_eq!(a(&s, false), "--type image/png");
+        assert!(help_has_sensitive(
+            "    --sensitive\t\tHint that the content is sensitive."
+        ));
+        assert!(!help_has_sensitive("Usage: wl-copy [options]"));
+        assert_eq!(
+            parse_types("text/plain\n\n  image/png \n"),
+            ["text/plain", "image/png"]
+        );
     }
 }

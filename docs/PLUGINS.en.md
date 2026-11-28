@@ -81,8 +81,10 @@ top row to send the window there.
 hyprdesk menu. A grid by category with recents, search by French and English
 names, skin tones (`src/charview.rs`, embedded data `assets/charview/chars.tsv`
 rebuilt by `scripts/charview-data.py` from Unicode and CLDR). Enter pastes into
-the active window (`wl-copy` then Control-V, Control-Shift-V in a terminal),
-Shift + Enter only copies; missing `wl-clipboard` is said in the footer and in
+the active window (`wl-copy` then Control-V, Control-Shift-V in a terminal)
+without touching the clipboard: its content is kept then put back
+(`wl-paste`, its main type), and the passing character stays out of cliphist
+(`wl-copy --sensitive`); Shift + Enter only copies; missing `wl-clipboard` is said in the footer and in
 `hyprdesk doctor`.
 
 **Live Text** (core, `src/ocr.rs`; not a plugin): `hyprdesk capture texte`,
