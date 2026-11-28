@@ -63,13 +63,14 @@ const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk 
 # (écran, fenêtre) et les raccourcis globaux restent à hyprland ; le reste à
 # gtk, dialogue de fichiers compris (le choix de Réglages → Applications
 # écrit la copie de l'utilisateur, ~/.config/xdg-desktop-portal/). Les
-# interfaces servies par hyprdesk lui reviendront avec son backend
-# (MLG-384 et suivants).
+# interfaces servies par hyprdesk lui reviennent avec son backend : le fond
+# d'écran (MLG-385).
 [preferred]
 default=gtk
 org.freedesktop.impl.portal.ScreenCast=hyprland
 org.freedesktop.impl.portal.Screenshot=hyprland
 org.freedesktop.impl.portal.GlobalShortcuts=hyprland
+org.freedesktop.impl.portal.Wallpaper=hyprdesk
 ";
 
 /// Fichiers de drapeaux (`~/.config/<fichier>`) et programmes qui les lisent.

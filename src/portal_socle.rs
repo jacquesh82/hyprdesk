@@ -27,6 +27,9 @@ use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 pub const BUS_NAME: &str = crate::filechooser::BUS_NAME;
 /// Le chemin que le portail appelle.
 pub const OBJECT_PATH: &str = crate::filechooser::OBJECT_PATH;
+/// L'interface du portail servie par le socle (FDO.5, MLG-385) : poser un
+/// fond d'écran. La FileChooser reste pour PREM16, le socle ne la sert pas.
+pub const WALLPAPER: &str = "org.freedesktop.impl.portal.Wallpaper";
 
 /// Prend le nom du backend : primaire, ou en file derrière le démon de
 /// hyprdesk d'une session qui se ferme (repris quand il le rend, jamais pris
@@ -179,6 +182,7 @@ pub async fn service() -> ExitCode {
                 fonds: dossier_fonds(),
                 binaire: binaire_hyprdesk(),
                 poser: true,
+                carte: true,
                 n: AtomicU64::new(0),
             },
         )
@@ -227,6 +231,8 @@ pub async fn service() -> ExitCode {
 
 /// Réponse du portail : posé.
 const RÉPONSE_OK: u32 = crate::filechooser::RESPONSE_OK;
+/// Réponse du portail : annulé par l'utilisateur.
+const RÉPONSE_ANNULÉ: u32 = crate::filechooser::RESPONSE_CANCELLED;
 /// Réponse du portail : autre fin (image illisible, copie impossible).
 const RÉPONSE_AUTRE: u32 = crate::filechooser::RESPONSE_OTHER;
 
@@ -248,7 +254,7 @@ fn binaire_hyprdesk() -> std::path::PathBuf {
 }
 
 /// Là où la demande pose le fond (`set-on` de la spec) ; défaut : le bureau.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetOn {
     Background,
     LockScreen,
@@ -369,6 +375,8 @@ pub struct Wallpaper {
     pub binaire: std::path::PathBuf,
     /// Poser vraiment (les tests vérifient la copie sans poser).
     pub poser: bool,
+    /// La carte d'aperçu et de confirmation (les tests la coupent).
+    pub carte: bool,
     /// Numéro de la demande suivante, pour le journal des objets Request.
     n: AtomicU64,
 }
@@ -421,10 +429,14 @@ impl Wallpaper {
         if let Err(e) = publier_request(server, &handle.as_ref()).await {
             tracing::warn!("portail wallpaper : objet Request {handle} : {e}");
         }
-        let réponse = match self.traiter(&uri, &set_on) {
+        let réponse = match self.traiter(&uri, &set_on).await {
             Ok(()) => {
                 tracing::info!("portail wallpaper : demande {n} posée");
                 RÉPONSE_OK
+            }
+            Err(e) if e == "annulée" => {
+                tracing::info!("portail wallpaper : demande {n} annulée");
+                RÉPONSE_ANNULÉ
             }
             Err(e) => {
                 tracing::warn!("portail wallpaper : demande {n} : {e}");
@@ -437,29 +449,47 @@ impl Wallpaper {
 }
 
 impl Wallpaper {
-    /// Le travail de la demande : URI résolue, copie dans les fonds, pose.
-    fn traiter(&self, uri: &str, set_on: &SetOn) -> Result<(), String> {
+    /// Le travail de la demande : URI résolue, copie dans les fonds,
+    /// confirmation par la carte, pose. La copie est retirée si la demande ne
+    /// finit pas posée : pas de fichier orphelin dans les fonds.
+    async fn traiter(&self, uri: &str, set_on: &SetOn) -> Result<(), String> {
         let source = fichier_de_l_uri(uri).ok_or_else(|| "URI autre que file://".to_string())?;
         if !source.is_file() {
             return Err(format!("{} : absent", source.display()));
         }
         let copie = copier(&source, &self.fonds)?;
         tracing::info!("portail wallpaper : image copiée {}", copie.display());
-        let poses = poses(&self.binaire, &copie, set_on);
-        if !self.poser {
-            return Ok(());
-        }
-        for c in &poses {
-            let ok = std::process::Command::new(&c[0])
-                .args(&c[1..])
-                .status()
-                .map_err(|e| format!("{} : {e}", c[0]))
-                .and_then(|st| {
-                    st.success()
-                        .then_some(())
-                        .ok_or_else(|| format!("{} : échec", c[0]))
-                });
-            ok?;
+        let set_on = if self.carte {
+            // Aperçu et confirmation au thème : une application ne pose pas
+            // un fond sans accord.
+            match crate::portal_carte::ouvrir(&copie, *set_on).await {
+                Some(s) => s,
+                None => {
+                    // Annulé : la copie s'en va, pas de fichier orphelin.
+                    let _ = std::fs::remove_file(&copie);
+                    return Err("annulée".into());
+                }
+            }
+        } else {
+            *set_on
+        };
+        let poses = poses(&self.binaire, &copie, &set_on);
+        if self.poser {
+            for c in &poses {
+                let ok = std::process::Command::new(&c[0])
+                    .args(&c[1..])
+                    .status()
+                    .map_err(|e| format!("{} : {e}", c[0]))
+                    .and_then(|st| {
+                        st.success()
+                            .then_some(())
+                            .ok_or_else(|| format!("{} : échec", c[0]))
+                    });
+                if let Err(e) = ok {
+                    let _ = std::fs::remove_file(&copie);
+                    return Err(e);
+                }
+            }
         }
         Ok(())
     }
@@ -669,6 +699,7 @@ mod tests {
             fonds: fonds.clone(),
             binaire: std::path::PathBuf::from("hyprdesk-inexistant"),
             poser: false,
+            carte: false,
             n: AtomicU64::new(0),
         };
         conn.object_server().at(OBJECT_PATH, w).await.unwrap();

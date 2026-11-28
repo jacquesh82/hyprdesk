@@ -1,4 +1,4 @@
 [portal]
 DBusName=org.freedesktop.impl.portal.desktop.hyprdesk
-Interfaces=
+Interfaces=org.freedesktop.impl.portal.Wallpaper;
 UseIn=hyprdesk;Hyprland

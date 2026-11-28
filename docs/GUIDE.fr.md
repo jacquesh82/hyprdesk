@@ -161,6 +161,11 @@ et LYRA peut le ranger avec vous.
 - **Fond d'écran** (`hyprpaper`) : dessiné nativement, par workspace et par
   écran, avec diaporamas et fondus ; l'installateur peut retirer hyprpaper de
   l'autostart. Une image ou une **vidéo en boucle** (mp4, webm…) par règle.
+  Le portail Wallpaper est servi par hyprdesk : « Définir comme fond
+  d'écran » d'une visionneuse, d'un navigateur ou d'une application Flatpak
+  ouvre une carte d'aperçu et de confirmation (destination : bureau, écran
+  de verrouillage ou les deux), copie l'image dans les fonds de hyprdesk et
+  la pose par le réglage habituel.
 - **Écran de connexion** (`GDM`, `SDDM`, `LightDM`) : un greeter sous greetd
   et cage prend la place au prochain démarrage ; `sudo hyprdesk greeter
   setup restore` revient à l'écran d'avant. Fond image ou **vidéo en boucle**
