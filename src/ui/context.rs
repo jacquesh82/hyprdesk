@@ -295,6 +295,8 @@ impl ShellUndo {
 #[derive(Debug, Clone)]
 pub enum CMsg {
     Open,
+    /// Coup d'œil sur le fichier de l'icône (MLG-362), comme la touche Espace.
+    QuickLook,
     OpenFolder,
     Rename,
     RenameInput(String),
@@ -879,6 +881,16 @@ impl App {
                 let mut open: Vec<Line<CMsg>> =
                     vec![Item::new(tr("Ouvrir"), "document-open-symbolic", CMsg::Open).into()];
                 if m.path.is_some() {
+                    // Coup d'œil (MLG-362) : la carte de la touche Espace.
+                    open.push(
+                        Item::new(
+                            tr("Coup d'œil"),
+                            "image-x-generic-symbolic",
+                            CMsg::QuickLook,
+                        )
+                        .detail(Some(tr("Espace")))
+                        .into(),
+                    );
                     open.push(
                         Item::new(
                             tr("Ouvrir le dossier"),
@@ -1655,6 +1667,11 @@ impl App {
                 let desk = self.icon_menu.as_ref().map(|m| m.desk);
                 let close = self.close_icon_menu();
                 Task::batch([close, self.launch_from(desk, idx)])
+            }
+            CMsg::QuickLook => {
+                let desk = menu.desk;
+                let close = self.close_icon_menu();
+                Task::batch([close, self.desktop_quicklook(desk, idx)])
             }
             CMsg::OpenFolder => {
                 let close = self.close_icon_menu();
@@ -2703,6 +2720,40 @@ mod tests {
         );
         assert!(it.iter().any(|i| matches!(i.msg, CMsg::Share)));
         assert_eq!(it.iter().filter(|i| i.danger).count(), 1);
+        // MLG-362 : « Coup d'œil » suit « Ouvrir », avec sa touche.
+        assert!(matches!(it[1].msg, CMsg::QuickLook));
+        assert_eq!(it[1].detail.as_deref(), Some(crate::i18n::tr("Espace")));
+    }
+
+    /// MLG-362 : « Coup d'œil » du menu d'un fichier ferme le menu et ouvre
+    /// la carte de la touche Espace sur ce fichier.
+    #[test]
+    fn coup_d_oeil_depuis_le_menu() {
+        let mut app = app();
+        std::sync::Arc::make_mut(&mut app.cfg)
+            .icons
+            .push(crate::config::IconDef {
+                origin: Default::default(),
+                sel: Default::default(),
+                id: "rapport".into(),
+                label: None,
+                kind: IconKind::Path("/tmp/hyprdesk-menus-tests/Rapport.pdf".into()),
+                icon: None,
+                pos: None,
+            });
+        let mut m = IconMenu::new(MenuTarget::Icon, Id::unique());
+        m.icon = app.cfg.icons.len() - 1;
+        m.path = Some("/tmp/hyprdesk-menus-tests/Rapport.pdf".into());
+        app.icon_menu = Some(m);
+        let _ = app.icon_menu_update(CMsg::QuickLook);
+        assert!(app.icon_menu.is_none());
+        let q = app.quicklook.as_ref().expect("carte ouverte");
+        assert_eq!(
+            q.paths,
+            vec![std::path::PathBuf::from(
+                "/tmp/hyprdesk-menus-tests/Rapport.pdf"
+            )]
+        );
     }
 
     fn action(id: &str, icon: Option<&str>) -> crate::launch::DesktopAction {

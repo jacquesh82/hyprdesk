@@ -4187,6 +4187,33 @@ impl App {
         )
     }
 
+    /// Coup d'œil (MLG-362) sur l'icône `icon` d'un fichier du bureau `id`
+    /// (touche Espace, menu du clic droit) : les fichiers du même bureau, dans
+    /// l'ordre de la grille, en voisins. Une icône qui n'est pas un fichier : rien.
+    pub(super) fn desktop_quicklook(&mut self, id: Id, icon: usize) -> Task<Msg> {
+        let mut files: Vec<(Cell, usize)> = self.placed(id).iter().map(|(i, c)| (*c, *i)).collect();
+        files.sort();
+        let mut paths: Vec<(usize, PathBuf)> = files
+            .into_iter()
+            .filter_map(|(_, i)| match &self.cfg.icons.get(i)?.kind {
+                config::IconKind::Path(p) => Some((i, p.clone())),
+                _ => None,
+            })
+            .collect();
+        let at = match paths.iter().position(|(k, _)| *k == icon) {
+            Some(at) => at,
+            // Icône hors de la grille de ce bureau : elle seule.
+            None => match self.cfg.icons.get(icon).map(|d| &d.kind) {
+                Some(config::IconKind::Path(p)) => {
+                    paths = vec![(icon, p.clone())];
+                    0
+                }
+                _ => return Task::none(),
+            },
+        };
+        self.quicklook_open(paths.into_iter().map(|(_, p)| p).collect(), at)
+    }
+
     fn navigate(&mut self, id: Id, key: &keyboard::Key) -> Task<Msg> {
         use keyboard::key::Named;
         let placed = self.placed(id);
@@ -4211,19 +4238,7 @@ impl App {
             // Coup d'œil (MLG-362) sur l'icône choisie d'un fichier ; les
             // flèches de la carte passent aux autres fichiers du bureau.
             (keyboard::Key::Named(Named::Space), Some((i, _))) => {
-                let mut files: Vec<(Cell, usize)> = placed.iter().map(|(i, c)| (*c, *i)).collect();
-                files.sort();
-                let paths: Vec<(usize, std::path::PathBuf)> = files
-                    .into_iter()
-                    .filter_map(|(_, i)| match &self.cfg.icons.get(i)?.kind {
-                        config::IconKind::Path(p) => Some((i, p.clone())),
-                        _ => None,
-                    })
-                    .collect();
-                let Some(at) = paths.iter().position(|(k, _)| *k == i) else {
-                    return Task::none();
-                };
-                return self.quicklook_open(paths.into_iter().map(|(_, p)| p).collect(), at);
+                return self.desktop_quicklook(id, i);
             }
             (keyboard::Key::Named(Named::Space), None) => return Task::none(),
             (keyboard::Key::Named(Named::Enter), None) => None,

@@ -593,8 +593,8 @@ pub fn path_icon_name(p: &Path) -> &'static str {
     {
         Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "svg") => "image-x-generic",
         Some("pdf") => "application-pdf",
-        Some("mp3" | "flac" | "ogg" | "wav") => "audio-x-generic",
-        Some("mp4" | "mkv" | "webm") => "video-x-generic",
+        Some("mp3" | "flac" | "ogg" | "oga" | "opus" | "m4a" | "aac" | "wav") => "audio-x-generic",
+        Some("mp4" | "mkv" | "webm" | "mov" | "m4v" | "avi") => "video-x-generic",
         _ => "text-x-generic",
     }
 }
@@ -878,6 +878,18 @@ pub fn resolve(def: &IconDef, theme: Option<&str>, size: u16, terminal: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Icône générique d'un fichier d'après son extension : les sons Ogg,
+    /// Opus et AAC, et les vidéos QuickTime ou AVI ne sont pas du texte.
+    #[test]
+    fn icone_generique_d_un_fichier() {
+        let n = |f: &str| path_icon_name(Path::new(f));
+        assert_eq!(n("/nulle/part/a.OGA"), "audio-x-generic");
+        assert_eq!(n("/nulle/part/a.opus"), "audio-x-generic");
+        assert_eq!(n("/nulle/part/a.mov"), "video-x-generic");
+        assert_eq!(n("/nulle/part/a.pdf"), "application-pdf");
+        assert_eq!(n("/nulle/part/a.inconnu"), "text-x-generic");
+    }
 
     /// Codes de sortie de `xdg-open` : 0 n'est pas une erreur, les autres
     /// sont nommés (HIG DAT-03).
