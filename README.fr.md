@@ -29,7 +29,7 @@ annulé.
 
 [Points forts](#points-forts) · [Installation](#installation) · [Prise en main](#prise-en-main) · [Configuration](#configuration) · [Moteur de thème](#moteur-de-thème) · [Guide d'utilisation](docs/GUIDE.fr.md) · [Contribuer](#contribuer)
 
-![bureau hyprdesk : barre en haut, raccourcis d'applications, horloge, calendrier, widgets système, et un dock](assets/screenshots/desktop.png)
+![bureau hyprdesk : HyprFiles affiche un dossier Images en vignettes, HyprTerm un git log en couleurs, devant la barre, les icônes du bureau, l'horloge, le calendrier et le dock](assets/screenshots/desktop.png)
 
 Hyprdesk inclut [HyprFiles](docs/hyprfiles/README.md), son gestionnaire de fichiers natif en Rust et Iced, et [HyprTerm](docs/hyprterm/README.md), son terminal au moteur de kitty. Tous deux s’installent aussi seuls, et chacun a son miroir public : [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) et [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm).
 

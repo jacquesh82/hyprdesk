@@ -28,7 +28,7 @@ Hyprland checks every write, and any change can be rolled back.
 
 [Highlights](#highlights) · [Installation](#installation) · [Quick start](#quick-start) · [Configuration](#configuration) · [Theme engine](#theme-engine) · [User guide](docs/GUIDE.md) · [Contributing](#contributing)
 
-![hyprdesk desktop with a top bar, app shortcuts, clock, calendar, system widgets, and a dock](assets/screenshots/desktop.png)
+![hyprdesk desktop: HyprFiles showing a Pictures folder as thumbnails, HyprTerm with a colored git log, over the top bar, desktop icons, clock, calendar, and the dock](assets/screenshots/desktop.png)
 
 Hyprdesk includes [HyprFiles](docs/hyprfiles/README.md), its native Rust and Iced file manager, and [HyprTerm](docs/hyprterm/README.md), its terminal with kitty's engine. Both install on their own or with Hyprdesk, and each has a public mirror: [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) and [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm).
 

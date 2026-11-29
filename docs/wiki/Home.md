@@ -1,6 +1,6 @@
 **A complete desktop for [Hyprland](https://hyprland.org) that stays out of your way until you call it.**
 
-![hyprdesk desktop with a top bar, app shortcuts, clock, calendar, system widgets, and a dock](https://raw.githubusercontent.com/jacquesh82/hyprdesk/@TAG@/assets/screenshots/desktop.png)
+![hyprdesk desktop: HyprFiles showing a Pictures folder as thumbnails, HyprTerm with a colored git log, over the top bar, desktop icons, clock, calendar, and the dock](https://raw.githubusercontent.com/jacquesh82/hyprdesk/main/assets/screenshots/desktop.png)
 
 hyprdesk turns Hyprland into a full desktop without giving up tiling: a bar,
 a dock, a launcher, desktop icons and widgets, notifications, login and lock
