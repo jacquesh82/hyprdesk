@@ -26,6 +26,7 @@ pub mod colors;
 pub mod config;
 pub mod control;
 pub mod cups;
+pub mod custom_keys;
 pub mod defaults;
 pub mod design_options;
 pub mod desktop_context;
@@ -221,6 +222,7 @@ Commandes :
   lock              verrouille la session (écran de verrouillage de hyprdesk)
   open <rôle>       lance l'application par défaut : browser, terminal, files, editor,
                     image, video, audio, pdf, mail, ai
+  launch <app>      lance une application par l'identifiant de son .desktop (ex. org.mozilla.firefox)
   config            réglages en ligne de commande, par paquet :
                     config [list [paquet]] | get <clé> | set <clé> <valeur> | unset <clé>
                     config history | diff <id> | rollback <id|date> [--yes] : historique sur 30 jours

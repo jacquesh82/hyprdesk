@@ -251,6 +251,8 @@ pub struct Settings {
     pub key_essentials: Option<bool>,
     pub key_essentials_off: Option<Vec<String>>,
     pub key_essential_keys: Option<std::collections::BTreeMap<String, String>>,
+    /// Raccourcis personnels (MLG-445).
+    pub key_custom: Option<Vec<crate::custom_keys::Custom>>,
     pub suspend_binds: Option<bool>,
     pub clipboard_history: Option<bool>,
     /// Index de fichiers (recherche `:f`).
@@ -537,6 +539,7 @@ impl Settings {
             key_essentials: has("keys.essentials").then_some(g.keys.essentials),
             key_essentials_off: has("keys.essentials_off").then(|| g.keys.essentials_off.clone()),
             key_essential_keys: has("keys.essential_keys").then(|| g.keys.essential_keys.clone()),
+            key_custom: has("keys.custom").then(|| g.keys.custom.clone()),
             suspend_binds: has("suspend_binds").then_some(g.suspend_binds),
             clipboard_history: has("clipboard_history").then_some(g.clipboard_history),
             index_paths: has("index_paths").then(|| g.index_paths.clone()),
@@ -878,6 +881,7 @@ impl Settings {
             "keys.essential_keys",
             g.keys.essential_keys
         );
+        set!(key_custom, "keys.custom", g.keys.custom);
         set!(suspend_binds, "suspend_binds", g.suspend_binds);
         set!(clipboard_history, "clipboard_history", g.clipboard_history);
         set!(index_paths, "index_paths", g.index_paths);
@@ -1378,6 +1382,11 @@ impl Settings {
                 .map(|(k, v)| format!("[{}] = {}", q(k), q(v)))
                 .collect();
             keys.push(format!("essential_keys = {{ {} }}", items.join(", ")));
+        }
+        // Raccourcis personnels (MLG-445) : une table par raccourci.
+        if let Some(list) = &self.key_custom {
+            let items: Vec<String> = list.iter().map(|c| c.to_lua(q)).collect();
+            keys.push(format!("custom = {{ {} }}", items.join(", ")));
         }
         if !keys.is_empty() {
             cfg.push(format!("keys = {{ {} }}", keys.join(", ")));

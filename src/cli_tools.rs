@@ -6,6 +6,7 @@
 //! - `hyprdesk hyprland-check [--json]`
 //! - `hyprdesk hyprland-fix (--safe | <ligne>… | <fichier>:<ligne>… | backups)`
 //! - `hyprdesk window-places [forget]`
+//! - `hyprdesk launch <application>`
 //! - `hyprdesk icons [list | add app <id> | add path <chemin> | add exec <commande> | remove <id>]`
 //! - `hyprdesk app-theme [status | apply | remove [--dry-run]]`
 //! - `hyprdesk colors [list | set <écran> <réglage> <valeur> | reset <écran> | calibration <écran> <fichier>|none]`
@@ -31,10 +32,42 @@ pub fn run(cmd: &str, config_path: &Path, args: &[String]) -> Option<Result<Stri
         "app-theme" => app_theme(config_path, args),
         "colors" => colors(config_path, args),
         "window" => window(args),
+        "launch" => launch(config_path, args),
         "lid" => crate::config::lua::load_file(config_path)
             .and_then(|l| crate::lid::run(&l.config.general.idle, args)),
         _ => return None,
     })
+}
+
+/// `hyprdesk launch <application>` (MLG-445) : lance une application par
+/// l'identifiant de son entrée `.desktop`, comme le Lanceur (dans le
+/// terminal choisi si elle en demande un). Les raccourcis personnels
+/// « Ouvrir une application » passent par là : l'entrée est relue à l'appui.
+fn launch(config_path: &Path, args: &[String]) -> Result<String, String> {
+    let id = args
+        .first()
+        .map(|a| a.trim().trim_end_matches(".desktop").to_string())
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| {
+            crate::i18n::tr(
+                "hyprdesk launch <application> (identifiant .desktop, ex. org.mozilla.firefox)",
+            )
+            .to_string()
+        })?;
+    let entry = crate::launch::desktop_entry(&id)
+        .ok_or_else(|| crate::tr!("application « {id} » introuvable", id = id.as_str()))?;
+    let terminal = crate::config::lua::load_file(config_path)
+        .map(|l| l.config.general.terminal)
+        .unwrap_or_default();
+    let cmd = crate::launch::strip_field_codes(&entry.exec);
+    let cmd = if entry.terminal {
+        crate::launch::in_terminal(&terminal, &cmd)
+    } else {
+        cmd
+    };
+    crate::hypr::exec(&cmd)
+        .map_err(|e| crate::tr!("lancement de « {cmd} » : {e}", cmd = cmd.as_str(), e = e))?;
+    Ok(String::new())
 }
 
 fn joined(args: &[String]) -> Result<String, String> {

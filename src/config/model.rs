@@ -1823,6 +1823,10 @@ pub struct Keys {
     /// Combinaisons choisies pour des essentiels (`swap.left` →
     /// `SUPER + CTRL + h`) ; absentes : celles que hyprdesk déduit.
     pub essential_keys: std::collections::BTreeMap<String, String>,
+    /// Raccourcis personnels (MLG-445) : application, commande, fichier ou
+    /// adresse, action de hyprdesk ; posés par hyprdesk, jamais dans
+    /// hyprland.lua.
+    pub custom: Vec<crate::custom_keys::Custom>,
 }
 
 impl Default for Keys {
@@ -1874,6 +1878,7 @@ impl Default for Keys {
             essentials: true,
             essentials_off: Vec::new(),
             essential_keys: Default::default(),
+            custom: Vec::new(),
         }
     }
 }

@@ -452,6 +452,25 @@ file manager chosen in **Settings → Applications** opens instead, and
 as a duplicate, and `hyprdesk hyprland-fix binds.lua:<line>` comments the
 line out.
 
+**Adding your own shortcuts.** At the top of **Settings → Shortcuts**, the
+**Add a shortcut** button (the Settings search finds it too) first captures
+the key combination, then asks what it does: open an application (searched by
+name, keyword or command), run a command, open a file, a folder or an address,
+or a hyprdesk action (Exposé, capture an area, desktop mode, clipboard…). A
+combination already in use (a hyprdesk shortcut, an essential, a line of
+`hyprland.lua` or `binds.lua`) is reported before saving: **Replace** turns
+the other shortcut off (a `hyprland.lua` line is taken by hyprdesk,
+`keys.take`), **Cancel** leaves everything as it was. These shortcuts are kept
+in hyprdesk's configuration (`keys.custom` in `settings.lua`) and set by
+hyprdesk, everywhere; `hyprland.lua` is never written. They are listed first,
+with the origin “personal”, and are edited, turned off or deleted from there.
+From the command line: `hyprdesk config get keys.custom` lists them,
+`hyprdesk config set keys.custom.SUPER+T app firefox` adds one
+(`command <command>`, `open <path or address>`, `hyprdesk <action>`; `off` and
+`on` turn it off and back on), `hyprdesk config unset keys.custom.SUPER+T`
+removes it. `hyprdesk launch <application>` launches an application by its
+`.desktop` identifier.
+
 ### Screen reader (Orca)
 
 hyprdesk describes its surfaces to a screen reader over the accessibility bus

@@ -15,6 +15,7 @@ use super::super::etats::Etat;
 use super::super::panel::PanelMsg;
 use super::super::{App, Msg as UiMsg, color};
 use super::{PluginInfo, PluginMsg};
+use crate::custom_keys::{self as ck, Custom};
 use crate::essentials::{CATALOGUE, Category, Group, Line, Origin, State as Ess, pretty};
 
 pub const INFO: PluginInfo = PluginInfo {
@@ -46,6 +47,8 @@ pub enum Target {
     Essential(String),
     Bind(usize, (u32, String)),
     Application(String, String),
+    /// Le raccourci personnel en cours d'ajout ou de modification (MLG-445).
+    New,
 }
 
 /// Raccourci qu'on active, désactive ou supprime dans la vue d'ensemble
@@ -58,6 +61,8 @@ pub enum Row {
     Hyprdesk(usize),
     /// Essentiel (`float`).
     Essential(&'static str),
+    /// Raccourci personnel (indice dans `keys.custom`, MLG-445).
+    Custom(usize),
 }
 
 /// Filtre de la vue d'ensemble.
@@ -87,6 +92,66 @@ pub struct Clash {
     pub other: Option<Row>,
     pub what: String,
     pub origin: String,
+    /// Tenu par hyprdesk lui-même (raccourci sans case réglable d'ici) :
+    /// « Remplacer » n'y peut rien.
+    pub hyprdesk: bool,
+}
+
+/// Raccourci personnel en cours d'ajout ou de modification (MLG-445) :
+/// la combinaison capturée, ce qu'il fait, et ce qu'il remplace.
+#[derive(Debug, Clone, Default)]
+pub struct Draft {
+    /// Raccourci personnel modifié (sinon : ajouté).
+    pub editing: Option<usize>,
+    pub combo: String,
+    pub kind: ck::Kind,
+    /// Application choisie (identifiant), et la recherche qui la trouve.
+    pub app: String,
+    pub query: String,
+    pub command: String,
+    pub open: String,
+    /// Action de hyprdesk (arguments de `ck::ACTIONS`).
+    pub action: String,
+    /// Conflit accepté par « Remplacer » : le raccourci à désactiver
+    /// (`None` : une ligne de Hyprland, prise par `keys.take`).
+    pub replace: Option<Option<Row>>,
+    pub error: Option<String>,
+}
+
+impl Draft {
+    fn of(i: usize, c: &Custom) -> Self {
+        let mut d = Draft {
+            editing: Some(i),
+            combo: c.combo.clone(),
+            kind: c.kind,
+            ..Default::default()
+        };
+        *d.target_mut() = c.target.clone();
+        d
+    }
+
+    fn target_mut(&mut self) -> &mut String {
+        match self.kind {
+            ck::Kind::App => &mut self.app,
+            ck::Kind::Command => &mut self.command,
+            ck::Kind::Open => &mut self.open,
+            ck::Kind::Hyprdesk => &mut self.action,
+        }
+    }
+
+    fn target(&self) -> &str {
+        match self.kind {
+            ck::Kind::App => &self.app,
+            ck::Kind::Command => &self.command,
+            ck::Kind::Open => &self.open,
+            ck::Kind::Hyprdesk => &self.action,
+        }
+    }
+
+    /// Le raccourci qu'il donnerait.
+    pub fn custom(&self) -> Custom {
+        Custom::new(&self.combo, self.kind, self.target())
+    }
 }
 
 /// Une ligne de la vue d'ensemble.
@@ -218,6 +283,8 @@ pub struct State {
     pub overview_cmd: Option<String>,
     /// Vue d'ensemble : bureau affiché (sinon hors plein bureau).
     pub desktop_view: bool,
+    /// Raccourci personnel en cours d'ajout ou de modification (MLG-445).
+    pub draft: Option<Draft>,
 }
 
 #[derive(Debug, Clone)]
@@ -271,6 +338,17 @@ pub enum Msg {
     /// Combinaison capturée déjà prise : la prendre quand même, ou non.
     ClashReplace,
     ClashCancel,
+    /// Raccourcis personnels (MLG-445) : en ajouter un, en modifier un…
+    Add,
+    Edit(usize),
+    /// … ce qu'il fait, sa cible (application choisie, commande, chemin ou
+    /// adresse, action), la recherche des applications…
+    DraftKind(ck::Kind),
+    DraftTarget(String),
+    DraftQuery(String),
+    /// … puis l'enregistrer, ou y renoncer.
+    DraftSave,
+    DraftCancel,
 }
 
 /// Valeur par défaut d'un raccourci de hyprdesk (case de `State::keys`).
@@ -657,7 +735,29 @@ impl App {
                 .find(|e| e.id == *id)
                 .map(|e| crate::i18n::tr(e.label).to_string())
                 .unwrap_or_default(),
+            Row::Custom(i) => self
+                .cfg
+                .general
+                .keys
+                .custom
+                .get(*i)
+                .map(|c| self.custom_what(c))
+                .unwrap_or_default(),
         }
+    }
+
+    /// Ce que fait un raccourci personnel, avec le nom de son application.
+    fn custom_what(&self, c: &Custom) -> String {
+        let app = (c.kind == ck::Kind::App)
+            .then(|| self.apps.iter().find(|a| a.id == c.target.trim()))
+            .flatten()
+            .map(|a| a.name.as_str());
+        c.what(app)
+    }
+
+    /// Raccourcis personnels réécrits.
+    fn set_custom(&mut self, list: Vec<Custom>) {
+        self.settings.key_custom = Some(list);
     }
 
     /// Active ou désactive un raccourci de la vue d'ensemble.
@@ -704,6 +804,40 @@ impl App {
                 ));
                 self.commit()
             }
+            Row::Custom(i) => {
+                let mut list = self.cfg.general.keys.custom.clone();
+                let Some(c) = list.get_mut(i) else {
+                    return Task::none();
+                };
+                // Rétabli sur une combinaison prise depuis : refusé.
+                if on && let Some(h) = ck::holder(&self.cfg.general.keys, &c.combo, Some(i)) {
+                    self.keys_error(crate::tr!(
+                        "{k} sert déjà à « {h} » : modifiez la combinaison de « {w} ».",
+                        k = pretty(&c.combo),
+                        h = h,
+                        w = what
+                    ));
+                    return Task::none();
+                }
+                c.off = !on;
+                self.set_custom(list);
+                self.keys_notice(crate::tr!(
+                    "« {w} » {s}.",
+                    w = what,
+                    s = crate::i18n::tr(if on { "réactivé" } else { "désactivé" })
+                ));
+                self.commit()
+            }
+        }
+    }
+
+    fn keys_error(&mut self, text: String) {
+        if let Some(p) = self.panel.as_mut() {
+            p.keys.notice = Some(Notice {
+                text,
+                error: true,
+                undo: None,
+            });
         }
     }
 
@@ -826,6 +960,7 @@ impl App {
     /// Combinaison capturée : enregistrée pour sa cible.
     fn keys_apply(&mut self, t: Target, combo: String) -> Task<UiMsg> {
         match t {
+            Target::New => self.draft_combo(combo),
             Target::Application(app, id) => super::input::régler_application(
                 app,
                 id,
@@ -866,9 +1001,9 @@ impl App {
                     .find(|l| same_text(&l.combo, &combo))
                     .map(|l| {
                         let s = self.shown_active(l);
-                        (s.row, s.what, s.origin)
+                        (s.row, s.what, s.origin, s.hyprdesk)
                     });
-                if let Some((other, what, origin)) = clash {
+                if let Some((other, what, origin, hyprdesk)) = clash {
                     if let Some(p) = self.panel.as_mut() {
                         p.keys.clash = Some(Clash {
                             target: Target::Bind(n, c),
@@ -876,6 +1011,7 @@ impl App {
                             other,
                             what,
                             origin,
+                            hyprdesk,
                         });
                     }
                     return Task::none();
@@ -885,6 +1021,167 @@ impl App {
                 self.bind_edit(None, n, c, crate::binds_file::Edit::Rebind(combo), done)
             }
         }
+    }
+
+    /// Qui tient déjà `combo`, d'après le relevé de Hyprland (une ligne de
+    /// binds.lua ou de hyprland.lua, un raccourci de hyprdesk, un essentiel,
+    /// un raccourci d'application), sinon d'après la configuration (pas
+    /// encore posé) : le raccourci à désactiver, s'il se désactive d'ici, ce
+    /// qu'il fait, son origine, et s'il est à hyprdesk.
+    fn holder_of(
+        &self,
+        combo: &str,
+        except: Option<usize>,
+    ) -> Option<(Option<Row>, String, String, bool)> {
+        let keys = &self.cfg.general.keys;
+        let own = except.and_then(|i| keys.custom.get(i));
+        if let Some(l) = self
+            .key_report
+            .hyprland
+            .iter()
+            .filter(|l| l.outside || l.desktop)
+            .filter(|l| {
+                !(l.what.starts_with(ck::MARK)
+                    && own.is_some_and(|o| same_text(&o.combo, &l.combo)))
+            })
+            .find(|l| same_text(&l.combo, combo))
+        {
+            let s = self.shown_active(l);
+            return Some((s.row, s.what, s.origin, s.hyprdesk));
+        }
+        let what = ck::holder(keys, combo, except)?;
+        let row = crate::keymap::actions(keys)
+            .into_iter()
+            .find(|a| same_text(&a.combo, combo))
+            .and_then(|a| key_index(a.key))
+            .map(Row::Hyprdesk)
+            .or_else(|| {
+                keys.custom
+                    .iter()
+                    .enumerate()
+                    .find(|(i, c)| Some(*i) != except && !c.off && same_text(&c.combo, combo))
+                    .map(|(i, _)| Row::Custom(i))
+            });
+        Some((row, what, crate::i18n::tr("hyprdesk").to_string(), true))
+    }
+
+    /// Combinaison capturée pour le raccourci personnel en cours : prise,
+    /// ou le conflit posé en question (« Remplacer » ou « Annuler »).
+    fn draft_combo(&mut self, combo: String) -> Task<UiMsg> {
+        let except = self
+            .panel
+            .as_ref()
+            .and_then(|p| p.keys.draft.as_ref())
+            .and_then(|d| d.editing);
+        let clash = self.holder_of(&combo, except);
+        let Some(p) = self.panel.as_mut() else {
+            return Task::none();
+        };
+        let Some(d) = p.keys.draft.as_mut() else {
+            return Task::none();
+        };
+        d.error = None;
+        match clash {
+            Some((other, what, origin, hyprdesk)) => {
+                p.keys.clash = Some(Clash {
+                    target: Target::New,
+                    combo,
+                    other,
+                    what,
+                    origin,
+                    hyprdesk,
+                });
+            }
+            None => {
+                d.combo = combo;
+                d.replace = None;
+                p.keys.clash = None;
+            }
+        }
+        Task::none()
+    }
+
+    /// Enregistre le raccourci personnel en cours (MLG-445) : dans la
+    /// configuration de hyprdesk (`keys.custom`), après avoir désactivé ce
+    /// qu'il remplace.
+    fn draft_save(&mut self) -> Task<UiMsg> {
+        let Some(d) = self.panel.as_ref().and_then(|p| p.keys.draft.clone()) else {
+            return Task::none();
+        };
+        let c = d.custom();
+        let fail = |app: &mut App, e: String| {
+            if let Some(d) = app.panel.as_mut().and_then(|p| p.keys.draft.as_mut()) {
+                d.error = Some(e);
+            }
+            Task::none()
+        };
+        if d.combo.trim().is_empty() {
+            return fail(
+                self,
+                crate::i18n::tr("Capturez d'abord la combinaison.").to_string(),
+            );
+        }
+        if let Err(e) = c.check() {
+            return fail(self, e);
+        }
+        // Pris entre-temps, sans « Remplacer » accepté.
+        if d.replace.is_none()
+            && let Some((_, what, _, _)) = self.holder_of(&c.combo, d.editing)
+        {
+            return fail(
+                self,
+                crate::tr!(
+                    "{k} sert déjà à « {w} » : capturez une autre combinaison.",
+                    k = pretty(&c.combo),
+                    w = what
+                ),
+            );
+        }
+        let mut list = ck::upsert(&self.cfg.general.keys.custom, c.clone(), d.editing);
+        let what = self.custom_what(&c);
+        let mut tasks = Vec::new();
+        match d.replace.clone().flatten() {
+            Some(Row::File(n, oc)) => {
+                let done = crate::tr!(
+                    "« {w} » désactivé : la ligne {n} reste dans binds.lua, en commentaire.",
+                    w = self.row_label(&Row::File(n, oc.clone())),
+                    n = n
+                );
+                tasks.push(self.bind_edit(None, n, oc, crate::binds_file::Edit::Disable, done));
+            }
+            Some(Row::Hyprdesk(i)) => self.set_key(i, Some(String::new())),
+            Some(Row::Essential(id)) => self.set_essential(id, false),
+            Some(Row::Custom(j)) => {
+                if let Some(o) = list.get_mut(j) {
+                    o.off = true;
+                }
+            }
+            // Une ligne de Hyprland ailleurs que dans binds.lua : hyprdesk la
+            // prend (déliée avant de poser la sienne, rendue s'il la lâche).
+            None if d.replace.is_some() => {
+                let mut take = self.cfg.general.keys.take.clone();
+                if !take.iter().any(|t| same_text(t, &c.combo)) {
+                    take.push(c.combo.clone());
+                }
+                self.settings.key_take = Some(take);
+            }
+            None => {}
+        }
+        self.set_custom(list);
+        if let Some(p) = self.panel.as_mut() {
+            p.keys.draft = None;
+            p.keys.notice = Some(Notice {
+                text: crate::tr!(
+                    "Raccourci personnel enregistré : {k} → {w}.",
+                    k = pretty(&c.combo),
+                    w = what
+                ),
+                error: false,
+                undo: None,
+            });
+        }
+        tasks.push(self.commit());
+        Task::batch(tasks)
     }
 
     /// Pastille d'une combinaison.
@@ -942,7 +1239,15 @@ impl App {
                 s.origin = crate::i18n::tr("hyprland.lua").to_string();
             }
             Origin::Hyprdesk => {
-                if let Some(e) = CATALOGUE.iter().find(|e| l.what.starts_with(e.label)) {
+                // Raccourci personnel (MLG-445) : sa ligne de la configuration.
+                if l.what.starts_with(ck::MARK) {
+                    s.origin = crate::i18n::tr("personnel").to_string();
+                    if let Some(i) = ck::find(&g.keys.custom, &l.combo) {
+                        s.what = self.custom_what(&g.keys.custom[i]);
+                        s.row = Some(Row::Custom(i));
+                        s.deletable = true;
+                    }
+                } else if let Some(e) = CATALOGUE.iter().find(|e| l.what.starts_with(e.label)) {
                     s.origin = crate::i18n::tr("essentiel (hyprdesk)").to_string();
                     if g.keys.essentials {
                         s.row = Some(Row::Essential(e.id));
@@ -1115,6 +1420,21 @@ impl App {
         if let Some(t) = &s.capture {
             line = line.push(self.capture_button(t.clone()));
         }
+        // Raccourci personnel (MLG-445) : tout se change dans son éditeur.
+        if let Some(Row::Custom(i)) = s.row {
+            line = line.push(
+                self.focusable(
+                    button(
+                        text(crate::i18n::tr("Modifier"))
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(12.0)),
+                    )
+                    .padding([4, 10])
+                    .style(button::secondary)
+                    .on_press(wrap(Msg::Edit(i))),
+                ),
+            );
+        }
         let menu_open = s.row.is_some() && p.keys.menu == s.row;
         if let Some(r) = &s.row {
             line = line.push(
@@ -1246,28 +1566,40 @@ impl App {
             col = col.push(container(m).padding([0, 52]));
         }
         if s.row.is_some() && p.keys.confirm == s.row {
-            let Some(Row::File(n, _)) = &s.row else {
-                return col.into();
-            };
-            let r = s.row.clone().unwrap_or(Row::Hyprdesk(0));
-            let mut c = row![
-                text(crate::tr!(
+            let question = match &s.row {
+                Some(Row::File(n, _)) => crate::tr!(
                     "Supprimer « {w} » ({k}) : la ligne {n} de binds.lua est retirée et Hyprland délie la touche. « Annuler » la remet ensuite.",
                     w = s.what.as_str(),
                     k = s.combo.as_str(),
                     n = n
-                ))
-                .font(self.font)
-                .size(crate::ui::tokens::ts(12.0))
-                .width(Length::Fill),
-                self.focusable(button(
-                    text(crate::i18n::tr("Supprimer la ligne"))
+                ),
+                Some(Row::Custom(_)) => crate::tr!(
+                    "Supprimer le raccourci personnel « {w} » ({k}) : il est retiré de la configuration de hyprdesk et la touche est libérée.",
+                    w = s.what.as_str(),
+                    k = s.combo.as_str()
+                ),
+                _ => return col.into(),
+            };
+            let r = s.row.clone().unwrap_or(Row::Hyprdesk(0));
+            let mut c = row![
+                text(question)
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .width(Length::Fill),
+                self.focusable(
+                    button(
+                        text(crate::i18n::tr(if matches!(r, Row::Custom(_)) {
+                            "Supprimer"
+                        } else {
+                            "Supprimer la ligne"
+                        }))
                         .font(self.font)
                         .size(crate::ui::tokens::ts(12.0))
-                )
-                .padding([4, 10])
-                .style(button::danger)
-                .on_press(wrap(Msg::Delete(r.clone())))),
+                    )
+                    .padding([4, 10])
+                    .style(button::danger)
+                    .on_press(wrap(Msg::Delete(r.clone())))
+                ),
             ]
             .spacing(8)
             .align_y(Alignment::Center);
@@ -1308,16 +1640,373 @@ impl App {
             }));
         }
         if let Some(n) = &s.note
-            && menu_open
+            && (menu_open || matches!(s.row, Some(Row::Custom(_))))
         {
             col = col.push(
                 text(n.clone())
                     .font(self.font)
                     .size(crate::ui::tokens::ts(11.0))
-                    .color(dim),
+                    .color(if matches!(s.row, Some(Row::Custom(_))) {
+                        warn
+                    } else {
+                        dim
+                    }),
             );
         }
         col.into()
+    }
+
+    /// Les raccourcis personnels (MLG-445), tirés de la configuration :
+    /// posés, désactivés ou en conflit.
+    fn shown_custom(&self) -> Vec<Shown> {
+        let keys = &self.cfg.general.keys;
+        keys.custom
+            .iter()
+            .enumerate()
+            .map(|(i, c)| Shown {
+                row: Some(Row::Custom(i)),
+                combo: pretty(&c.combo),
+                what: self.custom_what(c),
+                origin: crate::i18n::tr("personnel").to_string(),
+                on: !c.off,
+                hyprdesk: true,
+                capture: None,
+                deletable: true,
+                note: (!c.off)
+                    .then(|| self.key_report.custom_issue(keys, i))
+                    .flatten(),
+            })
+            .collect()
+    }
+
+    /// « Ajouter un raccourci », en tête de la page (MLG-445).
+    pub(in crate::ui) fn add_key_bar(&self) -> Element<'_, UiMsg> {
+        let dim = self.ink().dim;
+        let open = self.panel.as_ref().is_some_and(|p| p.keys.draft.is_some());
+        row![
+            self.focusable_when(
+                button(
+                    text("Ajouter un raccourci")
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(13.0)),
+                )
+                .padding([6, 14])
+                .style(button::primary)
+                .on_press(wrap(Msg::Add)),
+                !open,
+            ),
+            text("Une combinaison à vous : ouvrir une application, lancer une commande, ouvrir un fichier, un dossier ou une adresse, ou une action de hyprdesk. Tenu par hyprdesk, jamais écrit dans hyprland.lua.")
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim)
+                .width(Length::Fill),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// Conflit d'une combinaison capturée : « Remplacer » ou « Annuler ».
+    fn clash_line<'a>(&self, c: &Clash) -> Element<'a, UiMsg> {
+        let warn = crate::ui::tone::warning();
+        let stuck = c.hyprdesk && c.other.is_none();
+        let say = if stuck {
+            crate::tr!(
+                "{k} sert déjà à « {w} » ({o}), qui ne se désactive pas d'ici : capturez une autre combinaison.",
+                k = pretty(&c.combo),
+                w = c.what.as_str(),
+                o = c.origin.as_str()
+            )
+        } else if c.other.is_none() {
+            crate::tr!(
+                "{k} sert déjà à « {w} » ({o}). Le remplacer : hyprdesk prend la touche à Hyprland (keys.take), la ligne reste dans son fichier.",
+                k = pretty(&c.combo),
+                w = c.what.as_str(),
+                o = c.origin.as_str()
+            )
+        } else {
+            crate::tr!(
+                "{k} sert déjà à « {w} » ({o}). Le remplacer désactive ce raccourci-là.",
+                k = pretty(&c.combo),
+                w = c.what.as_str(),
+                o = c.origin.as_str()
+            )
+        };
+        let mut r = row![
+            text(say)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(warn)
+                .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if !stuck {
+            r = r.push(
+                self.focusable(
+                    button(
+                        text(crate::i18n::tr("Remplacer"))
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(12.0)),
+                    )
+                    .padding([4, 10])
+                    .style(button::primary)
+                    .on_press(wrap(Msg::ClashReplace)),
+                ),
+            );
+        }
+        r.push(
+            self.focusable(
+                button(
+                    text(crate::i18n::tr("Annuler"))
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0)),
+                )
+                .padding([4, 10])
+                .style(button::secondary)
+                .on_press(wrap(Msg::ClashCancel)),
+            ),
+        )
+        .into()
+    }
+
+    /// Éditeur d'un raccourci personnel (MLG-445) : la combinaison (capturée),
+    /// ce qu'il fait, sa cible ; « Enregistrer » ou « Annuler ».
+    fn custom_editor(&self) -> Element<'_, UiMsg> {
+        let Some(p) = &self.panel else {
+            return Space::new().into();
+        };
+        let Some(d) = &p.keys.draft else {
+            return Space::new().into();
+        };
+        let g = &self.cfg.general;
+        let fg = color(g.theme.fg, 1.0);
+        let dim = self.ink().dim;
+        let accent = color(g.theme.accent, 1.0);
+        let warn = crate::ui::tone::warning();
+        let font = self.font;
+        let small = move |s: String, c: Color| {
+            text(s)
+                .font(font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(c)
+        };
+        let choice = |label: String, on: bool, m: Msg| {
+            self.focusable(
+                button(text(label).font(font).size(crate::ui::tokens::ts(12.0)))
+                    .padding([4, 10])
+                    .style(if on {
+                        button::primary
+                    } else {
+                        button::secondary
+                    })
+                    .on_press(wrap(m)),
+            )
+        };
+        let label_w = Length::Fixed(130.0);
+        let mut col = column![
+            text(crate::i18n::tr(if d.editing.is_some() {
+                "Modifier le raccourci personnel"
+            } else {
+                "Nouveau raccourci personnel"
+            }))
+            .font(font)
+            .size(crate::ui::tokens::ts(13.0))
+            .color(accent),
+        ]
+        .spacing(10);
+        // 1. La combinaison.
+        let combo: Element<'_, UiMsg> = if d.combo.is_empty() {
+            small(crate::i18n::tr("aucune").to_string(), dim).into()
+        } else {
+            self.key_chip(pretty(&d.combo), accent)
+        };
+        col = col.push(
+            row![
+                small(crate::i18n::tr("Combinaison").to_string(), fg).width(label_w),
+                combo,
+                self.capture_button(Target::New),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+        if p.keys.capture == Some(Target::New) {
+            col = col.push(self.capture_prompt());
+        }
+        if let Some(c) = &p.keys.clash
+            && c.target == Target::New
+        {
+            col = col.push(self.clash_line(c));
+        }
+        if d.replace.is_some() {
+            col = col.push(small(
+                crate::i18n::tr("Remplacement accepté : appliqué à l'enregistrement.").to_string(),
+                dim,
+            ));
+        }
+        // 2. Ce qu'il fait.
+        let kinds = ck::Kind::ALL.iter().fold(row![].spacing(6), |r, k| {
+            r.push(choice(
+                crate::i18n::tr(k.label()).to_string(),
+                d.kind == *k,
+                Msg::DraftKind(*k),
+            ))
+        });
+        col = col.push(
+            row![
+                small(crate::i18n::tr("Action").to_string(), fg).width(label_w),
+                kinds.wrap(),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+        // 3. Sa cible.
+        let target: Element<'_, UiMsg> = match d.kind {
+            ck::Kind::App => {
+                let mut c = column![
+                    text_input(
+                        crate::i18n::tr("Chercher une application : nom, mot-clé, commande…"),
+                        &d.query
+                    )
+                    .font(font)
+                    .on_input(|v| wrap(Msg::DraftQuery(v)))
+                    .padding(8),
+                ]
+                .spacing(6);
+                if let Some(a) = self.apps.iter().find(|a| a.id == d.app) {
+                    c = c.push(small(
+                        crate::tr!(
+                            "Choisie : {n} ({id})",
+                            n = a.name.as_str(),
+                            id = a.id.as_str()
+                        ),
+                        accent,
+                    ));
+                }
+                let q = d.query.trim();
+                if !q.is_empty() {
+                    let found = self.search_rank_in(q, None, 6);
+                    if found.is_empty() {
+                        c = c.push(small(
+                            crate::i18n::tr("Aucune application ne correspond.").to_string(),
+                            dim,
+                        ));
+                    }
+                    for i in found {
+                        let a = &self.apps[i];
+                        let mut l = column![
+                            text(a.name.clone())
+                                .font(font)
+                                .size(crate::ui::tokens::ts(12.0)),
+                        ];
+                        if let Some(by) = self.app_found_by(i, q) {
+                            l = l.push(
+                                text(by)
+                                    .font(font)
+                                    .size(crate::ui::tokens::ts(11.0))
+                                    .color(dim),
+                            );
+                        }
+                        c = c.push(
+                            self.focusable(
+                                button(l)
+                                    .padding([4, 10])
+                                    .width(Length::Fill)
+                                    .style(if a.id == d.app {
+                                        button::primary
+                                    } else {
+                                        button::text
+                                    })
+                                    .on_press(wrap(Msg::DraftTarget(a.id.clone()))),
+                            ),
+                        );
+                    }
+                }
+                c.into()
+            }
+            ck::Kind::Command => {
+                text_input(crate::i18n::tr("Commande, ex. kitty -e htop"), &d.command)
+                    .font(font)
+                    .on_input(|v| wrap(Msg::DraftTarget(v)))
+                    .on_submit(wrap(Msg::DraftSave))
+                    .padding(8)
+                    .into()
+            }
+            ck::Kind::Open => column![
+                text_input(
+                    crate::i18n::tr("~/Documents, ~/notes.md ou https://…"),
+                    &d.open
+                )
+                .font(font)
+                .on_input(|v| wrap(Msg::DraftTarget(v)))
+                .on_submit(wrap(Msg::DraftSave))
+                .padding(8),
+                small(
+                    crate::i18n::tr("Ouvert par l'application par défaut de son type (xdg-open).")
+                        .to_string(),
+                    dim
+                ),
+            ]
+            .spacing(4)
+            .into(),
+            ck::Kind::Hyprdesk => ck::ACTIONS
+                .iter()
+                .fold(row![].spacing(6), |r, a| {
+                    r.push(choice(
+                        crate::i18n::tr(a.label).to_string(),
+                        d.action == a.args,
+                        Msg::DraftTarget(a.args.to_string()),
+                    ))
+                })
+                .wrap()
+                .into(),
+        };
+        col = col.push(
+            row![
+                small(crate::i18n::tr(d.kind.label()).to_string(), fg).width(label_w),
+                container(target).width(Length::Fill),
+            ]
+            .spacing(10),
+        );
+        if let Some(e) = &d.error {
+            col = col.push(small(e.clone(), warn));
+        }
+        let ready = !d.combo.is_empty() && d.custom().check().is_ok();
+        col = col.push(
+            row![
+                Space::new().width(label_w),
+                self.focusable_when(
+                    button(
+                        text(crate::i18n::tr("Enregistrer"))
+                            .font(font)
+                            .size(crate::ui::tokens::ts(12.0)),
+                    )
+                    .padding([4, 12])
+                    .style(button::primary)
+                    .on_press_maybe(ready.then(|| wrap(Msg::DraftSave))),
+                    ready,
+                ),
+                self.focusable(
+                    button(
+                        text(crate::i18n::tr("Annuler"))
+                            .font(font)
+                            .size(crate::ui::tokens::ts(12.0)),
+                    )
+                    .padding([4, 12])
+                    .style(button::secondary)
+                    .on_press(wrap(Msg::DraftCancel)),
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+        container(col)
+            .padding([12, 14])
+            .style(move |_| container::Style {
+                border: Border::default().rounded(10).width(1).color(accent),
+                ..Default::default()
+            })
+            .into()
     }
 
     /// Vue d'ensemble : les raccourcis actifs dans un mode, par rubrique,
@@ -1354,13 +2043,23 @@ impl App {
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
+            self.add_key_bar(),
+        ]
+        .spacing(10);
+        if p.keys.draft.is_some() {
+            col = col.push(self.custom_editor());
+        }
+        col = col.push(
             row![
-                mode("Hors plein bureau (no-desktop, launcher-only)", !desktop, false),
+                mode(
+                    "Hors plein bureau (no-desktop, launcher-only)",
+                    !desktop,
+                    false
+                ),
                 mode("Bureau affiché (full-desktop)", desktop, true),
             ]
             .spacing(8),
-        ]
-        .spacing(10);
+        );
         // Ce qui vient d'être fait, avec de quoi l'annuler.
         if let Some(n) = &p.keys.notice {
             let mut r = row![
@@ -1420,12 +2119,16 @@ impl App {
                     .contains(&q)
         };
         let list = &self.key_report.hyprland;
+        // Les raccourcis personnels ont leur rubrique, tirée de la
+        // configuration (désactivés et en conflit compris).
         let active: Vec<(Category, Shown)> = list
             .iter()
             .filter(|l| if desktop { l.desktop } else { l.outside })
+            .filter(|l| !(l.origin == Origin::Hyprdesk && l.what.starts_with(ck::MARK)))
             .map(|l| (l.category, self.shown_active(l)))
             .collect();
         let off = self.shown_disabled();
+        let personal: Vec<Shown> = self.shown_custom();
         let filter = p.keys.filter;
         let tab = |label: &'static str, n: usize, f: Filter| {
             self.focusable(
@@ -1453,9 +2156,21 @@ impl App {
                 .on_input(|v| wrap(Msg::Query(v)))
                 .padding(8)
                 .width(Length::Fill),
-                tab("Tous", active.len() + off.len(), Filter::All),
-                tab("Actifs", active.len(), Filter::On),
-                tab("Désactivés", off.len(), Filter::Off),
+                tab(
+                    "Tous",
+                    active.len() + off.len() + personal.len(),
+                    Filter::All
+                ),
+                tab(
+                    "Actifs",
+                    active.len() + personal.iter().filter(|s| s.on).count(),
+                    Filter::On
+                ),
+                tab(
+                    "Désactivés",
+                    off.len() + personal.iter().filter(|s| !s.on).count(),
+                    Filter::Off
+                ),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -1469,6 +2184,32 @@ impl App {
             );
         }
         let mut shown_any = false;
+        // Raccourcis personnels (MLG-445), en tête.
+        let mine: Vec<Shown> = personal
+            .into_iter()
+            .filter(|s| hit(s))
+            .filter(|s| match filter {
+                Filter::All => true,
+                Filter::On => s.on,
+                Filter::Off => !s.on,
+            })
+            .collect();
+        if !mine.is_empty() {
+            shown_any = true;
+            col = col.push(
+                text(crate::tr!(
+                    "{c} ({n})",
+                    c = crate::i18n::tr("Raccourcis personnels"),
+                    n = mine.len()
+                ))
+                .font(self.font)
+                .size(crate::ui::tokens::ts(13.0))
+                .color(fg),
+            );
+            for s in mine {
+                col = col.push(self.bind_row(s));
+            }
+        }
         if filter != Filter::Off {
             for cat in Category::ALL {
                 let lines: Vec<Shown> = active
@@ -1789,6 +2530,7 @@ impl App {
         };
         let mut col = column![
             self.section("Raccourcis"),
+            self.add_key_bar(),
             self.key_conflicts_view(),
             self.adv(
                 "Bureau affiché : suspendre les raccourcis de Hyprland",
@@ -2100,7 +2842,7 @@ impl App {
                 }
                 // Une ligne de binds.lua, un raccourci d'application : pas
                 // de valeur par défaut.
-                Target::Bind(..) | Target::Application(..) => Task::none(),
+                Target::Bind(..) | Target::Application(..) | Target::New => Task::none(),
             },
             Msg::Filter(f) => {
                 panel.keys.filter = f;
@@ -2123,6 +2865,16 @@ impl App {
             }
             Msg::Delete(r) => {
                 panel.keys.confirm = None;
+                if let Row::Custom(i) = r {
+                    let what = self.row_label(&r);
+                    let mut list = self.cfg.general.keys.custom.clone();
+                    if i < list.len() {
+                        list.remove(i);
+                    }
+                    self.set_custom(list);
+                    self.keys_notice(crate::tr!("« {w} » supprimé.", w = what));
+                    return self.commit();
+                }
                 let Row::File(n, c) = r else {
                     return Task::none();
                 };
@@ -2194,6 +2946,15 @@ impl App {
                 let Some(cl) = panel.keys.clash.take() else {
                     return Task::none();
                 };
+                if cl.target == Target::New {
+                    // Accepté : fait à l'enregistrement.
+                    if let Some(d) = panel.keys.draft.as_mut() {
+                        d.combo = cl.combo;
+                        d.replace = Some(cl.other);
+                        d.error = None;
+                    }
+                    return Task::none();
+                }
                 let Target::Bind(n, c) = cl.target else {
                     return Task::none();
                 };
@@ -2216,10 +2977,71 @@ impl App {
                         self.set_essential(id, false);
                         Task::batch([self.commit(), self.bind_edit(None, n, c, rebind, done)])
                     }
+                    Some(Row::Custom(j)) => {
+                        let mut list = self.cfg.general.keys.custom.clone();
+                        if let Some(o) = list.get_mut(j) {
+                            o.off = true;
+                        }
+                        self.set_custom(list);
+                        Task::batch([self.commit(), self.bind_edit(None, n, c, rebind, done)])
+                    }
                     // Tenu par un raccourci qu'on ne désactive pas d'ici.
                     None => self.bind_edit(None, n, c, rebind, done),
                 }
             }
+            Msg::Add => {
+                panel.keys.draft = Some(Draft::default());
+                panel.keys.clash = None;
+                panel.keys.menu = None;
+                self.subtabs.insert(INFO.id, "ensemble");
+                // La combinaison d'abord : la capture part tout de suite.
+                self.keys_update(Msg::Capture(Target::New))
+            }
+            Msg::Edit(i) => {
+                let Some(c) = self.cfg.general.keys.custom.get(i) else {
+                    return Task::none();
+                };
+                panel.keys.draft = Some(Draft::of(i, c));
+                panel.keys.clash = None;
+                panel.keys.menu = None;
+                Task::none()
+            }
+            Msg::DraftKind(k) => {
+                if let Some(d) = panel.keys.draft.as_mut() {
+                    d.kind = k;
+                    d.error = None;
+                }
+                Task::none()
+            }
+            Msg::DraftTarget(v) => {
+                if let Some(d) = panel.keys.draft.as_mut() {
+                    *d.target_mut() = v;
+                    d.error = None;
+                }
+                Task::none()
+            }
+            Msg::DraftQuery(v) => {
+                if let Some(d) = panel.keys.draft.as_mut() {
+                    d.query = v;
+                }
+                Task::none()
+            }
+            Msg::DraftCancel => {
+                panel.keys.draft = None;
+                if panel
+                    .keys
+                    .clash
+                    .as_ref()
+                    .is_some_and(|c| c.target == Target::New)
+                {
+                    panel.keys.clash = None;
+                }
+                if panel.keys.capture == Some(Target::New) {
+                    return self.keys_capture_end();
+                }
+                Task::none()
+            }
+            Msg::DraftSave => self.draft_save(),
             Msg::Essentials(v) => {
                 self.settings.key_essentials = Some(v);
                 self.commit()
@@ -2418,6 +3240,27 @@ mod tests {
         for c in ["SUPER + SHIFT + d", "SUPER + ALT + code:10", "F5", "Print"] {
             assert!(crate::hypr::parse_combo(c).is_some(), "{c}");
         }
+    }
+
+    #[test]
+    fn brouillon_de_raccourci() {
+        // MLG-445 : chaque sorte garde sa cible ; un raccourci se rouvre tel
+        // qu'il est.
+        let mut d = Draft {
+            combo: "SUPER + T".into(),
+            ..Default::default()
+        };
+        *d.target_mut() = "firefox".into();
+        d.kind = ck::Kind::Command;
+        *d.target_mut() = "kitty".into();
+        d.kind = ck::Kind::App;
+        assert_eq!(
+            d.custom(),
+            Custom::new("SUPER + T", ck::Kind::App, "firefox")
+        );
+        let c = Custom::new("SUPER + X", ck::Kind::Hyprdesk, "capture zone");
+        let d = Draft::of(2, &c);
+        assert_eq!((d.editing, d.custom()), (Some(2), c));
     }
 
     #[test]

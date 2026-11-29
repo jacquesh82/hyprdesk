@@ -872,6 +872,28 @@ pub fn build_keys_lua(
             bind(&mut lua, "", k, exec(arg), desc);
         }
     }
+    // Raccourcis personnels (MLG-445) : posés par hyprdesk, partout où la
+    // combinaison est libre (`keymap::analyse`).
+    let home = std::env::var("HOME").unwrap_or_default();
+    let custom = |lua: &mut String, indent: &str, inside: bool| {
+        for (i, c) in keys.custom.iter().enumerate() {
+            let ok = if inside {
+                plan.custom_desktop(i)
+            } else {
+                plan.custom_outside(i)
+            };
+            if !c.off && ok && c.check().is_ok() {
+                bind(
+                    lua,
+                    indent,
+                    &c.combo,
+                    format!("hl.dsp.exec_cmd({})", q(&c.shell(exe, &home))),
+                    &c.description(),
+                );
+            }
+        }
+    };
+    custom(&mut lua, "", false);
     // Touches multimédia : actives écran verrouillé (`locked`), là où
     // hyprland.lua ne les lie pas déjà.
     let media = |lua: &mut String, indent: &str, inside: bool| {
@@ -1032,6 +1054,8 @@ pub fn build_keys_lua(
             );
         }
     }
+    // Raccourcis personnels, bureau affiché aussi (MLG-445).
+    custom(&mut lua, "  ", true);
     // Essentiels qui ont un sens bureau affiché (le bureau suit).
     for l in plan.essentials.iter().filter(|l| l.desktop) {
         essential(&mut lua, "  ", &l.desktop_combo, l);
@@ -3245,6 +3269,32 @@ mod tests {
         k.expose.clear();
         let lua = build_keys_lua(&k, &[], "/bin/hyprdesk", &Default::default(), "SUPER");
         assert!(!lua.contains("' expose"), "{lua}");
+    }
+
+    #[test]
+    fn raccourcis_personnels() {
+        // MLG-445 : un raccourci personnel est posé hors de la submap comme
+        // dedans, avec sa marque ; désactivé, nulle part ; la description
+        // passe échappée.
+        use crate::custom_keys::{Custom, Kind};
+        let mut k = crate::config::Keys {
+            custom: vec![
+                Custom::new("SUPER + T", Kind::App, "org.mozilla.firefox"),
+                Custom::new("SUPER + H", Kind::Command, "kitty -e \"htop\""),
+            ],
+            ..Default::default()
+        };
+        let lua = build_keys_lua(&k, &[], "/bin/hyprdesk", &Default::default(), "SUPER");
+        let (main, submap) = lua.split_once("hl.define_submap").unwrap();
+        let bind = r#"hl.bind("SUPER + T", hl.dsp.exec_cmd("'/bin/hyprdesk' launch 'org.mozilla.firefox'"), { description = "hyprdesk : personnel · ouvrir org.mozilla.firefox" })"#;
+        assert!(main.contains(bind) && submap.contains(bind), "{lua}");
+        assert!(
+            main.contains(r#"hl.dsp.exec_cmd("kitty -e \"htop\"")"#),
+            "{lua}"
+        );
+        k.custom[0].off = true;
+        let lua = build_keys_lua(&k, &[], "/bin/hyprdesk", &Default::default(), "SUPER");
+        assert!(!lua.contains("launch 'org.mozilla.firefox'"), "{lua}");
     }
 
     #[test]

@@ -1831,6 +1831,27 @@ fn bar_color_key(key: &str) -> Option<BarColorKey<'_>> {
 /// (widgets), `bar.color.<emplacement>`, `bar.module_color.<module>` (barre) et
 /// `theme.effects.<endroit>.<opacity|blur|adaptive>` (thème).
 fn dynamic_get(key: &str, c: &Config) -> Option<String> {
+    // Raccourcis personnels (MLG-445) : tous, ou celui d'une combinaison.
+    if key == "keys.custom" {
+        return Some(
+            c.general
+                .keys
+                .custom
+                .iter()
+                .map(|k| format!("{} = {}", k.combo, k.value()))
+                .collect::<Vec<_>>()
+                .join(" ; "),
+        );
+    }
+    if let Some(combo) = key.strip_prefix("keys.custom.") {
+        let combo = crate::custom_keys::unslug(combo);
+        let list = &c.general.keys.custom;
+        return Some(
+            crate::custom_keys::find(list, &combo)
+                .map(|i| list[i].value())
+                .unwrap_or_default(),
+        );
+    }
     // Options d'apparence des composants (MLG-279).
     if let Some(o) = crate::design_options::find(key) {
         return Some(o.shown(c));
@@ -2017,6 +2038,12 @@ fn kind_values(k: &crate::tiling::Kind) -> String {
 /// Aide d'une clé dynamique (`hyprdesk config list`) : valeurs admises, puis
 /// ce qu'elle règle, comme pour les clés fixes.
 fn dynamic_help(key: &str, c: &Config) -> String {
+    if key == "keys.custom" {
+        return tr("raccourcis personnels — hyprdesk config set keys.custom.<combinaison> app <id> | command <commande> | open <chemin ou adresse> | hyprdesk <action> ; unset pour le retirer").to_string();
+    }
+    if key.starts_with("keys.custom.") {
+        return tr("app <id> | command <commande> | open <chemin ou adresse> | hyprdesk <action> | on | off | none — raccourci personnel").to_string();
+    }
     if let Some(o) = crate::design_options::find(key) {
         return tr(o.help).to_string();
     }
@@ -2147,6 +2174,9 @@ fn dynamic_set(
     s: &mut Settings,
     c: &Config,
 ) -> Option<Result<(), String>> {
+    if let Some(combo) = key.strip_prefix("keys.custom.") {
+        return Some(custom_set(&crate::custom_keys::unslug(combo), v, s, c));
+    }
     if crate::design_options::find(key).is_some()
         || crate::design_options::screen_find(key).is_some()
     {
@@ -2548,6 +2578,63 @@ fn dynamic_set(
     None
 }
 
+/// Clés des raccourcis personnels (MLG-445) : celle d'ajout, puis chacun.
+fn custom_names(c: &Config) -> Vec<String> {
+    let each = c.general.keys.custom.iter();
+    std::iter::once("keys.custom".to_string())
+        .chain(each.map(|k| format!("keys.custom.{}", crate::custom_keys::slug(&k.combo))))
+        .collect()
+}
+
+/// `keys.custom.<combinaison>` (MLG-445) : ajoute, remplace, coupe,
+/// rétablit ou retire un raccourci personnel. Refusé sur une combinaison
+/// d'un raccourci de hyprdesk ou d'un autre raccourci personnel ; une ligne
+/// de Hyprland sur la même touche se voit dans `hyprdesk keys`.
+fn custom_set(combo: &str, v: Option<&str>, s: &mut Settings, c: &Config) -> Result<(), String> {
+    use crate::custom_keys as ck;
+    if crate::hypr::parse_combo(combo).is_none() {
+        return Err(crate::tr!(
+            "raccourci « {s} » illisible (ex. keys.custom.SUPER+SHIFT+T)",
+            s = combo
+        ));
+    }
+    let mut list = s
+        .key_custom
+        .clone()
+        .unwrap_or_else(|| c.general.keys.custom.clone());
+    let at = ck::find(&list, combo);
+    let missing = || {
+        crate::tr!(
+            "aucun raccourci personnel sur {c} (hyprdesk config get keys.custom)",
+            c = combo
+        )
+    };
+    match v.map(str::trim) {
+        None | Some("none" | "") => {
+            list.remove(at.ok_or_else(missing)?);
+        }
+        Some(w @ ("on" | "off")) => {
+            let i = at.ok_or_else(missing)?;
+            list[i].off = w == "off";
+        }
+        Some(v) => {
+            let new = ck::parse_value(combo, v)?;
+            let mut keys = c.general.keys.clone();
+            keys.custom = list.clone();
+            if let Some(h) = ck::holder(&keys, combo, at) {
+                return Err(crate::tr!(
+                    "{c} sert déjà à « {h} » : libérez-le d'abord, ou choisissez une autre combinaison.",
+                    c = combo,
+                    h = h
+                ));
+            }
+            list = ck::upsert(&list, new, at);
+        }
+    }
+    s.key_custom = Some(list);
+    Ok(())
+}
+
 /// Clé surchargée par hyprdesk.lua (sans effet depuis les réglages).
 fn overridden(key: &str, c: &Config) -> bool {
     match effect_key(key) {
@@ -2776,6 +2863,8 @@ pub fn run(config_path: &Path, args: &[String]) -> Result<String, String> {
                         .filter(|p| !crate::config::CORE_PLUGINS.contains(&p.id))
                         .map(|p| format!("plugin.{p0}", p0 = p.id))
                         .collect(),
+                    // Raccourcis personnels (MLG-445) : la clé d'ajout, puis chacun.
+                    "keys" => custom_names(&c),
                     "apps" => crate::apps::ROLES
                         .iter()
                         .map(|r| format!("apps.{p0}", p0 = r.id))
@@ -3110,6 +3199,78 @@ mod tests {
         );
         run_s(&p, &["set", "keys.files", "none"]).unwrap();
         assert!(run_s(&p, &["get", "keys.files"]).unwrap().is_empty());
+        // Raccourcis personnels (MLG-445) : ajoutés, lus, coupés, retirés ;
+        // refusés sur une combinaison prise.
+        run_s(&p, &["set", "keys.custom.SUPER+T", "app", "firefox"]).unwrap();
+        run_s(
+            &p,
+            &[
+                "set",
+                "keys.custom.SUPER+ALT+X",
+                "hyprdesk",
+                "capture",
+                "zone",
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            run_s(&p, &["get", "keys.custom.SUPER+T"]).unwrap(),
+            "app firefox"
+        );
+        assert_eq!(
+            run_s(&p, &["get", "keys.custom"]).unwrap(),
+            "SUPER + T = app firefox ; SUPER + ALT + X = hyprdesk capture zone"
+        );
+        assert!(
+            run_s(&p, &["list", "keys"])
+                .unwrap()
+                .contains("keys.custom.SUPER+ALT+X")
+        );
+        // Un autre réglage enregistré : les raccourcis personnels restent.
+        run_s(&p, &["set", "keys.expose", "CTRL + Down"]).unwrap();
+        assert_eq!(
+            run_s(&p, &["get", "keys.custom.SUPER+T"]).unwrap(),
+            "app firefox"
+        );
+        // Remplacé sur place (même combinaison).
+        run_s(
+            &p,
+            &[
+                "set",
+                "keys.custom.SUPER+t",
+                "command",
+                "kitty",
+                "-e",
+                "htop",
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            run_s(&p, &["get", "keys.custom.SUPER+T"]).unwrap(),
+            "command kitty -e htop"
+        );
+        assert!(run_s(&p, &["set", "keys.custom.SUPER+D", "app", "firefox"]).is_err());
+        assert!(run_s(&p, &["set", "keys.custom.SUPER+Y", "voler", "x"]).is_err());
+        run_s(&p, &["set", "keys.custom.SUPER+T", "off"]).unwrap();
+        assert_eq!(
+            run_s(&p, &["get", "keys.custom.SUPER+T"]).unwrap(),
+            "command kitty -e htop (off)"
+        );
+        run_s(&p, &["unset", "keys.custom.SUPER+T"]).unwrap();
+        assert!(
+            run_s(&p, &["get", "keys.custom.SUPER+T"])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(run_s(&p, &["unset", "keys.custom.SUPER+T"]).is_err());
+        let settings =
+            std::fs::read_to_string(crate::config::lua::settings_path(&p)).unwrap_or_default();
+        assert!(
+            settings.contains(
+                r#"custom = { { combo = "SUPER + ALT + X", hyprdesk = "capture zone" } }"#
+            ),
+            "{settings}"
+        );
         // Accès clavier complet (HIG ENT-01) : Control-F1, activé par défaut.
         assert_eq!(
             run_s(&p, &["get", "keys.keyboard_access"]).unwrap(),

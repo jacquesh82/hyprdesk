@@ -464,6 +464,27 @@ ou un fichier qu'il charge (`binds.lua`) lie déjà `SUPER + E`, `hyprdesk
 hyprland-check` le signale comme doublon, et `hyprdesk hyprland-fix
 binds.lua:<ligne>` met la ligne en commentaire.
 
+**Ajouter ses propres raccourcis.** En tête de **Réglages → Raccourcis**, le
+bouton **Ajouter un raccourci** (la recherche des Réglages le trouve aussi)
+capture d'abord la combinaison, puis demande ce qu'elle fait : ouvrir une
+application (cherchée par son nom, un mot-clé ou sa commande), lancer une
+commande, ouvrir un fichier, un dossier ou une adresse, ou une action de
+hyprdesk (Exposé, capture d'une zone, mode du bureau, presse-papiers…). Une
+combinaison déjà prise (raccourci de hyprdesk, essentiel, ligne de
+`hyprland.lua` ou de `binds.lua`) est signalée avant l'enregistrement :
+**Remplacer** désactive l'autre raccourci (une ligne de `hyprland.lua` est
+prise par hyprdesk, `keys.take`), **Annuler** garde tout tel quel. Ces
+raccourcis sont tenus dans la configuration de hyprdesk (`keys.custom` de
+`settings.lua`) et posés par hyprdesk, partout ; `hyprland.lua` n'est jamais
+écrit. Ils apparaissent en tête de la liste avec l'origine « personnel », et
+se modifient, se désactivent ou se suppriment de là. En ligne de commande :
+`hyprdesk config get keys.custom` les liste, `hyprdesk config set
+keys.custom.SUPER+T app firefox` en ajoute un (`command <commande>`,
+`open <chemin ou adresse>`, `hyprdesk <action>` ; `off` et `on` le coupent et
+le rétablissent), `hyprdesk config unset keys.custom.SUPER+T` le retire.
+`hyprdesk launch <application>` lance une application par l'identifiant de
+son `.desktop`.
+
 ### Lecteur d'écran (Orca)
 
 hyprdesk décrit ses surfaces à un lecteur d'écran par le bus d'accessibilité

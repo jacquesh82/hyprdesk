@@ -129,7 +129,7 @@ components! {
         key_focus_bar, key_focus_dock, key_focus_notifications, key_focus_settings,
         key_force_quit, key_keyboard_access,
         key_leave, key_media, key_essentials, key_essentials_off,
-        key_essential_keys, suspend_binds,
+        key_essential_keys, key_custom, suspend_binds,
     ] + [Binds];
     "icons" => [icons, icon_scope, icon_double_click, icon_theme, icon_size, cell]
         + [IconPositions];

@@ -468,6 +468,13 @@ mod tests {
             r.iter()
                 .any(|e| e.page == "keys" && e.tab == Some("hyprdesk"))
         );
+        // Ajouter un raccourci (MLG-445) : trouvé depuis la recherche.
+        let r = search("ajouter un raccourci", |_| true);
+        assert!(
+            r.iter()
+                .any(|e| e.page == "keys" && e.text == "Ajouter un raccourci"),
+            "{r:?}"
+        );
         // Sans accents ni casse ; tous les mots.
         assert!(matches("Écran de connexion", "ecran CONNEX"));
         assert!(!matches("Écran de connexion", "ecran wifi"));

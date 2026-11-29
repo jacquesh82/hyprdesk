@@ -613,12 +613,39 @@ pub struct Report {
     pub essentials: Vec<crate::essentials::Line>,
     /// Raccourcis de Hyprland (hors hyprdesk), par rubrique.
     pub hyprland: Vec<crate::essentials::Listed>,
+    /// Raccourcis personnels en conflit (MLG-445) : indice dans
+    /// `keys.custom`, et ce qui les gêne.
+    pub custom: Vec<(usize, Kind)>,
 }
 
 impl Report {
     /// Conflit sur une clé de configuration (`keys.search`).
     pub fn issue_for(&self, key: &str) -> Option<&Issue> {
         self.issues.iter().find(|i| i.action.key == key)
+    }
+
+    /// Conflit du raccourci personnel `i` (MLG-445) : ce qu'il en reste.
+    pub fn custom_issue(&self, keys: &Keys, i: usize) -> Option<String> {
+        let (_, kind) = self.custom.iter().find(|(n, _)| *n == i)?;
+        let c = keys.custom.get(i)?;
+        let k = c.combo.as_str();
+        Some(match kind {
+            Kind::Duplicate(other) => crate::tr!(
+                "{k} sert déjà à « {other} » : ce raccourci n'est pas installé. Choisissez une autre combinaison.",
+                k = k,
+                other = crate::i18n::tr(other)
+            ),
+            Kind::Hyprland(h) => crate::tr!(
+                "{k} est déjà lié à {h} : ce raccourci n'agit que bureau affiché. « Capturer » puis « Remplacer » le prend.",
+                k = k,
+                h = h.describe()
+            ),
+            Kind::Universal(h) => crate::tr!(
+                "{k} est lié à {h} avec submap_universal : ce raccourci n'est installé nulle part.",
+                k = k,
+                h = h.describe()
+            ),
+        })
     }
 }
 
@@ -633,6 +660,9 @@ pub struct Plan {
     dropped: Vec<&'static str>,
     /// Essentiels résolus : ceux qui s'installent sont posés par hyprdesk.
     pub essentials: Vec<crate::essentials::Line>,
+    /// Raccourcis personnels (MLG-445), dans l'ordre de `keys.custom` : posé
+    /// hors plein bureau, posé bureau affiché. Absent : posé partout.
+    custom: Vec<(bool, bool)>,
 }
 
 impl Plan {
@@ -647,6 +677,14 @@ impl Plan {
         !combo.is_empty()
             && !self.dropped.contains(&id)
             && norm(combo).is_none_or(|n| !self.skip_desktop.contains(&n))
+    }
+    /// Le raccourci personnel `i` se pose hors plein bureau…
+    pub fn custom_outside(&self, i: usize) -> bool {
+        self.custom.get(i).is_none_or(|c| c.0)
+    }
+    /// … et bureau affiché.
+    pub fn custom_desktop(&self, i: usize) -> bool {
+        self.custom.get(i).is_none_or(|c| c.1)
     }
     /// Pour les essais : combinaisons laissées à hyprland.lua hors du bureau.
     #[cfg(test)]
@@ -672,7 +710,9 @@ pub fn wanted(keys: &Keys, unified: bool) -> Vec<String> {
     }
     let mut out: Vec<String> = Vec::new();
     for c in v {
-        if acts.iter().any(|a| a.scope.outside() && same(&a.combo, &c))
+        // Un raccourci personnel (MLG-445) agit partout : il prend aussi.
+        let custom = keys.custom.iter().any(|k| !k.off && same(&k.combo, &c));
+        if (custom || acts.iter().any(|a| a.scope.outside() && same(&a.combo, &c)))
             && !out.iter().any(|o| same(o, &c))
         {
             out.push(c);
@@ -757,6 +797,47 @@ pub fn analyse(keys: &Keys, unified: bool, binds: &Value, source: &[SourceBind])
             },
         });
     }
+    // Raccourcis personnels (MLG-445) : partout, sauf sur une combinaison
+    // déjà prise. Un raccourci de hyprdesk passe devant ; une ligne de
+    // Hyprland les laisse bureau affiché, sauf prise par `keys.take`.
+    for (i, c) in keys.custom.iter().enumerate() {
+        let n = norm(&c.combo);
+        let Some(n) = n.filter(|_| !c.off) else {
+            plan.custom.push((false, false));
+            continue;
+        };
+        let dup = acts
+            .iter()
+            .find(|b| !plan.dropped.contains(&b.id) && same(&b.combo, &c.combo))
+            .map(|b| b.label)
+            .or_else(|| {
+                keys.custom[..i]
+                    .iter()
+                    .any(|o| !o.off && same(&o.combo, &c.combo))
+                    .then_some(crate::custom_keys::LABEL)
+            });
+        if let Some(other) = dup {
+            plan.custom.push((false, false));
+            report.custom.push((i, Kind::Duplicate(other)));
+            continue;
+        }
+        let f = foreign.iter().find(|f| f.combo == n);
+        match f {
+            Some(f) if !plan.take.iter().any(|t| same(t, &c.combo)) => {
+                let h = holder(&n, Some(f)).unwrap_or_default();
+                plan.custom.push((false, !f.universal));
+                report.custom.push((
+                    i,
+                    if f.universal {
+                        Kind::Universal(h)
+                    } else {
+                        Kind::Hyprland(h)
+                    },
+                ));
+            }
+            _ => plan.custom.push((true, true)),
+        }
+    }
     // Touches multimédia : celles de hyprland.lua gardent la main hors du
     // bureau ; marquées submap_universal, bureau affiché aussi (sinon une
     // capture d'écran partirait deux fois).
@@ -825,12 +906,36 @@ pub fn text_report(keys: &Keys, report: &Report) -> String {
         };
         o += &format!("  {:<22} {} — {state}\n", a.combo, crate::i18n::tr(a.label));
     }
-    if report.issues.is_empty() {
+    // Raccourcis personnels (MLG-445).
+    if !keys.custom.is_empty() {
+        o += crate::i18n::tr("\nRaccourcis personnels\n");
+        for (i, c) in keys.custom.iter().enumerate() {
+            let state = if c.off {
+                crate::i18n::tr("désactivé")
+            } else {
+                match report.custom.iter().find(|(n, _)| *n == i).map(|x| &x.1) {
+                    Some(Kind::Duplicate(_)) => crate::i18n::tr("doublon, non installé"),
+                    Some(Kind::Hyprland(_)) => {
+                        crate::i18n::tr("bureau affiché seulement (conflit)")
+                    }
+                    Some(Kind::Universal(_)) => crate::i18n::tr("non installé (conflit)"),
+                    None => crate::i18n::tr("partout"),
+                }
+            };
+            o += &format!("  {:<22} {} — {state}\n", c.combo, c.what(None));
+        }
+    }
+    if report.issues.is_empty() && report.custom.is_empty() {
         o += crate::i18n::tr("\nAucun conflit.\n");
     } else {
         o += crate::i18n::tr("\nConflits\n");
         for i in &report.issues {
             o += &format!("  - {}\n", i.message());
+        }
+        for (i, _) in &report.custom {
+            if let Some(m) = report.custom_issue(keys, *i) {
+                o += &format!("  - {m}\n");
+            }
         }
     }
     for (title, list) in [
@@ -1063,6 +1168,55 @@ hl.bind(mainMod .. " + Tab", function()
         k.files.clear();
         assert!(!actions(&k).iter().any(|a| a.id == "files"));
     }
+    #[test]
+    fn raccourcis_personnels() {
+        // MLG-445 : posés partout sur une combinaison libre ; derrière un
+        // raccourci de hyprdesk ou un autre personnel : non posés ; face à une
+        // ligne de Hyprland : bureau affiché seulement, sauf prise.
+        use crate::custom_keys::{Custom, Kind as K};
+        let mut k = Keys {
+            custom: vec![
+                Custom::new("SUPER + T", K::App, "firefox"),
+                Custom::new("SUPER + E", K::Command, "thunar"),
+                Custom::new("SUPER + t", K::Command, "kitty"),
+                Custom::new("SUPER + Return", K::Command, "foot"),
+            ],
+            ..Default::default()
+        };
+        let binds: Value = serde_json::from_str(
+            r#"[{"modmask":64,"key":"Return","submap":"","submap_universal":"false","description":"","dispatcher":"HL.Dispatcher(exec_cmd)"}]"#,
+        )
+        .unwrap();
+        let (r, plan) = analyse(&k, true, &binds, &[]);
+        assert!(plan.custom_outside(0) && plan.custom_desktop(0));
+        assert!(!plan.custom_outside(1) && !plan.custom_desktop(1));
+        assert!(
+            matches!(r.custom.iter().find(|x| x.0 == 1), Some((_, Kind::Duplicate(l))) if *l == FILES_LABEL)
+        );
+        assert!(!plan.custom_outside(2) && !plan.custom_desktop(2));
+        assert!(
+            matches!(r.custom.iter().find(|x| x.0 == 2), Some((_, Kind::Duplicate(l))) if *l == crate::custom_keys::LABEL)
+        );
+        assert!(!plan.custom_outside(3) && plan.custom_desktop(3));
+        assert!(r.custom_issue(&k, 3).is_some_and(|m| m.contains("Return")));
+        // Prise à hyprland.lua (« Remplacer ») : posé partout.
+        k.take = vec!["SUPER + Return".into()];
+        let (r, plan) = analyse(&k, true, &binds, &[]);
+        assert!(
+            plan.take.contains(&"SUPER + Return".to_string()),
+            "{:?}",
+            plan.take
+        );
+        assert!(plan.custom_outside(3) && r.custom_issue(&k, 3).is_none());
+        // Désactivé : posé nulle part, sans conflit.
+        k.custom[0].off = true;
+        let (r, plan) = analyse(&k, true, &binds, &[]);
+        assert!(!plan.custom_outside(0) && r.custom_issue(&k, 0).is_none());
+        // Plan par défaut (essais) : posé partout.
+        assert!(Plan::default().custom_outside(7));
+        assert!(text_report(&k, &r).contains("SUPER + T"));
+    }
+
     #[test]
     fn libelles_traduits() {
         let missing = crate::i18n::untranslated(

@@ -31,7 +31,7 @@ struct Preview {
     lanceur: Option<crate::portal_lanceur_carte::Carte>,
 }
 
-const SCENES: [&str; 228] = [
+const SCENES: [&str; 230] = [
     "desktop",
     "typography",
     "icons",
@@ -121,6 +121,8 @@ const SCENES: [&str; 228] = [
     "chat-still",
     "raccourcis",
     "raccourcis-essentiels",
+    "raccourcis-ajout",
+    "raccourcis-personnels",
     "bar-idle",
     "bar-hover",
     "bar-pressed",
@@ -1156,7 +1158,10 @@ impl Preview {
             "sauvegarde" | "sauvegarde-restaurer" => Some("backup"),
             "ia-services" | "smartui" => Some("assistant"),
             "a-propos" => Some("about"),
-            "raccourcis" | "raccourcis-essentiels" => Some("keys"),
+            "raccourcis"
+            | "raccourcis-essentiels"
+            | "raccourcis-ajout"
+            | "raccourcis-personnels" => Some("keys"),
             "reglages-valeur-saisie" => Some("dock"),
             "reglages-echelle"
             | "reglages-icones"
@@ -1182,6 +1187,44 @@ impl Preview {
         // Ancien paquet Effets : Animations → Bureau.
         if SCENES[self.scene] == "effects" {
             self.app.subtabs.insert("animations", "bureau");
+        }
+        // Raccourcis personnels (MLG-445) : une application, une commande en
+        // conflit avec hyprland.lua (SUPER + Return), une action désactivée.
+        if matches!(
+            SCENES[self.scene],
+            "raccourcis-ajout" | "raccourcis-personnels"
+        ) {
+            use crate::custom_keys::{Custom, Kind};
+            let mut off = Custom::new("SUPER + ALT + X", Kind::Hyprdesk, "capture zone");
+            off.off = true;
+            Arc::make_mut(&mut self.app.cfg).general.keys.custom = vec![
+                Custom::new("SUPER + B", Kind::App, "firefox"),
+                Custom::new("SUPER + Return", Kind::Command, "foot"),
+                Custom::new("SUPER + N", Kind::Open, "~/Documents/notes.md"),
+                off,
+            ];
+            let app = |id: &str, name: &str, kw: &[&str]| crate::launch::AppInfo {
+                id: id.into(),
+                name: name.into(),
+                icon: None,
+                wm_class: None,
+                mime_types: Vec::new(),
+                categories: Vec::new(),
+                available: true,
+                generic_name: None,
+                keywords: kw.iter().map(|k| k.to_string()).collect(),
+                program: Some(id.into()),
+            };
+            self.app.apps = Arc::new(vec![
+                app("firefox", "Firefox", &["web", "navigateur"]),
+                app("org.gnome.Fractal", "Fractal", &["matrix"]),
+                app("thunderbird", "Thunderbird", &["mail"]),
+                app(
+                    "io.github.jacquesh82.HyprFiles",
+                    "HyprFiles",
+                    &["scout", "fichiers"],
+                ),
+            ]);
         }
         // Bureau → Raccourcis : des conflits d'exemple, et SUPER + R pris à rofi.
         self.app.key_report = if SCENES[self.scene] == "bureau" {
@@ -2139,6 +2182,27 @@ impl Preview {
             }
             if SCENES[self.scene] == "reglages-icones" {
                 self.app.subtabs.insert("theme", "couleurs");
+            }
+            // Ajouter un raccourci (MLG-445) : l'éditeur ouvert, une
+            // application cherchée et choisie, une combinaison en conflit.
+            if SCENES[self.scene] == "raccourcis-ajout"
+                && let Some(p) = self.app.panel.as_mut()
+            {
+                use plugins::keys::{Clash, Draft, Target};
+                p.keys.draft = Some(Draft {
+                    combo: "SUPER + T".into(),
+                    app: "firefox".into(),
+                    query: "fi".into(),
+                    ..Default::default()
+                });
+                p.keys.clash = Some(Clash {
+                    target: Target::New,
+                    combo: "SUPER + Q".into(),
+                    other: None,
+                    what: "hl.dsp.window.close()".into(),
+                    origin: "hyprland.lua:3".into(),
+                    hyprdesk: false,
+                });
             }
             if SCENES[self.scene] == "reglages-coins" {
                 self.app.subtabs.insert("desktop", "coins");

@@ -472,6 +472,35 @@ fn desktop_focus(f: &Table) -> mlua::Result<DesktopFocus> {
     Ok(d)
 }
 
+/// Un raccourci personnel de `keys.custom` (MLG-445).
+fn custom_key(t: &Table, ctx: &str) -> mlua::Result<crate::custom_keys::Custom> {
+    use crate::custom_keys::Kind;
+    check_keys(
+        t,
+        &["combo", "app", "command", "open", "hyprdesk", "off"],
+        ctx,
+    )?;
+    let combo = opt_string(t, "combo", ctx)?.unwrap_or_default();
+    let mut found = Vec::new();
+    for kind in Kind::ALL {
+        if let Some(v) = opt_string(t, kind.word(), ctx)? {
+            found.push((kind, v));
+        }
+    }
+    let [(kind, target)] = <[(Kind, String); 1]>::try_from(found).map_err(|_| {
+        err(crate::tr!(
+            "{ctx} : raccourci personnel « {c} » : une et une seule de app, command, open, hyprdesk",
+            ctx = ctx,
+            c = combo.as_str()
+        ))
+    })?;
+    let mut c = crate::custom_keys::Custom::new(&combo, kind, &target);
+    c.off = opt_bool(t, "off", ctx)?.unwrap_or(false);
+    c.check()
+        .map_err(|e| err(crate::tr!("{ctx} : {e}", ctx = ctx, e = e)))?;
+    Ok(c)
+}
+
 fn check_keys(t: &Table, allowed: &[&str], ctx: &str) -> mlua::Result<()> {
     for pair in t.pairs::<Value, Value>() {
         let (k, _) = pair?;
@@ -883,9 +912,30 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
                 "essentials",
                 "essentials_off",
                 "essential_keys",
+                "custom",
             ],
             C,
         )?;
+        // Raccourcis personnels (MLG-445) : { { combo = "SUPER + T", app =
+        // "firefox" }, { combo = …, command = … }, … } ; false pour aucun.
+        match k.get::<Value>("custom")? {
+            Value::Nil => {}
+            Value::Boolean(false) => g.keys.custom.clear(),
+            Value::Table(t) => {
+                let mut list = Vec::new();
+                for item in t.sequence_values::<Table>() {
+                    list.push(custom_key(&item?, C)?);
+                }
+                g.keys.custom = list;
+            }
+            v => {
+                return Err(err(crate::tr!(
+                    "{C} : « custom » attend une liste de raccourcis, pas {p0}",
+                    C = C,
+                    p0 = v.type_name()
+                )));
+            }
+        }
         if let Some(v) = opt_bool(&k, "media", C)? {
             g.keys.media = v;
         }

@@ -10,6 +10,16 @@ and this project adheres to
 
 ### Added
 
+- **Your own shortcuts** (MLG-445): Settings → Shortcuts gets an **Add a
+  shortcut** button (also found by the Settings search). It captures a key
+  combination, then opens an application (searched by name, keyword or
+  command), runs a command, opens a file, a folder or an address, or does a
+  hyprdesk action. Conflicts are reported before saving, with **Replace** or
+  **Cancel**. The shortcuts are kept in `keys.custom` of `settings.lua`, set
+  by hyprdesk in every desktop mode, never written into `hyprland.lua`; they
+  are listed with the origin “personal”, and can be edited, turned off and
+  deleted. `hyprdesk config get|set|unset keys.custom.<combo>` lists, adds and
+  removes them; `hyprdesk keys` shows them; `hyprdesk launch <app>` is new.
 - **Adding app launchers, confirmed by hyprdesk** (MLG-430): the
   `hyprdesk-portal` host now serves the portal's DynamicLauncher interface.
   When an app offers to add a launcher — a browser's "Install as app" for a
