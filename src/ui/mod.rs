@@ -1633,7 +1633,14 @@ impl App {
         // Démon d'index (recherche `:f`) lancé avec hyprdesk : au premier
         // chargement, quelques secondes après l'ouverture de session, ou
         // aussitôt le réglage activé. Déjà en route (il survit aux
-        // redémarrages de hyprdesk) : rien à faire.
+        // redémarrages de hyprdesk) : rien à faire. Tenu par hyprdesk, il
+        // est relancé dès qu'il meurt, avec les réglages du moment (MLG-378).
+        if !self.preview {
+            crate::fileindex::proto::tenir(
+                n.index_autostart
+                    .then(|| crate::fileindex::IndexConfig::depuis_general(n)),
+            );
+        }
         if !self.preview && n.index_autostart && (!o.index_autostart || old.catalog.is_empty()) {
             let reglage = crate::fileindex::IndexConfig::depuis_general(n);
             let delai = if old.catalog.is_empty() { 5 } else { 0 };

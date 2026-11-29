@@ -48,6 +48,9 @@ pub struct IndexConfig {
     /// `max_user_watches`, voir [`processus::plafond`]) ; au-delà, le reste
     /// des racines passe au rescan périodique.
     pub max_watches: u64,
+    /// Racines posées par l'utilisateur (`index.paths`), pas les défauts :
+    /// seules celles-là s'indexent dans une session imbriquée (MLG-378).
+    pub racines_choisies: bool,
 }
 
 /// Rescan de sûreté toutes les six heures par défaut.
@@ -77,6 +80,7 @@ impl Default for IndexConfig {
             max_size: 0,
             interval: DEFAULT_INTERVAL_SECS,
             max_watches: 0,
+            racines_choisies: false,
         }
     }
 }
@@ -89,6 +93,7 @@ impl IndexConfig {
         let mut c = Self::default();
         if !g.index_paths.is_empty() {
             c.roots = g.index_paths.iter().map(|p| expand_root(p)).collect();
+            c.racines_choisies = true;
         }
         c.extra_excludes = g.index_exclude.clone();
         c.exclude_regex = g.index_exclude_regex.clone();
@@ -202,6 +207,7 @@ mod tests {
             max_size: 512,
             interval: 1,
             max_watches: 0,
+            racines_choisies: false,
         };
         let ex = c.excludes();
         assert!(ex.contains(&".git".to_string()));

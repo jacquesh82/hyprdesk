@@ -43,8 +43,23 @@ impl StoreError {
     }
 }
 
-/// `$XDG_CACHE_HOME/hyprdesk/index/` (défaut `~/.cache`).
+/// `$XDG_CACHE_HOME/hyprdesk/index/` (défaut `~/.cache`), ou
+/// `HYPRDESK_INDEX_DIR` s'il est posé : l'index d'une session imbriquée
+/// garde là son propre état ([`dossier_imbrique`]).
 pub fn snapshot_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("HYPRDESK_INDEX_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(d);
+    }
+    cache_hyprdesk().join("index")
+}
+
+/// État de l'index d'une session Hyprland imbriquée, à part de celui de la
+/// vraie session : `$XDG_CACHE_HOME/hyprdesk/index-imbrique/`.
+pub fn dossier_imbrique() -> PathBuf {
+    cache_hyprdesk().join("index-imbrique")
+}
+
+fn cache_hyprdesk() -> PathBuf {
     let base = match std::env::var_os("XDG_CACHE_HOME") {
         Some(v) if !v.is_empty() => PathBuf::from(v),
         _ => {
@@ -55,7 +70,7 @@ pub fn snapshot_dir() -> PathBuf {
             p
         }
     };
-    base.join("hyprdesk").join("index")
+    base.join("hyprdesk")
 }
 
 /// Chemin du snapshot.

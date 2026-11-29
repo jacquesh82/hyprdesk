@@ -13,9 +13,10 @@
 //!
 //! Lancé par hyprdesk, le démon suit son propriétaire (`--owner <pid>`) et
 //! sort avec lui, snapshot sauvegardé ; le hyprdesk suivant le reprend
-//! (`Adopt`) s'il le trouve encore en route. Au démarrage, tout autre
-//! démon d'index de l'utilisateur est arrêté : un seul index, jamais deux
-//! (MLG-377, [`crate::fileindex::processus`]).
+//! (`Adopt`) s'il le trouve encore en route. Au démarrage, les vrais
+//! doublons sont arrêtés : un seul index par session (MLG-377) ; celui
+//! d'une autre session vivante reste (MLG-378,
+//! [`crate::fileindex::processus::doublon`]).
 //!
 //! Au repos, aucun fil ne se réveille pour rien : la veille dort sur son
 //! canal d'événements, la maintenance sur une `Condvar` jusqu'à sa
@@ -197,6 +198,8 @@ fn epoque() -> i64 {
 /// se charger sous pression mémoire ; il reçoit `loading` en attendant.
 pub fn run(config: IndexConfig, proprietaire: Option<u32>) -> anyhow::Result<()> {
     let (socket, _verrou) = lier_socket()?;
+    // nouvelle vie : un arrêt voulu d'avant ne compte plus
+    let _ = std::fs::remove_file(crate::fileindex::proto::marque_arret());
     let etat = Arc::new(Etat::new(config));
     // chargement du snapshot (ou premier scan) par la maintenance
     etat.a_charger.store(true, Ordering::SeqCst);
@@ -647,9 +650,9 @@ fn vol_de(config: &IndexConfig, p: &Path) -> Option<u8> {
 // ——————————————————————— maintenance ———————————————————————
 
 fn boucle_maintenance(etat: &Arc<Etat>) {
-    // un seul index : les autres démons de l'utilisateur (autre session,
-    // orphelin, ancien binaire) s'arrêtent, snapshot sauvegardé, avant
-    // que celui-ci ne charge le sien
+    // un seul index par session : les vrais doublons (orphelin, ancien
+    // binaire, même session) s'arrêtent, snapshot sauvegardé, avant que
+    // celui-ci ne charge le sien ; ceux des autres sessions restent
     let n = processus::ecarter_doublons(std::process::id(), DELAI_DOUBLON);
     if n > 0 {
         tracing::info!(
@@ -699,8 +702,10 @@ fn boucle_maintenance(etat: &Arc<Etat>) {
 
         etat.attendre(prochaine_echeance(etat, epoque()));
     }
-    // arrêt propre (Stop) : dernière sauvegarde
+    // arrêt propre (Stop) : dernière sauvegarde ; la marque dit à
+    // hyprdesk que cette fin est voulue (pas de relance)
     sauvegarder(etat);
+    let _ = std::fs::write(crate::fileindex::proto::marque_arret(), b"");
     std::process::exit(0);
 }
 

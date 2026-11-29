@@ -11,8 +11,11 @@
 //!   et sort (snapshot sauvegardé) quand ce processus meurt — suivi par un
 //!   `pidfd`, sans réveil périodique utile ; le hyprdesk suivant le reprend
 //!   (`Adopt`) s'il le trouve encore en route ;
-//! - **unicité** : au démarrage, tout autre démon d'index du même
-//!   utilisateur (autre session, orphelin, ancien binaire) est arrêté ;
+//! - **unicité** : au démarrage, les vrais doublons du même utilisateur
+//!   sont arrêtés ([`doublon`]) : un orphelin (propriétaire mort, binaire
+//!   supprimé) ou un démon qui sert la même session. Celui d'une autre
+//!   session Hyprland vivante — une session imbriquée, ou la vraie vue
+//!   depuis l'imbriquée — n'est pas touché (MLG-378) ;
 //! - **budget** : les surveillances sont plafonnées ([`plafond`]) et
 //!   comptées par `hyprdesk doctor`.
 
@@ -167,25 +170,197 @@ pub fn surveillances_de(pid: u32) -> usize {
     n
 }
 
-/// Arrête les autres démons d'index de l'utilisateur (autre session,
-/// orphelin, ancien binaire) : SIGTERM (ils sauvegardent leur snapshot),
-/// puis SIGKILL après `delai`. Renvoie le nombre de démons arrêtés.
+/// Session que sert un démon d'index, c'est-à-dire sa socket : fixée par
+/// `HYPRDESK_INDEX_SOCK`, sinon celle du répertoire de l'instance Hyprland
+/// ([`crate::fileindex::proto::socket_path`]). Aucune des deux : la socket
+/// de repli, commune à tout ce qui tourne hors de Hyprland.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lieu {
+    Socket(String),
+    Instance(String),
+}
+
+/// Variable `nom` d'un environnement (`/proc/<pid>/environ` : `NOM=valeur`
+/// séparés par des zéros) ; vide comptée comme absente.
+pub fn var_de(environ: &[u8], nom: &str) -> Option<String> {
+    environ
+        .split(|b| *b == 0)
+        .filter_map(|e| e.strip_prefix(nom.as_bytes())?.strip_prefix(b"="))
+        .find(|v| !v.is_empty())
+        .map(|v| String::from_utf8_lossy(v).into_owned())
+}
+
+/// Lieu d'un démon d'après son environnement.
+pub fn lieu_de_environ(environ: &[u8]) -> Option<Lieu> {
+    if let Some(s) = var_de(environ, "HYPRDESK_INDEX_SOCK") {
+        return Some(Lieu::Socket(s));
+    }
+    var_de(environ, "HYPRLAND_INSTANCE_SIGNATURE").map(Lieu::Instance)
+}
+
+/// Lieu du processus courant.
+pub fn mon_lieu() -> Option<Lieu> {
+    let var = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
+    var("HYPRDESK_INDEX_SOCK")
+        .map(Lieu::Socket)
+        .or_else(|| var("HYPRLAND_INSTANCE_SIGNATURE").map(Lieu::Instance))
+}
+
+/// Pid du compositeur : première ligne de `hyprland.lock` dans le
+/// répertoire de l'instance.
+pub fn pid_de_verrou_hyprland(contenu: &str) -> Option<u32> {
+    contenu.lines().next()?.trim().parse().ok()
+}
+
+/// L'instance Hyprland `sig` tourne-t-elle encore ? Son répertoire sous
+/// `runtime/hypr/` donne le pid du compositeur, qui doit vivre.
+pub fn instance_vivante(runtime: &Path, sig: &str) -> bool {
+    std::fs::read_to_string(runtime.join("hypr").join(sig).join("hyprland.lock"))
+        .ok()
+        .and_then(|c| pid_de_verrou_hyprland(&c))
+        .is_some_and(|pid| Path::new(&format!("/proc/{pid}")).exists())
+}
+
+/// Le pid est-il un processus hyprdesk vivant de notre utilisateur ?
+fn hyprdesk_vivant(pid: u32) -> bool {
+    let dir = Path::new("/proc").join(pid.to_string());
+    let a_moi = std::fs::read_to_string(dir.join("status"))
+        .ok()
+        .and_then(|s| crate::procfs::uid_de_status(&s))
+        == Some(crate::procfs::my_uid());
+    a_moi && std::fs::read(dir.join("cmdline")).is_ok_and(|c| est_hyprdesk(&c))
+}
+
+/// Ce que l'on sait d'un autre démon d'index pour décider de son sort.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidat {
+    pub exe_supprime: bool,
+    /// Propriétaire déclaré (`--owner`), et s'il vit encore (hyprdesk de
+    /// notre utilisateur).
+    pub proprietaire: Option<u32>,
+    pub proprietaire_vivant: bool,
+    /// Session servie ; illisible ou hors de Hyprland : `None`.
+    pub lieu: Option<Lieu>,
+    /// Pour une instance Hyprland : son compositeur tourne encore.
+    pub lieu_vivant: bool,
+}
+
+/// Pourquoi un démon d'index est un vrai doublon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Motif {
+    /// Binaire supprimé (réinstallé depuis).
+    BinaireSupprime,
+    /// Le hyprdesk qui l'a lancé est mort.
+    ProprietaireMort,
+    /// Il sert la même session que nous.
+    MemeSession,
+    /// Lancé à la main dans une session Hyprland fermée depuis.
+    SessionFermee,
+}
+
+/// Règle d'unicité (MLG-378) : `Some(motif)` si le démon `c` est un vrai
+/// doublon de celui qui sert `moi`, `None` s'il faut le laisser. Un démon
+/// d'une autre session vivante n'est jamais un doublon : c'est l'index de
+/// cette session-là (la vraie, vue d'une session imbriquée, ou l'inverse).
+pub fn doublon(c: &Candidat, moi: Option<&Lieu>) -> Option<Motif> {
+    if c.exe_supprime {
+        return Some(Motif::BinaireSupprime);
+    }
+    if c.proprietaire.is_some() && !c.proprietaire_vivant {
+        return Some(Motif::ProprietaireMort);
+    }
+    if c.lieu.as_ref() == moi {
+        return Some(Motif::MemeSession);
+    }
+    if c.proprietaire.is_none() && matches!(c.lieu, Some(Lieu::Instance(_))) && !c.lieu_vivant {
+        return Some(Motif::SessionFermee);
+    }
+    None
+}
+
+impl Motif {
+    pub fn texte(self) -> &'static str {
+        crate::i18n::tr(match self {
+            Motif::BinaireSupprime => "binaire supprimé",
+            Motif::ProprietaireMort => "lanceur disparu",
+            Motif::MemeSession => "même session",
+            Motif::SessionFermee => "session Hyprland fermée",
+        })
+    }
+}
+
+/// Session Hyprland imbriquée, lancée dans une fenêtre d'un autre Wayland
+/// ou d'X11 : tous ses écrans sont des sorties de ces backends
+/// d'aquamarine (`WAYLAND-1`, `X11-1`). Une vraie session a au moins un
+/// écran physique (`DP-1`, `eDP-1`, `HDMI-A-1`…).
+pub fn sorties_imbriquees<S: AsRef<str>>(noms: &[S]) -> bool {
+    !noms.is_empty()
+        && noms.iter().all(|n| {
+            let n = n.as_ref();
+            n.starts_with("WAYLAND-") || n.starts_with("X11-")
+        })
+}
+
+/// La session Hyprland courante est-elle imbriquée ? Hors de Hyprland
+/// (IPC injoignable) : non.
+pub fn session_imbriquee() -> bool {
+    crate::hypr::monitors().is_ok_and(|m| {
+        let noms: Vec<&str> = m.iter().map(|m| m.name.as_str()).collect();
+        sorties_imbriquees(&noms)
+    })
+}
+
+/// Relève les faits d'un démon d'index vu dans `/proc`.
+pub fn candidat(p: &Processus) -> Candidat {
+    let environ = std::fs::read(format!("/proc/{}/environ", p.pid)).unwrap_or_default();
+    let lieu = lieu_de_environ(&environ);
+    let runtime = var_de(&environ, "XDG_RUNTIME_DIR")
+        .or_else(|| std::env::var("XDG_RUNTIME_DIR").ok())
+        .map(std::path::PathBuf::from);
+    let lieu_vivant = match (&lieu, &runtime) {
+        (Some(Lieu::Instance(sig)), Some(r)) => instance_vivante(r, sig),
+        (Some(Lieu::Instance(_)), None) => false,
+        _ => true,
+    };
+    let proprietaire = proprietaire_de(&p.cmdline);
+    Candidat {
+        exe_supprime: exe_supprime(p.pid),
+        proprietaire,
+        proprietaire_vivant: proprietaire.is_some_and(hyprdesk_vivant),
+        lieu,
+        lieu_vivant,
+    }
+}
+
+/// Arrête les vrais doublons parmi les autres démons d'index de
+/// l'utilisateur ([`doublon`]) : SIGTERM (ils sauvegardent leur snapshot),
+/// puis SIGKILL après `delai`. Ceux des autres sessions vivantes restent.
+/// Renvoie le nombre de démons arrêtés.
 pub fn ecarter_doublons(moi: u32, delai: Duration) -> usize {
-    let autres: Vec<u32> = demons_index()
-        .into_iter()
-        .map(|p| p.pid)
-        .filter(|p| *p != moi)
-        .collect();
-    for pid in &autres {
+    let lieu = mon_lieu();
+    let mut autres: Vec<u32> = Vec::new();
+    for p in demons_index().into_iter().filter(|p| p.pid != moi) {
+        let Some(motif) = doublon(&candidat(&p), lieu.as_ref()) else {
+            tracing::info!(
+                "{}",
+                crate::tr!(
+                    "démon d'index d'une autre session (pid {pid}) : laissé",
+                    pid = p.pid
+                )
+            );
+            continue;
+        };
         tracing::info!(
             "{}",
             crate::tr!(
-                "autre démon d'index (pid {pid}) : arrêté, un seul index à la fois",
-                pid = pid
+                "autre démon d'index (pid {pid}, {motif}) : arrêté, un seul index par session",
+                pid = p.pid,
+                motif = motif.texte()
             )
         );
         // SAFETY : signal à un pid relevé à l'instant, de notre utilisateur.
-        unsafe { libc::kill(*pid as libc::pid_t, libc::SIGTERM) };
+        unsafe { libc::kill(p.pid as libc::pid_t, libc::SIGTERM) };
+        autres.push(p.pid);
     }
     let fin = Instant::now() + delai;
     let vivant = |pid: &u32| Path::new(&format!("/proc/{pid}")).exists() && encore_index(*pid);
@@ -297,23 +472,35 @@ pub struct Constat {
     pub exe_supprime: bool,
     /// Rattaché à init ou à un sous-faucheur : son lanceur est mort.
     pub sans_parent: bool,
+    /// Index d'une autre session Hyprland vivante (imbriquée, ou la vraie
+    /// vue d'une imbriquée) : ni orphelin ni doublon ([`doublon`]).
+    pub autre_session: bool,
 }
 
 impl Constat {
-    /// Orphelin : ne sert pas cette session, ou a perdu son lanceur, ou
-    /// tourne sur un binaire supprimé.
+    /// Orphelin : ne sert ni cette session ni une autre session vivante,
+    /// ou tourne sur un binaire supprimé.
     pub fn orphelin(&self) -> bool {
-        !self.servi || self.exe_supprime
+        (!self.servi && !self.autre_session) || self.exe_supprime
     }
 }
 
 /// Section « index des fichiers » du rapport `hyprdesk doctor`.
-pub fn rapport(constats: &[Constat], usage: &Usage) -> String {
+/// `imbrique` : session Hyprland imbriquée, où rien n'est indexé sans
+/// `index.paths` (MLG-378).
+pub fn rapport(constats: &[Constat], usage: &Usage, imbrique: bool) -> String {
     let mut out = format!(
         "{}\n\n",
         crate::i18n::tr("Index des fichiers (recherche :f)")
     );
-    if constats.is_empty() {
+    if imbrique && !constats.iter().any(|c| c.servi) {
+        out.push_str(&format!(
+            "  · {}\n",
+            crate::i18n::tr(
+                "session Hyprland imbriquée : pas d'index des fichiers (index.paths pour en lancer un, à part de la vraie session)"
+            )
+        ));
+    } else if constats.is_empty() {
         out.push_str(&format!(
             "  · {}\n",
             crate::i18n::tr("démon d'index arrêté (lancé au premier :f ou avec hyprdesk)")
@@ -339,6 +526,15 @@ pub fn rapport(constats: &[Constat], usage: &Usage) -> String {
                     pid = c.pid,
                     n = n,
                     pourquoi = pourquoi.join(", ")
+                )
+            ));
+        } else if !c.servi {
+            out.push_str(&format!(
+                "  · {}\n",
+                crate::tr!(
+                    "index d'une autre session Hyprland : pid {pid}, {n} surveillances inotify (laissé)",
+                    pid = c.pid,
+                    n = n
                 )
             ));
         } else {
@@ -388,14 +584,19 @@ pub fn constater() -> (Vec<Constat>, Usage) {
             .map(|p| p as u32),
         _ => None,
     };
+    let lieu = mon_lieu();
     let constats = demons_index()
         .into_iter()
-        .map(|p| Constat {
-            pid: p.pid,
-            surveillances: surveillances_de(p.pid),
-            servi: servi == Some(p.pid),
-            exe_supprime: exe_supprime(p.pid),
-            sans_parent: p.ppid <= 1 && proprietaire_de(&p.cmdline).is_some(),
+        .map(|p| {
+            let servi = servi == Some(p.pid);
+            Constat {
+                pid: p.pid,
+                surveillances: surveillances_de(p.pid),
+                servi,
+                exe_supprime: exe_supprime(p.pid),
+                sans_parent: p.ppid <= 1 && proprietaire_de(&p.cmdline).is_some(),
+                autre_session: !servi && doublon(&candidat(&p), lieu.as_ref()).is_none(),
+            }
         })
         .collect();
     (constats, usage_inotify())
@@ -506,6 +707,7 @@ inotify wd:1 ino:2 sdev:23 mask:fc6 ignored_mask:0 fhandle-bytes:8 fhandle-type:
                 servi: true,
                 exe_supprime: false,
                 sans_parent: false,
+                autre_session: false,
             },
             Constat {
                 pid: 20,
@@ -513,6 +715,7 @@ inotify wd:1 ino:2 sdev:23 mask:fc6 ignored_mask:0 fhandle-bytes:8 fhandle-type:
                 servi: false,
                 exe_supprime: true,
                 sans_parent: true,
+                autre_session: false,
             },
         ];
         let usage = Usage {
@@ -520,15 +723,205 @@ inotify wd:1 ino:2 sdev:23 mask:fc6 ignored_mask:0 fhandle-bytes:8 fhandle-type:
             total: 509_000,
             limite: Some(524_288),
         };
-        let r = rapport(&constats, &usage);
+        let r = rapport(&constats, &usage, false);
         assert!(r.contains("✓"), "{r}");
         assert!(r.contains("kill 20"), "{r}");
         assert!(!r.contains("kill 10"), "{r}");
         assert!(r.contains("96 %"), "{r}");
         assert!(!constats[0].orphelin());
         assert!(constats[1].orphelin());
-        let vide = rapport(&[], &Usage::default());
+        let vide = rapport(&[], &Usage::default(), false);
         assert!(vide.contains("·"), "{vide}");
+    }
+
+    #[test]
+    fn rapport_laisse_l_index_d_une_autre_session() {
+        let autre = Constat {
+            pid: 30,
+            surveillances: 218_000,
+            servi: false,
+            exe_supprime: false,
+            sans_parent: false,
+            autre_session: true,
+        };
+        assert!(!autre.orphelin());
+        let r = rapport(std::slice::from_ref(&autre), &Usage::default(), false);
+        assert!(!r.contains("kill 30"), "{r}");
+        assert!(r.contains("30"), "{r}");
+        // sur un binaire supprimé, il redevient orphelin
+        let perime = Constat {
+            exe_supprime: true,
+            ..autre.clone()
+        };
+        assert!(perime.orphelin());
+        // session imbriquée sans index servi : dit, pas « arrêté »
+        let imb = rapport(std::slice::from_ref(&autre), &Usage::default(), true);
+        assert!(imb.contains("index.paths"), "{imb}");
+        let vide = rapport(&[], &Usage::default(), true);
+        assert!(vide.contains("index.paths"), "{vide}");
+        assert!(!vide.contains(":f ou"), "{vide}");
+    }
+
+    fn vraie() -> Lieu {
+        Lieu::Instance("vraie".into())
+    }
+
+    fn imbriquee() -> Lieu {
+        Lieu::Instance("imbriquee".into())
+    }
+
+    /// Un démon sain : lancé par un hyprdesk vivant, dans `lieu`.
+    fn sain(lieu: Lieu) -> Candidat {
+        Candidat {
+            exe_supprime: false,
+            proprietaire: Some(100),
+            proprietaire_vivant: true,
+            lieu: Some(lieu),
+            lieu_vivant: true,
+        }
+    }
+
+    #[test]
+    fn l_index_d_une_autre_session_vivante_est_laisse() {
+        // l'index de la vraie session vu depuis l'imbriquée, et l'inverse
+        assert_eq!(doublon(&sain(vraie()), Some(&imbriquee())), None);
+        assert_eq!(doublon(&sain(imbriquee()), Some(&vraie())), None);
+        // lancé à la main dans une autre session encore ouverte
+        let main = Candidat {
+            proprietaire: None,
+            proprietaire_vivant: false,
+            ..sain(vraie())
+        };
+        assert_eq!(doublon(&main, Some(&imbriquee())), None);
+        // lancé hors de Hyprland (unité systemd, TTY) : socket de repli à part
+        let hors = Candidat {
+            lieu: None,
+            ..main.clone()
+        };
+        assert_eq!(doublon(&hors, Some(&vraie())), None);
+    }
+
+    #[test]
+    fn meme_session_et_orphelins_arretes() {
+        assert_eq!(
+            doublon(&sain(vraie()), Some(&vraie())),
+            Some(Motif::MemeSession)
+        );
+        // deux démons hors de Hyprland : même socket de repli
+        let hors = Candidat {
+            lieu: None,
+            ..sain(vraie())
+        };
+        assert_eq!(doublon(&hors, None), Some(Motif::MemeSession));
+        // même socket fixée par HYPRDESK_INDEX_SOCK ; une autre : laissé
+        let sock = Candidat {
+            lieu: Some(Lieu::Socket("/r/a.sock".into())),
+            ..sain(vraie())
+        };
+        assert_eq!(
+            doublon(&sock, Some(&Lieu::Socket("/r/a.sock".into()))),
+            Some(Motif::MemeSession)
+        );
+        assert_eq!(doublon(&sock, Some(&vraie())), None);
+        // propriétaire mort, même dans une autre session
+        let orphelin = Candidat {
+            proprietaire_vivant: false,
+            ..sain(vraie())
+        };
+        assert_eq!(
+            doublon(&orphelin, Some(&imbriquee())),
+            Some(Motif::ProprietaireMort)
+        );
+        // binaire supprimé : arrêté où qu'il soit
+        let ancien = Candidat {
+            exe_supprime: true,
+            ..sain(vraie())
+        };
+        assert_eq!(
+            doublon(&ancien, Some(&imbriquee())),
+            Some(Motif::BinaireSupprime)
+        );
+        // lancé à la main dans une session fermée depuis
+        let ferme = Candidat {
+            proprietaire: None,
+            proprietaire_vivant: false,
+            lieu_vivant: false,
+            ..sain(imbriquee())
+        };
+        assert_eq!(doublon(&ferme, Some(&vraie())), Some(Motif::SessionFermee));
+        // session fermée mais lanceur vivant : il s'arrêtera avec lui
+        let suivi = Candidat {
+            lieu_vivant: false,
+            ..sain(imbriquee())
+        };
+        assert_eq!(doublon(&suivi, Some(&vraie())), None);
+    }
+
+    #[test]
+    fn lieu_lu_dans_l_environnement() {
+        let env = cmd(&[
+            "HOME=/home/j",
+            "HYPRLAND_INSTANCE_SIGNATURE=abc_123",
+            "XDG_RUNTIME_DIR=/run/user/1000",
+        ]);
+        assert_eq!(
+            lieu_de_environ(&env),
+            Some(Lieu::Instance("abc_123".into()))
+        );
+        assert_eq!(
+            var_de(&env, "XDG_RUNTIME_DIR").as_deref(),
+            Some("/run/user/1000")
+        );
+        // préfixe d'un autre nom : pas confondu
+        assert_eq!(var_de(&cmd(&["HOMEX=1"]), "HOME"), None);
+        // la socket fixée l'emporte ; vide : absente
+        let sock = cmd(&[
+            "HYPRLAND_INSTANCE_SIGNATURE=abc",
+            "HYPRDESK_INDEX_SOCK=/t/i.sock",
+        ]);
+        assert_eq!(
+            lieu_de_environ(&sock),
+            Some(Lieu::Socket("/t/i.sock".into()))
+        );
+        let vide = cmd(&["HYPRDESK_INDEX_SOCK=", "HYPRLAND_INSTANCE_SIGNATURE="]);
+        assert_eq!(lieu_de_environ(&vide), None);
+        assert_eq!(lieu_de_environ(b""), None);
+    }
+
+    #[test]
+    fn instance_vivante_par_son_verrou() {
+        assert_eq!(pid_de_verrou_hyprland("8480\nwayland-1\n"), Some(8480));
+        assert_eq!(pid_de_verrou_hyprland(""), None);
+        let dir = std::env::temp_dir().join(format!("hd-instance-{}", std::process::id()));
+        let inst = dir.join("hypr").join("sig");
+        std::fs::create_dir_all(&inst).expect("dossier");
+        // nous-mêmes en guise de compositeur : vivant
+        std::fs::write(
+            inst.join("hyprland.lock"),
+            format!("{}\nwayland-9\n", std::process::id()),
+        )
+        .expect("verrou");
+        assert!(instance_vivante(&dir, "sig"));
+        assert!(!instance_vivante(&dir, "autre"));
+        // compositeur mort
+        let mut enfant = std::process::Command::new("true").spawn().expect("true");
+        let mort = enfant.id();
+        let _ = enfant.wait();
+        std::fs::write(inst.join("hyprland.lock"), format!("{mort}\nwayland-9\n")).expect("verrou");
+        assert!(!instance_vivante(&dir, "sig"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sorties_d_une_session_imbriquee() {
+        assert!(sorties_imbriquees(&["WAYLAND-1"]));
+        assert!(sorties_imbriquees(&["X11-1", "WAYLAND-2"]));
+        assert!(!sorties_imbriquees(&["DP-1", "HDMI-A-1"]));
+        // un écran physique de plus : vraie session
+        assert!(!sorties_imbriquees(&["WAYLAND-1", "eDP-1"]));
+        // aucun écran relevé : rien ne permet de dire imbriquée
+        assert!(!sorties_imbriquees::<&str>(&[]));
+        assert!(!sorties_imbriquees(&["HEADLESS-1"]));
     }
 
     #[test]

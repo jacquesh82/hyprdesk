@@ -2015,7 +2015,11 @@ fn main() -> ExitCode {
             println!("{}", doctor::report(&list));
             // index des fichiers : orphelins et part de la limite inotify
             let (constats, usage) = fileindex::processus::constater();
-            println!("\n{}", fileindex::processus::rapport(&constats, &usage));
+            let imbrique = fileindex::processus::session_imbriquee();
+            println!(
+                "\n{}",
+                fileindex::processus::rapport(&constats, &usage, imbrique)
+            );
             // dialogue de fichiers unique (MLG-368) : portail et implémentation
             let dialog = config::lua::load_settings_only(&config_path)
                 .map(|c| c.general.file_dialog)

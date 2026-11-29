@@ -130,6 +130,15 @@ static LANCEMENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// quelques millisecondes, puis annonce le chargement (`loading`) tant
 /// que l'index n'est pas en mémoire.
 pub fn ensure_daemon(config: &crate::fileindex::IndexConfig) -> Result<(), String> {
+    let r = lancer_si_besoin(config);
+    if r.is_ok() {
+        armer_veille();
+    }
+    r
+}
+
+fn lancer_si_besoin(config: &crate::fileindex::IndexConfig) -> Result<(), String> {
+    use crate::fileindex::processus;
     if let Ok(rep) = request(&Request::Status)
         && reprendre(&rep)
     {
@@ -142,7 +151,17 @@ pub fn ensure_daemon(config: &crate::fileindex::IndexConfig) -> Result<(), Strin
     {
         return Ok(());
     }
-    let mut enfant = commande(config)
+    // Session imbriquée (MLG-378) : sans racines choisies, pas d'index —
+    // celui de la vraie session couvre déjà le home ; avec, un état à part.
+    let imbrique = processus::session_imbriquee();
+    if imbrique && !config.racines_choisies {
+        return Err(crate::tr!(
+            "session Hyprland imbriquée : pas d'index des fichiers (index.paths pour en lancer un, à part de la vraie session)"
+        )
+        .to_string());
+    }
+    let _ = std::fs::remove_file(marque_arret());
+    let mut enfant = commande(config, imbrique)
         .spawn()
         .map_err(|e| format!("{} : {e}", crate::tr!("lancement du démon d'index")))?;
     // Groupe à lui (un Ctrl+C ne le touche pas) ; il suit la vie de ce
@@ -238,7 +257,7 @@ fn reprendre(rep: &Reply) -> bool {
 /// Ligne de commande du démon : réglages en arguments, sorties fermées,
 /// groupe de processus à lui, priorité basse (processeur et disque) — un
 /// scan complet ne dispute pas la machine à la session.
-fn commande(config: &crate::fileindex::IndexConfig) -> std::process::Command {
+fn commande(config: &crate::fileindex::IndexConfig, imbrique: bool) -> std::process::Command {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hyprdesk"));
@@ -276,6 +295,13 @@ fn commande(config: &crate::fileindex::IndexConfig) -> std::process::Command {
     }
     // le démon sort avec ce processus (sauf reprise par le hyprdesk suivant)
     cmd.arg("--owner").arg(std::process::id().to_string());
+    if imbrique {
+        // snapshot à part : jamais celui de la vraie session
+        cmd.env(
+            "HYPRDESK_INDEX_DIR",
+            crate::fileindex::store::dossier_imbrique(),
+        );
+    }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -307,6 +333,124 @@ fn priorite_basse() {
             IOPRIO_BE_BAS,
         );
     }
+}
+
+/// Marque posée par le démon arrêté à la demande (`Stop` : `hyprdesk index
+/// stop`, Réglages), à côté de sa socket : sa fin est voulue, hyprdesk ne
+/// le relance pas. Retirée au lancement suivant.
+pub fn marque_arret() -> PathBuf {
+    socket_path().with_extension("arret")
+}
+
+/// Une mort de moins de tant après le début de la veille compte comme
+/// rapide ; au-delà de [`MAX_MORTS_RAPIDES`] d'affilée, plus de relance.
+const VIE_COURTE: Duration = Duration::from_secs(60);
+const MAX_MORTS_RAPIDES: u32 = 5;
+
+/// Décision de relance quand le démon d'index qui sert la session meurt :
+/// délai avant de le relancer (ou `None`), et nouveau compte de morts
+/// rapides d'affilée. Pas de relance d'un arrêt voulu, ni si hyprdesk ne
+/// tient pas l'index (`index.autostart` coupé). 2 s pour une mort isolée,
+/// puis 4, 8, 16, 32 s si elles s'enchaînent, et abandon après cinq.
+pub fn relance(voulu: bool, tenu: bool, vie: Duration, rapides: u32) -> (Option<Duration>, u32) {
+    if voulu || !tenu {
+        return (None, 0);
+    }
+    let rapides = if vie < VIE_COURTE { rapides + 1 } else { 0 };
+    if rapides > MAX_MORTS_RAPIDES {
+        return (None, rapides);
+    }
+    (
+        Some(Duration::from_secs(2 << rapides.saturating_sub(1).min(4))),
+        rapides,
+    )
+}
+
+/// Veille du démon d'index par hyprdesk : réglages de relance (posés par
+/// [`tenir`]), fil en route, morts rapides d'affilée.
+struct Veille {
+    reglage: Option<crate::fileindex::IndexConfig>,
+    en_route: bool,
+    rapides: u32,
+}
+
+static VEILLE: std::sync::Mutex<Veille> = std::sync::Mutex::new(Veille {
+    reglage: None,
+    en_route: false,
+    rapides: 0,
+});
+
+/// hyprdesk tient l'index (`index.autostart`) avec ces réglages : il le
+/// relance dès qu'il meurt, sans attendre le prochain `:f` (MLG-378) ;
+/// `None` : plus de relance. Appelé à chaque chargement de la
+/// configuration, les réglages restent frais.
+pub fn tenir(reglage: Option<crate::fileindex::IndexConfig>) {
+    VEILLE.lock().unwrap_or_else(|e| e.into_inner()).reglage = reglage;
+}
+
+/// Lance le fil de veille s'il n'est pas en route et que hyprdesk tient
+/// l'index : il dort sur un `pidfd` du démon, sans réveil périodique utile.
+fn armer_veille() {
+    let mut v = VEILLE.lock().unwrap_or_else(|e| e.into_inner());
+    if v.en_route || v.reglage.is_none() {
+        return;
+    }
+    v.en_route = true;
+    drop(v);
+    let lance = std::thread::Builder::new()
+        .name("fileindex-relance".into())
+        .spawn(boucle_veille);
+    if lance.is_err() {
+        VEILLE.lock().unwrap_or_else(|e| e.into_inner()).en_route = false;
+    }
+}
+
+/// Pid du démon qui répond sur la socket de la session.
+pub fn pid_servi() -> Option<u32> {
+    match request(&Request::Status) {
+        Ok(Reply::Status(j)) => serde_json::from_str::<serde_json::Value>(&j)
+            .ok()?
+            .get("pid")?
+            .as_u64()
+            .map(|p| p as u32),
+        _ => None,
+    }
+}
+
+fn boucle_veille() {
+    use crate::fileindex::processus::{Fin, attendre_fin};
+    while let Some(pid) = pid_servi() {
+        let debut = std::time::Instant::now();
+        while attendre_fin(pid, Duration::from_secs(3600)) == Fin::Vivante {}
+        let vie = debut.elapsed();
+        let voulu = marque_arret().exists();
+        let (delai, reglage) = {
+            let mut v = VEILLE.lock().unwrap_or_else(|e| e.into_inner());
+            let (delai, rapides) = relance(voulu, v.reglage.is_some(), vie, v.rapides);
+            v.rapides = rapides;
+            if delai.is_none() {
+                v.en_route = false;
+            }
+            (delai, v.reglage.clone())
+        };
+        let (Some(delai), Some(reglage)) = (delai, reglage) else {
+            return;
+        };
+        tracing::info!(
+            "{}",
+            crate::tr!(
+                "démon d'index (pid {pid}) arrêté : relancé dans {s} s",
+                pid = pid,
+                s = delai.as_secs()
+            )
+        );
+        std::thread::sleep(delai);
+        if let Err(e) = lancer_si_besoin(&reglage) {
+            tracing::warn!("{}", crate::tr!("index : {m}", m = e));
+            break;
+        }
+    }
+    VEILLE.lock().unwrap_or_else(|e| e.into_inner()).en_route = false;
 }
 
 /// Arrête proprement le démon s'il tourne (sauvegarde du snapshot).
@@ -357,11 +501,14 @@ mod tests {
 
     #[test]
     fn ligne_de_commande_porte_le_proprietaire() {
-        let c = commande(&crate::fileindex::IndexConfig {
-            roots: vec![PathBuf::from("/home/j")],
-            max_watches: 1000,
-            ..Default::default()
-        });
+        let c = commande(
+            &crate::fileindex::IndexConfig {
+                roots: vec![PathBuf::from("/home/j")],
+                max_watches: 1000,
+                ..Default::default()
+            },
+            false,
+        );
         let args: Vec<String> = c
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -373,6 +520,59 @@ mod tests {
             .position(|a| a == "--max-watches")
             .expect("--max-watches");
         assert_eq!(args[mw + 1], "1000");
+        // état à part seulement dans une session imbriquée
+        let a_part = |c: &std::process::Command| {
+            c.get_envs()
+                .any(|(k, v)| k == "HYPRDESK_INDEX_DIR" && v.is_some())
+        };
+        assert!(!a_part(&c));
+        let imb = commande(&crate::fileindex::IndexConfig::default(), true);
+        assert!(a_part(&imb));
+        let dir = imb
+            .get_envs()
+            .find(|(k, _)| *k == "HYPRDESK_INDEX_DIR")
+            .and_then(|(_, v)| v)
+            .map(PathBuf::from)
+            .expect("HYPRDESK_INDEX_DIR");
+        assert_ne!(dir, crate::fileindex::store::snapshot_dir());
+    }
+
+    #[test]
+    fn relance_du_demon_mort() {
+        let longue = Duration::from_secs(3600);
+        let courte = Duration::from_secs(3);
+        // mort isolée (arrêté par un autre, tué) : relancé dans 2 s
+        assert_eq!(
+            relance(false, true, longue, 0),
+            (Some(Duration::from_secs(2)), 0)
+        );
+        assert_eq!(
+            relance(false, true, longue, 4),
+            (Some(Duration::from_secs(2)), 0)
+        );
+        // arrêt voulu, ou index plus tenu par hyprdesk : pas de relance
+        assert_eq!(relance(true, true, longue, 0), (None, 0));
+        assert_eq!(relance(false, false, longue, 0), (None, 0));
+        // morts rapides d'affilée : 2, 4, 8, 16, 32 s puis abandon
+        let mut rapides = 0;
+        let mut delais = Vec::new();
+        loop {
+            let (d, r) = relance(false, true, courte, rapides);
+            rapides = r;
+            match d {
+                Some(d) => delais.push(d.as_secs()),
+                None => break,
+            }
+        }
+        assert_eq!(delais, [2, 4, 8, 16, 32]);
+        assert_eq!(rapides, MAX_MORTS_RAPIDES + 1);
+    }
+
+    #[test]
+    fn marque_d_arret_a_cote_de_la_socket() {
+        let m = marque_arret();
+        assert_eq!(m.parent(), socket_path().parent());
+        assert_eq!(m.extension().and_then(|e| e.to_str()), Some("arret"));
     }
 
     #[test]

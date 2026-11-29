@@ -901,6 +901,7 @@ impl App {
                     && !l.is_empty()
                 {
                     reglage.roots = l.iter().map(|p| crate::fileindex::expand_root(p)).collect();
+                    reglage.racines_choisies = true;
                 }
                 reglage.extra_excludes = self.settings.index_exclude.clone().unwrap_or_default();
                 reglage.exclude_regex = self
