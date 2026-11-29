@@ -19,6 +19,7 @@ use crate::history::HistoryBuf;
 use crate::line;
 use crate::linebuf::LineBuf;
 use crate::parser::{Handler, Region};
+use crate::resize::{Row, Tracked, rewrap};
 use crate::store::{MAX_NUM_CODEPOINTS_PER_CELL, Store};
 use unicode_segmentation::GraphemeCursor;
 use unicode_width::UnicodeWidthChar;
@@ -239,6 +240,44 @@ pub fn char_width(ch: u32) -> Option<usize> {
     Some(c.width().unwrap_or(1))
 }
 
+/// Efface les morceaux de caractères multicell incomplets d'une ligne
+/// (après un décalage ou une troncature).
+fn fix_incomplete_multicell_chars(cells: &mut [Cell], replace_with_spaces: bool) {
+    let columns = cells.len();
+    let mut x = 0;
+    while x < columns {
+        let c = cells[x];
+        if !c.is_multicell() {
+            x += 1;
+            continue;
+        }
+        let span = (c.width as usize * c.scale.max(1) as usize).max(1);
+        let complete = c.x == 0
+            && x + span <= columns
+            && (1..span).all(|i| {
+                let n = &cells[x + i];
+                n.is_multicell() && n.x as usize == i && n.raw_text() == c.raw_text()
+            });
+        if complete {
+            x += span;
+            continue;
+        }
+        // Orphelin : jusqu'au prochain début de caractère.
+        let mut e = x + 1;
+        while e < columns && cells[e].is_multicell() && cells[e].x != 0 {
+            e += 1;
+        }
+        for cell in &mut cells[x..e] {
+            let style = cell.style;
+            *cell = Cell::blank(style);
+            if replace_with_spaces {
+                cell.set_char(' ' as u32);
+            }
+        }
+        x = e;
+    }
+}
+
 fn init_tabstops(columns: usize) -> Vec<bool> {
     (0..columns).map(|i| i % 8 == 0).collect()
 }
@@ -269,6 +308,9 @@ pub struct Screen {
     pending_update: bool,
     /// Lignes de l'historique au-dessus de la vue (0 : en bas).
     pub scrolled_by: usize,
+    /// Au redimensionnement, des lignes de l'historique redescendent dans
+    /// la place gagnée (`scrollback_fill_enlarged_window` de kitty).
+    pub fill_enlarged_window: bool,
     /// Taille d'une cellule en pixels (rapports CSI 14/16 t).
     pub cell_width: usize,
     pub cell_height: usize,
@@ -305,6 +347,7 @@ impl Screen {
             active_hyperlink: 0,
             pending_update: false,
             scrolled_by: 0,
+            fill_enlarged_window: false,
             cell_width: 10,
             cell_height: 20,
             response: Vec::new(),
@@ -654,40 +697,7 @@ impl Screen {
 
     /// Efface les morceaux de caractères multicell laissés par un décalage.
     fn nuke_incomplete_multicell_chars(&mut self, y: usize, replace_with_spaces: bool) {
-        let columns = self.columns;
-        let cells = self.lb().line_mut(y);
-        let mut x = 0;
-        while x < columns {
-            let c = cells[x];
-            if !c.is_multicell() {
-                x += 1;
-                continue;
-            }
-            let span = (c.width as usize * c.scale.max(1) as usize).max(1);
-            let complete = c.x == 0
-                && x + span <= columns
-                && (1..span).all(|i| {
-                    let n = &cells[x + i];
-                    n.is_multicell() && n.x as usize == i && n.raw_text() == c.raw_text()
-                });
-            if complete {
-                x += span;
-                continue;
-            }
-            // Orphelin : jusqu'au prochain début de caractère.
-            let mut e = x + 1;
-            while e < columns && cells[e].is_multicell() && cells[e].x != 0 {
-                e += 1;
-            }
-            for cell in &mut cells[x..e] {
-                let style = cell.style;
-                *cell = Cell::blank(style);
-                if replace_with_spaces {
-                    cell.set_char(' ' as u32);
-                }
-            }
-            x = e;
-        }
+        fix_incomplete_multicell_chars(self.lb().line_mut(y), replace_with_spaces);
     }
 
     // }}}
@@ -1039,6 +1049,128 @@ impl Screen {
             n -= 1;
         }
         self.margin_bottom = saved;
+    }
+
+    // }}}
+
+    // Redimensionnement {{{
+
+    /// Change la taille de l'écran : l'historique et l'écran principal sont
+    /// réagencés à la nouvelle largeur, le curseur suit son texte.
+    pub fn resize(&mut self, lines: usize, columns: usize) {
+        let (lines, columns) = (lines.max(1), columns.max(1));
+        if lines == self.lines && columns == self.columns {
+            return;
+        }
+        // Écran principal et historique.
+        let mut rows: Vec<Row> = (0..self.history.count())
+            .rev()
+            .map(|i| Row {
+                cells: self.history.line(i).to_vec(),
+                attrs: self.history.attrs(i),
+                from_history: true,
+            })
+            .collect();
+        let hist_n = rows.len();
+        let mut tracked = Vec::new();
+        if !self.on_alt {
+            tracked.push(Tracked {
+                row: self.cursor.y,
+                x: self.cursor.x,
+            });
+        }
+        if self.main_savepoint.valid {
+            let c = self.main_savepoint.cursor;
+            tracked.push(Tracked { row: c.y, x: c.x });
+        }
+        let last_content = (0..self.lines)
+            .rev()
+            .find(|&y| line::xlimit(self.main.line(y)) > 0);
+        let last_row = tracked
+            .iter()
+            .map(|t| t.row)
+            .chain(last_content)
+            .max()
+            .unwrap_or(0)
+            .min(self.lines - 1);
+        for y in 0..=last_row {
+            rows.push(Row {
+                cells: self.main.line(y).to_vec(),
+                attrs: self.main.attrs(y),
+                from_history: false,
+            });
+        }
+        for t in &mut tracked {
+            t.row += hist_n;
+        }
+        let rw = rewrap(rows, columns, &tracked);
+        let first_screen = rw
+            .rows
+            .iter()
+            .position(|r| !r.from_history)
+            .unwrap_or(rw.rows.len());
+        let screen_len = rw.rows.len() - first_screen;
+        let start = if screen_len > lines {
+            rw.rows.len() - lines
+        } else if self.fill_enlarged_window {
+            first_screen - (lines - screen_len).min(first_screen)
+        } else {
+            first_screen
+        };
+        let mut history = HistoryBuf::new(self.history.ynum(), columns);
+        for r in &rw.rows[..start] {
+            history.push(&r.cells, r.attrs);
+        }
+        let mut main = LineBuf::new(lines, columns);
+        for (y, r) in rw.rows[start..].iter().take(lines).enumerate() {
+            main.set_line(y, &r.cells, r.attrs);
+        }
+        let place = |(row, col): (usize, usize), c: &mut Cursor| {
+            c.y = row.saturating_sub(start).min(lines - 1);
+            c.x = col.min(columns);
+        };
+        let mut it = rw.tracked.into_iter();
+        if !self.on_alt
+            && let Some(p) = it.next()
+        {
+            place(p, &mut self.cursor);
+        }
+        if self.main_savepoint.valid
+            && let Some(p) = it.next()
+        {
+            place(p, &mut self.main_savepoint.cursor);
+        }
+        self.history = history;
+        self.main = main;
+
+        // Écran alternatif : recopié, les programmes le redessinent.
+        let mut alt = LineBuf::new(lines, columns);
+        for y in 0..lines.min(self.lines) {
+            alt.set_line(y, self.alt.line(y), self.alt.attrs(y));
+            fix_incomplete_multicell_chars(alt.line_mut(y), false);
+        }
+        self.alt = alt;
+        let clamp = |c: &mut Cursor| {
+            c.y = c.y.min(lines - 1);
+            c.x = c.x.min(columns);
+        };
+        clamp(&mut self.alt_savepoint.cursor);
+        if self.on_alt {
+            clamp(&mut self.cursor);
+        }
+
+        let keep = |old: &[bool]| -> Vec<bool> {
+            (0..columns)
+                .map(|i| old.get(i).copied().unwrap_or(i % 8 == 0))
+                .collect()
+        };
+        self.main_tabstops = keep(&self.main_tabstops);
+        self.alt_tabstops = keep(&self.alt_tabstops);
+        self.lines = lines;
+        self.columns = columns;
+        self.margin_top = 0;
+        self.margin_bottom = lines - 1;
+        self.scrolled_by = 0;
     }
 
     // }}}

@@ -12,7 +12,8 @@ Moteur de terminal de HyprTerm : portage en Rust du cœur de
 | `cell`, `store` | `kitty/data-types.h`, `line.h`, `cursor.c` (SGR), `text-cache.c`, `style-table.c` | porté (MLG-449, étape 1) |
 | `line`, `linebuf`, `history` | `kitty/line.c`, `line-buf.c`, `history.c` | porté (MLG-449, étape 1), sans réagencement |
 | `screen` | `kitty/screen.c` : dessin, curseur, défilement, marges, modes, écran alternatif, réponses | porté (MLG-449, étape 2) |
-| `screen` : redimensionnement, liens, couleurs, OSC 133, OSC 66 | `kitty/screen.c`, `rewrap.h` | MLG-449, étapes 3 et 4 |
+| `resize`, `Screen::resize` | `screen_resize`, `rewrap.h` | porté (MLG-449, étape 3), d'après les tests |
+| `screen` : liens, couleurs, OSC 133, OSC 66 | `kitty/screen.c` | MLG-449, étape 4 |
 | protocole graphique | `kitty/graphics.c` | MLG-455 |
 
 Référence : kitty au commit `8769fd7` (2026-11-29). Les tests de
@@ -26,6 +27,10 @@ est donc en `GPL-3.0-only`. Chaque fichier porté garde la mention
 
 ## Écarts voulus
 
+- Le réagencement (`resize.rs`) est réécrit d'après les tests de kitty
+  (`test_resize`, `test_cursor_after_resize`,
+  `test_scrollback_fill_after_resize`) ; l'écran alternatif est recopié sans
+  réagencement.
 - `line`, `linebuf` et `history` sont écrits en Rust idiomatique d'après
   les tests de kitty (`kitty_tests/datatypes.py`) plutôt que ligne à ligne :
   même encodage des cellules, des styles et des couleurs, mêmes opérations.

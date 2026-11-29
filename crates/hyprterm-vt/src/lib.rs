@@ -25,6 +25,7 @@ pub mod keys;
 pub mod line;
 pub mod linebuf;
 pub mod parser;
+mod resize;
 pub mod screen;
 pub mod store;
 pub mod utf8;

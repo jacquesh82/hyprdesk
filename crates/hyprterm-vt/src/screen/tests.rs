@@ -867,3 +867,360 @@ fn reverse_scroll_from_scrollback() {
     assert_eq!(buf_text(&s), "\n2\n3");
     assert_eq!(s.history.count(), 1);
 }
+
+/// `as_text(screen, add_history=True)` de kitty : historique puis écran, un
+/// `\n` entre deux lignes sauf après une ligne renvoyée.
+fn as_text(s: &Screen) -> String {
+    let mut parts: Vec<(String, bool)> = (0..s.history.count())
+        .rev()
+        .map(|i| {
+            (
+                s.history.line_as_string(i, &s.store),
+                s.history.line_wraps(i),
+            )
+        })
+        .collect();
+    for y in 0..s.lines() {
+        let wraps = s
+            .linebuf()
+            .line(y)
+            .last()
+            .is_some_and(Cell::next_char_was_wrapped);
+        parts.push((s.line_text(y), wraps));
+    }
+    let mut out = String::new();
+    let n = parts.len();
+    for (i, (t, wraps)) in parts.into_iter().enumerate() {
+        out += &t;
+        if i + 1 < n && !wraps {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn history_str(s: &Screen) -> String {
+    history_text(s)
+}
+
+fn char_at_cursor(s: &Screen) -> String {
+    let mut out = String::new();
+    s.cell_string(s.cursor.y, s.cursor.x, &mut out);
+    out
+}
+
+#[test]
+fn resize_rewraps() {
+    // Une ligne coupée entre l'historique et l'écran est recousue.
+    let mut s = Screen::new(4, 4, 4);
+    let mut text = String::new();
+    for i in 0..5 {
+        text += &if i == 2 {
+            "abcd".to_owned()
+        } else {
+            (i + 1).to_string().repeat(4)
+        };
+    }
+    draw(&mut s, &text);
+    assert!(s.history.line_wraps(0));
+    s.cursor.x = 1;
+    s.cursor.y = 1;
+    assert_eq!(char_at_cursor(&s), "b");
+    s.resize(4, 6);
+    assert!(s.history.line_wraps(0));
+    assert_eq!(history_str(&s), "111122");
+    assert_eq!(as_text(&s), format!("{text}\n"));
+    assert_eq!(pos(&s), (3, 0));
+    assert_eq!(char_at_cursor(&s), "b");
+
+    let mut s = Screen::new(4, 4, 4);
+    draw(&mut s, "1111222");
+    s.linefeed();
+    s.carriage_return();
+    draw(&mut s, "333344445555");
+    s.resize(4, 6);
+    assert_eq!(history_str(&s), "111122");
+    assert_eq!(s.line_text(0), "2");
+    assert_eq!(as_text(&s), "1111222\n333344445555\n");
+
+    let mut s = Screen::new(4, 4, 4);
+    draw(&mut s, "1111😸2");
+    s.linefeed();
+    s.carriage_return();
+    s.index_down();
+    s.index_down();
+    s.resize(4, 5);
+    assert_eq!(history_str(&s), "1111");
+    assert!(s.history.line_wraps(0));
+    assert_eq!(as_text(&s), "1111😸2\n\n\n");
+
+    let mut s = Screen::new(4, 4, 4);
+    draw(&mut s, &text);
+    s.cursor.x = 1;
+    s.cursor.y = 1;
+    s.resize(4, 8);
+    assert_eq!(char_at_cursor(&s), "b");
+    assert_eq!(history_str(&s), "11112222");
+    assert_eq!(as_text(&s), format!("{text}\n\n"));
+    assert_eq!(pos(&s), (1, 0));
+}
+
+#[test]
+fn resize_keeps_trailing_blank_line() {
+    let mut s = Screen::new(5, 5, 15);
+    for i in 0..3 {
+        draw(&mut s, &format!("oo{i}"));
+        s.index_down();
+        s.carriage_return();
+    }
+    draw(&mut s, "$ pp");
+    s.index_down();
+    s.carriage_return();
+    s.resize(5, 2);
+    assert!(s.line_text(s.cursor.y).is_empty());
+    assert_eq!(s.cursor.x, 0);
+
+    let mut s = Screen::new(5, 5, 15);
+    for i in 0..3 {
+        draw(&mut s, &format!("oo{i}"));
+        s.index_down();
+        s.carriage_return();
+    }
+    draw(&mut s, &"p".repeat(7));
+    s.carriage_return();
+    s.resize(5, 2);
+    assert!(!s.line_text(s.cursor.y).is_empty());
+
+    let mut s = screen();
+    draw(&mut s, "12345");
+    s.carriage_return();
+    s.index_down();
+    s.resize(5, 4);
+    let got: Vec<String> = (0..=s.cursor.y).map(|y| s.line_text(y)).collect();
+    assert_eq!(got, ["1234", "5", ""]);
+}
+
+#[test]
+fn resize_height_and_width() {
+    let mut s = Screen::new(5, 5, 6);
+    draw(
+        &mut s,
+        &(0..5).map(|i| i.to_string().repeat(5)).collect::<String>(),
+    );
+    s.resize(3, 10);
+    assert_eq!(s.line_text(0), "0000011111");
+    assert_eq!(s.line_text(1), "2222233333");
+    assert_eq!(s.line_text(2), "44444");
+    s.resize(5, 1);
+    assert_eq!(s.line_text(0), "4");
+    assert_eq!(history_str(&s), "3\n3\n3\n3\n3\n2");
+
+    let mut s = Screen::new(5, 5, 20);
+    draw(
+        &mut s,
+        &(0..10).map(|i| i.to_string().repeat(5)).collect::<String>(),
+    );
+    assert_eq!(buf_text(&s), "55555\n66666\n77777\n88888\n99999");
+    let before = as_text(&s);
+    s.resize(5, 2);
+    assert_eq!(as_text(&s), before);
+    assert_eq!(buf_text(&s), "88\n88\n89\n99\n99");
+
+    let mut s = screen();
+    draw(&mut s, "aaaaa");
+    s.carriage_return();
+    s.linefeed();
+    draw(&mut s, "bb");
+    s.resize(5, 3);
+    assert_eq!(buf_text(&s), "aaa\naa\nbb\n\n");
+    s.cursor.x = 0;
+    s.cursor.y = 0;
+    draw(&mut s, "xxx");
+    s.carriage_return();
+    s.linefeed();
+    draw(&mut s, "xx");
+    s.resize(5, 7);
+    assert_eq!(buf_text(&s), "xxx\nxx\nbb\n\n");
+}
+
+#[test]
+fn cursor_after_resize() {
+    let line = |s: &mut Screen, t: &str| {
+        draw(s, t);
+        s.linefeed();
+        s.carriage_return();
+    };
+    let mut s = screen();
+    line(&mut s, "123");
+    line(&mut s, "123");
+    let y = s.cursor.y;
+    s.resize(5, 4);
+    assert_eq!(s.cursor.y, y);
+
+    let mut s = Screen::new(8, 5, 5);
+    line(&mut s, "one");
+    draw(&mut s, "two three four five |||");
+    s.resize(10, 7);
+    assert!(s.line_text(s.cursor.y).contains('|'));
+
+    let mut s = screen();
+    line(&mut s, "a");
+    let x = s.cursor.x;
+    s.resize(4, 5);
+    assert_eq!(s.cursor.x, x);
+
+    let mut s = screen();
+    draw(&mut s, "abc");
+    let x = s.cursor.x;
+    s.resize(7, 5);
+    assert_eq!(s.cursor.x, x);
+    s.cursor.x = 0;
+    s.resize(5, 5);
+    assert_eq!(s.cursor.x, 0);
+}
+
+#[test]
+fn scrollback_fill_after_resize() {
+    let prepare = |content: &[&str]| {
+        let mut s = screen();
+        s.fill_enlarged_window = true;
+        for l in content {
+            draw(&mut s, l);
+            s.linefeed();
+            s.carriage_return();
+        }
+        s
+    };
+    let digits: Vec<String> = (0..6).map(|i| i.to_string()).collect();
+    let digits: Vec<&str> = digits.iter().map(String::as_str).collect();
+    let mut s = prepare(&digits);
+    assert_eq!(lines(&s), ["2", "3", "4", "5", ""]);
+    s.reverse_scroll_impl(2, true);
+    assert_eq!(lines(&s), ["0", "1", "2", "3", "4"]);
+
+    let mut s = prepare(&digits);
+    let dist = s.lines() - s.cursor.y;
+    s.resize(7, 5);
+    assert_eq!(lines(&s), ["0", "1", "2", "3", "4", "5", ""]);
+    assert_eq!(s.lines() - s.cursor.y, dist);
+
+    let threes = "3".repeat(15);
+    let mut s = prepare(&["0", "1", "2", &threes]);
+    assert_eq!(lines(&s), ["2", "33333", "33333", "33333", ""]);
+    s.resize(7, 12);
+    assert_eq!(lines(&s), ["0", "1", "2", "333333333333", "333", "", ""]);
+
+    let mut s = prepare(&["0", "1", "2", "33333"]);
+    assert_eq!(lines(&s), ["0", "1", "2", "33333", ""]);
+    s.resize(6, 4);
+    assert_eq!(lines(&s), ["0", "1", "2", "3333", "3", ""]);
+
+    let mut s = prepare(&["0", "1", "2", &threes]);
+    s.resize(5, 12);
+    assert_eq!(lines(&s), ["1", "2", "333333333333", "333", ""]);
+
+    let mut s = prepare(&["0", "1", "2", &threes]);
+    s.resize(4, 12);
+    assert_eq!(lines(&s), ["2", "333333333333", "333", ""]);
+
+    let mut s = screen();
+    s.fill_enlarged_window = true;
+    draw(&mut s, &format!("{}abcde", "x".repeat(5 * 5 * 2)));
+    s.carriage_return();
+    s.linefeed();
+    draw(&mut s, ">");
+    assert_eq!(lines(&s), ["xxxxx", "xxxxx", "xxxxx", "abcde", ">"]);
+    s.resize(7, 5);
+    assert_eq!(
+        lines(&s),
+        ["xxxxx", "xxxxx", "xxxxx", "xxxxx", "xxxxx", "abcde", ">"]
+    );
+}
+
+#[test]
+fn resize_keeps_custom_tab_stops() {
+    let mut s = Screen::new(2, 20, 5);
+    s.clear_tab_stop(3);
+    Handler::cursor_position(&mut s, 1, 5);
+    s.set_tab_stop();
+    Handler::cursor_position(&mut s, 1, 13);
+    s.set_tab_stop();
+    s.resize(2, 30);
+    Handler::cursor_position(&mut s, 1, 1);
+    for want in [4, 12, 24] {
+        s.tab();
+        assert_eq!(s.cursor.x, want);
+    }
+    s.resize(2, 15);
+    Handler::cursor_position(&mut s, 1, 1);
+    for want in [4, 12] {
+        s.tab();
+        assert_eq!(s.cursor.x, want);
+    }
+}
+
+#[test]
+fn random_resizes_keep_invariants() {
+    // Générateur reproductible (xorshift).
+    let mut state = 0x2545f4914f6cdd1du64;
+    let mut next = move |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    let pieces = [
+        "abc",
+        "日本",
+        "😸",
+        "e\u{301}",
+        "\t",
+        "\r\n",
+        "\x1b[2J",
+        "\x1b[3;1H",
+        "\x1b[1;31mrouge\x1b[m",
+        "\x1b[?1049h",
+        "\x1b[?1049l",
+        "\x1b7",
+        "\x1b8",
+        "\x1b[5S",
+        "\x1b[2@",
+        "\x1b[3P",
+        "\x1b[2L",
+        "\x1b[M",
+    ];
+    for seed in 0..200 {
+        let mut s = Screen::new(
+            1 + next(8) as usize,
+            1 + next(12) as usize,
+            next(30) as usize,
+        );
+        s.fill_enlarged_window = seed % 2 == 0;
+        let mut p = Parser::new();
+        for _ in 0..40 {
+            if next(5) == 0 {
+                s.resize(1 + next(10) as usize, 1 + next(14) as usize);
+            } else {
+                p.feed(
+                    pieces[next(pieces.len() as u64) as usize].as_bytes(),
+                    &mut s,
+                );
+            }
+            assert!(s.cursor.y < s.lines(), "seed {seed}");
+            assert!(s.cursor.x <= s.columns(), "seed {seed}");
+            for y in 0..s.lines() {
+                let cells = s.linebuf().line(y);
+                assert_eq!(cells.len(), s.columns());
+                let mut fixed = cells.to_vec();
+                fix_incomplete_multicell_chars(&mut fixed, false);
+                assert_eq!(
+                    fixed, cells,
+                    "seed {seed} : caractère large incomplet ligne {y}"
+                );
+            }
+            for i in 0..s.history.count() {
+                assert_eq!(s.history.line(i).len(), s.columns());
+            }
+        }
+    }
+}
