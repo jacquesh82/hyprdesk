@@ -26,7 +26,10 @@ use iced::{
     },
     window,
 };
-use std::path::PathBuf;
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 pub fn view(app: &App, id: window::Id) -> Element<'_, Message> {
     let ui = Ui {
@@ -399,6 +402,50 @@ impl<'a> Ui<'a> {
             }
             groups = groups.push(self.control("Add to favorites", Action::AddFavorite));
         }
+        let plugins = &self.app.settings.plugins;
+        if !plugins.connections.is_empty()
+            || !plugins.network.is_empty()
+            || !self.app.mounts.is_empty()
+        {
+            groups = groups.push(self.group("Network", 4, browser.sidebar_sections[4]));
+            if browser.sidebar_sections[4] {
+                for profile in &plugins.connections {
+                    let path = self
+                        .app
+                        .mounts
+                        .iter()
+                        .find(|mount| mount.server.uri == profile.uri)
+                        .and_then(|mount| mount.path.as_deref());
+                    groups = groups.push(
+                        self.network_location(
+                            profile.display_label(),
+                            &profile.uri,
+                            (!self.app.network_busy())
+                                .then(|| Action::OpenSavedConnection(profile.uri.clone())),
+                            path,
+                            tab,
+                        ),
+                    );
+                }
+                for mount in &self.app.mounts {
+                    if let Some(path) = &mount.path
+                        && !plugins
+                            .connections
+                            .iter()
+                            .any(|profile| profile.uri == mount.server.uri)
+                    {
+                        groups = groups.push(self.network_location(
+                            mount.server.display_label(),
+                            &mount.server.uri,
+                            Some(Action::Navigate(Route::Local(path.clone()))),
+                            Some(path),
+                            tab,
+                        ));
+                    }
+                }
+                groups = groups.push(self.control("Manage connections", Action::Plugins));
+            }
+        }
         groups = groups.push(self.group("Locations", 1, browser.sidebar_sections[1]));
         if browser.sidebar_sections[1] {
             groups = groups
@@ -476,23 +523,6 @@ impl<'a> Ui<'a> {
                 }
             }
         }
-        if !self.app.settings.plugins.network.is_empty() || !self.app.mounts.is_empty() {
-            groups = groups.push(self.group("Network", 4, browser.sidebar_sections[4]));
-            if browser.sidebar_sections[4] {
-                for mount in &self.app.mounts {
-                    if let Some(path) = &mount.path {
-                        groups = groups.push(self.location(
-                            mount.server.uri.clone(),
-                            "disk",
-                            Route::Local(path.clone()),
-                            tab,
-                            None,
-                        ));
-                    }
-                }
-                groups = groups.push(self.control("Manage connections", Action::Plugins));
-            }
-        }
         let rail = column![
             scrollable(groups)
                 .direction(scrollable::Direction::Vertical(
@@ -546,12 +576,37 @@ impl<'a> Ui<'a> {
         .into()
     }
 
+    fn network_location(
+        self,
+        label: String,
+        uri: &'a str,
+        action: Option<Action>,
+        mount: Option<&Path>,
+        tab: &Tab,
+    ) -> El<'a> {
+        let active = mount.is_some_and(|mount| {
+            tab.place()
+                .root()
+                .is_some_and(|path| path.starts_with(mount))
+        });
+        self.button(
+            row![self.location_icon("remote"), self.ellipsized(label, uri)]
+                .spacing(9)
+                .align_y(Alignment::Center),
+            action,
+            active,
+        )
+        .width(Fill)
+        .into()
+    }
+
     fn location_icon(self, glyph_name: &'static str) -> El<'a> {
         let name = match glyph_name {
             "home" => "user-home",
             "folder" => "folder",
             "trash" => "user-trash",
             "disk" => "drive-harddisk",
+            "remote" => "folder-remote",
             _ => "",
         };
         if let Some(handle) = self.app.desktop.icon(name) {
@@ -561,7 +616,15 @@ impl<'a> Ui<'a> {
                 .content_fit(ContentFit::Contain)
                 .into();
         }
-        glyph(glyph_name, 16., self.design.accent)
+        glyph(
+            if glyph_name == "remote" {
+                "disk"
+            } else {
+                glyph_name
+            },
+            16.,
+            self.design.accent,
+        )
     }
 
     fn location(
@@ -857,15 +920,19 @@ impl<'a> Ui<'a> {
     }
 
     fn filename(self, name: &'a str) -> El<'a> {
+        self.ellipsized(name, name)
+    }
+
+    fn ellipsized(self, label: impl Into<Cow<'a, str>>, hint: &'a str) -> El<'a> {
         tooltip(
             Element::new(Filename::new(
-                name,
+                label,
                 self.design.typography.body,
                 self.size(),
                 self.design.ink,
             )),
             self.panel(
-                self.body(name).wrapping(text::Wrapping::WordOrGlyph),
+                self.body(hint).wrapping(text::Wrapping::WordOrGlyph),
                 self.design.raised,
                 7.,
             )

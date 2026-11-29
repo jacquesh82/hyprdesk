@@ -9,12 +9,13 @@ use iced::{
     alignment,
     widget::text as widget_text,
 };
+use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 
 type Paragraph = <Renderer as text::Renderer>::Paragraph;
 
 pub struct Filename<'a> {
-    name: &'a str,
+    name: Cow<'a, str>,
     font: Font,
     size: Pixels,
     color: Color,
@@ -28,9 +29,9 @@ struct State {
 }
 
 impl<'a> Filename<'a> {
-    pub fn new(name: &'a str, font: Font, size: f32, color: Color) -> Self {
+    pub fn new(name: impl Into<Cow<'a, str>>, font: Font, size: f32, color: Color) -> Self {
         Self {
-            name,
+            name: name.into(),
             font,
             size: Pixels(size),
             color,
@@ -52,7 +53,7 @@ impl<'a> Filename<'a> {
     }
 
     fn fitted(&self, width: f32) -> Paragraph {
-        let full = self.paragraph(self.name);
+        let full = self.paragraph(&self.name);
         if full.min_width() <= width {
             return full;
         }
@@ -100,11 +101,11 @@ impl Widget<Message, Theme, Renderer> for Filename<'_> {
         layout::sized(limits, Length::Fill, Length::Shrink, |limits| {
             let width = limits.max().width;
             if state.width != width
-                || state.name != self.name
+                || state.name != self.name.as_ref()
                 || state.paragraph.font() != self.font
                 || state.paragraph.size() != self.size
             {
-                self.name.clone_into(&mut state.name);
+                self.name.as_ref().clone_into(&mut state.name);
                 state.width = width;
                 state.paragraph = self.fitted(width);
             }
@@ -145,7 +146,7 @@ impl Widget<Message, Theme, Renderer> for Filename<'_> {
         _: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        operation.text(None, layout.bounds(), self.name);
+        operation.text(None, layout.bounds(), &self.name);
     }
 }
 

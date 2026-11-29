@@ -8,7 +8,7 @@ use std::{
     ffi::OsString,
     fs,
     net::Ipv6Addr,
-    os::unix::ffi::OsStringExt,
+    os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Component, Path, PathBuf},
     str::FromStr,
 };
@@ -92,6 +92,19 @@ impl Server {
 
     pub fn is_smb_root(&self) -> bool {
         self.protocol == Protocol::Smb && self.path.is_empty()
+    }
+
+    pub fn display_label(&self) -> String {
+        let host = match self.port {
+            Some(port) => format!("{}:{port}", self.host),
+            None => self.host.clone(),
+        };
+        let path = Path::new(std::ffi::OsStr::from_bytes(&self.path));
+        if path.file_name().is_some() {
+            format!("{} · {host}", crate::model::display_name(path))
+        } else {
+            host
+        }
     }
 
     pub fn smb_share_uri(&self, share: &str) -> Option<String> {
@@ -188,6 +201,11 @@ pub struct SavedConnection {
 }
 
 impl SavedConnection {
+    pub fn display_label(&self) -> String {
+        Server::parse(self.protocol, &self.uri)
+            .map_or_else(|_| self.uri.clone(), |server| server.display_label())
+    }
+
     pub fn validate(&mut self) -> bool {
         let Ok(server) = Server::parse(self.protocol, &self.uri) else {
             return false;
