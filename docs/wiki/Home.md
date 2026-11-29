@@ -1,0 +1,63 @@
+**A complete desktop for [Hyprland](https://hyprland.org) that stays out of your way until you call it.**
+
+![hyprdesk desktop with a top bar, app shortcuts, clock, calendar, system widgets, and a dock](https://raw.githubusercontent.com/jacquesh82/hyprdesk/@TAG@/assets/screenshots/desktop.png)
+
+hyprdesk turns Hyprland into a full desktop without giving up tiling: a bar,
+a dock, a launcher, desktop icons and widgets, notifications, login and lock
+screens, and a settings drawer. It is all native Rust. Your windows stay
+tiled; press `SUPER + D` and the desktop comes up over them, leave it and
+they go back where they were. hyprdesk also writes Hyprland's configuration
+for you (shortcuts, keyboard, screens, layouts), and Hyprland checks every
+write.
+
+## Current release: @VERSION@
+
+hyprdesk now answers applications itself: its own portal backend serves the
+file dialog, printing, screen sharing, screenshots, global shortcuts, app
+launchers, USB devices, your name and avatar, and remote control, each in
+hyprdesk's theme and nothing passing before you allow it. Files, the file
+index and the terminal become programs of their own (HyprFiles, HyprIndex,
+HyprTerm), Settings follows the macOS sidebar, and Storage and Language &
+Region fill in.
+
+[What's new in @VERSION@](Release-Notes-@VERSION@) ·
+[Download](https://github.com/jacquesh82/hyprdesk/releases/tag/@TAG@) ·
+[Full changelog](https://github.com/jacquesh82/hyprdesk/blob/@TAG@/CHANGELOG.md)
+
+## Start here
+
+| | |
+| --- | --- |
+| **[Installation](Installation)** | Requirements, packages, the setup assistant, updating and uninstalling, first shortcuts |
+| **[User guide](User-Guide)** | Every feature in detail: modes, Settings, search, Panorama, LYRA, the keyring |
+| **[Troubleshooting](Troubleshooting)** | First checks, known problems and their fixes |
+| **[Compatibility](Compatibility)** | Systems, Hyprland versions, graphics and portals |
+
+## Going further
+
+- [Advanced guide](Advanced-Guide): architecture and the configuration reference
+- [Writing a plugin](Writing-a-Plugin) and [plugin internals](Plugin-Internals)
+- In the repository, in French for now:
+  [SDK](https://github.com/jacquesh82/hyprdesk/blob/@TAG@/docs/SDK.md),
+  [command socket](https://github.com/jacquesh82/hyprdesk/blob/@TAG@/docs/CONTROL.md),
+  [Panorama](https://github.com/jacquesh82/hyprdesk/blob/@TAG@/docs/PANORAMA.md),
+  [theme engine](https://github.com/jacquesh82/hyprdesk/blob/@TAG@/docs/THEME-ENGINE.md) and
+  [integrating an app with the theme](https://github.com/jacquesh82/hyprdesk/blob/@TAG@/docs/THEME-CLIENT.md)
+
+## Programs that also run on their own
+
+| Program | What it is | Repository |
+| --- | --- | --- |
+| **HyprFiles** (`hyprfiles`) | The file manager, native Rust and iced | [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) |
+| **HyprTerm** (`hyprterm`) | The terminal, with an engine ported from kitty | [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm) |
+| **HyprIndex** (`hyprdesk-index`) | The file index behind the `:f` search | [jacquesh82/hyprindex](https://github.com/jacquesh82/hyprindex) |
+
+These repositories are mirrors: [hyprdesk](https://github.com/jacquesh82/hyprdesk)
+stays the source of truth, and issues and pull requests go there.
+
+## Help and feedback
+
+Open an [issue](https://github.com/jacquesh82/hyprdesk/issues) with what you
+expected, what happened and the shortest way to reproduce it. **Settings →
+About** copies the hyprdesk, system, Hyprland and LYRA versions for your
+report.

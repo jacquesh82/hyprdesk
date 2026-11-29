@@ -1,0 +1,53 @@
+## At a glance
+
+| | Supported | Notes |
+| --- | --- | --- |
+| Compositor | Hyprland **0.57+** | hyprdesk reads and writes Hyprland's Lua configuration (`hyprland.lua`) |
+| Architecture | x86_64, aarch64 | Release packages are x86_64; aarch64 builds from source |
+| Init and session | systemd, a regular user session | hyprdesk runs as a systemd user service |
+| Graphics | A Vulkan or GL driver | See [NVIDIA](#nvidia) below |
+| Building | Rust **1.99+**, ~4 GiB free | Only to build the repository, LYRA or myMFA |
+
+## Distributions
+
+| Distribution | Package manager | @VERSION@ release package |
+| --- | --- | --- |
+| Arch Linux | pacman | `.pkg.tar.zst` (x86_64), or `makepkg -si` with the PKGBUILD |
+| Debian, Ubuntu | apt | `.deb` (amd64) |
+| Fedora | dnf | `.rpm` (x86_64) |
+| openSUSE | zypper | `.rpm` (x86_64) |
+
+The installer works with these four package managers; on another
+distribution, build from source with `./scripts/install_nightly_build.sh`.
+hyprdesk is developed on Arch Linux, and every push is built and tested on
+Ubuntu by the CI. hyprdesk is not on the AUR yet.
+
+## Login managers
+
+- **Inside Hyprland** mode keeps your login manager and session: hyprdesk
+  starts from `hyprland.lua`.
+- **Full desktop** mode uses greetd with the hyprdesk login screen, and
+  declares a “hyprdesk” session that any login manager can offer. Going back
+  to *inside Hyprland* restores your previous login manager.
+
+## Portals
+
+hyprdesk ships its own portal backend (`hyprdesk-portal`), written against
+the xdg-desktop-portal 1.22 interfaces. In a hyprdesk session
+(`XDG_CURRENT_DESKTOP=hyprdesk:Hyprland`), its preferences file decides which
+backend serves each interface. xdg-desktop-portal-hyprland still produces
+the screen-sharing stream (hyprdesk replaces its picker), and
+xdg-desktop-portal-gtk stays as the fallback.
+
+## NVIDIA
+
+The proprietary driver works. After a driver update, reboot before starting
+a new session: until then the kernel module and the libraries do not match,
+and every new hyprdesk surface draws black (see
+[Troubleshooting](Troubleshooting#starting)).
+
+## Optional programs
+
+A missing optional program only turns off its own feature; `hyprdesk doctor`
+lists them. The table, with package names per distribution, is in
+[Installation](Installation#optional-programs).
