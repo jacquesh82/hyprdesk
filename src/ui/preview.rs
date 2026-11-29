@@ -1957,7 +1957,7 @@ impl Preview {
         }
         // Dialogue de fichiers (MLG-380) : sur le dossier de démonstration,
         // ses signets factices.
-        self.app.filechooser = None;
+        self.app.filechooser = Default::default();
         if let Some(demo::Chooser {
             at,
             chosen,
@@ -5469,7 +5469,7 @@ impl Preview {
             );
         }
         // Dialogue de fichiers (MLG-380) : carte du calque overlay, au-dessus.
-        if self.app.filechooser.is_some() {
+        if self.app.filechooser.carte.is_some() {
             layers.push(
                 container(self.app.view_filechooser_framed())
                     .width(Length::Fill)

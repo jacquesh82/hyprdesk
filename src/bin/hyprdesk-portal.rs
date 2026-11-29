@@ -9,12 +9,16 @@
 //!   hyprdesk-portal --selecteur-partage [--allow-token]
 //!                            le sélecteur du partage d'écran, lancé par
 //!                            xdg-desktop-portal-hyprland (MLG-428)
+//!   hyprdesk-portal media-player …
+//!                            le lecteur d'une vidéo ou d'un son du Coup
+//!                            d'œil du dialogue de fichiers (MLG-462), le
+//!                            même que `hyprdesk media-player`
 
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let _config = match hyprdesk::companion::start(hyprdesk::companion::PORTAL, &mut args) {
+    let config = match hyprdesk::companion::start(hyprdesk::companion::PORTAL, &mut args) {
         Ok(c) => c,
         Err(code) => return code,
     };
@@ -28,6 +32,8 @@ fn main() -> ExitCode {
                 .with_env_filter(filter)
                 .with_target(false)
                 .init();
+            // Le dialogue de fichiers prend le thème de cette configuration.
+            hyprdesk::portal_fichiers::configurer(config);
             match tokio::runtime::Runtime::new() {
                 Ok(rt) => rt.block_on(hyprdesk::portal_socle::service()),
                 Err(e) => {
@@ -36,6 +42,7 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("media-player") => hyprdesk::media_player::cli(&args[1..]),
         Some(a) if a == hyprdesk::portal_screencast::OPTION_SÉLECTEUR => {
             hyprdesk::portal_partage::sélecteur(&args[1..])
         }

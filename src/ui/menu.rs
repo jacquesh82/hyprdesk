@@ -112,7 +112,7 @@ pub(in crate::ui) fn stacked(label: &str, detail: Option<&str>) -> bool {
 
 /// Entrée d'un menu construit dans le code (clic droit).
 #[derive(Debug, Clone)]
-pub(in crate::ui) struct Item<M> {
+pub(crate) struct Item<M> {
     pub label: String,
     /// Icône nommée (thème, jeu de hyprdesk) ou chemin d'image.
     pub icon: Option<String>,
@@ -160,7 +160,7 @@ impl<M> Item<M> {
 
 /// Ligne d'un menu construit dans le code.
 #[derive(Debug, Clone)]
-pub(in crate::ui) enum Line<M> {
+pub(crate) enum Line<M> {
     Item(Item<M>),
     Separator,
 }
@@ -275,6 +275,70 @@ impl App {
 
     /// Trait entre deux groupes.
     pub(in crate::ui) fn menu_separator<'a, N: 'a>(&self, ink: Ink) -> Element<'a, N> {
+        self.plume().menu_separator(ink)
+    }
+
+    /// Ligne de menu : tête (icône), libellé, détail à droite (ou dessous
+    /// s'il est long). Sans action ou indisponible : pas de survol.
+    pub(in crate::ui) fn menu_row<'a, N: Clone + 'static>(
+        &'a self,
+        ink: Ink,
+        lead: Element<'a, N>,
+        label: String,
+        detail: Option<String>,
+        st: RowState,
+        msg: Option<N>,
+    ) -> Element<'a, N> {
+        self.plume().menu_row(ink, lead, label, detail, st, msg)
+    }
+
+    /// Lignes d'un menu construit dans le code ; `selected` : entrée choisie
+    /// au clavier.
+    pub(in crate::ui) fn menu_lines<'a, M: Clone, N: Clone + 'static>(
+        &'a self,
+        ink: Ink,
+        lines: &[Line<M>],
+        selected: Option<usize>,
+        wrap: impl Fn(M) -> N,
+    ) -> iced::widget::Column<'a, N> {
+        self.plume().menu_lines(ink, lines, selected, wrap)
+    }
+
+    /// La plume des menus du démon : ses polices, ses icônes.
+    pub(in crate::ui) fn plume(&self) -> Plume<'_> {
+        Plume {
+            font: self.font,
+            ui_family: self.ui_family,
+            icônes: Box::new(move |n, s, t| self.icon_named_as(n, s, t)),
+        }
+    }
+}
+
+/// Ce qu'un menu prend de son hôte (le démon, le socle du portail) : la
+/// police du texte, la famille de l'interface et les icônes nommées qu'il a
+/// résolues. Les lignes rendues n'en gardent rien d'emprunté.
+pub(in crate::ui) struct Plume<'p> {
+    pub font: iced::Font,
+    pub ui_family: &'static str,
+    #[allow(clippy::type_complexity)]
+    pub icônes:
+        Box<dyn Fn(&str, f32, Color) -> Option<Element<'static, std::convert::Infallible>> + 'p>,
+}
+
+impl Plume<'_> {
+    fn ui_font(&self, weight: iced::font::Weight) -> iced::Font {
+        iced::Font {
+            family: iced::font::Family::Name(self.ui_family),
+            weight,
+            ..iced::Font::DEFAULT
+        }
+    }
+
+    fn icône_as<'a, N: 'a>(&self, name: &str, size: f32, tint: Color) -> Option<Element<'a, N>> {
+        (self.icônes)(name, size, tint).map(|e| e.map(|n: std::convert::Infallible| match n {}))
+    }
+    /// Trait entre deux groupes.
+    pub(in crate::ui) fn menu_separator<'a, N: 'a>(&self, ink: Ink) -> Element<'a, N> {
         let line = ink.fg(0.10);
         container(rule::horizontal(1).style(move |_| rule::Style {
             color: line,
@@ -302,7 +366,7 @@ impl App {
             icon
         };
         name.and_then(|n| {
-            self.icon_named_as(
+            self.icône_as(
                 n,
                 crate::ui::tokens::glyph(if checked { 14.0 } else { 16.0 }),
                 tint,
@@ -324,7 +388,7 @@ impl App {
     /// Ligne de menu : tête (icône), libellé, détail à droite (ou dessous
     /// s'il est long). Sans action ou indisponible : pas de survol.
     pub(in crate::ui) fn menu_row<'a, N: Clone + 'static>(
-        &'a self,
+        &self,
         ink: Ink,
         lead: Element<'a, N>,
         label: String,
@@ -409,7 +473,7 @@ impl App {
         st: RowState,
     ) -> Element<'a, N> {
         let tint = row_text(ink, st);
-        self.icon_named_as(CHEVRON, crate::ui::tokens::glyph(12.0), tint)
+        self.icône_as(CHEVRON, crate::ui::tokens::glyph(12.0), tint)
             .unwrap_or_else(|| {
                 text("›")
                     .font(self.font)
@@ -422,7 +486,7 @@ impl App {
     /// Lignes d'un menu construit dans le code ; `selected` : entrée choisie
     /// au clavier.
     pub(in crate::ui) fn menu_lines<'a, M: Clone, N: Clone + 'static>(
-        &'a self,
+        &self,
         ink: Ink,
         lines: &[Line<M>],
         selected: Option<usize>,

@@ -204,6 +204,7 @@ impl App {
     fn rendre_clavier_au_dialogue(&self) {
         if let Some(titre) = self
             .filechooser
+            .carte
             .as_ref()
             .map(|f| super::filechooser::window_title(&f.req))
             .filter(|_| !cfg!(test))
@@ -224,7 +225,7 @@ impl App {
                 iced::widget::operation::focus(super::search::INPUT_ID),
             ]);
         }
-        if self.filechooser.is_some() {
+        if self.filechooser.carte.is_some() {
             // Le dialogue de fichiers : sa fenêtre reprend le clavier de
             // Hyprland, son champ celui de la carte.
             self.rendre_clavier_au_dialogue();

@@ -178,11 +178,16 @@ sans choix fait, à la première installation comme sur une installation
 existante (MLG-418 ; posé une fois en entier, marque
 `dialogue-de-fichiers.defaut`) ; `gtk`, `kde` ou `none` (chaque application
 garde le sien) restent tels quels. Le socle
-`hyprdesk-portal` sert l'interface sous le nom du backend et passe chaque
-appel au démon (nom privé `today.mindlog.hyprdesk.FileChooser`), qui montre
-la carte (`src/filechooser/`, logique et service ; `src/ui/filechooser.rs`,
-fenêtre de dialogue, voir plus bas) ; démon absent ou carte non ouverte : la
-demande part à gtk.
+`hyprdesk-portal` sert l'interface sous le nom du backend et montre lui-même
+la carte, sans le démon (MLG-462) : `src/filechooser/`, logique et service ;
+`src/ui/filechooser.rs`, la carte en composant iced (`Dialogue` : demandes,
+file, touches, vue ; l'hôte fait ce qu'elle lui rend, `Sortie`) ;
+`src/portal_fichiers.rs`, son hôte dans le socle, un démon iced dans un fil
+lancé à la première demande et arrêté au repos, qui monte aussi le Coup
+d'œil, au thème du démon (`src/ui/portail_apparence.rs` : configuration,
+thème actif du moteur, polices, icônes). Démon arrêté ou en redémarrage, le
+dialogue reste celui de hyprdesk ; carte non ouverte : la demande part à
+gtk.
 Une carte à la fois : la demande d'une autre application passe à la suite,
 celle de la même application remplace la sienne ; une demande abandonnée
 (`Request.Close`, ou l'application qui quitte le bus) ferme sa carte
@@ -210,9 +215,10 @@ fichier système `hyprdesk.portal` qui la déclare vient avec le paquet ;
 Réglages et `hyprdesk doctor` disent son état.
 
 **Dialogues du portail** (cœur, `src/portal_fenetre.rs` ; pas un plugin,
-MLG-434) : chaque dialogue que hyprdesk sert pour le portail (FileChooser
-dans le démon, Wallpaper, Background, Access et AppChooser dans le socle
-`hyprdesk-portal`, et ceux à venir) est une vraie fenêtre `xdg_toplevel`, pas un calque : Hyprland
+MLG-434) : chaque dialogue que hyprdesk sert pour le portail (FileChooser,
+Wallpaper, Background, Access, AppChooser et ceux à venir, tous dans le
+socle `hyprdesk-portal` : depuis MLG-462, le dialogue de fichiers et son Coup
+d'œil ne passent plus par le démon, voir `src/portal_fichiers.rs`) est une vraie fenêtre `xdg_toplevel`, pas un calque : Hyprland
 la déplace (Alt + glisser, `movewindow`), elle flotte, porte la bordure, les
 coins et l'ombre de toute fenêtre. Classe unique `hyprdesk-dialog`, une seule
 règle de fenêtre (`règle_lua` : flottante, centrée), posée par le processus

@@ -31,7 +31,7 @@ mod hyprset;
 pub(crate) mod icons;
 mod kinetic;
 mod lens;
-mod menu;
+pub(crate) mod menu;
 mod mymfa;
 mod mymfa_fenetre;
 pub(crate) mod tokens;
@@ -40,7 +40,8 @@ pub use mymfa_fenetre::run as run_mymfa_fenetre;
 mod controls;
 mod dirstats;
 mod expose;
-mod filechooser;
+pub(crate) mod filechooser;
+mod filechooser_demon;
 mod focus;
 mod force_quit;
 pub mod install_wizard;
@@ -50,9 +51,10 @@ mod overview;
 mod panel;
 pub(crate) mod plugins;
 pub mod polkit;
+pub(crate) mod portail_apparence;
 pub mod preview;
 mod problem;
-mod quicklook;
+pub(crate) mod quicklook;
 mod quicklook_demon;
 mod screens_off;
 mod search;
@@ -388,7 +390,7 @@ fn pulse(secs: f32) -> f32 {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Fade {
+pub(crate) struct Fade {
     from: f32,
     to: f32,
     start: Instant,
@@ -643,10 +645,9 @@ pub struct App {
     force_quit: Option<force_quit::ForceQuit>,
     /// Coup d'œil ouvert (MLG-362).
     quicklook: Option<quicklook::QuickLook>,
-    /// Dialogue de fichiers hyprdesk ouvert (MLG-380).
-    filechooser: Option<filechooser::FileChooser>,
-    /// Demandes en attente derrière la carte ouverte, à la suite (MLG-424).
-    filechooser_queue: std::collections::VecDeque<filechooser::Pending>,
+    /// Dialogue de fichiers hyprdesk : la carte ouverte (MLG-380) et les
+    /// demandes en attente derrière elle (MLG-424).
+    filechooser: filechooser::Dialogue,
     /// Écran « Espaces de travail » ouvert (organisation des fenêtres).
     overview: Option<overview::Overview>,
     /// Exposé ouvert (MLG-363).
@@ -1249,8 +1250,7 @@ impl App {
             switcher: None,
             force_quit: None,
             quicklook: None,
-            filechooser: None,
-            filechooser_queue: Default::default(),
+            filechooser: Default::default(),
             overview: None,
             expose: None,
             corners: Default::default(),
@@ -2239,7 +2239,7 @@ impl App {
             || self.switcher.is_some()
             || self.force_quit.is_some()
             || self.quicklook.is_some()
-            || self.filechooser.is_some()
+            || self.filechooser.carte.is_some()
             || self.overview.is_some()
             || self.expose.is_some()
             || self.wizard.is_some()
@@ -2317,7 +2317,7 @@ impl App {
     /// en fenêtre, MLG-435) : un bureau levé n'y garde pas le clavier
     /// exclusif, qui l'empêcherait d'avoir le clavier.
     fn own_window_open(&self) -> bool {
-        self.quicklook.as_ref().is_some_and(|q| q.fenetre) || self.filechooser.is_some()
+        self.quicklook.as_ref().is_some_and(|q| q.fenetre) || self.filechooser.carte.is_some()
     }
 
     /// Mode mémorisé d'un workspace (no-desktop par défaut).
@@ -3077,7 +3077,7 @@ impl App {
             // Entrée du dialogue de fichiers (MLG-380).
             || self
                 .filechooser
-                .as_ref()
+                .carte.as_ref()
                 .is_some_and(|f| !f.opening.done(Instant::now()))
             // Entrée et sortie de l'Exposé (MLG-363).
             || self.expose_animating()
@@ -5585,7 +5585,7 @@ impl App {
             Msg::EnterRepeat(id) => {
                 if self.force_quit.as_ref().is_some_and(|f| f.win == id)
                     || self.quicklook.as_ref().is_some_and(|q| q.win == id)
-                    || self.filechooser.as_ref().is_some_and(|f| f.win == id)
+                    || self.filechooser.carte.as_ref().is_some_and(|f| f.win == id)
                 {
                     Task::none()
                 } else {
@@ -6493,6 +6493,7 @@ impl App {
                 // garde le curseur là où il l'a posé.
                 if let Some(f) = self
                     .filechooser
+                    .carte
                     .as_mut()
                     .filter(|f| f.win == id && !f.field_ready)
                 {
@@ -6579,7 +6580,7 @@ impl App {
                     };
                 }
                 // Dialogue de fichiers (MLG-380) : Entrée, Échap, flèches, Tab.
-                if self.filechooser.as_ref().is_some_and(|f| f.win == id) {
+                if self.filechooser.carte.as_ref().is_some_and(|f| f.win == id) {
                     return self.filechooser_key(&key);
                 }
                 // Exposé (MLG-363) : flèches, Entrée, frappe, Échap.
@@ -7307,7 +7308,7 @@ impl App {
         if self.quicklook.as_ref().is_some_and(|q| q.win == id) {
             return self.view_quicklook();
         }
-        if self.filechooser.as_ref().is_some_and(|f| f.win == id) {
+        if self.filechooser.carte.as_ref().is_some_and(|f| f.win == id) {
             return self.view_filechooser();
         }
         if self.overview.as_ref().is_some_and(|o| o.win == id) {
@@ -9029,7 +9030,7 @@ mod regression_tests {
         // Ouvrir.
         let (mut shown, mut answer) = ask(&mut app, 1, req(Method::Open, None));
         assert!(shown.try_recv().is_ok(), "la carte se dit ouverte");
-        let win = app.filechooser.as_ref().unwrap().win;
+        let win = app.filechooser.carte.as_ref().unwrap().win;
         assert!(app.listens_to_events());
         // Une autre application pendant la carte : à la suite, gardée par
         // hyprdesk (dite ouverte au service, pas relayée à gtk ; MLG-424).
@@ -9037,21 +9038,21 @@ mod regression_tests {
         autre.app_id = "autre".into();
         let (mut shown2, mut answer2) = ask(&mut app, 2, autre);
         assert!(shown2.try_recv().is_ok(), "gardée par hyprdesk");
-        assert_eq!(app.filechooser.as_ref().unwrap().id, 1);
-        assert_eq!(app.filechooser_queue.len(), 1);
+        assert_eq!(app.filechooser.carte.as_ref().unwrap().id, 1);
+        assert_eq!(app.filechooser.file.len(), 1);
         listed(&mut app, &dir);
         let names = |app: &App| -> Vec<String> {
-            let f = app.filechooser.as_ref().unwrap();
+            let f = app.filechooser.carte.as_ref().unwrap();
             f.shown().iter().map(|e| e.name.clone()).collect()
         };
         assert_eq!(names(&app), ["sous", "a.txt"]);
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("a".into())));
-        assert_eq!(app.filechooser.as_ref().unwrap().cursor, Some(1));
+        assert_eq!(app.filechooser.carte.as_ref().unwrap().cursor, Some(1));
         let _ = app.update_inner(Msg::Key(win, named(Named::ArrowUp)));
-        assert_eq!(app.filechooser.as_ref().unwrap().cursor, Some(0));
+        assert_eq!(app.filechooser.carte.as_ref().unwrap().cursor, Some(0));
         let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
         assert_eq!(
-            app.filechooser.as_ref().unwrap().at,
+            app.filechooser.carte.as_ref().unwrap().at,
             Location::Dir(dir.join("sous"))
         );
         listed(&mut app, &dir.join("sous"));
@@ -9062,30 +9063,31 @@ mod regression_tests {
             other => panic!("{other:?}"),
         }
         // La demande en attente s'ouvre alors ; Échap l'annule.
-        assert_eq!(app.filechooser.as_ref().map(|f| f.id), Some(2));
-        assert!(app.filechooser_queue.is_empty());
-        let win = app.filechooser.as_ref().unwrap().win;
+        assert_eq!(app.filechooser.carte.as_ref().map(|f| f.id), Some(2));
+        assert!(app.filechooser.file.is_empty());
+        let win = app.filechooser.carte.as_ref().unwrap().win;
         let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
-        assert!(app.filechooser.is_none());
+        assert!(app.filechooser.carte.is_none());
         assert!(matches!(answer2.try_recv(), Ok(Answer::Cancelled)));
 
         // Enregistrer sur un fichier qui existe : confirmation d'abord.
         let (_s, mut answer) = ask(&mut app, 3, req(Method::Save, Some("a.txt")));
-        let win = app.filechooser.as_ref().unwrap().win;
+        let win = app.filechooser.carte.as_ref().unwrap().win;
         listed(&mut app, &dir);
-        assert_eq!(app.filechooser.as_ref().unwrap().cursor, Some(1));
+        assert_eq!(app.filechooser.carte.as_ref().unwrap().cursor, Some(1));
         let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
-        assert!(app.filechooser.as_ref().unwrap().confirm.is_some());
+        assert!(app.filechooser.carte.as_ref().unwrap().confirm.is_some());
         let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
         assert!(
             app.filechooser
+                .carte
                 .as_ref()
                 .is_some_and(|f| f.confirm.is_none())
         );
         // Un nom vide est refusé, la carte le dit.
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Field(" ".into())));
         let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
-        assert!(app.filechooser.as_ref().unwrap().notice.is_some());
+        assert!(app.filechooser.carte.as_ref().unwrap().notice.is_some());
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("a.txt".into())));
         let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
         let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
@@ -9103,7 +9105,7 @@ mod regression_tests {
             other => panic!("{other:?}"),
         }
         let (_s, mut answer) = ask(&mut app, 5, req(Method::Open, None));
-        let win = app.filechooser.as_ref().unwrap().win;
+        let win = app.filechooser.carte.as_ref().unwrap().win;
         let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
         assert!(matches!(answer.try_recv(), Ok(Answer::Cancelled)));
 
@@ -9111,21 +9113,21 @@ mod regression_tests {
         // le champ reprend le clavier à sa fermeture. Ctrl + F cherche dans
         // l'index, Échap en revient.
         let (_s, mut answer) = ask(&mut app, 8, req(Method::Open, None));
-        let win = app.filechooser.as_ref().unwrap().win;
+        let win = app.filechooser.carte.as_ref().unwrap().win;
         listed(&mut app, &dir);
         let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
         let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
         // Le champ focalisé reçoit l'espace et la fenêtre la touche : il ne
         // la garde pas, la touche ouvre le Coup d'œil (MLG-434).
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Field(" ".into())));
-        assert_eq!(app.filechooser.as_ref().unwrap().field, "");
+        assert_eq!(app.filechooser.carte.as_ref().unwrap().field, "");
         let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
         assert_eq!(
             app.quicklook.as_ref().map(|q| (q.paths.len(), q.index)),
             Some((2, 1))
         );
         let _ = app.close_quicklook();
-        assert!(app.filechooser.is_some());
+        assert!(app.filechooser.carte.is_some());
         // Après un clic sur une ligne, le champ n'a plus le focus : la
         // touche seule suffit (signalé par Jacques, MLG-434).
         let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
@@ -9163,12 +9165,12 @@ mod regression_tests {
         let _ = app.update_inner(Msg::Key(win, keyboard::Key::Character("f".into())));
         let _ = app.update_inner(Msg::Modifiers(keyboard::Modifiers::default()));
         assert_eq!(
-            app.filechooser.as_ref().unwrap().at,
+            app.filechooser.carte.as_ref().unwrap().at,
             Location::Search(String::new())
         );
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("b.t".into())));
         let at = Location::Search("b.t".into());
-        assert_eq!(app.filechooser.as_ref().unwrap().at, at);
+        assert_eq!(app.filechooser.carte.as_ref().unwrap().at, at);
         let hit = crate::fileindex::index::Hit {
             path: dir.join("sous/b.txt").display().to_string(),
             name: "b.txt".into(),
@@ -9183,10 +9185,10 @@ mod regression_tests {
             error: None,
         };
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
-        assert_eq!(app.filechooser.as_ref().unwrap().cursor, Some(0));
+        assert_eq!(app.filechooser.carte.as_ref().unwrap().cursor, Some(0));
         let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
         assert_eq!(
-            app.filechooser.as_ref().unwrap().at,
+            app.filechooser.carte.as_ref().unwrap().at,
             Location::Dir(dir.clone())
         );
         let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
@@ -9195,9 +9197,9 @@ mod regression_tests {
         // L'application renonce : fermée sans réponse.
         let (_s, mut answer) = ask(&mut app, 6, req(Method::Open, None));
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Close { id: 7 })));
-        assert!(app.filechooser.is_some());
+        assert!(app.filechooser.carte.is_some());
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Close { id: 6 })));
-        assert!(app.filechooser.is_none());
+        assert!(app.filechooser.carte.is_none());
         assert!(matches!(answer.try_recv(), Err(TryRecvError::Closed)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -9231,6 +9233,7 @@ mod regression_tests {
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
         let rang = |app: &App, p: &std::path::Path| {
             app.filechooser
+                .carte
                 .as_ref()
                 .unwrap()
                 .shown()
@@ -9240,10 +9243,19 @@ mod regression_tests {
         };
         let i = rang(&app, &sous);
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Click(i)));
-        let f = |app: &App| app.filechooser.as_ref().unwrap().panel.occupation.clone();
+        let f = |app: &App| {
+            app.filechooser
+                .carte
+                .as_ref()
+                .unwrap()
+                .panel
+                .occupation
+                .clone()
+        };
         let calcul = |app: &App| f(app).and_then(|o| o.calcul.en_cours).map(|r| r.numéro);
         let n = app
             .filechooser
+            .carte
             .as_ref()
             .and_then(|f| f.panel.rendus.en_cours)
             .map(|r| r.numéro)
@@ -9312,9 +9324,9 @@ mod regression_tests {
         })));
         let l = filechooser::list(&Location::Dir(dir.clone()));
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
-        let win = app.filechooser.as_ref().unwrap().win;
+        let win = app.filechooser.carte.as_ref().unwrap().win;
         let panel = |app: &App| {
-            let f = app.filechooser.as_ref().unwrap();
+            let f = app.filechooser.carte.as_ref().unwrap();
             (f.panel.wanted, f.panel.asked.clone())
         };
         // Déplié par défaut (visible sans réglage) ; aucune ligne : rien.
@@ -9328,6 +9340,7 @@ mod regression_tests {
         assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
         let n = app
             .filechooser
+            .carte
             .as_ref()
             .and_then(|f| f.panel.rendus.en_cours)
             .map(|r| r.numéro)
@@ -9339,10 +9352,19 @@ mod regression_tests {
             n + 7,
             Box::new(a.clone()),
         )));
-        assert!(app.filechooser.as_ref().unwrap().panel.content.is_none());
+        assert!(
+            app.filechooser
+                .carte
+                .as_ref()
+                .unwrap()
+                .panel
+                .content
+                .is_none()
+        );
         let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelLoaded(n, Box::new(a))));
         assert!(
             app.filechooser
+                .carte
                 .as_ref()
                 .unwrap()
                 .panel
@@ -9357,18 +9379,27 @@ mod regression_tests {
         assert_eq!(panel(&app).1, Some(dir.join("b.txt")));
         if let Some(r) = app
             .filechooser
+            .carte
             .as_mut()
             .and_then(|f| f.panel.rendus.en_cours.as_mut())
         {
             r.début = Instant::now() - Duration::from_secs(120);
         }
         let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelTick));
-        let c = app.filechooser.as_ref().unwrap().panel.content.clone();
+        let c = app
+            .filechooser
+            .carte
+            .as_ref()
+            .unwrap()
+            .panel
+            .content
+            .clone();
         assert!(c.as_ref().is_some_and(
             |c| c.path == dir.join("b.txt") && c.note.as_deref().is_some_and(|n| !n.is_empty())
         ));
         assert!(
             app.filechooser
+                .carte
                 .as_ref()
                 .unwrap()
                 .panel
@@ -9379,7 +9410,7 @@ mod regression_tests {
 
         // La frappe garde le champ et le panneau suit la ligne qu'elle choisit.
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("a".into())));
-        assert_eq!(app.filechooser.as_ref().unwrap().field, "a");
+        assert_eq!(app.filechooser.carte.as_ref().unwrap().field, "a");
         assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Field(String::new())));
 
@@ -9419,7 +9450,7 @@ mod regression_tests {
         let _ = app.update_inner(Msg::Resized(win, iced::Size::new(900.0, 560.0)));
         assert!(!app.filechooser_panel_shown());
         ctrl_maj_p(&mut app);
-        assert!(app.filechooser.as_ref().unwrap().panel.wanted);
+        assert!(app.filechooser.carte.as_ref().unwrap().panel.wanted);
         let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::ArrowUp)));
         assert_eq!(panel(&app).1, Some(dir.join("b.txt")));
         let _ = app.update_inner(Msg::Resized(win, iced::Size::new(1200.0, 560.0)));
@@ -9455,9 +9486,9 @@ mod regression_tests {
             })));
             (shown, answer)
         };
-        let open_id = |app: &App| app.filechooser.as_ref().map(|f| f.id);
+        let open_id = |app: &App| app.filechooser.carte.as_ref().map(|f| f.id);
         let queued =
-            |app: &App| -> Vec<u64> { app.filechooser_queue.iter().map(|p| p.id).collect() };
+            |app: &App| -> Vec<u64> { app.filechooser.file.iter().map(|p| p.id).collect() };
 
         let (mut s1, mut a1) = ask(&mut app, 1, req("", ":1.10"));
         assert!(s1.try_recv().is_ok());
@@ -9467,12 +9498,12 @@ mod regression_tests {
         assert!(s2.try_recv().is_ok() && s3.try_recv().is_ok());
         assert_eq!((open_id(&app), queued(&app)), (Some(1), vec![2, 3]));
         // La même application que la carte : elle la remplace.
-        let win1 = app.filechooser.as_ref().unwrap().win;
+        let win1 = app.filechooser.carte.as_ref().unwrap().win;
         let (mut s4, mut a4) = ask(&mut app, 4, req("", ":1.10"));
         assert!(s4.try_recv().is_ok());
         assert_eq!((open_id(&app), queued(&app)), (Some(4), vec![2, 3]));
         assert!(matches!(a1.try_recv(), Err(TryRecvError::Closed)));
-        assert_ne!(app.filechooser.as_ref().unwrap().win, win1);
+        assert_ne!(app.filechooser.carte.as_ref().unwrap().win, win1);
         // La surface remplacée se ferme : rien ne change.
         let _ = app.update_inner(Msg::Closed(win1));
         assert_eq!(open_id(&app), Some(4));
@@ -9490,10 +9521,10 @@ mod regression_tests {
         assert!(matches!(a4.try_recv(), Err(TryRecvError::Closed)));
         assert_eq!((open_id(&app), queued(&app)), (Some(5), vec![]));
         // Sa surface fermée sans réponse : annulée, plus rien n'attend.
-        let win5 = app.filechooser.as_ref().unwrap().win;
+        let win5 = app.filechooser.carte.as_ref().unwrap().win;
         let _ = app.update_inner(Msg::Closed(win5));
         assert!(matches!(a5.try_recv(), Ok(Answer::Cancelled)));
-        assert!(app.filechooser.is_none());
+        assert!(app.filechooser.carte.is_none());
     }
 
     /// MLG-414 : sans filtre de l'application, la carte offre « Tous les
@@ -9522,10 +9553,10 @@ mod regression_tests {
         let l = filechooser::list(&Location::Dir(dir.clone()));
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
         let names = |app: &App| -> Vec<String> {
-            let f = app.filechooser.as_ref().unwrap();
+            let f = app.filechooser.carte.as_ref().unwrap();
             f.shown().iter().map(|e| e.name.clone()).collect()
         };
-        let f = app.filechooser.as_ref().unwrap();
+        let f = app.filechooser.carte.as_ref().unwrap();
         let offered: Vec<&str> = f.filters.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(offered.len(), 6, "{offered:?}");
         assert_eq!(offered[0], crate::i18n::tr("Tous les fichiers"));
@@ -9543,7 +9574,7 @@ mod regression_tests {
         let _ = app.update_inner(Msg::Key(win, down.clone()));
         let _ = app.update_inner(Msg::Key(win, down));
         let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::Enter)));
-        assert!(app.filechooser.is_none());
+        assert!(app.filechooser.carte.is_none());
         match answer.try_recv() {
             Ok(Answer::Chosen { paths, filter, .. }) => {
                 assert_eq!(paths, vec![dir.join("b.png")]);

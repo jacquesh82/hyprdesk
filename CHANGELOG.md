@@ -347,7 +347,18 @@ and this project adheres to
   the keyboard back, show in folder, launch an application), mounted by the
   daemon (`ui/quicklook_demon.rs`) and ready for the portal. Nothing changes
   on screen: the Quick Look and file dialog preview scenes render
-  pixel-identical.
+  pixel-identical. Third step: the portal draws the file dialog
+  itself. `hyprdesk-portal` no longer hands each FileChooser call to the
+  daemon: the card is an iced component (`ui::filechooser::Dialogue`), hosted
+  by the portal in its own thread (`src/portal_fichiers.rs`), started on the
+  first request and stopped when idle, with the same theme as the daemon
+  (settings, active theme pack, fonts, icon theme). Everything stays: filters,
+  preview pane, Space for Quick Look (now shown by the portal too, with
+  `hyprdesk-portal media-player` for videos), Ctrl+F through the file index,
+  saving with overwrite confirmation, one card at a time, a request dropped
+  by `Request.Close` or by the app leaving the bus closes its card. With the
+  daemon stopped or restarting, Ctrl+O still opens hyprdesk's dialog instead
+  of GTK's.
 - **Install and update scripts: every binary and every optional dependency,
   from one list** (MLG-442): optional dependencies now come from a single
   table, `packaging/dependances.tsv` (the feature, the package on Arch,

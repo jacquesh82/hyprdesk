@@ -90,6 +90,7 @@ pub mod portal_compte;
 pub mod portal_compte_bus;
 pub mod portal_compte_carte;
 pub mod portal_fenetre;
+pub mod portal_fichiers;
 pub mod portal_impression;
 pub mod portal_impression_bus;
 pub mod portal_impression_carte;

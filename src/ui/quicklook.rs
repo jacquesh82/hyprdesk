@@ -571,7 +571,7 @@ pub trait Apparence {
 }
 
 /// Une icône nommée de l'hôte, pour une vue de messages `M`.
-fn icône_de<'a, M: 'static>(
+pub(in crate::ui) fn icône_de<'a, M: 'static>(
     look: &dyn Apparence,
     nom: &str,
     taille: f32,

@@ -2,12 +2,10 @@
 //! `hyprdesk-portal` (MLG-384) tient [`BUS_NAME`] et sert
 //! `org.freedesktop.impl.portal.FileChooser` à [`OBJECT_PATH`], que
 //! `xdg-desktop-portal` appelle quand `file_dialog = "hyprdesk"`
-//! ([`servir_au_socle`]). Le socle ne dessine rien : il passe chaque appel
-//! tel quel au démon, qui sert la même interface sous le nom privé
-//! [`UI_BUS_NAME`](super::UI_BUS_NAME) ([`start`]), et à gtk si le démon ne
-//! répond pas.
+//! ([`servir_au_socle`]). Le socle montre lui-même la carte (MLG-462,
+//! `portal_fichiers`), sans le démon.
 //!
-//! Chaque appel, dans le démon :
+//! Chaque appel :
 //!
 //! 1. publie l'objet `org.freedesktop.impl.portal.Request` au chemin
 //!    `handle` reçu (sa méthode `Close` : l'application renonce ; le socle
@@ -515,12 +513,15 @@ pub async fn start(
 }
 
 /// Le socle `hyprdesk-portal` sert le dialogue sous le nom du backend
-/// (qu'il prend lui-même) : chaque appel passe à la carte du démon
-/// ([`UI_BUS_NAME`](super::UI_BUS_NAME)), à gtk sans elle.
-pub async fn servir_au_socle(conn: &zbus::Connection) -> zbus::Result<()> {
+/// (qu'il prend lui-même) : chaque demande va à `ui`, l'hôte du dialogue du
+/// socle (`portal_fichiers`, MLG-462), et à gtk si la carte ne s'ouvre pas.
+pub async fn servir_au_socle(
+    conn: &zbus::Connection,
+    ui: mpsc::UnboundedSender<Event>,
+) -> zbus::Result<()> {
     let chooser = Chooser {
-        broker: Broker::new(None),
-        via: Some(super::UI_BUS_NAME),
+        broker: Broker::new(Some(ui)),
+        via: None,
     };
     conn.object_server().at(OBJECT_PATH, chooser).await?;
     Ok(())
@@ -811,15 +812,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
-    async fn le_socle_passe_au_demon() {
-        // Le démon sous son nom privé ; sa carte annule.
-        let demon = zbus::Connection::session().await.unwrap();
+    async fn le_socle_sert_la_carte() {
+        // L'hôte du dialogue du socle (MLG-462), sans démon : sa carte annule.
         let (tx, mut rx) = mpsc::unbounded_channel();
-        assert!(
-            start(&demon, Some(tx), crate::filechooser::UI_BUS_NAME)
-                .await
-                .unwrap()
-        );
         tokio::spawn(async move {
             while let Some(ev) = rx.recv().await {
                 if let Event::Ask { reply, .. } = ev {
@@ -830,7 +825,7 @@ mod tests {
         });
         // Le socle sous le nom du backend.
         let socle = zbus::Connection::session().await.unwrap();
-        servir_au_socle(&socle).await.unwrap();
+        servir_au_socle(&socle, tx).await.unwrap();
         assert_eq!(
             crate::portal_socle::prendre_le_nom(&socle).await.unwrap(),
             zbus::fdo::RequestNameReply::PrimaryOwner
@@ -869,20 +864,14 @@ mod tests {
         // activerait `xdg-desktop-portal-gtk`.
     }
 
-    /// MLG-424 : la demande abandonnée ferme la carte, à travers le socle —
-    /// `Request.Close` du portail transmis au démon, départ de l'application
+    /// MLG-424 : la demande abandonnée ferme la carte du socle —
+    /// `Request.Close` du portail transmis à l'hôte du dialogue, départ de l'application
     /// du bus (déjà partie, ou en cours de demande). Réponse « autre »
     /// chaque fois ; la carte ne relaie jamais à gtk (elle se dit ouverte).
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
     async fn abandon_sur_le_bus() {
-        let demon = zbus::Connection::session().await.unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel();
-        assert!(
-            start(&demon, Some(tx), crate::filechooser::UI_BUS_NAME)
-                .await
-                .unwrap()
-        );
         let (asked_tx, mut asked) = mpsc::unbounded_channel();
         let (closed_tx, mut closed) = mpsc::unbounded_channel();
         tokio::spawn(async move {
@@ -901,7 +890,7 @@ mod tests {
             }
         });
         let socle = zbus::Connection::session().await.unwrap();
-        servir_au_socle(&socle).await.unwrap();
+        servir_au_socle(&socle, tx).await.unwrap();
         crate::portal_socle::prendre_le_nom(&socle).await.unwrap();
         let portal = zbus::Connection::session().await.unwrap();
         let handle_of = |c: &zbus::Connection| {
@@ -940,7 +929,7 @@ mod tests {
                 .unwrap()
         }
 
-        // `Request.Close` du portail au socle : la carte du démon se ferme.
+        // `Request.Close` du portail au socle : la carte se ferme.
         let app = zbus::Connection::session().await.unwrap();
         let h = handle_of(&app);
         let call = open(h.clone());

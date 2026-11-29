@@ -183,9 +183,10 @@ remembered (`$XDG_STATE_HOME/hyprdesk/file-dialog-preview`); a window
 narrower than 1020 px folds it by itself without changing that choice.
 
 **Portal dialogs** (core, `src/portal_fenetre.rs`; not a plugin, MLG-434):
-every dialog hyprdesk serves for the portal (FileChooser in the daemon,
-Wallpaper, Background, Access and AppChooser in the `hyprdesk-portal` host,
-and those to come) is a real `xdg_toplevel` window, not a layer: Hyprland moves it (Alt + drag,
+every dialog hyprdesk serves for the portal (FileChooser, Wallpaper,
+Background, Access, AppChooser and those to come, all in the
+`hyprdesk-portal` host: since MLG-462 the file dialog and its Quick Look no
+longer go through the daemon, see `src/portal_fichiers.rs`) is a real `xdg_toplevel` window, not a layer: Hyprland moves it (Alt + drag,
 `movewindow`), it floats and gets the border, corners and shadow of any
 window. One class, `hyprdesk-dialog`, one window rule (`règle_lua`:
 floating, centered), set by the process that opens the dialog. It is

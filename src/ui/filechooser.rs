@@ -1,9 +1,8 @@
-//! Dialogue de fichiers hyprdesk (MLG-380), côté démon : la carte qui répond
-//! aux demandes `OpenFile`, `SaveFile` et `SaveFiles` du portail.
+//! Dialogue de fichiers hyprdesk (MLG-380) : la carte qui répond aux
+//! demandes `OpenFile`, `SaveFile` et `SaveFiles` du portail, en composant
+//! iced ([`Dialogue`], MLG-462) que le socle `hyprdesk-portal` monte
+//! (`portal_fichiers`) et que le démon garde pour ses aperçus.
 //!
-//! Le démon tient le nom privé [`UI_BUS_NAME`](crate::filechooser::UI_BUS_NAME)
-//! et y sert la même interface `org.freedesktop.impl.portal.FileChooser` que
-//! le socle (`hyprdesk-portal`, MLG-384), qui lui passe l'appel tel quel.
 //! Chaque demande ouvre une carte du calque overlay, centrée, clavier
 //! exclusif, matière des menus du thème : barre latérale (dossier
 //! personnel, Récents, signets partagés avec GTK, volumes, l'ordinateur),
@@ -28,7 +27,8 @@ use iced::widget::{button, checkbox, column, container, pick_list, row, scrollab
 use iced::window::Id;
 use iced::{Alignment, Border, Color, Element, Length, Shadow, Task, Vector};
 
-use super::{App, Fade, Msg, color};
+use super::quicklook::{Apparence, icône_de};
+use super::{Fade, color};
 use crate::filechooser::bus::{self, Answer, Event, Responder};
 use crate::filechooser::{self as fc, Choice, Entry, Method, NameError, Request};
 use crate::ui::tokens::Shown as _;
@@ -277,6 +277,8 @@ pub enum FcMsg {
     PanelOccupation(u64, Option<std::sync::Arc<crate::dirstats::Stats>>),
     /// « Rafraîchir » l'occupation du dossier choisi.
     PanelRafraîchir,
+    /// Rien à faire (une tâche sans suite).
+    Rien,
 }
 
 /// Un filtre du menu (son indice et son nom).
@@ -877,24 +879,151 @@ pub struct Pending {
     reply: Responder,
 }
 
-impl App {
+/// Icônes nommées que la carte montre, résolues par l'hôte à l'ouverture.
+const ICÔNES: &[&str] = &[
+    "user-home",
+    "document-open-recent",
+    "folder",
+    "drive-removable-media",
+    "drive-harddisk",
+    "image-x-generic",
+    "audio-x-generic",
+    "video-x-generic",
+    "application-pdf",
+    "text-x-generic",
+];
+
+/// Ce que la carte demande à son hôte (le socle du portail, le démon pour
+/// ses aperçus) : ce qu'elle ne fait pas elle-même.
+#[derive(Debug)]
+pub enum Sortie {
+    /// Ouvrir la fenêtre de la carte (vraie fenêtre de dialogue, MLG-434).
+    Ouvrir {
+        settings: iced_layershell::actions::IcedXdgWindowSettings,
+        id: Id,
+    },
+    /// Le Coup d'œil sur ces lignes, centré sur le dialogue : ouvert, ou
+    /// repris s'il l'est déjà (il suit la ligne choisie).
+    CoupDOeil {
+        paths: Vec<PathBuf>,
+        at: usize,
+        ancre: crate::portal_fenetre::Ancre,
+    },
+    /// Refermer le Coup d'œil (Espace de nouveau, autre carte).
+    FermerCoupDOeil,
+    /// Résoudre ces icônes nommées (thème d'icônes de l'hôte).
+    Icônes(Vec<&'static str>),
+}
+
+/// Ce que l'hôte dit à la carte pour décider, à chaque message.
+#[derive(Debug, Clone, Default)]
+pub struct Contexte {
+    pub icon_theme: Option<String>,
+    /// Réglage de l'index des fichiers (Ctrl + F le démarre s'il manque).
+    pub index: crate::fileindex::IndexConfig,
+    pub mods: iced::keyboard::Modifiers,
+    /// Largeur de la fenêtre de la carte, si Hyprland l'a dite.
+    pub largeur: Option<f32>,
+    /// Un Coup d'œil est ouvert (Espace le referme, les flèches le font
+    /// suivre).
+    pub coup_d_oeil: bool,
+}
+
+/// Le dialogue de fichiers en composant iced (MLG-462) : la carte ouverte,
+/// les demandes en attente derrière elle (une carte à la fois, MLG-424),
+/// ses messages, ses touches et sa vue. L'hôte lui passe les demandes du
+/// service (`FcMsg::Bus`), son contexte, et fait ce qu'elle lui rend
+/// ([`Dialogue::sorties`]).
+#[derive(Default)]
+pub struct Dialogue {
+    pub carte: Option<FileChooser>,
+    pub file: std::collections::VecDeque<Pending>,
+    ctx: Contexte,
+    sorties: Vec<Sortie>,
+}
+
+impl Dialogue {
+    /// Un message de la carte (ou du service), dans ce contexte.
+    pub fn update(&mut self, m: FcMsg, ctx: Contexte) -> Task<FcMsg> {
+        self.ctx = ctx;
+        self.filechooser_update(m)
+    }
+
+    /// Une touche dans la fenêtre de la carte.
+    pub fn touche(&mut self, key: &iced::keyboard::Key, ctx: Contexte) -> Task<FcMsg> {
+        self.ctx = ctx;
+        self.filechooser_key(key)
+    }
+
+    /// Le contexte a changé sans message (fenêtre redimensionnée) : le
+    /// panneau d'aperçu suit.
+    pub fn suivre(&mut self, ctx: Contexte) -> Task<FcMsg> {
+        self.ctx = ctx;
+        self.filechooser_panel_follow()
+    }
+
+    /// La fenêtre `id` s'est fermée : si c'est la carte, annulé, et la
+    /// suivante s'ouvre (`None` : une autre fenêtre).
+    pub fn fermée(&mut self, id: Id, ctx: Contexte) -> Option<Task<FcMsg>> {
+        self.ctx = ctx;
+        self.filechooser_closed(id)
+    }
+
+    /// Ce que l'hôte doit faire, depuis le dernier appel.
+    pub fn sorties(&mut self) -> Vec<Sortie> {
+        std::mem::take(&mut self.sorties)
+    }
+
+    /// Le titre de la fenêtre de la carte, si `id` est la sienne.
+    pub fn titre(&self, id: Id) -> Option<String> {
+        self.carte
+            .as_ref()
+            .filter(|f| f.win == id)
+            .map(|f| window_title(&f.req))
+    }
+
+    /// La fenêtre de la carte ouverte.
+    pub fn fenêtre(&self) -> Option<Id> {
+        self.carte.as_ref().map(|f| f.win)
+    }
+
+    /// Le panneau d'aperçu anime-t-il (horloge `FcMsg::PanelTick`) ?
+    pub fn animé(&self, largeur: Option<f32>) -> bool {
+        self.carte.as_ref().is_some_and(|f| {
+            panel_shown(f.panel.wanted, largeur)
+                && (f.panel.rendus.en_cours.is_some()
+                    || f.panel
+                        .occupation
+                        .as_ref()
+                        .is_some_and(|o| o.calcul.en_cours.is_some())
+                    || !f.panel.fade.done(Instant::now()))
+        })
+    }
+
+    fn sortir(&mut self, s: Sortie) -> Task<FcMsg> {
+        self.sorties.push(s);
+        Task::none()
+    }
+}
+
+impl Dialogue {
     /// Une demande du service : la carte s'ouvre. Une seule carte à la fois
     /// (MLG-424) : une demande de la même application remplace la sienne
     /// (l'ancienne finit « autre »), celle d'une autre passe à la suite. Le
     /// repli sur gtk ne vaut que sans interface.
-    pub(super) fn filechooser_bus(&mut self, ev: Event) -> Task<Msg> {
+    pub(crate) fn filechooser_bus(&mut self, ev: Event) -> Task<FcMsg> {
         match ev {
             Event::Ask { id, req, reply } => {
                 // Dite ouverte tout de suite : le service ne la relaie pas.
                 reply.shown();
-                if let Some(open) = self.filechooser.as_ref() {
+                if let Some(open) = self.carte.as_ref() {
                     if open.req.same_caller(&req) {
                         tracing::info!(
                             "dialogue de fichiers : demande {id} ({}) remplace la {}",
                             req.app_id,
                             open.id
                         );
-                        let Some(old) = self.filechooser.take() else {
+                        let Some(old) = self.carte.take() else {
                             return Task::none();
                         };
                         // Lâchée sans réponse : « autre » pour l'application.
@@ -904,16 +1033,16 @@ impl App {
                     }
                     let pending = Pending { id, req, reply };
                     match self
-                        .filechooser_queue
+                        .file
                         .iter()
                         .position(|p| p.req.same_caller(&pending.req))
                     {
-                        Some(i) => self.filechooser_queue[i] = pending,
-                        None => self.filechooser_queue.push_back(pending),
+                        Some(i) => self.file[i] = pending,
+                        None => self.file.push_back(pending),
                     }
                     tracing::info!(
                         "dialogue de fichiers : demande {id} à la suite ({} en attente)",
-                        self.filechooser_queue.len()
+                        self.file.len()
                     );
                     return Task::none();
                 }
@@ -921,8 +1050,8 @@ impl App {
             }
             Event::Close { id } => {
                 // En attente : retirée sans réponse (le service a répondu).
-                self.filechooser_queue.retain(|p| p.id != id);
-                match self.filechooser.take() {
+                self.file.retain(|p| p.id != id);
+                match self.carte.take() {
                     // L'application renonce : la carte se ferme sans réponse
                     // (le service a déjà répondu « autre ») ; la suivante
                     // s'ouvre.
@@ -930,7 +1059,7 @@ impl App {
                         Task::batch([iced::window::close(f.win), self.filechooser_next()])
                     }
                     other => {
-                        self.filechooser = other;
+                        self.carte = other;
                         Task::none()
                     }
                 }
@@ -939,18 +1068,18 @@ impl App {
     }
 
     /// La carte suivante, s'il y a une demande en attente.
-    fn filechooser_next(&mut self) -> Task<Msg> {
-        if self.filechooser.is_some() {
+    fn filechooser_next(&mut self) -> Task<FcMsg> {
+        if self.carte.is_some() {
             return Task::none();
         }
-        match self.filechooser_queue.pop_front() {
+        match self.file.pop_front() {
             Some(p) => self.filechooser_open(p.id, p.req, p.reply),
             None => Task::none(),
         }
     }
 
     /// Ouvre la carte d'une demande.
-    fn filechooser_open(&mut self, id: u64, req: Box<Request>, reply: Responder) -> Task<Msg> {
+    fn filechooser_open(&mut self, id: u64, req: Box<Request>, reply: Responder) -> Task<FcMsg> {
         let home = home();
         let roots = crate::filedialog::Roots::from_env();
         let places = places(
@@ -978,40 +1107,25 @@ impl App {
             app_id: req.app_id.clone(),
             pid: None,
         };
-        std::thread::spawn(move || {
-            crate::portal_fenetre::poser_règle();
-            crate::portal_fenetre::centrer(&titre, taille, &qui);
-        });
+        if !cfg!(test) {
+            std::thread::spawn(move || {
+                crate::portal_fenetre::poser_règle();
+                crate::portal_fenetre::centrer(&titre, taille, &qui);
+            });
+        }
         reply.shown();
-        self.filechooser = Some(FileChooser::new(win, id, *req, reply, places));
-        let icons: Vec<Task<Msg>> = [
-            "user-home",
-            "document-open-recent",
-            "folder",
-            "drive-removable-media",
-            "drive-harddisk",
-            "image-x-generic",
-            "audio-x-generic",
-            "video-x-generic",
-            "application-pdf",
-            "text-x-generic",
-        ]
-        .iter()
-        .map(|n| self.want_icon(n))
-        .collect();
+        self.carte = Some(FileChooser::new(win, id, *req, reply, places));
+        self.sorties.push(Sortie::FermerCoupDOeil);
+        self.sorties.push(Sortie::Ouvrir { settings, id: win });
+        self.sorties.push(Sortie::Icônes(ICÔNES.to_vec()));
         Task::batch([
-            self.close_switcher(),
-            self.close_force_quit(),
-            self.close_quicklook(),
-            Task::done(Msg::NewBaseWindow { settings, id: win }),
             self.filechooser_load(),
             iced::widget::operation::focus(INPUT_ID),
-            Task::batch(icons),
         ])
     }
 
-    fn filechooser_load(&mut self) -> Task<Msg> {
-        let Some(f) = self.filechooser.as_mut() else {
+    fn filechooser_load(&mut self) -> Task<FcMsg> {
+        let Some(f) = self.carte.as_mut() else {
             return Task::none();
         };
         f.loading = true;
@@ -1019,23 +1133,23 @@ impl App {
         Task::perform(
             async move { tokio::task::spawn_blocking(move || list(&at)).await.ok() },
             |l| match l {
-                Some(l) => Msg::FileChooser(FcMsg::Listed(Box::new(l))),
-                None => Msg::Noop,
+                Some(l) => FcMsg::Listed(Box::new(l)),
+                None => FcMsg::Rien,
             },
         )
     }
 
     /// Vignettes des images montrées, lues par paquets hors du fil de
     /// l'interface (les premières lignes d'abord).
-    fn filechooser_thumbs(&mut self) -> Task<Msg> {
-        let Some(f) = self.filechooser.as_ref() else {
+    fn filechooser_thumbs(&mut self) -> Task<FcMsg> {
+        let Some(f) = self.carte.as_ref() else {
             return Task::none();
         };
         let todo: Vec<PathBuf> = thumb_candidates(&f.shown())
             .into_iter()
             .filter(|p| !f.thumbs.contains_key(p))
             .collect();
-        let tasks: Vec<Task<Msg>> = todo
+        let tasks: Vec<Task<FcMsg>> = todo
             .chunks(16)
             .map(|chunk| {
                 let (chunk, at) = (chunk.to_vec(), f.at.clone());
@@ -1050,7 +1164,7 @@ impl App {
                         .await
                         .unwrap_or_default()
                     },
-                    move |v| Msg::FileChooser(FcMsg::Thumbs(at.clone(), v)),
+                    move |v| FcMsg::Thumbs(at.clone(), v),
                 )
             })
             .collect();
@@ -1059,9 +1173,9 @@ impl App {
 
     /// Interroge l'index des fichiers (démarré s'il manque, comme `:f`) pour
     /// la recherche en cours ; la réponse revient en `Listed`.
-    fn filechooser_search(&mut self) -> Task<Msg> {
-        let reglage = crate::fileindex::IndexConfig::depuis_general(&self.cfg.general);
-        let Some(f) = self.filechooser.as_mut() else {
+    fn filechooser_search(&mut self) -> Task<FcMsg> {
+        let reglage = self.ctx.index.clone();
+        let Some(f) = self.carte.as_mut() else {
             return Task::none();
         };
         let Location::Search(q) = f.at.clone() else {
@@ -1109,15 +1223,15 @@ impl App {
                 .ok()
             },
             |l| match l {
-                Some(l) => Msg::FileChooser(FcMsg::Listed(Box::new(l))),
-                None => Msg::Noop,
+                Some(l) => FcMsg::Listed(Box::new(l)),
+                None => FcMsg::Rien,
             },
         )
     }
 
     /// Répond et ferme la carte.
-    fn filechooser_answer(&mut self, a: Answer) -> Task<Msg> {
-        match self.filechooser.take() {
+    fn filechooser_answer(&mut self, a: Answer) -> Task<FcMsg> {
+        match self.carte.take() {
             Some(f) => {
                 f.reply.send(a);
                 Task::batch([iced::window::close(f.win), self.filechooser_next()])
@@ -1128,9 +1242,9 @@ impl App {
 
     /// La surface de la carte s'est fermée sans réponse : annulé, et la
     /// suivante s'ouvre. `None` : pas la surface de la carte.
-    pub(super) fn filechooser_closed(&mut self, id: Id) -> Option<Task<Msg>> {
-        if self.filechooser.as_ref().is_some_and(|f| f.win == id) {
-            if let Some(f) = self.filechooser.take() {
+    pub(crate) fn filechooser_closed(&mut self, id: Id) -> Option<Task<FcMsg>> {
+        if self.carte.as_ref().is_some_and(|f| f.win == id) {
+            if let Some(f) = self.carte.take() {
                 f.reply.send(Answer::Cancelled);
             }
             return Some(self.filechooser_next());
@@ -1138,9 +1252,9 @@ impl App {
         None
     }
 
-    fn filechooser_scroll(&mut self) -> Task<Msg> {
+    fn filechooser_scroll(&mut self) -> Task<FcMsg> {
         use iced::widget::operation::{AbsoluteOffset, scroll_to};
-        let Some(f) = self.filechooser.as_mut() else {
+        let Some(f) = self.carte.as_mut() else {
             return Task::none();
         };
         let Some(i) = f.cursor else {
@@ -1154,11 +1268,11 @@ impl App {
         scroll_to(LIST_ID, AbsoluteOffset { x: 0.0, y: to })
     }
 
-    fn filechooser_act(&mut self, act: Act) -> Task<Msg> {
+    fn filechooser_act(&mut self, act: Act) -> Task<FcMsg> {
         match act {
             Act::Go(p) => self.filechooser_update(FcMsg::Go(Location::Dir(p))),
             Act::Answer(paths) => {
-                let Some(f) = self.filechooser.as_ref() else {
+                let Some(f) = self.carte.as_ref() else {
                     return Task::none();
                 };
                 let a = Answer::Chosen {
@@ -1169,13 +1283,13 @@ impl App {
                 self.filechooser_answer(a)
             }
             Act::Confirm(paths) => {
-                if let Some(f) = self.filechooser.as_mut() {
+                if let Some(f) = self.carte.as_mut() {
                     f.confirm = Some(paths);
                 }
                 Task::none()
             }
             Act::Notice(n) => {
-                if let Some(f) = self.filechooser.as_mut() {
+                if let Some(f) = self.carte.as_mut() {
                     f.notice = Some(n);
                 }
                 Task::none()
@@ -1186,32 +1300,32 @@ impl App {
 
     /// Un message de la carte ; le panneau d'aperçu suit ensuite la ligne
     /// choisie, quel que soit le geste qui l'a changée (MLG-415).
-    pub(super) fn filechooser_update(&mut self, m: FcMsg) -> Task<Msg> {
+    pub(crate) fn filechooser_update(&mut self, m: FcMsg) -> Task<FcMsg> {
         let t = self.filechooser_step(m);
         Task::batch([t, self.filechooser_panel_follow()])
     }
 
     /// Largeur de la fenêtre du dialogue, si Hyprland l'a déjà dite.
     fn filechooser_window_w(&self) -> Option<f32> {
-        let f = self.filechooser.as_ref()?;
-        self.sizes.get(&f.win).map(|s| s.width)
+        self.carte.as_ref()?;
+        self.ctx.largeur
     }
 
     /// Le panneau d'aperçu est-il montré (voulu, fenêtre assez large) ?
-    pub(super) fn filechooser_panel_shown(&self) -> bool {
-        self.filechooser
+    pub(crate) fn filechooser_panel_shown(&self) -> bool {
+        self.carte
             .as_ref()
             .is_some_and(|f| panel_shown(f.panel.wanted, self.filechooser_window_w()))
     }
 
     /// Le panneau suit la ligne choisie : un rendu nouveau si elle a changé
     /// (le précédent devient périmé, son outil est tué), rien s'il est replié.
-    pub(super) fn filechooser_panel_follow(&mut self) -> Task<Msg> {
+    pub(crate) fn filechooser_panel_follow(&mut self) -> Task<FcMsg> {
         if !self.filechooser_panel_shown() {
             return Task::none();
         }
-        let theme = self.cfg.general.icon_theme.clone();
-        let Some(f) = self.filechooser.as_mut() else {
+        let theme = self.ctx.icon_theme.clone();
+        let Some(f) = self.carte.as_mut() else {
             return Task::none();
         };
         let target = f.panel_target();
@@ -1247,8 +1361,8 @@ impl App {
                 .ok()
             },
             move |c| match c {
-                Some(c) => Msg::FileChooser(FcMsg::PanelLoaded(n, Box::new(c))),
-                None => Msg::Noop,
+                Some(c) => FcMsg::PanelLoaded(n, Box::new(c)),
+                None => FcMsg::Rien,
             },
         )
     }
@@ -1256,9 +1370,9 @@ impl App {
     /// Calcule l'occupation du dossier choisi (MLG-417), hors du fil de
     /// l'interface, gardée ensuite en cache ; abandonnée avec la génération
     /// du panneau (autre ligne, repli, fermeture). Rien s'il en court déjà un.
-    fn filechooser_occupation(&mut self) -> Task<Msg> {
+    fn filechooser_occupation(&mut self) -> Task<FcMsg> {
         let Some(o) = self
-            .filechooser
+            .carte
             .as_mut()
             .and_then(|f| f.panel.occupation.as_mut())
         else {
@@ -1272,33 +1386,19 @@ impl App {
             o.root.clone(),
             n,
             move || PANEL_GEN.load(std::sync::atomic::Ordering::SeqCst) == g,
-            |n, st| Msg::FileChooser(FcMsg::PanelOccupation(n, st)),
+            FcMsg::PanelOccupation,
         )
     }
 
-    /// L'horloge du panneau tourne : un rendu en cours (seuil, animation de
-    /// l'indicateur, délai) ou le fondu du dépli.
-    pub(super) fn filechooser_panel_animating(&self) -> bool {
-        self.filechooser_panel_shown()
-            && self.filechooser.as_ref().is_some_and(|f| {
-                f.panel.rendus.en_cours.is_some()
-                    || f.panel
-                        .occupation
-                        .as_ref()
-                        .is_some_and(|o| o.calcul.en_cours.is_some())
-                    || !f.panel.fade.done(Instant::now())
-            })
-    }
-
-    fn filechooser_step(&mut self, m: FcMsg) -> Task<Msg> {
+    fn filechooser_step(&mut self, m: FcMsg) -> Task<FcMsg> {
         if let FcMsg::Bus(ev) = m {
             return self.filechooser_bus(ev);
         }
-        let Some(f) = self.filechooser.as_mut() else {
+        let Some(f) = self.carte.as_mut() else {
             return Task::none();
         };
         match m {
-            FcMsg::Bus(_) => Task::none(),
+            FcMsg::Bus(_) | FcMsg::Rien => Task::none(),
             FcMsg::Listed(l) => {
                 if l.at == f.at {
                     f.entries = l.entries;
@@ -1385,7 +1485,7 @@ impl App {
                     return self.filechooser_act(act);
                 }
                 f.last_click = Some((i, now));
-                if f.req.multiple && self.mods.control() {
+                if f.req.multiple && self.ctx.mods.control() {
                     if !f.picked.remove(&e.path) {
                         f.picked.insert(e.path.clone());
                     }
@@ -1483,8 +1583,8 @@ impl App {
             // Espace : le Coup d'œil, centré sur la fenêtre du dialogue ; déjà
             // ouvert (le dialogue a repris le clavier), Espace le referme.
             FcMsg::QuickLook => {
-                if self.quicklook.is_some() {
-                    return self.close_quicklook();
+                if self.ctx.coup_d_oeil {
+                    return self.sortir(Sortie::FermerCoupDOeil);
                 }
                 let shown = f.shown();
                 if shown.is_empty() {
@@ -1493,15 +1593,12 @@ impl App {
                 let paths: Vec<PathBuf> = shown.iter().map(|e| e.path.clone()).collect();
                 let at = f.cursor.unwrap_or(0);
                 let ancre = crate::portal_fenetre::Ancre::Dialogue(window_title(&f.req));
-                self.quicklook_open(paths, at, ancre)
+                self.sortir(Sortie::CoupDOeil { paths, at, ancre })
             }
             FcMsg::TogglePanel => {
                 // Fenêtre trop étroite : le panneau est replié par elle, le
                 // bouton grisé le dit ; le choix retenu ne change pas.
-                let narrow = self
-                    .sizes
-                    .get(&f.win)
-                    .is_some_and(|s| s.width < PANEL_MIN_WINDOW);
+                let narrow = self.ctx.largeur.is_some_and(|w| w < PANEL_MIN_WINDOW);
                 if narrow {
                     return Task::none();
                 }
@@ -1562,7 +1659,7 @@ impl App {
                         "Aperçu abandonné : le rendu a dépassé {s} s.",
                         s = gone.étape.délai().as_secs()
                     );
-                    let theme = self.cfg.general.icon_theme.as_deref();
+                    let theme = self.ctx.icon_theme.as_deref();
                     f.panel.content = Some(super::quicklook::fiche(&path, theme, note));
                 }
                 Task::none()
@@ -1598,17 +1695,17 @@ impl App {
     /// Ctrl + L va au champ, Ctrl + A retient tout en choix multiple.
     /// Ctrl + Maj + P replie ou déplie le panneau d'aperçu (MLG-415, comme
     /// Maj + Cmd + P dans le Finder) ; le panneau suit ensuite la ligne.
-    pub(super) fn filechooser_key(&mut self, key: &iced::keyboard::Key) -> Task<Msg> {
+    pub(crate) fn filechooser_key(&mut self, key: &iced::keyboard::Key) -> Task<FcMsg> {
         let t = self.filechooser_key_step(key);
         Task::batch([t, self.filechooser_panel_follow()])
     }
 
-    fn filechooser_key_step(&mut self, key: &iced::keyboard::Key) -> Task<Msg> {
+    fn filechooser_key_step(&mut self, key: &iced::keyboard::Key) -> Task<FcMsg> {
         use iced::keyboard::{Key, key::Named};
-        let Some(f) = self.filechooser.as_mut() else {
+        let Some(f) = self.carte.as_mut() else {
             return Task::none();
         };
-        let (ctrl, alt) = (self.mods.control(), self.mods.alt());
+        let (ctrl, alt) = (self.ctx.mods.control(), self.ctx.mods.alt());
         match key {
             Key::Named(Named::Escape) if f.confirm.is_some() => {
                 self.filechooser_update(FcMsg::Confirm(false))
@@ -1658,7 +1755,7 @@ impl App {
                     _ => {}
                 }
                 // Coup d'œil ouvert : il suit la ligne choisie, à sa place.
-                let follow = self.quicklook.is_some().then(|| {
+                let follow = self.ctx.coup_d_oeil.then(|| {
                     let paths: Vec<PathBuf> = f.shown().iter().map(|e| e.path.clone()).collect();
                     let ancre = crate::portal_fenetre::Ancre::Dialogue(window_title(&f.req));
                     (paths, ancre)
@@ -1666,7 +1763,11 @@ impl App {
                 match follow {
                     Some((paths, ancre)) => Task::batch([
                         self.filechooser_scroll(),
-                        self.quicklook_open(paths, to, ancre),
+                        self.sortir(Sortie::CoupDOeil {
+                            paths,
+                            at: to,
+                            ancre,
+                        }),
                     ]),
                     None => self.filechooser_scroll(),
                 }
@@ -1717,7 +1818,7 @@ impl App {
                 Task::batch([self.filechooser_update(FcMsg::Field(out)), caret])
             }
             Key::Character(c)
-                if ctrl && self.mods.shift() && c.as_str().eq_ignore_ascii_case("p") =>
+                if ctrl && self.ctx.mods.shift() && c.as_str().eq_ignore_ascii_case("p") =>
             {
                 self.filechooser_update(FcMsg::TogglePanel)
             }
@@ -1745,28 +1846,21 @@ impl App {
             _ => Task::none(),
         }
     }
+}
 
-    /// Titre de la fenêtre du dialogue (aucun pour les autres surfaces).
-    pub(in crate::ui) fn filechooser_title(&self, id: Id) -> Option<String> {
-        self.filechooser
-            .as_ref()
-            .filter(|f| f.win == id)
-            .map(|f| window_title(&f.req))
-    }
-
-    /// La fenêtre du dialogue (MLG-434) : la carte seule, qui la remplit.
-    pub(in crate::ui) fn view_filechooser(&self) -> Element<'_, Msg> {
-        self.filechooser_card(false)
-    }
-
-    /// L'aperçu (`hyprdesk preview`) : la carte encadrée comme la fenêtre
-    /// l'est par Hyprland (coins, bordure, ombre), centrée dans sa scène.
-    pub(in crate::ui) fn view_filechooser_framed(&self) -> Element<'_, Msg> {
-        self.filechooser_card(true)
-    }
-
-    fn filechooser_card(&self, framed: bool) -> Element<'_, Msg> {
-        let Some(f) = &self.filechooser else {
+impl Dialogue {
+    /// La carte ; `framed` : encadrée comme la fenêtre l'est par Hyprland
+    /// (l'aperçu), sinon elle remplit sa fenêtre. `largeur` : celle de la
+    /// fenêtre, si Hyprland l'a dite (le panneau se replie en dessous de
+    /// [`PANEL_MIN_WINDOW`]).
+    pub fn vue<'a>(
+        &'a self,
+        look: &dyn Apparence,
+        largeur: Option<f32>,
+        framed: bool,
+    ) -> Element<'a, FcMsg> {
+        let font = look.police();
+        let Some(f) = &self.carte else {
             return Space::new().into();
         };
         // En fenêtre, l'entrée est celle de Hyprland : pas de fondu ici.
@@ -1775,7 +1869,7 @@ impl App {
         } else {
             1.0
         };
-        let th = &self.cfg.general.theme;
+        let th = look.thème();
         let fg = color(th.fg, a);
         let dim = Color { a: 0.6 * a, ..fg };
         let faint = Color { a: 0.12 * a, ..fg };
@@ -1786,7 +1880,7 @@ impl App {
         );
         let ts = crate::ui::tokens::ts;
         let home = home();
-        let wrap = |m: FcMsg| Msg::FileChooser(m);
+        let wrap = |m: FcMsg| m;
 
         // Tête : titre de la demande, l'application qui demande.
         let title = if f.req.title.trim().is_empty() {
@@ -1796,7 +1890,7 @@ impl App {
         };
         let mut head = row![
             text(title)
-                .font(self.title_font())
+                .font(look.police_titre())
                 .size(ts(15.0))
                 .color(fg)
                 .width(Length::Fill)
@@ -1807,7 +1901,7 @@ impl App {
         if !f.req.app_id.is_empty() {
             head = head.push(
                 text(f.req.app_id.clone())
-                    .font(self.font)
+                    .font(font)
                     .size(ts(12.0))
                     .color(dim),
             );
@@ -1816,14 +1910,14 @@ impl App {
         // Champ : le nom à enregistrer, ou un chemin (ou un début de nom) à
         // l'ouverture. Sans `SaveFiles`, qui n'a pas de nom à donner.
         let edge = Color { a: 0.22 * a, ..fg };
-        let field: Option<Element<'_, Msg>> = (f.req.method != Method::SaveMany).then(|| {
+        let field: Option<Element<'_, FcMsg>> = (f.req.method != Method::SaveMany).then(|| {
             let placeholder = match f.req.method {
                 Method::Save => crate::i18n::tr("Nom du fichier"),
                 _ => crate::i18n::tr("Tapez un nom ou un chemin (~/…, /…)"),
             };
             let input = text_input(placeholder, &f.field)
                 .id(INPUT_ID)
-                .font(self.font)
+                .font(font)
                 .size(ts(13.0))
                 .padding([7, 10])
                 .width(Length::Fill)
@@ -1849,7 +1943,7 @@ impl App {
                 Method::Save => crate::i18n::tr("Enregistrer sous :"),
                 _ => crate::i18n::tr("Aller à :"),
             };
-            row![text(label).font(self.font).size(ts(13.0)).color(dim), input]
+            row![text(label).font(font).size(ts(13.0)).color(dim), input]
                 .spacing(10)
                 .align_y(Alignment::Center)
                 .into()
@@ -1862,14 +1956,14 @@ impl App {
             Location::Recent => crate::i18n::tr("Récents").to_string(),
             Location::Search(q) => crate::tr!("Recherche dans l'index : {q}", q = q),
         };
-        let up = button(text("↑").font(self.font).size(ts(13.0)))
+        let up = button(text("↑").font(font).size(ts(13.0)))
             .padding([4, 10])
             .style(button::secondary)
             .on_press_maybe(
                 matches!(&f.at, Location::Dir(d) if d.parent().is_some()).then(|| wrap(FcMsg::Up)),
             );
         let small = |label: String, msg: Option<FcMsg>| {
-            button(text(label).font(self.font).size(ts(12.0)))
+            button(text(label).font(font).size(ts(12.0)))
                 .padding([4, 10])
                 .style(button::secondary)
                 .on_press_maybe(msg.map(wrap))
@@ -1878,7 +1972,7 @@ impl App {
         let mut crumb = row![
             up,
             text(here)
-                .font(self.font)
+                .font(font)
                 .size(ts(12.0))
                 .color(dim)
                 .width(Length::Fill)
@@ -1905,14 +1999,10 @@ impl App {
         // Panneau d'aperçu (MLG-415) : bouton à bascule, à l'accent quand il
         // est déplié ; grisé quand la fenêtre est trop étroite, la bulle dit
         // pourquoi et le raccourci.
-        let window_w = if framed {
-            None
-        } else {
-            self.filechooser_window_w()
-        };
+        let window_w = if framed { None } else { largeur };
         let narrow = window_w.is_some_and(|w| w < PANEL_MIN_WINDOW);
         let panel_on = panel_shown(f.panel.wanted, window_w);
-        let toggle = button(crate::i18n::text("Aperçu").font(self.font).size(ts(12.0)))
+        let toggle = button(crate::i18n::text("Aperçu").font(font).size(ts(12.0)))
             .padding([4, 10])
             .style(move |t, st| {
                 if panel_on {
@@ -1942,7 +2032,7 @@ impl App {
         } else {
             crate::i18n::tr("Afficher ou masquer l'aperçu (Ctrl+Maj+P)")
         };
-        let tip = container(text(tip).font(self.font).size(ts(12.0)).color(fg))
+        let tip = container(text(tip).font(font).size(ts(12.0)).color(fg))
             .padding([4, 8])
             .style(move |_| container::Style {
                 background: Some(bg.into()),
@@ -1960,7 +2050,7 @@ impl App {
         let crumb = crumb.push(
             checkbox(f.hidden)
                 .label(crate::i18n::tr("Cachés"))
-                .font(self.font)
+                .font(font)
                 .text_size(ts(12.0))
                 .on_toggle(move |on| wrap(FcMsg::Hidden(on))),
         );
@@ -1969,15 +2059,14 @@ impl App {
         let mut side = column![].spacing(2);
         for p in &f.places {
             let on = p.at == f.at;
-            let icon: Element<'_, Msg> = self
-                .icon_named(p.icon, 16.0, fg)
+            let icon: Element<'_, FcMsg> = icône_de(look, p.icon, 16.0, fg)
                 .unwrap_or_else(|| Space::new().width(16).height(16).into());
             side = side.push(
                 button(
                     row![
                         icon,
                         text(p.label.clone())
-                            .font(self.font)
+                            .font(font)
                             .size(ts(13.0))
                             .color(fg)
                             .wrapping(iced::widget::text::Wrapping::None),
@@ -2008,8 +2097,8 @@ impl App {
 
         // La liste.
         let shown = f.shown();
-        let body: Element<'_, Msg> = if let Some(e) = &f.error {
-            container(text(e.clone()).font(self.font).size(ts(13.0)).color(dim))
+        let body: Element<'_, FcMsg> = if let Some(e) = &f.error {
+            container(text(e.clone()).font(font).size(ts(13.0)).color(dim))
                 .center(Length::Fill)
                 .into()
         } else if shown.is_empty() {
@@ -2018,22 +2107,21 @@ impl App {
             } else {
                 crate::i18n::tr("Dossier vide")
             };
-            container(text(msg).font(self.font).size(ts(13.0)).color(dim))
+            container(text(msg).font(font).size(ts(13.0)).color(dim))
                 .center(Length::Fill)
                 .into()
         } else {
             let mut list = column![];
             for (i, e) in shown.iter().enumerate() {
                 let on = f.cursor == Some(i) || f.picked.contains(&e.path);
-                let icon: Element<'_, Msg> = match f.thumbs.get(&e.path) {
+                let icon: Element<'_, FcMsg> = match f.thumbs.get(&e.path) {
                     Some(h) => iced::widget::image(h.clone())
                         .width(24)
                         .height(24)
                         .content_fit(iced::ContentFit::Cover)
                         .border_radius(4.0)
                         .into(),
-                    None => self
-                        .icon_named(entry_icon(e, &home), 18.0, fg)
+                    None => icône_de(look, entry_icon(e, &home), 18.0, fg)
                         .unwrap_or_else(|| Space::new().width(18).height(18).into()),
                 };
                 let icon = container(icon).center_x(24).center_y(24);
@@ -2048,20 +2136,20 @@ impl App {
                         row![
                             icon,
                             text(e.name.clone())
-                                .font(self.font)
+                                .font(font)
                                 .size(ts(13.0))
                                 .color(fg)
                                 .width(Length::Fill)
                                 .wrapping(iced::widget::text::Wrapping::None),
                             text(size)
-                                .font(self.font)
+                                .font(font)
                                 .size(ts(12.0))
                                 .color(dim)
                                 .width(80)
                                 .align_x(iced::alignment::Horizontal::Right)
                                 .wrapping(iced::widget::text::Wrapping::None),
                             text(when)
-                                .font(self.font)
+                                .font(font)
                                 .size(ts(12.0))
                                 .color(dim)
                                 .width(170)
@@ -2109,13 +2197,13 @@ impl App {
             });
         let mut middle = row![side, body].spacing(12).height(Length::Fill);
         if panel_on {
-            middle = middle.push(self.filechooser_panel(f, fg, dim, faint, accent, a));
+            middle = middle.push(self.filechooser_panel(look, f, fg, dim, faint, accent, a));
         }
 
         // Pied : filtres et options de l'application, puis les commandes ; ou
         // la confirmation avant d'écraser.
         let btn = |label: String, primary: bool, msg: FcMsg| {
-            button(text(label).font(self.font).size(ts(13.0)))
+            button(text(label).font(font).size(ts(13.0)))
                 .padding([6, 14])
                 .style(if primary {
                     button::primary
@@ -2124,7 +2212,7 @@ impl App {
                 })
                 .on_press(wrap(msg))
         };
-        let foot: Element<'_, Msg> = match &f.confirm {
+        let foot: Element<'_, FcMsg> = match &f.confirm {
             Some(paths) => {
                 let q = match paths.as_slice() {
                     [p] => crate::tr!(
@@ -2141,7 +2229,7 @@ impl App {
                 };
                 row![
                     text(q)
-                        .font(self.font)
+                        .font(font)
                         .size(ts(13.0))
                         .color(accent)
                         .width(Length::Fill)
@@ -2173,7 +2261,7 @@ impl App {
                     let sel = f.filter.and_then(|i| items.get(i).cloned());
                     r = r.push(
                         pick_list(items, sel, move |x| wrap(FcMsg::Filter(x)))
-                            .font(self.font)
+                            .font(font)
                             .text_size(ts(13.0))
                             .padding([5, 10]),
                     );
@@ -2183,7 +2271,7 @@ impl App {
                         r = r.push(
                             checkbox(c.value == "true")
                                 .label(c.label.clone())
-                                .font(self.font)
+                                .font(font)
                                 .text_size(ts(13.0))
                                 .on_toggle(move |on| {
                                     wrap(FcMsg::Choice(i, if on { "true" } else { "false" }.into()))
@@ -2198,14 +2286,11 @@ impl App {
                         let sel = items.iter().find(|o| o.0 == c.value).cloned();
                         r = r.push(
                             row![
-                                text(c.label.clone())
-                                    .font(self.font)
-                                    .size(ts(13.0))
-                                    .color(dim),
+                                text(c.label.clone()).font(font).size(ts(13.0)).color(dim),
                                 pick_list(items, sel, move |o: OptItem| {
                                     wrap(FcMsg::Choice(i, o.0))
                                 })
-                                .font(self.font)
+                                .font(font)
                                 .text_size(ts(13.0))
                                 .padding([5, 10]),
                             ]
@@ -2231,7 +2316,7 @@ impl App {
         }
         inner = inner.push(crumb).push(middle);
         if let Some(n) = &f.notice {
-            inner = inner.push(text(n.clone()).font(self.font).size(ts(12.0)).color(accent));
+            inner = inner.push(text(n.clone()).font(font).size(ts(12.0)).color(accent));
         }
         inner = inner.push(foot);
         if !framed {
@@ -2291,16 +2376,19 @@ impl App {
     /// vidéo, pochette ou forme d'onde d'un son, début d'un texte, icône), puis
     /// la fiche du fichier. L'indicateur du Coup d'œil pendant un rendu qui
     /// dure ; l'aperçu précédent estompé en attendant le suivant.
+    #[allow(clippy::too_many_arguments)]
     fn filechooser_panel<'a>(
         &'a self,
+        look: &dyn Apparence,
         f: &'a FileChooser,
         fg: Color,
         dim: Color,
         faint: Color,
         accent: Color,
         a: f32,
-    ) -> Element<'a, Msg> {
+    ) -> Element<'a, FcMsg> {
         use super::quicklook::Body;
+        let font = look.police();
         let ts = crate::ui::tokens::ts;
         let now = Instant::now();
         let a = a * f.panel.fade.value(now).clamp(0.0, 1.0);
@@ -2325,11 +2413,11 @@ impl App {
             .content
             .as_ref()
             .map(|c| (c, f.panel.asked.as_ref() == Some(&c.path)));
-        let inside: Element<'a, Msg> = match (f.panel.rendus.indicateur(now), c) {
-            (Some(r), _) => super::quicklook::indicateur(self, r, now, &name, fg, dim, accent),
+        let inside: Element<'a, FcMsg> = match (f.panel.rendus.indicateur(now), c) {
+            (Some(r), _) => super::quicklook::indicateur(look, r, now, &name, fg, dim, accent),
             (None, _) if f.panel.asked.is_none() => container(
                 crate::i18n::text("Aucune sélection")
-                    .font(self.font)
+                    .font(font)
                     .size(ts(13.0))
                     .color(dim),
             )
@@ -2344,7 +2432,7 @@ impl App {
                     a: fg.a * kept,
                     ..fg
                 };
-                let picture = |h: iced::widget::image::Handle| -> Element<'a, Msg> {
+                let picture = |h: iced::widget::image::Handle| -> Element<'a, FcMsg> {
                     container(
                         iced::widget::image(h)
                             .content_fit(iced::ContentFit::ScaleDown)
@@ -2356,12 +2444,12 @@ impl App {
                     .center(Length::Fill)
                     .into()
                 };
-                let icon = || -> Element<'a, Msg> {
-                    container(super::quicklook::file_icon(self, c, 96.0, ink, k))
+                let icon = || -> Element<'a, FcMsg> {
+                    container(super::quicklook::file_icon(look, c, 96.0, ink, k))
                         .center(Length::Fill)
                         .into()
                 };
-                let visual: Element<'a, Msg> = if let Some(p) = &c.page {
+                let visual: Element<'a, FcMsg> = if let Some(p) = &c.page {
                     // Page HTML : le haut de sa capture, qui défile.
                     scrollable(
                         iced::widget::image(p.image.clone())
@@ -2438,7 +2526,7 @@ impl App {
                 // La fiche : nom, puis ce qu'on sait du fichier.
                 let mut sheet = column![
                     text(c.name.clone())
-                        .font(self.title_font())
+                        .font(look.police_titre())
                         .size(ts(13.0))
                         .color(ink)
                         .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
@@ -2448,7 +2536,7 @@ impl App {
                 if matches!(c.body, Body::Missing) {
                     sheet = sheet.push(
                         crate::i18n::text("Introuvable : déplacé ou supprimé ?")
-                            .font(self.font)
+                            .font(font)
                             .size(ts(12.0))
                             .color(dim),
                     );
@@ -2468,12 +2556,12 @@ impl App {
                     sheet = sheet.push(
                         row![
                             crate::i18n::text(label)
-                                .font(self.font)
+                                .font(font)
                                 .size(ts(12.0))
                                 .color(dim)
                                 .width(86),
                             text(value)
-                                .font(self.font)
+                                .font(font)
                                 .size(ts(12.0))
                                 .color(ink)
                                 .width(Length::Fill)
@@ -2485,7 +2573,7 @@ impl App {
                 if let Some(note) = &c.note {
                     sheet = sheet.push(
                         text(note.clone())
-                            .font(self.font)
+                            .font(font)
                             .size(ts(12.0))
                             .color(accent)
                             .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
@@ -2496,16 +2584,16 @@ impl App {
                     // qui défilent si le panneau est trop court.
                     (Body::Dir(_), Some(o)) => scrollable(
                         column![
-                            container(super::quicklook::file_icon(self, c, 64.0, ink, k))
+                            container(super::quicklook::file_icon(look, c, 64.0, ink, k))
                                 .center_x(Length::Fill),
                             sheet,
                             super::dirstats::vue(
-                                self,
+                                look,
                                 c,
                                 Some(o),
                                 None,
                                 true,
-                                Msg::FileChooser(FcMsg::PanelRafraîchir),
+                                FcMsg::PanelRafraîchir,
                                 now,
                                 k,
                             ),
@@ -2545,8 +2633,10 @@ impl App {
 
     /// Aperçu (`hyprdesk preview`) : la carte d'une demande, son dossier lu
     /// aussitôt (les scènes n'exécutent pas les tâches).
-    pub(in crate::ui) fn filechooser_preview(
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::ui) fn exemple(
         &mut self,
+        icon_theme: Option<&str>,
         req: Request,
         at: PathBuf,
         bookmarks: &str,
@@ -2593,7 +2683,7 @@ impl App {
             .panel
             .asked
             .as_deref()
-            .map(|p| super::quicklook::load(p, self.cfg.general.icon_theme.as_deref(), true));
+            .map(|p| super::quicklook::load(p, icon_theme, true));
         // Un dossier (MLG-417) : son occupation calculée sur place, hors du
         // cache, datée de trois heures.
         if let Some(p) = f
@@ -2613,7 +2703,7 @@ impl App {
             o.stats = st;
             f.panel.occupation = Some(o);
         }
-        self.filechooser = Some(f);
+        self.carte = Some(f);
     }
 }
 
@@ -2849,5 +2939,89 @@ mod tests {
         let l = list(&Location::Dir("/nonexistent/hyprdesk-fc".into()));
         assert!(l.entries.is_empty());
         assert!(l.error.is_some());
+    }
+
+    /// MLG-462 : le dialogue en composant, sans démon (l'hôte du socle) :
+    /// la demande se dit ouverte et demande sa fenêtre ; une autre
+    /// application passe à la suite ; `Close` ouvre la suivante ; Espace
+    /// demande le Coup d'œil, ou le referme quand il est ouvert ; Échap
+    /// annule.
+    #[test]
+    fn dialogue_en_composant_et_ses_sorties() {
+        use crate::filechooser::bus::{Answer, Event, Responder};
+        use iced::keyboard::{Key, key::Named};
+        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-comp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        let req = |app: &str| {
+            let mut r = Request::parse(
+                Method::Open,
+                app,
+                "",
+                "Titre",
+                &std::collections::HashMap::new(),
+            );
+            r.current_folder = Some(dir.clone());
+            Box::new(r)
+        };
+        let mut d = Dialogue::default();
+        let ctx = Contexte::default;
+        let ask = |d: &mut Dialogue, id, r| {
+            let (reply, shown, answer) = Responder::channel();
+            let _ = d.update(FcMsg::Bus(Event::Ask { id, req: r, reply }), ctx());
+            (shown, answer)
+        };
+        let ouvre = |s: &[Sortie]| s.iter().any(|s| matches!(s, Sortie::Ouvrir { .. }));
+
+        let (mut shown1, _a1) = ask(&mut d, 1, req("app"));
+        assert!(shown1.try_recv().is_ok(), "dite ouverte tout de suite");
+        let s = d.sorties();
+        assert!(ouvre(&s), "la fenêtre de la carte est demandée");
+        assert!(
+            s.iter()
+                .any(|s| matches!(s, Sortie::Icônes(v) if !v.is_empty()))
+        );
+        let win1 = d.fenêtre().unwrap();
+        assert_eq!(d.titre(win1).as_deref(), Some("Titre"));
+
+        // Une autre application : à la suite, sans fenêtre.
+        let (mut shown2, mut a2) = ask(&mut d, 2, req("autre"));
+        assert!(shown2.try_recv().is_ok());
+        assert!(!ouvre(&d.sorties()));
+        assert_eq!(d.file.len(), 1);
+
+        // L'application 1 renonce : la carte 2 s'ouvre.
+        let _ = d.update(FcMsg::Bus(Event::Close { id: 1 }), ctx());
+        assert!(ouvre(&d.sorties()));
+        assert_eq!(d.carte.as_ref().map(|f| f.id), Some(2));
+        assert!(d.file.is_empty());
+
+        // Le dossier lu : Espace demande le Coup d'œil sur la ligne.
+        let l = list(&Location::Dir(dir.clone()));
+        let _ = d.update(FcMsg::Listed(Box::new(l)), ctx());
+        let _ = d.touche(&Key::Named(Named::Space), ctx());
+        assert!(
+            d.sorties()
+                .iter()
+                .any(|s| matches!(s, Sortie::CoupDOeil { paths, .. } if paths.len() == 1))
+        );
+        // Ouvert : Espace le referme.
+        let ouvert = Contexte {
+            coup_d_oeil: true,
+            ..Contexte::default()
+        };
+        let _ = d.touche(&Key::Named(Named::Space), ouvert);
+        assert!(
+            d.sorties()
+                .iter()
+                .any(|s| matches!(s, Sortie::FermerCoupDOeil))
+        );
+
+        // Échap : annulé, plus de carte.
+        let _ = d.touche(&Key::Named(Named::Escape), ctx());
+        assert_eq!(a2.try_recv(), Ok(Answer::Cancelled));
+        assert!(d.carte.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

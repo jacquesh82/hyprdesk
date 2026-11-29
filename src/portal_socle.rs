@@ -438,7 +438,7 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
             r11.err()
         ));
     }
-    crate::filechooser::bus::servir_au_socle(conn)
+    crate::portal_fichiers::servir(conn)
         .await
         .map_err(|e| format!("filechooser : {e}"))
 }
