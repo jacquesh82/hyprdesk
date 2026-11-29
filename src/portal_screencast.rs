@@ -329,6 +329,59 @@ pub fn client_de<'a>(f: &Fenêtre, clients: &'a Value) -> Option<&'a Value> {
     })
 }
 
+/// L'application qui demande le partage : xdph ne la nomme pas au
+/// sélecteur. Elle se lit dans l'arbre du frontend (`busctl tree --list
+/// org.freedesktop.portal.Desktop`) : l'expéditeur qui a à la fois une
+/// session (`session/<expéditeur>/…`) et une demande en cours
+/// (`request/<expéditeur>/…`, celle de SelectSources). Les noms uniques
+/// trouvés (`:1.42`), dans l'ordre de l'arbre ; plusieurs : on ne sait pas
+/// laquelle.
+pub fn demandeurs(arbre: &str) -> Vec<String> {
+    const P: &str = "/org/freedesktop/portal/desktop/";
+    let expéditeur = |l: &str, genre: &str| -> Option<String> {
+        let suite = l.trim().strip_prefix(P)?.strip_prefix(genre)?;
+        let (exp, jeton) = suite.split_once('/')?;
+        (!jeton.is_empty() && !jeton.contains('/')).then(|| exp.to_string())
+    };
+    let sessions: Vec<String> = arbre
+        .lines()
+        .filter_map(|l| expéditeur(l, "session/"))
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    for l in arbre.lines() {
+        if let Some(exp) = expéditeur(l, "request/")
+            && sessions.contains(&exp)
+            && let Some(nom) = crate::portal_socle::appelant(&format!("{P}request/{exp}/x"))
+            && !out.contains(&nom)
+        {
+            out.push(nom);
+        }
+    }
+    out
+}
+
+/// Échelle de `grim` pour une vignette de `largeur` × `hauteur` points d'une
+/// surface logique `l` × `h`, nette sur un écran d'échelle 2, jamais plus
+/// grande que la surface.
+pub fn échelle_vignette(l: i32, h: i32, largeur: f32, hauteur: f32) -> f32 {
+    let (l, h) = (l.max(1) as f32, h.max(1) as f32);
+    (2.0 * largeur / l).min(2.0 * hauteur / h).clamp(0.05, 1.0)
+}
+
+/// Tuile choisie au clavier parmi `n` : la suivante (ou la précédente),
+/// sans tourner en rond ; sans choix, la première (ou la dernière).
+pub fn voisine(ici: Option<usize>, n: usize, suivante: bool) -> Option<usize> {
+    if n == 0 {
+        return None;
+    }
+    Some(match (ici, suivante) {
+        (None, true) => 0,
+        (None, false) => n - 1,
+        (Some(i), true) => (i + 1).min(n - 1),
+        (Some(i), false) => i.saturating_sub(1),
+    })
+}
+
 /// xdph propose-t-il la reprise cochée (`--allow-token`) ?
 pub fn reprise_par_défaut(args: &[String]) -> bool {
     args.iter().any(|a| a == ALLOW_TOKEN)
@@ -638,6 +691,51 @@ mod tests {
         };
         assert_eq!(client_de(&sans, &clients).unwrap()["stableId"], "b");
         assert_eq!(client_de(&sans, &serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn application_qui_demande() {
+        let arbre = "/\n/org/freedesktop/portal/desktop\n\
+            /org/freedesktop/portal/desktop/request\n\
+            /org/freedesktop/portal/desktop/request/1_42\n\
+            /org/freedesktop/portal/desktop/request/1_42/webrtc7\n\
+            /org/freedesktop/portal/desktop/request/1_50/gtk1\n\
+            /org/freedesktop/portal/desktop/session\n\
+            /org/freedesktop/portal/desktop/session/1_42\n\
+            /org/freedesktop/portal/desktop/session/1_42/webrtc_session3\n";
+        // 1_50 (un dialogue de fichiers en cours) n'a pas de session.
+        assert_eq!(demandeurs(arbre), vec![":1.42".to_string()]);
+        let deux = format!(
+            "{arbre}/org/freedesktop/portal/desktop/session/1_50/s\n\
+             /org/freedesktop/portal/desktop/request/1_42/autre\n"
+        );
+        assert_eq!(
+            demandeurs(&deux),
+            vec![":1.42".to_string(), ":1.50".to_string()]
+        );
+        assert!(demandeurs("").is_empty());
+        // Une session sans demande en cours (partage déjà lancé) ne compte pas.
+        assert!(demandeurs("/org/freedesktop/portal/desktop/session/1_42/s\n").is_empty());
+    }
+
+    #[test]
+    fn échelle_des_vignettes() {
+        // Écran 1920 × 1080 dans 200 × 120 : 0,208 (net à l'échelle 2).
+        assert!((échelle_vignette(1920, 1080, 200.0, 120.0) - 0.2083).abs() < 1e-3);
+        // Petite fenêtre : jamais au-delà de 1 ; taille nulle : bornée.
+        assert_eq!(échelle_vignette(100, 50, 200.0, 120.0), 1.0);
+        assert_eq!(échelle_vignette(0, 0, 200.0, 120.0), 1.0);
+        assert_eq!(échelle_vignette(100_000, 100_000, 200.0, 120.0), 0.05);
+    }
+
+    #[test]
+    fn tuile_voisine_au_clavier() {
+        assert_eq!(voisine(None, 0, true), None);
+        assert_eq!(voisine(None, 3, true), Some(0));
+        assert_eq!(voisine(None, 3, false), Some(2));
+        assert_eq!(voisine(Some(1), 3, true), Some(2));
+        assert_eq!(voisine(Some(2), 3, true), Some(2));
+        assert_eq!(voisine(Some(0), 3, false), Some(0));
     }
 
     #[test]

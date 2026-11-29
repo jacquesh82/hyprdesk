@@ -29,13 +29,13 @@ use crate::config::Rgba;
 use crate::portal_fenetre::{self, Demandeur};
 use crate::portal_socle::{Fermeture, SetOn};
 
-const NAMESPACE: &str = "hyprdesk-portail";
+pub(crate) const NAMESPACE: &str = "hyprdesk-portail";
 /// Taille des fenêtres (logique) : la carte Wallpaper, la carte Background.
 const TAILLE_FOND_D_ÉCRAN: (u32, u32) = (560, 400);
 const TAILLE_ARRIÈRE_PLAN: (u32, u32) = (560, 200);
 /// Marge intérieure de la carte (la bordure, les coins et l'ombre sont ceux
 /// de Hyprland, comme pour toute fenêtre).
-const MARGE: u16 = 20;
+pub(crate) const MARGE: u16 = 20;
 /// Cadence à laquelle la carte regarde si la demande a été abandonnée.
 const VEILLE: Duration = Duration::from_millis(150);
 
@@ -51,7 +51,7 @@ fn titre_arrière_plan() -> String {
 /// Échap annule, Entrée confirme (quand la carte le permet), comme la carte
 /// polkit (HIG PRES-01).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Touche {
+pub(crate) enum Touche {
     Échap,
     Entrée,
     /// Flèches haut et bas (la liste « Ouvrir avec »).
@@ -59,7 +59,7 @@ enum Touche {
     Bas,
 }
 
-fn touche(e: iced::Event) -> Option<Touche> {
+pub(crate) fn touche(e: iced::Event) -> Option<Touche> {
     use iced::keyboard::{Event, Key, key::Named};
     match e {
         iced::Event::Keyboard(Event::KeyPressed {
@@ -103,22 +103,22 @@ async fn attendre<T>(
 
 /// Avant la fenêtre : la règle des dialogues posée, et le centrage sur
 /// l'application lancé (il attend que la fenêtre paraisse).
-fn préparer(titre: &str, taille: (u32, u32), qui: &Demandeur) {
+pub(crate) fn préparer(titre: &str, taille: (u32, u32), qui: &Demandeur) {
     portal_fenetre::poser_règle();
     let (titre, qui) = (titre.to_string(), qui.clone());
     std::thread::spawn(move || portal_fenetre::centrer(&titre, taille, &qui));
 }
 
 /// Le thème de la carte, comme la carte polkit le fait du sien.
-struct Look {
-    fg: Rgba,
-    bg: Rgba,
-    accent: Rgba,
-    font: iced::Font,
-    title_font: iced::Font,
+pub(crate) struct Look {
+    pub(crate) fg: Rgba,
+    pub(crate) bg: Rgba,
+    pub(crate) accent: Rgba,
+    pub(crate) font: iced::Font,
+    pub(crate) title_font: iced::Font,
 }
 
-fn look() -> Look {
+pub(crate) fn look() -> Look {
     let st = crate::lock::state::read();
     let rgba = |c: [u8; 4]| Rgba(c[0], c[1], c[2], c[3]);
     let font = match &st.font {

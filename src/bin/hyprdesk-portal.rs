@@ -6,6 +6,9 @@
 //! servie, il tient le nom et attend (le portail ne l'appelle pas).
 //!
 //!   hyprdesk-portal          le socle, jusqu'à l'arrêt
+//!   hyprdesk-portal --selecteur-partage [--allow-token]
+//!                            le sélecteur du partage d'écran, lancé par
+//!                            xdg-desktop-portal-hyprland (MLG-428)
 
 use std::process::ExitCode;
 
@@ -32,6 +35,9 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+        }
+        Some(a) if a == hyprdesk::portal_screencast::OPTION_SÉLECTEUR => {
+            hyprdesk::portal_partage::sélecteur(&args[1..])
         }
         Some(_) => {
             eprintln!("{}", hyprdesk::tr!("usage : hyprdesk-portal"));

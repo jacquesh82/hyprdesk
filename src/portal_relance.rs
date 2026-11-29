@@ -217,7 +217,7 @@ pub fn lignes(socle: bool, vues: &[Vue]) -> Vec<(bool, String)> {
 
 /// `busctl --user` sans démarrer personne (`--auto-start=no`) : la sortie,
 /// ou `None` en échec.
-fn busctl(args: &[&str]) -> Option<String> {
+pub(crate) fn busctl(args: &[&str]) -> Option<String> {
     let out = std::process::Command::new("busctl")
         .args(["--user", "--timeout=3", "--auto-start=no"])
         .args(args)
