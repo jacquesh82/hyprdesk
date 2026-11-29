@@ -714,6 +714,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "index_max_size",
             "index_interval",
             "index_max_watches",
+            "index_resources",
             "index_autostart",
             "autostart",
             "desktop_files",
@@ -860,6 +861,15 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
     }
     if let Some(v) = opt_num(t, "index_max_watches", CTX)? {
         g.index_max_watches = v.max(0.0) as u64;
+    }
+    if let Some(s) = opt_string(t, "index_resources", CTX)? {
+        g.index_resources = crate::fileindex::Ressources::parse(&s).ok_or_else(|| {
+            err(crate::tr!(
+                "{CTX} : index_resources « {s} » inconnu (minimal, low, normal)",
+                CTX = CTX,
+                s = s
+            ))
+        })?;
     }
     if let Some(v) = opt_bool(t, "index_autostart", CTX)? {
         g.index_autostart = v;

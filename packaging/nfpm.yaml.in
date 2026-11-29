@@ -39,6 +39,11 @@ contents:
     dst: /usr/bin/hyprdesk-theme-engine
     file_info:
       mode: 0755
+  # Démon d'index de fichiers (MLG-465), lancé par hyprdesk.
+  - src: "@STAGE@/usr/bin/hyprdesk-index"
+    dst: /usr/bin/hyprdesk-index
+    file_info:
+      mode: 0755
   - src: "@STAGE@/usr/bin/hyprdesk-scout"
     dst: /usr/bin/hyprdesk-scout
     file_info:

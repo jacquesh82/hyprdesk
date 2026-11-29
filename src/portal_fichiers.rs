@@ -226,7 +226,7 @@ impl Hôte {
         let g = &self.look.cfg.general;
         fc::Contexte {
             icon_theme: g.icon_theme.clone(),
-            index: crate::fileindex::IndexConfig::depuis_general(g),
+            index: crate::fileindex::depuis_general(g),
             mods: self.mods,
             largeur: self.largeur(),
             coup_d_oeil: self.ql.is_some(),

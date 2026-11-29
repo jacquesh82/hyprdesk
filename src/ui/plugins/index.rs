@@ -7,7 +7,7 @@
 
 use crate::i18n::text;
 use iced::futures::{SinkExt, Stream};
-use iced::widget::{button, column, row, text_input};
+use iced::widget::{button, column, radio, row, text_input};
 use iced::{Alignment, Element, Task};
 
 use super::super::panel::PanelMsg;
@@ -47,6 +47,8 @@ pub struct StatusView {
     /// qui ne les annonce pas).
     pub watches: u64,
     pub watch_cap: u64,
+    /// Profil de ressources du démon (vide : démon antérieur à MLG-465).
+    pub ressources: String,
 }
 
 pub fn parse_status(json: &str) -> Option<StatusView> {
@@ -73,6 +75,7 @@ pub fn parse_status(json: &str) -> Option<StatusView> {
         snapshot_size: v["snapshot_size"].as_u64().unwrap_or(0),
         watches: v["surveillances"].as_u64().unwrap_or(0),
         watch_cap: v["plafond_surveillances"].as_u64().unwrap_or(0),
+        ressources: v["ressources"].as_str().unwrap_or_default().to_string(),
     })
 }
 
@@ -156,6 +159,9 @@ pub enum Msg {
     Interval(String),
     /// Démon lancé avec hyprdesk (`index_autostart`), appliqué aussitôt.
     Autostart(bool),
+    /// Profil de consommation (`index_resources`) : enregistré, et le
+    /// démon en route est relancé avec lui.
+    Ressources(crate::fileindex::Ressources),
     /// Applique tous les champs aux réglages ; le démon reprendra les
     /// réglages à son prochain démarrage (il est arrêté au passage).
     Appliquer,
@@ -337,6 +343,17 @@ impl App {
                             "Veille inotify : {n} dossiers sur {m} au plus (index.max_watches)",
                             n = crate::fileindex::processus::fmt_nombre(st.watches as usize),
                             m = crate::fileindex::processus::fmt_nombre(st.watch_cap as usize)
+                        ))
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0))
+                        .color(dim),
+                    );
+                }
+                if let Some(r) = crate::fileindex::Ressources::parse(&st.ressources) {
+                    col = col.push(
+                        text(crate::tr!(
+                            "Consommation : {r} (index.resources)",
+                            r = crate::i18n::tr(libelle_ressources(r))
                         ))
                         .font(self.font)
                         .size(crate::ui::tokens::ts(12.0))
@@ -584,6 +601,42 @@ impl App {
         );
         col = col.push(self.adv("Exclusions et taille maximale", || fine));
 
+        // — Consommation (MLG-465) —
+        col = col.push(self.section("Consommation"));
+        {
+            use crate::fileindex::Ressources;
+            let actuel = self.cfg.general.index_resources;
+            let choix = |r: Ressources| {
+                self.focusable(
+                    radio(
+                        crate::i18n::tr(libelle_ressources(r)),
+                        r,
+                        Some(actuel),
+                        |v| wrap(Msg::Ressources(v)),
+                    )
+                    .font(self.font),
+                )
+            };
+            col = col.push(
+                self.field(
+                    "",
+                    "index_resources",
+                    column![
+                        choix(Ressources::Minimal),
+                        choix(Ressources::Low),
+                        choix(Ressources::Normal),
+                    ]
+                    .spacing(6),
+                ),
+            );
+            col = col.push(
+                text(crate::i18n::tr(detail_ressources(actuel)))
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(dim),
+            );
+        }
+
         // — Démarrage —
         // Quand démarre le démon d'index : avancé.
         col = col.push(self.adv("Lancer l'index avec hyprdesk", || {
@@ -820,6 +873,26 @@ impl App {
                 self.settings.index_autostart = Some(v);
                 self.commit()
             }
+            Msg::Ressources(r) => {
+                self.settings.index_resources = Some(r);
+                let reglage = self.reglage_index();
+                let relance = Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            crate::fileindex::proto::relancer(&reglage)
+                        })
+                        .await
+                        .unwrap_or_else(|e| Err(format!("{e}")))
+                    },
+                    |r| {
+                        if let Err(e) = r {
+                            tracing::warn!("{}", crate::tr!("index : {m}", m = e));
+                        }
+                        wrap(Msg::Refresh)
+                    },
+                );
+                self.commit().chain(relance)
+            }
             Msg::Appliquer => {
                 let champs = {
                     let Some(p) = self.panel.as_ref() else {
@@ -895,27 +968,7 @@ impl App {
                 demande.chain(load())
             }
             Msg::Demarrer => {
-                // réglages résolus, identiques à ceux du premier « :f »
-                let mut reglage = crate::fileindex::IndexConfig::default();
-                if let Some(l) = &self.settings.index_paths
-                    && !l.is_empty()
-                {
-                    reglage.roots = l.iter().map(|p| crate::fileindex::expand_root(p)).collect();
-                    reglage.racines_choisies = true;
-                }
-                reglage.extra_excludes = self.settings.index_exclude.clone().unwrap_or_default();
-                reglage.exclude_regex = self
-                    .settings
-                    .index_exclude_regex
-                    .clone()
-                    .unwrap_or_default();
-                reglage.exclude_ext = self.settings.index_exclude_ext.clone().unwrap_or_default();
-                reglage.exclude_cat = self.settings.index_exclude_cat.clone().unwrap_or_default();
-                reglage.max_size = self.settings.index_max_size.unwrap_or(0);
-                reglage.interval = self
-                    .settings
-                    .index_interval
-                    .unwrap_or(crate::fileindex::DEFAULT_INTERVAL_SECS);
+                let reglage = self.reglage_index();
                 let demarre = Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
@@ -934,6 +987,55 @@ impl App {
                 demarre.chain(load())
             }
             Msg::Refresh => load(),
+        }
+    }
+
+    /// Réglages résolus du démon, identiques à ceux du premier « :f ».
+    fn reglage_index(&self) -> crate::fileindex::IndexConfig {
+        let s = &self.settings;
+        let mut reglage = crate::fileindex::IndexConfig::default();
+        if let Some(l) = &s.index_paths
+            && !l.is_empty()
+        {
+            reglage.roots = l.iter().map(|p| crate::fileindex::expand_root(p)).collect();
+            reglage.racines_choisies = true;
+        }
+        reglage.extra_excludes = s.index_exclude.clone().unwrap_or_default();
+        reglage.exclude_regex = s.index_exclude_regex.clone().unwrap_or_default();
+        reglage.exclude_ext = s.index_exclude_ext.clone().unwrap_or_default();
+        reglage.exclude_cat = s.index_exclude_cat.clone().unwrap_or_default();
+        reglage.max_size = s.index_max_size.unwrap_or(0);
+        reglage.interval = s
+            .index_interval
+            .unwrap_or(crate::fileindex::DEFAULT_INTERVAL_SECS);
+        reglage.max_watches = s.index_max_watches.unwrap_or(0);
+        reglage.ressources = s.index_resources.unwrap_or_default();
+        reglage
+    }
+}
+
+/// Nom d'un profil de ressources dans Réglages (clé du catalogue).
+fn libelle_ressources(r: crate::fileindex::Ressources) -> &'static str {
+    use crate::fileindex::Ressources;
+    match r {
+        Ressources::Minimal => "Minimale : discrète, indexation plus lente",
+        Ressources::Low => "Réduite (recommandée)",
+        Ressources::Normal => "Normale : indexation la plus rapide",
+    }
+}
+
+/// Ce que fait le profil choisi (clé du catalogue).
+fn detail_ressources(r: crate::fileindex::Ressources) -> &'static str {
+    use crate::fileindex::Ressources;
+    match r {
+        Ressources::Minimal => {
+            "Un seul fil, priorité la plus basse, disque seulement quand il est libre, et des pauses : le parcours prend au plus un quart d'un cœur. Changer de profil relance le démon."
+        }
+        Ressources::Low => {
+            "La moitié des cœurs (4 au plus), priorité processeur et disque basse : le reste de la session passe devant. Changer de profil relance le démon."
+        }
+        Ressources::Normal => {
+            "Tous les fils du moteur, priorité normale : le scan le plus court, au prix de la machine pendant qu'il tourne. Changer de profil relance le démon."
         }
     }
 }

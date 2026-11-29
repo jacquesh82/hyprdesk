@@ -729,18 +729,21 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
     }
 }
 
-/// `hyprdesk index daemon|query|status|rebuild|stop` — démon et client de
-/// l'index de fichiers (recherche :f du lanceur).
+/// `hyprdesk index daemon|query|status|rebuild|stop` — client de l'index de
+/// fichiers (recherche :f du lanceur) ; `daemon` passe la main au binaire
+/// dédié `hyprdesk-index` (MLG-465).
 fn index_cli(args: &[String]) -> ExitCode {
     use fileindex::proto::{Reply, Request, request};
 
     let sous = args.first().map(String::as_str).unwrap_or("");
     match sous {
         "daemon" => {
+            // binaire dédié (MLG-465) ; sinon, ici même
+            let args_demon = fileindex::args_du_demon(&args[1..]);
+            hyprdesk::companion::exec(hyprdesk::companion::INDEX, &args_demon);
             init_tracing();
-            let config = fileindex::config_du_demon(&args[1..]);
-            let proprietaire = fileindex::proprietaire_du_demon(&args[1..]);
-            match fileindex::daemon::run(config, proprietaire) {
+            let config = fileindex::IndexConfig::depuis_args(&args_demon);
+            match fileindex::daemon::run(config, fileindex::proprietaire_args(&args_demon)) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("{}", hyprdesk::tr!("démon d'index : {e}", e = e));
@@ -897,6 +900,8 @@ fn main() -> ExitCode {
     }
     // Langue de la ligne de commande (le démon la reprend de sa config).
     i18n::init_cli(&config_path);
+    // Politique du poste confiée à l'index (crate hyprdesk-index).
+    fileindex::installer_hote();
     // Historique de la configuration (MLG-138) : instantané avant chaque
     // écriture d'un fichier suivi, quel que soit le processus.
     history::init(&config_path);
