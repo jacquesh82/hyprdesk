@@ -1,0 +1,12 @@
+[package]
+name = "hyprterm-view"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-only"
+description = "Widget iced d'un terminal (écran de hyprterm-vt) : dessin, clavier, collage, taille"
+publish = false
+
+[dependencies]
+hyprterm-vt = { path = "../hyprterm-vt" }
+iced = { version = "0.14", features = ["advanced"] }

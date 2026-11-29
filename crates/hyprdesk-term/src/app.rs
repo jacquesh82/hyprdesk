@@ -1,0 +1,328 @@
+//! L'application : un écran, son pseudo-terminal, le thème du bureau.
+
+use crate::cli::Args;
+use hyprdesk_theme_client::{Palette, ThemeClient};
+use hyprterm_pty::{Pty, Size, Spawn};
+use hyprterm_view::{Appearance, GridSize, TerminalView};
+use hyprterm_vt::colors::{Dynamic, default_color_table};
+use hyprterm_vt::screen::ScreenEvent;
+use hyprterm_vt::{Parser, Screen};
+use iced::futures::{SinkExt, Stream};
+use iced::{Element, Subscription, Task, Theme, event, stream, window};
+use std::fs::File;
+use std::io::Read;
+use std::sync::Mutex;
+
+/// Lecteur du pseudo-terminal, repris une fois par l'abonnement.
+static READER: Mutex<Option<File>> = Mutex::new(None);
+
+const SCROLLBACK: usize = 10_000;
+
+/// Police par défaut de HyprTerm.
+pub const DEFAULT_FONT: &str = "Mindlog Terminal";
+
+/// La police `family` est installée (fontconfig).
+fn font_installed(family: &str) -> bool {
+    std::process::Command::new("fc-list")
+        .arg(family)
+        .arg("family")
+        .output()
+        .is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|l| l.split(',').any(|f| f.trim() == family))
+        })
+}
+
+/// Apparence de départ : Mindlog Terminal si elle est installée, sinon la
+/// police à chasse fixe du système.
+fn default_appearance() -> Appearance {
+    let font = if font_installed(DEFAULT_FONT) {
+        iced::Font::with_name(DEFAULT_FONT)
+    } else {
+        iced::Font::MONOSPACE
+    };
+    Appearance {
+        font,
+        ..Appearance::default()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Output(Vec<u8>),
+    Exited,
+    Input(Vec<u8>),
+    Resize(GridSize),
+    Scroll(i32),
+    Palette(Box<Palette>),
+    Focus(bool),
+}
+
+pub struct App {
+    screen: Screen,
+    parser: Parser,
+    pty: Option<Pty>,
+    /// Programme à lancer dès que la grille est mesurée (première taille).
+    pending: Option<Spawn>,
+    title: String,
+    appearance: Appearance,
+    focused: bool,
+    hold: bool,
+    exited: bool,
+}
+
+impl App {
+    pub fn boot(args: Args) -> (App, Task<Message>) {
+        let screen = Screen::new(24, 80, SCROLLBACK);
+        let title = "HyprTerm".to_owned();
+        let (program, rest) = match args.command.split_first() {
+            Some((p, r)) => (Some(p.into()), r.to_vec()),
+            None => (None, Vec::new()),
+        };
+        let spec = Spawn {
+            login: program.is_none(),
+            program,
+            args: rest,
+            cwd: args.working_directory.clone(),
+            env: crate::env::vars(),
+            env_remove: crate::env::removed(),
+            size: Size {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            },
+        };
+        let mut app = App {
+            screen,
+            parser: Parser::new(),
+            pty: None,
+            pending: Some(spec),
+            title,
+            appearance: default_appearance(),
+            focused: true,
+            hold: args.hold,
+            exited: false,
+        };
+        if let Ok(p) = ThemeClient::new().palette() {
+            app.apply_palette(&p);
+        }
+        (app, Task::none())
+    }
+
+    pub fn title(&self) -> String {
+        self.title.clone()
+    }
+
+    pub fn theme(&self) -> Theme {
+        Theme::Dark
+    }
+
+    /// Lance le programme à la taille de la grille.
+    fn spawn(&mut self, mut spec: Spawn, size: Size) {
+        spec.size = size;
+        match Pty::spawn(&spec) {
+            Ok(p) => {
+                if let Ok(r) = p.reader() {
+                    *READER.lock().unwrap() = Some(r);
+                }
+                self.pty = Some(p);
+            }
+            Err(e) => {
+                let msg = format!("hyprterm : impossible de lancer le programme : {e}\r\n");
+                self.parser.feed(msg.as_bytes(), &mut self.screen);
+                self.title = "HyprTerm — erreur".into();
+            }
+        }
+    }
+
+    fn write(&mut self, data: &[u8]) {
+        if let Some(p) = &mut self.pty
+            && !data.is_empty()
+        {
+            let _ = p.write_all(data);
+        }
+    }
+
+    fn apply_palette(&mut self, p: &Palette) {
+        let mut table = default_color_table();
+        for (i, t) in table.iter_mut().enumerate().take(16) {
+            if let Some(c) = p.ansi(i as u8) {
+                *t = rgb(c);
+            }
+        }
+        let slot = |name: &str| p.slot(name).map(rgb);
+        self.screen.colors.set_configured(
+            table,
+            &[
+                (Dynamic::Foreground, slot("fg")),
+                (Dynamic::Background, slot("bg")),
+                (Dynamic::Cursor, slot("accent")),
+                (Dynamic::CursorText, slot("accent_fg")),
+                (Dynamic::SelectionBackground, slot("selection")),
+                (Dynamic::SelectionForeground, slot("selection_fg")),
+            ],
+        );
+        let mono = p
+            .fonts
+            .as_ref()
+            .and_then(|f| f.mono_family.clone())
+            .or_else(|| {
+                p.design
+                    .as_ref()
+                    .and_then(|d| d.typography.as_ref())
+                    .and_then(|t| t.mono_family.clone())
+            });
+        if let Some(name) = mono
+            && self.appearance.font == iced::Font::MONOSPACE
+        {
+            // Les noms de police d'iced sont `&'static str` : une fuite par thème.
+            self.appearance.font = iced::Font::with_name(Box::leak(name.into_boxed_str()));
+        }
+        if let Some(size) = p.fonts.as_ref().and_then(|f| f.size) {
+            self.appearance.size = size as f32;
+        }
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Output(bytes) => {
+                self.parser.feed(&bytes, &mut self.screen);
+                let reply = self.screen.take_response();
+                self.write(&reply);
+                for ev in self.screen.take_events() {
+                    if let ScreenEvent::Title(t) = ev {
+                        self.title = if t.is_empty() { "HyprTerm".into() } else { t };
+                    }
+                }
+            }
+            Message::Exited => {
+                self.exited = true;
+                if !self.hold {
+                    return iced::exit();
+                }
+                self.title = format!("{} — terminé", self.title);
+            }
+            Message::Input(bytes) => {
+                if self.exited {
+                    return iced::exit();
+                }
+                self.screen.scrolled_by = 0;
+                self.write(&bytes);
+            }
+            Message::Resize(g) => {
+                self.screen.cell_width = g.metrics.cell_width.round() as usize;
+                self.screen.cell_height = g.metrics.cell_height.round() as usize;
+                self.screen.resize(g.lines as usize, g.columns as usize);
+                let size = Size {
+                    rows: g.lines,
+                    cols: g.columns,
+                    pixel_width: (g.columns as f32 * g.metrics.cell_width) as u16,
+                    pixel_height: (g.lines as f32 * g.metrics.cell_height) as u16,
+                };
+                if let Some(spec) = self.pending.take() {
+                    self.spawn(spec, size);
+                } else if let Some(p) = &self.pty {
+                    let _ = p.resize(size);
+                }
+            }
+            Message::Scroll(n) => {
+                let max = self.screen.history.count() as i64;
+                self.screen.scrolled_by =
+                    (self.screen.scrolled_by as i64 + n as i64).clamp(0, max) as usize;
+            }
+            Message::Palette(p) => self.apply_palette(&p),
+            Message::Focus(f) => self.focused = f,
+        }
+        Task::none()
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        TerminalView::new(&self.screen)
+            .appearance(self.appearance)
+            .focused(self.focused)
+            .on_input(Message::Input)
+            .on_resize(Message::Resize)
+            .on_scroll(Message::Scroll)
+            .into()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        // La lecture du programme ne démarre qu'une fois celui-ci lancé
+        // (première taille connue).
+        let output = if self.pty.is_some() {
+            Subscription::run(pty_output)
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([
+            output,
+            Subscription::run(palette),
+            event::listen_with(|e, _, _| match e {
+                iced::Event::Window(window::Event::Focused) => Some(Message::Focus(true)),
+                iced::Event::Window(window::Event::Unfocused) => Some(Message::Focus(false)),
+                _ => None,
+            }),
+        ])
+    }
+}
+
+fn rgb(c: hyprdesk_theme_client::Color) -> u32 {
+    (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32
+}
+
+/// Sortie du programme, lue dans un fil à part.
+fn pty_output() -> impl Stream<Item = Message> {
+    stream::channel(64, async |mut out| {
+        let Some(mut file) = READER.lock().unwrap().take() else {
+            return;
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                match file.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if tx.blocking_send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        while let Some(chunk) = rx.recv().await {
+            // Regrouper ce qui attend déjà : moins de redessins.
+            let mut chunk = chunk;
+            while chunk.len() < 1 << 20
+                && let Ok(more) = rx.try_recv()
+            {
+                chunk.extend_from_slice(&more);
+            }
+            if out.send(Message::Output(chunk)).await.is_err() {
+                return;
+            }
+        }
+        let _ = out.send(Message::Exited).await;
+    })
+}
+
+/// Thème du bureau, suivi en direct (hyprdesk-theme-client).
+fn palette() -> impl Stream<Item = Message> {
+    stream::channel(4, async |mut out| {
+        let client = ThemeClient::new();
+        let (tx, mut rx) = tokio::sync::watch::channel(None);
+        let _watcher = client.subscribe(move |p| {
+            let _ = tx.send(Some(p.clone()));
+        });
+        while rx.changed().await.is_ok() {
+            let p = rx.borrow_and_update().clone();
+            if let Some(p) = p
+                && out.send(Message::Palette(Box::new(p))).await.is_err()
+            {
+                break;
+            }
+        }
+    })
+}

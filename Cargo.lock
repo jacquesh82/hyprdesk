@@ -1720,6 +1720,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyprdesk-term"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-theme-client",
+ "hyprterm-pty",
+ "hyprterm-view",
+ "hyprterm-vt",
+ "iced",
+ "tokio",
+]
+
+[[package]]
 name = "hyprdesk-theme-client"
 version = "0.1.0"
 dependencies = [
@@ -1740,6 +1752,21 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "hyprterm-pty"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.6",
+]
+
+[[package]]
+name = "hyprterm-view"
+version = "0.1.0"
+dependencies = [
+ "hyprterm-vt",
+ "iced",
 ]
 
 [[package]]

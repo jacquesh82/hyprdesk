@@ -1,0 +1,20 @@
+[package]
+name = "hyprdesk-term"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-only"
+description = "HyprTerm, terminal iced de hyprdesk : moteur porté de kitty, autonome ou intégré"
+publish = false
+
+[[bin]]
+name = "hyprterm"
+path = "src/main.rs"
+
+[dependencies]
+hyprdesk-theme-client = { path = "../hyprdesk-theme-client" }
+hyprterm-pty = { path = "../hyprterm-pty" }
+hyprterm-view = { path = "../hyprterm-view" }
+hyprterm-vt = { path = "../hyprterm-vt" }
+iced = { version = "0.14", features = ["advanced", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
