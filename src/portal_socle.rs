@@ -55,7 +55,7 @@ pub const SESSION: &str = "org.freedesktop.impl.portal.Session";
 /// sans déclarer la propriété, mais sa version 2 n'ajoute que
 /// `activation_token`, que la carte ne rend pas (un jeton neuf est dû après
 /// un choix de l'utilisateur) : 1 ; Session déclare `version` sans numéro ;
-/// Wallpaper, Inhibit, Background, Access et FileChooser ne sont pas
+/// Wallpaper, Inhibit, Background, Access, FileChooser et Print ne sont pas
 /// numérotées côté implémentation : 1, leur seule version. (FileChooser
 /// publiait 4, le numéro de l'interface du frontend, pas de celle-ci.)
 pub const VERSIONS: &[(&str, u32)] = &[
@@ -73,6 +73,7 @@ pub const VERSIONS: &[(&str, u32)] = &[
         crate::portal_raccourcis::GLOBAL_SHORTCUTS,
         crate::portal_raccourcis::VERSION,
     ),
+    (crate::portal_impression::PRINT, 1),
     (SESSION, 1),
 ];
 
@@ -361,7 +362,8 @@ pub async fn fermer_session(conn: &Connection, chemin: &ObjectPath<'_>) -> zbus:
 /// Les interfaces servies par le socle, publiées à OBJECT_PATH comme le
 /// portail les appelle : Wallpaper (FDO.5, MLG-385), Inhibit (FDO.6,
 /// MLG-386), Background (FDO.7), Access et AppChooser (FDO.8, MLG-388),
-/// Screenshot (FDO.30, MLG-427), et le dialogue de fichiers (MLG-380), dont
+/// Screenshot (FDO.30, MLG-427), Print (FDO.28, MLG-425), et le dialogue
+/// de fichiers (MLG-380), dont
 /// chaque appel passe à la carte du démon, à gtk sans elle. Chacune publie
 /// `version` ([`VERSIONS`]).
 pub async fn servir(conn: &Connection) -> Result<(), String> {
@@ -385,6 +387,12 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
             crate::portal_raccourcis_bus::Raccourcis::default(),
         )
         .await;
+    let r8 = serveur
+        .at(
+            OBJECT_PATH,
+            crate::portal_impression_bus::Impression::default(),
+        )
+        .await;
     if r1.is_err()
         || r2.is_err()
         || r3.is_err()
@@ -392,16 +400,18 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
         || r5.is_err()
         || r6.is_err()
         || r7.is_err()
+        || r8.is_err()
     {
         return Err(format!(
-            "wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?} / globalshortcuts {:?}",
+            "wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?} / globalshortcuts {:?} / print {:?}",
             r1.err(),
             r2.err(),
             r3.err(),
             r4.err(),
             r5.err(),
             r6.err(),
-            r7.err()
+            r7.err(),
+            r8.err()
         ));
     }
     crate::filechooser::bus::servir_au_socle(conn)
@@ -431,7 +441,7 @@ pub async fn service() -> ExitCode {
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser, screenshot, globalshortcuts"
+                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser, screenshot, globalshortcuts, print"
             );
         }
         Ok(RequestNameReply::InQueue) => {
@@ -1504,8 +1514,9 @@ fn copie(fin: &FinPartagée) -> Fermeture {
     Box::pin(fin.clone())
 }
 
-/// Une bulle qui dit pourquoi rien n'est rendu (outil absent).
-fn signaler(titre: &str, corps: &str) {
+/// Une bulle qui dit pourquoi rien n'est rendu (outil absent), ou où en
+/// est une demande (impression, MLG-425).
+pub(crate) fn signaler(titre: &str, corps: &str) {
     if cfg!(test) {
         return;
     }
