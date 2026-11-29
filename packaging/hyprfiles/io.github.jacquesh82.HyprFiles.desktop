@@ -15,7 +15,7 @@ Categories=System;FileTools;FileManager;
 MimeType=inode/directory;
 StartupNotify=true
 StartupWMClass=io.github.jacquesh82.HyprFiles
-Actions=NewWindow;Trash;
+Actions=NewWindow;Trash;Plugins;
 
 [Desktop Action NewWindow]
 Name=New Window
@@ -26,3 +26,8 @@ Exec=hyprdesk-scout open --new-window
 Name=Trash
 Name[fr]=Corbeille
 Exec=hyprdesk-scout trash
+
+[Desktop Action Plugins]
+Name=Plugins
+Name[fr]=Plugins
+Exec=hyprdesk-scout plugins

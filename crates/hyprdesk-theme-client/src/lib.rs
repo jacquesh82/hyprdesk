@@ -22,6 +22,8 @@
 //! par renommage atomique ; la révision ne bouge que si le contenu change :
 //! les clients comparent la révision avant de redessiner.
 
+pub mod desktop;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -74,6 +76,8 @@ pub struct PaletteDoc {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fonts: Option<Fonts>,
     #[serde(default)]
+    pub design: Option<Design>,
+    #[serde(default)]
     pub updated: String,
 }
 
@@ -90,6 +94,23 @@ pub struct Fonts {
     pub family: Option<String>,
     pub mono_family: Option<String>,
     pub size: Option<f64>,
+}
+
+/// Partie de la charte publiée utilisée par les fenêtres natives.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Design {
+    pub typography: Option<Typography>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Typography {
+    pub family: Option<String>,
+    pub mono_family: Option<String>,
+    pub caption: Option<f32>,
+    pub body: Option<f32>,
+    pub title: Option<f32>,
+    pub weight: Option<u16>,
+    pub title_weight: Option<u16>,
 }
 
 /// Erreurs de la cliente : lecture ou analyse de la palette publiée.
@@ -117,6 +138,7 @@ pub struct Palette {
     pub colors: BTreeMap<String, Color>,
     pub effects: BTreeMap<String, EffectDoc>,
     pub fonts: Option<Fonts>,
+    pub design: Option<Design>,
 }
 
 impl Palette {
@@ -166,6 +188,7 @@ impl TryFrom<&PaletteDoc> for Palette {
             colors,
             effects: doc.effects.clone(),
             fonts: doc.fonts.clone(),
+            design: doc.design.clone(),
         })
     }
 }
@@ -270,7 +293,7 @@ impl ThemeClient {
             .watch(&dir, notify::RecursiveMode::NonRecursive)
             .map_err(|e| Error::Watch(e.to_string()))?;
         let path = self.path.clone();
-        let mut last = self.revision();
+        let mut last = self.palette().ok();
         let handle = std::thread::Builder::new()
             .name("hyprdesk-theme-client".to_string())
             .spawn(move || {
@@ -286,12 +309,11 @@ impl ThemeClient {
                             Err(mpsc::RecvTimeoutError::Disconnected) => return,
                         }
                     }
-                    let revision = revision_of(&path);
-                    if revision.is_some() && revision != last {
-                        last = revision;
-                        if let Ok(pal) = read_palette(&path) {
-                            callback(&pal);
-                        }
+                    if let Ok(palette) = read_palette(&path)
+                        && last.as_ref() != Some(&palette)
+                    {
+                        callback(&palette);
+                        last = Some(palette);
                     }
                 }
             })
@@ -301,12 +323,6 @@ impl ThemeClient {
             watcher: Some(watcher),
         })
     }
-}
-
-fn revision_of(path: &Path) -> Option<u64> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let doc: PaletteDoc = serde_json::from_str(&text).ok()?;
-    (doc.schema == SCHEMA).then_some(doc.revision)
 }
 
 fn read_palette(path: &Path) -> Result<Palette> {

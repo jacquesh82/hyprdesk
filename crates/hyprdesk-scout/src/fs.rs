@@ -106,11 +106,50 @@ pub fn list(
             Listing { entries, partial }
         }
         Place::Trash => list_trash()?,
-        Place::Search { root, query } => search(root, query, hidden, cancel, tags)?,
+        Place::Search { root, query, .. } => search(root, query, hidden, cancel, tags)?,
     };
     cancelled(cancel).map_err(|e| e.to_string())?;
     sort(&mut listing.entries, order, descending);
     Ok(listing)
+}
+
+pub fn filter_index(
+    answer: crate::plugins::IndexHits,
+    root: &Path,
+    hidden: bool,
+    order: Sort,
+    descending: bool,
+    cancel: &AtomicBool,
+) -> Result<Listing, String> {
+    let mut entries = Vec::new();
+    let mut paths = BTreeSet::new();
+    // Use the canonical search root so a folder opened through a symbolic link can match the index.
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    for path in answer.paths {
+        cancelled(cancel).map_err(|e| e.to_string())?;
+        let Ok(relative) = path.strip_prefix(&root) else {
+            continue;
+        };
+        if relative.as_os_str().is_empty()
+            || relative.components().any(|part| {
+                let name = part.as_os_str();
+                matches!(part, std::path::Component::ParentDir)
+                    || sensitive(name)
+                    || (!hidden && is_hidden(name))
+            })
+            || !paths.insert(path.clone())
+        {
+            continue;
+        }
+        if let Ok(value) = entry(path) {
+            entries.push(value);
+        }
+    }
+    sort(&mut entries, order, descending);
+    Ok(Listing {
+        entries,
+        partial: answer.partial,
+    })
 }
 
 fn is_hidden(name: &OsStr) -> bool {

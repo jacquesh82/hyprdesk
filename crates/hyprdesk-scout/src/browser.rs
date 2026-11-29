@@ -1,5 +1,5 @@
 use crate::{
-    config::{SavedTab, SavedWindow, Settings},
+    config::{SavedTab, SavedWindow},
     fs::Cancel,
     model::{Entry, Mode, Place, Sort},
     operations::{Operation, Outcome},
@@ -266,6 +266,9 @@ pub enum Dialog {
     Purge(Vec<trash::TrashItem>),
     Erase(Vec<PathBuf>),
     Properties,
+    Plugins,
+    Connect(crate::network::NetworkForm),
+    Tour(usize),
     Tags {
         value: String,
         common: Option<HashSet<String>>,
@@ -292,7 +295,7 @@ pub struct Browser {
     pub show_search: bool,
     pub status: Option<String>,
     pub quicklook: Option<window::Id>,
-    pub sidebar_sections: [bool; 4],
+    pub sidebar_sections: [bool; 5],
 }
 
 impl Browser {
@@ -308,7 +311,7 @@ impl Browser {
             show_search: false,
             status: None,
             quicklook: None,
-            sidebar_sections: [true; 4],
+            sidebar_sections: [true; 5],
         }
     }
 
@@ -362,7 +365,7 @@ pub struct Look {
 pub enum Route {
     Local(PathBuf),
     Trash,
-    Search(PathBuf, String),
+    Search(PathBuf, String, crate::plugins::SearchBackend),
 }
 
 impl From<Route> for Place {
@@ -370,7 +373,11 @@ impl From<Route> for Place {
         match route {
             Route::Local(path) => Self::Local(path),
             Route::Trash => Self::Trash,
-            Route::Search(root, query) => Self::Search { root, query },
+            Route::Search(root, query, backend) => Self::Search {
+                root,
+                query,
+                backend,
+            },
         }
     }
 }
@@ -424,6 +431,22 @@ pub enum Action {
     RemoveFavorite(PathBuf),
     Actions,
     Settings,
+    Plugins,
+    IndexEnabled(bool),
+    SearchBackend(crate::plugins::SearchBackend),
+    NetworkEnabled(crate::plugins::Protocol, bool),
+    Connect(crate::plugins::Protocol),
+    ConnectAddress(String),
+    ConnectPassword(crate::backend::Password),
+    ConnectDomain(String),
+    ConnectGuest(bool),
+    SubmitConnection,
+    Disconnect(String),
+    CancelConnection,
+    Tour,
+    TourNext,
+    TourBack,
+    TourFinish,
     Jobs,
     Palette,
     PaletteInput(String),
@@ -505,8 +528,8 @@ pub fn grid_pitch(icon_size: f32, text_size: f32) -> f32 {
     icon_size + text_size + 42.
 }
 
-pub fn list_pitch(settings: &Settings) -> f32 {
-    settings.text_size + 19.
+pub fn list_pitch(size: f32) -> f32 {
+    size + 19.
 }
 
 pub const FILM_PITCH: f32 = 99.;

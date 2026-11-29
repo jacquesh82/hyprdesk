@@ -959,6 +959,7 @@ impl App {
                             limit: crate::fileindex::proto::LIMIT_DEFAULT,
                             kinds: kind.map(|k| vec![k]),
                             cat,
+                            root: None,
                         })
                     })
                 })

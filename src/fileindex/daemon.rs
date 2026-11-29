@@ -820,6 +820,7 @@ fn traiter(etat: &Arc<Etat>, req: Request) -> Reply {
             limit,
             kinds,
             cat,
+            root,
         } => {
             etat.dernier_usage.store(epoque(), Ordering::SeqCst);
             if etat.scanning.load(Ordering::Relaxed) {
@@ -841,7 +842,15 @@ fn traiter(etat: &Arc<Etat>, req: Request) -> Reply {
             let Some(idx) = g.as_ref() else {
                 return en_scan(etat);
             };
-            let hits = idx.search(&q, limit.clamp(1, MAX_HITS), kinds.as_deref(), cat);
+            let limit = limit.clamp(1, MAX_HITS);
+            let hits = if let Some(root) = &root {
+                if !root.is_absolute() || root.as_os_str().as_encoded_bytes().contains(&0) {
+                    return Reply::Err("Invalid index search root".into());
+                }
+                idx.search_in(&q, limit, kinds.as_deref(), cat, root)
+            } else {
+                idx.search(&q, limit, kinds.as_deref(), cat)
+            };
             Reply::Hits {
                 hits,
                 total: idx.len(),
@@ -1016,6 +1025,7 @@ mod tests {
             limit: 10,
             kinds: None,
             cat: None,
+            root: None,
         };
         // index absent : chargement confié à la maintenance, pas fait ici
         assert!(matches!(

@@ -6,7 +6,9 @@ use crate::{
     ipc,
     locale::Lang,
     model::{Entry, Kind, Mode, Place, display_name, encode_path, parse_path, valid_name},
+    network::{self, Mount, NetworkForm},
     operations::{self, Collision, Operation, Outcome, Undo},
+    plugins::{self, Protocol, SearchBackend},
     preview::{self, Preview, Thumbnails},
     watch,
 };
@@ -51,6 +53,8 @@ pub enum Message {
     Closed(window::Id),
     Watch(window::Id, Vec<PathBuf>),
     Palette(Palette),
+    Desktop(crate::desktop::Desktop),
+    NetworkReady(window::Id, u64, Result<NetworkChange, String>),
     Begin(Request),
     Opened(window::Id, Result<Entry, String>, OpenTarget),
     RequestReady(Vec<(Place, Option<PathBuf>)>, bool, Inspection),
@@ -80,6 +84,17 @@ pub enum Inspection {
     Properties,
 }
 
+#[derive(Debug, Clone)]
+pub enum NetworkChange {
+    Mounted(Mount),
+    Unmounted(String),
+}
+
+struct NetworkJob {
+    id: u64,
+    cancel: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
 type Revision = Arc<tokio::sync::Mutex<u64>>;
 
 pub struct App {
@@ -91,6 +106,11 @@ pub struct App {
     pub user_dirs: Vec<(String, PathBuf)>,
     pub volumes: Vec<PathBuf>,
     pub palette: Option<Palette>,
+    pub desktop: crate::desktop::Desktop,
+    pub mounts: Vec<Mount>,
+    pub network_ready: Vec<Protocol>,
+    network_job: Option<NetworkJob>,
+    tour_offer: bool,
     pub design: crate::theme::Design,
     theme: Theme,
     pub thumbnails: Thumbnails,
@@ -121,19 +141,36 @@ impl App {
             |error| (Settings::default(), Some(error)),
             |settings| (settings, None),
         );
-        let design = crate::theme::Design::new(&settings, None);
+        let palette = (settings.appearance == Appearance::Hyprdesk)
+            .then(|| hyprdesk_theme_client::ThemeClient::new().palette().ok())
+            .flatten();
+        let desktop = crate::desktop::Desktop::initial();
+        let design =
+            crate::theme::Design::new(&settings, palette.as_ref(), desktop.preferences.as_ref());
         let theme = crate::theme::theme(design);
+        let tour_offer =
+            !settings.tour_seen && matches!(request, Request::Open { .. } | Request::Restore);
         let mut app = Self {
+            mounts: Vec::new(),
+            network_ready: Vec::new(),
+            network_job: None,
+            tour_offer,
             design,
             theme,
             user_dirs: roots.user_dirs(),
             volumes: fs::mounts(),
-            lang: Lang::new(settings.language.as_deref()),
+            lang: Lang::new(
+                settings
+                    .language
+                    .as_deref()
+                    .or_else(|| desktop.preferences.as_ref().map(|d| d.language.as_str())),
+            ),
+            desktop,
             roots,
             settings,
             browsers: HashMap::new(),
             looks: HashMap::new(),
-            palette: None,
+            palette,
             thumbnails: Thumbnails::default(),
             jobs: VecDeque::new(),
             clipboard: None,
@@ -198,12 +235,12 @@ impl App {
     }
 
     fn new_browser(&mut self, tabs: Vec<Tab>, active: usize) -> Task<Message> {
-        let (id, open) = window::open(window_settings(
-            START_SIZE,
-            "io.github.jacquesh82.HyprFiles",
-        ));
+        let (id, open) = window::open(window_settings(START_SIZE, crate::desktop::APP_ID));
         let mut browser = Browser::new(Pane::new(tabs, active), START_SIZE);
         browser.status = self.startup_error.take();
+        if std::mem::take(&mut self.tour_offer) && browser.status.is_none() {
+            browser.dialog = Some(Dialog::Tour(0));
+        }
         let index = browser.tab().slots.len() - 1;
         let load = self.load(id, browser.tab_mut(), index);
         self.browsers.insert(id, browser);
@@ -239,6 +276,15 @@ impl App {
         }
         if self.settings.appearance == Appearance::Hyprdesk {
             values.push(Subscription::run(watch::palette));
+        }
+        if let Some(data) = self.roots.data.parent() {
+            values.push(Subscription::run_with(
+                (
+                    hyprdesk_theme_client::desktop::published_path(),
+                    hyprdesk_theme_client::desktop::smartui_apps(data),
+                ),
+                crate::desktop::watch,
+            ));
         }
         if self.settings.file_manager_dbus {
             values.push(Subscription::run(crate::dbus::subscription));
@@ -276,15 +322,55 @@ impl App {
         let (tab, sort, descending, hidden) =
             (tab.id, tab.sort, tab.descending, self.settings.show_hidden);
         let pool = self.io.clone();
-        let tags = matches!(place, Place::Search { .. }).then(|| fs::TagSearch {
+        let index_enabled = self.settings.plugins.index;
+        let index_socket = std::env::var_os("HYPRDESK_INDEX_SOCK")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| {
+                self.desktop
+                    .preferences
+                    .as_ref()
+                    .and_then(|desktop| desktop.index_socket.clone())
+            });
+        let tags = matches!(
+            place,
+            Place::Search {
+                backend: SearchBackend::Direct,
+                ..
+            }
+        )
+        .then(|| fs::TagSearch {
             db: self.roots.data.join("tags.sqlite"),
             tags: self.settings.tags.clone(),
         });
         Task::perform(
             async move {
                 let _permit = pool.acquire().await.map_err(|e| e.to_string())?;
+                let indexed = if let Place::Search {
+                    root,
+                    query,
+                    backend: SearchBackend::Indexed,
+                } = &place
+                {
+                    if !index_enabled {
+                        return Err("Index plugin disabled / Plugin d’index désactivé".into());
+                    }
+                    if crate::fs::cancelled(&cancel).is_err() {
+                        return Err("Cancelled".into());
+                    }
+                    let root = tokio::fs::canonicalize(root)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    Some(plugins::query_index(query, index_socket.as_deref(), &root).await?)
+                } else {
+                    None
+                };
                 tokio::task::spawn_blocking(move || {
-                    fs::list(&place, hidden, sort, descending, &cancel, tags.as_ref())
+                    if let (Some(answer), Place::Search { root, .. }) = (indexed, &place) {
+                        fs::filter_index(answer, root, hidden, sort, descending, &cancel)
+                    } else {
+                        fs::list(&place, hidden, sort, descending, &cancel, tags.as_ref())
+                    }
                 })
                 .await
                 .map_err(|e| e.to_string())?
@@ -404,7 +490,7 @@ impl App {
                 grid_entries(
                     slot.entries.len(),
                     columns,
-                    grid_pitch(self.settings.icon_size, self.settings.text_size),
+                    grid_pitch(self.settings.icon_size, self.design.typography.body_size),
                     slot.scroll.offset,
                     slot.scroll.height.max(300.),
                 )
@@ -734,13 +820,23 @@ impl App {
                 });
             }
             Message::Palette(palette) => {
-                if self
-                    .palette
-                    .as_ref()
-                    .is_none_or(|p| p.revision != palette.revision)
-                {
+                if self.palette.as_ref() != Some(&palette) {
                     self.palette = Some(palette);
                     self.refresh_theme();
+                }
+            }
+            Message::Desktop(desktop) => {
+                if self.desktop.preferences != desktop.preferences {
+                    self.lang = Lang::new(
+                        self.settings
+                            .language
+                            .as_deref()
+                            .or_else(|| desktop.preferences.as_ref().map(|d| d.language.as_str())),
+                    );
+                    self.desktop = desktop;
+                    self.refresh_theme();
+                } else {
+                    self.desktop = desktop;
                 }
             }
             Message::Opened(id, result, target) => {
@@ -755,6 +851,47 @@ impl App {
             Message::JobProgress(id, progress) => {
                 if let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) {
                     job.progress = progress;
+                }
+            }
+            Message::NetworkReady(id, job, result) => {
+                if self
+                    .network_job
+                    .as_ref()
+                    .is_none_or(|current| current.id != job)
+                {
+                    return Task::none();
+                }
+                self.network_job = None;
+                match result {
+                    Ok(NetworkChange::Mounted(mount)) => {
+                        let path = mount.path.clone();
+                        self.mounts
+                            .retain(|item| item.server.uri != mount.server.uri);
+                        self.mounts.push(mount);
+                        self.volumes = fs::mounts();
+                        return self.with_browser(id, |app, browser| {
+                            if matches!(browser.dialog, Some(Dialog::Connect(_))) {
+                                browser.dialog = Some(Dialog::Plugins);
+                            }
+                            if let Some(path) = path {
+                                browser.dialog = None;
+                                return app.navigate(id, browser, Place::Local(path), true);
+                            }
+                            browser.status =
+                                Some(app.lang.get("Mounted, local path unavailable").into());
+                            Task::none()
+                        });
+                    }
+                    Ok(NetworkChange::Unmounted(uri)) => {
+                        self.mounts.retain(|mount| mount.server.uri != uri);
+                        self.volumes = fs::mounts();
+                        return self.with_browser(id, |app, browser| app.refresh(id, browser));
+                    }
+                    Err(error) => {
+                        if let Some(browser) = self.browsers.get_mut(&id) {
+                            browser.status = Some(error);
+                        }
+                    }
                 }
             }
             Message::JobDone(id, mut outcome) => {
@@ -835,15 +972,20 @@ impl App {
     }
 
     fn begin(&mut self, request: Request) -> Task<Message> {
-        if matches!(request, Request::Restore | Request::Settings)
-            && let Some(id) = self.target_window()
+        if matches!(
+            request,
+            Request::Restore | Request::Settings | Request::Plugins
+        ) && let Some(id) = self.target_window()
         {
-            if matches!(request, Request::Settings)
-                && let Some(browser) = self.browsers.get_mut(&id)
-            {
-                browser.dialog = Some(Dialog::Settings);
-            }
-            return window::gain_focus(id);
+            let panel =
+                match request {
+                    Request::Settings => self
+                        .with_browser(id, |app, browser| app.action(id, browser, Action::Settings)),
+                    Request::Plugins => self
+                        .with_browser(id, |app, browser| app.action(id, browser, Action::Plugins)),
+                    _ => Task::none(),
+                };
+            return Task::batch([panel, window::gain_focus(id)]);
         }
         let (place, dialog) = match request {
             Request::Restore => (Place::Local(self.roots.home.clone()), None),
@@ -851,8 +993,15 @@ impl App {
                 Place::Local(self.roots.home.clone()),
                 Some(Dialog::Settings),
             ),
+            Request::Plugins => {
+                self.network_ready = Protocol::ALL
+                    .into_iter()
+                    .filter(|protocol| network::available(*protocol))
+                    .collect();
+                (Place::Local(self.roots.home.clone()), Some(Dialog::Plugins))
+            }
             Request::Trash => (Place::Trash, None),
-            Request::Search(query, root) => (Place::Search { root, query }, None),
+            Request::Search(query, root) => (self.search_place(root, &query), None),
             Request::Open { paths, windows } => {
                 return self.resolve_request(paths, windows, false, Inspection::None);
             }
@@ -887,7 +1036,11 @@ impl App {
         let id = tab.id;
         let task = self.new_browser(vec![tab], 0);
         if let Some(browser) = self.browsers.values_mut().find(|b| b.tab().id == id) {
-            browser.dialog = dialog;
+            if dialog.is_some() {
+                browser.dialog = dialog;
+            }
+            browser.search_input =
+                search_input(browser.tab().place(), self.settings.plugins.search);
         }
         task
     }
@@ -991,7 +1144,11 @@ impl App {
     }
 
     fn refresh_theme(&mut self) {
-        self.design = crate::theme::Design::new(&self.settings, self.palette.as_ref());
+        self.design = crate::theme::Design::new(
+            &self.settings,
+            self.palette.as_ref(),
+            self.desktop.preferences.as_ref(),
+        );
         self.theme = crate::theme::theme(self.design);
     }
 
@@ -1030,11 +1187,7 @@ impl App {
     ) -> Task<Message> {
         browser.path_input = None;
         browser.status = None;
-        browser.search_input = if let Place::Search { query, .. } = &place {
-            query.clone()
-        } else {
-            String::new()
-        };
+        browser.search_input = search_input(&place, self.settings.plugins.search);
         let tab = browser.tab_mut();
         tab.navigate(place, record);
         self.load(id, tab, 0)
@@ -1048,10 +1201,7 @@ impl App {
         pane.active = index;
         browser.path_input = None;
         browser.status = None;
-        browser.search_input = match browser.tab().place() {
-            Place::Search { query, .. } => query.clone(),
-            _ => String::new(),
-        };
+        browser.search_input = search_input(browser.tab().place(), self.settings.plugins.search);
         self.activate(id, browser)
     }
 
@@ -1262,10 +1412,10 @@ impl App {
         let (row, pitch) = if tab.mode == Mode::Icons {
             (
                 index / grid_columns(view.scroll.width, self.settings.icon_size),
-                grid_pitch(self.settings.icon_size, self.settings.text_size),
+                grid_pitch(self.settings.icon_size, self.design.typography.body_size),
             )
         } else {
-            (index, list_pitch(&self.settings))
+            (index, list_pitch(self.design.typography.body_size))
         };
         let y = reveal_offset(view.scroll.offset, view.scroll.height, row, pitch);
         view.scroll.offset = y;
@@ -1467,6 +1617,25 @@ impl App {
             Action::PathInput(value) => browser.path_input = Some(value),
             Action::SubmitPath => {
                 if let Some(value) = browser.path_input.take() {
+                    if let Some((scheme, _)) = value.trim().split_once("://")
+                        && let Some(protocol) =
+                            Protocol::ALL.into_iter().find(|p| p.matches(scheme))
+                    {
+                        if !self.settings.plugins.network.contains(&protocol) {
+                            let task = self.action(id, browser, Action::Plugins);
+                            browser.status = Some(
+                                self.lang
+                                    .get("Enable the corresponding network plugin first")
+                                    .into(),
+                            );
+                            return task;
+                        }
+                        let mut form = NetworkForm::new(protocol);
+                        form.address = value;
+                        browser.status = None;
+                        browser.dialog = Some(Dialog::Connect(form));
+                        return focus_input(input_id(id, "server"));
+                    }
                     let path = parse_path(
                         value.as_ref(),
                         &browser.primary_path(&self.roots.home),
@@ -1492,15 +1661,7 @@ impl App {
             Action::SearchInput(value) => browser.search_input = value,
             Action::SubmitSearch => {
                 let root = browser.primary_path(&self.roots.home);
-                let query = browser.search_input.trim();
-                let place = if query.is_empty() {
-                    Place::Local(root)
-                } else {
-                    Place::Search {
-                        root,
-                        query: query.into(),
-                    }
-                };
+                let place = self.search_place(root, &browser.search_input);
                 return self.navigate(id, browser, place, true);
             }
             Action::SaveSearch => {
@@ -1560,6 +1721,129 @@ impl App {
             }
             Action::Actions => browser.dialog = Some(Dialog::Actions),
             Action::Settings => browser.dialog = Some(Dialog::Settings),
+            Action::Plugins => {
+                self.network_ready = Protocol::ALL
+                    .into_iter()
+                    .filter(|protocol| network::available(*protocol))
+                    .collect();
+                browser.status = None;
+                browser.dialog = Some(Dialog::Plugins);
+            }
+            Action::IndexEnabled(enabled) => {
+                self.settings.plugins.index = enabled;
+                return Task::batch([self.save_settings(id), self.refresh(id, browser)]);
+            }
+            Action::SearchBackend(backend) => {
+                self.settings.plugins.search = backend;
+                browser.search_input = search_input(browser.tab().place(), backend);
+                return self.save_settings(id);
+            }
+            Action::NetworkEnabled(protocol, enabled) => {
+                self.settings
+                    .plugins
+                    .network
+                    .retain(|plugin| *plugin != protocol);
+                if enabled {
+                    self.settings.plugins.network.push(protocol);
+                }
+                return self.save_settings(id);
+            }
+            Action::Connect(protocol) => {
+                if self.settings.plugins.network.contains(&protocol) {
+                    browser.status = None;
+                    browser.dialog = Some(Dialog::Connect(NetworkForm::new(protocol)));
+                    return focus_input(input_id(id, "server"));
+                }
+            }
+            Action::ConnectAddress(value) => {
+                if let Some(Dialog::Connect(form)) = &mut browser.dialog {
+                    form.address = value;
+                }
+            }
+            Action::ConnectPassword(value) => {
+                if let Some(Dialog::Connect(form)) = &mut browser.dialog {
+                    form.credentials.password = value;
+                }
+            }
+            Action::ConnectDomain(value) => {
+                if let Some(Dialog::Connect(form)) = &mut browser.dialog {
+                    form.credentials.domain = value;
+                }
+            }
+            Action::ConnectGuest(value) => {
+                if let Some(Dialog::Connect(form)) = &mut browser.dialog {
+                    form.credentials.anonymous = value;
+                }
+            }
+            Action::SubmitConnection => {
+                let Some(Dialog::Connect(form)) = &mut browser.dialog else {
+                    return Task::none();
+                };
+                if self.network_job.is_some()
+                    || !self.settings.plugins.network.contains(&form.protocol)
+                {
+                    return Task::none();
+                }
+                match network::Server::parse(form.protocol, &form.address) {
+                    Ok(server) => {
+                        browser.status = None;
+                        let credentials = std::mem::take(&mut form.credentials);
+                        return self.network_task(id, async move {
+                            network::mount(server, credentials)
+                                .await
+                                .map(NetworkChange::Mounted)
+                        });
+                    }
+                    Err(error) => browser.status = Some(error),
+                }
+            }
+            Action::Disconnect(uri) => {
+                if self.network_job.is_some() {
+                    return Task::none();
+                }
+                let Some(mount) = self
+                    .mounts
+                    .iter()
+                    .find(|mount| mount.server.uri == uri)
+                    .cloned()
+                else {
+                    return Task::none();
+                };
+                browser.status = None;
+                return self.network_task(id, async move {
+                    network::unmount(&mount)
+                        .await
+                        .map(|()| NetworkChange::Unmounted(uri))
+                });
+            }
+            Action::CancelConnection => {
+                if let Some(cancel) = self.network_job.as_mut().and_then(|job| job.cancel.take()) {
+                    let _ = cancel.send(());
+                }
+            }
+            Action::Tour => browser.dialog = Some(Dialog::Tour(0)),
+            Action::TourNext => {
+                if let Some(Dialog::Tour(step)) = &mut browser.dialog {
+                    if *step + 1 < crate::tour::STEPS.len() {
+                        *step += 1;
+                    } else {
+                        return self.action(id, browser, Action::TourFinish);
+                    }
+                }
+            }
+            Action::TourBack => {
+                if let Some(Dialog::Tour(step)) = &mut browser.dialog {
+                    *step = step.saturating_sub(1);
+                }
+            }
+            Action::TourFinish => {
+                if matches!(browser.dialog, Some(Dialog::Tour(_))) {
+                    browser.dialog = None;
+                    self.settings.tour_seen = true;
+                    return self.save_settings(id);
+                }
+            }
+
             Action::Jobs => browser.dialog = Some(Dialog::Jobs),
             Action::Palette => {
                 browser.dialog = Some(Dialog::Palette(String::new()));
@@ -1712,6 +1996,7 @@ impl App {
             }
             Action::TextSize(value) => {
                 self.settings.text_size = value;
+                self.refresh_theme();
                 return self.save_settings(id);
             }
             Action::SidebarWidth(value) => {
@@ -1751,6 +2036,9 @@ impl App {
             }
             Action::SubmitForm => return self.submit_form(id, browser),
             Action::Dismiss => {
+                if matches!(browser.dialog, Some(Dialog::Tour(_))) {
+                    return self.action(id, browser, Action::TourFinish);
+                }
                 if browser.dialog.take().is_none() {
                     if browser.path_input.take().is_some()
                         || std::mem::take(&mut browser.show_search)
@@ -1851,7 +2139,15 @@ impl App {
                     .filter(|entry| entry.is_dir() && entry.trash.is_none())
                     .map(|entry| entry.path.clone())
                     .unwrap_or_else(|| browser.primary_path(&self.roots.home));
-                let (program, args) = self.settings.terminal.split_first().map_or_else(
+                let terminal = if !self.settings.terminal.is_empty() {
+                    self.settings.terminal.as_slice()
+                } else {
+                    self.desktop
+                        .preferences
+                        .as_ref()
+                        .map_or(&[] as &[String], |d| d.terminal.as_slice())
+                };
+                let (program, args) = terminal.split_first().map_or_else(
                     || ("xdg-terminal-exec".into(), Vec::new()),
                     |(program, args)| (program.into(), args.iter().map(Into::into).collect()),
                 );
@@ -1923,19 +2219,64 @@ impl App {
         Task::none()
     }
 
+    pub fn network_busy(&self) -> bool {
+        self.network_job.is_some()
+    }
+
+    fn network_task(
+        &mut self,
+        id: window::Id,
+        work: impl Future<Output = Result<NetworkChange, String>> + Send + 'static,
+    ) -> Task<Message> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let operation = self.id();
+        self.network_job = Some(NetworkJob {
+            id: operation,
+            cancel: Some(send),
+        });
+        let message = self.lang.get("Cancelled").to_owned();
+        Task::perform(
+            async move {
+                tokio::select! {
+                    result = work => result,
+                    _ = receive => Err(message),
+                }
+            },
+            move |result| Message::NetworkReady(id, operation, result),
+        )
+    }
+
+    fn search_place(&self, root: PathBuf, input: &str) -> Place {
+        let (backend, query) = self.settings.plugins.backend(input);
+        if query.is_empty() {
+            Place::Local(root)
+        } else {
+            Place::Search {
+                root,
+                query: query.into(),
+                backend,
+            }
+        }
+    }
+
     fn submit_form(&mut self, id: window::Id, browser: &mut Browser) -> Task<Message> {
         let Some(Dialog::Text { command, value }) = &browser.dialog else {
             return Task::none();
         };
         let (command, value) = (*command, value.clone());
         if matches!(command, TextCommand::SaveSearch) {
-            if let Place::Search { root, query } = browser.tab().place()
+            if let Place::Search {
+                root,
+                query,
+                backend,
+            } = browser.tab().place()
                 && !value.trim().is_empty()
             {
                 self.settings.smart.push(SavedSearch {
                     name: value,
                     root: encode_path(root),
                     query: query.clone(),
+                    backend: *backend,
                 });
                 browser.dialog = None;
                 return self.save_settings(id);
@@ -2029,7 +2370,7 @@ impl App {
         }
         let (look, open) = window::open(window_settings(
             Size::new(830., 610.),
-            "io.github.jacquesh82.HyprFiles.QuickLook",
+            crate::desktop::QUICK_LOOK_ID,
         ));
         self.looks.insert(
             look,
@@ -2222,6 +2563,15 @@ impl App {
                     operation::focus_next()
                 };
             }
+            if matches!(browser.dialog, Some(Dialog::Tour(_))) {
+                return match key {
+                    Key::Named(Named::Enter | Named::ArrowRight) => {
+                        app.action(id, browser, Action::TourNext)
+                    }
+                    Key::Named(Named::ArrowLeft) => app.action(id, browser, Action::TourBack),
+                    _ => Task::none(),
+                };
+            }
             if browser.dialog.is_some() {
                 if key == Key::Named(Named::Enter)
                     && matches!(browser.dialog, Some(Dialog::Text { .. }))
@@ -2294,6 +2644,7 @@ impl App {
                             Action::Trash
                         }
                     }
+                    Key::Named(Named::F1) => Action::Tour,
                     Key::Named(Named::F2) => Action::Form(TextCommand::Rename),
                     Key::Named(Named::F5) => Action::Reload,
                     Key::Named(Named::ContextMenu) => Action::Actions,
@@ -2386,6 +2737,21 @@ fn local_destination(browser: &Browser) -> Option<PathBuf> {
         Some(path.clone())
     } else {
         None
+    }
+}
+
+fn search_input(place: &Place, default: SearchBackend) -> String {
+    match place {
+        Place::Search {
+            backend: SearchBackend::Indexed,
+            query,
+            ..
+        } => format!(":f {query}"),
+        Place::Search { query, .. } if default == SearchBackend::Indexed => {
+            format!(":local {query}")
+        }
+        Place::Search { query, .. } => query.clone(),
+        _ => String::new(),
     }
 }
 

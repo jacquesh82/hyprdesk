@@ -14,6 +14,7 @@ impl Lang {
             .unwrap_or_default();
         Self(
             preference
+                .filter(|value| !value.is_empty() && *value != "auto")
                 .unwrap_or(&environment)
                 .to_ascii_lowercase()
                 .starts_with("fr"),
@@ -86,6 +87,69 @@ impl Lang {
             "Add to favorites" => "Ajouter aux favoris",
             "Operations" => "Opérations",
             "Settings" => "Réglages",
+            "Plugins" => "Plugins",
+            "Hyprdesk index (:f)" => "Index Hyprdesk (:f)",
+            "Hyprdesk index" => "Index Hyprdesk",
+            "Direct search" => "Recherche directe",
+            "Default search engine" => "Moteur de recherche par défaut",
+            "Use :f or :local to select an engine for a single search." => {
+                "Utilisez :f ou :local pour choisir le moteur d’une recherche."
+            }
+            "Network" => "Réseau",
+            "Available" => "Disponible",
+            "Requires" => "Requiert",
+            "Connect" => "Connecter",
+            "Connect to server" => "Se connecter à un serveur",
+            "Connect to a server" => "Se connecter à un serveur",
+            "Manage connections" => "Gérer les connexions",
+            "Enable the corresponding network plugin first" => {
+                "Activez d’abord le plugin réseau correspondant"
+            }
+            "Disconnect" => "Déconnecter",
+            "Cancel connection" => "Annuler la connexion",
+            "Connecting…" => "Connexion…",
+            "Mounted, local path unavailable" => {
+                "Montage actif, chemin local indisponible. Vérifiez le pont FUSE de GVfs."
+            }
+            "Server address" => "Adresse du serveur",
+            "Guest" => "Invité",
+            "Domain (optional)" => "Domaine (facultatif)",
+            "Password (if required)" => "Mot de passe (si nécessaire)",
+            "SSHFS uses your SSH agent and known_hosts." => {
+                "SSHFS utilise votre agent SSH et le fichier known_hosts."
+            }
+            "Use davs:// for an encrypted connection." => {
+                "Utilisez davs:// pour une connexion chiffrée."
+            }
+            "Guided tour" => "Visite guidée",
+            "Skip tour" => "Passer la visite",
+            "Continue" => "Continuer",
+            "Finish" => "Terminer",
+            "Navigate your files" => "Parcourir vos fichiers",
+            "Choose a view" => "Choisir une vue",
+            "Switch views" => "Changer de vue",
+            "Search locally or in the index" => "Rechercher localement ou dans l’index",
+            "Manage plugins" => "Gérer les plugins",
+            "Space" => "Espace",
+            "Alt+Enter" => "Alt+Entrée",
+            ":f invoice" => ":f facture",
+            ":local invoice" => ":local facture",
+            "Choose a folder in the sidebar, double-click a folder to open it, or type its path. Tabs keep their own history and selection." => {
+                "Choisissez un dossier dans la barre latérale, ouvrez-le par double-clic ou saisissez son chemin. Chaque onglet garde son historique et sa sélection."
+            }
+            "Use Icons for a grid, List for details, Columns to explore folder levels, or Gallery for a larger preview." => {
+                "La grille montre les icônes, la liste affiche les détails, les colonnes parcourent les niveaux de dossiers et la galerie agrandit l’aperçu."
+            }
+            "Select a file and press Space to preview it. Use the arrow keys to move between files, then press Space or Escape to close the preview." => {
+                "Sélectionnez un fichier et appuyez sur Espace pour l’aperçu. Les flèches parcourent les fichiers. Espace ou Échap ferme Coup d’œil."
+            }
+            "Type :f invoice to use the same Hyprdesk index as the launcher. Type :local invoice to scan the current folder and its subfolders directly." => {
+                "Saisissez :f facture pour utiliser le même index Hyprdesk que le lanceur. Saisissez :local facture pour parcourir le dossier courant et ses sous-dossiers."
+            }
+            "Use Plugins to choose a search engine and enable SMB, NFS, WebDAV or SSHFS individually. Open this tour again from the Actions menu." => {
+                "Ouvrez Plugins pour choisir le moteur de recherche et activer SMB, NFS, WebDAV ou SSHFS séparément. Retrouvez la visite dans le menu Actions."
+            }
+
             "Back" => "Précédent",
             "Forward" => "Suivant",
             "Parent folder" => "Dossier parent",

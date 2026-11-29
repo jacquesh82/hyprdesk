@@ -35,6 +35,9 @@ pub enum Request {
         kinds: Option<Vec<u8>>,
         /// Catégorie demandée (code [`categorie_de`]) — absent : toutes.
         cat: Option<u8>,
+        /// Chemin canonique pour restreindre la recherche avant classement.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        root: Option<PathBuf>,
     },
     /// État du démon (JSON libre).
     Status,
@@ -583,12 +586,14 @@ mod tests {
                 limit: 10,
                 kinds: None,
                 cat: None,
+                root: None,
             },
             Request::Query {
                 q: "hypr".into(),
                 limit: 10,
                 kinds: Some(vec![crate::fileindex::index::KIND_DIR]),
                 cat: Some(crate::fileindex::index::CAT_IMAGES),
+                root: Some("/home/test".into()),
             },
             Request::Status,
             Request::Rebuild,

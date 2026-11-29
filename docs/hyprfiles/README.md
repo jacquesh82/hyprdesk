@@ -8,11 +8,11 @@ Depuis la racine du dépôt, avec Rust stable 1.99 ou plus récent.
 
 ```sh
 cargo build --release --locked -p hyprdesk-scout
-target/release/hyprdesk-scout open "$HOME/Documents"
+target/release/hyprdesk-scout --detach open "$HOME/Documents"
 bash packaging/hyprfiles/install.sh
 ```
 
-L’installation utilisateur expose `hyprdesk-scout` et son alias `hyprfiles` dans `~/.local/bin`. Elle installe une entrée de bureau, une icône et les métadonnées AppStream dans le répertoire de données XDG. `xdg-utils` ouvre les fichiers dans leur application associée et GNU `cp` assure les copies. Le Coup d’œil PDF requiert `pdftoppm` et `prlimit`. La commande de terminal par défaut utilise `xdg-terminal-exec`.
+L’installation utilisateur expose `hyprdesk-scout` et son alias `hyprfiles` dans `~/.local/bin`. Elle installe une entrée de bureau, une icône et les métadonnées AppStream dans le répertoire de données XDG. `xdg-utils` ouvre les fichiers dans leur application associée et GNU `cp` assure les copies. Le Coup d’œil PDF requiert `pdftoppm` et `prlimit`. La commande de terminal reprend le rôle Terminal publié par Hyprdesk et se replie sur `xdg-terminal-exec` en autonome. L’option `--detach` rend la main dès le lancement. Les erreurs du premier processus détaché sont consignées sous `$XDG_STATE_HOME/hyprfiles/launch.log`.
 
 Pour installer le paquet Arch autonome depuis le dépôt.
 
@@ -42,10 +42,32 @@ L’association système `inode/directory` s’active au choix avec `bash packag
 | Copier, couper, coller et annuler | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z |
 | Mettre à la corbeille ou supprimer avec confirmation | Suppr, Maj+Suppr |
 | Palette de commandes | Ctrl+P |
+| Relancer la visite guidée | F1 |
+
+En vue liste et en vue colonnes, les noms trop longs se terminent par une ellipse. Survolez un nom pour l’afficher en entier ou ouvrez ses propriétés avec Alt+Entrée.
 
 Coup d’œil ouvre une fenêtre dédiée. Espace et Échap la ferment, les flèches parcourent les fichiers et F11 alterne entre plein écran et fenêtre. Les images peuvent être tournées et agrandies. La galerie et la dernière colonne utilisent le même aperçu. Pour un dossier, l’aperçu montre son occupation : barre par catégorie de fichiers et sa légende, plus gros sous-dossiers, âge du calcul et **Actualiser**. Elle vient de `hyprdesk dirstats --json`, avec le cache que partagent le Coup d’œil et le dialogue de fichiers de hyprdesk ; sans hyprdesk, l’aperçu le dit. Dans la corbeille, le menu **Actions** propose la restauration et la suppression avec confirmation.
 
 Saisissez une recherche puis Entrée pour parcourir le dossier courant et ses sous-dossiers. Les critères disponibles comprennent `type:pdf`, `ext:rs`, `name:rapport`, `tag:travail`, `size:>100MB`, `modified:last-week`, `content:hyprland` et `path:Documents`. Les opérateurs `AND`, `OR`, `NOT` et les guillemets sont disponibles. **Enregistrer la recherche** ajoute un dossier intelligent. Le menu **Tags** crée et assigne des tags à la sélection. Les tags utilisent les xattrs et se replient sur SQLite. Le filtre d’un tag dans la barre latérale parcourt le dossier personnel.
+
+## Visite guidée et plugins
+
+La visite guidée s’ouvre au premier lancement de l’explorateur. Elle explique la navigation, les quatre vues, **Coup d’œil** avec Espace et les deux modes de recherche. Les flèches changent d’étape, Entrée avance et Échap ferme la visite. Relancez-la avec F1 ou depuis **Actions → Visite guidée**.
+
+**Actions → Plugins**, **Réglages → Plugins** et `hyprfiles plugins` ouvrent le gestionnaire. La recherche directe est le mode initial. Choisissez **Index Hyprdesk** comme moteur par défaut ou saisissez `:f facture` pour une seule recherche. `:local facture` force le parcours direct. Le mode indexé utilise le même service que le lanceur Hyprdesk et affiche les résultats accessibles dans le dossier courant. Les filtres de contenu et de tags utilisent la recherche directe. Un dossier intelligent mémorise aussi le moteur qui l’a créé.
+
+Avec le démon fourni par cette version de Hyprdesk, le dossier courant est pris en compte avant le classement et le plafond de 200 résultats. Les anciens démons continuent à répondre et Scout filtre alors les résultats reçus. Utilisez `:local` pour les dossiers hors index ou pour les noms de fichiers non UTF-8.
+
+Les plugins réseau s’activent indépendamment. Cliquez sur **Connecter** dans le gestionnaire ou saisissez l’adresse dans la barre de chemin avec Ctrl+L. Les montages ouverts par Scout figurent dans le gestionnaire et les chemins exposés localement apparaissent dans la barre latérale.
+
+| Plugin | Adresse | Dépendances Arch |
+| --- | --- | --- |
+| SMB | `smb://utilisateur@nas.local/partage` | `gvfs`, `gvfs-smb` |
+| NFS | `nfs://nas.local/export` | `gvfs`, `gvfs-nfs` |
+| WebDAV | `davs://utilisateur@serveur.local/documents` | `gvfs`, `gvfs-dnssd` |
+| SSHFS | `sshfs://utilisateur@serveur.local/home/utilisateur` | `sshfs`, `fuse3` |
+
+Les fichiers SMB, NFS et WebDAV passent par le pont FUSE de GVfs. Les mots de passe saisis dans Scout restent en mémoire le temps de la connexion. SSHFS utilise l’agent SSH et les clés déjà enregistrées dans `known_hosts`. Le bouton **Déconnecter** demande le démontage du montage sélectionné. [Paquets GVfs](https://archlinux.org/packages/extra/x86_64/gvfs/) · [Manuel SSHFS](https://man.archlinux.org/man/sshfs.1)
 
 ## Ligne de commande
 
@@ -55,7 +77,9 @@ hyprfiles open --new-tab "$HOME/Documents"
 hyprfiles open --new-window /tmp
 hyprfiles reveal "$HOME/Documents/rapport.pdf"
 hyprfiles preview "$HOME/Documents/rapport.pdf"
-hyprfiles search 'type:pdf OR ext:md' "$HOME/Documents"
+hyprfiles search ':local type:pdf OR ext:md' "$HOME/Documents"
+hyprfiles search ':f facture' "$HOME/Documents"
+hyprfiles plugins
 hyprfiles trash
 hyprfiles settings
 ```
@@ -84,6 +108,6 @@ Le fichier `$XDG_CONFIG_HOME/hyprfiles/config.json` utilise le schéma 1. Il est
 }
 ```
 
-Les apparences `dark`, `light` et `hyprdesk` sont disponibles. L’apparence Hyprdesk suit la palette publiée à chaud, avec une palette autonome sombre au démarrage sans Hyprdesk. Le fichier de session se trouve sous `$XDG_STATE_HOME/hyprfiles/` et les métadonnées de secours sous `$XDG_DATA_HOME/hyprfiles/`. Lorsque `file_manager_dbus` est activé, l’instance ouverte écoute `org.freedesktop.FileManager1` sur le bus de session si le nom est libre. [Spécification FileManager1](https://wiki.freedesktop.org/Specifications/file-manager-interface/)
+Les apparences `dark`, `light` et `hyprdesk` sont disponibles. L’apparence Hyprdesk suit à chaud la palette et la typographie publiées. Les icônes SmartUI validées sont prioritaires quand SmartUI est actif dans Hyprdesk. Scout suit le thème d’icônes du bureau et utilise ses icônes embarquées en dernier recours. Hyprdesk publie aussi la langue, la police utilisateur, l’échelle de texte et le terminal. Les choix explicites de Scout pour la langue et le terminal restent prioritaires. Le fichier de session se trouve sous `$XDG_STATE_HOME/hyprfiles/` et les métadonnées de secours sous `$XDG_DATA_HOME/hyprfiles/`. Lorsque `file_manager_dbus` est activé, l’instance ouverte écoute `org.freedesktop.FileManager1` sur le bus de session si le nom est libre. [Spécification FileManager1](https://wiki.freedesktop.org/Specifications/file-manager-interface/)
 
 Voir la [roadmap](ROADMAP.md) pour les limites actuelles et le périmètre restant.

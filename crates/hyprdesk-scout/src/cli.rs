@@ -6,13 +6,14 @@ use std::{
 };
 
 pub const USAGE: &str = "HyprFiles · hyprdesk-scout
-Usage: hyprdesk-scout [PATH ...]
+Usage: hyprdesk-scout [--detach] [PATH ...]
        hyprdesk-scout open [--new-tab | --new-window] PATH ...
        hyprdesk-scout reveal PATH
        hyprdesk-scout preview PATH
        hyprdesk-scout search QUERY [PATH]
+       hyprdesk-scout search \":f QUERY\" [PATH]
        hyprdesk-scout trash
-       hyprdesk-scout settings";
+       hyprdesk-scout settings | plugins";
 
 #[derive(Debug, Clone)]
 pub enum Request {
@@ -30,6 +31,7 @@ pub enum Request {
     Search(String, PathBuf),
     Trash,
     Settings,
+    Plugins,
 }
 
 pub enum Cli {
@@ -59,6 +61,7 @@ pub fn parse(mut args: Vec<OsString>, roots: &Roots) -> Result<Cli, String> {
         }
         "trash" if args.len() == 1 => Request::Trash,
         "settings" if args.len() == 1 => Request::Settings,
+        "plugins" if args.len() == 1 => Request::Plugins,
         "reveal" if args.len() == 2 => Request::Reveal(path(args.remove(1))?),
         "preview" if args.len() == 2 => Request::Preview(path(args.remove(1))?),
         "search" if matches!(args.len(), 2 | 3) => {
@@ -100,7 +103,9 @@ pub fn parse(mut args: Vec<OsString>, roots: &Roots) -> Result<Cli, String> {
                 windows,
             }
         }
-        "reveal" | "preview" | "search" | "trash" | "settings" => return Err(USAGE.into()),
+        "reveal" | "preview" | "search" | "trash" | "settings" | "plugins" => {
+            return Err(USAGE.into());
+        }
         "--" => {
             args.remove(0);
             Request::Open {

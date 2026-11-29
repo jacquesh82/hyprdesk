@@ -6140,3 +6140,5 @@
 "Mot-clé : {v}" = "Keyword: {v}"
 "Commande : {v}" = "Command: {v}"
 "Identifiant : {v}" = "Identifier: {v}"
+
+"  browse [chemin]   ouvre le gestionnaire de fichiers choisi" = "  browse [path]     opens the chosen file manager"
