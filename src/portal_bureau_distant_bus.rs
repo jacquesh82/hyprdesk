@@ -15,9 +15,11 @@
 //! du socle (signal `Closed`) et sa session miroir chez xdph (le flux
 //! s'arrête).
 //!
-//! Les gestes accordés passent au puits d'injection (périphériques virtuels
-//! de Hyprland, `plans/MLG-429.md`, étape 4) ; un geste hors accord est
-//! refusé par une erreur, comme le frontend le fait déjà de son côté.
+//! Les gestes accordés passent au puits d'injection
+//! ([`crate::portal_injection`] : clavier et pointeur virtuels de Hyprland),
+//! avec l'ouverture et la fin de chaque session démarrée ; un geste hors
+//! accord est refusé par une erreur, comme le frontend le fait déjà de son
+//! côté.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,6 +30,7 @@ use zbus::object_server::ObjectServer;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 
 use crate::portal_bureau_distant::{self as bd, Flux, Geste, Refus, Reprise, Session};
+use crate::portal_injection::Évènement;
 use crate::portal_screencast_bus::{self as relais, Réponse, XDPH};
 use crate::portal_socle::{
     SESSION, abandon, demandeur, fermer_session, fermeture, publier_request, publier_session,
@@ -69,13 +72,34 @@ pub struct Tenue {
 }
 
 /// Les sessions RemoteDesktop du socle, par chemin ; partagées avec le
-/// relais ScreenCast (et, à l'étape 6, l'indicateur de la Barre).
+/// relais ScreenCast (et, à l'étape 6, l'indicateur de la Barre). Le puits
+/// reçoit l'ouverture, les gestes et la fin des sessions démarrées.
 #[derive(Debug, Clone, Default)]
-pub struct Registre(Arc<Mutex<HashMap<String, Tenue>>>);
+pub struct Registre {
+    sessions: Arc<Mutex<HashMap<String, Tenue>>>,
+    puits: Option<tokio::sync::mpsc::UnboundedSender<Évènement>>,
+}
 
 impl Registre {
+    /// Un registre dont les sessions démarrées vont à ce puits.
+    pub fn avec_puits(puits: tokio::sync::mpsc::UnboundedSender<Évènement>) -> Self {
+        Registre {
+            puits: Some(puits),
+            ..Default::default()
+        }
+    }
+
     fn avec<R>(&self, f: impl FnOnce(&mut HashMap<String, Tenue>) -> R) -> R {
-        f(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
+        f(&mut self.sessions.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn envoyer(&self, é: Évènement) {
+        match &self.puits {
+            Some(p) => {
+                let _ = p.send(é);
+            }
+            None => tracing::debug!("portail bureau distant : sans puits : {é:?}"),
+        }
     }
 
     /// Le chemin est-il celui d'une session RemoteDesktop ?
@@ -135,8 +159,14 @@ pub async fn fermer(conn: &zbus::Connection, registre: &Registre, xdph: &str, ch
     let Some(mut t) = registre.avec(|m| m.remove(chemin)) else {
         return;
     };
+    let démarrée = t.session.étape == bd::Étape::Démarrée;
     t.session.fermer();
     t.fermée.notify_one();
+    if démarrée {
+        registre.envoyer(Évènement::Fermée {
+            session: chemin.to_string(),
+        });
+    }
     if let Ok(p) = ObjectPath::try_from(chemin) {
         if t.miroir {
             relais::fermer_chez(conn, xdph, &p).await;
@@ -157,8 +187,6 @@ pub struct BureauDistant {
     /// unique : jamais un nom activable sur un bus d'essai).
     pub xdph: String,
     pub registre: Registre,
-    /// Où vont les gestes accordés (`None` : nulle part encore).
-    puits: Option<tokio::sync::mpsc::UnboundedSender<(String, Geste)>>,
     n: AtomicU64,
 }
 
@@ -168,7 +196,6 @@ impl Default for BureauDistant {
             sans_carte: None,
             xdph: XDPH.to_string(),
             registre: Registre::default(),
-            puits: None,
             n: AtomicU64::new(0),
         }
     }
@@ -183,19 +210,13 @@ impl BureauDistant {
         }
     }
 
-    /// Une instance d'essai : sans carte, vers ce faux xdph, ce registre,
-    /// et les gestes accordés envoyés à `puits`.
-    pub fn essai(
-        s: SansCarte,
-        xdph: &str,
-        registre: Registre,
-        puits: tokio::sync::mpsc::UnboundedSender<(String, Geste)>,
-    ) -> Self {
+    /// Une instance d'essai : sans carte, vers ce faux xdph, ce registre
+    /// (et son puits).
+    pub fn essai(s: SansCarte, xdph: &str, registre: Registre) -> Self {
         BureauDistant {
             sans_carte: Some(s),
             xdph: xdph.to_string(),
             registre,
-            puits: Some(puits),
             n: AtomicU64::new(0),
         }
     }
@@ -226,12 +247,10 @@ impl BureauDistant {
                 "périphérique non accordé, ou flux sans écran".into(),
             )),
             Some(Ok(())) => {
-                match &self.puits {
-                    Some(p) => {
-                        let _ = p.send((chemin.to_string(), g));
-                    }
-                    None => tracing::debug!("portail bureau distant : {chemin} : {g:?}"),
-                }
+                self.registre.envoyer(Évènement::Geste {
+                    session: chemin.to_string(),
+                    geste: g,
+                });
                 Ok(())
             }
         }
@@ -700,6 +719,11 @@ impl BureauDistant {
         });
         match démarrée {
             Some((true, accordés, persistance)) => {
+                self.registre.envoyer(Évènement::Ouverte {
+                    session: chemin.to_string(),
+                    types: accordés,
+                    flux: flux.clone(),
+                });
                 let reprise = if c.retenir && persistance != bd::SANS_REPRISE {
                     bd::reprise(&Reprise {
                         types: accordés,
@@ -761,18 +785,17 @@ mod tests {
             .unwrap();
         let cible = xdph.unique_name().unwrap().to_string();
         let socle = zbus::Connection::session().await.unwrap();
-        let registre = Registre::default();
         let (tx, mut gestes) = tokio::sync::mpsc::unbounded_channel();
+        let registre = Registre::avec_puits(tx);
         let poser = |s: SansCarte| {
             let socle = socle.clone();
             let cible = cible.clone();
             let registre = registre.clone();
-            let tx = tx.clone();
             async move {
                 let serveur = socle.object_server();
                 let _ = serveur.remove::<BureauDistant, _>(OBJECT_PATH).await;
                 serveur
-                    .at(OBJECT_PATH, BureauDistant::essai(s, &cible, registre, tx))
+                    .at(OBJECT_PATH, BureauDistant::essai(s, &cible, registre))
                     .await
                     .unwrap();
             }
@@ -1033,24 +1056,41 @@ mod tests {
                 &(&s1, &o, 0u32)
             )
             .await));
-        let reçus: Vec<(String, Geste)> = (0..3).map(|_| gestes.try_recv().unwrap()).collect();
+        // Au puits : l'ouverture (types accordés, flux), puis les trois
+        // gestes accordés, rien d'autre.
+        let reçus: Vec<Évènement> = (0..4).map(|_| gestes.try_recv().unwrap()).collect();
         assert!(gestes.try_recv().is_err());
-        assert!(reçus.iter().all(|(c, _)| c == s1.as_str()));
-        assert_eq!(reçus[0].1, Geste::Mouvement { dx: 3.0, dy: -1.5 });
+        let Évènement::Ouverte {
+            session,
+            types,
+            flux,
+        } = &reçus[0]
+        else {
+            panic!("{reçus:?}")
+        };
         assert_eq!(
-            reçus[1].1,
-            Geste::Absolu {
+            (session.as_str(), *types, flux.len()),
+            (s1.as_str(), bd::CLAVIER | bd::POINTEUR, 1)
+        );
+        let geste = |g: Geste| Évènement::Geste {
+            session: s1.to_string(),
+            geste: g,
+        };
+        assert_eq!(reçus[1], geste(Geste::Mouvement { dx: 3.0, dy: -1.5 }));
+        assert_eq!(
+            reçus[2],
+            geste(Geste::Absolu {
                 flux: 57,
                 x: 100.0,
                 y: 50.0
-            }
+            })
         );
         assert_eq!(
-            reçus[2].1,
-            Geste::Touche {
+            reçus[3],
+            geste(Geste::Touche {
                 code: 30,
                 appuyé: true
-            }
+            })
         );
 
         // Session.Close : miroir fermée chez xdph, objet retiré, registre vidé.
@@ -1081,6 +1121,13 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         assert!(retiré);
+        // Au puits : la fin de la session (ses appareils détruits).
+        assert_eq!(
+            gestes.try_recv().unwrap(),
+            Évènement::Fermée {
+                session: s1.to_string()
+            }
+        );
         // Un geste sur la session fermée : refusé.
         assert!(!ok(app
             .call_method(

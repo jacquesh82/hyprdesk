@@ -421,7 +421,11 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
     let r12 = serveur
         .at(
             OBJECT_PATH,
-            crate::portal_bureau_distant_bus::BureauDistant::default(),
+            crate::portal_bureau_distant_bus::BureauDistant::avec(
+                crate::portal_bureau_distant_bus::Registre::avec_puits(
+                    crate::portal_injection::puits(),
+                ),
+            ),
         )
         .await;
     if r1.is_err()

@@ -97,6 +97,7 @@ pub mod portal_fichiers;
 pub mod portal_impression;
 pub mod portal_impression_bus;
 pub mod portal_impression_carte;
+pub mod portal_injection;
 pub mod portal_lanceur;
 pub mod portal_lanceur_bus;
 pub mod portal_lanceur_carte;
