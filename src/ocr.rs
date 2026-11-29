@@ -287,7 +287,15 @@ fn notify(summary: &str, body: &str, icon: &str) {
 
 /// Note des langues du système sans données (`tesseract-data-fra`).
 fn missing_note(missing: &[&str]) -> String {
-    let m = manager(crate::launch::executable).unwrap_or("pacman");
+    missing_note_for(
+        manager(crate::launch::executable).unwrap_or("pacman"),
+        missing,
+    )
+}
+
+/// La note pour le gestionnaire de paquets `m` (à part pour les tests : la
+/// détection dépend de la machine).
+fn missing_note_for(m: &str, missing: &[&str]) -> String {
     let pkgs: Vec<String> = missing.iter().map(|l| data_package(m, l)).collect();
     crate::tr!("À installer pour votre langue : {p}", p = pkgs.join(", "))
 }
@@ -595,6 +603,13 @@ mod tests {
 
     #[test]
     fn note_des_langues_absentes() {
-        assert!(missing_note(&["fra"]).contains("tesseract-data-fra"));
+        assert!(missing_note_for("pacman", &["fra"]).contains("tesseract-data-fra"));
+        assert!(
+            missing_note_for("apt-get", &["fra", "chi_sim"])
+                .contains("tesseract-ocr-fra, tesseract-ocr-chi-sim")
+        );
+        // Sur la machine des tests, le paquet de son gestionnaire.
+        let m = manager(crate::launch::executable).unwrap_or("pacman");
+        assert!(missing_note(&["fra"]).contains(&data_package(m, "fra")));
     }
 }

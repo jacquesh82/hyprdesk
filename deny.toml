@@ -40,6 +40,10 @@ allow = [
     "BSL-1.0",
     "CC0-1.0",
     "GPL-3.0-or-later",
+    # Les crates de HyprTerm portent du code de kitty (GPLv3 sans clause « ou
+    # ultérieure ») : l'ensemble est distribué sous la GPL-3.0, que la
+    # GPL-3.0-or-later de hyprdesk autorise.
+    "GPL-3.0-only",
     "ISC",
     "LGPL-2.1-or-later",
     "MIT",
