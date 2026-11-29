@@ -260,7 +260,6 @@ pub const GROUPS: &[Group] = &[
 pub const A_VENIR: &[&str] = &[
     "focus",
     "screentime",
-    "language",
     "accessibility",
     "privacy",
     "screensaver",
@@ -1273,7 +1272,11 @@ mod tests {
                 "{id} : un volet à venir n'a pas d'onglet"
             );
         }
-        assert_eq!(A_VENIR.len(), 9);
+        assert_eq!(A_VENIR.len(), 8);
+        // Volets remplis : sortis de la liste (gris sinon dans la navigation).
+        for id in ["storage", "language"] {
+            assert!(!A_VENIR.contains(&id), "{id} : rempli, pas à venir");
+        }
     }
 
     /// Onglets : identifiants uniques, désignables sans casse ni accents.
