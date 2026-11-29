@@ -883,13 +883,10 @@ pub fn accorder(roots: &Roots, setting: Option<Backend>) -> Result<Option<String
     )))
 }
 
-/// Le portail relit ses préférences (hors tests).
+/// Le portail relit ses préférences (hors tests) : relancé après le socle,
+/// sans demande en cours (MLG-439, [`crate::portal_relance`]).
 fn relancer_portail() {
-    if !cfg!(test) {
-        let _ = std::process::Command::new("systemctl")
-            .args(["--user", "try-restart", "xdg-desktop-portal.service"])
-            .status();
-    }
+    crate::portal_relance::relancer_le_portail();
 }
 
 // --- Fichiers INI (qt5ct, qt6ct) -------------------------------------------

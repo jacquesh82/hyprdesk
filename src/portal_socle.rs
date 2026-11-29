@@ -37,6 +37,50 @@ pub const INHIBIT: &str = "org.freedesktop.impl.portal.Inhibit";
 /// L'interface du portail servie par le socle (FDO.7, MLG-387) : le
 /// arrière-plan des applications et leur démarrage automatique.
 pub const BACKGROUND: &str = "org.freedesktop.impl.portal.Background";
+/// L'interface des sessions (`org.freedesktop.impl.portal.Session`), servie
+/// aux chemins de session.
+pub const SESSION: &str = "org.freedesktop.impl.portal.Session";
+
+/// La version de chaque interface servie par le socle (MLG-439), publiée
+/// sous le nom de la spec : la propriété `version`, en minuscules. zbus
+/// nomme sinon la propriété `Version` d'après la méthode, et le frontend,
+/// qui lit `version`, y voit 0.
+///
+/// Les numéros sont ceux des fichiers d'interface de xdg-desktop-portal 1.22
+/// (`/usr/share/dbus-1/interfaces/org.freedesktop.impl.portal.*.xml`) :
+/// Screenshot « describes version 3 » et déclare `version` — le seul des
+/// nôtres que le frontend lit (`screenshot.c` : sa propre version vaut
+/// `MIN (MAX (version, 2), 3)`, fixée à son démarrage, et `AvailableTargets`
+/// n'est suivie qu'à partir de 3) ; AppChooser « describes version 2 »
+/// sans déclarer la propriété, mais sa version 2 n'ajoute que
+/// `activation_token`, que la carte ne rend pas (un jeton neuf est dû après
+/// un choix de l'utilisateur) : 1 ; Session déclare `version` sans numéro ;
+/// Wallpaper, Inhibit, Background, Access et FileChooser ne sont pas
+/// numérotées côté implémentation : 1, leur seule version. (FileChooser
+/// publiait 4, le numéro de l'interface du frontend, pas de celle-ci.)
+pub const VERSIONS: &[(&str, u32)] = &[
+    (WALLPAPER, 1),
+    (INHIBIT, 1),
+    (BACKGROUND, 1),
+    (crate::portal_access::ACCESS, 1),
+    (crate::portal_appchooser::APP_CHOOSER, 1),
+    (
+        crate::portal_screenshot::SCREENSHOT,
+        crate::portal_screenshot::VERSION,
+    ),
+    (crate::filedialog::FILECHOOSER, 1),
+    (SESSION, 1),
+];
+
+/// La version publiée pour l'interface `iface` ([`VERSIONS`]) ; 1 pour une
+/// interface absente de la table.
+pub fn version_de(iface: &str) -> u32 {
+    VERSIONS
+        .iter()
+        .find(|(i, _)| *i == iface)
+        .map(|(_, v)| *v)
+        .unwrap_or(1)
+}
 
 /// Prend le nom du backend : primaire, ou en file derrière le démon de
 /// hyprdesk d'une session qui se ferme (repris quand il le rend, jamais pris
@@ -249,6 +293,12 @@ impl SessionObj {
     /// La session se ferme côté backend : signalé à l'application.
     #[zbus(signal)]
     async fn closed(signal_emitter: &zbus::object_server::SignalEmitter<'_>) -> zbus::Result<()>;
+
+    /// La version de l'interface, sous le nom de la spec ([`VERSIONS`]).
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        version_de(SESSION)
+    }
 }
 
 /// Chemin de session d'une demande : le même envoyeur que le handle de
@@ -304,6 +354,43 @@ pub async fn fermer_session(conn: &Connection, chemin: &ObjectPath<'_>) -> zbus:
     }
 }
 
+/// Les interfaces servies par le socle, publiées à OBJECT_PATH comme le
+/// portail les appelle : Wallpaper (FDO.5, MLG-385), Inhibit (FDO.6,
+/// MLG-386), Background (FDO.7), Access et AppChooser (FDO.8, MLG-388),
+/// Screenshot (FDO.30, MLG-427), et le dialogue de fichiers (MLG-380), dont
+/// chaque appel passe à la carte du démon, à gtk sans elle. Chacune publie
+/// `version` ([`VERSIONS`]).
+pub async fn servir(conn: &Connection) -> Result<(), String> {
+    let wallpaper = Wallpaper {
+        fonds: dossier_fonds(),
+        binaire: binaire_hyprdesk(),
+        poser: true,
+        carte: true,
+        n: AtomicU64::new(0),
+    };
+    let serveur = conn.object_server();
+    let r1 = serveur.at(OBJECT_PATH, wallpaper).await;
+    let r2 = serveur.at(OBJECT_PATH, Inhibiteur::default()).await;
+    let r3 = serveur.at(OBJECT_PATH, Fond::default()).await;
+    let r4 = serveur.at(OBJECT_PATH, Permissions::default()).await;
+    let r5 = serveur.at(OBJECT_PATH, ChoixApplication::default()).await;
+    let r6 = serveur.at(OBJECT_PATH, Capture::default()).await;
+    if r1.is_err() || r2.is_err() || r3.is_err() || r4.is_err() || r5.is_err() || r6.is_err() {
+        return Err(format!(
+            "wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?}",
+            r1.err(),
+            r2.err(),
+            r3.err(),
+            r4.err(),
+            r5.err(),
+            r6.err()
+        ));
+    }
+    crate::filechooser::bus::servir_au_socle(conn)
+        .await
+        .map_err(|e| format!("filechooser : {e}"))
+}
+
 /// Le service : le nom tenu jusqu'à l'arrêt (SIGTERM, SIGINT), rendu
 /// proprement. Les interfaces servies par hyprdesk s'ajoutent ici.
 pub async fn service() -> ExitCode {
@@ -314,47 +401,8 @@ pub async fn service() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // Les interfaces servies par le socle : Wallpaper (FDO.5, MLG-385) et
-    // Inhibit (FDO.6, MLG-386), à OBJECT_PATH comme le portail les appelle.
-    let wallpaper = Wallpaper {
-        fonds: dossier_fonds(),
-        binaire: binaire_hyprdesk(),
-        poser: true,
-        carte: true,
-        n: AtomicU64::new(0),
-    };
-    let inhibiteur = Inhibiteur::default();
-    let r1 = conn.object_server().at(OBJECT_PATH, wallpaper).await;
-    let r2 = conn.object_server().at(OBJECT_PATH, inhibiteur).await;
-    let r3 = conn.object_server().at(OBJECT_PATH, Fond::default()).await;
-    let r4 = conn
-        .object_server()
-        .at(OBJECT_PATH, Permissions::default())
-        .await;
-    let r5 = conn
-        .object_server()
-        .at(OBJECT_PATH, ChoixApplication::default())
-        .await;
-    let r6 = conn
-        .object_server()
-        .at(OBJECT_PATH, Capture::default())
-        .await;
-    if r1.is_err() || r2.is_err() || r3.is_err() || r4.is_err() || r5.is_err() || r6.is_err() {
-        tracing::error!(
-            "portail : service des interfaces : wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?}",
-            r1.err(),
-            r2.err(),
-            r3.err(),
-            r4.err(),
-            r5.err(),
-            r6.err()
-        );
-        return ExitCode::FAILURE;
-    }
-    // Le dialogue de fichiers (MLG-380) : chaque appel passe à la carte du
-    // démon, à gtk sans elle.
-    if let Err(e) = crate::filechooser::bus::servir_au_socle(&conn).await {
-        tracing::error!("portail : service filechooser : {e}");
+    if let Err(e) = servir(&conn).await {
+        tracing::error!("portail : service des interfaces : {e}");
         return ExitCode::FAILURE;
     }
     match prendre_le_nom(&conn).await {
@@ -558,10 +606,10 @@ impl Wallpaper {
 /// actuelle : SetWallpaperURI).
 #[zbus::interface(name = "org.freedesktop.impl.portal.Wallpaper")]
 impl Wallpaper {
-    /// La version de l'API du portail (celle de la spec).
-    #[zbus(property)]
+    /// La version de l'interface, sous le nom de la spec ([`VERSIONS`]).
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
-        1
+        version_de(WALLPAPER)
     }
 
     /// Une application propose cette image comme fond : copie dans le dossier
@@ -901,10 +949,10 @@ impl Inhibiteur {
         tracing::info!("portail inhibit : fin prête ({session_handle})");
     }
 
-    /// La version de l'interface (celle de xdg-desktop-portal-gtk).
-    #[zbus(property)]
+    /// La version de l'interface, sous le nom de la spec ([`VERSIONS`]).
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
-        1
+        version_de(INHIBIT)
     }
 }
 
@@ -922,10 +970,10 @@ impl SessionInhibit {
         tracing::info!("portail inhibit : fin prête ({session_handle})");
     }
 
-    /// La version de l'interface (celle de xdg-desktop-portal-gtk).
-    #[zbus(property)]
+    /// La version de l'interface, sous le nom de la spec ([`VERSIONS`]).
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
-        1
+        version_de(INHIBIT)
     }
 }
 
@@ -1016,10 +1064,10 @@ fn shellwords(args: &[String]) -> String {
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Background")]
 impl Fond {
-    /// La version de l'interface (celle de xdg-desktop-portal-gtk).
-    #[zbus(property)]
+    /// La version de l'interface, sous le nom de la spec ([`VERSIONS`]).
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
-        1
+        version_de(BACKGROUND)
     }
 
     /// L'état des applications en arrière-plan, demandé par le frontend :
@@ -1154,6 +1202,12 @@ pub fn résultats_accès(choix: &[(String, String)]) -> HashMap<String, OwnedVal
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Access")]
 impl Permissions {
+    /// La version de l'interface, sous le nom de la spec ([`VERSIONS`]).
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        version_de(crate::portal_access::ACCESS)
+    }
+
     /// Une application demande un accès : la carte au thème, réponse 0
     /// (accordé, avec `choices`), 1 (refusé) ou 2 (abandonné).
     #[allow(clippy::too_many_arguments)]
@@ -1279,6 +1333,12 @@ async fn choix_sans_carte(
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.AppChooser")]
 impl ChoixApplication {
+    /// La version de l'interface, sous le nom de la spec ([`VERSIONS`]).
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        version_de(crate::portal_appchooser::APP_CHOOSER)
+    }
+
     /// « Ouvrir avec » : la carte au thème, réponse 0 (`choice`), 1
     /// (annulée) ou 2 (abandonnée).
     #[allow(clippy::too_many_arguments)]
@@ -1757,7 +1817,7 @@ impl Capture {
     /// `Version`, et sans elle ne vérifierait pas l'accord de capture).
     #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
-        crate::portal_screenshot::VERSION
+        version_de(crate::portal_screenshot::SCREENSHOT)
     }
 }
 
@@ -2560,6 +2620,103 @@ mod tests {
         assert_eq!(réponse, pa::AUTRE);
         assert!(résultats.is_empty());
         assert!(iface.get().await.ouvertes.lock().unwrap().is_empty());
+    }
+
+    /// Les versions du socle lues comme le frontend les lit (MLG-439) :
+    /// GDBusProxy charge les propriétés d'une interface par `GetAll` et y
+    /// cherche le nom exact, `version`. Le socle publié tel que
+    /// `hyprdesk-portal` le publie ([`servir`]) : chaque interface du portail
+    /// trouvée à l'introspection est dans [`VERSIONS`], y publie `version`
+    /// à sa valeur, et aucune ne publie `Version`. De même pour une session
+    /// (Inhibit à son chemin, et Session).
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn versions_sur_le_bus() {
+        let conn = zbus::Connection::session().await.unwrap();
+        servir(&conn).await.unwrap();
+        let dest = conn.unique_name().unwrap().to_string();
+        let frontend = zbus::Connection::session().await.unwrap();
+        let get_all = |chemin: String, iface: String| {
+            let frontend = frontend.clone();
+            let dest = dest.clone();
+            async move {
+                let p: HashMap<String, OwnedValue> = frontend
+                    .call_method(
+                        Some(dest.as_str()),
+                        chemin.as_str(),
+                        Some("org.freedesktop.DBus.Properties"),
+                        "GetAll",
+                        &(iface.as_str(),),
+                    )
+                    .await
+                    .unwrap()
+                    .body()
+                    .deserialize()
+                    .unwrap();
+                p
+            }
+        };
+        let interfaces = |chemin: &'static str| {
+            let frontend = frontend.clone();
+            let dest = dest.clone();
+            async move {
+                let xml: String = frontend
+                    .call_method(
+                        Some(dest.as_str()),
+                        chemin,
+                        Some("org.freedesktop.DBus.Introspectable"),
+                        "Introspect",
+                        &(),
+                    )
+                    .await
+                    .unwrap()
+                    .body()
+                    .deserialize()
+                    .unwrap();
+                xml.split("<interface name=\"")
+                    .skip(1)
+                    .filter_map(|r| r.split('"').next())
+                    .filter(|i| i.starts_with("org.freedesktop.impl.portal."))
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+            }
+        };
+        let lire = |p: &HashMap<String, OwnedValue>| {
+            assert!(!p.contains_key("Version"), "{p:?}");
+            p.get("version")
+                .map(|v| u32::try_from(v.try_clone().unwrap()).unwrap())
+        };
+        let mut servies = interfaces(OBJECT_PATH).await;
+        servies.sort();
+        let mut attendues: Vec<String> = VERSIONS
+            .iter()
+            .map(|(i, _)| i.to_string())
+            .filter(|i| i != SESSION)
+            .collect();
+        attendues.sort();
+        assert_eq!(servies, attendues);
+        for iface in &servies {
+            let p = get_all(OBJECT_PATH.into(), iface.clone()).await;
+            assert_eq!(lire(&p), Some(version_de(iface)), "{iface}");
+        }
+        // Les numéros de la spec 1.22 (fichiers d'interface).
+        assert_eq!(version_de(crate::portal_screenshot::SCREENSHOT), 3);
+        assert_eq!(version_de(crate::filedialog::FILECHOOSER), 1);
+        assert_eq!(version_de(crate::portal_appchooser::APP_CHOOSER), 1);
+        // Une session : Session et Inhibit à son chemin.
+        let handle = ObjectPath::try_from("/org/freedesktop/portal/desktop/request/1_2/t").unwrap();
+        let chemin = chemin_session(&handle, 7).unwrap();
+        let _close = publier_session(conn.object_server(), &chemin.as_ref())
+            .await
+            .unwrap();
+        conn.object_server()
+            .at(chemin.as_str(), SessionInhibit)
+            .await
+            .unwrap();
+        for iface in [SESSION, INHIBIT] {
+            let p = get_all(chemin.to_string(), iface.into()).await;
+            assert_eq!(lire(&p), Some(version_de(iface)), "{iface}");
+        }
     }
 
     /// Le portail Screenshot sur le bus (MLG-427), sans carte et sans

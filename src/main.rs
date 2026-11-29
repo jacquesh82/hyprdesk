@@ -333,6 +333,9 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             }
             let roots = filedialog::Roots::from_env();
             let setting = filedialog::choice(&c.general.file_dialog);
+            // Les relances du portail demandées ici attendent la fin du
+            // démarrage : le socle d'abord, puis le frontend (MLG-439).
+            hyprdesk::portal_relance::différer();
             // Sans choix, le dialogue de hyprdesk (MLG-418) : posé en entier
             // une fois (portail, GTK, Qt, Electron), puis tenu d'accord.
             let qt = std::env::var("QT_QPA_PLATFORMTHEME").ok();
@@ -359,6 +362,11 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
         }
         Err(e) => tracing::warn!("{e}"),
     }
+    // Portail (MLG-439) : un socle remplacé depuis son démarrage est relancé,
+    // puis le frontend — aussi quand sa vue ne concorde pas avec le socle ou
+    // que ses préférences ont changé —, sans demande en cours, hors du fil
+    // du démarrage.
+    hyprdesk::portal_relance::au_démarrage();
     // Réglages de Hyprland tenus par hyprdesk : repris de hyprland.lua (lignes
     // commentées), écrits dans les fichiers générés (MLG-139). Vérifié par
     // Hyprland : tout est rendu tel quel s'il signale une erreur nouvelle.
@@ -2027,6 +2035,8 @@ fn main() -> ExitCode {
             println!("\n{}", hyprdesk::filedialog::rapport(&dialog));
             // dialogues du portail en fenêtres (MLG-434) : xdg-foreign, xdg-dialog
             println!("\n{}", hyprdesk::portal_fenetre::rapport());
+            // versions du socle et vue du frontend (MLG-439)
+            println!("\n{}", hyprdesk::portal_relance::rapport());
             // gestionnaire de fichiers (MLG-369) : Afficher dans le dossier, Coup d'œil, barre latérale
             if let Ok(c) = config::lua::load_settings_only(&config_path) {
                 let apps = hyprdesk::launch::installed_apps();

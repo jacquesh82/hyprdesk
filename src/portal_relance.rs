@@ -1,0 +1,624 @@
+//! Relance du portail (MLG-439) : le socle `hyprdesk-portal` d'abord, puis
+//! le frontend `xdg-desktop-portal`, et seulement quand aucune demande ne
+//! passe par eux.
+//!
+//! Le frontend lit les propriétés des implémentations à son démarrage : sa
+//! version de Screenshot est fixée une fois (`screenshot.c`, 1.22). Relancé
+//! avant un socle remplacé (installation, mise à jour), il garde la vue de
+//! l'ancien socle. Le démon, à son démarrage, relance donc un socle dont le
+//! programme a été remplacé, puis le frontend ; le frontend aussi quand sa
+//! vue ne concorde pas avec le socle. Une demande en cours (un dialogue
+//! ouvert, une inhibition tenue) fait attendre : relancer la couperait.
+//!
+//! `hyprdesk doctor` compare la version que voit le frontend à celle du
+//! socle ([`rapport`]).
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::portal_socle::{VERSIONS, version_de};
+
+/// Le nom du frontend sur le bus de session.
+pub const FRONTEND: &str = "org.freedesktop.portal.Desktop";
+/// Le chemin des objets du portail, frontend et implémentations.
+pub const CHEMIN: &str = "/org/freedesktop/portal/desktop";
+/// L'unité systemd du socle.
+pub const UNITÉ_SOCLE: &str = "hyprdesk-portal.service";
+/// L'unité systemd du frontend.
+pub const UNITÉ_FRONTEND: &str = "xdg-desktop-portal.service";
+
+/// Préfixe des objets `Request` (frontend comme implémentation :
+/// `request/<envoyeur>/<jeton>`).
+const PRÉFIXE_DEMANDE: &str = "/org/freedesktop/portal/desktop/request/";
+
+/// Nombre de demandes en cours dans une liste d'objets (sortie de
+/// `busctl tree --list <nom>`) : les objets `request/<envoyeur>/<jeton>`.
+/// Les sessions ne comptent pas : elles durent autant que l'application qui
+/// les tient, et une relance les ferme sans rien perdre d'une demande.
+pub fn demandes(liste: &str) -> usize {
+    liste
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix(PRÉFIXE_DEMANDE))
+        .filter(|suite| {
+            let mut parts = suite.split('/');
+            matches!(
+                (parts.next(), parts.next(), parts.next()),
+                (Some(a), Some(b), None) if !a.is_empty() && !b.is_empty()
+            )
+        })
+        .count()
+}
+
+/// Le programme d'un lien `/proc/<pid>/exe` : son chemin, et s'il a été
+/// retiré depuis le démarrage du processus (« (deleted) » : remplacé par une
+/// installation).
+pub fn programme_du_lien(lien: &str) -> (PathBuf, bool) {
+    match lien.strip_suffix(" (deleted)") {
+        Some(p) => (PathBuf::from(p), true),
+        None => (PathBuf::from(lien), false),
+    }
+}
+
+/// Le socle tourne-t-il un programme d'avant ? Son fichier a été retiré, ou
+/// le fichier à son chemin n'est plus le même (périphérique, inode). Rien à
+/// son chemin : rien de plus neuf à lancer.
+pub fn périmé(
+    retiré: bool, en_cours: Option<(u64, u64)>, installé: Option<(u64, u64)>
+) -> bool {
+    match installé {
+        None => false,
+        Some(i) => retiré || en_cours != Some(i),
+    }
+}
+
+/// La version de son interface que le frontend publie quand le socle sert
+/// l'implémentation en version `socle`, pour les interfaces dont le
+/// frontend lit la version (`None` : il ne la lit pas). Screenshot
+/// (`screenshot.c`, 1.22) : `MIN (MAX (version, 2), 3)`.
+pub fn vue_attendue(iface: &str, socle: u32) -> Option<u32> {
+    (iface == crate::portal_screenshot::SCREENSHOT).then(|| socle.clamp(2, 3))
+}
+
+/// L'interface du frontend qui lit l'implémentation `iface`, pour celles
+/// dont il lit la version.
+pub fn interface_du_frontend(iface: &str) -> Option<&'static str> {
+    (iface == crate::portal_screenshot::SCREENSHOT).then_some("org.freedesktop.portal.Screenshot")
+}
+
+/// Le relevé d'une interface du socle.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Vue {
+    pub iface: String,
+    /// La propriété `version` au socle (`None` : absente).
+    pub socle: Option<u32>,
+    /// La propriété `Version` (mal nommée) au socle : un ancien programme.
+    pub ancienne: bool,
+    /// hyprdesk répond pour cette interface (préférences du portail).
+    pub répond: bool,
+    /// Le frontend tourne (il tient son nom).
+    pub frontend: bool,
+    /// La version que publie le frontend (`None` : il ne tourne pas, ne la
+    /// lit pas, ou n'a pas l'interface).
+    pub vue: Option<u32>,
+    /// `AvailableTargets` au socle et au frontend (Screenshot).
+    pub cibles_socle: Option<u32>,
+    pub cibles_vues: Option<u32>,
+}
+
+impl Vue {
+    /// Le frontend garde une vue qui ne concorde pas avec le socle (il a lu
+    /// un socle d'avant, ou n'en avait pas l'interface) : seulement là où
+    /// hyprdesk répond et où le frontend lit la version, frontend en marche.
+    pub fn frontend_en_retard(&self) -> bool {
+        let Some(s) = self.socle else {
+            return false;
+        };
+        let Some(attendue) = vue_attendue(&self.iface, s) else {
+            return false;
+        };
+        if !self.répond || !self.frontend {
+            return false;
+        }
+        self.vue != Some(attendue) || (attendue >= 3 && self.cibles_vues != self.cibles_socle)
+    }
+}
+
+/// Nom court d'une interface (`org.freedesktop.impl.portal.Screenshot` →
+/// `Screenshot`).
+fn court(iface: &str) -> &str {
+    iface.rsplit('.').next().unwrap_or(iface)
+}
+
+/// Les lignes de la section de doctor : `socle` répond-il, puis une ligne
+/// par interface.
+pub fn lignes(socle: bool, vues: &[Vue]) -> Vec<(bool, String)> {
+    if !socle {
+        return vec![(
+            false,
+            crate::i18n::tr("socle injoignable : versions non lues").to_string(),
+        )];
+    }
+    vues.iter()
+        .map(|v| {
+            let nom = court(&v.iface).to_string();
+            let voulue = version_de(&v.iface);
+            match v.socle {
+                None if v.ancienne => (
+                    false,
+                    crate::tr!(
+                        "{i} : le socle publie « Version » au lieu de « version », que lit le portail (ancien hyprdesk-portal : systemctl --user restart hyprdesk-portal xdg-desktop-portal, sans demande en cours)",
+                        i = nom
+                    )
+                    .to_string(),
+                ),
+                None => (
+                    false,
+                    crate::tr!(
+                        "{i} : pas de « version » au socle (ancien hyprdesk-portal ?)",
+                        i = nom
+                    )
+                    .to_string(),
+                ),
+                Some(s) if s != voulue => (
+                    false,
+                    crate::tr!(
+                        "{i} : version {s} au socle, {v} attendue (ancien hyprdesk-portal ?)",
+                        i = nom,
+                        s = s,
+                        v = voulue
+                    )
+                    .to_string(),
+                ),
+                Some(s) if v.frontend_en_retard() && v.vue.is_none() => (
+                    false,
+                    crate::tr!(
+                        "{i} : absente du portail, le socle la sert en version {s} : il a démarré avant elle — systemctl --user restart xdg-desktop-portal, sans demande en cours",
+                        i = nom,
+                        s = s
+                    )
+                    .to_string(),
+                ),
+                Some(s) if v.frontend_en_retard() => (
+                    false,
+                    crate::tr!(
+                        "{i} : le portail voit la version {vu} ({cv} cibles), le socle sert la {s} ({cs} cibles) : il a lu un socle d'avant — systemctl --user restart xdg-desktop-portal, sans demande en cours",
+                        i = nom,
+                        vu = v.vue.unwrap_or(0),
+                        cv = v.cibles_vues.unwrap_or(0),
+                        s = s,
+                        cs = v.cibles_socle.unwrap_or(0)
+                    )
+                    .to_string(),
+                ),
+                Some(s) => match (v.vue, vue_attendue(&v.iface, s), v.répond) {
+                    (Some(vu), Some(_), true) => (
+                        true,
+                        crate::tr!(
+                            "{i} : version {s} au socle, {vu} vue par le portail",
+                            i = nom,
+                            s = s,
+                            vu = vu
+                        )
+                        .to_string(),
+                    ),
+                    _ => (
+                        true,
+                        crate::tr!("{i} : version {s} au socle", i = nom, s = s).to_string(),
+                    ),
+                },
+            }
+        })
+        .collect()
+}
+
+// --- Relevé de la session ------------------------------------------------------
+
+/// `busctl --user` sans démarrer personne (`--auto-start=no`) : la sortie,
+/// ou `None` en échec.
+fn busctl(args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("busctl")
+        .args(["--user", "--timeout=3", "--auto-start=no"])
+        .args(args)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Une propriété `u` d'un objet du portail.
+fn propriété(dest: &str, iface: &str, nom: &str) -> Option<u32> {
+    busctl(&["get-property", dest, CHEMIN, iface, nom])
+        .as_deref()
+        .and_then(crate::filedialog::parse_version)
+}
+
+/// Les demandes en cours au frontend et au socle.
+pub fn demandes_en_cours() -> usize {
+    [FRONTEND, crate::portal_socle::BUS_NAME]
+        .iter()
+        .filter_map(|n| busctl(&["tree", "--list", n]))
+        .map(|l| demandes(&l))
+        .sum()
+}
+
+/// Le relevé des interfaces du socle, et de ce qu'en voit le frontend.
+pub fn relevé() -> Vec<Vue> {
+    let socle = crate::portal_socle::BUS_NAME;
+    let ifaces: Vec<&str> = VERSIONS
+        .iter()
+        .map(|(i, _)| *i)
+        .filter(|i| *i != crate::portal_socle::SESSION)
+        .collect();
+    let qui = crate::fdo_services::qui_répond(&ifaces);
+    let tourne = busctl(&["status", FRONTEND]).is_some();
+    ifaces
+        .iter()
+        .zip(qui)
+        .map(|(iface, qui)| {
+            let socle_v = propriété(socle, iface, "version");
+            let frontend = interface_du_frontend(iface);
+            let cibles = |dest: &str, i: &str| propriété(dest, i, "AvailableTargets");
+            Vue {
+                iface: iface.to_string(),
+                socle: socle_v,
+                ancienne: socle_v.is_none() && propriété(socle, iface, "Version").is_some(),
+                répond: qui.as_deref() == Some(crate::filechooser::PORTAL_ID),
+                frontend: tourne,
+                vue: frontend.and_then(|f| propriété(FRONTEND, f, "version")),
+                cibles_socle: frontend.and_then(|_| cibles(socle, iface)),
+                cibles_vues: frontend.and_then(|f| cibles(FRONTEND, f)),
+            }
+        })
+        .collect()
+}
+
+/// Section « Portail : versions du socle » de `hyprdesk doctor`.
+pub fn rapport() -> String {
+    let socle = crate::filedialog::socle_responds();
+    let vues = if socle { relevé() } else { Vec::new() };
+    let mut s = crate::i18n::tr("Portail : versions du socle et vue du frontend :").to_string();
+    for (ok, l) in lignes(socle, &vues) {
+        s += &format!("\n  {} {l}", if ok { "✓" } else { "✗" });
+    }
+    s
+}
+
+// --- Relance -------------------------------------------------------------------
+
+/// PID principal d'une unité systemd utilisateur.
+fn pid_de(unité: &str) -> Option<u32> {
+    let out = std::process::Command::new("systemctl")
+        .args(["--user", "show", "-p", "MainPID", "--value", unité])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .ok()
+        .filter(|p| *p > 0)
+}
+
+/// (périphérique, inode) d'un fichier.
+fn inode(p: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// Le socle en cours tourne-t-il un programme remplacé depuis ?
+pub fn socle_périmé() -> bool {
+    let Some(pid) = pid_de(UNITÉ_SOCLE) else {
+        return false;
+    };
+    let exe = PathBuf::from(format!("/proc/{pid}/exe"));
+    let Ok(lien) = std::fs::read_link(&exe) else {
+        return false;
+    };
+    let (chemin, retiré) = programme_du_lien(&lien.to_string_lossy());
+    périmé(retiré, inode(&exe), inode(&chemin))
+}
+
+fn systemctl_try_restart(unité: &str) {
+    let r = std::process::Command::new("systemctl")
+        .args(["--user", "try-restart", unité])
+        .status();
+    if let Err(e) = r {
+        tracing::warn!("portail : relance de {unité} : {e}");
+    }
+}
+
+/// Attend qu'aucune demande ne soit en cours, `attente` au plus ; rend
+/// faux si une demande tient encore.
+fn attendre_sans_demande(attente: Duration) -> bool {
+    let fin = Instant::now() + attente;
+    loop {
+        let n = demandes_en_cours();
+        if n == 0 {
+            return true;
+        }
+        if Instant::now() >= fin {
+            tracing::warn!(
+                "portail : relance remise, {n} demande(s) en cours (doctor le dira si le frontend garde une vue d'avant)"
+            );
+            return false;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Une passe : sans demande en cours, le socle remplacé relancé d'abord,
+/// puis le frontend si on le veut (préférences changées), si le socle vient
+/// d'être relancé, ou si sa vue ne concorde pas avec le socle.
+fn passe(voulue: bool, attente: Duration) {
+    if !attendre_sans_demande(attente) {
+        return;
+    }
+    let mut frontend = voulue;
+    if socle_périmé() {
+        tracing::info!(
+            "portail : hyprdesk-portal remplacé depuis son démarrage : relancé avant le frontend"
+        );
+        systemctl_try_restart(UNITÉ_SOCLE);
+        let fin = Instant::now() + Duration::from_secs(5);
+        while !crate::filedialog::socle_responds() && Instant::now() < fin {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        frontend = true;
+    }
+    if !frontend && relevé().iter().any(Vue::frontend_en_retard) {
+        tracing::info!("portail : le frontend garde la vue d'un socle d'avant : relancé");
+        frontend = true;
+    }
+    if frontend && attendre_sans_demande(attente) {
+        systemctl_try_restart(UNITÉ_FRONTEND);
+    }
+}
+
+/// Le démon tient les relances : elles passent par son fil.
+static PAR_LE_DÉMON: AtomicBool = AtomicBool::new(false);
+/// Une relance du frontend est voulue (préférences changées).
+static VOULUE: AtomicBool = AtomicBool::new(false);
+/// Le fil des relances tourne.
+static FIL: Mutex<bool> = Mutex::new(false);
+
+/// Attente d'une demande en cours dans le fil du démon.
+const ATTENTE_DU_DÉMON: Duration = Duration::from_secs(600);
+/// Attente d'une commande (`hyprdesk config set`…) : courte, elle bloque.
+const ATTENTE_D_UNE_COMMANDE: Duration = Duration::from_secs(5);
+
+/// Le portail doit relire ses préférences : relancé, socle d'abord. Dans le
+/// démon, par son fil (sans bloquer) ; dans une commande, sur place, une
+/// demande en cours attendue 5 s au plus.
+pub fn relancer_le_portail() {
+    if cfg!(test) {
+        return;
+    }
+    if PAR_LE_DÉMON.load(Ordering::SeqCst) {
+        VOULUE.store(true, Ordering::SeqCst);
+        lancer_le_fil();
+    } else {
+        passe(true, ATTENTE_D_UNE_COMMANDE);
+    }
+}
+
+/// Le démon démarre : les relances demandées d'ici là passent par son fil
+/// ([`au_démarrage`]), pour que le socle passe avant le frontend.
+pub fn différer() {
+    PAR_LE_DÉMON.store(true, Ordering::SeqCst);
+}
+
+/// Le démon a fini de démarrer : une passe dans son fil — socle remplacé,
+/// préférences changées, vue d'avant.
+pub fn au_démarrage() {
+    if cfg!(test) {
+        return;
+    }
+    différer();
+    lancer_le_fil();
+}
+
+fn lancer_le_fil() {
+    let mut tourne = FIL.lock().unwrap_or_else(|e| e.into_inner());
+    if *tourne {
+        return;
+    }
+    *tourne = true;
+    let r = std::thread::Builder::new()
+        .name("portail-relance".into())
+        .spawn(|| {
+            loop {
+                let voulue = VOULUE.swap(false, Ordering::SeqCst);
+                passe(voulue, ATTENTE_DU_DÉMON);
+                let mut tourne = FIL.lock().unwrap_or_else(|e| e.into_inner());
+                if !VOULUE.load(Ordering::SeqCst) {
+                    *tourne = false;
+                    break;
+                }
+            }
+        });
+    if let Err(e) = r {
+        *tourne = false;
+        tracing::warn!("portail : fil de relance : {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::portal_screenshot::SCREENSHOT;
+
+    #[test]
+    fn demandes_comptées() {
+        let liste = "/\n/org\n/org/freedesktop\n/org/freedesktop/portal\n/org/freedesktop/portal/desktop\n\
+/org/freedesktop/portal/desktop/request\n/org/freedesktop/portal/desktop/request/1_42\n\
+/org/freedesktop/portal/desktop/request/1_42/gtk1\n/org/freedesktop/portal/desktop/request/1_7/t\n\
+/org/freedesktop/portal/desktop/session\n/org/freedesktop/portal/desktop/session/1_42/s1\n";
+        assert_eq!(demandes(liste), 2);
+        assert_eq!(demandes(""), 0);
+        // Les nœuds intermédiaires et les sessions ne comptent pas.
+        assert_eq!(
+            demandes(
+                "/org/freedesktop/portal/desktop/request/1_42\n/org/freedesktop/portal/desktop/session/1_42/s1"
+            ),
+            0
+        );
+        // L'arbre de busctl (indentation) se lit aussi.
+        assert_eq!(
+            demandes("  └─ /org/freedesktop/portal/desktop/request/1_42/t"),
+            0,
+            "l'arbre dessiné n'est pas la liste"
+        );
+        assert_eq!(
+            demandes("  /org/freedesktop/portal/desktop/request/1_42/t"),
+            1
+        );
+    }
+
+    #[test]
+    fn socle_remplacé() {
+        assert_eq!(
+            programme_du_lien("/home/u/.local/bin/hyprdesk-portal (deleted)"),
+            (PathBuf::from("/home/u/.local/bin/hyprdesk-portal"), true)
+        );
+        assert_eq!(
+            programme_du_lien("/usr/bin/hyprdesk-portal"),
+            (PathBuf::from("/usr/bin/hyprdesk-portal"), false)
+        );
+        // Retiré et remplacé ; autre inode au chemin ; le même ; rien au chemin.
+        assert!(périmé(true, Some((1, 2)), Some((1, 3))));
+        assert!(périmé(false, Some((1, 2)), Some((1, 3))));
+        assert!(!périmé(false, Some((1, 2)), Some((1, 2))));
+        assert!(!périmé(true, Some((1, 2)), None));
+    }
+
+    #[test]
+    fn vue_du_frontend() {
+        // Screenshot : la version du frontend suit celle de l'implémentation.
+        assert_eq!(vue_attendue(SCREENSHOT, 0), Some(2));
+        assert_eq!(vue_attendue(SCREENSHOT, 3), Some(3));
+        assert_eq!(vue_attendue(SCREENSHOT, 5), Some(3));
+        // Les autres : le frontend ne lit pas leur version.
+        assert_eq!(vue_attendue(crate::portal_socle::WALLPAPER, 1), None);
+        assert_eq!(interface_du_frontend(crate::portal_socle::INHIBIT), None);
+        let bonne = Vue {
+            iface: SCREENSHOT.into(),
+            socle: Some(3),
+            répond: true,
+            frontend: true,
+            vue: Some(3),
+            cibles_socle: Some(15),
+            cibles_vues: Some(15),
+            ..Vue::default()
+        };
+        assert!(!bonne.frontend_en_retard());
+        // Le cas de MLG-427 : vue en version 2, aucune cible.
+        let d_avant = Vue {
+            vue: Some(2),
+            cibles_vues: Some(0),
+            ..bonne.clone()
+        };
+        assert!(d_avant.frontend_en_retard());
+        assert!(
+            Vue {
+                cibles_vues: Some(0),
+                ..bonne.clone()
+            }
+            .frontend_en_retard()
+        );
+        // Frontend démarré quand le socle n'avait pas l'interface : il ne la
+        // publie pas.
+        assert!(
+            Vue {
+                vue: None,
+                cibles_vues: None,
+                ..bonne.clone()
+            }
+            .frontend_en_retard()
+        );
+        // Frontend arrêté, autre implémentation choisie, interface dont le
+        // frontend ne lit pas la version : rien à dire.
+        assert!(
+            !Vue {
+                frontend: false,
+                vue: None,
+                ..d_avant.clone()
+            }
+            .frontend_en_retard()
+        );
+        assert!(
+            !Vue {
+                iface: crate::portal_socle::WALLPAPER.into(),
+                socle: Some(1),
+                vue: None,
+                ..bonne.clone()
+            }
+            .frontend_en_retard()
+        );
+        assert!(
+            !Vue {
+                répond: false,
+                ..d_avant.clone()
+            }
+            .frontend_en_retard()
+        );
+    }
+
+    #[test]
+    fn lignes_de_doctor() {
+        let l = lignes(false, &[]);
+        assert_eq!(l.len(), 1);
+        assert!(!l[0].0);
+        let vues = vec![
+            Vue {
+                iface: crate::portal_socle::WALLPAPER.into(),
+                socle: Some(1),
+                répond: true,
+                ..Vue::default()
+            },
+            Vue {
+                iface: crate::portal_socle::INHIBIT.into(),
+                ancienne: true,
+                ..Vue::default()
+            },
+            Vue {
+                iface: crate::portal_socle::BACKGROUND.into(),
+                ..Vue::default()
+            },
+            Vue {
+                iface: crate::filedialog::FILECHOOSER.into(),
+                socle: Some(4),
+                ..Vue::default()
+            },
+            Vue {
+                iface: SCREENSHOT.into(),
+                socle: Some(3),
+                répond: true,
+                frontend: true,
+                vue: Some(2),
+                cibles_socle: Some(15),
+                cibles_vues: Some(0),
+                ..Vue::default()
+            },
+            Vue {
+                iface: SCREENSHOT.into(),
+                socle: Some(3),
+                répond: true,
+                frontend: true,
+                vue: Some(3),
+                cibles_socle: Some(15),
+                cibles_vues: Some(15),
+                ..Vue::default()
+            },
+        ];
+        let l = lignes(true, &vues);
+        assert_eq!(l.len(), 6);
+        assert!(l[0].0 && l[0].1.starts_with("Wallpaper"), "{l:?}");
+        assert!(!l[1].0 && l[1].1.contains("« Version »"), "{l:?}");
+        assert!(!l[2].0 && l[2].1.contains("pas de « version »"), "{l:?}");
+        assert!(!l[3].0 && l[3].1.contains("version 4"), "{l:?}");
+        assert!(!l[4].0 && l[4].1.contains("version 2"), "{l:?}");
+        assert!(l[5].0 && l[5].1.contains("3 vue par le portail"), "{l:?}");
+    }
+}

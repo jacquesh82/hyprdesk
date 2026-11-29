@@ -248,6 +248,18 @@ and this project adheres to
 
 ### Fixed
 
+- **Portal versions read as 0, and the portal restarted before its backend**
+  (MLG-439): every interface of the `hyprdesk-portal` host now publishes
+  its `version` property under the name the specification uses (it was
+  `Version`, which the portal never reads), with the version of the
+  xdg-desktop-portal 1.22 interface files. After an install or update, the
+  daemon first restarts a `hyprdesk-portal` whose program was replaced,
+  then the portal, and only when no request goes through them (an open
+  dialog, a held inhibition); the portal is also restarted when its view no
+  longer matches the host (Screenshot seen as version 2 with no target).
+  `hyprdesk doctor` compares, in a new section, the version the portal sees
+  with the host's.
+
 - **File dialog that never opened (Ctrl+O doing nothing)**: a file-dialog
   choice is written only if that portal implementation really serves the
   dialog on the bus — GNOME's does not outside a GNOME session, although its

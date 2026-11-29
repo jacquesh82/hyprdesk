@@ -1059,6 +1059,9 @@ systemctl --user enable hyprdesk-portal.service >/dev/null 2>&1
 hd_ok "$(t "backend de portail installé et activé" "portal backend installed and enabled")"
 
 if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+    # Le socle et le portail ne sont pas relancés ici : le démon, à son
+    # démarrage, relance un hyprdesk-portal remplacé d'abord, puis
+    # xdg-desktop-portal, sans demande en cours (MLG-439).
     # Passée par nom à hd_run juste après.
     # shellcheck disable=SC2329,SC2317
     wait_ready() {

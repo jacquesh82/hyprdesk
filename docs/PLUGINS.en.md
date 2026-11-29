@@ -255,6 +255,19 @@ is hyprpicker (`-f hex`); when it is missing a notification says so and
 `hyprdesk doctor` lists it. "Screenshot and color picker" line under
 "freedesktop services".
 
+**Portal versions and restarts** (core, MLG-439; `src/portal_relance.rs`):
+every interface of the host publishes `version`, under the specification's
+name (`#[zbus(property, name = "version")]`: zbus would otherwise write
+`Version`, which the frontend does not read), at the version of the
+xdg-desktop-portal 1.22 interface files (`portal_socle::VERSIONS`:
+Screenshot 3, the others 1 — only Screenshot is read by the frontend, which
+sets its own at startup). When the daemon starts, a host whose program was
+replaced is restarted first, then the frontend; the frontend also when its
+preferences changed or its view does not match the host; never while a
+request is in progress (a `request/…` object on the frontend or the host:
+an open dialog, a held inhibition). "Portal: backend versions and the
+frontend's view" section of `hyprdesk doctor`.
+
 ## 1. Settings packages
 
 ### Contract

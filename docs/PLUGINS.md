@@ -285,6 +285,19 @@ son `uri` est rendue. `AvailableTargets` suit les outils présents. La pipette
 `hyprdesk doctor` le liste. Ligne « Capture d'écran et pipette » de
 « Services freedesktop ».
 
+**Versions et relance du portail** (cœur, MLG-439 ; `src/portal_relance.rs`)
+: chaque interface du socle publie `version`, sous le nom de la spec
+(`#[zbus(property, name = "version")]` : zbus l'écrirait sinon `Version`,
+que le frontend ne lit pas), à la version des fichiers d'interface de
+xdg-desktop-portal 1.22 (`portal_socle::VERSIONS` : Screenshot 3, les autres
+1 — seul Screenshot est lu par le frontend, qui fixe la sienne à son
+démarrage). Au démarrage du démon, un socle dont le programme a été remplacé
+est relancé d'abord, puis le frontend ; le frontend aussi quand ses
+préférences ont changé ou que sa vue ne concorde pas avec le socle ; jamais
+pendant une demande en cours (objet `request/…` au frontend ou au socle :
+dialogue ouvert, inhibition tenue). Section « Portail : versions du socle et
+vue du frontend » de `hyprdesk doctor`.
+
 **Menu global** (cœur, registrar `com.canonical.AppMenu.Registrar` ; pas
 un plugin) : `hd.bar({ global_menu = "auto" | true | false })`, Réglages →
 Barre → Général, `config set bar.global_menu auto|on|off` (une application

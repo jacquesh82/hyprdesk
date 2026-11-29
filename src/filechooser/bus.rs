@@ -383,10 +383,11 @@ impl Chooser {
         .await
     }
 
-    /// Version de l'interface (celle de xdg-desktop-portal-gtk).
-    #[zbus(property)]
+    /// La version de l'interface, sous le nom de la spec (MLG-439 :
+    /// [`crate::portal_socle::VERSIONS`]).
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
-        4
+        crate::portal_socle::version_de(crate::filedialog::FILECHOOSER)
     }
 }
 
