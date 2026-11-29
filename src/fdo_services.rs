@@ -74,6 +74,15 @@ pub fn verdict(s: &Service) -> Verdict {
     }
 }
 
+/// La précision de la ligne « Impression » : les préférences lues, puis
+/// l'état de CUPS.
+pub fn print_note(préférences: Option<&str>, cups: &str) -> String {
+    match préférences {
+        Some(p) => format!("{p}{}{cups}", crate::i18n::tr(" ; ")),
+        None => cups.to_string(),
+    }
+}
+
 /// Texte de la section pour un relevé.
 pub fn render(list: &[Service]) -> String {
     let tr = |s: &str| crate::i18n::tr(s).to_string();
@@ -260,6 +269,10 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             "Raccourcis globaux des applications",
             crate::portal_raccourcis::GLOBAL_SHORTCUTS,
         ),
+        (
+            "Impression des applications",
+            crate::portal_impression::PRINT,
+        ),
     ] {
         let holder = match filedialog::implementation_du_portail(
             texte.as_deref(),
@@ -273,13 +286,23 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             Some(p) => Holder::Other(p.nom.clone()),
             None => Holder::Free,
         };
+        // L'impression (MLG-425) : l'état de CUPS, que la boîte dit aussi.
+        let note = if iface == crate::portal_impression::PRINT {
+            let (é, files) = crate::cups::lire_état();
+            Some(print_note(
+                note.as_deref(),
+                &crate::cups::résumé(&é, &files),
+            ))
+        } else {
+            note.clone()
+        };
         out.push(Service {
             label,
             what: iface.into(),
             ours: true,
             off: false,
             holder,
-            note: note.clone(),
+            note,
         });
     }
     out.push(screencast_service(&crate::portal_relance::état_du_partage()));
@@ -495,6 +518,21 @@ mod tests {
             verdict(&service(false, false, Holder::Free)),
             Verdict::Outside
         );
+    }
+
+    #[test]
+    fn précision_de_l_impression() {
+        assert_eq!(
+            print_note(
+                Some("préférences lues : x"),
+                "CUPS prêt : 1 imprimante(s) (A)"
+            ),
+            format!(
+                "préférences lues : x{}CUPS prêt : 1 imprimante(s) (A)",
+                crate::i18n::tr(" ; ")
+            )
+        );
+        assert_eq!(print_note(None, "arrêté"), "arrêté");
     }
 
     #[test]

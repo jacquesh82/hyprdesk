@@ -8,8 +8,9 @@
 //! l'ancien socle. Le démon, à son démarrage, relance donc un socle dont le
 //! programme a été remplacé, puis le frontend ; le frontend aussi quand sa
 //! vue ne concorde pas avec le socle. Une demande en cours (un dialogue
-//! ouvert, une inhibition tenue), une session de raccourcis globaux (MLG-431)
-//! ou ce que tient xdph font attendre : relancer les couperait.
+//! ouvert, une inhibition tenue), une session de raccourcis globaux (MLG-431),
+//! une impression en cours d'envoi (MLG-425) ou ce que tient xdph font
+//! attendre : relancer les couperait.
 //!
 //! `hyprdesk doctor` compare la version que voit le frontend à celle du
 //! socle ([`rapport`]).
@@ -380,12 +381,46 @@ fn systemctl_try_restart(unité: &str) {
 
 /// Ce qu'une relance couperait : les demandes au frontend et au socle, les
 /// sessions de raccourcis globaux du socle (MLG-431 : l'application les
-/// garde le temps de sa vie et ne les rouvre pas), et ce que tient xdph
-/// (partage d'écran, raccourcis globaux servis en repli).
+/// garde le temps de sa vie et ne les rouvre pas), les impressions en cours
+/// d'envoi (MLG-425), et ce que tient xdph (partage d'écran, raccourcis
+/// globaux servis en repli).
 fn en_cours() -> usize {
     demandes_en_cours()
         + sessions_de_raccourcis(crate::portal_socle::BUS_NAME)
+        + impressions_en_cours()
         + usize::from(xdph_tient_quelque_chose())
+}
+
+/// Impressions en cours d'envoi au socle (MLG-425), d'après les noms des
+/// fichiers du dossier d'envoi : `Print` y copie le fichier reçu sous
+/// `<pid>-<n>` et l'efface quand CUPS a pris le travail (l'aperçu de sa
+/// première page, `<pid>-<n>-apercu.png`, ne vit que pendant la copie et ne
+/// compte pas). Avec un jeton, aucun objet `Request` ne dit cet envoi : seule
+/// la copie le montre. Une copie laissée par un processus mort ne compte pas.
+pub fn impressions<'a>(
+    noms: impl IntoIterator<Item = &'a str>,
+    vivant: impl Fn(u32) -> bool,
+) -> usize {
+    noms.into_iter()
+        .filter(|nom| match nom.split_once('-') {
+            Some((pid, n)) => n.parse::<u64>().is_ok() && pid.parse::<u32>().is_ok_and(&vivant),
+            None => false,
+        })
+        .count()
+}
+
+/// [`impressions`] du dossier d'envoi de la session.
+fn impressions_en_cours() -> usize {
+    let Ok(d) = std::fs::read_dir(crate::portal_impression_bus::dossier_d_envoi()) else {
+        return 0;
+    };
+    let noms: Vec<String> = d
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    impressions(noms.iter().map(String::as_str), |pid| {
+        Path::new(&format!("/proc/{pid}")).exists()
+    })
 }
 
 /// Attend que rien ne soit en cours ([`en_cours`]), `attente` au plus ;
@@ -740,6 +775,18 @@ fn lancer_le_fil() {
 mod tests {
     use super::*;
     use crate::portal_screenshot::SCREENSHOT;
+
+    #[test]
+    fn impressions_comptées() {
+        let vivant = |pid: u32| pid == 4242;
+        // La copie d'un socle vivant compte ; son aperçu non.
+        assert_eq!(impressions(["4242-1", "4242-1-apercu.png"], vivant), 1);
+        assert_eq!(impressions(["4242-1", "4242-2"], vivant), 2);
+        // Laissée par un socle mort, ou autre chose dans le dossier : rien.
+        assert_eq!(impressions(["17-3"], vivant), 0);
+        assert_eq!(impressions(["x-1", "4242", "4242-", "4242-a"], vivant), 0);
+        assert_eq!(impressions([], vivant), 0);
+    }
 
     #[test]
     fn demandes_comptées() {

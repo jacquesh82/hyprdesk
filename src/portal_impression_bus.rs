@@ -874,6 +874,195 @@ mod tests {
         assert!(o.contains(&("orientation-requested".to_string(), "4".to_string())));
     }
 
+    /// Relais de l'essai sur une file d'essai : `lpstat`, `ipptool` et `lp`
+    /// qui ne parlent qu'à `ippeveprinter` sur `localhost:<port>`. CUPS n'a
+    /// pas de file pour lui (en créer une demande `lpadmin`) : `ipptool`
+    /// change `/printers/<file>` en `/ipp/print`, et `lp` envoie le travail
+    /// par `ipptool` (Print-Job), ses arguments gardés dans `lp.log`.
+    fn relais_d_essai(dossier: &Path, port: &str, file: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dossier).unwrap();
+        let ipp = format!("ipp://localhost:{port}");
+        let scripts = [
+            (
+                "lpstat",
+                format!(
+                    "#!/bin/sh\ncase \"$1\" in\n-r) echo 'scheduler is running' ;;\n-e) echo '{file}' ;;\n-d) echo 'system default destination: {file}' ;;\n*) exit 1 ;;\nesac\n"
+                ),
+            ),
+            (
+                "ipptool",
+                format!(
+                    "#!/bin/bash\na=()\nfor x in \"$@\"; do\n  case \"$x\" in\n    {ipp}/printers/{file}) a+=(\"{ipp}/ipp/print\") ;;\n    ipp://*|ipps://*|http://*|https://*) echo \"relais : $x refusé\" >&2; exit 3 ;;\n    *) a+=(\"$x\") ;;\n  esac\ndone\nexec /usr/bin/ipptool \"${{a[@]}}\"\n"
+                ),
+            ),
+            (
+                "lp",
+                format!(
+                    r#"#!/bin/bash
+d=$(dirname "$0")
+echo "$*" >> "$d/lp.log"
+t=essai; n=1; attrs=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -d) [ "$2" = "{file}" ] || {{ echo "relais : file $2 refusée" >&2; exit 3; }}; shift 2 ;;
+    -t) t="$2"; shift 2 ;;
+    -n) n="$2"; shift 2 ;;
+    -o) k="${{2%%=*}}"; v="${{2#*=}}"
+        case "$k" in
+          media|sides|print-color-mode) attrs+=("ATTR keyword $k $v") ;;
+          number-up) attrs+=("ATTR integer $k $v") ;;
+          orientation-requested) attrs+=("ATTR enum $k $v") ;;
+          page-ranges) attrs+=("ATTR rangeOfInteger $k $v") ;;
+        esac
+        shift 2 ;;
+    --) f="$2"; shift 2 ;;
+    *) f="$1"; shift ;;
+  esac
+done
+{{
+  echo '{{'
+  echo ' NAME "relais lp"'
+  echo ' OPERATION Print-Job'
+  echo ' GROUP operation-attributes-tag'
+  echo ' ATTR charset attributes-charset utf-8'
+  echo ' ATTR naturalLanguage attributes-natural-language en'
+  echo ' ATTR uri printer-uri $uri'
+  echo ' ATTR name requesting-user-name essai'
+  echo " ATTR name job-name \"$t\""
+  echo ' ATTR mimeMediaType document-format application/pdf'
+  echo ' GROUP job-attributes-tag'
+  echo " ATTR integer copies $n"
+  for a in "${{attrs[@]}}"; do echo " $a"; done
+  echo ' FILE $filename'
+  echo ' STATUS successful-ok'
+  echo ' STATUS successful-ok-ignored-or-substituted-attributes'
+  echo ' EXPECT job-id OF-TYPE integer'
+  echo '}}'
+}} > "$d/print-job.test"
+r=$(LC_ALL=C /usr/bin/ipptool -T 10 -tv -f "$f" "{ipp}/ipp/print" "$d/print-job.test") || {{ echo "$r" >&2; exit 1; }}
+echo "$r" >> "$d/lp.log"
+id=$(echo "$r" | sed -n 's/^ *job-id (integer) = \([0-9]*\).*/\1/p' | head -1)
+[ -n "$id" ] || exit 1
+echo "request id is {file}-$id (1 file(s))"
+"#
+                ),
+            ),
+        ];
+        for (nom, texte) in scripts {
+            let c = dossier.join(nom);
+            std::fs::write(&c, texte).unwrap();
+            std::fs::set_permissions(&c, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// Print sans jeton vers une file d'ESSAI, jamais une vraie imprimante :
+    /// `ippeveprinter -r off -k -n localhost -p <port> -f application/pdf
+    /// hyprdesk-essai`, puis `HYPRDESK_ESSAI_IPP=<port> dbus-run-session --
+    /// cargo test --lib portal_impression_bus::tests::impression_vers_une_file_d_essai
+    /// -- --ignored --exact`. Le test pose `CUPS_SERVER=localhost:<port>` (les
+    /// outils de CUPS ne joignent alors plus l'ordonnanceur du poste) et met
+    /// ses relais en tête du `PATH`. Vérifie : la file lue par IPP chez
+    /// ippeveprinter, `page-ranges` passé à CUPS, le travail reçu et fini.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "essai manuel : ippeveprinter sur un port local et dbus-run-session"]
+    async fn impression_vers_une_file_d_essai() {
+        use std::os::fd::AsFd;
+        let Ok(port) = std::env::var("HYPRDESK_ESSAI_IPP") else {
+            panic!("HYPRDESK_ESSAI_IPP=<port d'ippeveprinter> manque");
+        };
+        assert!(port.parse::<u16>().is_ok_and(|p| p != 631), "{port}");
+        let file = "hyprdesk-essai";
+        let base =
+            std::env::temp_dir().join(format!("hyprdesk-print-essai-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let relais = base.join("relais");
+        relais_d_essai(&relais, &port, file);
+        // SAFETY : test lancé seul (`--exact`), avant tout autre fil.
+        unsafe {
+            std::env::set_var("CUPS_SERVER", format!("localhost:{port}"));
+            std::env::set_var(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    relais.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            );
+        }
+        // Garde : seule la file d'essai est vue, lue chez ippeveprinter.
+        let lu = tokio::task::spawn_blocking(cups::lire).await.unwrap();
+        assert_eq!(lu.état, cups::État::Prêt);
+        let noms: Vec<&str> = lu.imprimantes.iter().map(|p| p.nom.as_str()).collect();
+        assert_eq!(noms, [file]);
+        let p = &lu.imprimantes[0];
+        assert!(!p.formats.is_empty(), "attributs non lus : {p:?}");
+        let conn = zbus::Connection::session().await.unwrap();
+        let socle = Impression {
+            sans_boîte: Some(SansBoîte::ImprimerPages(2, 3)),
+            essai: None,
+            dossier: base.join("envoi"),
+            ..Impression::default()
+        };
+        conn.object_server().at(OBJECT_PATH, socle).await.unwrap();
+        let dest = conn.unique_name().unwrap().to_string();
+        let moi = dest.trim_start_matches(':').replace('.', "_");
+        let proxy = zbus::Proxy::new(&conn, dest.clone(), OBJECT_PATH, pi::PRINT)
+            .await
+            .unwrap();
+        let fichier = base.join("doc.pdf");
+        std::fs::write(&fichier, b"%PDF-1.4\n% essai hyprdesk\n").unwrap();
+        let f = std::fs::File::open(&fichier).unwrap();
+        let (code, _): (u32, HashMap<String, OwnedValue>) = proxy
+            .call(
+                "Print",
+                &(
+                    OwnedObjectPath::try_from(format!(
+                        "/org/freedesktop/portal/desktop/request/{moi}/essai"
+                    ))
+                    .unwrap(),
+                    "org.exemple.Lecteur",
+                    "",
+                    "Essai hyprdesk",
+                    zbus::zvariant::Fd::from(f.as_fd()),
+                    HashMap::<String, OwnedValue>::new(),
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(code, pi::OK);
+        let log = std::fs::read_to_string(relais.join("lp.log")).unwrap();
+        let args = log.lines().next().unwrap();
+        assert!(
+            args.starts_with(&format!("-d {file} -t Essai hyprdesk ")),
+            "{args}"
+        );
+        assert!(args.contains("-o page-ranges=2-3"), "{args}");
+        assert!(log.contains("[PASS]"), "{log}");
+        // La copie du fichier reçu est effacée.
+        assert_eq!(std::fs::read_dir(base.join("envoi")).unwrap().count(), 0);
+        // Le travail, lu chez ippeveprinter jusqu'à sa fin.
+        let n: u32 = log
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("job-id (integer) = "))
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap();
+        let fin = Instant::now() + Duration::from_secs(30);
+        let état = loop {
+            let r = tokio::task::spawn_blocking(move || cups::état_du_travail(file, n))
+                .await
+                .unwrap()
+                .unwrap();
+            if r.0.fini() || Instant::now() > fin {
+                break r;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        };
+        assert_eq!(état.0, cups::ÉtatTravail::Terminé, "{état:?}");
+        eprintln!("essai : travail {file}-{n} : {état:?}\n{log}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn fichier_reçu_copié_pour_soi_seul() {
         use std::os::unix::fs::PermissionsExt;

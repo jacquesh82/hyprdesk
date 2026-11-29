@@ -347,6 +347,34 @@ annonce `ShortcutsChanged` aux seules sessions touchées, et
 `ConfigureShortcuts` ouvre cette page. Ligne « Raccourcis globaux des
 applications » de « Services freedesktop ».
 
+**Impression des applications** (cœur, portail Print ; pas un plugin,
+MLG-425) : le socle `hyprdesk-portal` sert `org.freedesktop.impl.portal.Print`
+(`portal_impression_bus::Impression`, logique pure `src/portal_impression.rs`),
+déclaré dans `hyprdesk.portal` et confié à hyprdesk avec gtk en repli
+(`hyprdesk;gtk` ; une ligne déjà présente est un choix et reste). CUPS est lu
+par un service du cœur partagé (`src/cups.rs` : `lpstat` en `LC_ALL=C`,
+attributs IPP des files et des travaux par `ipptool`, que la page
+« Imprimantes et scanners » lira aussi) et écrit par `lp` seul : jamais
+`lpadmin` ni `lpoptions`. `PreparePrint` ouvre la boîte d'impression
+(`src/portal_impression_carte.rs`, vraie fenêtre de dialogue rattachée à
+l'application) : imprimante et son état dit en clair, pages (toutes, page
+actuelle, sélection, plage « 1-3, 5 »), copies et assemblage, recto verso et
+couleur seulement si la file les sait, orientation, format (formats de la
+file, nommés lisiblement), pages par feuille, la feuille dessinée à
+l'échelle ; il rend les réglages au format de GtkPrintSettings et
+GtkPageSetup avec un jeton (usage unique, une heure). `Print` copie d'abord
+le fichier reçu (`$XDG_RUNTIME_DIR/hyprdesk/impression/`, 0600), l'envoie
+sans boîte avec un jeton valide (l'application a déjà rendu les pages
+choisies : ni `page-ranges` ni orientation repassés), avec la boîte sinon
+(première page rendue par `pdftoppm`, plage bornée par `pdfinfo`,
+`page-ranges` passé à CUPS), puis l'efface ; réponse 0 dès que CUPS a pris
+le travail, suivi ensuite toutes les 2 s (10 min au plus) et dit par une
+bulle : envoyé, imprimé, arrêté avec la raison de CUPS, interrompu. Sans
+CUPS (absent, arrêté, sans imprimante), la boîte le dit et ne permet
+qu'« Annuler ». Pas d'impression dans un fichier (`output-uri`). Ligne
+« Impression des applications » de « Services freedesktop », avec l'état de
+CUPS et ses files.
+
 **Versions et relance du portail** (cœur, MLG-439 ; `src/portal_relance.rs`)
 : chaque interface du socle publie `version`, sous le nom de la spec
 (`#[zbus(property, name = "version")]` : zbus l'écrirait sinon `Version`,
@@ -359,6 +387,8 @@ préférences ont changé ou que sa vue ne concorde pas avec le socle ; jamais
 pendant une demande en cours (objet `request/…` au frontend ou au socle :
 dialogue ouvert, inhibition tenue), une session de raccourcis globaux du
 socle (l'application la garde le temps de sa vie et ne la rouvrirait pas),
+une impression en cours d'envoi (copie du fichier reçu d'un socle vivant
+dans le dossier d'envoi : avec un jeton, aucun objet `request/…` ne la dit),
 ni quand xdph tient une demande ou une session. Section « Portail : versions du socle et
 vue du frontend » de `hyprdesk doctor`.
 

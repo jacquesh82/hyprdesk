@@ -10,6 +10,21 @@ and this project adheres to
 
 ### Added
 
+- **Printing in hyprdesk's theme** (MLG-425): the `hyprdesk-portal` host
+  now serves the portal's Print interface. When an app prints through the
+  portal (Firefox, LibreOffice, Papers, Flatpak apps…), hyprdesk's print
+  dialog opens as a real window attached to the app: printer and its state
+  in plain words, pages (all, current, selection, a range), copies, two-sided
+  and color when the printer supports them, orientation, paper size, pages
+  per sheet, and the sheet drawn to scale — with the real first page when
+  the app sends the document straight away. The job goes to CUPS with `lp`
+  (CUPS is only read otherwise: no queue or default is ever changed), and a
+  notification says when it was sent, printed, or stopped and why. Without
+  CUPS, or without a printer, the dialog says so and only allows Cancel.
+  xdg-desktop-portal-gtk stays as the fallback (`hyprdesk;gtk`); your own
+  choice in the portal preferences is kept. `hyprdesk doctor` has an
+  "Application printing" line with the state of CUPS, and the portal is not
+  restarted while a print job is being sent.
 - **Global shortcuts for apps, bound by hyprdesk** (MLG-431): the
   `hyprdesk-portal` host now serves the portal's GlobalShortcuts interface
   (version 2). When an app (OBS, Discord, a music player, a browser…) asks

@@ -672,31 +672,49 @@ pub struct Cups {
     pub défaut: Option<String>,
 }
 
-/// Lit CUPS : outils, ordonnanceur, files et leurs attributs. Une file dont
-/// les attributs ne se lisent pas est gardée sous son nom seul (la boîte la
-/// montre, `lp` dira l'erreur).
-pub fn lire() -> Cups {
+/// L'état de CUPS et ses files, sans lire leurs attributs (doctor) : outils,
+/// ordonnanceur (`lpstat -r`), files (`lpstat -e`).
+pub fn lire_état() -> (État, Vec<String>) {
     let présent = crate::launch::executable;
-    let manque = |é: État| Cups {
-        état: é,
-        imprimantes: Vec::new(),
-        défaut: None,
-    };
     if let é @ État::Absent(_) = état(présent, true, &["x".to_string()]) {
-        return manque(é);
+        return (é, Vec::new());
     }
     let actif = sortie(LPSTAT, &["-r"], DÉLAI)
         .map(|s| lire_ordonnanceur(&s))
         .unwrap_or(false);
     if !actif {
-        return manque(État::Arrêté);
+        return (État::Arrêté, Vec::new());
     }
     let files = sortie(LPSTAT, &["-e"], DÉLAI)
         .map(|s| lire_files(&s))
         .unwrap_or_default();
-    let é = état(présent, true, &files);
+    (état(présent, true, &files), files)
+}
+
+/// L'état de CUPS en une précision de la ligne « Impression » de doctor :
+/// prêt, avec ses files ; sinon ce qui manque, comme la boîte le dit.
+pub fn résumé(é: &État, files: &[String]) -> String {
+    match é {
+        État::Prêt => crate::tr!(
+            "CUPS prêt : {n} imprimante(s) ({files})",
+            n = files.len(),
+            files = files.join(", ")
+        ),
+        _ => é.texte(),
+    }
+}
+
+/// Lit CUPS : outils, ordonnanceur, files et leurs attributs. Une file dont
+/// les attributs ne se lisent pas est gardée sous son nom seul (la boîte la
+/// montre, `lp` dira l'erreur).
+pub fn lire() -> Cups {
+    let (é, files) = lire_état();
     if é != État::Prêt {
-        return manque(é);
+        return Cups {
+            état: é,
+            imprimantes: Vec::new(),
+            défaut: None,
+        };
     }
     let défaut = sortie(LPSTAT, &["-d"], DÉLAI)
         .ok()
@@ -822,6 +840,12 @@ mod tests {
         assert_eq!(état(|p| p != IPPTOOL, true, &files), État::Absent(IPPTOOL));
         assert_eq!(état(|_| false, false, &[]), État::Absent(LP));
         assert!(État::Absent(LP).texte().contains("lp absent"));
+        // La précision de doctor : les files quand CUPS est prêt, sinon ce
+        // que la boîte dit.
+        let r = résumé(&État::Prêt, &["HP-Tango".into(), "Bureau".into()]);
+        assert!(r.contains('2') && r.contains("HP-Tango, Bureau"), "{r}");
+        assert_eq!(résumé(&État::Arrêté, &[]), État::Arrêté.texte());
+        assert!(résumé(&État::Absent(IPPTOOL), &[]).contains("ipptool absent"));
     }
 
     #[test]

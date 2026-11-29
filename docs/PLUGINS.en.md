@@ -314,6 +314,34 @@ Keyboard, "Application shortcuts" section: each app and its shortcuts,
 the affected sessions only, and `ConfigureShortcuts` opens this page.
 "Application global shortcuts" line under "freedesktop services".
 
+**Application printing** (core, Print portal; not a plugin, MLG-425): the
+`hyprdesk-portal` host serves `org.freedesktop.impl.portal.Print`
+(`portal_impression_bus::Impression`, pure logic in
+`src/portal_impression.rs`), declared in `hyprdesk.portal` and given to
+hyprdesk with gtk as the fallback (`hyprdesk;gtk`; a line already there is a
+choice and stays). CUPS is read by a shared core service (`src/cups.rs`:
+`lpstat` under `LC_ALL=C`, IPP attributes of queues and jobs through
+`ipptool`, which the "Printers and scanners" page will read too) and written
+by `lp` only: never `lpadmin` nor `lpoptions`. `PreparePrint` opens the print
+dialog (`src/portal_impression_carte.rs`, a real dialog window attached to
+the app): printer and its state in plain words, pages (all, current page,
+selection, a "1-3, 5" range), copies and collation, two-sided and color
+only when the queue supports them, orientation, paper size (the queue's
+sizes, readable names), pages per sheet, the sheet drawn to scale; it
+returns the settings in the GtkPrintSettings and GtkPageSetup format with a
+token (single use, one hour). `Print` first copies the received file
+(`$XDG_RUNTIME_DIR/hyprdesk/impression/`, 0600), sends it without a dialog
+with a valid token (the app already rendered the chosen pages: neither
+`page-ranges` nor orientation is passed again), with the dialog otherwise
+(first page rendered by `pdftoppm`, range bounded by `pdfinfo`,
+`page-ranges` passed to CUPS), then deletes it; reply 0 as soon as CUPS
+took the job, then followed every 2 s (10 min at most) and told by a
+notification: sent, printed, stopped with CUPS's reason, interrupted.
+Without CUPS (missing, stopped, no printer), the dialog says so and only
+allows "Cancel". No printing to a file (`output-uri`). "Application
+printing" line of "Freedesktop services", with the state of CUPS and its
+queues.
+
 **Portal versions and restarts** (core, MLG-439; `src/portal_relance.rs`):
 every interface of the host publishes `version`, under the specification's
 name (`#[zbus(property, name = "version")]`: zbus would otherwise write
@@ -325,8 +353,10 @@ replaced is restarted first, then the frontend; the frontend also when its
 preferences changed or its view does not match the host; never while a
 request is in progress (a `request/…` object on the frontend or the host:
 an open dialog, a held inhibition), while the host holds a global shortcuts
-session (the app keeps it for its lifetime and would not open it again), nor
-while xdph holds a request or a session. "Portal: backend versions and the
+session (the app keeps it for its lifetime and would not open it again),
+while a print job is being sent (a copy of the received file by a living
+host in the sending folder: with a token, no `request/…` object tells it),
+nor while xdph holds a request or a session. "Portal: backend versions and the
 frontend's view" section of `hyprdesk doctor`.
 
 ## 1. Settings packages

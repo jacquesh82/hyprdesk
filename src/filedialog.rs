@@ -62,17 +62,17 @@ const QT_PORTAL: &str = "xdgdesktopportal";
 /// Préférences du portail livrées pour le bureau hyprdesk (MLG-382), le
 /// contenu du fichier système (`assets/hyprdesk-portals.conf`, dont un test
 /// garantit l'égalité) : le partage d'écran reste à hyprland ; la capture
-/// d'écran et les raccourcis globaux vont à hyprdesk, hyprland en repli ; le
-/// reste à gtk. Sert de base quand le fichier système n'est pas encore posé.
+/// d'écran et les raccourcis globaux vont à hyprdesk, hyprland en repli ;
+/// l'impression (MLG-425) à hyprdesk, gtk en repli ; le reste à gtk. Sert de base quand le fichier système n'est pas encore posé.
 const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk (MLG-382) : le partage
 # d'écran reste à hyprland ; le reste à gtk, dialogue de fichiers compris (le
 # choix de Réglages → Applications écrit la copie de l'utilisateur,
 # ~/.config/xdg-desktop-portal/). Les interfaces servies par hyprdesk lui
 # reviennent avec son backend : le fond d'écran (MLG-385), l'inhibition de
 # veille (MLG-386), l'arrière-plan des applications (MLG-387), les
-# permissions et le choix d'application (MLG-388), gtk en repli ; la capture
-# d'écran et la pipette (MLG-427), les raccourcis globaux des applications
-# (MLG-431), hyprland en repli.
+# permissions et le choix d'application (MLG-388), l'impression (MLG-425), gtk
+# en repli ; la capture d'écran et la pipette (MLG-427), les raccourcis
+# globaux des applications (MLG-431), hyprland en repli.
 [preferred]
 default=gtk
 org.freedesktop.impl.portal.ScreenCast=hyprland
@@ -83,6 +83,7 @@ org.freedesktop.impl.portal.Inhibit=hyprdesk
 org.freedesktop.impl.portal.Background=hyprdesk
 org.freedesktop.impl.portal.Access=hyprdesk;gtk
 org.freedesktop.impl.portal.AppChooser=hyprdesk;gtk
+org.freedesktop.impl.portal.Print=hyprdesk;gtk
 ";
 
 /// Fichiers de drapeaux (`~/.config/<fichier>`) et programmes qui les lisent.
@@ -707,13 +708,14 @@ pub fn portals_conf(base: &str, b: Backend) -> String {
 /// Interfaces du portail que hyprdesk sert lui-même (son socle
 /// `hyprdesk-portal`) et qu'il prend par défaut (MLG-419) : le fond d'écran
 /// (MLG-385), l'inhibition de veille (MLG-386), les permissions et le choix
-/// d'application (MLG-388). gtk en repli, si `hyprdesk.portal` n'est pas
-/// posé.
-pub const SERVED: [&str; 4] = [
+/// d'application (MLG-388), l'impression (MLG-425). gtk en repli, si
+/// `hyprdesk.portal` n'est pas posé.
+pub const SERVED: [&str; 5] = [
     crate::portal_socle::WALLPAPER,
     crate::portal_socle::INHIBIT,
     crate::portal_access::ACCESS,
     crate::portal_appchooser::APP_CHOOSER,
+    crate::portal_impression::PRINT,
 ];
 
 /// Valeur des lignes de [`SERVED`].
@@ -1904,6 +1906,8 @@ mod tests {
         let i = crate::portal_socle::INHIBIT;
         let a = crate::portal_access::ACCESS;
         let o = crate::portal_appchooser::APP_CHOOSER;
+        // L'impression (MLG-425) : gtk en repli.
+        let pr = crate::portal_impression::PRINT;
         // La capture d'écran (MLG-427) : hyprland en repli.
         let s = crate::portal_screenshot::SCREENSHOT;
         // Les raccourcis globaux (MLG-431) : hyprland en repli aussi.
@@ -1911,7 +1915,7 @@ mod tests {
         assert_eq!(
             c,
             format!(
-                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\n{s}=hyprdesk;hyprland\n{g}=hyprdesk;hyprland\ndefault=hyprland;gtk\n"
+                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\n{pr}=hyprdesk;gtk\n{s}=hyprdesk;hyprland\n{g}=hyprdesk;hyprland\ndefault=hyprland;gtk\n"
             )
         );
         // La copie de hyprdesk d'avant MLG-431 (celle du poste : raccourcis
@@ -1957,6 +1961,16 @@ mod tests {
         let sien = format!("[preferred]\n{s}=hyprland\n");
         let n = portals_conf(&sien, Backend::Hyprdesk);
         assert_eq!(ini_get(&n, "preferred", s).as_deref(), Some("hyprland"));
+        // Une ligne d'impression déjà présente (gtk, ou celle de
+        // l'utilisateur) est un choix : gardée, jamais doublée (MLG-425).
+        for déjà in [
+            format!("{MARK}\n[preferred]\n{FILECHOOSER}=hyprdesk;gtk\n{pr}=gtk\n"),
+            format!("[preferred]\n{pr}=gtk\n"),
+        ] {
+            let n = portals_conf(&déjà, Backend::Hyprdesk);
+            assert_eq!(ini_get(&n, "preferred", pr).as_deref(), Some("gtk"), "{n}");
+            assert_eq!(n.matches(pr).count(), 1, "{n}");
+        }
         // Rejouée, rien ne bouge ; un autre choix remplace la ligne.
         assert_eq!(portals_conf(&c, Backend::Kde), c);
         let g = portals_conf(&c, Backend::Gtk);
@@ -2010,6 +2024,11 @@ mod tests {
         );
         assert_eq!(
             ini_get(&t, "preferred", crate::portal_appchooser::APP_CHOOSER).as_deref(),
+            Some("hyprdesk;gtk")
+        );
+        // L'impression (MLG-425) aussi.
+        assert_eq!(
+            ini_get(&t, "preferred", crate::portal_impression::PRINT).as_deref(),
             Some("hyprdesk;gtk")
         );
         assert_eq!(chosen_in_conf(&t).as_deref(), Some("hyprdesk;gtk"));
