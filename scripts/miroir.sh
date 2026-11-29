@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Miroirs publics des applications autonomes de hyprdesk (HyprTerm,
-# HyprFiles) : chacune a son dépôt GitHub, tenu à jour depuis ce dépôt-ci,
+# HyprFiles, HyprIndex) : chacune a son dépôt GitHub, tenu à jour depuis ce dépôt-ci,
 # qui fait foi. Le manifeste packaging/miroirs/<nom>.liste dit ce qui part ;
 # les fichiers gardent leurs chemins, si bien que les include_bytes! vers
 # assets/ ou locales/ marchent tels quels. Le Cargo.toml racine du miroir est
@@ -41,7 +41,7 @@ while (($#)); do
         *) names+=("$1"); shift ;;
     esac
 done
-((${#names[@]})) || { echo "usage : scripts/miroir.sh [--push] [--check] <hyprterm|hyprfiles>…" >&2; exit 2; }
+((${#names[@]})) || { echo "usage : scripts/miroir.sh [--push] [--check] <hyprterm|hyprfiles|hyprindex>…" >&2; exit 2; }
 if ((${#names[@]} > 1)) && [[ -n "$remote" ]]; then
     echo "--remote ne vaut que pour un seul miroir" >&2
     exit 2

@@ -24,6 +24,14 @@ and this project adheres to
   restarts the daemon, and `hyprdesk index status` shows the active profile.
   The `low` default scans with at most 4 threads, where the walker used up to
   12 before.
+- **HyprIndex, the file index on its own** (MLG-466): the index is now its
+  own crate, `crates/hyprdesk-index` (library and `hyprdesk-index` binary),
+  which depends on neither hyprdesk, iced nor Lua; hyprdesk uses it as
+  `crate::fileindex` and gives it the machine policy. Alone, the binary is
+  also its own client (`hyprdesk-index query <word>`, `status`, `rebuild`,
+  `stop`). Public mirror:
+  [jacquesh82/hyprindex](https://github.com/jacquesh82/hyprindex), synced
+  like HyprFiles and HyprTerm, with a systemd user unit, CI and releases.
 - **Components installed alone** (MLG-461): the lock screen, the login
   screen, the polkit agent and the theme engine each get an `install.sh` and
   an `uninstall.sh` in `packaging/<component>/`, on the HyprFiles model, to
