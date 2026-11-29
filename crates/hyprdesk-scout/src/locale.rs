@@ -79,6 +79,7 @@ impl Lang {
             "PROJECTS" => "Projets",
             "Favorites" => "Favoris",
             "Locations" => "Emplacements",
+            "Removable devices" => "Supports amovibles",
             "Mount" => "Monter",
             "Unmount" => "Démonter",
             "Opening volume…" => "Ouverture du volume…",
@@ -279,6 +280,11 @@ impl Lang {
             "Move to Trash" => "Mettre à la corbeille",
             "Restore" => "Restaurer",
             "Delete permanently" => "Supprimer définitivement",
+            "Empty Trash" => "Vider la corbeille",
+            "The Trash is empty" => "La corbeille est vide",
+            "This permanently deletes these items from the Trash." => {
+                "Ces éléments seront supprimés définitivement de la corbeille."
+            }
             "This permanently deletes the selected items from the Trash." => {
                 "Les éléments sélectionnés seront définitivement supprimés de la corbeille."
             }
