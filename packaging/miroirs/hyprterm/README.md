@@ -7,6 +7,8 @@ scrollback reflowed on resize, hyperlinks, shell integration marks. The
 application around it follows gnome-terminal: one server for every window,
 tabs in the title bar, panes like kitty, a right-click menu.
 
+![HyprTerm: three tabs in the title bar, a shell and vim side by side](screenshots/tabs-and-panes.png)
+
 HyprTerm is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
 desktop for Hyprland. It also runs on its own, on any Wayland desktop. When
 hyprdesk is there, HyprTerm follows its theme live (16 ANSI colors, accent,
@@ -21,7 +23,15 @@ font) and its `SUPER + Return` shortcut opens it.
 
 ## Install
 
-From a release: download `hyprterm-<version>-x86_64-linux.tar.gz` and copy
+```sh
+curl -fsSL https://raw.githubusercontent.com/jacquesh82/hyprterm/main/install.sh | bash
+```
+
+It installs the latest release under `~/.local` (or builds from source when
+there is none for your machine). Add `-s -- --default` after `bash` to make
+HyprTerm your default terminal; `-s -- --uninstall` removes it again.
+
+From a release by hand: download `hyprterm-<version>-x86_64-linux.tar.gz` and copy
 its `usr/` tree under `/usr` or `~/.local`.
 
 From source, with Rust 1.99 or later:
@@ -49,6 +59,8 @@ hyprterm -d ~/project     in this folder
 hyprterm -e htop          this program instead of the shell (--hold keeps the window)
 hyprterm --tab            a tab in the last window
 ```
+
+![Right-click menu: copy, paste, split, close, new tab or window](screenshots/context-menu.png)
 
 Shortcuts are kitty's and gnome-terminal's; see
 [docs/hyprterm/README.md](docs/hyprterm/README.md) (in French).

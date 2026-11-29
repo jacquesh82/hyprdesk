@@ -13,3 +13,4 @@ chemin  packaging/hyprfiles
 chemin  docs/hyprfiles
 chemin  LICENSE
 modele  hyprfiles
+installeur hyprfiles hyprdesk-scout hyprfiles io.github.jacquesh82.HyprFiles files the_default_file_manager

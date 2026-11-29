@@ -52,13 +52,14 @@ fi
 lire() {
     local f="$root/packaging/miroirs/$1.liste" cle reste
     [[ -f "$f" ]] || { echo "pas de manifeste : $f" >&2; return 1; }
-    depot="" paquet="" modele="" membres=() patches=() chemins=()
+    depot="" paquet="" modele="" installeur="" membres=() patches=() chemins=()
     while read -r cle reste; do
         [[ -z "$cle" || "$cle" == \#* ]] && continue
         case "$cle" in
             depot) depot="$reste" ;;
             paquet) paquet="$reste" ;;
             modele) modele="$reste" ;;
+            installeur) installeur="$reste" ;;
             membre) membres+=("$reste") ;;
             patch) patches+=("$reste") ;;
             chemin) chemins+=("$reste") ;;
@@ -78,6 +79,8 @@ sources() {
     for p in "${patches[@]}"; do printf 'vendor/%s\n' "$p"; done
     [[ -n "$modele" ]] && printf 'packaging/miroirs/%s\n' "$modele"
     printf 'packaging/miroirs/%s.liste\nscripts/miroir.sh\nCargo.lock\n' "$nom"
+    [[ -n "$installeur" ]] && printf 'packaging/miroirs/installeur.sh\n'
+    return 0
 }
 
 # Cargo.toml racine du miroir.
@@ -130,6 +133,16 @@ assembler() {
             mkdir -p -- "$dest/$(dirname -- "$f")"
             cp -p -- "packaging/miroirs/$modele/$f" "$dest/$f"
         done
+    fi
+    if [[ -n "$installeur" ]]; then
+        # install.sh en une ligne : le modèle commun, rempli pour ce miroir.
+        local i_nom i_paquet i_lien i_bureau i_role i_role_txt
+        read -r i_nom i_paquet i_lien i_bureau i_role i_role_txt <<< "$installeur"
+        sed -e "s|@NOM@|$i_nom|g" -e "s|@DEPOT@|$depot|g" -e "s|@PAQUET@|$i_paquet|g" \
+            -e "s|@LIEN@|$i_lien|g" -e "s|@BUREAU@|$i_bureau|g" -e "s|@ROLE@|$i_role|g" \
+            -e "s|@ROLE_TXT@|${i_role_txt//_/ }|g" \
+            packaging/miroirs/installeur.sh > "$dest/install.sh"
+        chmod 755 "$dest/install.sh"
     fi
     (cd "$dest" && cargo_toml > Cargo.toml)
     cp -- Cargo.lock "$dest/Cargo.lock"
