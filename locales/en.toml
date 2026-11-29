@@ -5622,6 +5622,7 @@
 "Disque de sauvegarde absent : la copie attend son retour" = "Backup disk not connected: the backup waits for it"
 "Mot de passe du dépôt absent du trousseau : reliez la destination dans Réglages → Sauvegarde" = "Repository password missing from the keyring: connect the destination in Settings → Backup"
 "{m} : {n} fichiers, {a} ajoutés" = "{m}: {n} files, {a} added"
+"{m} ({n} élément(s) sélectionné(s) indisponible(s))" = "{m} ({n} selected item(s) unavailable)"
 "{m} (nettoyage des anciennes copies : {e})" = "{m} (pruning old backups: {e})"
 "Sauvegarde" = "Backup"
 "chemin absolu attendu : {p}" = "absolute path expected: {p}"
