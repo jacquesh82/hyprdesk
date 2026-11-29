@@ -1825,11 +1825,16 @@ impl App {
         let mut surface = super::design::panel_surface(&self.theme, opacity);
         surface.shadow.offset = iced::Vector::new(0.0, 2.0);
         surface.shadow.blur_radius = DRAWER_GAP - 2.0;
+        // Le rayon des fenêtres de Hyprland (`fx::WINDOW_RADIUS`), pour le
+        // verre comme pour le filet et l'ombre du style : celui de
+        // `Surface::Panel` (24) laissait le filet se décoller du bord dans
+        // les quatre coins.
+        let rayon = f32::from(crate::fx::WINDOW_RADIUS);
+        surface.border.radius = rayon.into();
         let card = super::glass::card(
             card,
             crate::config::Place::Settings,
-            // Le rayon des fenêtres de Hyprland (`fx::WINDOW_RADIUS`).
-            f32::from(crate::fx::WINDOW_RADIUS),
+            rayon,
             color(th.fg, 1.0),
             color(
                 super::tokens::tinted(th.bg, crate::config::Place::Settings),
