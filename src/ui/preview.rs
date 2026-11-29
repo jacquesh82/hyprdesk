@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 221] = [
+const SCENES: [&str; 222] = [
     "desktop",
     "typography",
     "icons",
@@ -129,6 +129,8 @@ const SCENES: [&str; 221] = [
     // Module Sauvegarde (MLG-374) : à jour, copie en cours (42 %), échec.
     "bar-sauvegarde",
     "bar-telephone",
+    // Module Partage d'écran (MLG-428) : un partage en cours, à l'accent.
+    "bar-partage",
     "bar-still",
     "bar-graphite-idle",
     "bar-graphite-pressed",
@@ -3638,6 +3640,44 @@ impl Preview {
                         );
                         p[2].push(BarItem::Widget(id.into()));
                     }
+                }
+            }
+            // Module Partage d'écran (MLG-428) : visible pendant un partage
+            // seulement, à l'accent, en tête des modules de droite.
+            if SCENES[self.scene] == "bar-partage" {
+                let icon = "screen-shared-symbolic";
+                let img = self.app.builtin_icon(icon);
+                self.app.named_icons.insert(icon.into(), img);
+                let id = "preview-partage";
+                let mut w = widget(
+                    id,
+                    WidgetKind::Lua {
+                        func: 0,
+                        click: None,
+                        scroll: None,
+                        menu: Some(0),
+                        toggle: None,
+                    },
+                    Anchor::TopRight,
+                );
+                w.in_bar = true;
+                self.app.values.insert(
+                    id.to_string(),
+                    widgets::Value::Rich(config::Rendered {
+                        icon: Some(icon.into()),
+                        state: config::RenderState::Active,
+                        tooltip: Some(
+                            crate::i18n::tr("Partage en cours : %s").replace("%s", "Réunion"),
+                        ),
+                        ..Default::default()
+                    }),
+                );
+                let cfg = Arc::make_mut(&mut self.app.cfg);
+                cfg.widgets.push(w);
+                let bar = cfg.bar.as_mut().unwrap();
+                bar.zones[2].insert(0, BarItem::Widget(id.into()));
+                if let Some(p) = bar.portrait.as_mut() {
+                    p[2].insert(0, BarItem::Widget(id.into()));
                 }
             }
             if SCENES[self.scene] == "bar-overflow" {

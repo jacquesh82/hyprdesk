@@ -355,6 +355,13 @@ function hd.power_profile() end
 ---@return { devices: HD.Phone[], app: boolean }?
 function hd.phones() end
 
+--- Partage d'écran en cours (événements `screencast>>` de Hyprland, MLG-428) :
+--- `active` tant qu'une application lit un flux, `count` partages, `kind` et
+--- `name` de ce que montre le dernier commencé (titre de la fenêtre, nom de
+--- l'écran ; vide s'il n'est pas connu) ; nil sans socket d'événements.
+---@return { active: boolean, count: integer, kind: "window"|"screen"|"other", name: string }?
+function hd.screencast() end
+
 --- Batteries de /sys/class/power_supply (jamais nil : liste vide sans batterie).
 ---@return { name: string, cap: integer, status: string, device: boolean }[]
 function hd.batteries() end

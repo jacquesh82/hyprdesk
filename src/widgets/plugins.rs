@@ -108,6 +108,10 @@ pub const BUNDLED: &[(&str, &str)] = &[
         "phone",
         include_str!("../../assets/widgets/integres/phone.lua"),
     ),
+    (
+        "screencast",
+        include_str!("../../assets/widgets/integres/screencast.lua"),
+    ),
 ];
 
 /// Source d'un plugin : un fichier, ou un plugin livré.

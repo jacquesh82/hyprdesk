@@ -332,6 +332,55 @@ pub enum Update {
     Reloaded,
 }
 
+/// Ce qu'un partage d'écran montre (`screencastv2>>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Partagé {
+    /// Une fenêtre, par son titre.
+    Fenêtre(String),
+    /// Un écran, par son nom.
+    Écran(String),
+    /// Autre chose (zone, espace…), avec ce que Hyprland en dit.
+    Autre(String),
+}
+
+/// Un événement de partage d'écran du socket d'événements (MLG-428) :
+/// Hyprland 0.57 émet `screencast>>1,window` puis
+/// `screencastv2>>1,window,<titre>` quand un client se met à lire un flux
+/// (xdg-desktop-portal-hyprland, OBS…), `0` à l'arrêt. Les anciennes
+/// versions nommaient la source par un chiffre (`0` écran, `1` fenêtre).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Partage {
+    V1 { actif: bool, fenêtre: bool },
+    V2 { actif: bool, quoi: Partagé },
+}
+
+/// Lit un événement `screencast>>` ou `screencastv2>>` ; `None` pour tout
+/// autre événement ou une ligne illisible.
+pub fn parse_screencast(line: &str) -> Option<Partage> {
+    let (nom, reste) = line.split_once(">>")?;
+    if nom != "screencast" && nom != "screencastv2" {
+        return None;
+    }
+    let mut champs = reste.splitn(3, ',');
+    let actif = match champs.next()?.trim() {
+        "1" => true,
+        "0" => false,
+        _ => return None,
+    };
+    let source = champs.next().unwrap_or("").trim();
+    let fenêtre = matches!(source, "window" | "1");
+    if nom == "screencast" {
+        return Some(Partage::V1 { actif, fenêtre });
+    }
+    let n = champs.next().unwrap_or("").trim_end().to_string();
+    let quoi = match source {
+        "window" | "1" => Partagé::Fenêtre(n),
+        "monitor" | "output" | "screen" | "0" => Partagé::Écran(n),
+        _ => Partagé::Autre(n),
+    };
+    Some(Partage::V2 { actif, quoi })
+}
+
 /// Événement qui change la liste des fenêtres.
 pub fn is_window_event(line: &str) -> bool {
     let name = line.split(">>").next().unwrap_or("");
@@ -2592,6 +2641,59 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn evenements_de_partage_d_ecran() {
+        // Relevé sur Hyprland 0.57 (banc de MLG-428).
+        assert_eq!(
+            parse_screencast("screencast>>1,window"),
+            Some(Partage::V1 {
+                actif: true,
+                fenêtre: true
+            })
+        );
+        assert_eq!(
+            parse_screencast("screencastv2>>1,window,fenetre deux"),
+            Some(Partage::V2 {
+                actif: true,
+                quoi: Partagé::Fenêtre("fenetre deux".into())
+            })
+        );
+        // Un titre avec des virgules reste entier ; l'arrêt.
+        assert_eq!(
+            parse_screencast("screencastv2>>0,window,a, b, c\n"),
+            Some(Partage::V2 {
+                actif: false,
+                quoi: Partagé::Fenêtre("a, b, c".into())
+            })
+        );
+        // Écran (nom ou ancien chiffre) et autre source.
+        assert_eq!(
+            parse_screencast("screencastv2>>1,monitor,DP-1"),
+            Some(Partage::V2 {
+                actif: true,
+                quoi: Partagé::Écran("DP-1".into())
+            })
+        );
+        assert_eq!(
+            parse_screencast("screencast>>0,0"),
+            Some(Partage::V1 {
+                actif: false,
+                fenêtre: false
+            })
+        );
+        assert_eq!(
+            parse_screencast("screencastv2>>1,region,"),
+            Some(Partage::V2 {
+                actif: true,
+                quoi: Partagé::Autre(String::new())
+            })
+        );
+        // Autres événements, lignes illisibles.
+        assert_eq!(parse_screencast("workspace>>2"), None);
+        assert_eq!(parse_screencast("screencast>>x,window"), None);
+        assert_eq!(parse_screencast("screencast"), None);
+    }
 
     #[test]
     fn fenetres_du_bureau() {

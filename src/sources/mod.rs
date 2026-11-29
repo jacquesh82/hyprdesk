@@ -22,6 +22,7 @@ mod bluetooth;
 pub mod kdeconnect;
 mod network;
 mod power;
+mod screencast;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -586,6 +587,18 @@ pub fn install(lua: &Lua, hd: &Table) -> mlua::Result<()> {
             kdeconnect::SLOT.read(|s| match s {
                 Some(s) => kdeconnect::to_lua(lua, s, crate::launch::executable("kdeconnect-app"))
                     .map(Value::Table),
+                None => Ok(Value::Nil),
+            })
+        })?,
+    )?;
+    // Partage d'écran en cours (MLG-428), d'après les événements
+    // `screencast>>` de Hyprland ; `nil` sans socket d'événements.
+    hd.set(
+        "screencast",
+        lua.create_function(|lua, ()| {
+            screencast::SLOT.ensure(|| spawn(screencast::run()));
+            screencast::SLOT.read(|s| match s {
+                Some(s) => screencast::to_lua(lua, s).map(Value::Table),
                 None => Ok(Value::Nil),
             })
         })?,

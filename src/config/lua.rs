@@ -4168,6 +4168,41 @@ mod tests {
         assert_eq!(r.get::<String>("icon").unwrap(), "smartphone-symbolic");
         assert!(r.get::<String>("tooltip").unwrap().contains("Pixel 8"));
 
+        // MLG-428 : partage d'écran, d'après hd.screencast, sans processus ;
+        // hors partage (ou sans socket d'événements), caché.
+        let partage = |lua: &Lua, s: &str| -> Table {
+            lua.load(format!("hd.screencast = function() return {s} end"))
+                .exec()
+                .unwrap();
+            render(lua, "screencast").unwrap()
+        };
+        assert_eq!(
+            partage(&lua, "nil").get::<String>("state").unwrap(),
+            "hidden"
+        );
+        let rien = r#"{ active = false, count = 0, kind = "other", name = "" }"#;
+        assert_eq!(
+            partage(&lua, rien).get::<String>("state").unwrap(),
+            "hidden"
+        );
+        let r = partage(
+            &lua,
+            r#"{ active = true, count = 1, kind = "window", name = "Réunion" }"#,
+        );
+        assert_eq!(r.get::<String>("state").unwrap(), "active");
+        assert_eq!(r.get::<String>("icon").unwrap(), "screen-shared-symbolic");
+        assert!(r.get::<String>("tooltip").unwrap().contains("« Réunion »"));
+        let r = partage(
+            &lua,
+            r#"{ active = true, count = 1, kind = "screen", name = "DP-1" }"#,
+        );
+        assert!(r.get::<String>("tooltip").unwrap().contains("DP-1"));
+        let r = partage(
+            &lua,
+            r#"{ active = true, count = 2, kind = "other", name = "" }"#,
+        );
+        assert!(r.get::<String>("tooltip").unwrap().contains('2'));
+
         // MLG-162 : GPU sur vfio-pci, sans processus ; sans passthrough, caché.
         lua.load(
             r#"
