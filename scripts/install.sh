@@ -454,31 +454,31 @@ plan_step binary "$BIN" "$BIN"
 HD_HINT="$(t "vérifiez que $BIN_DIR est accessible en écriture" "check that $BIN_DIR is writable")"
 mkdir -p "$BIN_DIR"
 if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
-    # Binaires dédiés d'abord (verrouillage, connexion, polkit), hyprdesk en
-    # dernier : il ne les lance que s'ils sont là. Chaque copie remplace
+    # Tous les binaires du dépôt (HYPRDESK_BINARIES, MLG-442) : les dédiés
+    # d'abord (verrouillage, connexion, polkit, portail, moteur de thème),
+    # HyprFiles (hyprdesk-scout et son lien hyprfiles), hyprdesk en dernier :
+    # il ne lance les autres que s'ils sont là. Chaque copie remplace
     # l'ancienne d'un coup (mv), jamais un binaire à moitié écrit.
-    for HYPRDESK_INSTALL_NAME in "${HYPRDESK_COMPANIONS[@]}" hyprdesk; do
-        HYPRDESK_INSTALL_STAGE=$(mktemp "$BIN_DIR/.hyprdesk-install.XXXXXX")
-        trap 'rm -f -- "$HYPRDESK_INSTALL_STAGE"' EXIT
-        install -m755 "target/release/$HYPRDESK_INSTALL_NAME" "$HYPRDESK_INSTALL_STAGE"
-        mv -f -- "$HYPRDESK_INSTALL_STAGE" "$BIN_DIR/$HYPRDESK_INSTALL_NAME"
-        trap - EXIT
-    done
-    bash packaging/hyprfiles/install.sh --bin-dir "$BIN_DIR" --binary target/release/hyprdesk-scout
+    hyprdesk_bins_place "${CARGO_TARGET_DIR:-target}/release" "$BIN_DIR"
+    BINS_STALE="$(hyprdesk_bins_differ "${CARGO_TARGET_DIR:-target}/release" "$BIN_DIR" | tr '\n' ' ')"
+    [[ -z "$BINS_STALE" ]] || { hd_die_line "$(t "binaires différents de la compilation :" "binaries differ from the build:") $BINS_STALE"; false; }
+    hd_ok "$(t "${#HYPRDESK_BINARIES[@]} binaires posés dans" "${#HYPRDESK_BINARIES[@]} binaries installed in") ${BIN_DIR/#$HOME/\~} : ${HYPRDESK_BINARIES[*]}, hyprfiles"
+    # Commit de la compilation, pour update.sh (seconde ligne « modifie » :
+    # arbre de travail modifié, compilé tel quel).
+    INSTALL_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk"
+    mkdir -p "$INSTALL_STATE"
+    { git rev-parse HEAD 2>/dev/null || echo inconnu; git status --porcelain --untracked-files=no 2>/dev/null | grep -q . && echo modifie; } \
+        > "$INSTALL_STATE/install-commit" || true
 else
     # Une ancienne copie dans ~/.local/bin (installations d'avant, ou une
-    # compilation) passerait devant /usr/bin dans le PATH : retirée.
-    if [[ -e "$BIN_DIR/hyprdesk" || -L "$BIN_DIR/hyprdesk" ]]; then
-        rm -f -- "$BIN_DIR/hyprdesk"
-        hd_note "$(t "ancienne copie retirée : $BIN_DIR/hyprdesk (le paquet fait foi)" "old copy removed: $BIN_DIR/hyprdesk (the package is the reference)")"
-    fi
-    # Nettoyer l'installation source quand le paquet fournit Scout.
-    if [[ -x /usr/bin/hyprdesk-scout ]]; then
-        bash packaging/hyprfiles/uninstall.sh --bin-dir "$BIN_DIR"
-    fi
-    for HYPRDESK_INSTALL_NAME in "${HYPRDESK_COMPANIONS[@]}"; do
-        rm -f -- "${BIN_DIR:?}/$HYPRDESK_INSTALL_NAME"
-    done
+    # compilation) passerait devant /usr/bin dans le PATH : chaque binaire
+    # que le paquet fournit y est retiré (HyprFiles avec son lien).
+    while IFS= read -r b; do
+        hd_note "$(t "ancienne copie retirée : $BIN_DIR/$b (le paquet fait foi)" "old copy removed: $BIN_DIR/$b (the package is the reference)")"
+    done < <(hyprdesk_bins_clear_user "$BIN_DIR")
+    BINS_ABSENT="$(hyprdesk_bins_missing /usr/bin | tr '\n' ' ')"
+    [[ -z "$BINS_ABSENT" ]] \
+        || hd_warn "$(t "absents du paquet, dans /usr/bin :" "missing from the package, in /usr/bin:") $BINS_ABSENT"
 fi
 hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
 
@@ -899,70 +899,29 @@ PM="$(hyprdesk_pm)"
 # « || true » : sans helper AUR, AUR reste vide et on continue.
 # shellcheck disable=SC2015
 AUR="$( [[ "$PM" == pacman ]] && hyprdesk_aur_helper || true)"
-OPT_PKGS=()     # installables depuis les dépôts (noms de la distribution)
-OPT_MANUAL=()   # absentes des dépôts (AUR…) : à la main
-OPT_NUM=()      # paquet de chaque ligne numérotée (choix par numéros)
-# opt_scan : relève les absentes et les classe ; affiche la liste numérotée.
-opt_scan() {
-    OPT_PKGS=() OPT_MANUAL=() OPT_NUM=()
-    local name pkg feature dpkg i=0 seen=" "
-    while IFS=$'\t' read -r name pkg feature; do
-        [[ -n "$name" ]] || continue
-        dpkg="$(hyprdesk_pkg_name "$PM" "$pkg")"
-        if [[ -n "$dpkg" ]] && hyprdesk_pkg_available "$PM" "$dpkg"; then
-            i=$((i + 1))
-            printf '  %s%2d%s %s%s%s — %s %s(%s)%s\n' "$C_ACCENT$C_BOLD" "$i" "$C_RESET" "$C_BOLD" "$name" "$C_RESET" \
-                "$feature" "$C_GREY" "$dpkg" "$C_RESET"
-            OPT_NUM+=("$dpkg")
-            [[ "$seen" == *" $dpkg "* ]] || { OPT_PKGS+=("$dpkg"); seen+="$dpkg "; }
-        else
-            printf '   %s—%s %s%s%s — %s %s(%s)%s\n' "$C_GREY" "$C_RESET" "$C_BOLD" "$name" "$C_RESET" "$feature" "$C_GREY" \
-                "$(t "absent des dépôts" "not in the repositories")${AUR:+ : $AUR -S $pkg}" "$C_RESET"
-            OPT_MANUAL+=("$pkg")
-        fi
-    done < <("$BIN" doctor --missing 2>/dev/null || true)
-}
-DOCTOR_OUT="$("$BIN" doctor 2>/dev/null || true)"
-printf '%s\n' "$DOCTOR_OUT" >>"$HD_LOG"
-DOCTOR="$(grep -Eo '[0-9]+/[0-9]+' <<< "$DOCTOR_OUT" | tail -1 || true)"
-opt_scan
+# La table packaging/dependances.tsv (MLG-442), source unique que doctor et
+# les paquets suivent : sondée ici, sans dépendre du binaire en place.
+# OPT_PKGS (installables depuis les dépôts), OPT_MANUAL (hors des dépôts) et
+# OPT_NUM (choix par numéros) : scripts/deps.sh, hyprdesk_optdeps_scan.
+"$BIN" doctor >>"$HD_LOG" 2>&1 || true
+DOCTOR="$(hyprdesk_optdeps_count)"
+hyprdesk_optdeps_scan "$PM"
 if ((${#OPT_PKGS[@]} == 0 && ${#OPT_MANUAL[@]} == 0)); then
     hd_ok "$(t "toutes présentes" "all present") (${DOCTOR:-?})"
 elif ((${#OPT_PKGS[@]} == 0)); then
     hd_info "${DOCTOR:-?} $(t "présentes ; les autres ne sont pas dans les dépôts de $PM" "present; the others are not in the $PM repositories")"
 else
     hd_info "${DOCTOR:-?} $(t "présentes ; installables :" "present; installable:") $C_BOLD${OPT_PKGS[*]}$C_RESET"
-    CHOSEN=()
-    case "$OPT_DEPS" in
-        all) CHOSEN=("${OPT_PKGS[@]}") ;;
-        none) hd_note "$(t "non installées (--optional-deps none)" "not installed (--optional-deps none)")" ;;
-        ask)
-            printf '  %s?%s ' "$C_ACCENT$C_BOLD" "$C_RESET"
-            read -r -p "$(t "Installer : [T]outes, [n]on, ou les numéros (ex. 1 3) ? " "Install: [A]ll, [n]one, or the numbers (e.g. 1 3)? ")" reply || reply=n
-            case "$reply" in
-                ""|[tTaAoOyY]*) CHOSEN=("${OPT_PKGS[@]}") ;;
-                [nN]*) ;;
-                *)
-                    # Numéros de la liste ci-dessus.
-                    for n in $reply; do
-                        if [[ "$n" =~ ^[0-9]+$ ]] && ((n >= 1 && n <= ${#OPT_NUM[@]})); then
-                            CHOSEN+=("${OPT_NUM[$((n - 1))]}")
-                        fi
-                    done ;;
-            esac ;;
-    esac
-    if ((${#CHOSEN[@]} > 0)); then
-        mapfile -t CHOSEN < <(printf '%s\n' "${CHOSEN[@]}" | awk '!seen[$0]++')
-        if hd_sudo_ready "$(t "installer les dépendances facultatives" "install the optional dependencies")" \
-            && hd_run "$(t "installation de" "installing") ${CHOSEN[*]}" hyprdesk_install_packages "$PM" "${CHOSEN[@]}"; then
-            DOCTOR="$("$BIN" doctor 2>/dev/null | grep -Eo '[0-9]+/[0-9]+' | tail -1 || true)"
+    if hyprdesk_optdeps_offer "$OPT_DEPS" "$PM"; then
+        if ((${#OPT_CHOSEN[@]} > 0)); then
+            DOCTOR="$(hyprdesk_optdeps_count)"
             hd_ok "${DOCTOR:-?} $(t "présentes désormais" "present now")"
-        else
-            hd_warn "$(t "installation incomplète : le reste continue sans elles" "install incomplete: the rest goes on without them")"
         fi
-        # Relevé à jour pour le bilan.
-        opt_scan >/dev/null
+    else
+        hd_warn "$(t "installation incomplète : le reste continue sans elles" "install incomplete: the rest goes on without them")"
     fi
+    # Relevé à jour pour le bilan.
+    ((${#OPT_CHOSEN[@]} == 0)) || hyprdesk_optdeps_scan "$PM" >/dev/null
 fi
 # Ce que ce relevé change pour la suite.
 has_cmd() { command -v "$1" >/dev/null 2>&1; }
@@ -1334,6 +1293,14 @@ check() {
 JOURNAL="journalctl --user -u hyprdesk -n 50"
 check 1 "binaire $BIN ($("$BIN" --version 2>/dev/null))" "binary $BIN ($("$BIN" --version 2>/dev/null))" \
     "relancez l'installation" "run the install again" test -x "$BIN"
+# Tous les binaires du dépôt, et le lien hyprfiles, là où ils doivent être
+# (MLG-442) : ~/.local/bin en compilation, /usr/bin avec le paquet.
+BINS_DIR="$(dirname "$BIN")"
+check 1 "binaires du dépôt dans $BINS_DIR (${HYPRDESK_BINARIES[*]}, hyprfiles)" \
+    "repository binaries in $BINS_DIR (${HYPRDESK_BINARIES[*]}, hyprfiles)" \
+    "absents : $(hyprdesk_bins_missing "$BINS_DIR" | tr '\n' ' ')— relancez l'installation" \
+    "missing: $(hyprdesk_bins_missing "$BINS_DIR" | tr '\n' ' ')— run the install again" \
+    test -z "$(hyprdesk_bins_missing "$BINS_DIR")"
 check 1 "configuration valide" "valid configuration" \
     "corrigez ~/.config/hypr/hyprdesk.lua (hyprdesk check dit où)" "fix ~/.config/hypr/hyprdesk.lua (hyprdesk check says where)" "$BIN" check
 check 1 "service activé à la connexion" "service enabled at login" \

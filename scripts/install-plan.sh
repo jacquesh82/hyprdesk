@@ -255,8 +255,16 @@ plan_choices() {
     # Réglages de l'installation.
     plan_line choice deps bool offered "$([[ "${HYPRDESK_NO_DEPS:-0}" == 1 ]] && echo 0 || echo 1)" "|--no-deps" \
         "$(hyprdesk_t "Installer les prérequis manquants (paquets, Rust récente)" "Install missing prerequisites (packages, recent Rust)")" ""
+    # Celles qui manquent, d'après packaging/dependances.tsv (MLG-442).
+    local absentes
+    absentes="$(hyprdesk_optdeps_missing "$(hyprdesk_pm)" | cut -f1 | paste -sd, - | sed 's/,/, /g')"
+    if [[ -n "$absentes" ]]; then
+        detail="$(hyprdesk_t "absentes : $absentes" "missing: $absentes")"
+    else
+        detail="$(hyprdesk_t "toutes présentes" "all present")"
+    fi
     plan_line choice optional_deps enum offered "${OPT_DEPS:-ask}" --optional-deps \
-        "$(hyprdesk_t "Dépendances facultatives absentes (veille, captures, Bluetooth…)" "Missing optional dependencies (idle, screenshots, Bluetooth…)")" ""
+        "$(hyprdesk_t "Dépendances facultatives absentes (veille, captures, Bluetooth…)" "Missing optional dependencies (idle, screenshots, Bluetooth…)")" "$detail"
     plan_line option optional_deps ask offered "$(hyprdesk_t "Proposées à leur étape" "Offered at their step")" ""
     plan_line option optional_deps all offered "$(hyprdesk_t "Toutes installées" "All installed")" ""
     plan_line option optional_deps none offered "$(hyprdesk_t "Laissées de côté" "Left out")" ""

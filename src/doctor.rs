@@ -6,6 +6,12 @@
 //! ici, avec ce qui en dépend et le paquet qui le fournit. Un outil absent
 //! n'empêche rien de démarrer ; la fonction qui en dépend reste simplement
 //! inopérante.
+//!
+//! La source unique de ces dépendances est `packaging/dependances.tsv`
+//! (MLG-442) : nom, rôle, sonde, paquet par distribution, fonction. Les
+//! scripts d'installation et de mise à jour la lisent ; [`DEPS`] et les
+//! paquets (PKGBUILD, .SRCINFO, nfpm) la suivent, ce que vérifient les tests
+//! de ce module.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -160,6 +166,13 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "pkexec",
+        probe: Probe::Program(&["pkexec"]),
+        package: "polkit",
+        feature: "Mises à jour et assistant d'installation : autorisation administrateur (pkexec)",
+        essential: false,
+    },
+    Dep {
         name: "xdg-mime",
         probe: Probe::Program(&["xdg-mime"]),
         package: "xdg-utils",
@@ -188,6 +201,21 @@ pub const DEPS: &[Dep] = &[
         probe: Probe::File(&["/usr/share/xdg-desktop-portal/portals/gtk.portal"]),
         package: "xdg-desktop-portal-gtk",
         feature: "Sélecteur de fichiers des applications",
+        essential: false,
+    },
+    Dep {
+        name: "lp",
+        // `lp` et `lpstat` viennent du même paquet (`crate::cups`).
+        probe: Probe::Program(&[crate::cups::LP]),
+        package: "cups",
+        feature: "Impression depuis les applications (portail Print) : files et envoi par CUPS",
+        essential: false,
+    },
+    Dep {
+        name: "ipptool",
+        probe: Probe::Program(&[crate::cups::IPPTOOL]),
+        package: "cups",
+        feature: "Impression depuis les applications : formats et options des imprimantes (CUPS)",
         essential: false,
     },
     Dep {
@@ -636,5 +664,279 @@ mod tests {
         assert_eq!(names.len(), DEPS.len());
         let missing = crate::i18n::untranslated("doctor", DEPS.iter().map(|d| d.feature));
         assert!(missing.is_empty(), "sans traduction : {missing:#?}");
+    }
+
+    // --- La table des dépendances (MLG-442) -----------------------------------
+    //
+    // `packaging/dependances.tsv` est la source que lisent les scripts
+    // d'installation et de mise à jour ; doctor et les paquets la suivent.
+
+    /// Une ligne de la table : nom, rôle, sonde, paquets (arch, deb, rpm,
+    /// suse), fonction en français et en anglais.
+    struct Ligne {
+        nom: &'static str,
+        rôle: &'static str,
+        sonde: &'static str,
+        arch: &'static str,
+        deb: &'static str,
+        rpm: &'static str,
+        suse: &'static str,
+        fonction: &'static str,
+        function: &'static str,
+    }
+
+    const TABLE: &str = include_str!("../packaging/dependances.tsv");
+    /// Paquets toujours là, hors des comparaisons avec les paquets.
+    const TOUJOURS_LÀ: &[&str] = &["hyprdesk", "pacman", "-"];
+
+    fn table() -> Vec<Ligne> {
+        TABLE
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .map(|l| {
+                let c: Vec<&str> = l.split('\t').collect();
+                assert_eq!(c.len(), 9, "ligne de 9 colonnes attendue : {l:?}");
+                assert!(
+                    c.iter().all(|x| !x.is_empty() && x.trim() == *x),
+                    "colonne vide ou bordée d'espaces : {l:?}"
+                );
+                Ligne {
+                    nom: c[0],
+                    rôle: c[1],
+                    sonde: c[2],
+                    arch: c[3],
+                    deb: c[4],
+                    rpm: c[5],
+                    suse: c[6],
+                    fonction: c[7],
+                    function: c[8],
+                }
+            })
+            .collect()
+    }
+
+    /// La sonde de doctor, écrite comme dans la table.
+    fn sonde_écrite(p: &Probe) -> String {
+        let (k, v): (&str, &[&str]) = match p {
+            Probe::Program(v) => ("prog", v),
+            Probe::File(v) => ("fichier", v),
+            Probe::Library(v) => ("lib", v),
+        };
+        format!("{k}:{}", v.join(","))
+    }
+
+    #[test]
+    fn la_table_et_doctor_concordent() {
+        let t = table();
+        let mut noms: Vec<&str> = t.iter().map(|l| l.nom).collect();
+        noms.sort();
+        let n = noms.len();
+        noms.dedup();
+        assert_eq!(noms.len(), n, "noms en double dans la table");
+        for dep in DEPS {
+            let l = t
+                .iter()
+                .find(|l| l.nom == dep.name)
+                .unwrap_or_else(|| panic!("{} : absente de packaging/dependances.tsv", dep.name));
+            let rôle = if dep.essential {
+                "requis"
+            } else if dep.package == "hyprdesk" {
+                "compagnon"
+            } else {
+                "facultatif"
+            };
+            assert_eq!(l.rôle, rôle, "{} : rôle", dep.name);
+            assert_eq!(l.sonde, sonde_écrite(&dep.probe), "{} : sonde", dep.name);
+            assert_eq!(l.arch, dep.package, "{} : paquet Arch", dep.name);
+            assert_eq!(l.fonction, dep.feature, "{} : fonction", dep.name);
+        }
+        for l in &t {
+            assert!(
+                ["requis", "facultatif", "compagnon", "suggéré"].contains(&l.rôle),
+                "{} : rôle inconnu {}",
+                l.nom,
+                l.rôle
+            );
+            // Sondée par la table, sondée par doctor ; un paquet seulement
+            // suggéré n'a pas de sonde.
+            assert_eq!(
+                l.sonde == "-",
+                l.rôle == "suggéré",
+                "{} : sonde et rôle",
+                l.nom
+            );
+            if l.sonde != "-" {
+                assert!(
+                    DEPS.iter().any(|d| d.name == l.nom),
+                    "{} : sondée par la table, absente de doctor (DEPS)",
+                    l.nom
+                );
+            }
+            // La fonction d'une dépendance sondée est traduite par doctor :
+            // la colonne anglaise reprend sa traduction.
+            if l.sonde != "-" {
+                assert_eq!(
+                    hyprdesk_i18n::tr_in(hyprdesk_i18n::Lang::En, l.fonction),
+                    l.function,
+                    "{} : la colonne anglaise suit locales/en.toml",
+                    l.nom
+                );
+            }
+            for p in [l.arch, l.deb, l.rpm, l.suse] {
+                assert!(
+                    !p.contains(' ') && !p.starts_with('|') && !p.ends_with('|'),
+                    "{} : paquet mal écrit {p:?}",
+                    l.nom
+                );
+            }
+        }
+    }
+
+    /// Les paquets d'une colonne de la table, hors de ceux toujours là.
+    fn paquets(col: impl Fn(&Ligne) -> &'static str) -> std::collections::BTreeSet<String> {
+        table()
+            .iter()
+            .map(col)
+            .filter(|p| !TOUJOURS_LÀ.contains(p))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Un nom de paquet tel que l'écrit un fichier de paquet : sans la raison
+    /// (« paquet: raison »), ni la contrainte de version, alternatives sans
+    /// espaces (`a | b` → `a|b`).
+    fn nom_de_paquet(entrée: &str) -> String {
+        let e = entrée.trim().trim_matches(|c| c == '"' || c == '\'');
+        let e = e.split(": ").next().unwrap_or(e);
+        let e = e.split(" (").next().unwrap_or(e);
+        let e = e.split(">=").next().unwrap_or(e);
+        e.split('|').map(str::trim).collect::<Vec<_>>().join("|")
+    }
+
+    /// Les entrées d'un tableau bash du PKGBUILD (`nom=( … )`).
+    fn tableau_pkgbuild(texte: &str, nom: &str) -> Vec<String> {
+        let début = texte
+            .find(&format!("\n{nom}=("))
+            .unwrap_or_else(|| panic!("PKGBUILD : {nom} introuvable"));
+        let reste = &texte[début + nom.len() + 3..];
+        let fin = reste.find("\n)").expect("PKGBUILD : tableau non fermé");
+        let mut v = Vec::new();
+        let mut it = reste[..fin].split('\'');
+        it.next();
+        while let Some(x) = it.next() {
+            v.push(x.to_string());
+            it.next();
+        }
+        v
+    }
+
+    /// Une liste de `overrides.<paquet>.<clé>` dans le gabarit de nfpm.
+    fn liste_nfpm(texte: &str, paquet: &str, clé: &str) -> Vec<String> {
+        let mut dans_overrides = false;
+        let mut dans_paquet = false;
+        let mut dans_clé = false;
+        let mut v = Vec::new();
+        for ligne in texte.lines() {
+            if ligne.trim_start().starts_with('#') || ligne.trim().is_empty() {
+                continue;
+            }
+            let retrait = ligne.len() - ligne.trim_start().len();
+            match retrait {
+                0 => dans_overrides = ligne == "overrides:",
+                2 => dans_paquet = dans_overrides && ligne.trim() == format!("{paquet}:"),
+                4 => dans_clé = dans_paquet && ligne.trim() == format!("{clé}:"),
+                _ if dans_clé => {
+                    if let Some(x) = ligne.trim().strip_prefix("- ") {
+                        v.push(x.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        v
+    }
+
+    fn noms(v: &[String]) -> std::collections::BTreeSet<String> {
+        v.iter().map(|x| nom_de_paquet(x)).collect()
+    }
+
+    /// `dans` ∪ `aussi` couvre la colonne, et `proposés` ne nomme rien
+    /// d'autre que la colonne.
+    fn concorde(
+        quoi: &str,
+        colonne: &std::collections::BTreeSet<String>,
+        requis: &std::collections::BTreeSet<String>,
+        proposés: &std::collections::BTreeSet<String>,
+    ) {
+        let absents: Vec<_> = colonne
+            .iter()
+            .filter(|p| !requis.contains(*p) && !proposés.contains(*p))
+            .collect();
+        assert!(
+            absents.is_empty(),
+            "{quoi} : paquets de packaging/dependances.tsv absents : {absents:?}"
+        );
+        let inconnus: Vec<_> = proposés.iter().filter(|p| !colonne.contains(*p)).collect();
+        assert!(
+            inconnus.is_empty(),
+            "{quoi} : paquets absents de packaging/dependances.tsv : {inconnus:?}"
+        );
+    }
+
+    #[test]
+    fn les_paquets_suivent_la_table() {
+        let pkgbuild = include_str!("../packaging/arch/PKGBUILD");
+        let srcinfo = include_str!("../packaging/arch/.SRCINFO");
+        let nfpm = include_str!("../packaging/nfpm.yaml.in");
+        let arch = paquets(|l| l.arch);
+        let deb = paquets(|l| l.deb);
+        let rpm = paquets(|l| l.rpm);
+        // Une colonne openSUSE lisible : rien d'autre à comparer (le rpm de
+        // nfpm porte les noms de Fedora).
+        assert!(!paquets(|l| l.suse).is_empty());
+
+        let opt = tableau_pkgbuild(pkgbuild, "optdepends");
+        concorde(
+            "PKGBUILD",
+            &arch,
+            &noms(&tableau_pkgbuild(pkgbuild, "depends")),
+            &noms(&opt),
+        );
+        // .SRCINFO reprend les optdepends du PKGBUILD, à la lettre.
+        let src: Vec<String> = srcinfo
+            .lines()
+            .filter_map(|l| l.strip_prefix("\toptdepends = "))
+            .map(str::to_string)
+            .collect();
+        assert_eq!(src, opt, ".SRCINFO : optdepends différents du PKGBUILD");
+        concorde(
+            "nfpm archlinux",
+            &arch,
+            &noms(&liste_nfpm(nfpm, "archlinux", "depends")),
+            &noms(&liste_nfpm(nfpm, "archlinux", "suggests")),
+        );
+        for (paquet, colonne) in [("deb", &deb), ("rpm", &rpm)] {
+            let mut proposés = noms(&liste_nfpm(nfpm, paquet, "recommends"));
+            proposés.extend(noms(&liste_nfpm(nfpm, paquet, "suggests")));
+            assert!(!proposés.is_empty(), "nfpm {paquet} : liste illisible");
+            concorde(
+                &format!("nfpm {paquet}"),
+                colonne,
+                &noms(&liste_nfpm(nfpm, paquet, "depends")),
+                &proposés,
+            );
+        }
+    }
+
+    #[test]
+    fn nom_de_paquet_lu_des_fichiers() {
+        assert_eq!(nom_de_paquet("'greetd: full desktop mode'"), "greetd");
+        assert_eq!(
+            nom_de_paquet("\"firefox-esr | firefox\""),
+            "firefox-esr|firefox"
+        );
+        assert_eq!(nom_de_paquet("\"libc6 (>= @GLIBC@)\""), "libc6");
+        assert_eq!(nom_de_paquet("\"glibc>=@GLIBC@\""), "glibc");
+        assert_eq!(nom_de_paquet("\"mpv: Coup d'œil, lecture : sons\""), "mpv");
     }
 }

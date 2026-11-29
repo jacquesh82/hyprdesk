@@ -74,7 +74,24 @@ commandes), trois binaires dédiés s'occupent de l'authentification :
 démon, ni Lua, ni index de fichiers), et `hyprdesk lock`, `hyprdesk greeter`
 et `hyprdesk polkit-ui` leur passent la main. Un quatrième,
 `hyprdesk-theme-engine`, tient le thème : Réglages → Thème et
-`hyprdesk config set theme.*` passent par le même moteur.
+`hyprdesk config set theme.*` passent par le même moteur. Deux autres les
+accompagnent : `hyprdesk-portal`, le backend des portails freedesktop
+(dialogue de fichiers, captures, sélecteur du partage d'écran, raccourcis
+globaux, impression…), et `hyprdesk-scout`, le gestionnaire de fichiers
+HyprFiles, avec son lien `hyprfiles`. `install.sh`, `update.sh` et
+`uninstall.sh` les posent, les mettent à jour et les retirent tous de la
+même façon, par le paquet comme en compilation ; le bilan de l'installation
+vérifie que chacun est en place.
+
+Les dépendances facultatives (captures, OCR, Coup d'œil avec mpv, Firefox
+ou LibreOffice, sauvegarde par restic, KDE Connect, impression par CUPS…)
+viennent d'une seule table,
+[`packaging/dependances.tsv`](../packaging/dependances.tsv) : la fonction,
+le paquet sur Arch, Debian et Ubuntu, Fedora et openSUSE, et ce qui est
+sondé. L'étape « Dépendances facultatives » de l'installation propose
+celles qui manquent (`--optional-deps ask|all|none`), `update.sh` propose
+celles qui manquent encore après une mise à jour, et `hyprdesk doctor` comme
+les paquets suivent la même table.
 
 Le script met aussi en place le service systemd utilisateur. Il crée
 `~/.config/hypr/hyprdesk.lua` s'il manque et sauvegarde `hyprland.lua`
@@ -145,7 +162,14 @@ Depuis le dépôt cloné, `./scripts/update.sh` relève puis applique les mises 
 jour. Le script réutilise les options de votre installation et s'arrête si le
 dossier contient des modifications locales. `--check` ne donne que le relevé
 (code de sortie `10` : mise à jour disponible), `--yes` applique sans
-question.
+question. Installé par le paquet, il suit la release publiée ; compilé
+depuis le dépôt (`install_nightly_build.sh`), il recompile quand le dépôt a
+avancé depuis le commit de la compilation, ou qu'un binaire manque. Les
+dépendances facultatives absentes sont dites, puis proposées après la mise
+à jour (`--optional-deps ask|all|none` ; `none` sans terminal ou avec
+`--yes`). Seul `hyprdesk.service` est relancé : à son démarrage, hyprdesk
+relance un backend de portail remplacé, puis le portail, sans demande en
+cours, et xdg-desktop-portal-hyprland sans partage d'écran en cours.
 
 ## Désinstaller et tout restaurer
 

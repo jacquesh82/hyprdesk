@@ -71,7 +71,21 @@ dedicated binaries handle authentication: `hyprdesk-lock` (lock screen),
 one only contains its own code (no daemon, no Lua, no file index), and
 `hyprdesk lock`, `hyprdesk greeter` and `hyprdesk polkit-ui` hand over to
 them. A fourth one, `hyprdesk-theme-engine`, owns the theme: Settings → Theme
-and `hyprdesk config set theme.*` go through the same engine.
+and `hyprdesk config set theme.*` go through the same engine. Two more come
+along: `hyprdesk-portal`, the freedesktop portal backend (file dialog,
+screenshots, screen sharing picker, global shortcuts, printing…), and
+`hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link.
+`install.sh`, `update.sh` and `uninstall.sh` install, update and remove all
+of them the same way, from the package or from a build; the install report
+checks that each one is in place.
+
+Optional dependencies (screenshots, OCR, Quick Look with mpv, Firefox or
+LibreOffice, backup with restic, KDE Connect, printing with CUPS…) come from
+one table, [`packaging/dependances.tsv`](../packaging/dependances.tsv): the
+feature, the package on Arch, Debian/Ubuntu, Fedora and openSUSE, and what is
+probed. The installer's "Optional dependencies" step offers the missing ones
+(`--optional-deps ask|all|none`), `update.sh` offers those still missing after
+an update, and `hyprdesk doctor` and the packages follow the same table.
 
 The script also sets up the systemd user service. It creates
 `~/.config/hypr/hyprdesk.lua` if needed and backs up `hyprland.lua` before
@@ -140,7 +154,15 @@ selects ASCII icons.
 From the cloned repository, run `./scripts/update.sh` to review and apply
 updates. The updater reuses your installer options and stops if the checkout
 has local changes. Use `--check` for the report alone (exit code `10` means
-an update is available), or `--yes` to apply without prompting.
+an update is available), or `--yes` to apply without prompting. Installed
+from the package, it follows the published release; built from the
+repository (`install_nightly_build.sh`), it rebuilds when the repository
+has moved past the build's commit, or when a binary is missing. Missing
+optional dependencies are listed, then offered after the update
+(`--optional-deps ask|all|none`; `none` without a terminal or with `--yes`).
+Only `hyprdesk.service` is restarted: at startup, hyprdesk restarts a
+replaced portal backend, then the portal, when no request is in progress,
+and xdg-desktop-portal-hyprland when no screen is being shared.
 
 ## Uninstalling and restoring
 
