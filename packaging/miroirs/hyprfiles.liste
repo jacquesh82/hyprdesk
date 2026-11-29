@@ -5,10 +5,14 @@ depot   jacquesh82/hyprfiles
 paquet  hyprdesk-scout
 membre  crates/hyprdesk-scout
 membre  crates/hyprdesk-theme-client
+# Rendus de l'aperçu, communs au Coup d'œil (MLG-463), et leurs textes.
+membre  crates/hyprdesk-preview
+membre  crates/hyprdesk-i18n
 patch   iced_wgpu
 patch   iced_graphics
 patch   iced_tiny_skia
 chemin  assets/fonts/mindlog
+chemin  locales/en.toml
 chemin  packaging/hyprfiles
 chemin  docs/hyprfiles
 chemin  LICENSE

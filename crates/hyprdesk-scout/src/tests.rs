@@ -765,3 +765,164 @@ fn scout_reads_resolved_typography_and_validated_smartui_icons() {
             .smartui
     );
 }
+
+/// MLG-463 : un classeur, un document, une page web, un son ou une vidéo
+/// passent par la crate commune du Coup d'œil, jamais par le vidage
+/// hexadécimal (le `plan_action.xlsx` signalé).
+#[test]
+fn preview_routes_office_web_and_media_to_the_common_crate() {
+    use preview::{Common, common_kind};
+    for name in [
+        "plan_action.xlsx",
+        "Rapport.docx",
+        "budget.ods",
+        "slides.pptx",
+        "a.odt",
+    ] {
+        assert_eq!(common_kind(name), Some(Common::Office), "{name}");
+    }
+    assert_eq!(common_kind("index.html"), Some(Common::Web));
+    assert_eq!(common_kind("Film.MKV"), Some(Common::Video));
+    assert_eq!(common_kind("clip.mp4"), Some(Common::Video));
+    assert_eq!(common_kind("voix.opus"), Some(Common::Audio));
+    // Lu comme du code par le Coup d'œil : reste du texte.
+    assert_eq!(common_kind("main.ts"), None);
+    for name in [
+        "photo.png",
+        "notes.txt",
+        "rapport.pdf",
+        "blob.bin",
+        "sans-extension",
+    ] {
+        assert_eq!(common_kind(name), None, "{name}");
+    }
+}
+
+/// MLG-463 : l'aperçu commun traduit pour HyprFiles ; un outil absent est
+/// dit, jamais un échec muet.
+#[test]
+fn preview_translates_common_renderings() {
+    use hyprdesk_preview::quicklook::{Kind as QlKind, MediaInfo};
+    use hyprdesk_preview::rendu::{Aperçu, Corps, PageRendue, Pixels};
+    use preview::{Common, Preview, from_common};
+    let pixels = |w: u32, h: u32| Pixels::de(w, h, vec![255; (w * h * 4) as usize]);
+    let base = |corps: Corps, note: Option<&str>| Aperçu {
+        kind: QlKind::Office,
+        size: None,
+        modified: None,
+        mime: None,
+        corps,
+        note: note.map(str::to_owned),
+        media: None,
+        page: None,
+        onde: None,
+        gardé: None,
+    };
+    // Trois pages rendues : la page demandée, bornée aux pages rendues.
+    let pages = || Corps::Pages(vec![pixels(4, 6), pixels(5, 7), pixels(6, 8)]);
+    match from_common(Common::Office, base(pages(), Some("3 pages sur 12")), 2) {
+        Ok(Preview::Document {
+            dimensions,
+            page,
+            pages,
+            note,
+            ..
+        }) => {
+            assert_eq!((dimensions, page, pages), ((5, 7), 2, 3));
+            assert_eq!(note.as_deref(), Some("3 pages sur 12"));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        from_common(Common::Office, base(pages(), None), 40),
+        Ok(Preview::Document { page: 3, .. })
+    ));
+    // LibreOffice absent : la note qui le dit.
+    let missing = "Aperçu du document indisponible : installer LibreOffice (soffice).";
+    assert_eq!(
+        from_common(Common::Office, base(Corps::Fiche, Some(missing)), 1).err(),
+        Some(missing.to_owned())
+    );
+    // Une page web rendue, et sa source quand Firefox manque.
+    let mut web = base(
+        Corps::Texte {
+            lignes: vec![vec![(
+                hyprdesk_preview::quicklook::Tok::Plain,
+                "<p>a</p>".into(),
+            )]],
+            suite: false,
+        },
+        None,
+    );
+    web.page = Some(PageRendue {
+        image: pixels(8, 20),
+        truncated: false,
+    });
+    assert!(matches!(
+        from_common(Common::Web, web.clone(), 1),
+        Ok(Preview::Web {
+            image: Some((_, (8, 20))),
+            ..
+        })
+    ));
+    web.page = None;
+    web.note = Some("installer Firefox".into());
+    match from_common(Common::Web, web, 1) {
+        Ok(Preview::Web {
+            image: None,
+            source,
+            note,
+        }) => {
+            assert_eq!(source, "<p>a</p>");
+            assert_eq!(note.as_deref(), Some("installer Firefox"));
+        }
+        other => panic!("{other:?}"),
+    }
+    // Un son sans pochette : sa forme d'onde et ce qu'en dit ffprobe.
+    let mut son = base(Corps::Son(None), None);
+    son.onde = Some(vec![0.2, 0.9]);
+    son.media = Some(MediaInfo {
+        duration: Some(std::time::Duration::from_secs(190)),
+        title: Some("Marée basse".into()),
+        artist: Some(" ".into()),
+        ..Default::default()
+    });
+    match from_common(Common::Audio, son, 1) {
+        Ok(Preview::Media {
+            image: None,
+            wave,
+            facts,
+            ..
+        }) => {
+            assert_eq!(wave, vec![0.2, 0.9]);
+            assert_eq!(
+                facts,
+                vec![
+                    ("Duration", "3:10".to_owned()),
+                    ("Title", "Marée basse".to_owned())
+                ]
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(from_common(Common::Video, base(Corps::Absent, None), 1).is_err());
+}
+
+/// MLG-463 : un binaire inconnu montre sa fiche ; son début en
+/// hexadécimal seulement sur demande (préférences).
+#[test]
+fn preview_hex_dump_only_on_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let blob = temp.path().join("blob.bin");
+    fs::write(&blob, b"\x7fELF\x02\x01\x01\x00\x00\x00\x00binary").unwrap();
+    let entry = scout_fs::entry(blob).unwrap();
+    assert!(matches!(
+        preview::load_page(&entry, 128, 1, false, &Cancel::default()),
+        Ok(preview::Preview::Details)
+    ));
+    assert!(matches!(
+        preview::load_page(&entry, 128, 1, true, &Cancel::default()),
+        Ok(preview::Preview::Hex { elf: true, .. })
+    ));
+    assert!(!config::Settings::default().preview_hex);
+}

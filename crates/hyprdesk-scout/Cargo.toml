@@ -11,6 +11,9 @@ publish = false
 chrono = "0.4"
 freedesktop-icons = "0.4"
 hyprdesk-theme-client = { path = "../hyprdesk-theme-client" }
+# Rendus du Coup d'œil de hyprdesk (MLG-463) : Office, pages web, sons et
+# vidéos, occupation des dossiers, caches ; ni iced_layershell ni le démon.
+hyprdesk-preview = { path = "../hyprdesk-preview" }
 iced = { version = "0.14", features = ["advanced", "image", "svg", "tokio", "markdown"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 libc = "0.2"

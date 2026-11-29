@@ -99,6 +99,9 @@ pub struct Settings {
     pub icon_size: f32,
     pub text_size: f32,
     pub restore_session: bool,
+    /// Aperçu d'un binaire inconnu : son début en hexadécimal (MLG-463) ;
+    /// sinon sa fiche seule.
+    pub preview_hex: bool,
     pub file_manager_dbus: bool,
     pub default_mode: Mode,
     pub terminal: Vec<String>,
@@ -125,6 +128,7 @@ impl Default for Settings {
             icon_size: 56.,
             text_size: 14.,
             restore_session: true,
+            preview_hex: false,
             file_manager_dbus: false,
             default_mode: Mode::Icons,
             terminal: Vec::new(),

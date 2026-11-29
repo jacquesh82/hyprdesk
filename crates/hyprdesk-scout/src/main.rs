@@ -16,6 +16,7 @@ mod model;
 mod network;
 mod occupancy;
 mod operations;
+mod player;
 mod plugins;
 mod preview;
 mod theme;
@@ -27,6 +28,15 @@ mod watch;
 fn main() -> std::process::ExitCode {
     let roots = config::Roots::new();
     let mut arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    // Le lecteur des sons et des vidéos de l'aperçu (MLG-463), lancé par
+    // HyprFiles lui-même : un processus à part, comme pour le Coup d'œil.
+    if arguments.first().is_some_and(|arg| arg == "media-player") {
+        let args: Vec<String> = arguments[1..]
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        return hyprdesk_preview::media_player::cli(&args);
+    }
     let detach = arguments.first().is_some_and(|arg| arg == "--detach");
     if detach {
         arguments.remove(0);

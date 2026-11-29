@@ -27,6 +27,31 @@ pub enum Preview {
         content: String,
     },
     Details,
+    /// Une page d'un document de bureautique converti par LibreOffice, par
+    /// la crate commune du Coup d'œil (MLG-463) : `page` sur les `pages`
+    /// premières rendues.
+    Document {
+        handle: Handle,
+        dimensions: (u32, u32),
+        page: u32,
+        pages: u32,
+        note: Option<String>,
+    },
+    /// Une page HTML rendue par Firefox, et sa source (montrée seule si
+    /// Firefox manque, avec la note qui le dit).
+    Web {
+        image: Option<(Handle, (u32, u32))>,
+        source: String,
+        note: Option<String>,
+    },
+    /// Un son ou une vidéo : vignette ou pochette, sinon forme d'onde, et ce
+    /// qu'en dit `ffprobe`.
+    Media {
+        image: Option<(Handle, (u32, u32))>,
+        wave: Vec<f32>,
+        facts: Vec<(&'static str, String)>,
+        note: Option<String>,
+    },
 }
 
 pub trait PreviewProvider {
@@ -227,13 +252,17 @@ impl PreviewProvider for Pdf {
 }
 
 pub fn load(entry: &Entry, edge: u32, cancel: &AtomicBool) -> Result<Preview, String> {
-    load_page(entry, edge, 1, cancel)
+    load_page(entry, edge, 1, false, cancel)
 }
 
+/// L'aperçu de `entry` ; `page` : la page d'un PDF ou d'un document ;
+/// `hex` : un binaire inconnu se montre en hexadécimal (option des
+/// préférences), sinon sa fiche.
 pub fn load_page(
     entry: &Entry,
     edge: u32,
     page: u32,
+    hex: bool,
     cancel: &AtomicBool,
 ) -> Result<Preview, String> {
     cancelled(cancel).map_err(|e| e.to_string())?;
@@ -245,12 +274,17 @@ pub fn load_page(
     if entry.is_dir() || entry.kind == Kind::Special {
         return Ok(Preview::Details);
     }
-    let providers: [&dyn PreviewProvider; 4] = [&Vector, &Raster, &Text, &Pdf(page)];
+    // Le commun avant le texte : une page HTML est aussi du texte.
+    let providers: [&dyn PreviewProvider; 5] = [&Vector, &Raster, &Shared(page), &Text, &Pdf(page)];
     if let Some(provider) = providers.iter().find(|provider| provider.supports(entry)) {
         return provider.load(entry, edge, cancel);
     }
     if let Some(content) = read_text(&entry.path, 16 * 1024).map_err(|e| e.to_string())? {
         return Ok(Preview::Text(content));
+    }
+    // Un binaire inconnu : sa fiche, son début en hexadécimal sur demande.
+    if !hex {
+        return Ok(Preview::Details);
     }
     let data = read_prefix(&entry.path, 256).map_err(|e| e.to_string())?;
     let mut content = String::new();
@@ -266,6 +300,188 @@ pub fn load_page(
         elf: data.starts_with(b"\x7fELF"),
         content,
     })
+}
+
+// --- Rendus de la crate commune du Coup d'œil (MLG-463) ---------------------
+
+/// Ce que HyprFiles demande à la crate commune `hyprdesk-preview`, celle du
+/// Coup d'œil de hyprdesk et du dialogue de fichiers : mêmes outils
+/// facultatifs (LibreOffice, Firefox, ffmpeg), mêmes caches, mêmes notes
+/// quand un outil manque.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Common {
+    /// Document de bureautique (docx, xlsx, odt, pptx…).
+    Office,
+    /// Page HTML.
+    Web,
+    Video,
+    Audio,
+}
+
+/// Le rendu commun d'un fichier d'après son nom ; `None` : HyprFiles le
+/// rend lui-même (image, texte, PDF) ou n'en montre que la fiche.
+pub fn common_kind(name: &str) -> Option<Common> {
+    use hyprdesk_preview::categories::{CAT_AUDIO, CAT_VIDEOS, categorie_de};
+    use hyprdesk_preview::quicklook::{self as ql, Kind as QlKind};
+    if ql::is_html(name, None) {
+        return Some(Common::Web);
+    }
+    match ql::kind_of(name, None, false) {
+        Some(QlKind::Office) => Some(Common::Office),
+        // Un nom que le Coup d'œil lit déjà comme texte (`.ts`…) le reste.
+        Some(_) => None,
+        None => match categorie_de(name) {
+            CAT_VIDEOS => Some(Common::Video),
+            CAT_AUDIO => Some(Common::Audio),
+            _ => None,
+        },
+    }
+}
+
+/// L'étape du rendu d'un fichier, pour l'indicateur de chargement et le
+/// délai au-delà duquel il est abandonné (ceux du Coup d'œil).
+pub fn step(entry: &Entry) -> hyprdesk_preview::quicklook::Étape {
+    hyprdesk_preview::quicklook::Étape::de(&entry.name.to_string_lossy())
+}
+
+/// Un programme dans le PATH (outil facultatif d'un rendu).
+pub fn executable(program: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let runnable = |p: &Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if program.contains('/') {
+        return runnable(Path::new(program));
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| runnable(&d.join(program))))
+}
+
+struct Shared(u32);
+
+impl PreviewProvider for Shared {
+    fn supports(&self, entry: &Entry) -> bool {
+        common_kind(&entry.name.to_string_lossy()).is_some()
+    }
+
+    fn load(&self, entry: &Entry, _edge: u32, cancel: &AtomicBool) -> Result<Preview, String> {
+        use hyprdesk_preview::{dirstats, rendu};
+        let name = entry.name.to_string_lossy().into_owned();
+        let common = common_kind(&name).ok_or("Preview unavailable / Aperçu indisponible")?;
+        // Le type du son ou de la vidéo d'après son extension : HyprFiles
+        // ne lit pas la base MIME du poste.
+        let mime = |_: &Path| {
+            let ext = Path::new(&name)
+                .extension()?
+                .to_string_lossy()
+                .to_lowercase();
+            match common {
+                Common::Video => Some(format!("video/{ext}")),
+                Common::Audio => Some(format!("audio/{ext}")),
+                Common::Office | Common::Web => None,
+            }
+        };
+        let cache = dirstats::cache_dir();
+        let milieu = rendu::Milieu {
+            mime: &mime,
+            présent: &executable,
+            cache_occupation: &cache,
+        };
+        let keep = || cancelled(cancel).is_ok();
+        let preview = rendu::charger_tant_que(&entry.path, true, &milieu, &keep);
+        cancelled(cancel).map_err(|e| e.to_string())?;
+        from_common(common, preview, self.0)
+    }
+}
+
+fn pixels(p: hyprdesk_preview::rendu::Pixels) -> (Handle, (u32, u32)) {
+    let dimensions = (p.largeur, p.hauteur);
+    (Handle::from_rgba(p.largeur, p.hauteur, p.rgba), dimensions)
+}
+
+/// L'aperçu commun traduit pour HyprFiles ; `page` : celle d'un document
+/// (bornée aux pages rendues). Une fiche seule devient l'échec qui dit
+/// pourquoi (outil absent, fichier illisible).
+pub fn from_common(
+    common: Common,
+    preview: hyprdesk_preview::rendu::Aperçu,
+    page: u32,
+) -> Result<Preview, String> {
+    use hyprdesk_preview::quicklook as ql;
+    use hyprdesk_preview::rendu::Corps;
+    let unavailable = |note: Option<String>| {
+        note.unwrap_or_else(|| "Preview unavailable / Aperçu indisponible".into())
+    };
+    let note = preview.note;
+    match (common, preview.corps) {
+        (_, Corps::Absent) => Err("File not found / Fichier introuvable".into()),
+        (Common::Office, Corps::Pages(pages)) if !pages.is_empty() => {
+            let count = pages.len() as u32;
+            let page = page.clamp(1, count);
+            let (handle, dimensions) = pixels(pages.into_iter().nth(page as usize - 1).unwrap());
+            Ok(Preview::Document {
+                handle,
+                dimensions,
+                page,
+                pages: count,
+                note,
+            })
+        }
+        (Common::Office, _) => Err(unavailable(note)),
+        (Common::Web, corps) => {
+            let source = match corps {
+                Corps::Texte { lignes, suite } => {
+                    let mut text = lignes
+                        .iter()
+                        .map(|line| line.iter().map(|(_, s)| s.as_str()).collect::<String>())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if suite {
+                        text.push_str("\n…");
+                    }
+                    text
+                }
+                _ => String::new(),
+            };
+            let image = preview.page.map(|p| pixels(p.image));
+            if image.is_none() && source.is_empty() {
+                return Err(unavailable(note));
+            }
+            Ok(Preview::Web {
+                image,
+                source,
+                note,
+            })
+        }
+        (Common::Video | Common::Audio, corps) => {
+            let image = match corps {
+                Corps::Image(p) | Corps::Son(Some(p)) => Some(pixels(p)),
+                _ => None,
+            };
+            let mut facts = Vec::new();
+            if let Some(m) = preview.media {
+                if let Some(d) = m.duration {
+                    facts.push(("Duration", ql::format_duration(d)));
+                }
+                if let Some((w, h)) = m.size {
+                    facts.push(("Dimensions", format!("{w} × {h}")));
+                }
+                for (label, value) in [("Title", m.title), ("Artist", m.artist), ("Album", m.album)]
+                {
+                    if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
+                        facts.push((label, value));
+                    }
+                }
+            }
+            Ok(Preview::Media {
+                image,
+                wave: preview.onde.unwrap_or_default(),
+                facts,
+                note,
+            })
+        }
+    }
 }
 
 pub fn open_regular(path: &Path) -> io::Result<File> {

@@ -1715,6 +1715,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "freedesktop-icons",
+ "hyprdesk-preview",
  "hyprdesk-theme-client",
  "iced",
  "image",

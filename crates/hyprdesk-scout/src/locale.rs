@@ -21,6 +21,14 @@ impl Lang {
         )
     }
 
+    /// La même langue pour les notes des rendus communs (crate
+    /// `hyprdesk-preview`, MLG-463) : « installer LibreOffice »…
+    pub fn share(self) -> Self {
+        use hyprdesk_preview::i18n::{Lang as Shared, set};
+        set(if self.0 { Shared::Fr } else { Shared::En });
+        self
+    }
+
     pub fn french(self) -> bool {
         self.0
     }
@@ -259,6 +267,20 @@ impl Lang {
             "File" => "Fichier",
             "Special file" => "Fichier spécial",
             "Loading…" => "Chargement…",
+            "Rendering the preview…" => "Rendu de l’aperçu…",
+            "Converting the document…" => "Conversion du document…",
+            "Duration" => "Durée",
+            "Play" => "Lire",
+            "Pause" => "Pause",
+            "Playback unavailable: install mpv (libmpv)" => {
+                "Lecture indisponible : installer mpv (libmpv)"
+            }
+            "Title" => "Titre",
+            "Artist" => "Artiste",
+            "Album" => "Album",
+            "Show unknown binary files in hexadecimal" => {
+                "Montrer les binaires inconnus en hexadécimal"
+            }
             "Preview unavailable" => "Aperçu indisponible",
             "Computing folder usage…" => "Calcul de l'occupation…",
             "Folder usage needs hyprdesk (hyprdesk dirstats)" => {

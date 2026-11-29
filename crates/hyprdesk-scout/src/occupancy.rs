@@ -1,21 +1,16 @@
-//! Occupation d'un dossier, servie par hyprdesk (`hyprdesk dirstats --json`).
+//! Occupation d'un dossier, par la crate commune du Coup d'œil de hyprdesk
+//! (`hyprdesk-preview`, MLG-463).
 //!
-//! HyprFiles ne parcourt pas le disque lui-même : le service du cœur de
-//! hyprdesk (`src/dirstats.rs`) le fait, borné et sans suivre les liens, et
-//! garde un cache daté commun au Coup d'œil, au dialogue de fichiers et à ce
-//! gestionnaire. Un cache encore bon revient tout de suite ; sinon la commande
-//! calcule, et elle est tuée si l'on passe à autre chose.
+//! Le parcours est celui de `hyprdesk dirstats` : borné, sans suivre les
+//! liens, avec un cache daté commun au Coup d'œil, au dialogue de fichiers et
+//! à ce gestionnaire. Un cache encore bon revient tout de suite ; sinon le
+//! parcours est abandonné si l'on passe à autre chose. HyprFiles installé
+//! seul le fait de même.
 
 use crate::{fs::cancelled, locale::Lang, theme::mix};
 use iced::Color;
 use serde::Deserialize;
-use std::{
-    io::{Read, Seek, SeekFrom},
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::atomic::AtomicBool,
-    time::{Duration, Instant},
-};
+use std::{path::Path, sync::atomic::AtomicBool};
 
 /// Une catégorie de fichiers et ce qu'elle pèse.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -72,8 +67,6 @@ pub const CATEGORIES: [&str; 7] = [
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// hyprdesk n'est pas installé : dit, jamais un échec muet.
-    Missing,
     /// La commande a échoué (dossier illisible…), avec son message.
     Failed(String),
     /// Abandonné : une autre ligne est choisie, ou la fenêtre fermée.
@@ -249,86 +242,42 @@ fn from_hsl(h: f32, s: f32, l: f32) -> Color {
     Color::from_rgb(r + m, g + m, b + m)
 }
 
-/// Où chercher hyprdesk : le PATH, puis les deux places de l'installation.
-fn programs() -> Vec<PathBuf> {
-    let mut v = vec![PathBuf::from("hyprdesk")];
-    if let Some(home) = std::env::var_os("HOME") {
-        v.push(Path::new(&home).join(".local/bin/hyprdesk"));
-    }
-    v.push(PathBuf::from("/usr/bin/hyprdesk"));
-    v
-}
-
-/// Demande l'occupation de `dir` à hyprdesk, hors du fil de l'interface.
-/// `refresh` recalcule même si le cache est encore bon. La commande est tuée
-/// dès que `cancel` est levé ; au-delà de 90 s (hyprdesk s'arrête de lui-même
-/// à 60 s), aussi.
+/// L'occupation de `dir`, hors du fil de l'interface, par la crate commune
+/// du Coup d'œil (MLG-463) : le cache daté que hyprdesk partage avec le
+/// dialogue de fichiers, sinon un parcours borné, abandonné dès que `cancel`
+/// est levé. `refresh` recalcule même si le cache est encore bon. Sans
+/// hyprdesk installé, comme avec lui.
 pub fn load(dir: &Path, refresh: bool, cancel: &AtomicBool) -> Result<Occupancy, Failure> {
+    use hyprdesk_preview::dirstats as ds;
     if cancelled(cancel).is_err() {
         return Err(Failure::Cancelled);
     }
-    let mut out = tempfile::tempfile().map_err(|e| Failure::Failed(e.to_string()))?;
-    let mut err = tempfile::tempfile().map_err(|e| Failure::Failed(e.to_string()))?;
-    let mut child = None;
-    for program in programs() {
-        let mut command = Command::new(&program);
-        command.arg("dirstats").arg(dir).arg("--json");
-        if refresh {
-            command.arg("--refresh");
-        }
-        let spawned = command
-            .stdin(Stdio::null())
-            .stdout(
-                out.try_clone()
-                    .map_err(|e| Failure::Failed(e.to_string()))?,
-            )
-            .stderr(
-                err.try_clone()
-                    .map_err(|e| Failure::Failed(e.to_string()))?,
-            )
-            .spawn();
-        match spawned {
-            Ok(c) => {
-                child = Some(c);
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(Failure::Failed(e.to_string())),
-        }
+    let keep = || cancelled(cancel).is_ok();
+    let root = std::fs::canonicalize(dir).map_err(|e| Failure::Failed(e.to_string()))?;
+    let Some((stats, _)) = ds::get(
+        &ds::cache_dir(),
+        &root,
+        refresh,
+        &ds::Limits::default(),
+        &keep,
+    ) else {
+        return Err(if keep() {
+            Failure::Failed("Not a readable folder / Dossier illisible".into())
+        } else {
+            Failure::Cancelled
+        });
+    };
+    if !keep() {
+        return Err(Failure::Cancelled);
     }
-    let Some(mut child) = child else {
-        return Err(Failure::Missing);
-    };
-    let start = Instant::now();
-    let status = loop {
-        if cancelled(cancel).is_err() || start.elapsed() > Duration::from_secs(90) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(Failure::Cancelled);
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(e) => return Err(Failure::Failed(e.to_string())),
-        }
-    };
-    let read = |file: &mut std::fs::File| {
-        let mut s = String::new();
-        let _ = file.seek(SeekFrom::Start(0));
-        let _ = file.read_to_string(&mut s);
-        s
-    };
-    if !status.success() {
-        let message = read(&mut err);
-        // Une version de hyprdesk sans la sous-commande.
-        if message.contains("unknown command") || message.contains("commande inconnue") {
-            return Err(Failure::Missing);
-        }
-        return Err(Failure::Failed(
-            message.lines().next().unwrap_or_default().trim().to_owned(),
-        ));
-    }
-    Occupancy::parse(&read(&mut out)).map_err(Failure::Failed)
+    from_stats(&stats).map_err(Failure::Failed)
+}
+
+/// Un calcul de la crate commune, lu comme la sortie de `hyprdesk dirstats
+/// --json` (même format, même chemin de lecture).
+pub fn from_stats(stats: &hyprdesk_preview::dirstats::Stats) -> Result<Occupancy, String> {
+    let json = serde_json::to_string(stats).map_err(|e| e.to_string())?;
+    Occupancy::parse(&json)
 }
 
 /// Secondes Unix de maintenant.
@@ -424,6 +373,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// MLG-463 : l'occupation se calcule sans hyprdesk, par la crate
+    /// commune, et se lit comme `hyprdesk dirstats --json`.
+    #[test]
+    fn calcul_de_la_crate_commune() {
+        use hyprdesk_preview::dirstats as ds;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("Photos")).unwrap();
+        std::fs::write(root.join("Photos/a.jpg"), vec![0u8; 3000]).unwrap();
+        std::fs::write(root.join("notes.md"), vec![b'x'; 500]).unwrap();
+        let stats = ds::scan(root, &ds::Limits::default(), &|| true).unwrap();
+        let o = from_stats(&stats).unwrap();
+        assert_eq!((o.files, o.size), (2, 3500));
+        assert!(o.complete());
+        let images = o
+            .categories
+            .iter()
+            .find(|s| s.category == "images")
+            .unwrap();
+        assert_eq!((images.size, images.files), (3000, 1));
+        assert_eq!(o.children.len(), 1);
+        assert_eq!(o.children[0].name, "Photos");
+        assert_eq!(o.loose.size, 500);
     }
 
     #[test]

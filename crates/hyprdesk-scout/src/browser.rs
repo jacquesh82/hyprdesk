@@ -123,6 +123,8 @@ pub struct Tab {
     pub preview_generation: u64,
     pub preview_page: u32,
     pub preview_cancel: Option<Cancel>,
+    /// Lecture du son ou de la vidéo de l'aperçu (MLG-463).
+    pub player: Option<crate::player::Player>,
     /// Occupation du dossier choisi, demandée à hyprdesk.
     pub occupancy: Option<Occupied>,
     pub occupancy_generation: u64,
@@ -149,6 +151,7 @@ impl Tab {
             preview_generation: 0,
             preview_page: 1,
             preview_cancel: None,
+            player: None,
             occupancy: None,
             occupancy_generation: 0,
             occupancy_cancel: None,
@@ -190,6 +193,7 @@ impl Tab {
 
     pub fn clear_previews(&mut self) {
         self.preview = None;
+        self.player = None;
         if let Some(cancel) = self.preview_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -489,6 +493,9 @@ pub enum Action {
     SidebarWidth(f32),
     InspectorWidth(f32),
     RestoreSession(bool),
+    /// Lire ou mettre en pause le son ou la vidéo de l'aperçu.
+    Play,
+    PreviewHex(bool),
     Form(TextCommand),
     FormInput(String),
     SubmitForm,

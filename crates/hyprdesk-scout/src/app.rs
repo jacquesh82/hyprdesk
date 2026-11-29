@@ -32,6 +32,7 @@ pub enum Message {
     Act(window::Id, Action),
     Loaded(window::Id, u64, usize, u64, Result<Listing, String>),
     Previewed(window::Id, u64, u64, PathBuf, Result<Preview, String>),
+    Player(window::Id, u64, u64, crate::player::Event),
     Occupied(
         window::Id,
         u64,
@@ -192,7 +193,8 @@ impl App {
                     .language
                     .as_deref()
                     .or_else(|| desktop.preferences.as_ref().map(|d| d.language.as_str())),
-            ),
+            )
+            .share(),
             desktop,
             roots,
             settings,
@@ -335,6 +337,15 @@ impl App {
             if !paths.is_empty() {
                 values.push(Subscription::run_with((*id, paths), watch::directories));
             }
+            // Les lectures en cours : une par onglet qui en a une.
+            for tab in browser.panes.iter().flat_map(|p| &p.tabs) {
+                if let Some(player) = tab.player.as_ref().filter(|p| !p.stopped) {
+                    values.push(Subscription::run_with(
+                        player.request.clone(),
+                        crate::player::stream,
+                    ));
+                }
+            }
         }
         Subscription::batch(values)
     }
@@ -442,22 +453,63 @@ impl App {
         let generation = self.id();
         tab.preview_generation = generation;
         tab.preview = None;
+        tab.player = None;
         let cancel = Cancel::default();
         tab.preview_cancel = Some(cancel.clone());
         let pool = self.decode.clone();
         let path = entry.path.clone();
         let tab_id = tab.id;
         let page = tab.preview_page;
+        let hex = self.settings.preview_hex;
+        // Le délai du Coup d'œil : une conversion qui le passe est abandonnée
+        // (LibreOffice ou ffmpeg tués), la raison dite.
+        let limit = preview::step(&entry).délai();
         let preview = Task::perform(
             async move {
                 let _permit = pool.acquire().await.map_err(|e| e.to_string())?;
-                tokio::task::spawn_blocking(move || preview::load_page(&entry, 1600, page, &cancel))
-                    .await
-                    .map_err(|e| e.to_string())?
+                let flag = cancel.clone();
+                let work = tokio::task::spawn_blocking(move || {
+                    preview::load_page(&entry, 1600, page, hex, &cancel)
+                });
+                match tokio::time::timeout(limit, work).await {
+                    Ok(result) => result.map_err(|e| e.to_string())?,
+                    Err(_) => {
+                        flag.store(true, Ordering::Relaxed);
+                        Err("Preview took too long / Aperçu trop long à produire".into())
+                    }
+                }
             },
             move |result| Message::Previewed(id, tab_id, generation, path.clone(), result),
         );
         Task::batch([preview, occupancy])
+    }
+
+    /// Lit le son ou la vidéo de l'aperçu, ou bascule lecture et pause ; au
+    /// bout, reprend au début. Une lecture arrêtée (erreur) est relancée.
+    fn play(&mut self, id: window::Id, browser: &mut Browser) {
+        let number = self.id();
+        let tab = browser.tab_mut();
+        let Some(path) = tab
+            .preview
+            .as_ref()
+            .filter(|(_, p)| matches!(p, Ok(Preview::Media { .. })))
+            .map(|(path, _)| path.clone())
+        else {
+            return;
+        };
+        match &tab.player {
+            Some(player) if !player.stopped && player.request.path == path => {
+                player.send(hyprdesk_preview::media_player::Commande::Bascule);
+            }
+            _ => {
+                tab.player = Some(crate::player::Player::new(crate::player::Request {
+                    window: id,
+                    tab: tab.id,
+                    number,
+                    path,
+                }));
+            }
+        }
     }
 
     /// L'occupation d'un dossier choisi, demandée à hyprdesk (cache commun
@@ -730,6 +782,17 @@ impl App {
                     Task::batch([scroll, thumbs, app.update_preview(id, browser, false)])
                 });
             }
+            Message::Player(id, tab_id, number, event) => {
+                if let Some(player) = self
+                    .browsers
+                    .get_mut(&id)
+                    .and_then(|b| b.find(tab_id))
+                    .and_then(|tab| tab.player.as_mut())
+                    .filter(|player| player.request.number == number)
+                {
+                    player.apply(event);
+                }
+            }
             Message::Previewed(id, tab_id, generation, path, result) => {
                 if let Some(tab) = self.browsers.get_mut(&id).and_then(|b| b.find(tab_id))
                     && tab.preview_generation == generation
@@ -863,7 +926,8 @@ impl App {
                             .language
                             .as_deref()
                             .or_else(|| desktop.preferences.as_ref().map(|d| d.language.as_str())),
-                    );
+                    )
+                    .share();
                     self.desktop = desktop;
                     self.refresh_theme();
                 } else {
@@ -2405,6 +2469,13 @@ impl App {
                 self.settings.restore_session = value;
                 return self.save_settings(id);
             }
+            Action::PreviewHex(value) => {
+                self.settings.preview_hex = value;
+                // L'aperçu en place est refait avec le nouveau choix.
+                browser.tab_mut().clear_previews();
+                let task = self.update_preview(id, browser, false);
+                return Task::batch([self.save_settings(id), task]);
+            }
             Action::Form(command) => {
                 let value = match command {
                     TextCommand::Rename => {
@@ -2628,6 +2699,10 @@ impl App {
             }
             Action::QuickLook => return self.quicklook(id, browser),
             Action::RefreshOccupancy => return self.refresh_occupancy(id, browser),
+            Action::Play => {
+                self.play(id, browser);
+                return Task::none();
+            }
             Action::Zoom(_)
             | Action::Rotate
             | Action::Fullscreen
@@ -2878,6 +2953,13 @@ impl App {
                 let browser = look.browser;
                 return self.with_browser(browser, |app, browser_state| {
                     app.refresh_occupancy(browser, browser_state)
+                });
+            }
+            Action::Play => {
+                let browser = look.browser;
+                return self.with_browser(browser, |app, browser_state| {
+                    app.play(browser, browser_state);
+                    Task::none()
                 });
             }
             Action::PreviewPage(delta) => {

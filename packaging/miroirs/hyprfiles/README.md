@@ -6,6 +6,8 @@ removable drives, network places through plugins, the desktop theme.
 
 ![HyprFiles showing a Pictures folder with thumbnails, favorites and devices in the sidebar](screenshots/pictures.png)
 
+![Quick Look in HyprFiles: an office document converted by LibreOffice, a video thumbnail and the waveform of a sound, with duration and tags](screenshots/quick-look.png)
+
 HyprFiles is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
 desktop for Hyprland. It also runs on its own, in any Linux session. When
 hyprdesk is there, HyprFiles follows its theme live and `SUPER + E` opens it.

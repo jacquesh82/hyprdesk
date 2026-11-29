@@ -883,6 +883,28 @@ mod tests {
         );
     }
 
+    /// MLG-463 : HyprFiles, installable seul, propose les outils de
+    /// l'aperçu qu'il partage avec le Coup d'œil (crate `hyprdesk-preview`) :
+    /// chaque ligne « Coup d'œil » de la table a son paquet Arch dans les
+    /// optdepends de `packaging/hyprfiles/PKGBUILD`.
+    #[test]
+    fn hyprfiles_propose_les_outils_de_l_apercu() {
+        let pkgbuild = include_str!("../packaging/hyprfiles/PKGBUILD");
+        let proposés = noms(&tableau_pkgbuild(pkgbuild, "optdepends"));
+        let outils: Vec<&str> = table()
+            .into_iter()
+            .filter(|l| l.fonction.starts_with("Coup d'œil :"))
+            .map(|l| l.arch)
+            .collect();
+        assert!(outils.len() >= 5, "lignes « Coup d'œil » : {outils:?}");
+        for paquet in outils {
+            assert!(
+                proposés.contains(paquet),
+                "packaging/hyprfiles/PKGBUILD : {paquet} absent des optdepends"
+            );
+        }
+    }
+
     #[test]
     fn les_paquets_suivent_la_table() {
         let pkgbuild = include_str!("../packaging/arch/PKGBUILD");

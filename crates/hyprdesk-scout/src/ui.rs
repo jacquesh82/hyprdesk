@@ -1338,7 +1338,11 @@ impl<'a> Ui<'a> {
                 ("Owner", format!("UID {} · GID {}", entry.uid, entry.gid)),
                 ("Path", path.display().to_string()),
             ];
-            if let Some((_, Ok(Preview::Image { dimensions, .. }))) = &tab.preview {
+            if let Some((
+                _,
+                Ok(Preview::Image { dimensions, .. } | Preview::Document { dimensions, .. }),
+            )) = &tab.preview
+            {
                 properties.push(("Dimensions", format!("{} × {}", dimensions.0, dimensions.1)));
             }
             if let Some((_, Ok(Preview::Link(path)))) = &tab.preview {
@@ -1369,8 +1373,14 @@ impl<'a> Ui<'a> {
         };
         let Some((_, preview)) = tab.preview.as_ref().filter(|(path, _)| path == &entry.path)
         else {
+            // L'indicateur du Coup d'œil : ce qui se passe, d'après le nom.
             let label = if tab.preview_cancel.is_some() {
-                "Loading…"
+                use hyprdesk_preview::quicklook::Étape;
+                match preview::step(entry) {
+                    Étape::Chargement => "Loading…",
+                    Étape::Conversion => "Rendering the preview…",
+                    Étape::Bureautique => "Converting the document…",
+                }
             } else {
                 "Preview unavailable"
             };
@@ -1380,33 +1390,126 @@ impl<'a> Ui<'a> {
         };
         match preview {
             Ok(Preview::Image { handle, dimensions }) => {
-                let rotation = Rotation::Solid(Radians(turns as f32 * std::f32::consts::FRAC_PI_2));
-                let image = widget::image(handle.clone())
-                    .rotation(rotation)
-                    .content_fit(ContentFit::Contain);
-                if zoom > 1. {
-                    scrollable(
-                        container(
-                            image
-                                .width((dimensions.0 as f32 * zoom).min(4800.))
-                                .height((dimensions.1 as f32 * zoom).min(4800.)),
-                        )
-                        .padding(12),
+                self.picture(handle, *dimensions, zoom, turns)
+            }
+            // Une page d'un document de bureautique (MLG-463), comme une
+            // image ; la note dit les pages au-delà des premières.
+            Ok(Preview::Document {
+                handle,
+                dimensions,
+                note,
+                ..
+            }) => self.noted(note, self.picture(handle, *dimensions, zoom, turns)),
+            // Une page web rendue : toute sa largeur, sa hauteur défile.
+            Ok(Preview::Web {
+                image: Some((handle, _)),
+                note,
+                ..
+            }) => self.noted(
+                note,
+                scrollable(
+                    container(
+                        widget::image(handle.clone())
+                            .width(Fill)
+                            .content_fit(ContentFit::Contain),
                     )
-                    .direction(scrollable::Direction::Both {
-                        vertical: scrollable::Scrollbar::new(),
-                        horizontal: scrollable::Scrollbar::new(),
-                    })
+                    .padding(10),
+                )
+                .width(Fill)
+                .height(Fill)
+                .into(),
+            ),
+            Ok(Preview::Web {
+                image: None,
+                source,
+                note,
+            }) => self.noted(
+                note,
+                scrollable(
+                    container(
+                        text(source.as_str())
+                            .size(self.size())
+                            .font(self.design.typography.mono)
+                            .wrapping(text::Wrapping::WordOrGlyph),
+                    )
                     .width(Fill)
-                    .height(Fill)
-                    .into()
-                } else {
-                    container(image.width(Fill).height(Fill))
+                    .padding(15),
+                )
+                .width(Fill)
+                .height(Fill)
+                .into(),
+            ),
+            Ok(Preview::Media {
+                image,
+                wave,
+                facts,
+                note,
+                ..
+            }) => {
+                // La lecture en cours : sa dernière image prend la place de
+                // la vignette (une vidéo, une pochette).
+                let player = tab.player.as_ref();
+                let frame = player.and_then(|p| p.frame.as_ref());
+                let art: El<'a> = match (frame, image) {
+                    (Some(frame), _) => container(
+                        widget::image(frame.clone())
+                            .content_fit(ContentFit::Contain)
+                            .width(Fill)
+                            .height(Fill),
+                    )
+                    .center(Fill)
+                    .padding(10)
+                    .into(),
+                    (None, Some((handle, dimensions))) => {
+                        self.picture(handle, *dimensions, zoom, turns)
+                    }
+                    (None, None) if !wave.is_empty() => {
+                        container(container(self.wave(wave)).max_width(420))
+                            .center(Fill)
+                            .padding(16)
+                            .into()
+                    }
+                    (None, None) => container(self.file_icon(Some(entry), 82.))
                         .center(Fill)
-                        .padding(10)
-                        .clip(true)
-                        .into()
+                        .into(),
+                };
+                let playing = player.is_some_and(|p| p.playing());
+                let mut transport =
+                    row![self.control(if playing { "Pause" } else { "Play" }, Action::Play)]
+                        .spacing(10)
+                        .align_y(Alignment::Center);
+                if let Some(position) = player.and_then(|p| p.position()) {
+                    transport = transport.push(self.caption(position));
                 }
+                match player.and_then(|p| p.problem()) {
+                    Some(crate::player::Problem::NoLibmpv) => {
+                        transport =
+                            transport.push(self.caption(
+                                self.tr_label("Playback unavailable: install mpv (libmpv)"),
+                            ));
+                    }
+                    Some(crate::player::Problem::Failed(error)) => {
+                        transport = transport.push(self.caption(error));
+                    }
+                    None => {}
+                }
+                let mut lines = column![transport].spacing(6).padding([0, 16]).width(Fill);
+                for (label, value) in facts {
+                    lines = lines.push(
+                        row![
+                            self.caption(self.tr_label(label)).width(110),
+                            self.body(value.as_str()),
+                        ]
+                        .spacing(8),
+                    );
+                }
+                self.noted(
+                    note,
+                    column![art, lines]
+                        .spacing(8)
+                        .padding(iced::Padding::ZERO.bottom(12))
+                        .into(),
+                )
             }
             Ok(Preview::Text(content)) | Ok(Preview::Hex { content, .. }) => {
                 let title = matches!(preview, Ok(Preview::Hex { elf: true, .. }))
@@ -1491,13 +1594,6 @@ impl<'a> Ui<'a> {
             None => {
                 return Some(
                     self.caption(self.tr_label("Computing folder usage…"))
-                        .into(),
-                );
-            }
-            Some(Err(Failure::Missing)) => {
-                return Some(
-                    self.caption(self.tr_label("Folder usage needs hyprdesk (hyprdesk dirstats)"))
-                        .align_x(alignment::Horizontal::Center)
                         .into(),
                 );
             }
@@ -1637,6 +1733,88 @@ impl<'a> Ui<'a> {
         Some(c.into())
     }
 
+    /// Une image à sa place dans l'aperçu : ajustée, ou agrandie et
+    /// défilante (`zoom`), tournée de `turns` quarts de tour.
+    fn picture(
+        self,
+        handle: &widget::image::Handle,
+        dimensions: (u32, u32),
+        zoom: f32,
+        turns: u8,
+    ) -> El<'a> {
+        let rotation = Rotation::Solid(Radians(turns as f32 * std::f32::consts::FRAC_PI_2));
+        let image = widget::image(handle.clone())
+            .rotation(rotation)
+            .content_fit(ContentFit::Contain);
+        if zoom > 1. {
+            scrollable(
+                container(
+                    image
+                        .width((dimensions.0 as f32 * zoom).min(4800.))
+                        .height((dimensions.1 as f32 * zoom).min(4800.)),
+                )
+                .padding(12),
+            )
+            .direction(scrollable::Direction::Both {
+                vertical: scrollable::Scrollbar::new(),
+                horizontal: scrollable::Scrollbar::new(),
+            })
+            .width(Fill)
+            .height(Fill)
+            .into()
+        } else {
+            container(image.width(Fill).height(Fill))
+                .center(Fill)
+                .padding(10)
+                .clip(true)
+                .into()
+        }
+    }
+
+    /// Un aperçu et, au-dessus, la note du rendu commun (outil absent, pages
+    /// au-delà des premières, page longue).
+    fn noted(self, note: &'a Option<String>, body: El<'a>) -> El<'a> {
+        match note {
+            Some(note) => column![
+                container(self.caption(note.as_str()))
+                    .padding([8, 14])
+                    .width(Fill),
+                body
+            ]
+            .height(Fill)
+            .into(),
+            None => body,
+        }
+    }
+
+    /// La forme d'onde d'un son sans pochette : ses crêtes en barres, à
+    /// l'accent du thème.
+    fn wave(self, wave: &[f32]) -> El<'a> {
+        const HEIGHT: f32 = 72.;
+        let color = self.design.accent;
+        let mut bars = row![]
+            .spacing(1)
+            .height(HEIGHT)
+            .width(Fill)
+            .align_y(Alignment::Center);
+        for &peak in wave {
+            bars = bars.push(
+                container(Space::new())
+                    .width(Fill)
+                    .height((peak.clamp(0., 1.) * HEIGHT).max(2.))
+                    .style(move |_| container::Style {
+                        background: fill(color),
+                        border: Border {
+                            radius: 1.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+            );
+        }
+        bars.into()
+    }
+
     fn quicklook(self, look: &'a Look) -> El<'a> {
         let Some(browser) = self.app.browsers.get(&look.browser) else {
             return Space::new().into();
@@ -1644,7 +1822,15 @@ impl<'a> Ui<'a> {
         let tab = browser.tab();
         let entry = tab.slot().current();
         let title = entry.map_or_else(|| self.tr_label("Quick Look"), |entry| entry.label.as_str());
-        let image = matches!(tab.preview, Some((_, Ok(Preview::Image { .. }))));
+        let image = matches!(
+            tab.preview,
+            Some((_, Ok(Preview::Image { .. } | Preview::Document { .. })))
+        );
+        // Un document de bureautique (MLG-463) : ses premières pages rendues.
+        let document = match &tab.preview {
+            Some((_, Ok(Preview::Document { page, pages, .. }))) => Some((*page, *pages)),
+            _ => None,
+        };
         let mut controls = row![
             self.glyph("left", Some(Action::LookStep(-1)), "Previous item", false),
             self.glyph("right", Some(Action::LookStep(1)), "Next item", false),
@@ -1659,8 +1845,9 @@ impl<'a> Ui<'a> {
                 .push(self.glyph("plus", Some(Action::Zoom(0.25)), "Zoom in", false))
                 .push(self.control("Rotate", Action::Rotate));
         }
-        if entry.is_some_and(|entry| entry.kind == Kind::Pdf && !entry.link) {
-            let page = tab.preview_page;
+        if document.is_some() || entry.is_some_and(|entry| entry.kind == Kind::Pdf && !entry.link) {
+            let page = document.map_or(tab.preview_page, |(page, _)| page);
+            let more = document.is_none_or(|(page, pages)| page < pages);
             controls = controls
                 .push(self.glyph(
                     "left",
@@ -1669,7 +1856,12 @@ impl<'a> Ui<'a> {
                     false,
                 ))
                 .push(self.caption(format!("{} {page}", self.tr_label("Page"))))
-                .push(self.glyph("right", Some(Action::PreviewPage(1)), "Next page", false));
+                .push(self.glyph(
+                    "right",
+                    more.then_some(Action::PreviewPage(1)),
+                    "Next page",
+                    false,
+                ));
         }
         controls = controls.push(self.control("Fullscreen", Action::Fullscreen));
         let header = row![
@@ -2709,6 +2901,10 @@ impl<'a> Ui<'a> {
             toggler(settings.restore_session)
                 .label(self.tr_label("Restore session"))
                 .on_toggle(move |value| self.act(Action::RestoreSession(value)))
+                .text_size(self.size()),
+            toggler(settings.preview_hex)
+                .label(self.tr_label("Show unknown binary files in hexadecimal"))
+                .on_toggle(move |value| self.act(Action::PreviewHex(value)))
                 .text_size(self.size()),
         ]
         .spacing(12)

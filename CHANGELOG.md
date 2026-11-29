@@ -10,6 +10,22 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles previews office documents, web pages, audio and video**
+  (MLG-463): the preview takes its renderings from the common Quick Look
+  crate (`crates/hyprdesk-preview`), like hyprdesk's Quick Look and file
+  dialog: the first pages of a docx, xlsx, odt or pptx through LibreOffice
+  (paged with **Page**), HTML pages through Firefox (their source without
+  it), video thumbnails, covers or waveforms with duration, title and artist,
+  and **Play** in the preview through libmpv (`hyprdesk-scout media-player`,
+  a process of its own). A missing tool is named in the preview. Folder
+  usage is computed by the same crate, with the shared cache, so HyprFiles
+  installed alone shows it too. The loading label says what is happening
+  (rendering, converting the document), and a rendering that takes too long
+  is given up. An unknown binary shows its card; its hexadecimal dump is now
+  an option of the settings, off by default. The HyprFiles package offers
+  the same optional tools as Quick Look (`packaging/hyprfiles/PKGBUILD`,
+  checked against `packaging/dependances.tsv`).
+
 - **Components installed alone** (MLG-461): the lock screen, the login
   screen, the polkit agent and the theme engine each get an `install.sh` and
   an `uninstall.sh` in `packaging/<component>/`, on the HyprFiles model, to

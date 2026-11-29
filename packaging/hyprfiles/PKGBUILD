@@ -8,11 +8,26 @@ url='https://github.com/jacquesh82/hyprfiles'
 license=('GPL-3.0-or-later' 'OFL-1.1')
 depends=('glibc' 'gcc-libs' 'coreutils' 'xdg-utils' 'wayland' 'libxkbcommon' 'vulkan-icd-loader')
 makedepends=('cargo' 'git')
-optdepends=('vulkan-driver: WGPU Vulkan renderer' 'libglvnd: EGL fallback' 'xdg-terminal-exec: open a terminal'  'poppler: PDF Quick Look'
-            'gvfs-smb: SMB plugin' 'gvfs-nfs: NFS plugin'
-            'gvfs-dnssd: WebDAV plugin' 'sshfs: SSHFS plugin'
-            'udisks2: detect and mount removable drives'
-            'libsecret: save network passwords in the system keyring')
+# Les outils de l'aperçu sont ceux du Coup d'œil de hyprdesk (crate commune
+# hyprdesk-preview, MLG-463), d'après packaging/dependances.tsv (test
+# `hyprfiles_propose_les_outils_de_l_apercu` de src/doctor.rs).
+optdepends=(
+  'vulkan-driver: WGPU Vulkan renderer'
+  'libglvnd: EGL fallback'
+  'xdg-terminal-exec: open a terminal'
+  'poppler: Quick Look, pages of PDFs and office documents (pdftoppm)'
+  'ffmpegthumbnailer: Quick Look, video thumbnails'
+  'ffmpeg: Quick Look, duration, title, cover and waveform of audio and video files (ffprobe)'
+  'mpv: Quick Look, playback of audio and video files (libmpv)'
+  'libreoffice-fresh: Quick Look, pages of office documents'
+  'firefox: Quick Look, rendering of HTML pages'
+  'gvfs-smb: SMB plugin'
+  'gvfs-nfs: NFS plugin'
+  'gvfs-dnssd: WebDAV plugin'
+  'sshfs: SSHFS plugin'
+  'udisks2: detect and mount removable drives'
+  'libsecret: save network passwords in the system keyring'
+)
 provides=('hyprfiles')
 conflicts=('hyprdesk' 'hyprfiles')
 
