@@ -68,6 +68,7 @@ pub struct Plugins {
     pub index: bool,
     pub search: SearchBackend,
     pub network: Vec<Protocol>,
+    pub connections: Vec<crate::network::SavedConnection>,
 }
 
 impl Default for Plugins {
@@ -76,11 +77,24 @@ impl Default for Plugins {
             index: true,
             search: SearchBackend::Direct,
             network: Vec::new(),
+            connections: Vec::new(),
         }
     }
 }
 
 impl Plugins {
+    pub fn remember(&mut self, connection: crate::network::SavedConnection) {
+        if let Some(saved) = self
+            .connections
+            .iter_mut()
+            .find(|saved| saved.uri == connection.uri)
+        {
+            *saved = connection;
+        } else {
+            self.connections.push(connection);
+        }
+    }
+
     pub fn backend<'a>(&self, query: &'a str) -> (SearchBackend, &'a str) {
         let query = query.trim();
         if let Some(word) = prefix(query, ":fichiers").or_else(|| prefix(query, ":f")) {

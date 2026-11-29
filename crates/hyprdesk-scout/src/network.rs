@@ -1,7 +1,9 @@
 use crate::{
     backend::{self, Answers, Password},
+    keyring,
     plugins::Protocol,
 };
+use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
     fs,
@@ -173,6 +175,65 @@ pub struct Credentials {
     pub anonymous: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedConnection {
+    pub protocol: Protocol,
+    pub uri: String,
+    #[serde(default)]
+    pub domain: String,
+    #[serde(default)]
+    pub anonymous: bool,
+    #[serde(default)]
+    pub password_saved: bool,
+}
+
+impl SavedConnection {
+    pub fn validate(&mut self) -> bool {
+        let Ok(server) = Server::parse(self.protocol, &self.uri) else {
+            return false;
+        };
+        if server.is_smb_root() || !valid_domain(&self.domain) {
+            return false;
+        }
+        self.uri = server.uri;
+        true
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Connected {
+    pub mount: Mount,
+    pub profile: Option<SavedConnection>,
+    password: Option<Password>,
+    pub keyring_failed: bool,
+}
+
+impl Connected {
+    pub async fn remember_password(&mut self) {
+        if let (Some(profile), Some(password)) = (&mut self.profile, self.password.take()) {
+            if keyring::store(&profile.uri, password).await.is_ok() {
+                profile.password_saved = true;
+            } else {
+                self.keyring_failed = true;
+            }
+        }
+    }
+}
+
+fn valid_domain(domain: &str) -> bool {
+    domain.len() <= 160 && !domain.chars().any(char::is_control)
+}
+
+fn validate_credentials(credentials: &Credentials) -> Result<(), String> {
+    if credentials.password.get().len() > 240
+        || credentials.password.get().chars().any(char::is_control)
+        || !valid_domain(&credentials.domain)
+    {
+        return Err("Invalid credentials / Identifiants invalides".into());
+    }
+    Ok(())
+}
+
 pub fn available(protocol: Protocol) -> bool {
     let executable = |name: &str| {
         std::env::var_os("PATH")
@@ -197,29 +258,67 @@ pub fn available(protocol: Protocol) -> bool {
         .any(|dir| Path::new(dir).join(backend).is_file())
 }
 
-pub async fn mount(server: Server, credentials: Credentials) -> Result<Mount, String> {
-    if server.protocol == Protocol::Sshfs {
-        return mount_sshfs(server).await;
-    }
-    if let Some(path) = gvfs_path(&server.uri).await {
-        return Ok(Mount {
+pub async fn connect(
+    server: Server,
+    mut credentials: Credentials,
+    remember: bool,
+    password_saved: bool,
+    use_keyring: bool,
+    keyring_error: &str,
+) -> Result<Connected, String> {
+    let password_protocol =
+        matches!(server.protocol, Protocol::Smb | Protocol::WebDav) && !credentials.anonymous;
+    let profile = remember.then(|| SavedConnection {
+        protocol: server.protocol,
+        uri: server.uri.clone(),
+        domain: credentials.domain.clone(),
+        anonymous: credentials.anonymous,
+        password_saved,
+    });
+    validate_credentials(&credentials)?;
+    let mut password = (remember && password_protocol && !credentials.password.get().is_empty())
+        .then(|| credentials.password.clone());
+    let mount = if server.protocol == Protocol::Sshfs {
+        mount_sshfs(server).await?
+    } else if let Some(path) = gvfs_path(&server.uri).await {
+        // This mount did not use the supplied credential.
+        password = None;
+        Mount {
             server,
             path: Some(path),
-        });
-    }
-    mount_gvfs(&server, credentials).await?;
-    let path = gvfs_path(&server.uri).await;
-    Ok(Mount { server, path })
+        }
+    } else {
+        if use_keyring && password_protocol && credentials.password.get().is_empty() {
+            credentials.password = keyring::lookup(&server.uri)
+                .await
+                .map_err(|()| keyring_error.to_owned())?;
+        }
+        mount_gvfs(&server, credentials).await?;
+        let path = gvfs_path(&server.uri).await;
+        Mount { server, path }
+    };
+    Ok(Connected {
+        mount,
+        profile,
+        password,
+        keyring_failed: false,
+    })
+}
+
+pub fn is_network_path(path: &Path) -> bool {
+    let conventional = PathBuf::from(format!(
+        "/run/user/{}/gvfs",
+        rustix::process::geteuid().as_raw()
+    ));
+    path.starts_with(conventional)
+        || runtime().is_some_and(|runtime| {
+            path.starts_with(runtime.join("gvfs"))
+                || path.starts_with(runtime.join("hyprfiles-mounts"))
+        })
 }
 
 async fn mount_gvfs(server: &Server, credentials: Credentials) -> Result<(), String> {
-    if credentials.password.get().len() > 240
-        || credentials.domain.len() > 160
-        || credentials.password.get().chars().any(char::is_control)
-        || credentials.domain.chars().any(char::is_control)
-    {
-        return Err("Invalid credentials / Identifiants invalides".into());
-    }
+    validate_credentials(&credentials)?;
     let mut command = Command::new("gio");
     command.env("LC_ALL", "C").arg("mount");
     if credentials.anonymous {
@@ -382,6 +481,8 @@ pub struct NetworkForm {
     pub address: String,
     pub credentials: Credentials,
     pub shares: Option<Vec<String>>,
+    pub remember: bool,
+    pub use_keyring: bool,
 }
 
 impl NetworkForm {
@@ -391,6 +492,21 @@ impl NetworkForm {
             address: String::new(),
             credentials: Credentials::default(),
             shares: None,
+            remember: true,
+            use_keyring: false,
+        }
+    }
+
+    pub fn saved(profile: SavedConnection) -> Self {
+        Self {
+            address: profile.uri,
+            credentials: Credentials {
+                domain: profile.domain,
+                anonymous: profile.anonymous,
+                ..Default::default()
+            },
+            use_keyring: profile.password_saved,
+            ..Self::new(profile.protocol)
         }
     }
 

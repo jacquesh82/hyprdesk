@@ -58,7 +58,7 @@ optdepends=(
   'util-linux: airplane mode (rfkill), removable drives (lsblk)'
   'pacman-contrib: pending updates (checkupdates)'
   'curl: AI services, SmartUI design, sample weather widget'
-  'libsecret: AI services, API keys in the keyring (secret-tool)'
+  'libsecret: AI and HyprFiles credentials in the system keyring (secret-tool)'
   'flatpak: Flatpak application updates'
   'xdg-desktop-portal-hyprland: screen sharing'
   'xdg-desktop-portal: portal frontend, one file dialog for every application'

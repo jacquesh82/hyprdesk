@@ -118,6 +118,18 @@ impl Lang {
                 "Montage actif, chemin local indisponible. Vérifiez le pont FUSE de GVfs."
             }
             "Server address" => "Adresse du serveur",
+            "Remember this connection" => "Mémoriser cette connexion",
+            "Saved connections" => "Connexions mémorisées",
+            "Forget" => "Oublier",
+            "Connection saved; the keyring could not save the password." => {
+                "Connexion mémorisée. Le trousseau n’a pas pu enregistrer le mot de passe."
+            }
+            "The saved password is unavailable. Unlock the keyring or enter the password." => {
+                "Mot de passe mémorisé indisponible. Déverrouillez le trousseau ou saisissez le mot de passe."
+            }
+            "The saved password could not be removed. Unlock the keyring and try again." => {
+                "Le mot de passe n’a pas pu être supprimé. Déverrouillez le trousseau et réessayez."
+            }
             "Guest" => "Invité",
             "Domain (optional)" => "Domaine (facultatif)",
             "Password (if required)" => "Mot de passe (si nécessaire)",
