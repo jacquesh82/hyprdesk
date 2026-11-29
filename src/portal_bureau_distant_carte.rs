@@ -463,6 +463,35 @@ mod tests {
         );
     }
 
+    /// Banc manuel (jamais dans verify.sh) : la carte en vraie fenêtre dans
+    /// un Hyprland imbriqué jetable (`HYPRDESK_ESSAI_CARTE=1`, sinon rien ;
+    /// `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY` et `HYPRLAND_INSTANCE_SIGNATURE`
+    /// de l'imbriqué, jamais ceux de la session), abandonnée au bout de
+    /// `HYPRDESK_ESSAI_CARTE_MS` (6000 par défaut) : la capture se prend
+    /// pendant ce temps. Rien n'est cliqué : la réponse est l'abandon.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "banc : Hyprland imbriqué jetable"]
+    async fn carte_en_vraie_fenetre() {
+        if std::env::var("HYPRDESK_ESSAI_CARTE").as_deref() != Ok("1") {
+            return;
+        }
+        let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+        assert!(
+            !rt.is_empty() && !rt.starts_with("/run/user/"),
+            "XDG_RUNTIME_DIR de la session : banc refusé"
+        );
+        let ms = std::env::var("HYPRDESK_ESSAI_CARTE_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(6000);
+        let fini: Fermeture = Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        });
+        let r = demander(entrée_d_exemple(), fini).await;
+        println!("réponse de la carte : {r:?}");
+        assert_eq!(r, None);
+    }
+
     #[test]
     fn taille_d_exemple_avec_écran_et_reprise() {
         assert_eq!(taille_d_exemple(), bd::taille(bd::DISPONIBLES, true, true));
