@@ -3,7 +3,8 @@
 //! ont reçu par le portail Access — caméra, micro, position —, lu pour
 //! Réglages → Applications (FDO.8, MLG-388) et retirable une à une. Le
 //! frontend (`xdg-desktop-portal`) y écrit la réponse de la carte de
-//! permission ; hyprdesk ne fait que lire et retirer.
+//! permission ; hyprdesk lit et retire, et n'écrit que dans sa propre
+//! table, celle des périphériques USB retenus (MLG-433).
 
 use std::collections::HashMap;
 
@@ -84,6 +85,15 @@ pub fn texte_état(e: &État) -> String {
     }
 }
 
+/// Le libellé d'une permission : celui de son entrée suivie, le nom rangé
+/// d'un périphérique USB retenu (MLG-433), sinon table et identifiant.
+pub fn libellé_de(p: &Permission) -> String {
+    if p.table == crate::portal_usb::TABLE_RETENUE {
+        return crate::portal_usb::libellé_retenu(&p.id, &p.valeurs);
+    }
+    libellé(&p.table, &p.id)
+}
+
 /// Le libellé d'une entrée suivie (clé de traduction), l'identifiant sinon.
 pub fn libellé(table: &str, id: &str) -> String {
     SUIVIES
@@ -141,6 +151,39 @@ pub async fn lire_sur(conn: &zbus::Connection, dest: &str) -> Result<Vec<Permiss
             }
         }
     }
+    // Les périphériques USB retenus par hyprdesk (MLG-433) : une entrée par
+    // périphérique, listée (`List`) puis lue.
+    let table = crate::portal_usb::TABLE_RETENUE;
+    let ids: Vec<String> = match conn
+        .call_method(Some(dest), CHEMIN, Some(INTERFACE), "List", &(table,))
+        .await
+    {
+        Ok(m) => m.body().deserialize().map_err(|e| e.to_string())?,
+        Err(e) if absente(&e) => Vec::new(),
+        Err(e) => {
+            return Err(crate::tr!("magasin de permissions injoignable : {e}", e = e).to_string());
+        }
+    };
+    let mut ids = ids;
+    ids.sort();
+    for id in ids {
+        match conn
+            .call_method(Some(dest), CHEMIN, Some(INTERFACE), "Lookup", &(table, &id))
+            .await
+        {
+            Ok(m) => {
+                let (par_app, _données): (HashMap<String, Vec<String>>, OwnedValue) =
+                    m.body().deserialize().map_err(|e| e.to_string())?;
+                out.extend(permissions_de(table, &id, par_app));
+            }
+            Err(e) if absente(&e) => {}
+            Err(e) => {
+                return Err(
+                    crate::tr!("magasin de permissions injoignable : {e}", e = e).to_string(),
+                );
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -167,6 +210,29 @@ pub async fn valeurs_sur(
         Err(e) if absente(&e) => Ok(None),
         Err(e) => Err(crate::tr!("magasin de permissions injoignable : {e}", e = e).to_string()),
     }
+}
+
+/// Range `valeurs` pour `app` dans l'entrée `table`/`id` du magasin `dest`
+/// (`SetPermission`, l'entrée créée au besoin). Seul le portail Usb s'en
+/// sert (MLG-433), pour sa propre table, après « Se souvenir de ce choix ».
+pub async fn ranger_sur(
+    conn: &zbus::Connection,
+    dest: &str,
+    table: &str,
+    id: &str,
+    app: &str,
+    valeurs: &[String],
+) -> Result<(), String> {
+    conn.call_method(
+        Some(dest),
+        CHEMIN,
+        Some(INTERFACE),
+        "SetPermission",
+        &(table, true, id, app, valeurs),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
 }
 
 /// Les permissions suivies du magasin de la session.
@@ -290,6 +356,36 @@ mod tests {
             }
         }
 
+        fn list(&self, table: String) -> Result<Vec<String>, ErreurMagasin> {
+            if self.panne {
+                return Err(ErreurMagasin::Failed("panne".into()));
+            }
+            Ok(self
+                .tables
+                .lock()
+                .unwrap()
+                .keys()
+                .filter(|(t, _)| *t == table)
+                .map(|(_, id)| id.clone())
+                .collect())
+        }
+
+        fn set_permission(
+            &self,
+            table: String,
+            _create: bool,
+            id: String,
+            app: String,
+            permissions: Vec<String>,
+        ) {
+            self.tables
+                .lock()
+                .unwrap()
+                .entry((table, id))
+                .or_default()
+                .insert(app, permissions);
+        }
+
         fn delete_permission(&self, table: String, id: String, app: String) {
             if let Some(m) = self.tables.lock().unwrap().get_mut(&(table, id)) {
                 m.remove(&app);
@@ -364,6 +460,27 @@ mod tests {
                 .unwrap(),
             None
         );
+        // Un périphérique USB retenu par hyprdesk (MLG-433) : rangé, listé
+        // à la suite avec son nom, retiré.
+        let usb = crate::portal_usb::TABLE_RETENUE;
+        ranger_sur(
+            &conn,
+            &dest,
+            usb,
+            "usb:1209/0001/S1",
+            "org.exemple.Un",
+            &vec(&["yes", "rw", "Carte d'essai"]),
+        )
+        .await
+        .unwrap();
+        let w = lire_sur(&conn, &dest).await.unwrap();
+        assert_eq!(w.len(), 4);
+        let u = &w[3];
+        assert_eq!((u.table.as_str(), u.id.as_str()), (usb, "usb:1209/0001/S1"));
+        assert_eq!(état(u), État::Accordée);
+        assert_eq!(libellé_de(u), "USB, Carte d'essai (lecture et écriture)");
+        retirer_sur(&conn, &dest, u).await.unwrap();
+        assert_eq!(lire_sur(&conn, &dest).await.unwrap().len(), 3);
         retirer_sur(&conn, &dest, &v[1]).await.unwrap();
         let v = lire_sur(&conn, &dest).await.unwrap();
         assert_eq!(v.len(), 2);

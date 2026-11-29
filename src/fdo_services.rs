@@ -281,6 +281,10 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             "Nom et avatar donnés aux applications",
             crate::portal_compte::ACCOUNT,
         ),
+        (
+            "Accès des applications aux périphériques USB",
+            crate::portal_usb::USB,
+        ),
     ] {
         let holder = match filedialog::implementation_du_portail(
             texte.as_deref(),

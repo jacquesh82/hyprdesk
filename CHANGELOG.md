@@ -37,6 +37,18 @@ and this project adheres to
   are listed with the origin “personal”, and can be edited, turned off and
   deleted. `hyprdesk config get|set|unset keys.custom.<combo>` lists, adds and
   removes them; `hyprdesk keys` shows them; `hyprdesk launch <app>` is new.
+- **USB devices, opened only once you allow it** (MLG-433): the
+  `hyprdesk-portal` host now serves the portal's Usb interface. When a
+  sandboxed app (a Flatpak firmware flasher, a 3D printer or board tool)
+  asks to open a USB device, hyprdesk's "Access to a USB device" card opens
+  as a real window attached to the app: the app, the device named from udev
+  (vendor and product), its IDs, whether it wants to read or also write, and
+  one checkbox per device when there are several. "Allow" lets the portal
+  open the device for the app; "Decline", Escape or closing the window give
+  nothing, and Enter alone never allows. "Remember this choice" keeps the
+  grant, so the same request goes through without asking; remembered grants
+  are listed and can be removed in Settings → Applications → Application
+  permissions. `hyprdesk doctor` has an "App access to USB devices" line.
 - **Sharing your name and avatar, only when you say so** (MLG-426): the
   `hyprdesk-portal` host now serves the portal's Account interface. When an
   app asks who you are (to sign what you share, to fill in a profile),

@@ -424,6 +424,33 @@ WebP, BMP, ICO ; 10 Mio au plus). Le journal ne garde que la provenance du
 nom et de l'avatar, jamais leur contenu. Ligne « Nom et avatar donnés aux
 applications » de « Services freedesktop ».
 
+**Accès des applications aux périphériques USB** (cœur, portail Usb ; pas
+un plugin, MLG-433) : le socle `hyprdesk-portal` sert
+`org.freedesktop.impl.portal.Usb` version 1 (`portal_usb_bus::Usb`, logique
+pure `src/portal_usb.rs`), déclaré dans `hyprdesk.portal` et confié à
+hyprdesk (`hyprdesk;gtk` ; gtk ne sert pas Usb, une ligne déjà présente est
+un choix et reste). Le frontend trie ce que l'application peut voir (règles
+`enumerable-devices` de son bac à sable, refus de la table `usb` du
+magasin), puis `AcquireDevices` ouvre la carte « Accès à un périphérique
+USB » (`src/portal_usb_carte.rs`, vraie fenêtre de dialogue rattachée à
+l'application) : l'application, chaque périphérique nommé d'après udev
+(fabricant et produit de la base de données, sinon ce qu'il annonce ; à
+défaut « Périphérique USB 1d6b:0002 »), ses identifiants, l'accès demandé
+(lecture seule, lecture et écriture) et son nœud ; une case par périphérique
+quand ils sont plusieurs ; « Se souvenir de ce choix pour … » ; « Refuser »
+ou « Autoriser ». « Autoriser » rend dans `devices` (`a(sa{sv})`) le
+sous-ensemble coché, avec `writable` ; le frontend ouvre lui-même les nœuds
+(`O_RDONLY` ou `O_RDWR`) et remet les descripteurs par
+`FinishAcquireDevices` : aucun ne passe par hyprdesk. « Refuser », Échap ou
+la fenêtre fermée rendent 1 ; Entrée n'autorise pas. Un accord retenu est
+rangé au magasin de permissions dans la table `hyprdesk-usb` (clé du
+frontend `usb:<fabricant>/<produit>/<série>`, valeurs `yes`, `ro` ou `rw`,
+le nom) : la même demande passe ensuite sans carte, une demande d'écriture
+sur un accord en lecture repose la question. Ces accords sont listés et
+retirables dans Réglages → Applications → Permissions des applications.
+Ligne « Accès des applications aux périphériques USB » de « Services
+freedesktop ».
+
 **Versions et relance du portail** (cœur, MLG-439 ; `src/portal_relance.rs`)
 : chaque interface du socle publie `version`, sous le nom de la spec
 (`#[zbus(property, name = "version")]` : zbus l'écrirait sinon `Version`,

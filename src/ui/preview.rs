@@ -34,9 +34,12 @@ struct Preview {
     /// La carte « Informations personnelles » du portail Account (MLG-426),
     /// pour le compte factice des scènes.
     compte: Option<crate::portal_compte_carte::Carte>,
+    /// La carte « Accès à un périphérique USB » du portail Usb (MLG-433),
+    /// pour deux périphériques factices.
+    usb: Option<crate::portal_usb_carte::Carte>,
 }
 
-const SCENES: [&str; 231] = [
+const SCENES: [&str; 232] = [
     "desktop",
     "typography",
     "icons",
@@ -81,6 +84,7 @@ const SCENES: [&str; 231] = [
     "impression-sans-cups",
     "lanceur",
     "compte",
+    "usb",
     "notifications",
     // Résumé du Silence (HIG PAT-20).
     "notifications-resume",
@@ -794,6 +798,7 @@ impl Preview {
             impression: None,
             lanceur: None,
             compte: None,
+            usb: None,
         };
         if scene != 0 {
             preview.set_scene();
@@ -1789,6 +1794,18 @@ impl Preview {
                 },
                 demo::USER,
             )
+        });
+        // La carte « Accès à un périphérique USB » (MLG-433) : deux
+        // périphériques factices, jamais ceux du poste.
+        self.usb = (SCENES[self.scene] == "usb").then(|| {
+            let th = &self.app.cfg.general.theme;
+            crate::portal_usb_carte::exemple(crate::portal_carte::Look {
+                fg: th.fg,
+                bg: th.bg,
+                accent: th.accent,
+                font: self.app.font,
+                title_font: self.app.title_font(),
+            })
         });
         // La boîte « Forcer à quitter » n'appartient qu'à ses scènes (HIG ENT-10) :
         // quatre applications, l'active en tête ; armée dans la seconde.
@@ -5257,6 +5274,30 @@ impl Preview {
                 cible: Some(String::new()),
                 ..Default::default()
             });
+            let edge = self.app.cfg.general.theme.fg;
+            layers.push(
+                container(
+                    container(c.vue().map(|_| Msg::Noop))
+                        .width(w as f32)
+                        .height(h as f32)
+                        .style(move |_| container::Style {
+                            border: iced::Border::default()
+                                .rounded(12)
+                                .width(1)
+                                .color(iced::Color::from_rgba8(edge.0, edge.1, edge.2, 0.25)),
+                            ..Default::default()
+                        })
+                        .clip(true),
+                )
+                .center(Length::Fill)
+                .into(),
+            );
+        }
+        if let Some(c) = &self.usb {
+            let (w, h) = crate::portal_usb::taille(
+                crate::portal_usb_carte::périphériques_d_exemple().len(),
+                true,
+            );
             let edge = self.app.cfg.general.theme.fg;
             layers.push(
                 container(

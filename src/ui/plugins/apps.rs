@@ -378,7 +378,7 @@ impl App {
                             let ligne = crate::tr!(
                                 "{a} — {quoi} : {etat}",
                                 a = nom,
-                                quoi = ps::libellé(&p.table, &p.id),
+                                quoi = ps::libellé_de(p),
                                 etat = ps::texte_état(&ps::état(p))
                             );
                             liste = liste.push(

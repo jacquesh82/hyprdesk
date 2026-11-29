@@ -80,6 +80,7 @@ pub const VERSIONS: &[(&str, u32)] = &[
         crate::portal_lanceur::VERSION,
     ),
     (crate::portal_compte::ACCOUNT, crate::portal_compte::VERSION),
+    (crate::portal_usb::USB, crate::portal_usb::VERSION),
     (SESSION, 1),
 ];
 
@@ -369,7 +370,8 @@ pub async fn fermer_session(conn: &Connection, chemin: &ObjectPath<'_>) -> zbus:
 /// portail les appelle : Wallpaper (FDO.5, MLG-385), Inhibit (FDO.6,
 /// MLG-386), Background (FDO.7), Access et AppChooser (FDO.8, MLG-388),
 /// Screenshot (FDO.30, MLG-427), Print (FDO.28, MLG-425), DynamicLauncher
-/// (FDO.33, MLG-430), Account (FDO.29, MLG-426), et le dialogue
+/// (FDO.33, MLG-430), Account (FDO.29, MLG-426), Usb (FDO.36, MLG-433),
+/// et le dialogue
 /// de fichiers (MLG-380), dont
 /// chaque appel passe à la carte du démon, à gtk sans elle. Chacune publie
 /// `version` ([`VERSIONS`]).
@@ -406,6 +408,9 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
     let r10 = serveur
         .at(OBJECT_PATH, crate::portal_compte_bus::Comptes::default())
         .await;
+    let r11 = serveur
+        .at(OBJECT_PATH, crate::portal_usb_bus::Usb::default())
+        .await;
     if r1.is_err()
         || r2.is_err()
         || r3.is_err()
@@ -416,9 +421,10 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
         || r8.is_err()
         || r9.is_err()
         || r10.is_err()
+        || r11.is_err()
     {
         return Err(format!(
-            "wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?} / globalshortcuts {:?} / print {:?} / dynamiclauncher {:?} / account {:?}",
+            "wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?} / globalshortcuts {:?} / print {:?} / dynamiclauncher {:?} / account {:?} / usb {:?}",
             r1.err(),
             r2.err(),
             r3.err(),
@@ -428,7 +434,8 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
             r7.err(),
             r8.err(),
             r9.err(),
-            r10.err()
+            r10.err(),
+            r11.err()
         ));
     }
     crate::filechooser::bus::servir_au_socle(conn)
@@ -458,7 +465,7 @@ pub async fn service() -> ExitCode {
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser, screenshot, globalshortcuts, print, dynamiclauncher, account"
+                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser, screenshot, globalshortcuts, print, dynamiclauncher, account, usb"
             );
         }
         Ok(RequestNameReply::InQueue) => {
@@ -2756,6 +2763,7 @@ mod tests {
         assert_eq!(version_de(crate::portal_appchooser::APP_CHOOSER), 1);
         assert_eq!(version_de(crate::portal_lanceur::DYNAMIC_LAUNCHER), 1);
         assert_eq!(version_de(crate::portal_compte::ACCOUNT), 1);
+        assert_eq!(version_de(crate::portal_usb::USB), 1);
         // Une session : Session et Inhibit à son chemin.
         let handle = ObjectPath::try_from("/org/freedesktop/portal/desktop/request/1_2/t").unwrap();
         let chemin = chemin_session(&handle, 7).unwrap();

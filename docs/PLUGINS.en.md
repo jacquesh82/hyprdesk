@@ -390,6 +390,31 @@ most 10 MiB). The log only keeps where the name and avatar came from, never
 their content. "Name and avatar shared with apps" line in "Freedesktop
 services".
 
+**App access to USB devices** (core, Usb portal; not a plugin, MLG-433):
+the `hyprdesk-portal` host serves `org.freedesktop.impl.portal.Usb`
+version 1 (`portal_usb_bus::Usb`, pure logic in `src/portal_usb.rs`),
+declared in `hyprdesk.portal` and given to hyprdesk (`hyprdesk;gtk`; gtk
+does not serve Usb, a line already there is a choice and stays). The
+frontend sorts out what the app may see (the `enumerable-devices` rules of
+its sandbox, refusals in the store's `usb` table), then `AcquireDevices`
+opens the "Access to a USB device" card (`src/portal_usb_carte.rs`, a real
+dialog window attached to the app): the app, each device named from udev
+(vendor and product from the hardware database, otherwise what the device
+reports; failing that "USB device 1d6b:0002"), its IDs, the access asked for
+(read only, read and write) and its node; one checkbox per device when
+there are several; "Remember this choice for …"; "Decline" or "Allow".
+"Allow" returns the checked subset in `devices` (`a(sa{sv})`), with
+`writable`; the frontend opens the nodes itself (`O_RDONLY` or `O_RDWR`)
+and hands the descriptors over with `FinishAcquireDevices`: none goes
+through hyprdesk. "Decline", Escape or closing the window return 1; Enter
+does not allow. A remembered grant is kept in the permission store, table
+`hyprdesk-usb` (the frontend's key `usb:<vendor>/<product>/<serial>`,
+values `yes`, `ro` or `rw`, the name): the same request then goes through
+without the card, a write request on a read-only grant asks again. These
+grants are listed and can be removed in Settings → Applications →
+Application permissions. "App access to USB devices" line in "Freedesktop
+services".
+
 **Portal versions and restarts** (core, MLG-439; `src/portal_relance.rs`):
 every interface of the host publishes `version`, under the specification's
 name (`#[zbus(property, name = "version")]`: zbus would otherwise write

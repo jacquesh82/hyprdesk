@@ -63,8 +63,9 @@ const QT_PORTAL: &str = "xdgdesktopportal";
 /// contenu du fichier système (`assets/hyprdesk-portals.conf`, dont un test
 /// garantit l'égalité) : le partage d'écran reste à hyprland ; la capture
 /// d'écran et les raccourcis globaux vont à hyprdesk, hyprland en repli ;
-/// l'impression (MLG-425), l'ajout d'un lanceur (MLG-430) et le partage du
-/// nom et de l'avatar (MLG-426) à hyprdesk, gtk en repli ; le reste à gtk. Sert de base quand le fichier système n'est pas encore posé.
+/// l'impression (MLG-425), l'ajout d'un lanceur (MLG-430), le partage du
+/// nom et de l'avatar (MLG-426) et l'accès aux périphériques USB (MLG-433)
+/// à hyprdesk, gtk en repli ; le reste à gtk. Sert de base quand le fichier système n'est pas encore posé.
 const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk (MLG-382) : le partage
 # d'écran reste à hyprland ; le reste à gtk, dialogue de fichiers compris (le
 # choix de Réglages → Applications écrit la copie de l'utilisateur,
@@ -73,7 +74,8 @@ const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk 
 # veille (MLG-386), l'arrière-plan des applications (MLG-387), les
 # permissions et le choix d'application (MLG-388), l'impression (MLG-425),
 # l'ajout d'un lanceur d'application (MLG-430), le partage du nom et de
-# l'avatar (MLG-426), gtk en repli ; la capture d'écran et la pipette (MLG-427), les raccourcis
+# l'avatar (MLG-426), l'accès aux périphériques USB (MLG-433), gtk en repli
+# (il ne sert pas Usb) ; la capture d'écran et la pipette (MLG-427), les raccourcis
 # globaux des applications (MLG-431), hyprland en repli.
 [preferred]
 default=gtk
@@ -88,6 +90,7 @@ org.freedesktop.impl.portal.AppChooser=hyprdesk;gtk
 org.freedesktop.impl.portal.Print=hyprdesk;gtk
 org.freedesktop.impl.portal.DynamicLauncher=hyprdesk;gtk
 org.freedesktop.impl.portal.Account=hyprdesk;gtk
+org.freedesktop.impl.portal.Usb=hyprdesk;gtk
 ";
 
 /// Fichiers de drapeaux (`~/.config/<fichier>`) et programmes qui les lisent.
@@ -713,9 +716,10 @@ pub fn portals_conf(base: &str, b: Backend) -> String {
 /// `hyprdesk-portal`) et qu'il prend par défaut (MLG-419) : le fond d'écran
 /// (MLG-385), l'inhibition de veille (MLG-386), les permissions et le choix
 /// d'application (MLG-388), l'impression (MLG-425), l'ajout d'un lanceur
-/// (MLG-430), le partage du nom et de l'avatar (MLG-426). gtk en repli, si
-/// `hyprdesk.portal` n'est pas posé.
-pub const SERVED: [&str; 7] = [
+/// (MLG-430), le partage du nom et de l'avatar (MLG-426), l'accès aux
+/// périphériques USB (MLG-433 ; gtk ne le sert pas : personne sans
+/// hyprdesk). gtk en repli, si `hyprdesk.portal` n'est pas posé.
+pub const SERVED: [&str; 8] = [
     crate::portal_socle::WALLPAPER,
     crate::portal_socle::INHIBIT,
     crate::portal_access::ACCESS,
@@ -723,6 +727,7 @@ pub const SERVED: [&str; 7] = [
     crate::portal_impression::PRINT,
     crate::portal_lanceur::DYNAMIC_LAUNCHER,
     crate::portal_compte::ACCOUNT,
+    crate::portal_usb::USB,
 ];
 
 /// Valeur des lignes de [`SERVED`].
@@ -1919,6 +1924,8 @@ mod tests {
         let dl = crate::portal_lanceur::DYNAMIC_LAUNCHER;
         // Le partage du nom et de l'avatar (MLG-426) : gtk en repli aussi.
         let ac = crate::portal_compte::ACCOUNT;
+        // L'accès aux périphériques USB (MLG-433) : de même.
+        let us = crate::portal_usb::USB;
         // La capture d'écran (MLG-427) : hyprland en repli.
         let s = crate::portal_screenshot::SCREENSHOT;
         // Les raccourcis globaux (MLG-431) : hyprland en repli aussi.
@@ -1926,7 +1933,7 @@ mod tests {
         assert_eq!(
             c,
             format!(
-                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\n{pr}=hyprdesk;gtk\n{dl}=hyprdesk;gtk\n{ac}=hyprdesk;gtk\n{s}=hyprdesk;hyprland\n{g}=hyprdesk;hyprland\ndefault=hyprland;gtk\n"
+                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\n{pr}=hyprdesk;gtk\n{dl}=hyprdesk;gtk\n{ac}=hyprdesk;gtk\n{us}=hyprdesk;gtk\n{s}=hyprdesk;hyprland\n{g}=hyprdesk;hyprland\ndefault=hyprland;gtk\n"
             )
         );
         // La copie de hyprdesk d'avant MLG-431 (celle du poste : raccourcis
@@ -2049,6 +2056,10 @@ mod tests {
         );
         assert_eq!(
             ini_get(&t, "preferred", crate::portal_compte::ACCOUNT).as_deref(),
+            Some("hyprdesk;gtk")
+        );
+        assert_eq!(
+            ini_get(&t, "preferred", crate::portal_usb::USB).as_deref(),
             Some("hyprdesk;gtk")
         );
         assert_eq!(chosen_in_conf(&t).as_deref(), Some("hyprdesk;gtk"));
