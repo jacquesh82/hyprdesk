@@ -105,6 +105,8 @@ pub struct Settings {
     pub favorites: Vec<Vec<u8>>,
     pub smart: Vec<SavedSearch>,
     pub tags: Vec<crate::metadata::Tag>,
+    pub plugins: crate::plugins::Plugins,
+    pub tour_seen: bool,
 }
 
 impl Default for Settings {
@@ -129,6 +131,8 @@ impl Default for Settings {
             favorites: Vec::new(),
             smart: Vec::new(),
             tags: Vec::new(),
+            plugins: crate::plugins::Plugins::default(),
+            tour_seen: false,
         }
     }
 }
@@ -154,6 +158,8 @@ pub struct SavedSearch {
     pub name: String,
     pub root: Vec<u8>,
     pub query: String,
+    #[serde(default)]
+    pub backend: crate::plugins::SearchBackend,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

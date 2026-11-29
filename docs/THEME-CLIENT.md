@@ -184,3 +184,10 @@ dans les Réglages, ne pas y déclarer de cible.
 - Essais : lecture d'un `palette.json` de test, et changement de révision
   publié **par renommage** (fichier temporaire puis `rename`), comme le fait
   le moteur.
+
+
+## 9. Préférences du bureau et SmartUI
+
+Le démon Hyprdesk publie `desktop.json` à côté de `palette.json`. Le schéma 1 indique le thème d’icônes, l’activation de SmartUI, la police et l’échelle choisies, la langue, la commande du terminal sous forme d’arguments et le socket de l’index `:f`. Les préférences sont lues via `hyprdesk_theme_client::desktop::Preferences`. La commande `hyprdesk desktop-context` affiche ces préférences et l’option `--publish` publie le fichier à partir de la configuration courante.
+
+Scout surveille les remplacements de `desktop.json` et les icônes validées dans `$XDG_DATA_HOME/icons/hyprdesk-smartui/scalable/apps`. Les noms d’icônes partagent la même normalisation que le bureau Hyprdesk. La lecture de SmartUI réutilise les icônes existantes. Scout suit aussi `design.typography` et les slots de couleurs publiés par le moteur de thème.

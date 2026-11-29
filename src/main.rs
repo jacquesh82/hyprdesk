@@ -726,6 +726,7 @@ fn index_cli(args: &[String]) -> ExitCode {
                 limit,
                 kinds: None,
                 cat: None,
+                root: None,
             }) {
                 Ok(Reply::Hits { hits, .. }) => {
                     if json {
@@ -2181,6 +2182,28 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
+        }
+        "desktop-context" if args.len() <= 2 => {
+            let result = (|| -> anyhow::Result<()> {
+                let config = config::lua::load_file(&config_path)
+                    .map_err(anyhow::Error::msg)?
+                    .config;
+                let preferences = hyprdesk::desktop_context::preferences(&config.general);
+                match args.get(1).map(String::as_str) {
+                    None => println!("{}", serde_json::to_string_pretty(&preferences)?),
+                    Some("--publish") => hyprdesk::desktop_context::publish(
+                        &hyprdesk_theme_client::desktop::published_path(),
+                        &preferences,
+                    )?,
+                    Some(other) => anyhow::bail!("desktop-context: {other}"),
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
         }
         "browse" if args.len() <= 2 => {
             let path = args

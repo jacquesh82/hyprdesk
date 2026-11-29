@@ -8,7 +8,9 @@ url='https://github.com/jacquesh82/hyprdesk'
 license=('GPL-3.0-or-later' 'OFL-1.1')
 depends=('glibc' 'gcc-libs' 'coreutils' 'xdg-utils' 'wayland' 'libxkbcommon' 'vulkan-icd-loader')
 makedepends=('cargo' 'git')
-optdepends=('vulkan-driver: WGPU Vulkan renderer' 'libglvnd: EGL fallback' 'xdg-terminal-exec: open a terminal' 'poppler: PDF Quick Look')
+optdepends=('vulkan-driver: WGPU Vulkan renderer' 'libglvnd: EGL fallback' 'xdg-terminal-exec: open a terminal'  'poppler: PDF Quick Look'
+            'gvfs-smb: SMB plugin' 'gvfs-nfs: NFS plugin'
+            'gvfs-dnssd: WebDAV plugin' 'sshfs: SSHFS plugin')
 provides=('hyprfiles')
 conflicts=('hyprdesk' 'hyprfiles')
 

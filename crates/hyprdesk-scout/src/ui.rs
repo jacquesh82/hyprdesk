@@ -8,16 +8,18 @@ use crate::{
         grid_pitch, list_pitch, visible,
     },
     config::Appearance,
+    filename::Filename,
     locale::Lang,
     model::{
         Entry, Kind, Mode, Place, Sort, byte_size, date, decode_path, display_name, valid_name,
     },
     operations::{Collision, Operation},
+    plugins::{Protocol, SearchBackend},
     preview::{self, Preview},
     theme::{Design, fill, mix},
 };
 use iced::{
-    Alignment, Border, Color, ContentFit, Element, Fill, Font, Radians, Rotation, alignment, font,
+    Alignment, Border, Color, ContentFit, Element, Fill, Radians, Rotation, alignment,
     widget::{
         self, Space, button, column, container, mouse_area, opaque, row, scrollable, sensor,
         slider, stack, svg, text, text_input, toggler, tooltip,
@@ -62,24 +64,27 @@ impl<'a> Ui<'a> {
     }
 
     fn size(self) -> f32 {
-        self.app.settings.text_size
+        self.design.typography.body_size
     }
 
     fn caption(self, value: impl widget::text::IntoFragment<'a>) -> widget::Text<'a> {
         text(value)
-            .size((self.size() - 2.).max(11.))
+            .size(self.design.typography.caption_size)
+            .font(self.design.typography.body)
             .color(self.design.muted)
     }
 
     fn body(self, value: impl widget::text::IntoFragment<'a>) -> widget::Text<'a> {
-        text(value).size(self.size()).color(self.design.ink)
+        text(value)
+            .size(self.size())
+            .font(self.design.typography.body)
+            .color(self.design.ink)
     }
 
     fn heading(self, value: impl widget::text::IntoFragment<'a>) -> widget::Text<'a> {
-        self.body(value).size(self.size() + 3.).font(Font {
-            weight: font::Weight::Semibold,
-            ..Font::with_name("Mindlog")
-        })
+        self.body(value)
+            .size(self.design.typography.title_size)
+            .font(self.design.typography.title)
     }
 
     fn panel(
@@ -425,7 +430,11 @@ impl<'a> Ui<'a> {
             groups = groups.push(self.group("Smart folders", 2, browser.sidebar_sections[2]));
             if browser.sidebar_sections[2] {
                 for (index, saved) in self.app.settings.smart.iter().enumerate() {
-                    let route = Route::Search(decode_path(saved.root.clone()), saved.query.clone());
+                    let route = Route::Search(
+                        decode_path(saved.root.clone()),
+                        saved.query.clone(),
+                        saved.backend,
+                    );
                     groups = groups.push(self.location(
                         saved.name.clone(),
                         "search",
@@ -442,7 +451,11 @@ impl<'a> Ui<'a> {
                 for tag in &self.app.settings.tags {
                     let color = tag_color(&tag.color, self.design.accent);
                     let query = format!("tag:\"{}\"", tag.name);
-                    let route = Route::Search(self.app.roots.home.clone(), query.clone());
+                    let route = Route::Search(
+                        self.app.roots.home.clone(),
+                        query.clone(),
+                        SearchBackend::Direct,
+                    );
                     let active = matches!(tab.place(), Place::Search { query: current, .. } if *current == query);
                     let item = self
                         .button(
@@ -461,6 +474,23 @@ impl<'a> Ui<'a> {
                             .on_right_press(self.act(Action::RenameTag(tag.id.clone()))),
                     );
                 }
+            }
+        }
+        if !self.app.settings.plugins.network.is_empty() || !self.app.mounts.is_empty() {
+            groups = groups.push(self.group("Network", 4, browser.sidebar_sections[4]));
+            if browser.sidebar_sections[4] {
+                for mount in &self.app.mounts {
+                    if let Some(path) = &mount.path {
+                        groups = groups.push(self.location(
+                            mount.server.uri.clone(),
+                            "disk",
+                            Route::Local(path.clone()),
+                            tab,
+                            None,
+                        ));
+                    }
+                }
+                groups = groups.push(self.control("Manage connections", Action::Plugins));
             }
         }
         let rail = column![
@@ -499,10 +529,8 @@ impl<'a> Ui<'a> {
     fn group(self, title: &'static str, index: usize, open: bool) -> El<'a> {
         self.button(
             row![
-                self.caption(self.tr_label(title)).font(Font {
-                    weight: font::Weight::Semibold,
-                    ..Font::with_name("Mindlog")
-                }),
+                self.caption(self.tr_label(title))
+                    .font(self.design.typography.title),
                 Space::new().width(Fill),
                 glyph(
                     if open { "down" } else { "chevron" },
@@ -518,6 +546,24 @@ impl<'a> Ui<'a> {
         .into()
     }
 
+    fn location_icon(self, glyph_name: &'static str) -> El<'a> {
+        let name = match glyph_name {
+            "home" => "user-home",
+            "folder" => "folder",
+            "trash" => "user-trash",
+            "disk" => "drive-harddisk",
+            _ => "",
+        };
+        if let Some(handle) = self.app.desktop.icon(name) {
+            return widget::image(handle.clone())
+                .width(16)
+                .height(16)
+                .content_fit(ContentFit::Contain)
+                .into();
+        }
+        glyph(glyph_name, 16., self.design.accent)
+    }
+
     fn location(
         self,
         label: String,
@@ -529,12 +575,9 @@ impl<'a> Ui<'a> {
         let active = tab.place() == &Place::from(route.clone());
         let main = self
             .button(
-                row![
-                    glyph(icon, 16., self.design.accent),
-                    one_line(label, self.size())
-                ]
-                .spacing(9)
-                .align_y(Alignment::Center),
+                row![self.location_icon(icon), one_line(label, self.size())]
+                    .spacing(9)
+                    .align_y(Alignment::Center),
                 Some(Action::Navigate(route)),
                 active,
             )
@@ -571,7 +614,14 @@ impl<'a> Ui<'a> {
         let header = row![
             control,
             Space::new().width(Fill),
-            self.caption(self.lang.mode(tab.mode)),
+            self.caption(match tab.place() {
+                Place::Search {
+                    backend: SearchBackend::Indexed,
+                    ..
+                } => self.tr_label("Hyprdesk index"),
+                Place::Search { .. } => self.tr_label("Direct search"),
+                _ => self.lang.mode(tab.mode),
+            }),
         ]
         .align_y(Alignment::Center)
         .spacing(6)
@@ -732,7 +782,7 @@ impl<'a> Ui<'a> {
         if let Some(hint) = self.slot_hint(slot) {
             return hint;
         }
-        let pitch = list_pitch(&self.app.settings);
+        let pitch = list_pitch(self.size());
         let range = visible(
             slot.entries.len(),
             pitch,
@@ -744,10 +794,10 @@ impl<'a> Ui<'a> {
         let dates = !compact && slot.scroll.width >= 580.;
         for i in range.clone() {
             let entry = &slot.entries[i];
-            let icon = file_icon(entry.kind, 21.);
+            let icon = self.file_icon(Some(entry), 21.);
             let title = row![
                 icon,
-                one_line(entry.label.as_str(), self.size()).width(Fill),
+                self.filename(&entry.label),
                 if entry.link {
                     self.caption("↗")
                 } else {
@@ -803,6 +853,28 @@ impl<'a> Ui<'a> {
             scroller
         ]
         .height(Fill)
+        .into()
+    }
+
+    fn filename(self, name: &'a str) -> El<'a> {
+        tooltip(
+            Element::new(Filename::new(
+                name,
+                self.design.typography.body,
+                self.size(),
+                self.design.ink,
+            )),
+            self.panel(
+                self.body(name).wrapping(text::Wrapping::WordOrGlyph),
+                self.design.raised,
+                7.,
+            )
+            .max_width(460)
+            .padding([5, 8]),
+            tooltip::Position::FollowCursor,
+        )
+        .delay(std::time::Duration::from_millis(750))
+        .padding(0)
         .into()
     }
 
@@ -983,6 +1055,18 @@ impl<'a> Ui<'a> {
         container(card).padding([1, 3])
     }
 
+    fn file_icon(self, entry: Option<&Entry>, edge: f32) -> El<'a> {
+        let name = entry.map_or(crate::desktop::QUICK_LOOK_ID, crate::desktop::icon_name);
+        if let Some(handle) = self.app.desktop.icon(name) {
+            return widget::image(handle.clone())
+                .width(edge)
+                .height(edge)
+                .content_fit(ContentFit::Contain)
+                .into();
+        }
+        file_icon(entry.map_or(Kind::File, |entry| entry.kind), edge)
+    }
+
     fn thumbnail(self, entry: &Entry, mode: Mode, edge: f32) -> El<'a> {
         let key = preview::Key::new(entry, thumb_edge(mode, self.app.settings.icon_size));
         if let Some(handle) = self.app.thumbnails.get(&key) {
@@ -999,7 +1083,7 @@ impl<'a> Ui<'a> {
             .clip(true)
             .into()
         } else {
-            let art = file_icon(entry.kind, edge);
+            let art = self.file_icon(Some(entry), edge);
             if entry.link {
                 stack![
                     art,
@@ -1205,7 +1289,7 @@ impl<'a> Ui<'a> {
                 body = body.push(
                     text(content.as_str())
                         .size(self.size())
-                        .font(Font::MONOSPACE)
+                        .font(self.design.typography.mono)
                         .wrapping(text::Wrapping::WordOrGlyph),
                 );
                 scrollable(container(body).width(Fill).padding(15))
@@ -1226,7 +1310,7 @@ impl<'a> Ui<'a> {
             }
             Ok(Preview::Link(path)) => container(
                 column![
-                    file_icon(entry.kind, 72.),
+                    self.file_icon(Some(entry), 72.),
                     self.heading(self.tr_label("Link target")),
                     self.body(path.display().to_string()),
                 ]
@@ -1238,7 +1322,7 @@ impl<'a> Ui<'a> {
             .into(),
             Ok(Preview::Details) => {
                 let mut body = column![
-                    file_icon(entry.kind, 82.),
+                    self.file_icon(Some(entry), 82.),
                     self.heading(entry.label.as_str()),
                     self.caption(self.lang.kind(entry.kind)),
                 ]
@@ -1254,7 +1338,7 @@ impl<'a> Ui<'a> {
             }
             Err(error) => container(
                 column![
-                    file_icon(entry.kind, 64.),
+                    self.file_icon(Some(entry), 64.),
                     self.heading(self.tr_label("Preview unavailable")),
                     self.caption(error.as_str()),
                 ]
@@ -1460,7 +1544,7 @@ impl<'a> Ui<'a> {
         }
         controls = controls.push(self.control("Fullscreen", Action::Fullscreen));
         let header = row![
-            file_icon(entry.map_or(Kind::File, |e| e.kind), 29.),
+            self.file_icon(entry, 29.),
             column![
                 one_line(title, self.size() + 3.),
                 self.caption(entry.map_or_else(String::new, |e| {
@@ -1507,6 +1591,19 @@ impl<'a> Ui<'a> {
                 content = content.push(self.settings());
                 "Settings"
             }
+            Dialog::Plugins => {
+                content = content.push(self.plugins(browser));
+                "Plugins"
+            }
+            Dialog::Connect(form) => {
+                content = content.push(self.connection(browser, form));
+                "Connect to server"
+            }
+            Dialog::Tour(step) => {
+                content = content.push(self.tour(*step));
+                "Guided tour"
+            }
+
             Dialog::Palette(value) => {
                 content = content.push(
                     text_input(self.tr_label("Search actions"), value)
@@ -1830,6 +1927,8 @@ impl<'a> Ui<'a> {
                 ("Tags", Action::Tags),
                 ("Command palette", Action::Palette),
                 ("Settings", Action::Settings),
+                ("Plugins", Action::Plugins),
+                ("Guided tour", Action::Tour),
             ]);
             if !browser.pane().closed.is_empty() {
                 actions.push(("Reopen closed tab", Action::ReopenTab));
@@ -1937,6 +2036,232 @@ impl<'a> Ui<'a> {
         jobs.into()
     }
 
+    fn plugins(self, browser: &'a Browser) -> El<'a> {
+        let plugins = &self.app.settings.plugins;
+        let mut controls = column![
+            self.heading(self.tr_label("Search")),
+            toggler(plugins.index)
+                .label(self.tr_label("Hyprdesk index (:f)"))
+                .on_toggle(move |value| self.act(Action::IndexEnabled(value)))
+                .text_size(self.size()),
+            self.caption(self.tr_label("Default search engine")),
+            row![
+                self.button(
+                    self.body(self.tr_label("Direct search")),
+                    Some(Action::SearchBackend(SearchBackend::Direct)),
+                    plugins.search == SearchBackend::Direct || !plugins.index
+                ),
+                self.button(
+                    self.body(self.tr_label("Hyprdesk index")),
+                    plugins
+                        .index
+                        .then_some(Action::SearchBackend(SearchBackend::Indexed)),
+                    plugins.index && plugins.search == SearchBackend::Indexed
+                ),
+            ]
+            .spacing(5),
+            self.caption(
+                self.tr_label("Use :f or :local to select an engine for a single search.")
+            ),
+            self.rule(),
+            self.heading(self.tr_label("Network")),
+        ]
+        .spacing(9)
+        .width(Fill);
+        let busy = self.app.network_busy();
+        for protocol in Protocol::ALL {
+            let enabled = plugins.network.contains(&protocol);
+            let available = self.app.network_ready.contains(&protocol);
+            let state = if available {
+                self.tr_label("Available").into()
+            } else {
+                format!("{} {}", self.tr_label("Requires"), protocol.packages())
+            };
+            let card = row![
+                column![
+                    toggler(enabled)
+                        .label(protocol.title())
+                        .text_size(self.size())
+                        .on_toggle(
+                            move |enabled| self.act(Action::NetworkEnabled(protocol, enabled))
+                        ),
+                    self.caption(state),
+                ]
+                .spacing(3)
+                .width(Fill),
+                self.button(
+                    self.body(self.tr_label("Connect")),
+                    (enabled && available && !busy).then_some(Action::Connect(protocol)),
+                    false
+                ),
+            ]
+            .spacing(9)
+            .align_y(Alignment::Center);
+            controls = controls.push(
+                self.panel(card, self.design.surface, 8.)
+                    .padding(9)
+                    .width(Fill),
+            );
+        }
+        for mount in &self.app.mounts {
+            let browse = mount
+                .path
+                .as_ref()
+                .map(|path| Action::Navigate(Route::Local(path.clone())));
+            let line = row![
+                self.button(self.body(mount.server.uri.as_str()), browse, false)
+                    .width(Fill),
+                self.button(
+                    self.body(self.tr_label("Disconnect")),
+                    (!busy).then(|| Action::Disconnect(mount.server.uri.clone())),
+                    false
+                ),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
+            controls = controls.push(line);
+        }
+        if busy {
+            controls = controls.push(self.control("Cancel connection", Action::CancelConnection));
+        }
+        if let Some(status) = &browser.status {
+            controls = controls.push(self.body(status));
+        }
+        controls.into()
+    }
+
+    fn connection(self, browser: &'a Browser, form: &'a crate::network::NetworkForm) -> El<'a> {
+        let protocol = form.protocol;
+        let mut content = column![
+            self.heading(protocol.title()),
+            self.caption(self.tr_label("Server address")),
+            text_input(protocol.example(), &form.address)
+                .id(input_id(self.id, "server"))
+                .on_input(move |value| self.act(Action::ConnectAddress(value)))
+                .on_submit(self.act(Action::SubmitConnection))
+                .padding(8)
+                .size(self.size())
+                .font(self.design.typography.body),
+        ]
+        .spacing(8)
+        .width(Fill);
+        if protocol == Protocol::Smb {
+            content = content.push(
+                toggler(form.credentials.anonymous)
+                    .label(self.tr_label("Guest"))
+                    .on_toggle(move |value| self.act(Action::ConnectGuest(value)))
+                    .text_size(self.size()),
+            );
+            if !form.credentials.anonymous {
+                content = content.push(
+                    text_input(self.tr_label("Domain (optional)"), &form.credentials.domain)
+                        .on_input(move |value| self.act(Action::ConnectDomain(value)))
+                        .padding(8)
+                        .size(self.size())
+                        .font(self.design.typography.body),
+                );
+            }
+        }
+        if matches!(protocol, Protocol::Smb | Protocol::WebDav) && !form.credentials.anonymous {
+            content = content.push(
+                text_input(
+                    self.tr_label("Password (if required)"),
+                    form.credentials.password.get(),
+                )
+                .on_input(move |password| {
+                    self.act(Action::ConnectPassword(crate::backend::Password::new(
+                        password,
+                    )))
+                })
+                .on_submit(self.act(Action::SubmitConnection))
+                .padding(8)
+                .size(self.size())
+                .secure(true)
+                .font(self.design.typography.body),
+            );
+        }
+        if protocol == Protocol::Sshfs {
+            content = content
+                .push(self.caption(self.tr_label("SSHFS uses your SSH agent and known_hosts.")));
+        }
+        if protocol == Protocol::WebDav {
+            content = content
+                .push(self.caption(self.tr_label("Use davs:// for an encrypted connection.")));
+        }
+        let busy = self.app.network_busy();
+        content = content.push(if busy {
+            self.control("Cancel connection", Action::CancelConnection)
+        } else {
+            self.button(
+                self.body(self.tr_label("Connect")),
+                (!form.address.trim().is_empty()).then_some(Action::SubmitConnection),
+                true,
+            )
+        });
+        if busy {
+            content = content.push(self.caption(self.tr_label("Connecting…")));
+        }
+        if let Some(status) = &browser.status {
+            content = content.push(self.body(status));
+        }
+        content.into()
+    }
+
+    fn tour(self, step: usize) -> El<'a> {
+        let steps = crate::tour::STEPS;
+        let current = &steps[step];
+        let mut keys = column![].spacing(7);
+        for (keys_label, action) in current.shortcuts {
+            keys = keys.push(
+                row![
+                    self.panel(
+                        self.caption(self.tr_label(keys_label))
+                            .font(self.design.typography.mono),
+                        self.design.background,
+                        5.
+                    )
+                    .padding([3, 8]),
+                    self.body(self.tr_label(action)),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
+        let end = step + 1 == steps.len();
+        column![
+            row![
+                glyph(current.icon, 27., self.design.accent),
+                self.heading(self.tr_label(current.title)),
+                Space::new().width(Fill),
+                self.caption(format!("{} / {}", step + 1, steps.len())),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+            self.body(self.tr_label(current.description)),
+            keys,
+            self.rule(),
+            row![
+                self.control("Skip tour", Action::TourFinish),
+                Space::new().width(Fill),
+                self.button(
+                    self.body(self.tr_label("Back")),
+                    (step > 0).then_some(Action::TourBack),
+                    false
+                ),
+                self.button(
+                    self.body(self.tr_label(if end { "Finish" } else { "Continue" })),
+                    Some(Action::TourNext),
+                    true
+                ),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(14)
+        .width(Fill)
+        .into()
+    }
+
     fn settings(self) -> El<'a> {
         let settings = &self.app.settings;
         let mut appearances = row![].spacing(5);
@@ -1997,6 +2322,11 @@ impl<'a> Ui<'a> {
                 Action::InspectorWidth
             ),
             self.rule(),
+            row![
+                self.control("Plugins", Action::Plugins),
+                self.control("Guided tour", Action::Tour)
+            ]
+            .spacing(7),
             toggler(settings.restore_session)
                 .label(self.tr_label("Restore session"))
                 .on_toggle(move |value| self.act(Action::RestoreSession(value)))

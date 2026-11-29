@@ -6114,3 +6114,4 @@
 "Doublon d'un raccourci de hyprdesk" = "Duplicate of a hyprdesk shortcut"
 "{k} est le raccourci de hyprdesk « {label} » ({key}) : tant que cette ligne reste, hyprdesk ne le pose que bureau affiché" = "{k} is the hyprdesk shortcut “{label}” ({key}): while this line stays, hyprdesk only binds it with the desktop shown"
 "raccourci | none — ouvrir les fichiers : HyprFiles (hyprdesk-scout), sinon le gestionnaire choisi dans Réglages → Applications (SUPER + E, hyprdesk files)" = "shortcut | none — open files: HyprFiles (hyprdesk-scout), otherwise the file manager chosen in Settings → Applications (SUPER + E, hyprdesk files)"
+"  browse [chemin]   ouvre le gestionnaire de fichiers choisi" = "  browse [path]     opens the chosen file manager"

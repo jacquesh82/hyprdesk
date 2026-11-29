@@ -1468,6 +1468,35 @@ impl App {
             self.shown.clear();
         }
         let mut tasks = Vec::new();
+        if !self.preview
+            && (self.icons_gen == 0
+                || o.launcher.smartui != n.launcher.smartui
+                || o.icon_theme != n.icon_theme
+                || o.font != n.font
+                || o.text_scale != n.text_scale
+                || o.language != n.language
+                || o.terminal != n.terminal
+                || o.apps.get("terminal") != n.apps.get("terminal"))
+        {
+            let cfg = self.cfg.clone();
+            let change = crate::desktop_context::next_change();
+            tasks.push(Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        crate::desktop_context::publish_change(change, &cfg.general)
+                    })
+                    .await
+                },
+                |result| {
+                    match result {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => tracing::warn!(%error, "desktop.json"),
+                        Err(error) => tracing::warn!(%error, "desktop.json"),
+                    }
+                    Msg::Noop
+                },
+            ));
+        }
         tasks.push(self.apply_screen_colors());
         // Coins actifs réglés autrement (MLG-364).
         tasks.push(self.sync_corners());

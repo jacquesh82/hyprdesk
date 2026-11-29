@@ -1088,6 +1088,7 @@ impl App {
                             limit: proto::LIMIT_DEFAULT,
                             kinds,
                             cat: None,
+                            root: None,
                         })
                     });
                     let (entries, error) = match rep {
