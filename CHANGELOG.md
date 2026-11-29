@@ -10,6 +10,21 @@ and this project adheres to
 
 ### Added
 
+- **Permission requests and "Open With", in hyprdesk's theme** (MLG-388):
+  the `hyprdesk-portal` host now serves the portal's Access and AppChooser
+  interfaces, as real windows like its other dialogs (movable with
+  Alt + drag, attached to the app and modal for it alone). The permission
+  card (camera, location, screenshots, background image, running in the
+  background) shows the app, the request and its choices; Enter never
+  grants, Escape or closing the window denies. The "Open With" card lists
+  the apps in Quick Look's order, follows `UpdateChoices`, and its "Always
+  open this type with this application" box writes `hyprdesk-mimeapps.list`,
+  never the shared `mimeapps.list`. Settings → Applications → Application
+  permissions says who answers these requests and lists the camera,
+  microphone and location permissions apps have received, each removable.
+  Both interfaces are declared in `hyprdesk.portal` and added to the portal
+  preferences only where no line exists; `hyprdesk doctor` lists them under
+  "freedesktop services".
 - **Hot corners can ask for a modifier key** (MLG-412): as on macOS, each
   corner can require ⌘ Super, ⌥ Alt, ⌃ Ctrl or ⇧ Shift to be held down, on
   hover as on click, so it no longer fires by accident (Settings → Desktop →

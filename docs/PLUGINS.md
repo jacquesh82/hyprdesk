@@ -206,8 +206,8 @@ Réglages et `hyprdesk doctor` disent son état.
 
 **Dialogues du portail** (cœur, `src/portal_fenetre.rs` ; pas un plugin,
 MLG-434) : chaque dialogue que hyprdesk sert pour le portail (FileChooser
-dans le démon, Wallpaper et Background dans le socle `hyprdesk-portal`, et
-ceux à venir) est une vraie fenêtre `xdg_toplevel`, pas un calque : Hyprland
+dans le démon, Wallpaper, Background, Access et AppChooser dans le socle
+`hyprdesk-portal`, et ceux à venir) est une vraie fenêtre `xdg_toplevel`, pas un calque : Hyprland
 la déplace (Alt + glisser, `movewindow`), elle flotte, porte la bordure, les
 coins et l'ombre de toute fenêtre. Classe unique `hyprdesk-dialog`, une seule
 règle de fenêtre (`règle_lua` : flottante, centrée), posée par le processus
@@ -235,6 +235,33 @@ Task::done(Msg::NewBaseWindow { settings: réglages, id })
 `hyprdesk doctor` (section « Dialogues du portail ») dit si le compositeur
 annonce xdg-foreign v2 et xdg-dialog v1 ; sans eux le dialogue s'ouvre
 quand même, sans parent ou sans modalité.
+
+**Permissions et « Ouvrir avec »** (cœur, portails Access et AppChooser ;
+pas un plugin, MLG-388) : le socle `hyprdesk-portal` sert
+`org.freedesktop.impl.portal.Access` (`portal_socle::Permissions`) et
+`org.freedesktop.impl.portal.AppChooser` (`portal_socle::ChoixApplication`),
+déclarés dans `hyprdesk.portal` et confiés à hyprdesk par les préférences du
+portail (`hyprdesk;gtk`, ajoutées seulement si la ligne manque : une ligne
+présente est un choix, gardé). Les deux cartes sont des dialogues du portail
+(`src/portal_carte.rs`, fenêtres de `portal_fenetre`, voir plus haut).
+La carte de permission (caméra, position, capture d'écran, fond d'écran,
+arrière-plan…) montre l'icône et le nom de l'application, le titre, le
+sous-titre, le corps et les choix de la demande (case à cocher ou liste),
+« Refuser » et le bouton d'accord aux libellés de l'application ; Entrée
+n'accorde pas, Échap et la fenêtre fermée refusent ; le frontend garde la
+réponse dans son magasin de permissions, le socle n'y écrit pas (logique pure
+`src/portal_access.rs`). La carte « Ouvrir avec » liste les applications
+proposées dans l'ordre du Coup d'œil (`quicklook::apps_for` : la dernière
+choisie, puis celle du type, puis par nom ; sans liste utilisable, celles du
+type) ; flèches, Entrée, double clic ou « Ouvrir » ; `UpdateChoices` la met à
+jour ouverte ; la case « Toujours ouvrir ce type avec cette application »
+écrit `hyprdesk-mimeapps.list` (`apps::toujours_ouvrir_avec`), jamais le
+`mimeapps.list` commun (logique pure `src/portal_appchooser.rs`).
+Réglages → Applications → Permissions des applications dit qui répond aux
+deux interfaces (`fdo_services::qui_répond`) et liste les permissions caméra,
+micro et position accordées par application, chacune retirable (cœur
+`src/permission_store.rs`, `org.freedesktop.impl.portal.PermissionStore`) ;
+`hyprdesk doctor` (« Services freedesktop ») a une ligne par interface.
 
 **Menu global** (cœur, registrar `com.canonical.AppMenu.Registrar` ; pas
 un plugin) : `hd.bar({ global_menu = "auto" | true | false })`, Réglages →

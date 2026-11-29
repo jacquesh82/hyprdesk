@@ -179,8 +179,8 @@ narrower than 1020 px folds it by itself without changing that choice.
 
 **Portal dialogs** (core, `src/portal_fenetre.rs`; not a plugin, MLG-434):
 every dialog hyprdesk serves for the portal (FileChooser in the daemon,
-Wallpaper and Background in the `hyprdesk-portal` host, and those to come)
-is a real `xdg_toplevel` window, not a layer: Hyprland moves it (Alt + drag,
+Wallpaper, Background, Access and AppChooser in the `hyprdesk-portal` host,
+and those to come) is a real `xdg_toplevel` window, not a layer: Hyprland moves it (Alt + drag,
 `movewindow`), it floats and gets the border, corners and shadow of any
 window. One class, `hyprdesk-dialog`, one window rule (`règle_lua`:
 floating, centered), set by the process that opens the dialog. It is
@@ -206,6 +206,32 @@ Task::done(Msg::NewBaseWindow { settings, id })
 `hyprdesk doctor` ("Portal dialogs" section) says whether the compositor
 offers xdg-foreign v2 and xdg-dialog v1; without them the dialog still
 opens, without a parent or without modality.
+
+**Permissions and "Open With"** (core, Access and AppChooser portals; not a
+plugin, MLG-388): the `hyprdesk-portal` host serves
+`org.freedesktop.impl.portal.Access` (`portal_socle::Permissions`) and
+`org.freedesktop.impl.portal.AppChooser` (`portal_socle::ChoixApplication`),
+declared in `hyprdesk.portal` and handed to hyprdesk by the portal
+preferences (`hyprdesk;gtk`, added only when the line is missing: a line
+already there is a choice, and is kept). Both cards are portal dialogs
+(`src/portal_carte.rs`, `portal_fenetre` windows, see above).
+The permission card (camera, location, screenshot, background image, running
+in the background…) shows the app's icon and name, the request's title,
+subtitle, body and choices (check box or list), "Deny" and the grant button
+with the app's labels; Enter does not grant, Escape and closing the window
+deny; the frontend keeps the answer in its permission store, the host does
+not write there (pure logic in `src/portal_access.rs`). The "Open With" card
+lists the offered apps in Quick Look's order (`quicklook::apps_for`: the last
+one chosen, then the type's default, then by name; without a usable list,
+the type's apps); arrows, Enter, double click or "Open"; `UpdateChoices`
+refreshes it while open; "Always open this type with this application"
+writes `hyprdesk-mimeapps.list` (`apps::toujours_ouvrir_avec`), never the
+shared `mimeapps.list` (pure logic in `src/portal_appchooser.rs`).
+Settings → Applications → Application permissions says who answers each
+interface (`fdo_services::qui_répond`) and lists the camera, microphone and
+location permissions granted per app, each one removable (core
+`src/permission_store.rs`, `org.freedesktop.impl.portal.PermissionStore`);
+`hyprdesk doctor` ("freedesktop services") has one line per interface.
 
 ## 1. Settings packages
 
