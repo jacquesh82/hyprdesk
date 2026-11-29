@@ -10,6 +10,23 @@ and this project adheres to
 
 ### Added
 
+- **Remote control, only once you allow it, and stopped from the Bar**
+  (MLG-429): the `hyprdesk-portal` host now serves the portal's
+  RemoteDesktop interface. When a remote-control app (RustDesk, Deskflow,
+  a VNC or RDP server going through the portal) asks for the keyboard and
+  pointer, hyprdesk's "Remote control" card names the app, what it will be
+  able to do and the shared screen, and warns that it will type and click
+  for you; nothing passes before "Allow". Granted input goes through
+  Hyprland's virtual keyboard and pointer (your keyboard layout is kept),
+  and through an EIS server for apps that use libei (`ConnectToEIS`, with
+  libeis). Touch is not offered: Hyprland has no virtual touchscreen.
+  While a session lasts, the Bar's new "Remote control" module shows it,
+  with **Stop**, which closes the session, its screen stream and its
+  virtual devices. Screen sharing for every app now goes through the host,
+  relayed to xdg-desktop-portal-hyprland (still the fallback), which keeps
+  the stream and hyprdesk's picker. `hyprdesk doctor` has a "Remote control
+  (keyboard and pointer)" line.
+
 - **HyprFiles previews office documents, web pages, audio and video**
   (MLG-463): the preview takes its renderings from the common Quick Look
   crate (`crates/hyprdesk-preview`), like hyprdesk's Quick Look and file

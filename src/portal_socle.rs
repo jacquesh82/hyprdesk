@@ -59,6 +59,9 @@ pub const SESSION: &str = "org.freedesktop.impl.portal.Session";
 /// numérotées côté implémentation : 1, leur seule version ; DynamicLauncher
 /// « describes version 1 » et déclare `version` (MLG-430). (FileChooser
 /// publiait 4, le numéro de l'interface du frontend, pas de celle-ci.)
+/// RemoteDesktop (MLG-429) : 2 avec le serveur EIS, 1 sans
+/// ([`version_de`]) ; ScreenCast, relayé à xdph, publie la version de xdph
+/// (6 pour 1.5.0, rendue telle quand xdph ne tient pas son nom).
 pub const VERSIONS: &[(&str, u32)] = &[
     (WALLPAPER, 1),
     (INHIBIT, 1),
@@ -84,6 +87,10 @@ pub const VERSIONS: &[(&str, u32)] = &[
     (
         crate::portal_bureau_distant::REMOTE_DESKTOP,
         crate::portal_bureau_distant::VERSION,
+    ),
+    (
+        crate::portal_screencast::SCREENCAST,
+        crate::portal_screencast_bus::VERSION_XDPH,
     ),
     (SESSION, 1),
 ];
@@ -419,19 +426,32 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
     let r11 = serveur
         .at(OBJECT_PATH, crate::portal_usb_bus::Usb::default())
         .await;
-    // RemoteDesktop (FDO.32, MLG-429) : servi, pas encore déclaré dans
-    // `hyprdesk.portal` (étape 6, avec le relais ScreenCast sur le même
-    // registre).
+    // RemoteDesktop (FDO.32, MLG-429) et ScreenCast en relais vers xdph,
+    // sur le même registre (l'écran d'une session RemoteDesktop passe par
+    // ScreenCast) ; l'état des sessions pour l'indicateur de la Barre.
+    let registre =
+        crate::portal_bureau_distant_bus::Registre::avec_puits(crate::portal_injection::puits());
     let r12 = serveur
         .at(
             OBJECT_PATH,
-            crate::portal_bureau_distant_bus::BureauDistant::avec(
-                crate::portal_bureau_distant_bus::Registre::avec_puits(
-                    crate::portal_injection::puits(),
-                ),
-            ),
+            crate::portal_bureau_distant_bus::BureauDistant::avec(registre.clone()),
         )
         .await;
+    let r13 = serveur
+        .at(
+            OBJECT_PATH,
+            crate::portal_screencast_bus::Relais::new(conn).avec_bureau(registre.clone()),
+        )
+        .await;
+    if let Err(e) = crate::portal_bureau_distant_bus::servir_état(
+        conn,
+        registre,
+        crate::portal_screencast_bus::XDPH,
+    )
+    .await
+    {
+        tracing::warn!("portail bureau distant : état pour la Barre : {e}");
+    }
     if r1.is_err()
         || r2.is_err()
         || r3.is_err()
@@ -444,9 +464,10 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
         || r10.is_err()
         || r11.is_err()
         || r12.is_err()
+        || r13.is_err()
     {
         return Err(format!(
-            "wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?} / globalshortcuts {:?} / print {:?} / dynamiclauncher {:?} / account {:?} / usb {:?} / remotedesktop {:?}",
+            "wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?} / globalshortcuts {:?} / print {:?} / dynamiclauncher {:?} / account {:?} / usb {:?} / remotedesktop {:?} / screencast {:?}",
             r1.err(),
             r2.err(),
             r3.err(),
@@ -458,7 +479,8 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
             r9.err(),
             r10.err(),
             r11.err(),
-            r12.err()
+            r12.err(),
+            r13.err()
         ));
     }
     crate::portal_fichiers::servir(conn)
@@ -488,7 +510,7 @@ pub async fn service() -> ExitCode {
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser, screenshot, globalshortcuts, print, dynamiclauncher, account, usb"
+                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser, screenshot, globalshortcuts, print, dynamiclauncher, account, usb, remotedesktop, screencast (relais vers xdph)"
             );
         }
         Ok(RequestNameReply::InQueue) => {

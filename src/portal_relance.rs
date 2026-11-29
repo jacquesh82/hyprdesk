@@ -83,6 +83,8 @@ pub fn périmé(
 /// 2 au plus (`ConfigureShortcuts`). DynamicLauncher (MLG-430) : le
 /// frontend publie toujours 1, mais seulement s'il a trouvé une
 /// implémentation à son démarrage (sinon l'interface lui manque).
+/// RemoteDesktop (MLG-429) : de même, le frontend 1.22 publie toujours 2
+/// (mesuré sur banc), seulement s'il en a trouvé une implémentation.
 pub fn vue_attendue(iface: &str, socle: u32) -> Option<u32> {
     if iface == crate::portal_screenshot::SCREENSHOT {
         Some(socle.clamp(2, 3))
@@ -90,6 +92,8 @@ pub fn vue_attendue(iface: &str, socle: u32) -> Option<u32> {
         Some(socle.clamp(1, 2))
     } else if iface == crate::portal_lanceur::DYNAMIC_LAUNCHER {
         Some(1)
+    } else if iface == crate::portal_bureau_distant::REMOTE_DESKTOP {
+        Some(2)
     } else {
         None
     }
@@ -104,6 +108,8 @@ pub fn interface_du_frontend(iface: &str) -> Option<&'static str> {
         Some("org.freedesktop.portal.GlobalShortcuts")
     } else if iface == crate::portal_lanceur::DYNAMIC_LAUNCHER {
         Some("org.freedesktop.portal.DynamicLauncher")
+    } else if iface == crate::portal_bureau_distant::REMOTE_DESKTOP {
+        Some("org.freedesktop.portal.RemoteDesktop")
     } else {
         None
     }
@@ -906,6 +912,33 @@ mod tests {
             }
             .frontend_en_retard()
         );
+        // RemoteDesktop (MLG-429) : 2 au frontend, que le socle publie 1 ou
+        // 2 ; absente (frontend démarré sans implémentation) : en retard.
+        let rd = crate::portal_bureau_distant::REMOTE_DESKTOP;
+        assert_eq!(vue_attendue(rd, 1), Some(2));
+        assert_eq!(vue_attendue(rd, 2), Some(2));
+        assert_eq!(
+            interface_du_frontend(rd),
+            Some("org.freedesktop.portal.RemoteDesktop")
+        );
+        let distant = Vue {
+            iface: rd.into(),
+            socle: Some(2),
+            répond: true,
+            frontend: true,
+            vue: Some(2),
+            ..Vue::default()
+        };
+        assert!(!distant.frontend_en_retard());
+        assert!(
+            Vue {
+                vue: None,
+                ..distant.clone()
+            }
+            .frontend_en_retard()
+        );
+        // Le relais ScreenCast : le frontend publie sa propre version.
+        assert_eq!(vue_attendue(crate::portal_screencast::SCREENCAST, 6), None);
         // Les autres : le frontend ne lit pas leur version.
         assert_eq!(vue_attendue(crate::portal_socle::WALLPAPER, 1), None);
         assert_eq!(interface_du_frontend(crate::portal_socle::INHIBIT), None);

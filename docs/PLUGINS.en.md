@@ -263,7 +263,7 @@ is hyprpicker (`-f hex`); when it is missing a notification says so and
 
 **Screen sharing** (core, ScreenCast portal; not a plugin, MLG-428):
 xdg-desktop-portal-hyprland keeps the ScreenCast interface and produces the
-PipeWire stream (`ScreenCast=hyprland`); hyprdesk serves its dialog, through
+PipeWire stream (`ScreenCast=hyprdesk;hyprland` since MLG-429: the host relays every call to xdph, see "Remote control"); hyprdesk serves its dialog, through
 the picker xdph runs (`screencopy:custom_picker_binary` in
 `~/.config/hypr/xdph.conf`), the only way to name one window exactly. When
 the daemon starts, `portal_screencast::poser` writes the launcher
@@ -420,6 +420,43 @@ without the card, a write request on a read-only grant asks again. These
 grants are listed and can be removed in Settings → Applications →
 Application permissions. "App access to USB devices" line in "Freedesktop
 services".
+
+**Remote control** (core, RemoteDesktop portal; not a plugin, MLG-429):
+the `hyprdesk-portal` host serves `org.freedesktop.impl.portal.RemoteDesktop`
+(`portal_bureau_distant_bus`, pure logic in `src/portal_bureau_distant.rs`),
+declared in `hyprdesk.portal` and given to hyprdesk (`hyprdesk;gtk`; a line
+already there is a choice and stays). xdph does not serve RemoteDesktop and
+Hyprland 0.57 takes no events over EIS: granted input goes through
+Hyprland's virtual keyboard (`zwp_virtual_keyboard_v1`, the seat's keymap
+as is, keysyms found by libxkbcommon loaded at run time) and virtual
+pointer (`zwlr_virtual_pointer_v1`, one per shared screen for absolute
+motion) (`src/portal_injection.rs`). Touch is not offered
+(`AvailableDeviceTypes` = keyboard | pointer: Hyprland has no virtual
+touchscreen). The host is also an EIS server (`ConnectToEIS`,
+`src/portal_eis.rs`, libeis loaded at run time): version 2 with libeis, 1
+without; a "hyprdesk" seat offers only the granted capabilities, the
+absolute device has one region per stream of the screen. A session's
+screen goes through ScreenCast, which the host serves **as a relay** to
+xdph (`src/portal_screencast_bus.rs`, at the same paths: frontend 1.22
+sends a RemoteDesktop session's `ScreenCast.SelectSources` to the
+ScreenCast backend); xdph keeps the PipeWire stream and still launches
+hyprdesk's picker, and every app's screen sharing goes through this relay
+(`hyprdesk;hyprland`: xdph as fallback). On `Start`, the "Remote control"
+card (`src/portal_bureau_distant_carte.rs`, a real window) names the app,
+what it will be able to do (Keyboard, Pointer checkboxes), the chosen
+screen, warns that it will be able to type and click for you; "Remember"
+when the app asks for it (hyprdesk's `restore_data`, nesting xdph's);
+"Decline" or "Allow"; Enter does not allow. During a session, the Bar
+plugin's "Remote control" module
+(`assets/widgets/integres/remotedesktop.lua`, offered through
+`bar_offer::OFFERED`) shows an accent icon, the app in its tooltip and
+**Stop** in its menu: the host closes the session (`Closed` signal), its
+mirror session at xdph (the stream stops), its EIS server and its virtual
+devices. The state is published by the host on its name
+(`org.hyprdesk.BureauDistant`, `Sessions` property, `Changed` signal), read
+without a process (`hd.remote_desktop()`); without the daemon, the service
+still answers per the specification. "Remote control (keyboard and
+pointer)" and "Screen sharing" lines in "Freedesktop services".
 
 **Portal versions and restarts** (core, MLG-439; `src/portal_relance.rs`):
 every interface of the host publishes `version`, under the specification's

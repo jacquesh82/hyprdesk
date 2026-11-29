@@ -300,7 +300,7 @@ son `uri` est rendue. `AvailableTargets` suit les outils présents. La pipette
 
 **Partage d'écran** (cœur, portail ScreenCast ; pas un plugin, MLG-428) :
 xdg-desktop-portal-hyprland garde l'interface ScreenCast et produit le flux
-PipeWire (`ScreenCast=hyprland`) ; hyprdesk en sert le dialogue, par le
+PipeWire (`ScreenCast=hyprdesk;hyprland` depuis MLG-429 : le socle relaie chaque appel à xdph, voir « Contrôle à distance ») ; hyprdesk en sert le dialogue, par le
 sélecteur que xdph lance (`screencopy:custom_picker_binary` de
 `~/.config/hypr/xdph.conf`), seule voie qui désigne une fenêtre exactement.
 Au démarrage du démon, `portal_screencast::poser` écrit le lanceur
@@ -463,6 +463,45 @@ sur un accord en lecture repose la question. Ces accords sont listés et
 retirables dans Réglages → Applications → Permissions des applications.
 Ligne « Accès des applications aux périphériques USB » de « Services
 freedesktop ».
+
+**Contrôle à distance** (cœur, portail RemoteDesktop ; pas un plugin,
+MLG-429) : le socle `hyprdesk-portal` sert
+`org.freedesktop.impl.portal.RemoteDesktop` (`portal_bureau_distant_bus`,
+logique pure `src/portal_bureau_distant.rs`), déclaré dans `hyprdesk.portal`
+et confié à hyprdesk (`hyprdesk;gtk` ; une ligne déjà présente est un choix
+et reste). xdph ne sert pas RemoteDesktop et Hyprland 0.57 ne prend aucun
+évènement par EIS : les gestes accordés passent par le clavier virtuel
+(`zwp_virtual_keyboard_v1`, keymap du siège telle quelle, keysyms retrouvés
+par libxkbcommon chargée à l'exécution) et le pointeur virtuel
+(`zwlr_virtual_pointer_v1`, un par écran partagé pour le mouvement absolu)
+de Hyprland (`src/portal_injection.rs`). Le tactile n'est pas proposé
+(`AvailableDeviceTypes` = clavier | pointeur : Hyprland n'a pas d'écran
+tactile virtuel). Le socle est aussi serveur EIS (`ConnectToEIS`,
+`src/portal_eis.rs`, libeis chargée à l'exécution) : version 2 avec
+libeis, 1 sans ; un siège « hyprdesk » n'offre que les capacités accordées,
+l'appareil absolu a une région par flux de l'écran. L'écran d'une session
+passe par ScreenCast, que le socle sert **en relais** vers xdph
+(`src/portal_screencast_bus.rs`, aux mêmes chemins : le frontend 1.22
+envoie `ScreenCast.SelectSources` d'une session RemoteDesktop au backend
+ScreenCast) ; xdph garde le flux PipeWire et lance toujours le sélecteur de
+hyprdesk, et le partage d'écran de toutes les applications passe par ce
+relais (`hyprdesk;hyprland` : xdph en repli). À `Start`, la carte
+« Contrôle à distance » (`src/portal_bureau_distant_carte.rs`, vraie
+fenêtre) nomme l'application, ce qu'elle pourra faire (cases Clavier,
+Pointeur), l'écran choisi, avertit qu'elle pourra taper et cliquer à votre
+place ; « Se souvenir » si l'application le demande (`restore_data` de
+hyprdesk, qui imbrique celle de xdph) ; « Refuser » ou « Autoriser » ;
+Entrée n'autorise pas. Pendant une session, le module « Contrôle à
+distance » du plugin Barre (`assets/widgets/integres/remotedesktop.lua`,
+proposé par `bar_offer::OFFERED`) montre une icône à l'accent,
+l'application dans l'info-bulle et **Arrêter** dans son menu : le socle
+ferme la session (signal `Closed`), sa session miroir chez xdph (le flux
+s'arrête), son serveur EIS et ses périphériques virtuels. L'état est publié
+par le socle sur son nom (`org.hyprdesk.BureauDistant`, propriété
+`Sessions`, signal `Changed`), lu sans processus (`hd.remote_desktop()`) ;
+démon absent, le service répond toujours selon la spécification. Lignes
+« Contrôle à distance (clavier et pointeur) » et « Partage d'écran » de
+« Services freedesktop ».
 
 **Versions et relance du portail** (cœur, MLG-439 ; `src/portal_relance.rs`)
 : chaque interface du socle publie `version`, sous le nom de la spec

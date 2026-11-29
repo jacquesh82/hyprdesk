@@ -112,6 +112,10 @@ pub const BUNDLED: &[(&str, &str)] = &[
         "screencast",
         include_str!("../../assets/widgets/integres/screencast.lua"),
     ),
+    (
+        "remotedesktop",
+        include_str!("../../assets/widgets/integres/remotedesktop.lua"),
+    ),
 ];
 
 /// Source d'un plugin : un fichier, ou un plugin livré.

@@ -19,6 +19,7 @@
 //! des notifications quand hyprdesk tient lui-même le serveur.
 
 mod bluetooth;
+mod bureau_distant;
 pub mod kdeconnect;
 mod network;
 mod power;
@@ -601,6 +602,25 @@ pub fn install(lua: &Lua, hd: &Table) -> mlua::Result<()> {
                 Some(s) => screencast::to_lua(lua, s).map(Value::Table),
                 None => Ok(Value::Nil),
             })
+        })?,
+    )?;
+    // Contrôle à distance en cours (MLG-429), publié par le socle
+    // hyprdesk-portal ; `nil` sans bus de session. Arrêter : une session par
+    // son chemin, toutes sans.
+    hd.set(
+        "remote_desktop",
+        lua.create_function(|lua, ()| {
+            bureau_distant::SLOT.ensure(|| spawn(bureau_distant::run()));
+            bureau_distant::SLOT.read(|s| match s {
+                Some(s) => bureau_distant::to_lua(lua, s).map(Value::Table),
+                None => Ok(Value::Nil),
+            })
+        })?,
+    )?;
+    hd.set(
+        "remote_desktop_stop",
+        lua.create_function(|_, chemin: Option<String>| {
+            Ok(enabled() && bureau_distant::arrêter(chemin.unwrap_or_default()))
         })?,
     )?;
     hd.set(

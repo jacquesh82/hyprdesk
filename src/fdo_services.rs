@@ -285,6 +285,10 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             "Accès des applications aux périphériques USB",
             crate::portal_usb::USB,
         ),
+        (
+            "Contrôle à distance (clavier et pointeur)",
+            crate::portal_bureau_distant::REMOTE_DESKTOP,
+        ),
     ] {
         let holder = match filedialog::implementation_du_portail(
             texte.as_deref(),
@@ -305,6 +309,11 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
                 note.as_deref(),
                 &crate::cups::résumé(&é, &files),
             ))
+        } else if iface == crate::portal_bureau_distant::REMOTE_DESKTOP {
+            Some(print_note(
+                note.as_deref(),
+                &remote_note(crate::portal_eis::disponible()),
+            ))
         } else {
             note.clone()
         };
@@ -317,7 +326,19 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             note,
         });
     }
-    out.push(screencast_service(&crate::portal_relance::état_du_partage()));
+    // Le partage d'écran : relayé par le socle quand ScreenCast lui revient
+    // (MLG-429).
+    let relayé = filedialog::implementation_du_portail(
+        texte.as_deref(),
+        &portails,
+        &desktops,
+        crate::portal_screencast::SCREENCAST,
+    )
+    .is_some_and(|p| p.nom == crate::filechooser::PORTAL_ID);
+    out.push(avec_relais(
+        screencast_service(&crate::portal_relance::état_du_partage()),
+        relayé,
+    ));
     out.push(Service {
         off: !settings.global_menu,
         ..named(
@@ -443,6 +464,38 @@ pub fn screencast_service(e: &crate::portal_screencast::État) -> Service {
         holder,
         note: Some(notes.join(crate::i18n::tr(" ; "))),
     }
+}
+
+/// Contrôle à distance (MLG-429) : comment les gestes arrivent, EIS, le
+/// tactile.
+pub fn remote_note(eis: bool) -> String {
+    let tr = |s: &str| crate::i18n::tr(s).to_string();
+    [
+        tr("injection : clavier et pointeur virtuels de Hyprland"),
+        if eis {
+            tr("EIS servi (libeis)")
+        } else {
+            tr("libeis absente : pas d'EIS pour les applications qui passent par libei")
+        },
+        tr("écran tactile non proposé (Hyprland n'en a pas de virtuel)"),
+    ]
+    .join(crate::i18n::tr(" ; "))
+}
+
+/// La ligne du partage d'écran, avec le relais du socle (MLG-429) quand
+/// ScreenCast revient à hyprdesk.
+pub fn avec_relais(mut s: Service, relayé: bool) -> Service {
+    let relais = crate::i18n::tr(if relayé {
+        "relayé par hyprdesk-portal vers xdph (écran du contrôle à distance)"
+    } else {
+        "xdph en direct : le contrôle à distance n'a pas d'écran"
+    })
+    .to_string();
+    s.note = Some(match s.note.take() {
+        Some(n) if !n.is_empty() => format!("{relais}{}{n}", crate::i18n::tr(" ; ")),
+        _ => relais,
+    });
+    s
 }
 
 /// Démarrage XDG : servi par hyprdesk quand le réglage `autostart` est actif.
@@ -593,6 +646,25 @@ mod tests {
         assert!(hors.note.unwrap().contains("XDG_CURRENT_DESKTOP=Hyprland"));
         assert_eq!(verdict(&autostart_service(true)), Verdict::Ours);
         assert_eq!(verdict(&autostart_service(false)), Verdict::Off);
+    }
+
+    #[test]
+    fn contrôle_à_distance_et_relais() {
+        let n = remote_note(true);
+        assert!(n.contains("clavier et pointeur virtuels"), "{n}");
+        assert!(n.contains("EIS servi"), "{n}");
+        assert!(n.contains("tactile non proposé"), "{n}");
+        assert!(remote_note(false).contains("libeis absente"));
+        let s = |note: Option<&str>| Service {
+            note: note.map(String::from),
+            ..service(true, false, Holder::Hyprdesk("x".into()))
+        };
+        let r = avec_relais(s(Some("flux : xdph 1.5.0")), true);
+        let note = r.note.unwrap();
+        assert!(note.starts_with("relayé par hyprdesk-portal"), "{note}");
+        assert!(note.ends_with("flux : xdph 1.5.0"), "{note}");
+        let d = avec_relais(s(None), false).note.unwrap();
+        assert!(d.contains("xdph en direct"), "{d}");
     }
 
     #[test]

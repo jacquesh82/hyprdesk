@@ -25,9 +25,9 @@
 //!   `ScreenCast.Start` sur une telle session est refusé (c'est
 //!   `RemoteDesktop.Start` qui démarre l'écran).
 //!
-//! L'interface n'est servie qu'une fois `ScreenCast=hyprdesk` posé dans
-//! `hyprdesk-portals.conf` (étape 6) : jusque-là, le frontend parle à xdph
-//! en direct et ce relais n'est appelé de personne.
+//! Le relais est servi par le socle ([`crate::portal_socle::servir`]) et
+//! déclaré dans `hyprdesk.portal` ; `hyprdesk-portals.conf` confie ScreenCast
+//! à hyprdesk, xdph en repli (`hyprdesk;hyprland`, étape 6).
 
 use std::collections::HashMap;
 
@@ -92,8 +92,13 @@ impl Relais {
 pub const PROPRIÉTÉS_XDPH: [(&str, u32); 3] = [
     ("AvailableSourceTypes", 7),
     ("AvailableCursorModes", 3),
-    ("version", 6),
+    ("version", VERSION_XDPH),
 ];
+
+/// La version de ScreenCast de xdph 1.5.0 : celle que le relais publie
+/// quand xdph ne tient pas son nom ([`crate::portal_socle::VERSIONS`] ;
+/// sinon, celle que xdph publie).
+pub const VERSION_XDPH: u32 = 6;
 
 /// La valeur de xdph 1.5.0 pour la propriété `nom`.
 pub fn propriété_connue(nom: &str) -> Option<u32> {

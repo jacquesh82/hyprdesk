@@ -6150,6 +6150,22 @@
 "Aucun partage en cours" = "Nothing is being shared"
 "Pour l'arrêter : depuis l'application qui partage" = "To stop it: from the application that shares"
 
+# Portail RemoteDesktop : indicateur de la Barre et doctor (MLG-429).
+"%d applications contrôlent ce bureau" = "%d applications control this desktop"
+"%s contrôle ce bureau" = "%s controls this desktop"
+"Une application contrôle ce bureau" = "An application controls this desktop"
+"Visible pendant qu'une application contrôle le clavier ou le pointeur : laquelle, et Arrêter." = "Shown while an application controls the keyboard or pointer: which one, and Stop."
+"Aucun contrôle à distance en cours" = "No remote control in progress"
+"Arrêter %s" = "Stop %s"
+"Tout arrêter" = "Stop all"
+"Contrôle à distance (clavier et pointeur)" = "Remote control (keyboard and pointer)"
+"injection : clavier et pointeur virtuels de Hyprland" = "input: Hyprland's virtual keyboard and pointer"
+"EIS servi (libeis)" = "EIS served (libeis)"
+"libeis absente : pas d'EIS pour les applications qui passent par libei" = "libeis missing: no EIS for applications that use libei"
+"écran tactile non proposé (Hyprland n'en a pas de virtuel)" = "touchscreen not offered (Hyprland has no virtual one)"
+"relayé par hyprdesk-portal vers xdph (écran du contrôle à distance)" = "relayed by hyprdesk-portal to xdph (screen for remote control)"
+"xdph en direct : le contrôle à distance n'a pas d'écran" = "xdph directly: remote control has no screen"
+
 # Portail GlobalShortcuts : le dialogue de liaison (MLG-431).
 "Raccourcis globaux" = "Global shortcuts"
 "{nom} demande des raccourcis globaux" = "{nom} asks for global shortcuts"

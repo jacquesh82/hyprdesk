@@ -61,11 +61,12 @@ const QT_KEY: &str = "standard_dialogs";
 const QT_PORTAL: &str = "xdgdesktopportal";
 /// Préférences du portail livrées pour le bureau hyprdesk (MLG-382), le
 /// contenu du fichier système (`assets/hyprdesk-portals.conf`, dont un test
-/// garantit l'égalité) : le partage d'écran reste à hyprland ; la capture
-/// d'écran et les raccourcis globaux vont à hyprdesk, hyprland en repli ;
+/// garantit l'égalité) : le partage d'écran (relayé par le socle, MLG-429),
+/// la capture d'écran et les raccourcis globaux vont à hyprdesk, hyprland
+/// en repli ;
 /// l'impression (MLG-425), l'ajout d'un lanceur (MLG-430), le partage du
-/// nom et de l'avatar (MLG-426) et l'accès aux périphériques USB (MLG-433)
-/// à hyprdesk, gtk en repli ; le reste à gtk. Sert de base quand le fichier système n'est pas encore posé.
+/// nom et de l'avatar (MLG-426), l'accès aux périphériques USB (MLG-433)
+/// et le contrôle à distance (MLG-429) à hyprdesk, gtk en repli ; le reste à gtk. Sert de base quand le fichier système n'est pas encore posé.
 const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk (MLG-382) : le partage
 # d'écran reste à hyprland ; le reste à gtk, dialogue de fichiers compris (le
 # choix de Réglages → Applications écrit la copie de l'utilisateur,
@@ -76,10 +77,13 @@ const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk 
 # l'ajout d'un lanceur d'application (MLG-430), le partage du nom et de
 # l'avatar (MLG-426), l'accès aux périphériques USB (MLG-433), gtk en repli
 # (il ne sert pas Usb) ; la capture d'écran et la pipette (MLG-427), les raccourcis
-# globaux des applications (MLG-431), hyprland en repli.
+# globaux des applications (MLG-431), hyprland en repli. Le partage d'écran
+# et le contrôle à distance (MLG-429) : le socle sert RemoteDesktop (gtk en
+# repli, qui ne le sert pas) et relaie ScreenCast à hyprland, qui garde le
+# flux et reste en repli.
 [preferred]
 default=gtk
-org.freedesktop.impl.portal.ScreenCast=hyprland
+org.freedesktop.impl.portal.ScreenCast=hyprdesk;hyprland
 org.freedesktop.impl.portal.Screenshot=hyprdesk;hyprland
 org.freedesktop.impl.portal.GlobalShortcuts=hyprdesk;hyprland
 org.freedesktop.impl.portal.Wallpaper=hyprdesk
@@ -91,6 +95,7 @@ org.freedesktop.impl.portal.Print=hyprdesk;gtk
 org.freedesktop.impl.portal.DynamicLauncher=hyprdesk;gtk
 org.freedesktop.impl.portal.Account=hyprdesk;gtk
 org.freedesktop.impl.portal.Usb=hyprdesk;gtk
+org.freedesktop.impl.portal.RemoteDesktop=hyprdesk;gtk
 ";
 
 /// Fichiers de drapeaux (`~/.config/<fichier>`) et programmes qui les lisent.
@@ -718,8 +723,9 @@ pub fn portals_conf(base: &str, b: Backend) -> String {
 /// d'application (MLG-388), l'impression (MLG-425), l'ajout d'un lanceur
 /// (MLG-430), le partage du nom et de l'avatar (MLG-426), l'accès aux
 /// périphériques USB (MLG-433 ; gtk ne le sert pas : personne sans
-/// hyprdesk). gtk en repli, si `hyprdesk.portal` n'est pas posé.
-pub const SERVED: [&str; 8] = [
+/// hyprdesk), le contrôle à distance (MLG-429 ; gtk ne le sert pas non
+/// plus). gtk en repli, si `hyprdesk.portal` n'est pas posé.
+pub const SERVED: [&str; 9] = [
     crate::portal_socle::WALLPAPER,
     crate::portal_socle::INHIBIT,
     crate::portal_access::ACCESS,
@@ -728,6 +734,7 @@ pub const SERVED: [&str; 8] = [
     crate::portal_lanceur::DYNAMIC_LAUNCHER,
     crate::portal_compte::ACCOUNT,
     crate::portal_usb::USB,
+    crate::portal_bureau_distant::REMOTE_DESKTOP,
 ];
 
 /// Valeur des lignes de [`SERVED`].
@@ -736,9 +743,10 @@ const SERVED_VALUE: &str = "hyprdesk;gtk";
 /// Interfaces servies par hyprdesk avec un autre repli que gtk : interface,
 /// valeur, et l'ancienne valeur que les préférences livrées par hyprdesk
 /// portaient. La capture d'écran et la pipette (MLG-427), les raccourcis
-/// globaux des applications (MLG-431) : hyprland en repli, qui les servait
-/// seul jusque-là.
-pub const SERVED_REPLI: [(&str, &str, &str); 2] = [
+/// globaux des applications (MLG-431), le partage d'écran (MLG-429 : le
+/// socle le relaie à xdph, pour l'écran du contrôle à distance) : hyprland
+/// en repli, qui les servait seul jusque-là.
+pub const SERVED_REPLI: [(&str, &str, &str); 3] = [
     (
         crate::portal_screenshot::SCREENSHOT,
         "hyprdesk;hyprland",
@@ -746,6 +754,11 @@ pub const SERVED_REPLI: [(&str, &str, &str); 2] = [
     ),
     (
         crate::portal_raccourcis::GLOBAL_SHORTCUTS,
+        "hyprdesk;hyprland",
+        "hyprland",
+    ),
+    (
+        crate::portal_screencast::SCREENCAST,
         "hyprdesk;hyprland",
         "hyprland",
     ),
@@ -1934,16 +1947,21 @@ mod tests {
         let s = crate::portal_screenshot::SCREENSHOT;
         // Les raccourcis globaux (MLG-431) : hyprland en repli aussi.
         let g = crate::portal_raccourcis::GLOBAL_SHORTCUTS;
+        // Le contrôle à distance (MLG-429) : gtk en repli ; le partage
+        // d'écran, relayé par le socle : hyprland en repli.
+        let rd = crate::portal_bureau_distant::REMOTE_DESKTOP;
+        let sc = crate::portal_screencast::SCREENCAST;
         assert_eq!(
             c,
             format!(
-                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\n{pr}=hyprdesk;gtk\n{dl}=hyprdesk;gtk\n{ac}=hyprdesk;gtk\n{us}=hyprdesk;gtk\n{s}=hyprdesk;hyprland\n{g}=hyprdesk;hyprland\ndefault=hyprland;gtk\n"
+                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\n{pr}=hyprdesk;gtk\n{dl}=hyprdesk;gtk\n{ac}=hyprdesk;gtk\n{us}=hyprdesk;gtk\n{rd}=hyprdesk;gtk\n{s}=hyprdesk;hyprland\n{g}=hyprdesk;hyprland\n{sc}=hyprdesk;hyprland\ndefault=hyprland;gtk\n"
             )
         );
         // La copie de hyprdesk d'avant MLG-431 (celle du poste : raccourcis
-        // globaux à hyprland, partage d'écran à hyprland) : seule la ligne
-        // des raccourcis passe à hyprdesk, le partage d'écran reste.
-        let sc = "org.freedesktop.impl.portal.ScreenCast";
+        // globaux à hyprland, partage d'écran à hyprland) : la ligne des
+        // raccourcis passe à hyprdesk ; celle du partage d'écran aussi depuis
+        // que le socle le relaie à xdph (MLG-429 : l'écran du contrôle à
+        // distance), une seule fois chacune.
         let avant = format!(
             "{MARK}\n# Préférences du portail pour le bureau hyprdesk (MLG-382)\n[preferred]\n{FILECHOOSER}=hyprdesk;gtk\ndefault=gtk\n{sc}=hyprland\n{s}=hyprdesk;hyprland\n{g}=hyprland\n"
         );
@@ -1952,9 +1970,22 @@ mod tests {
             ini_get(&n, "preferred", g).as_deref(),
             Some("hyprdesk;hyprland")
         );
-        assert_eq!(ini_get(&n, "preferred", sc).as_deref(), Some("hyprland"));
+        assert_eq!(
+            ini_get(&n, "preferred", sc).as_deref(),
+            Some("hyprdesk;hyprland")
+        );
         assert_eq!(n.matches(g).count(), 1);
+        assert_eq!(n.matches(sc).count(), 1);
         assert_eq!(portals_conf(&n, Backend::Hyprdesk), n);
+        // Un autre choix pour le partage d'écran, ou le fichier de
+        // l'utilisateur : gardés.
+        let n = portals_conf(
+            &format!("{MARK}\n[preferred]\n{sc}=gnome\n"),
+            Backend::Hyprdesk,
+        );
+        assert_eq!(ini_get(&n, "preferred", sc).as_deref(), Some("gnome"));
+        let n = portals_conf(&format!("[preferred]\n{sc}=hyprland\n"), Backend::Hyprdesk);
+        assert_eq!(ini_get(&n, "preferred", sc).as_deref(), Some("hyprland"));
         // Un autre choix pour les raccourcis, ou le fichier de l'utilisateur :
         // gardés.
         let n = portals_conf(
@@ -1998,11 +2029,13 @@ mod tests {
         let g = portals_conf(&c, Backend::Gtk);
         assert_eq!(g.matches(FILECHOOSER).count(), 1);
         assert_eq!(chosen_in_conf(&g).as_deref(), Some("gtk"));
-        // Sans base : les préférences livrées pour hyprdesk (MLG-382) —
-        // capture et raccourcis globaux à hyprland, le reste à gtk.
+        // Sans base : les préférences livrées pour hyprdesk (MLG-382) — le
+        // partage d'écran relayé par hyprdesk, xdph en repli (MLG-429), le
+        // reste à gtk.
         let vide = portals_conf("", Backend::Gnome);
         assert!(vide.contains("default=gtk"));
-        assert!(vide.contains("org.freedesktop.impl.portal.ScreenCast=hyprland"));
+        assert!(vide.contains("org.freedesktop.impl.portal.ScreenCast=hyprdesk;hyprland\n"));
+        assert!(vide.contains("org.freedesktop.impl.portal.RemoteDesktop=hyprdesk;gtk\n"));
         assert!(vide.ends_with("=gnome\n"));
         // Les autres préférences de l'utilisateur restent.
         let perso =
@@ -2187,7 +2220,7 @@ mod tests {
         assert!(!ancien.exists());
         let conf = std::fs::read_to_string(r.portals_conf()).unwrap();
         assert_eq!(chosen_in_conf(&conf).as_deref(), Some("gtk"));
-        assert!(conf.contains("ScreenCast=hyprland"));
+        assert!(conf.contains("ScreenCast=hyprdesk;hyprland"));
         // Le fichier d'hyprland d'avant l'utilisateur revient de sa copie.
         std::fs::write(&ancien, format!("{MARK}\n[preferred]\n{FILECHOOSER}=kde\n")).unwrap();
         std::fs::write(bak_of(&ancien), "[preferred]\n").unwrap();

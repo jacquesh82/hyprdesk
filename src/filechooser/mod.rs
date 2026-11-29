@@ -876,11 +876,12 @@ pub fn mounts(mountinfo: &str, user: &str) -> Vec<Mount> {
 /// Texte de `/usr/share/xdg-desktop-portal/portals/hyprdesk.portal`. Le nom
 /// du backend et son `UseIn` ; les interfaces servies s'y ajoutent avec leurs
 /// tickets (Wallpaper avec FDO.5, MLG-385 ; FileChooser, MLG-380 ; Print,
-/// MLG-425 ; DynamicLauncher, MLG-430 ; Account, MLG-426 ; Usb, MLG-433),
-/// chacune en même temps que le socle saura y répondre.
+/// MLG-425 ; DynamicLauncher, MLG-430 ; Account, MLG-426 ; Usb, MLG-433 ;
+/// ScreenCast en relais vers xdph et RemoteDesktop, MLG-429), chacune en
+/// même temps que le socle saura y répondre.
 pub fn portal_file() -> String {
     format!(
-        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};{};{};{};{};{};{};{};{};{};{};{};\nUseIn=hyprdesk;Hyprland\n",
+        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};{};{};{};{};{};{};{};{};{};{};{};{};{};\nUseIn=hyprdesk;Hyprland\n",
         crate::portal_socle::WALLPAPER,
         crate::filedialog::FILECHOOSER,
         crate::portal_socle::INHIBIT,
@@ -892,7 +893,9 @@ pub fn portal_file() -> String {
         crate::portal_impression::PRINT,
         crate::portal_lanceur::DYNAMIC_LAUNCHER,
         crate::portal_compte::ACCOUNT,
-        crate::portal_usb::USB
+        crate::portal_usb::USB,
+        crate::portal_screencast::SCREENCAST,
+        crate::portal_bureau_distant::REMOTE_DESKTOP
     )
 }
 
@@ -1459,7 +1462,9 @@ mod tests {
                 crate::portal_impression::PRINT,
                 crate::portal_lanceur::DYNAMIC_LAUNCHER,
                 crate::portal_compte::ACCOUNT,
-                crate::portal_usb::USB
+                crate::portal_usb::USB,
+                crate::portal_screencast::SCREENCAST,
+                crate::portal_bureau_distant::REMOTE_DESKTOP
             ]
         );
         // Le service D-Bus activé : le socle, plus le démon.

@@ -4267,6 +4267,63 @@ mod tests {
         );
         assert!(r.get::<String>("tooltip").unwrap().contains('2'));
 
+        // MLG-429 : contrôle à distance, d'après hd.remote_desktop, sans
+        // processus ; hors session, caché ; Arrêter dans le menu.
+        let distant = |lua: &Lua, s: &str| -> Table {
+            lua.load(format!(
+                "hd.remote_desktop = function() return {s} end\n\
+                 hd.remote_desktop_stop = function(p) arret = p or '*' return true end"
+            ))
+            .exec()
+            .unwrap();
+            render(lua, "remotedesktop").unwrap()
+        };
+        assert_eq!(
+            distant(&lua, "nil").get::<String>("state").unwrap(),
+            "hidden"
+        );
+        let rien = r#"{ active = false, count = 0, app = "", sessions = {} }"#;
+        assert_eq!(
+            distant(&lua, rien).get::<String>("state").unwrap(),
+            "hidden"
+        );
+        let une = r#"{ active = true, count = 1, app = "RustDesk",
+            sessions = { { path = "/s/1", app = "RustDesk" } } }"#;
+        let r = distant(&lua, une);
+        assert_eq!(r.get::<String>("state").unwrap(), "active");
+        assert_eq!(
+            r.get::<String>("icon").unwrap(),
+            "preferences-desktop-remote-desktop-symbolic"
+        );
+        assert!(r.get::<String>("tooltip").unwrap().contains("RustDesk"));
+        let menu = |lua: &Lua| -> Vec<(String, Option<Function>)> {
+            let w: Table = lua.load(bundled("remotedesktop")).eval().unwrap();
+            let m: Table = w.get::<Function>("menu").unwrap().call(()).unwrap();
+            m.sequence_values::<Value>()
+                .filter_map(|v| match v.unwrap() {
+                    Value::Table(t) => t
+                        .get::<Option<String>>("label")
+                        .unwrap()
+                        .map(|l| (l, t.get::<Option<Function>>("action").unwrap())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let m = menu(&lua);
+        let (_, arrêter) = m.iter().find(|(_, a)| a.is_some()).expect("Arrêter");
+        arrêter.as_ref().unwrap().call::<()>(()).unwrap();
+        assert_eq!(lua.globals().get::<String>("arret").unwrap(), "*");
+        let deux = r#"{ active = true, count = 2, app = "B",
+            sessions = { { path = "/s/1", app = "A" }, { path = "/s/2", app = "B" } } }"#;
+        let r = distant(&lua, deux);
+        assert!(r.get::<String>("tooltip").unwrap().contains('2'));
+        let m = menu(&lua);
+        let actions: Vec<&(String, Option<Function>)> =
+            m.iter().filter(|(_, a)| a.is_some()).collect();
+        assert_eq!(actions.len(), 3, "une par session, puis tout arrêter");
+        actions[1].1.as_ref().unwrap().call::<()>(()).unwrap();
+        assert_eq!(lua.globals().get::<String>("arret").unwrap(), "/s/2");
+
         // MLG-162 : GPU sur vfio-pci, sans processus ; sans passthrough, caché.
         lua.load(
             r#"

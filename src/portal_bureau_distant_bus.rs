@@ -69,6 +69,8 @@ pub struct Tenue {
     pub miroir: bool,
     /// Le serveur EIS de la session (`ConnectToEIS`), arrêté à la fin.
     pub eis: Option<crate::portal_eis::Lien>,
+    /// Le nom de l'application, pour l'indicateur (posé au démarrage).
+    pub nom: String,
     /// Réveille une carte ouverte quand la session se ferme.
     fermée: Arc<tokio::sync::Notify>,
 }
@@ -121,12 +123,20 @@ impl Registre {
         self.changé.notified().await;
     }
 
-    /// Les sessions démarrées : chemin et application, triées par chemin.
+    /// Les sessions démarrées : chemin et nom de l'application (son
+    /// identifiant s'il n'a pas été posé), triées par chemin.
     pub fn en_cours(&self) -> Vec<(String, String)> {
         self.sessions()
             .into_iter()
             .filter(|(_, t)| t.session.étape == bd::Étape::Démarrée)
-            .map(|(c, t)| (c, t.session.app_id))
+            .map(|(c, t)| {
+                let nom = if t.nom.is_empty() {
+                    t.session.app_id
+                } else {
+                    t.nom
+                };
+                (c, nom)
+            })
             .collect()
     }
 
@@ -434,6 +444,7 @@ impl BureauDistant {
                     flux: Vec::new(),
                     miroir,
                     eis: None,
+                    nom: String::new(),
                     fermée: Default::default(),
                 },
             )
@@ -815,11 +826,20 @@ impl BureauDistant {
             );
             return (code, HashMap::new());
         };
+        let nom = crate::portal_access::nom_de_l_application(
+            app_id,
+            &if self.sans_carte.is_some() {
+                Vec::new()
+            } else {
+                crate::launch::installed_apps()
+            },
+        );
         let démarrée = self.registre.avec(|m| {
             m.get_mut(chemin).map(|t| {
                 let ok = t.session.démarrer(c.types);
                 if ok {
                     t.flux = flux.clone();
+                    t.nom = nom.clone();
                 }
                 (ok, t.session.accordés, t.session.persistance)
             })
@@ -858,6 +878,78 @@ impl BureauDistant {
             None => (bd::AUTRE, HashMap::new()),
         }
     }
+}
+
+/// L'objet d'état du contrôle à distance, sur le nom du socle (privé à
+/// hyprdesk) : lu par l'indicateur de la Barre.
+pub const CHEMIN_ÉTAT: &str = "/org/hyprdesk/BureauDistant";
+/// Son interface.
+pub const INTERFACE_ÉTAT: &str = "org.hyprdesk.BureauDistant";
+
+/// L'état publié pour l'indicateur : les sessions en cours, et Arrêter.
+pub struct État {
+    pub registre: Registre,
+    pub xdph: String,
+}
+
+#[zbus::interface(name = "org.hyprdesk.BureauDistant")]
+impl État {
+    /// Les sessions en cours : chemin et nom de l'application.
+    #[zbus(property, name = "Sessions")]
+    fn sessions(&self) -> Vec<(String, String)> {
+        self.registre.en_cours()
+    }
+
+    /// Arrête la session `chemin` (toutes s'il est vide) : fermée comme
+    /// par l'application (signal `Closed`), sa session miroir fermée chez
+    /// xdph (le flux s'arrête), son serveur EIS et ses périphériques
+    /// virtuels détruits. Rend le nombre de sessions arrêtées.
+    async fn arreter(&self, chemin: String, #[zbus(connection)] conn: &zbus::Connection) -> u32 {
+        let cibles: Vec<String> = self
+            .registre
+            .en_cours()
+            .into_iter()
+            .map(|(c, _)| c)
+            .filter(|c| chemin.is_empty() || *c == chemin)
+            .collect();
+        for c in &cibles {
+            tracing::info!("portail bureau distant : {c} arrêtée depuis la Barre");
+            fermer(conn, &self.registre, &self.xdph, c).await;
+        }
+        u32::try_from(cibles.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Une session a démarré ou s'est fermée : relire `Sessions`.
+    #[zbus(signal, name = "Changed")]
+    async fn changed(emitter: &zbus::object_server::SignalEmitter<'_>) -> zbus::Result<()>;
+}
+
+/// Sert l'objet d'état sur `conn`, et émet `Changed` à chaque changement du
+/// registre.
+pub async fn servir_état(
+    conn: &zbus::Connection,
+    registre: Registre,
+    xdph: &str,
+) -> zbus::Result<()> {
+    conn.object_server()
+        .at(
+            CHEMIN_ÉTAT,
+            État {
+                registre: registre.clone(),
+                xdph: xdph.to_string(),
+            },
+        )
+        .await?;
+    let emitter = zbus::object_server::SignalEmitter::new(conn, CHEMIN_ÉTAT)?.into_owned();
+    tokio::spawn(async move {
+        loop {
+            registre.changement().await;
+            if let Err(e) = État::changed(&emitter).await {
+                tracing::debug!("portail bureau distant : signal Changed : {e}");
+            }
+        }
+    });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1458,10 +1550,80 @@ mod tests {
             0
         );
         assert_eq!(appel(RD, "Start", req("f3"), s6.clone(), vide()).await.0, 1);
-        for s in [&s5] {
-            app.call_method(Some(dest.as_str()), s, Some(SESSION), "Close", &())
-                .await
-                .unwrap();
-        }
+
+        // L'indicateur de la Barre (étape 6) : s5 en cours, puis Arrêter la
+        // ferme comme l'application le ferait (Closed, miroir fermée chez
+        // xdph, registre vidé) ; `Changed` à chaque changement.
+        servir_état(&socle, registre.clone(), &cible).await.unwrap();
+        let état = zbus::fdo::PropertiesProxy::builder(&app)
+            .destination(dest.clone())
+            .unwrap()
+            .path(CHEMIN_ÉTAT)
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+        let en_cours = || {
+            let état = état.clone();
+            async move {
+                <Vec<(String, String)>>::try_from(
+                    état
+                        .get(
+                            zbus::names::InterfaceName::try_from(INTERFACE_ÉTAT).unwrap(),
+                            "Sessions",
+                        )
+                        .await
+                        .unwrap(),
+                )
+                .unwrap()
+            }
+        };
+        assert_eq!(
+            en_cours().await,
+            vec![(s5.to_string(), "org.exemple.Distant".to_string())]
+        );
+        let changé = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface(INTERFACE_ÉTAT)
+            .unwrap()
+            .member("Changed")
+            .unwrap()
+            .build();
+        let mut changé = zbus::MessageStream::for_match_rule(changé, &app, None)
+            .await
+            .unwrap();
+        let mut fin5 = closed(s5.clone()).await;
+        let r = app
+            .call_method(
+                Some(dest.as_str()),
+                CHEMIN_ÉTAT,
+                Some(INTERFACE_ÉTAT),
+                "Arreter",
+                &("",),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.body().deserialize::<u32>().unwrap(), 1);
+        tokio::time::timeout(std::time::Duration::from_secs(2), fin5.next())
+            .await
+            .expect("pas de Closed après Arrêter");
+        tokio::time::timeout(std::time::Duration::from_secs(2), changé.next())
+            .await
+            .expect("pas de Changed après Arrêter");
+        assert!(!registre.contient(s5.as_str()));
+        assert!(faux.fermés.lock().unwrap().contains(&s5.to_string()));
+        assert!(en_cours().await.is_empty());
+        // Plus rien à arrêter.
+        let r = app
+            .call_method(
+                Some(dest.as_str()),
+                CHEMIN_ÉTAT,
+                Some(INTERFACE_ÉTAT),
+                "Arreter",
+                &(s5.as_str(),),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.body().deserialize::<u32>().unwrap(), 0);
     }
 }

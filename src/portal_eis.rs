@@ -905,6 +905,167 @@ mod tests {
         }
     }
 
+    /// Banc manuel (jamais dans verify.sh) : un client libei émetteur passe
+    /// par le serveur EIS d'une session jusqu'au clavier et au pointeur
+    /// virtuels d'un Hyprland imbriqué jetable SEULEMENT
+    /// (`HYPRDESK_ESSAI_EIS=1`, sinon rien ; refusé sur le `XDG_RUNTIME_DIR`
+    /// de la session). `HYPRDESK_ESSAI_ECRAN` nomme l'écran de l'imbriqué,
+    /// `HYPRDESK_ESSAI_TOUCHES` le fichier où un client d'essai (`cat` dans
+    /// une kitty) écrit ce qu'il reçoit : touches h, i, Entrée → « hi » ;
+    /// absolu au quart puis aux trois quarts du flux : `hyprctl cursorpos`
+    /// de l'imbriqué y est ; un mouvement relatif le décale.
+    #[test]
+    #[ignore = "banc : Hyprland imbriqué jetable seulement"]
+    fn eis_dans_un_imbrique() {
+        use crate::portal_injection::{Injecteur, Évènement};
+        const SEAT_ADDED: c_int = 3;
+        const DEVICE_RESUMED: c_int = 8;
+        if std::env::var("HYPRDESK_ESSAI_EIS").as_deref() != Ok("1") {
+            return;
+        }
+        let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+        let wd = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+        assert!(
+            !rt.is_empty() && !rt.starts_with("/run/user/") && !wd.starts_with("/run/user/"),
+            "session de l'utilisateur : banc refusé"
+        );
+        let écran_nommé = std::env::var("HYPRDESK_ESSAI_ECRAN").expect("HYPRDESK_ESSAI_ECRAN");
+        let touches = std::env::var("HYPRDESK_ESSAI_TOUCHES").expect("HYPRDESK_ESSAI_TOUCHES");
+        let s = "/org/freedesktop/portal/desktop/session/1_1/eis".to_string();
+        let flux = vec![Flux {
+            id: 7,
+            taille: (1000, 1000),
+            source: 1,
+            écran: Some(écran_nommé),
+        }];
+        let mut inj = Injecteur::connecter().unwrap();
+        inj.traiter(Évènement::Ouverte {
+            session: s.clone(),
+            types: bd::DISPONIBLES,
+            flux: flux.clone(),
+        })
+        .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<Geste>();
+        let (fd, lien) = ouvrir(&s, bd::DISPONIBLES, &flux, move |g| {
+            let _ = tx.send(g);
+        })
+        .unwrap();
+        let ei = Ei::ouvrir(fd).expect("libei");
+        let mut prêts: Vec<Ptr> = Vec::new();
+        let fin = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let pomper = |ei: &Ei, prêts: &mut Vec<Ptr>| unsafe {
+            let mut p = libc::pollfd {
+                fd: (ei.get_fd)(ei.ctx),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            libc::poll(&mut p, 1, 100);
+            (ei.dispatch)(ei.ctx);
+            loop {
+                let ev = (ei.get_event)(ei.ctx);
+                if ev.is_null() {
+                    break;
+                }
+                match (ei.event_get_type)(ev) {
+                    SEAT_ADDED => (ei.seat_bind)(
+                        (ei.event_get_seat)(ev),
+                        CAP_POINTEUR as c_int,
+                        CAP_ABSOLU as c_int,
+                        CAP_CLAVIER as c_int,
+                        CAP_BOUTON as c_int,
+                        CAP_DÉFILEMENT as c_int,
+                        0 as c_int,
+                    ),
+                    DEVICE_RESUMED => {
+                        let d = (ei.event_get_device)(ev);
+                        (ei.start_emulating)(d, 1);
+                        prêts.push(d);
+                    }
+                    _ => {}
+                }
+                (ei.event_unref)(ev);
+            }
+        };
+        while prêts.len() < 3 && std::time::Instant::now() < fin {
+            pomper(&ei, &mut prêts);
+        }
+        assert_eq!(prêts.len(), 3);
+        let avec = |cap: u32| unsafe {
+            *prêts
+                .iter()
+                .find(|d| (ei.device_has_capability)(**d, cap as c_int))
+                .unwrap()
+        };
+        let (p, a, k) = (avec(CAP_POINTEUR), avec(CAP_ABSOLU), avec(CAP_CLAVIER));
+        // Envoie par EIS, puis passe à l'injection ce que le serveur a lu.
+        let mut envoyer = |f: &dyn Fn()| {
+            f();
+            unsafe { (ei.dispatch)(ei.ctx) };
+            while let Ok(g) = rx.recv_timeout(std::time::Duration::from_millis(300)) {
+                inj.traiter(Évènement::Geste {
+                    session: s.clone(),
+                    geste: g,
+                })
+                .unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        };
+        for code in [35u32, 23, 28] {
+            for appuyé in [true, false] {
+                envoyer(&|| unsafe {
+                    (ei.key)(k, code, appuyé);
+                    (ei.frame)(k, (ei.now)(ei.ctx));
+                });
+            }
+        }
+        let mut reçu = String::new();
+        for _ in 0..30 {
+            reçu = std::fs::read_to_string(&touches).unwrap_or_default();
+            if reçu.contains('\n') {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let curseur = || {
+            let o = std::process::Command::new("hyprctl")
+                .arg("cursorpos")
+                .output()
+                .unwrap();
+            let t = String::from_utf8_lossy(&o.stdout).to_string();
+            let (x, y) = t.trim().split_once(',').unwrap();
+            (
+                x.trim().parse::<f64>().unwrap(),
+                y.trim().parse::<f64>().unwrap(),
+            )
+        };
+        envoyer(&|| unsafe {
+            (ei.motion_absolute)(a, 250.0, 750.0);
+            (ei.frame)(a, (ei.now)(ei.ctx));
+        });
+        let q = curseur();
+        envoyer(&|| unsafe {
+            (ei.motion_absolute)(a, 750.0, 250.0);
+            (ei.frame)(a, (ei.now)(ei.ctx));
+        });
+        let t = curseur();
+        envoyer(&|| unsafe {
+            (ei.motion)(p, -40.0, 0.0);
+            (ei.frame)(p, (ei.now)(ei.ctx));
+        });
+        let r = curseur();
+        println!(
+            "EIS → imbriqué : reçu {reçu:?}, curseur quart {q:?}, trois quarts {t:?}, après -40 {r:?}"
+        );
+        lien.arrêter();
+        inj.traiter(Évènement::Fermée { session: s }).unwrap();
+        assert_eq!(reçu, "hi\n");
+        assert!(
+            (t.0 - 3.0 * q.0).abs() <= 2.0 && (q.1 - 3.0 * t.1).abs() <= 2.0,
+            "{q:?} {t:?}"
+        );
+        assert!(r.0 < t.0 && (r.1 - t.1).abs() <= 1.0, "{t:?} {r:?}");
+    }
+
     /// De bout en bout, sans compositeur : un client libei se connecte au
     /// serveur EIS d'une session (clavier et pointeur accordés, un écran),
     /// lie le siège, et ses mouvements, bouton et touche arrivent en gestes ;

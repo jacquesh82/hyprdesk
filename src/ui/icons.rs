@@ -283,6 +283,11 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "screen-shared" => {
             r#"<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4M9 11l3-3 3 3M12 8v6"/>"#
         }
+        // Contrôle à distance en cours (MLG-429) : l'écran et le pointeur
+        // qui y agit.
+        "preferences-desktop-remote-desktop" => {
+            r#"<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4M9.5 7.5l5.5 2.5-2.2.8 1.4 2.6-1.3.7-1.4-2.6-1.6 1.6Z"/>"#
+        }
         "video-display" => {
             r#"<rect x="2" y="5" width="12" height="9" rx="2"/><rect x="16" y="3" width="6" height="12" rx="1.5"/><path d="M6 19h4M8 14v5"/>"#
         }
