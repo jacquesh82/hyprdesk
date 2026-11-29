@@ -6,8 +6,9 @@
 //! Une session vit de `CreateSession` à son `Close` ou au départ de
 //! l'application du bus. `BindShortcuts` rend aussitôt les raccourcis déjà
 //! choisis (fichier `global-shortcuts.json`) ; les raccourcis nouveaux
-//! passent par le dialogue de liaison (étape 3 du plan) — sans lui, ils sont
-//! rendus sans touche et rien n'est retenu.
+//! passent par le dialogue de liaison ([`crate::portal_raccourcis_carte`]) :
+//! « Lier » et « Ne pas lier » retiennent le choix, « Annuler » répond 1 sans
+//! rien retenir, l'abandon de la demande répond 2.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -29,18 +30,74 @@ pub fn dossier_config() -> PathBuf {
     crate::config::default_path().with_file_name("hyprdesk")
 }
 
+/// La réponse du dialogue sans le montrer (les tests) : les raccourcis de
+/// hyprdesk par défaut sont seuls comptés parmi les occupés.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SansDialogue {
+    /// Les nouveaux rendus sans touche, rien retenu (pas de dialogue).
+    Rien,
+    /// « Lier » avec les touches proposées.
+    Proposées,
+    /// « Ne pas lier ».
+    NePasLier,
+    /// « Annuler ».
+    Annuler,
+}
+
 /// L'implémentation du portail GlobalShortcuts servie par le socle.
 pub struct Raccourcis {
     /// Le fichier des liaisons retenues.
     pub fichier: PathBuf,
+    /// `None` : le dialogue de liaison, en vraie fenêtre (le socle).
+    pub sans_dialogue: Option<SansDialogue>,
     sessions: Mutex<Vec<Session>>,
     n: AtomicU64,
 }
 
 impl Default for Raccourcis {
     fn default() -> Self {
-        Raccourcis::avec(gs::chemin(&dossier_config()))
+        let mut r = Raccourcis::avec(gs::chemin(&dossier_config()));
+        r.sans_dialogue = None;
+        r
     }
+}
+
+/// Ce que le dialogue de liaison a décidé.
+enum Issue {
+    Choix(gs::Choix),
+    /// Pas de dialogue ([`SansDialogue::Rien`]) : rien retenu.
+    Rien,
+    Annulé,
+    Abandonné,
+}
+
+/// Les combinaisons occupées sur le poste : raccourcis de hyprdesk
+/// (settings.lua), de Hyprland (`hyprctl binds`), liaisons retenues.
+fn occupés_du_poste(retenues: &Retenues) -> Vec<gs::Occupé> {
+    let keys = crate::config::lua::load_settings_only(&crate::config::default_path())
+        .map(|c| c.general.keys)
+        .unwrap_or_default();
+    let binds = hyprpanel_core::ipc::query_json("binds").unwrap_or(serde_json::Value::Null);
+    gs::occupés(
+        &crate::keymap::actions(&keys),
+        &crate::keymap::foreign(&binds),
+        retenues,
+        None,
+    )
+}
+
+/// Le nom à montrer d'une application : celui de son entrée `.desktop`,
+/// sinon son identité.
+fn nom_de(app: &str) -> String {
+    if app.starts_with("programme:") {
+        gs::nom_montré(app).to_string()
+    } else {
+        crate::portal_access::nom_de_l_application(app, &crate::launch::installed_apps())
+    }
+}
+
+fn maintenant_s() -> u64 {
+    maintenant_ms() / 1000
 }
 
 /// Le nom du programme d'un processus (`/proc/<pid>/exe`, sinon `comm`).
@@ -72,9 +129,12 @@ fn maintenant_ms() -> u64 {
 }
 
 impl Raccourcis {
+    /// Sur ce fichier, sans dialogue ([`SansDialogue::Rien`]) : les tests
+    /// règlent `sans_dialogue`, le socle passe par [`Default`].
     pub fn avec(fichier: PathBuf) -> Self {
         Raccourcis {
             fichier,
+            sans_dialogue: Some(SansDialogue::Rien),
             sessions: Mutex::new(Vec::new()),
             n: AtomicU64::new(0),
         }
@@ -121,6 +181,73 @@ impl Raccourcis {
         crate::portal_socle::fermer_session(conn, handle).await.ok();
         if parti {
             tracing::info!("portail raccourcis : session {handle} fermée");
+        }
+    }
+
+    /// Le dialogue de liaison des raccourcis `nouveaux` de `app` : l'objet
+    /// `Request` publié au `handle` (son `Close`, ou le départ de
+    /// l'application, abandonne la demande), puis la fenêtre.
+    async fn dialogue(
+        &self,
+        conn: &Connection,
+        server: &ObjectServer,
+        handle: &ObjectPath<'_>,
+        app: &str,
+        nouveaux: &[gs::Demandé],
+        parent_window: &str,
+    ) -> Issue {
+        let retenues = Retenues::charger(&self.fichier);
+        let occupés = match self.sans_dialogue {
+            None => {
+                let r = retenues.clone();
+                tokio::task::spawn_blocking(move || occupés_du_poste(&r))
+                    .await
+                    .unwrap_or_default()
+            }
+            Some(_) => gs::occupés(
+                &crate::keymap::actions(&crate::config::Keys::default()),
+                &[],
+                &retenues,
+                None,
+            ),
+        };
+        let lignes = gs::lignes_proposées(nouveaux, &occupés);
+        match self.sans_dialogue {
+            Some(SansDialogue::Rien) => return Issue::Rien,
+            Some(SansDialogue::Proposées) => return Issue::Choix(gs::Choix::Lier(lignes)),
+            Some(SansDialogue::NePasLier) => return Issue::Choix(gs::Choix::NePasLier),
+            Some(SansDialogue::Annuler) => return Issue::Annulé,
+            None => {}
+        }
+        let fermer = match crate::portal_socle::publier_request(server, handle).await {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!("portail raccourcis : objet Request {handle} : {e}");
+                return Issue::Abandonné;
+            }
+        };
+        let fini =
+            crate::portal_socle::fermeture(crate::portal_socle::abandon(conn, handle, fermer));
+        let id_fenêtre = if app.starts_with("programme:") {
+            ""
+        } else {
+            app
+        };
+        let qui =
+            crate::portal_socle::demandeur(conn, handle.as_str(), id_fenêtre, parent_window).await;
+        let entrée = crate::portal_raccourcis_carte::Entrée {
+            app: app.to_string(),
+            nom: nom_de(app),
+            lignes,
+            occupés,
+            qui,
+        };
+        let r = crate::portal_raccourcis_carte::lier(entrée, fini).await;
+        crate::portal_socle::retirer_request(server, handle).await;
+        match r {
+            Some(Some(c)) => Issue::Choix(c),
+            Some(None) => Issue::Annulé,
+            None => Issue::Abandonné,
         }
     }
 
@@ -262,13 +389,16 @@ impl Raccourcis {
 
     /// L'application lie ses raccourcis : ceux déjà choisis rendus aussitôt,
     /// les nouveaux au dialogue de liaison.
+    #[allow(clippy::too_many_arguments)]
     async fn bind_shortcuts(
         &self,
-        _handle: OwnedObjectPath,
+        handle: OwnedObjectPath,
         session_handle: OwnedObjectPath,
         shortcuts: ListeSpec,
         parent_window: String,
         _options: HashMap<String, OwnedValue>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(object_server)] server: &ObjectServer,
     ) -> (u32, HashMap<String, OwnedValue>) {
         let Some(session) = self.session(session_handle.as_str()) else {
             tracing::warn!(
@@ -293,11 +423,53 @@ impl Raccourcis {
             fusion.connus.len(),
             fusion.nouveaux.len()
         );
+        if !fusion.nouveaux.is_empty() {
+            let issue = self
+                .dialogue(
+                    conn,
+                    server,
+                    &handle.as_ref(),
+                    &session.app,
+                    &fusion.nouveaux,
+                    &parent_window,
+                )
+                .await;
+            match issue {
+                Issue::Choix(choix) => {
+                    // Relu : une autre session a pu retenir pendant le dialogue.
+                    retenues = Retenues::charger(&self.fichier);
+                    for l in gs::à_retenir(&session.app, &fusion.nouveaux, &choix, maintenant_s())
+                    {
+                        retenues.retenir(l);
+                    }
+                    if let Err(e) = retenues.enregistrer(&self.fichier) {
+                        tracing::warn!("portail raccourcis : {} : {e}", self.fichier.display());
+                    }
+                    tracing::info!(
+                        "portail raccourcis : {} : {}",
+                        session.app,
+                        match choix {
+                            gs::Choix::Lier(_) => "liés",
+                            gs::Choix::NePasLier => "retenus sans touche",
+                        }
+                    );
+                }
+                Issue::Rien => {}
+                Issue::Annulé => {
+                    tracing::info!("portail raccourcis : liaison annulée par l'utilisateur");
+                    return (gs::ANNULÉ, HashMap::new());
+                }
+                Issue::Abandonné => {
+                    tracing::info!("portail raccourcis : liaison abandonnée");
+                    return (gs::AUTRE, HashMap::new());
+                }
+            }
+        }
         let ids: Vec<String> = demandés.iter().map(|d| d.id.clone()).collect();
         self.lier_dans_la_session(session_handle.as_str(), ids.clone());
         let mut rendues = Raccourcis::liaisons_de(&retenues, &session.app, &ids);
-        // Les nouveaux, sans dialogue : rendus avec leur description, sans
-        // touche, et rien n'est retenu.
+        // Les nouveaux non retenus (sans dialogue) : rendus avec leur
+        // description, sans touche.
         for l in rendues.iter_mut() {
             if let Some(d) = demandés.iter().find(|d| d.id == l.id)
                 && l.description.is_empty()
@@ -581,6 +753,153 @@ mod tests {
             gs::charge(Geste::Appui, "org.exemple.Lecteur", "lecture")
         );
         assert_eq!(émettre(&conn, &ligne).await, 0);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Étape 3 : ce que le dialogue de liaison décide, sur le bus (réponse
+    /// rendue sans fenêtre) — « Lier » avec les touches proposées (retenues,
+    /// sans deux fois la même), « Annuler » (réponse 1, rien retenu ni lié),
+    /// « Ne pas lier » (retenus sans touche, plus jamais redemandés).
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn dialogue_de_liaison_sur_le_bus() {
+        let base =
+            std::env::temp_dir().join(format!("hyprdesk-gs-dialogue-{}", std::process::id()));
+        let fichier = gs::chemin(&base);
+        let _ = std::fs::remove_dir_all(&base);
+        let conn = zbus::Connection::session().await.unwrap();
+        let dest = conn.unique_name().unwrap().to_string();
+        let moi = dest.trim_start_matches(':').replace('.', "_");
+        let req = |n: &str| {
+            OwnedObjectPath::try_from(format!("/org/freedesktop/portal/desktop/request/{moi}/{n}"))
+                .unwrap()
+        };
+        let ses = |n: &str| {
+            OwnedObjectPath::try_from(format!("/org/freedesktop/portal/desktop/session/{moi}/{n}"))
+                .unwrap()
+        };
+        // Le portail servi dans un mode de dialogue, une session ouverte.
+        let servir = |mode: SansDialogue, s: &'static str| {
+            let (conn, fichier, dest) = (conn.clone(), fichier.clone(), dest.clone());
+            let (rq, ss) = (req(&format!("cs_{s}")), ses(s));
+            async move {
+                let srv = conn.object_server();
+                let _ = srv.remove::<Raccourcis, _>(OBJECT_PATH).await;
+                let mut r = Raccourcis::avec(fichier);
+                r.sans_dialogue = Some(mode);
+                srv.at(OBJECT_PATH, r).await.unwrap();
+                let proxy = zbus::Proxy::new(&conn, dest, OBJECT_PATH, gs::GLOBAL_SHORTCUTS)
+                    .await
+                    .unwrap();
+                let (code, _): (u32, HashMap<String, OwnedValue>) = proxy
+                    .call(
+                        "CreateSession",
+                        &(
+                            rq,
+                            ss,
+                            "org.exemple.Lecteur",
+                            HashMap::<String, OwnedValue>::new(),
+                        ),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(code, gs::OK);
+                proxy
+            }
+        };
+        let lier = |proxy: zbus::Proxy<'static>, s: &'static str, n: &'static str, l: ListeSpec| {
+            let (rq, ss) = (req(n), ses(s));
+            async move {
+                let (code, rés): (u32, HashMap<String, OwnedValue>) = proxy
+                    .call(
+                        "BindShortcuts",
+                        &(rq, ss, l, "", HashMap::<String, OwnedValue>::new()),
+                    )
+                    .await
+                    .unwrap();
+                let liste: ListeSpec = rés
+                    .get("shortcuts")
+                    .map(|v| v.try_clone().unwrap().try_into().unwrap())
+                    .unwrap_or_default();
+                let touches: Vec<String> = liste
+                    .iter()
+                    .map(|(_, o)| {
+                        o["trigger_description"]
+                            .try_clone()
+                            .unwrap()
+                            .try_into()
+                            .unwrap()
+                    })
+                    .collect();
+                (code, touches)
+            }
+        };
+        let demandés: ListeSpec = vec![
+            (
+                "lecture".into(),
+                opts(&[
+                    ("description", "Lecture"),
+                    ("preferred_trigger", "LOGO+F10"),
+                ]),
+            ),
+            (
+                "suivant".into(),
+                opts(&[
+                    ("description", "Suivant"),
+                    ("preferred_trigger", "LOGO+F10"),
+                ]),
+            ),
+            ("micro".into(), opts(&[("description", "Micro")])),
+        ];
+        // « Lier » : les touches proposées, retenues.
+        let p = servir(SansDialogue::Proposées, "a").await;
+        let (code, t) = lier(p.clone(), "a", "b1", demandés.clone()).await;
+        assert_eq!(code, gs::OK);
+        assert!(t[0].contains("F10") && !t[0].contains("Ctrl"), "{t:?}");
+        assert!(t[1].contains("F10") && t[1] != t[0], "{t:?}");
+        assert_eq!(t[2], "");
+        let r = Retenues::charger(&fichier);
+        assert_eq!(
+            r.trouve("org.exemple.Lecteur", "lecture").unwrap().combo,
+            "SUPER + F10"
+        );
+        assert!(
+            r.trouve("org.exemple.Lecteur", "micro")
+                .is_some_and(|l| !l.liée())
+        );
+        // « Annuler » : une demande nouvelle répond 1, rien retenu ni lié ;
+        // les connus ne repassent pas par le dialogue.
+        let p = servir(SansDialogue::Annuler, "c").await;
+        let nouveau: ListeSpec = vec![("muet".into(), opts(&[("description", "Muet")]))];
+        let (code, _) = lier(p.clone(), "c", "b2", nouveau.clone()).await;
+        assert_eq!(code, gs::ANNULÉ);
+        assert!(
+            Retenues::charger(&fichier)
+                .trouve("org.exemple.Lecteur", "muet")
+                .is_none()
+        );
+        let (code, rés): (u32, HashMap<String, OwnedValue>) = p
+            .call("ListShortcuts", &(req("l1"), ses("c")))
+            .await
+            .unwrap();
+        assert_eq!(code, gs::OK);
+        let liste: ListeSpec = rés["shortcuts"].try_clone().unwrap().try_into().unwrap();
+        assert!(liste.is_empty());
+        let (code, t) = lier(p.clone(), "c", "b3", demandés.clone()).await;
+        assert_eq!(code, gs::OK);
+        assert_eq!(t[0], gs::description_de_touche("SUPER + F10"));
+        // « Ne pas lier » : retenu sans touche, et plus jamais redemandé.
+        let p = servir(SansDialogue::NePasLier, "d").await;
+        let (code, t) = lier(p.clone(), "d", "b4", nouveau.clone()).await;
+        assert_eq!((code, t), (gs::OK, vec![String::new()]));
+        assert!(
+            Retenues::charger(&fichier)
+                .trouve("org.exemple.Lecteur", "muet")
+                .is_some_and(|l| !l.liée())
+        );
+        let p = servir(SansDialogue::Annuler, "e").await;
+        let (code, _) = lier(p.clone(), "e", "b5", nouveau).await;
+        assert_eq!(code, gs::OK);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

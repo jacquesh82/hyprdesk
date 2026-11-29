@@ -6052,3 +6052,16 @@
 "Visible pendant qu'une application partage l'écran ou une fenêtre : ce qu'elle montre." = "Shown while an application shares the screen or a window: what it shows."
 "Aucun partage en cours" = "Nothing is being shared"
 "Pour l'arrêter : depuis l'application qui partage" = "To stop it: from the application that shares"
+
+# Portail GlobalShortcuts : le dialogue de liaison (MLG-431).
+"Raccourcis globaux" = "Global shortcuts"
+"{nom} demande des raccourcis globaux" = "{nom} asks for global shortcuts"
+"Ils marcheront partout, même quand l'application n'a pas le focus. Vous pourrez les changer dans Réglages → Clavier et souris → Clavier." = "They will work everywhere, even when the application is not focused. You can change them in Settings → Keyboard and mouse → Keyboard."
+"Tapez la combinaison… (Échap : garder l'ancienne)" = "Type the combination… (Escape: keep the previous one)"
+"{touche} demandée, déjà prise : une voisine libre est proposée" = "{touche} requested, already taken: a free neighbour is proposed"
+"Changer" = "Change"
+"Ne pas lier" = "Don't bind"
+"Lier" = "Bind"
+"déjà pris par hyprdesk : {quoi}" = "already taken by hyprdesk: {quoi}"
+"déjà pris par Hyprland : {quoi}" = "already taken by Hyprland: {quoi}"
+"déjà pris par {app} : {quoi}" = "already taken by {app}: {quoi}"

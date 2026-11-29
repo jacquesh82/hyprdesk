@@ -426,6 +426,147 @@ pub fn proposer(d: &Demandé, occupés: &[Occupé], déjà: &[String]) -> Option
         .find(|c| libre(c))
 }
 
+/// Ce qui tient une combinaison, dit en clair dans le dialogue et dans
+/// Réglages (« déjà pris par hyprdesk : Exposé… »).
+pub fn texte_conflit(p: &Pris) -> String {
+    match p {
+        Pris::Hyprdesk(l) => {
+            crate::tr!("déjà pris par hyprdesk : {quoi}", quoi = crate::i18n::tr(l))
+        }
+        Pris::Hyprland(quoi) => crate::tr!("déjà pris par Hyprland : {quoi}", quoi = quoi),
+        Pris::Application {
+            app,
+            id,
+            description,
+        } => crate::tr!(
+            "déjà pris par {app} : {quoi}",
+            app = nom_montré(app),
+            quoi = if description.is_empty() {
+                id
+            } else {
+                description
+            }
+        ),
+    }
+}
+
+/// Une ligne du dialogue de liaison : un raccourci nouveau et la touche
+/// choisie (vide : sans touche).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ligne {
+    pub id: String,
+    pub description: String,
+    /// La préférence de l'application, traduite (pour la dire si elle est
+    /// prise).
+    pub préférée: Option<String>,
+    pub combo: String,
+}
+
+/// Les lignes du dialogue : pour chaque raccourci nouveau, la touche
+/// proposée ([`proposer`]), sans deux fois la même.
+pub fn lignes_proposées(nouveaux: &[Demandé], occupés: &[Occupé]) -> Vec<Ligne> {
+    let mut déjà: Vec<String> = Vec::new();
+    nouveaux
+        .iter()
+        .map(|d| {
+            let combo = proposer(d, occupés, &déjà).unwrap_or_default();
+            if !combo.is_empty() {
+                déjà.push(combo.clone());
+            }
+            Ligne {
+                id: d.id.clone(),
+                description: d.description.clone(),
+                préférée: d.préférence.as_deref().and_then(combo_de_préférence),
+                combo,
+            }
+        })
+        .collect()
+}
+
+/// Ce qui gêne la touche de la ligne `i` : les combinaisons occupées, et les
+/// autres lignes du même dialogue (même application `app`).
+pub fn conflits_de_ligne(lignes: &[Ligne], i: usize, app: &str, occupés: &[Occupé]) -> Vec<Pris> {
+    let Some(l) = lignes.get(i) else {
+        return Vec::new();
+    };
+    let Some(c) = crate::keymap::norm(&l.combo) else {
+        return Vec::new();
+    };
+    let mut v: Vec<Pris> = conflits(&l.combo, occupés).into_iter().cloned().collect();
+    for (j, autre) in lignes.iter().enumerate() {
+        if j != i
+            && crate::keymap::norm(&autre.combo)
+                .is_some_and(|a| crate::binds_file::same_combo(&a, &c))
+        {
+            v.push(Pris::Application {
+                app: app.to_string(),
+                id: autre.id.clone(),
+                description: autre.description.clone(),
+            });
+        }
+    }
+    v
+}
+
+/// « Lier » n'est permis que sans aucun conflit : deux raccourcis ne
+/// partagent jamais une touche, et aucun raccourci de hyprdesk ou de
+/// Hyprland n'est délié.
+pub fn liable(lignes: &[Ligne], app: &str, occupés: &[Occupé]) -> bool {
+    (0..lignes.len()).all(|i| conflits_de_ligne(lignes, i, app, occupés).is_empty())
+}
+
+/// La réponse du dialogue de liaison.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choix {
+    /// « Lier » : les touches des lignes (une ligne sans touche reste sans).
+    Lier(Vec<Ligne>),
+    /// « Ne pas lier » : retenus sans touche, rien n'est redemandé.
+    NePasLier,
+}
+
+/// Les liaisons que le choix fait retenir pour `app` : une par raccourci
+/// nouveau, dans l'ordre demandé.
+pub fn à_retenir(app: &str, nouveaux: &[Demandé], choix: &Choix, quand: u64) -> Vec<Liaison> {
+    nouveaux
+        .iter()
+        .map(|d| {
+            let combo = match choix {
+                Choix::Lier(lignes) => lignes
+                    .iter()
+                    .find(|l| l.id == d.id)
+                    .map(|l| l.combo.clone())
+                    .unwrap_or_default(),
+                Choix::NePasLier => String::new(),
+            };
+            Liaison {
+                app: app.to_string(),
+                id: d.id.clone(),
+                description: d.description.clone(),
+                combo,
+                quand,
+            }
+        })
+        .collect()
+}
+
+/// La submap à remettre après une saisie de touche dans le dialogue : celle
+/// d'avant (le bureau affiché : `hyprdesk`), aucune sinon.
+pub fn submap_de_retour(avant: &str) -> Option<String> {
+    let a = avant.trim();
+    if a.is_empty() || a == "default" || a == "reset" || a == crate::hypr::CAPTURE_SUBMAP {
+        None
+    } else {
+        Some(a.to_string())
+    }
+}
+
+/// Taille (logique) du dialogue pour `n` raccourcis : la liste défile
+/// au-delà de six.
+pub fn taille_du_dialogue(n: usize) -> (u32, u32) {
+    let lignes = n.clamp(1, 6) as u32;
+    (620, 196 + 66 * lignes)
+}
+
 /// Appui ou relâchement d'un raccourci.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Geste {
@@ -861,6 +1002,105 @@ mod tests {
         // Sans préférence, ou illisible : rien.
         assert_eq!(proposer(&d(None), &o, &[]), None);
         assert_eq!(proposer(&d(Some("CTRL+")), &o, &[]), None);
+    }
+
+    #[test]
+    fn conflits_dits_en_clair() {
+        assert!(
+            texte_conflit(&Pris::Hyprdesk(crate::keymap::EXPOSE_LABEL.into())).contains("hyprdesk")
+        );
+        assert!(texte_conflit(&Pris::Hyprland("exec_cmd".into())).contains("exec_cmd"));
+        let p = |description: &str| Pris::Application {
+            app: "programme:brave".into(),
+            id: "lecture".into(),
+            description: description.into(),
+        };
+        let t = texte_conflit(&p("Lecture/pause"));
+        assert!(t.contains("brave") && !t.contains("programme:") && t.contains("Lecture/pause"));
+        // Sans description : l'identifiant.
+        assert!(texte_conflit(&p("")).contains("lecture"));
+    }
+
+    /// Étape 3 : les lignes du dialogue, leurs conflits, « Lier » permis ou
+    /// non, ce que le choix fait retenir.
+    #[test]
+    fn dialogue_de_liaison() {
+        let r = Retenues::default();
+        let o = occupés_d_essai(&r, None);
+        let d = |id: &str, p: Option<&str>| Demandé {
+            id: id.into(),
+            description: format!("Faire {id}"),
+            préférence: p.map(String::from),
+        };
+        let nouveaux = vec![
+            d("lecture", Some("LOGO+F10")),
+            // Même préférence : la voisine libre, pas deux fois la même.
+            d("suivant", Some("LOGO+F10")),
+            // Prise par hyprdesk (Exposé) : la voisine.
+            d("expo", Some("CTRL+Down")),
+            d("micro", None),
+        ];
+        let mut lignes = lignes_proposées(&nouveaux, &o);
+        let combos: Vec<&str> = lignes.iter().map(|l| l.combo.as_str()).collect();
+        assert_eq!(
+            combos,
+            vec![
+                "SUPER + F10",
+                "SUPER + CTRL + F10",
+                "SUPER + CTRL + Down",
+                ""
+            ]
+        );
+        assert_eq!(lignes[2].préférée.as_deref(), Some("CTRL + Down"));
+        assert_eq!(lignes[3].préférée, None);
+        assert!(liable(&lignes, "org.a", &o));
+        // Une touche saisie prise par Hyprland, puis par une autre ligne.
+        lignes[3].combo = "SUPER + Return".into();
+        assert_eq!(
+            conflits_de_ligne(&lignes, 3, "org.a", &o),
+            vec![Pris::Hyprland("exec_cmd".into())]
+        );
+        assert!(!liable(&lignes, "org.a", &o));
+        lignes[3].combo = "super + f10".into();
+        assert!(matches!(
+            &conflits_de_ligne(&lignes, 3, "org.a", &o)[..],
+            [Pris::Application { id, .. }] if id == "lecture"
+        ));
+        assert!(matches!(
+            &conflits_de_ligne(&lignes, 0, "org.a", &o)[..],
+            [Pris::Application { id, .. }] if id == "micro"
+        ));
+        assert!(!liable(&lignes, "org.a", &o));
+        // Sans touche : aucun conflit.
+        lignes[3].combo.clear();
+        assert!(conflits_de_ligne(&lignes, 3, "org.a", &o).is_empty());
+        assert!(conflits_de_ligne(&lignes, 9, "org.a", &o).is_empty());
+        assert!(liable(&lignes, "org.a", &o));
+        // « Lier » : chacun sa touche ; « Ne pas lier » : tous sans touche.
+        let v = à_retenir("org.a", &nouveaux, &Choix::Lier(lignes.clone()), 7);
+        assert_eq!(v.len(), 4);
+        assert_eq!(v[0].combo, "SUPER + F10");
+        assert_eq!(v[0].description, "Faire lecture");
+        assert_eq!(v[3].combo, "");
+        assert!(v.iter().all(|l| l.app == "org.a" && l.quand == 7));
+        let v = à_retenir("org.a", &nouveaux, &Choix::NePasLier, 7);
+        assert!(v.iter().all(|l| !l.liée()));
+        assert_eq!(v.len(), 4);
+    }
+
+    #[test]
+    fn submap_rendue_après_la_saisie() {
+        assert_eq!(submap_de_retour(""), None);
+        assert_eq!(submap_de_retour("default\n"), None);
+        assert_eq!(submap_de_retour(crate::hypr::CAPTURE_SUBMAP), None);
+        assert_eq!(
+            submap_de_retour(crate::hypr::SUBMAP).as_deref(),
+            Some(crate::hypr::SUBMAP)
+        );
+        // Taille : au moins une ligne, la liste défile au-delà de six.
+        assert_eq!(taille_du_dialogue(0), taille_du_dialogue(1));
+        assert_eq!(taille_du_dialogue(9), taille_du_dialogue(6));
+        assert!(taille_du_dialogue(3).1 > taille_du_dialogue(1).1);
     }
 
     #[test]
