@@ -242,6 +242,47 @@ pub fn now() -> i64 {
 /// lisible, ou le parcours a été abandonné (`garder` a répondu non, vérifié
 /// toutes les 256 entrées).
 pub fn scan(root: &Path, lim: &Limits, garder: &dyn Fn() -> bool) -> Option<Stats> {
+    scan_arbre(root, lim, garder, 0).map(|(st, _)| st)
+}
+
+/// Un dossier et ses sous-dossiers, chacun avec tout ce qu'il contient :
+/// l'arbre des graphiques d'occupation (anneaux, carte). Ce qui n'est pas
+/// dans `enfants` (fichiers posés là, sous-dossiers trop petits) est la
+/// différence entre `size` et la somme des enfants.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Arbre {
+    pub name: String,
+    /// Taille apparente cumulée.
+    pub size: u64,
+    /// Sous-dossiers gardés, du plus gros au plus petit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enfants: Vec<Arbre>,
+}
+
+impl Arbre {
+    /// Ce qui n'est pas dans les enfants gardés.
+    pub fn reste(&self) -> u64 {
+        self.size
+            .saturating_sub(self.enfants.iter().map(|e| e.size).sum())
+    }
+}
+
+/// Un sous-dossier plus petit que cette part de la racine (1/n) n'est pas
+/// gardé dans l'arbre : il ne se verrait pas.
+pub const ARBRE_PART_MIN: u64 = 2000;
+
+/// Sous-dossiers gardés au plus par dossier de l'arbre.
+pub const ARBRE_ENFANTS_MAX: usize = 48;
+
+/// Comme [`scan`], et l'arbre des sous-dossiers sur `profondeur` niveaux
+/// (aucun à 0), élagué ([`ARBRE_PART_MIN`], [`ARBRE_ENFANTS_MAX`]). Un
+/// seul parcours pour les deux.
+pub fn scan_arbre(
+    root: &Path,
+    lim: &Limits,
+    garder: &dyn Fn() -> bool,
+    profondeur: u32,
+) -> Option<(Stats, Option<Arbre>)> {
     let start = Instant::now();
     let meta = std::fs::metadata(root).ok()?;
     if !meta.is_dir() {
@@ -276,7 +317,11 @@ pub fn scan(root: &Path, lim: &Limits, garder: &dyn Fn() -> bool) -> Option<Stat
     let mut children: Vec<Child> = Vec::new();
     let mut seen: HashSet<(u64, u64)> = HashSet::new();
     // Dossier à lire, sa profondeur, et le sous-dossier direct qu'il compte.
-    let mut stack: Vec<(PathBuf, u32, Option<usize>)> = vec![(root.to_path_buf(), 0, None)];
+    let mut stack: Vec<(PathBuf, u32, Option<usize>, usize)> =
+        vec![(root.to_path_buf(), 0, None, 0)];
+    // Nœuds de l'arbre (nom, parent, taille des fichiers posés là) : un
+    // parent est toujours rangé avant ses enfants.
+    let mut nœuds: Vec<(String, usize, u64)> = vec![(String::new(), 0, 0)];
     let mut n = 0u64;
     let tick = |n: &mut u64, st: &mut Stats| -> Result<(), bool> {
         *n += 1;
@@ -295,7 +340,7 @@ pub fn scan(root: &Path, lim: &Limits, garder: &dyn Fn() -> bool) -> Option<Stat
         }
         Ok(())
     };
-    'walk: while let Some((dir, depth, child)) = stack.pop() {
+    'walk: while let Some((dir, depth, child, nœud)) = stack.pop() {
         match tick(&mut n, &mut st) {
             Ok(()) => {}
             Err(true) => break 'walk,
@@ -345,7 +390,13 @@ pub fn scan(root: &Path, lim: &Limits, garder: &dyn Fn() -> bool) -> Option<Stat
                     st.too_deep += 1;
                     continue;
                 }
-                stack.push((e.path(), depth + 1, Some(idx)));
+                let sous = if depth < profondeur {
+                    nœuds.push((e.file_name().to_string_lossy().into_owned(), nœud, 0));
+                    nœuds.len() - 1
+                } else {
+                    nœud
+                };
+                stack.push((e.path(), depth + 1, Some(idx), sous));
             } else if t.is_file() {
                 let Ok(m) = e.metadata() else {
                     st.unreadable += 1;
@@ -358,6 +409,7 @@ pub fn scan(root: &Path, lim: &Limits, garder: &dyn Fn() -> bool) -> Option<Stat
                 st.files += 1;
                 st.size += len;
                 st.disk += m.blocks() * 512;
+                nœuds[nœud].2 += len;
                 st.categories[category_of(&e.file_name(), len).index()]
                     .tally
                     .add(len);
@@ -381,7 +433,49 @@ pub fn scan(root: &Path, lim: &Limits, garder: &dyn Fn() -> bool) -> Option<Stat
     }
     st.children = children;
     st.took_ms = start.elapsed().as_millis() as u64;
-    Some(st)
+    let arbre = (profondeur > 0).then(|| arbre_de(&nœuds, &st.root));
+    Some((st, arbre))
+}
+
+/// L'arbre élagué des nœuds d'un parcours.
+fn arbre_de(nœuds: &[(String, usize, u64)], root: &str) -> Arbre {
+    let mut tailles: Vec<u64> = nœuds.iter().map(|n| n.2).collect();
+    let mut enfants: Vec<Vec<usize>> = vec![Vec::new(); nœuds.len()];
+    for i in (1..nœuds.len()).rev() {
+        let p = nœuds[i].1;
+        tailles[p] += tailles[i];
+        enfants[p].push(i);
+    }
+    let seuil = (tailles[0] / ARBRE_PART_MIN).max(1);
+    fn bâtir(
+        i: usize,
+        name: String,
+        nœuds: &[(String, usize, u64)],
+        tailles: &[u64],
+        enfants: &[Vec<usize>],
+        seuil: u64,
+    ) -> Arbre {
+        let mut e: Vec<usize> = enfants[i]
+            .iter()
+            .copied()
+            .filter(|&j| tailles[j] >= seuil)
+            .collect();
+        e.sort_by(|&a, &b| {
+            tailles[b]
+                .cmp(&tailles[a])
+                .then(nœuds[a].0.cmp(&nœuds[b].0))
+        });
+        e.truncate(ARBRE_ENFANTS_MAX);
+        Arbre {
+            name,
+            size: tailles[i],
+            enfants: e
+                .into_iter()
+                .map(|j| bâtir(j, nœuds[j].0.clone(), nœuds, tailles, enfants, seuil))
+                .collect(),
+        }
+    }
+    bâtir(0, root.to_string(), nœuds, &tailles, &enfants, seuil)
 }
 
 // Cache daté : un fichier JSON par dossier, sous `$XDG_CACHE_HOME`.
@@ -768,6 +862,40 @@ mod tests {
             time: Duration::from_secs(60),
             depth: 64,
         }
+    }
+
+    /// L'arbre : tailles cumulées, profondeur bornée (le plus profond compté
+    /// dans son ancêtre), petits dossiers élagués, le même total que les
+    /// chiffres du parcours.
+    #[test]
+    fn arbre_des_sous_dossiers() {
+        let d = tmp("arbre");
+        put(&d.join("a/b/c/gros"), 6000);
+        put(&d.join("a/b/f"), 1000);
+        put(&d.join("a/g"), 1000);
+        put(&d.join("x/h"), 2000);
+        put(&d.join("x/minuscule/i"), 1);
+        put(&d.join("racine.txt"), 500);
+        let (st, a) = scan_arbre(&d, &no_limit(), &|| true, 2).unwrap();
+        let a = a.unwrap();
+        assert_eq!(a.size, st.size);
+        assert_eq!(a.size, 10_501);
+        assert_eq!(a.reste(), 500);
+        let noms: Vec<&str> = a.enfants.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(noms, ["a", "x"]);
+        assert_eq!(a.enfants[0].size, 8000);
+        // a/b au deuxième niveau, a/b/c compté dans a/b.
+        assert_eq!(a.enfants[0].enfants[0].name, "b");
+        assert_eq!(a.enfants[0].enfants[0].size, 7000);
+        assert!(a.enfants[0].enfants[0].enfants.is_empty());
+        // 1 octet sur 10 501 : sous le seuil de 1/2000, élagué.
+        assert!(a.enfants[1].enfants.is_empty());
+        assert_eq!(a.enfants[1].reste(), 2001);
+        // Sans profondeur, pas d'arbre, et les mêmes chiffres que `scan`.
+        let (st0, rien) = scan_arbre(&d, &no_limit(), &|| true, 0).unwrap();
+        assert!(rien.is_none());
+        assert_eq!(st0.size, st.size);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

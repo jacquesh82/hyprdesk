@@ -25,10 +25,11 @@ use crate::i18n::text;
 use iced::widget::{Space, button, column, container, progress_bar, row};
 use iced::{Alignment, Border, Color, Element, Length, Task};
 
+use super::super::occupation_graphe::{self as graphe, Forme};
 use super::super::panel::PanelMsg;
 use super::super::{App, Msg as UiMsg};
 use super::{PluginInfo, PluginMsg};
-use crate::dirstats::{self as ds, Stats};
+use crate::dirstats::{self as ds, Arbre, Stats};
 use crate::menage::{self, Genre, Relevé};
 use crate::volumes::{self, Disque, Volume};
 
@@ -78,6 +79,8 @@ impl Geste {
 pub struct Analyse {
     pub root: PathBuf,
     pub stats: Option<Arc<Stats>>,
+    /// L'arbre des sous-dossiers du même calcul (graphiques).
+    pub arbre: Option<Arc<Arbre>>,
     /// Le chiffre montré est périmé : un calcul le remplace.
     pub périmé: bool,
     pub en_cours: bool,
@@ -104,6 +107,10 @@ pub struct State {
     pub en_cours: Option<Geste>,
     /// Compte rendu du dernier geste.
     pub compte_rendu: Option<Result<String, String>>,
+    /// Le dossier saisi (onglet Occupation).
+    pub saisie: String,
+    /// Le graphique de « Par dossier ».
+    pub forme: Forme,
 }
 
 #[derive(Debug, Clone)]
@@ -114,9 +121,18 @@ pub enum Msg {
     Analyser(PathBuf),
     /// Descend dans un sous-dossier du dossier analysé.
     Entrer(String),
-    /// Le chiffre gardé : (dossier, calcul, chiffre et périmé).
-    Gardé(PathBuf, u64, Option<(Arc<Stats>, bool)>),
-    Calculé(PathBuf, u64, Option<Arc<Stats>>),
+    /// Le chiffre gardé : (dossier, calcul, chiffre, périmé, arbre du même
+    /// calcul).
+    Gardé(PathBuf, u64, Option<(Arc<Stats>, bool, Option<Arc<Arbre>>)>),
+    Calculé(PathBuf, u64, Option<(Arc<Stats>, Option<Arc<Arbre>>)>),
+    /// Le dossier saisi change.
+    Saisie(String),
+    /// Analyser le dossier saisi.
+    Valider,
+    /// Choisir le dossier dans le sélecteur de dossiers.
+    Choisir,
+    Choisi(Option<PathBuf>),
+    Forme(Forme),
     Rafraîchir,
     Ouvrir(PathBuf),
     Relevé(Relevé),
@@ -234,13 +250,88 @@ fn relever(refresh: bool) -> Task<UiMsg> {
     )
 }
 
+/// Niveaux de sous-dossiers de l'arbre calculé (anneaux et carte).
+const PROFONDEUR: u32 = graphe::ANNEAUX_MAX as u32;
+
+/// Révision du format des arbres gardés.
+const ARBRE_REV: u32 = 1;
+
+/// Arbres gardés au plus.
+const ARBRES_MAX: usize = 128;
+
+/// Un arbre gardé, daté comme le chiffre du même calcul.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ArbreGardé {
+    rev: u32,
+    root: String,
+    computed: i64,
+    arbre: Arbre,
+}
+
+/// Les arbres sont gardés à côté du cache d'occupation.
+fn dossier_arbres() -> PathBuf {
+    let c = ds::cache_dir();
+    c.parent().unwrap_or(&c).join("arbres")
+}
+
+fn fichier_arbre(root: &Path) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    dossier_arbres().join(format!(
+        "{:016x}.json",
+        ds::fnv1a(root.as_os_str().as_bytes())
+    ))
+}
+
+/// L'arbre de `root` gardé du calcul daté `computed`.
+fn lire_arbre(root: &Path, computed: i64) -> Option<Arbre> {
+    let g: ArbreGardé = serde_json::from_slice(&std::fs::read(fichier_arbre(root)).ok()?).ok()?;
+    (g.rev == ARBRE_REV && g.computed == computed && Path::new(&g.root) == root).then_some(g.arbre)
+}
+
+fn garder_arbre(st: &Stats, arbre: &Arbre) {
+    let root = Path::new(&st.root);
+    let f = fichier_arbre(root);
+    let corps = serde_json::to_vec(&ArbreGardé {
+        rev: ARBRE_REV,
+        root: st.root.clone(),
+        computed: st.computed,
+        arbre: arbre.clone(),
+    });
+    let r = corps.map_err(std::io::Error::other).and_then(|b| {
+        std::fs::create_dir_all(dossier_arbres())?;
+        let tmp = f.with_extension(format!("json.{}", std::process::id()));
+        std::fs::write(&tmp, b)?;
+        std::fs::rename(&tmp, &f)
+    });
+    match r {
+        Ok(()) => ds::prune(&dossier_arbres(), ARBRES_MAX),
+        Err(e) => tracing::warn!("stockage : arbre non gardé : {e}"),
+    }
+}
+
+/// Un chemin saisi : `~` développé ; absolu seulement.
+pub fn chemin_saisi(s: &str, home: &Path) -> Option<PathBuf> {
+    let s = s.trim();
+    let p = if s == "~" {
+        home.to_path_buf()
+    } else if let Some(r) = s.strip_prefix("~/") {
+        home.join(r)
+    } else {
+        PathBuf::from(s)
+    };
+    p.is_absolute().then_some(p)
+}
+
 /// Le chiffre gardé de `root` (une lecture de fichier).
 fn lire_gardé(root: PathBuf, n: u64) -> Task<UiMsg> {
     Task::perform(
         async move {
             let r = root.clone();
             let g = tokio::task::spawn_blocking(move || {
-                ds::lire_gardé(&ds::cache_dir(), &r).map(|g| (g.stats, g.périmé.is_some()))
+                ds::lire_gardé(&ds::cache_dir(), &r).map(|g| {
+                    let arbre = lire_arbre(&r, g.stats.computed).map(Arc::new);
+                    (g.stats, g.périmé.is_some(), arbre)
+                })
             })
             .await
             .ok()
@@ -259,8 +350,17 @@ fn calculer(root: PathBuf, n: u64, jeton: Weak<()>) -> Task<UiMsg> {
             let r = root.clone();
             let st = tokio::task::spawn_blocking(move || {
                 let garder = || jeton.strong_count() > 0;
-                let st = ds::get(&ds::cache_dir(), &r, true, &ds::Limits::default(), &garder)
-                    .map(|(st, _)| Arc::new(st));
+                let st = ds::scan_arbre(&r, &ds::Limits::default(), &garder, PROFONDEUR).map(
+                    |(st, arbre)| {
+                        if let Err(e) = ds::write_cache(&ds::cache_dir(), &st) {
+                            tracing::warn!("stockage : occupation non gardée : {e}");
+                        }
+                        if let Some(a) = &arbre {
+                            garder_arbre(&st, a);
+                        }
+                        (Arc::new(st), arbre.map(Arc::new))
+                    },
+                );
                 garder().then_some(st)
             })
             .await
@@ -295,9 +395,11 @@ pub(in crate::ui) fn on_show(app: &mut App) -> Task<UiMsg> {
 fn ouvrir(s: &mut State, root: PathBuf) -> Task<UiMsg> {
     s.n += 1;
     s.confirmer = None;
+    s.saisie = tilde(&root);
     s.analyse = Some(Analyse {
         root: root.clone(),
         stats: None,
+        arbre: None,
         périmé: false,
         en_cours: true,
         échec: false,
@@ -353,10 +455,14 @@ impl App {
                     return Task::none();
                 };
                 match g {
-                    Some((st, périmé)) => {
+                    Some((st, périmé, arbre)) => {
                         a.stats = Some(st);
+                        // Un chiffre gardé par le Coup d'œil n'a pas d'arbre :
+                        // il se recalcule pour les graphiques.
+                        let sans_arbre = arbre.is_none();
+                        a.arbre = arbre;
                         a.périmé = périmé;
-                        if périmé {
+                        if périmé || sans_arbre {
                             recalculer(s)
                         } else {
                             a.en_cours = false;
@@ -370,8 +476,9 @@ impl App {
                 if let Some(a) = s.analyse.as_mut().filter(|a| a.n == n && a.root == root) {
                     a.en_cours = false;
                     match st {
-                        Some(st) => {
+                        Some((st, arbre)) => {
                             a.stats = Some(st);
+                            a.arbre = arbre;
                             a.périmé = false;
                         }
                         None => a.échec = true,
@@ -380,6 +487,33 @@ impl App {
                 Task::none()
             }
             Msg::Rafraîchir => recalculer(s),
+            Msg::Saisie(t) => {
+                s.saisie = t;
+                Task::none()
+            }
+            Msg::Valider => match chemin_saisi(&s.saisie, &home()) {
+                Some(p) if p.is_dir() => ouvrir(s, p),
+                _ => {
+                    s.compte_rendu = Some(Err(crate::tr!(
+                        "Dossier introuvable : {p}",
+                        p = s.saisie.clone()
+                    )));
+                    Task::none()
+                }
+            },
+            Msg::Choisir => {
+                let départ = s.analyse.as_ref().map(|a| a.root.clone());
+                let titre = crate::i18n::tr("Dossier à analyser").to_string();
+                Task::perform(crate::portal::pick_folder(titre, départ), |d| {
+                    wrap(Msg::Choisi(d))
+                })
+            }
+            Msg::Choisi(None) => Task::none(),
+            Msg::Choisi(Some(p)) => ouvrir(s, p),
+            Msg::Forme(f) => {
+                s.forme = f;
+                Task::none()
+            }
             Msg::Ouvrir(p) => {
                 if let Err(e) = crate::launch::open_path(&p) {
                     s.compte_rendu = Some(Err(e));
@@ -786,6 +920,7 @@ impl App {
             });
         }
         let mut col = column![
+            self.storage_choix(s),
             row![
                 container(fil).width(Length::Fill).clip(true),
                 self.storage_bouton("Ouvrir", Some(wrap(Msg::Ouvrir(a.root.clone())))),
@@ -831,12 +966,113 @@ impl App {
         col = col.push(self.section("Par type de fichiers"));
         col = col.push(super::super::dirstats::vue_barre(self, st, false, 1.0));
         col = col.push(super::super::dirstats::vue_légende(self, st, false, 1.0));
-        col = col.push(self.section("Par dossier"));
+        col = col.push(
+            row![
+                container(self.section("Par dossier")).width(Length::Fill),
+                self.storage_forme(s, Forme::Anneaux, "Anneaux"),
+                self.storage_forme(s, Forme::Carte, "Carte"),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+        if let Some(arbre) = a.arbre.as_ref().filter(|t| !t.enfants.is_empty()) {
+            let th = &self.cfg.general.theme;
+            let root = a.root.clone();
+            col = col.push(graphe::vue(graphe::Graphe {
+                arbre: arbre.clone(),
+                forme: s.forme,
+                accent: th.accent,
+                bg: th.bg,
+                fg: ink.fg,
+                dim: ink.dim,
+                font: self.font,
+                ouvrir: Box::new(move |noms| {
+                    wrap(Msg::Analyser(
+                        noms.iter().fold(root.clone(), |p, n| p.join(n)),
+                    ))
+                }),
+            }));
+            col = col.push(
+                text("Survolez pour lire un dossier, cliquez pour y entrer.")
+                    .font(self.font)
+                    .size(ts(12.0))
+                    .color(ink.dim),
+            );
+        }
         col = col.push(self.storage_dossiers(s, a, st));
         for n in ds::notes(st) {
             col = col.push(self.storage_note(n, ink.dim));
         }
         col.into()
+    }
+
+    /// Choisir le dossier analysé : le chemin saisi, le sélecteur de
+    /// dossiers, et les raccourcis (dossier personnel, volumes montés).
+    fn storage_choix<'a>(&'a self, s: &'a State) -> Element<'a, UiMsg> {
+        let ts = crate::ui::tokens::ts;
+        let champ = iced::widget::text_input(crate::i18n::tr("Dossier à analyser"), &s.saisie)
+            .on_input(|t| wrap(Msg::Saisie(t)))
+            .on_submit(wrap(Msg::Valider))
+            .font(self.font)
+            .size(ts(13.0))
+            .padding([5, 10])
+            .width(Length::Fill);
+        let mut lieux = row![].spacing(6).align_y(Alignment::Center);
+        let mut vus: Vec<PathBuf> = vec![home()];
+        lieux =
+            lieux.push(self.storage_bouton("Dossier personnel", Some(wrap(Msg::Analyser(home())))));
+        for v in s
+            .disques
+            .iter()
+            .flatten()
+            .flatten()
+            .flat_map(|d| d.volumes.iter())
+        {
+            let Some(m) = v.monté().filter(|m| m.starts_with('/')) else {
+                continue;
+            };
+            let m = PathBuf::from(m);
+            if vus.contains(&m) || m.starts_with("/boot") || m.as_os_str() == "/efi" {
+                continue;
+            }
+            vus.push(m.clone());
+            lieux = lieux.push(
+                self.focusable(
+                    button(iced::widget::text(v.nom()).font(self.font).size(ts(12.0)))
+                        .padding([4, 12])
+                        .style(button::secondary)
+                        .on_press(wrap(Msg::Analyser(m))),
+                ),
+            );
+        }
+        column![
+            row![
+                champ,
+                self.storage_bouton("Analyser", Some(wrap(Msg::Valider))),
+                self.storage_bouton("Choisir…", Some(wrap(Msg::Choisir))),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+            lieux,
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    /// Un bouton du choix du graphique : plein quand il est choisi.
+    fn storage_forme<'a>(&self, s: &State, f: Forme, label: &str) -> Element<'a, UiMsg> {
+        let b = button(
+            iced::widget::text(crate::i18n::tr(label).to_string())
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0)),
+        )
+        .padding([4, 12])
+        .on_press(wrap(Msg::Forme(f)));
+        self.focusable(if s.forme == f {
+            b.style(button::primary)
+        } else {
+            b.style(button::secondary)
+        })
     }
 
     fn storage_dossiers<'a>(
@@ -850,6 +1086,8 @@ impl App {
         let total = st.size.max(1) as f32;
         let mut col = column![].spacing(6);
         let sous_maison = a.root.starts_with(home()) && a.root != home();
+        let th = &self.cfg.general.theme;
+        let neutre = super::super::color(th.fg, 0.25);
         let mut montrés = 0;
         for c in st.children.iter().filter(|c| c.tally.size > 0).take(LIGNES) {
             montrés += 1;
@@ -873,8 +1111,21 @@ impl App {
             } else {
                 Space::new().into()
             };
+            // La couleur de sa branche dans le graphique.
+            let teinte = a
+                .arbre
+                .as_ref()
+                .and_then(|t| t.enfants.iter().position(|e| e.name == c.name))
+                .map_or(neutre, |i| graphe::couleur_branche(i, 1, th.accent, th.bg));
+            let pastille =
+                container(Space::new().width(10).height(10)).style(move |_| container::Style {
+                    background: Some(teinte.into()),
+                    border: Border::default().rounded(3),
+                    ..Default::default()
+                });
             col = col.push(
                 row![
+                    pastille,
                     container(nom).width(Length::FillPortion(3)).clip(true),
                     container(self.storage_jauge(c.tally.size as f32 / total, 6.0))
                         .width(Length::FillPortion(3)),
@@ -1253,9 +1504,99 @@ pub(in crate::ui) fn demo(s: &mut State) {
         unreadable: 0,
         links: 120,
     };
+    // L'arbre des graphiques : les mêmes dossiers, quelques niveaux
+    // dessous (tailles en Go, le reste en fichiers posés là).
+    fn n(name: &str, go: f64, enfants: Vec<Arbre>) -> Arbre {
+        Arbre {
+            name: name.into(),
+            size: (go * (1u64 << 30) as f64) as u64,
+            enfants,
+        }
+    }
+    let série = |préfixe: &str, tailles: &[f64]| -> Vec<Arbre> {
+        tailles
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| n(&format!("{préfixe} {}", i + 1), t, vec![]))
+            .collect()
+    };
+    let arbre = n(
+        &st.root,
+        size as f64 / G as f64,
+        vec![
+            n(
+                "Vidéos",
+                318.0,
+                vec![
+                    n(
+                        "Films",
+                        160.0,
+                        série("Film", &[38.0, 31.0, 27.0, 22.0, 18.0]),
+                    ),
+                    n(
+                        "Séries",
+                        104.0,
+                        vec![
+                            n(
+                                "Saison 1",
+                                52.0,
+                                série("Épisode", &[9.0, 9.0, 8.0, 8.0, 7.0]),
+                            ),
+                            n("Saison 2", 44.0, série("Épisode", &[8.0, 8.0, 7.0, 7.0])),
+                        ],
+                    ),
+                    n("Montages", 40.0, série("Projet", &[18.0, 12.0, 6.0])),
+                ],
+            ),
+            n(
+                ".cache",
+                152.0,
+                vec![
+                    n(
+                        "cargo-target",
+                        64.0,
+                        vec![n("debug", 41.0, vec![]), n("release", 22.0, vec![])],
+                    ),
+                    n("yay", 12.0, série("paquet", &[4.0, 3.0, 2.0])),
+                    n("mozilla", 2.0, vec![]),
+                ],
+            ),
+            n(
+                "Projets",
+                98.0,
+                vec![
+                    n(
+                        "site",
+                        34.0,
+                        vec![n("node_modules", 22.0, vec![]), n("public", 9.0, vec![])],
+                    ),
+                    n(
+                        "appli",
+                        30.0,
+                        vec![n("target", 24.0, vec![]), n("assets", 4.0, vec![])],
+                    ),
+                    n("notes", 6.0, vec![]),
+                ],
+            ),
+            n(
+                "Images",
+                90.0,
+                série("Album", &[30.0, 22.0, 18.0, 11.0, 6.0]),
+            ),
+            n("Téléchargements", 61.0, série("iso", &[24.0, 16.0, 9.0])),
+            n(
+                "Musique",
+                42.0,
+                série("Artiste", &[12.0, 10.0, 8.0, 6.0, 4.0]),
+            ),
+            n("Documents", 19.0, série("Classeur", &[8.0, 5.0, 3.0])),
+            n(".local", 12.0, vec![n("share", 10.0, vec![])]),
+        ],
+    );
     s.n += 1;
     s.analyse = Some(Analyse {
         root: home(),
+        arbre: Some(Arc::new(arbre)),
         stats: Some(Arc::new(st)),
         périmé: false,
         en_cours: false,

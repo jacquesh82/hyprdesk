@@ -45,6 +45,7 @@ mod focus;
 mod force_quit;
 pub mod install_wizard;
 mod key_conflict;
+mod occupation_graphe;
 mod osd;
 mod overview;
 mod panel;
