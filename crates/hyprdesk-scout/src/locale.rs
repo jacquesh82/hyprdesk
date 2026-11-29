@@ -94,6 +94,16 @@ impl Lang {
             "Operations" => "Opérations",
             "Settings" => "Réglages",
             "Plugins" => "Plugins",
+            "Backup" => "Sauvegarde",
+            "Add to Hyprdesk backup" => "Ajouter à la sauvegarde Hyprdesk",
+            "Hyprdesk backup sources" => "Éléments à sauvegarder avec Hyprdesk",
+            "Requires Hyprdesk" => "Requiert Hyprdesk",
+            "Manage" => "Gérer",
+            "Hyprdesk includes these items in its configured backups." => {
+                "Hyprdesk inclut ces éléments dans les sauvegardes configurées."
+            }
+            "Add selected items" => "Ajouter les éléments sélectionnés",
+            "No items selected for backup" => "Aucun élément sélectionné pour la sauvegarde",
             "Hyprdesk index (:f)" => "Index Hyprdesk (:f)",
             "Hyprdesk index" => "Index Hyprdesk",
             "Direct search" => "Recherche directe",

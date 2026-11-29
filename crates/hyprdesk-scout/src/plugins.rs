@@ -66,6 +66,7 @@ pub enum SearchBackend {
 #[serde(default)]
 pub struct Plugins {
     pub index: bool,
+    pub backup: bool,
     pub search: SearchBackend,
     pub network: Vec<Protocol>,
     pub connections: Vec<crate::network::SavedConnection>,
@@ -75,6 +76,7 @@ impl Default for Plugins {
     fn default() -> Self {
         Self {
             index: true,
+            backup: true,
             search: SearchBackend::Direct,
             network: Vec::new(),
             connections: Vec::new(),

@@ -47,7 +47,23 @@ pub async fn run_with_secret(
     seconds: u64,
     password: Password,
 ) -> Result<Output, String> {
-    run_with_stdin(command, seconds, 4096, None, Some(password)).await
+    run_with_stdin(
+        command,
+        seconds,
+        4096,
+        None,
+        Some(password.get().as_bytes()),
+    )
+    .await
+}
+
+pub async fn run_with_input(
+    command: Command,
+    seconds: u64,
+    limit: usize,
+    input: &[u8],
+) -> Result<Output, String> {
+    run_with_stdin(command, seconds, limit, None, Some(input)).await
 }
 
 async fn run_with_stdin(
@@ -55,7 +71,7 @@ async fn run_with_stdin(
     seconds: u64,
     limit: usize,
     answers: Option<Answers>,
-    secret: Option<Password>,
+    input: Option<&[u8]>,
 ) -> Result<Output, String> {
     let program = command
         .as_std()
@@ -63,7 +79,7 @@ async fn run_with_stdin(
         .to_string_lossy()
         .into_owned();
     let mut process = command
-        .stdin(if answers.is_some() || secret.is_some() {
+        .stdin(if answers.is_some() || input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -77,10 +93,10 @@ async fn run_with_stdin(
     let stderr = process.stderr.take().ok_or("Missing stderr pipe")?;
     let mut stdin = process.stdin.take();
     let output = async {
-        if let Some(secret) = secret
+        if let Some(input) = input
             && let Some(mut writer) = stdin.take()
         {
-            writer.write_all(secret.get().as_bytes()).await?;
+            writer.write_all(input).await?;
         }
         let read_stdout = async {
             let mut output = Vec::new();

@@ -1714,6 +1714,10 @@ impl<'a> Ui<'a> {
                 content = content.push(self.plugins(browser));
                 "Plugins"
             }
+            Dialog::Backup => {
+                content = content.push(self.backup(browser));
+                "Backup"
+            }
             Dialog::Connect(form) => {
                 content = content.push(self.connection(browser, form));
                 "Connect to server"
@@ -1956,6 +1960,9 @@ impl<'a> Ui<'a> {
                     ("Delete permanently", Action::Purge),
                 ]);
             } else {
+                if self.app.settings.plugins.backup && self.app.backup_available {
+                    actions.push(("Add to Hyprdesk backup", Action::AddToBackup));
+                }
                 if slot.current().is_some_and(|entry| entry.is_dir()) {
                     actions.extend([
                         ("Open in new tab", Action::OpenSelectedTab),
@@ -2183,6 +2190,30 @@ impl<'a> Ui<'a> {
                 self.tr_label("Use :f or :local to select an engine for a single search.")
             ),
             self.rule(),
+            row![
+                column![
+                    toggler(plugins.backup)
+                        .label(self.tr_label("Backup"))
+                        .on_toggle(move |enabled| self.act(Action::BackupEnabled(enabled)))
+                        .text_size(self.size()),
+                    self.caption(self.tr_label(if self.app.backup_available {
+                        "Hyprdesk backup sources"
+                    } else {
+                        "Requires Hyprdesk"
+                    })),
+                ]
+                .spacing(3)
+                .width(Fill),
+                self.button(
+                    self.body(self.tr_label("Manage")),
+                    (plugins.backup && self.app.backup_available && !self.app.backup_busy)
+                        .then_some(Action::OpenBackup),
+                    false,
+                ),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(8),
+            self.rule(),
             self.heading(self.tr_label("Network")),
         ]
         .spacing(9)
@@ -2272,6 +2303,45 @@ impl<'a> Ui<'a> {
             controls = controls.push(self.body(status));
         }
         controls.into()
+    }
+
+    fn backup(self, browser: &'a Browser) -> El<'a> {
+        let tab = browser.tab();
+        let busy = self.app.backup_busy;
+        let mut content = column![
+            self.caption(self.tr_label("Hyprdesk includes these items in its configured backups.")),
+            self.button(
+                self.body(self.tr_label("Add selected items")),
+                (!busy && !matches!(tab.place(), Place::Trash) && !tab.slot().selected.is_empty())
+                    .then_some(Action::AddToBackup),
+                true,
+            ),
+        ]
+        .spacing(9)
+        .width(Fill);
+        if busy {
+            content = content.push(self.caption(self.tr_label("Loading…")));
+        } else if self.app.backup_sources.is_empty() && browser.status.is_none() {
+            content = content.push(self.caption(self.tr_label("No items selected for backup")));
+        }
+        for path in &self.app.backup_sources {
+            content = content.push(
+                row![
+                    self.ellipsized(display_name(path), path.to_str().unwrap_or_default()),
+                    self.button(
+                        self.body(self.tr_label("Remove")),
+                        (!busy).then(|| Action::RemoveFromBackup(path.clone())),
+                        false,
+                    )
+                ]
+                .spacing(7)
+                .align_y(Alignment::Center),
+            );
+        }
+        if let Some(status) = &browser.status {
+            content = content.push(self.body(status));
+        }
+        content.into()
     }
 
     fn connection(self, browser: &'a Browser, form: &'a crate::network::NetworkForm) -> El<'a> {

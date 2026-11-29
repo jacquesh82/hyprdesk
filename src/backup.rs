@@ -42,6 +42,7 @@ pub const KEYRING_SERVICE: &str = "hyprdesk-backup";
 pub const UNIT: &str = "hyprdesk-backup";
 /// Marque d'un dossier à ne pas sauvegarder.
 pub const NOBACKUP: &str = ".nobackup";
+pub mod selections;
 
 /// Racines des disques amovibles.
 const REMOVABLE_ROOTS: &[&str] = &["/run/media/", "/media/", "/mnt/"];
@@ -1312,6 +1313,26 @@ pub fn run(o: &Options) -> Result<String, String> {
         );
     }
     let h = home();
+    let selections = match selections::list() {
+        Ok(selections) => selections,
+        Err(error) => return fail(&mut st, error),
+    };
+    let base = o.source_paths(&h);
+    let mut extra = Vec::new();
+    let mut skipped = 0;
+    for source in selections.into_iter().filter(|path| !base.contains(path)) {
+        if source
+            .ancestors()
+            .any(|parent| parent.join(NOBACKUP).exists())
+        {
+            continue;
+        }
+        if std::fs::symlink_metadata(&source).is_ok() {
+            extra.push(source);
+        } else {
+            skipped += 1;
+        }
+    }
     let dir = state_dir();
     let _ = std::fs::create_dir_all(&dir);
     let exclude = dir.join("exclude.txt");
@@ -1326,6 +1347,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     save_state(&st);
 
     let child = restic(&repo, &backup_args(o, &h, &exclude))
+        .args(extra)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
@@ -1342,7 +1364,7 @@ pub fn run(o: &Options) -> Result<String, String> {
     });
     let mut summary = None;
     let mut exit_message = String::new();
-    let mut unreadable = 0u64;
+    let mut unreadable = skipped;
     let mut saved_at = std::time::Instant::now();
     if let Some(out) = child.stdout.take() {
         for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
@@ -1392,6 +1414,13 @@ pub fn run(o: &Options) -> Result<String, String> {
             m = msg,
             n = s.total_files,
             a = size_text(s.data_added)
+        );
+    }
+    if skipped != 0 {
+        msg = crate::tr!(
+            "{m} ({n} élément(s) sélectionné(s) indisponible(s))",
+            m = msg,
+            n = skipped
         );
     }
     // Rétention : un échec ici ne défait pas la copie.

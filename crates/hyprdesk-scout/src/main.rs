@@ -1,5 +1,6 @@
 mod app;
 mod backend;
+mod backup;
 mod browser;
 mod cli;
 mod config;

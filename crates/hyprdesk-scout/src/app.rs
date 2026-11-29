@@ -58,6 +58,7 @@ pub enum Message {
     NetworkReady(window::Id, u64, Result<NetworkChange, String>),
     RemovableVolumes(Vec<Volume>),
     VolumeReady(window::Id, VolumeId, Result<VolumeChange, String>),
+    BackupReady(window::Id, Result<Vec<PathBuf>, String>),
     Begin(Request),
     Opened(window::Id, Result<Entry, String>, OpenTarget),
     RequestReady(Vec<(Place, Option<PathBuf>)>, bool, Inspection),
@@ -115,6 +116,9 @@ pub struct App {
     pub volumes: Vec<PathBuf>,
     pub removable_volumes: Vec<Volume>,
     pub volume_jobs: HashSet<VolumeId>,
+    pub backup_available: bool,
+    pub backup_busy: bool,
+    pub backup_sources: Vec<PathBuf>,
     pub palette: Option<Palette>,
     pub desktop: crate::desktop::Desktop,
     pub mounts: Vec<Mount>,
@@ -171,6 +175,9 @@ impl App {
             volumes: fs::mounts(),
             removable_volumes: Vec::new(),
             volume_jobs: HashSet::new(),
+            backup_available: crate::backup::available(),
+            backup_busy: false,
+            backup_sources: Vec::new(),
             lang: Lang::new(
                 settings
                     .language
@@ -984,6 +991,17 @@ impl App {
                         Task::none()
                     }
                 });
+            }
+            Message::BackupReady(id, result) => {
+                self.backup_busy = false;
+                match result {
+                    Ok(sources) => self.backup_sources = sources,
+                    Err(error) => {
+                        if let Some(browser) = self.browsers.get_mut(&id) {
+                            browser.status = Some(error);
+                        }
+                    }
+                }
             }
             Message::JobDone(id, mut outcome) => {
                 let error = outcome.errors.first().cloned();
@@ -1863,6 +1881,26 @@ impl App {
                 self.settings.plugins.index = enabled;
                 return Task::batch([self.save_settings(id), self.refresh(id, browser)]);
             }
+            Action::BackupEnabled(enabled) => {
+                self.settings.plugins.backup = enabled;
+                return self.save_settings(id);
+            }
+            Action::OpenBackup => {
+                return self.backup_selection(id, browser, crate::backup::Request::List);
+            }
+            Action::AddToBackup => {
+                let sources = selected_paths(browser);
+                if !sources.is_empty() {
+                    return self.backup_selection(
+                        id,
+                        browser,
+                        crate::backup::Request::Add(sources),
+                    );
+                }
+            }
+            Action::RemoveFromBackup(path) => {
+                return self.backup_selection(id, browser, crate::backup::Request::Remove(path));
+            }
             Action::SearchBackend(backend) => {
                 self.settings.plugins.search = backend;
                 browser.search_input = search_input(browser.tab().place(), backend);
@@ -2458,6 +2496,23 @@ impl App {
 
     pub fn network_busy(&self) -> bool {
         self.network_job.is_some()
+    }
+
+    fn backup_selection(
+        &mut self,
+        id: window::Id,
+        browser: &mut Browser,
+        request: crate::backup::Request,
+    ) -> Task<Message> {
+        if !self.settings.plugins.backup || !self.backup_available || self.backup_busy {
+            return Task::none();
+        }
+        self.backup_busy = true;
+        browser.status = None;
+        browser.dialog = Some(Dialog::Backup);
+        Task::perform(crate::backup::selections(request), move |result| {
+            Message::BackupReady(id, result)
+        })
     }
 
     fn network_task(

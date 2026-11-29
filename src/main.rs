@@ -510,13 +510,33 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
 /// `hyprdesk backup …` : sauvegarde des données par restic (MLG-374).
 fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
     use hyprdesk::backup;
-    let o = config::lua::load_settings_only(config_path)
-        .map(|c| backup::options(&c.general))
-        .unwrap_or_default();
     let fail = |e: String| {
         eprintln!("{}", hyprdesk::tr!("hyprdesk backup : {e}", e = e));
         ExitCode::FAILURE
     };
+    if args.first().is_some_and(|arg| arg == "selections") {
+        use backup::selections;
+        let result = match args {
+            [_, op] if op == "list" => selections::list(),
+            [_, op] if matches!(op.as_str(), "add" | "remove") => {
+                selections::decode_input(std::io::stdin().lock())
+                    .and_then(|paths| selections::edit(op == "add", paths))
+            }
+            _ => Err("Usage: hyprdesk backup selections list|add|remove (add/remove read JSON paths from stdin)".into()),
+        };
+        return match result.and_then(|paths| {
+            serde_json::to_string(&selections::encode(paths)).map_err(|error| error.to_string())
+        }) {
+            Ok(json) => {
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => fail(error),
+        };
+    }
+    let o = config::lua::load_settings_only(config_path)
+        .map(|c| backup::options(&c.general))
+        .unwrap_or_default();
     let done = |r: Result<String, String>| match r {
         Ok(m) => {
             println!("{m}");
