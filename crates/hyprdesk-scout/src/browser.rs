@@ -269,6 +269,10 @@ pub enum Dialog {
         cut: bool,
     },
     Purge(Vec<trash::TrashItem>),
+    EmptyTrash {
+        request: u64,
+        items: Option<Vec<crate::operations::TrashSnapshotItem>>,
+    },
     Erase(Vec<PathBuf>),
     Properties,
     Plugins,
@@ -301,7 +305,7 @@ pub struct Browser {
     pub show_search: bool,
     pub status: Option<String>,
     pub quicklook: Option<window::Id>,
-    pub sidebar_sections: [bool; 5],
+    pub sidebar_sections: [bool; 6],
 }
 
 impl Browser {
@@ -317,7 +321,7 @@ impl Browser {
             show_search: false,
             status: None,
             quicklook: None,
-            sidebar_sections: [true; 5],
+            sidebar_sections: [true; 6],
         }
     }
 
@@ -495,6 +499,7 @@ pub enum Action {
     Trash,
     Restore,
     Purge,
+    EmptyTrash,
     ConfirmPurge,
     Erase,
     Transfer(crate::operations::Collision),
