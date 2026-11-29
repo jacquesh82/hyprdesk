@@ -540,13 +540,14 @@ impl App {
         let first = month_start(today, months);
         let days = month_days(first);
         let this_month = months == 0;
-        let offset = first.weekday().num_days_from_monday();
+        let offset = crate::region::days_from_week_start(first.weekday());
         let w = width.map(|width| width / 7.0).unwrap_or(size * 2.2);
         let mut grid = column![].spacing(6);
         if with_title {
             grid = grid.push(self.month_title(first, size, fg));
         }
-        // Initiales des jours, lundi d'abord, dans la langue de l'utilisateur.
+        // Initiales des jours, à partir du premier jour de la semaine de la
+        // région (Réglages → Langue et région), dans la langue de l'utilisateur.
         let monday = first - chrono::Duration::days(offset as i64);
         let head = row((0..7).map(|i| {
             let d = monday + chrono::Duration::days(i);
@@ -688,9 +689,15 @@ pub(super) fn month_days(first: chrono::NaiveDate) -> u32 {
     ((next - first).num_days() as u32).clamp(28, 31)
 }
 
-/// Semaines (lignes) du calendrier de ce mois, lundi d'abord.
+/// Semaines (lignes) du calendrier de ce mois, à partir du premier jour de
+/// la semaine de la région.
 pub(super) fn month_weeks(first: chrono::NaiveDate) -> u32 {
-    (first.weekday().num_days_from_monday() + month_days(first)).div_ceil(7)
+    month_weeks_from(first, crate::region::week_start())
+}
+
+fn month_weeks_from(first: chrono::NaiveDate, start: chrono::Weekday) -> u32 {
+    let offset = (first.weekday().num_days_from_monday() + 7 - start.num_days_from_monday()) % 7;
+    (offset + month_days(first)).div_ceil(7)
 }
 
 /// Zone approximative d'un widget sur son écran, d'après son ancrage et son
@@ -780,8 +787,12 @@ mod calendar_tests {
         assert_eq!(month_days(d(2028, 2, 1)), 29);
         assert_eq!(month_days(d(2026, 2, 1)), 28);
         // Novembre 2026 commence un dimanche : 6 lignes.
-        assert_eq!(month_weeks(d(2026, 11, 1)), 6);
-        assert_eq!(month_weeks(d(2027, 2, 1)), 4);
+        let mon = chrono::Weekday::Mon;
+        assert_eq!(month_weeks_from(d(2026, 11, 1), mon), 6);
+        assert_eq!(month_weeks_from(d(2027, 2, 1), mon), 4);
+        // Semaine commençant le dimanche (Réglages → Langue et région).
+        assert_eq!(month_weeks_from(d(2026, 11, 1), chrono::Weekday::Sun), 5);
+        assert_eq!(month_weeks_from(d(2027, 2, 1), chrono::Weekday::Sun), 5);
     }
 
     /// Taille moyenne : l'affichage d'avant les tailles (HIG SYS-15) ; les

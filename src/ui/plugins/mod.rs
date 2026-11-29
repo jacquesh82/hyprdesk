@@ -760,6 +760,7 @@ pub enum PluginMsg {
     About(about::Msg),
     Panorama(panorama::Msg),
     Storage(storage::Msg),
+    Language(language::Msg),
 }
 
 pub(in crate::ui) fn update(app: &mut App, m: PluginMsg) -> Task<Msg> {
@@ -798,6 +799,7 @@ pub(in crate::ui) fn update(app: &mut App, m: PluginMsg) -> Task<Msg> {
         PluginMsg::Backup(m) => app.backup_update(m),
         PluginMsg::Effects(m) => app.effects_update(m),
         PluginMsg::Theme(m) => app.theme_update(m),
+        PluginMsg::Language(m) => app.language_update(m),
         PluginMsg::AppTheme(m) => app.apptheme_update(m),
         PluginMsg::About(m) => app.about_update(m),
         PluginMsg::Panorama(m) => app.panorama_settings_update(m),
@@ -949,6 +951,7 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
         "network" => network::load(),
         "bt" => bluetooth::load(),
         "datetime" => datetime::load(),
+        "language" => language::load(),
         "notifications" => notifications::load(app),
         "input" => input::load(),
         "autostart" => autostart::load(app.config_path.clone()),

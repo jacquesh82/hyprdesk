@@ -118,6 +118,7 @@ pub mod portal_usb_carte;
 pub mod processes;
 pub mod procfs;
 pub mod quicklook;
+pub mod region;
 pub mod render;
 pub mod render_gpu;
 pub mod scaling;

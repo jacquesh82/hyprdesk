@@ -287,6 +287,22 @@ pub fn render_with(cfg: &Config, pack: Option<&PackHypr>) -> Vec<(&'static str, 
                         body += &format!("hl.env(\"{k}\", \"{v}\")\n");
                     }
                 }
+                let langue =
+                    crate::region::env_vars(&cfg.general.locale_apps, &cfg.general.locale_formats);
+                if !langue.is_empty() {
+                    body += &format!(
+                        "\n-- {}\n",
+                        crate::i18n::tr(
+                            "Langue et région (Réglages → Langue et région), pour les applications lancées ensuite"
+                        )
+                    );
+                    for (k, v) in langue {
+                        body += &format!(
+                            "hl.env(\"{k}\", \"{}\")\n",
+                            hyprpanel_core::ipc::lua_escape(&v)
+                        );
+                    }
+                }
                 let rendu = crate::textrender::env_vars(
                     crate::textrender::setting(&cfg.general.font_rendering),
                     |k| std::env::var(k).ok(),
@@ -618,6 +634,20 @@ mod tests {
             !a.contains("\"fade\", enabled = false"),
             "les fondus restent"
         );
+    }
+
+    #[test]
+    fn langue_et_region_dans_env() {
+        let mut cfg = Config::default();
+        let files: BTreeMap<_, _> = render(&cfg).into_iter().collect();
+        assert!(!files["env"].contains("\"LANG\""));
+        cfg.general.locale_apps = "en_US.UTF-8".into();
+        cfg.general.locale_formats = "fr_FR.UTF-8".into();
+        let files: BTreeMap<_, _> = render(&cfg).into_iter().collect();
+        assert!(files["env"].contains("hl.env(\"LANG\", \"en_US.UTF-8\")"));
+        assert!(files["env"].contains("hl.env(\"LC_TIME\", \"fr_FR.UTF-8\")"));
+        assert!(files["env"].contains("hl.env(\"LC_MEASUREMENT\", \"fr_FR.UTF-8\")"));
+        assert!(!files["env"].contains("LC_MESSAGES"));
     }
 
     #[test]

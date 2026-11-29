@@ -3150,10 +3150,17 @@ impl App {
             .format_localized("%A %e %B", crate::i18n::chrono_locale())
             .to_string();
         let mut col = column![
-            text(now.format("%H:%M").to_string())
-                .size(short * 0.42)
-                .color(fg)
-                .font(self.panorama_font()),
+            text(
+                now.format(&crate::region::clock_format(
+                    "%H:%M",
+                    chrono::Timelike::hour(&now),
+                    chrono::Locale::POSIX,
+                ))
+                .to_string()
+            )
+            .size(short * 0.42)
+            .color(fg)
+            .font(self.panorama_font()),
             text(date)
                 .size(short * 0.08)
                 .color(dim)

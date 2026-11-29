@@ -146,6 +146,7 @@ components! {
         index_resources, index_autostart,
     ];
     "apps" => [apps, file_dialog];
+    "language" => [locale_apps, locale_formats, locale_first_weekday, locale_hours];
     "autostart" => [] + [Autostart];
     "assistant" => [
         assistant_mode, ai_services, ai_use, launcher_smartui, smartui_style,

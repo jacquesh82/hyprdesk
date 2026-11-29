@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::Local;
+use chrono::{Local, Timelike};
 use iced::futures::{SinkExt, Stream};
 use plugins::launcher::grid as apps_grid;
 mod accessible;
@@ -881,7 +881,10 @@ fn format_now(fmt: &str) -> String {
 fn format_raw(fmt: &str) -> String {
     use std::fmt::Write;
     let mut s = String::new();
-    if write!(s, "{}", Local::now().format_localized(fmt, chrono_locale())).is_err() {
+    // Heure sur 12 ou 24 heures (Réglages → Langue et région, MLG-469).
+    let now = Local::now();
+    let fmt = crate::region::clock_format(fmt, now.hour(), chrono_locale());
+    if write!(s, "{}", now.format_localized(&fmt, chrono_locale())).is_err() {
         return format!("format invalide : {fmt}");
     }
     s
@@ -1426,6 +1429,7 @@ impl App {
     fn install_config(&mut self, cfg: Arc<Config>) -> Task<Msg> {
         let old = std::mem::replace(&mut self.cfg, cfg);
         crate::i18n::apply(&self.cfg.general.language);
+        crate::region::apply(&self.cfg.general);
         // Thème SmartUI : avant toute recherche d'icône.
         crate::smartui::configure(
             self.cfg.general.launcher.smartui,

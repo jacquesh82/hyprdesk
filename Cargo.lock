@@ -1656,6 +1656,7 @@ dependencies = [
  "libc",
  "mlua",
  "notify",
+ "pure-rust-locales",
  "qrcode",
  "rand",
  "regex",

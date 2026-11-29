@@ -608,8 +608,8 @@ The macOS System Settings panes hyprdesk does not have yet stand at their
 place in the navigation, announced as “to come” (common body
 `plugins::a_venir`: the banner “This pane arrives in a future release of
 hyprdesk” and the list of what the pane will cover): `focus` (Focus) and
-`screentime` (Screen Time) in Power & Notifications, `language` (Language &
-Region) in General, `accessibility` (Accessibility),
+`screentime` (Screen Time) in Power & Notifications, `accessibility`
+(Accessibility),
 `privacy` (Privacy & Security), `screensaver` (Screen Saver) in Displays &
 wallpaper, `users` (Users & Groups) and `accounts` (Internet Accounts) in
 Lock & accounts, `printers` (Printers & Scanners). Each will be filled in a

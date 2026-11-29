@@ -808,6 +808,10 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "gpu",
             "hyprland_gpu",
             "file_dialog",
+            "locale_apps",
+            "locale_formats",
+            "locale_first_weekday",
+            "locale_hours",
             "install_mode",
             "worker_threads",
             "layout",
@@ -1386,6 +1390,45 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             )));
         }
         g.file_dialog = s.to_string();
+    }
+    for (key, slot) in [
+        ("locale_apps", &mut g.locale_apps),
+        ("locale_formats", &mut g.locale_formats),
+    ] {
+        if let Some(s) = opt_string(t, key, CTX)? {
+            let s = s.trim();
+            if !crate::region::valid(s) {
+                return Err(err(crate::tr!(
+                    "{CTX} : {key} « {s} » : locale inconnue (fr_FR.UTF-8, en_US.UTF-8…, ou vide)",
+                    CTX = CTX,
+                    key = key,
+                    s = s.to_string()
+                )));
+            }
+            *slot = s.to_string();
+        }
+    }
+    if let Some(s) = opt_string(t, "locale_first_weekday", CTX)? {
+        let s = s.trim();
+        if !s.is_empty() && !crate::region::WEEKDAYS.contains(&s) {
+            return Err(err(crate::tr!(
+                "{CTX} : locale_first_weekday « {s} » inconnu (monday, sunday, saturday, ou vide)",
+                CTX = CTX,
+                s = s.to_string()
+            )));
+        }
+        g.locale_first_weekday = s.to_string();
+    }
+    if let Some(s) = opt_string(t, "locale_hours", CTX)? {
+        let s = s.trim();
+        if !s.is_empty() && !crate::region::HOURS.contains(&s) {
+            return Err(err(crate::tr!(
+                "{CTX} : locale_hours « {s} » inconnu (24, 12, ou vide)",
+                CTX = CTX,
+                s = s.to_string()
+            )));
+        }
+        g.locale_hours = s.to_string();
     }
     if let Some(s) = opt_string(t, "install_mode", CTX)? {
         let s = s.trim();

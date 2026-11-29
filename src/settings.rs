@@ -370,6 +370,12 @@ pub struct Settings {
     pub hyprland_gpu: Option<String>,
     /// Dialogue de fichiers (`file_dialog = "gtk" | "kde" | "gnome" | "hyprdesk"`).
     pub file_dialog: Option<String>,
+    /// Langue et région (`crate::region`, MLG-469) : `LANG`, région des
+    /// formats, premier jour de la semaine, heure sur 24 ou 12 heures.
+    pub locale_apps: Option<String>,
+    pub locale_formats: Option<String>,
+    pub locale_first_weekday: Option<String>,
+    pub locale_hours: Option<String>,
     /// Mode d'installation (`install_mode = "full" | "hyprland"`).
     pub install_mode: Option<String>,
     /// Rendu du texte (`font_rendering = "doux"`, `crate::textrender`).
@@ -670,6 +676,11 @@ impl Settings {
             gpu: has("gpu").then_some(g.gpu),
             hyprland_gpu: has("hyprland_gpu").then(|| g.hyprland_gpu.clone()),
             file_dialog: has("file_dialog").then(|| g.file_dialog.clone()),
+            locale_apps: has("locale_apps").then(|| g.locale_apps.clone()),
+            locale_formats: has("locale_formats").then(|| g.locale_formats.clone()),
+            locale_first_weekday: has("locale_first_weekday")
+                .then(|| g.locale_first_weekday.clone()),
+            locale_hours: has("locale_hours").then(|| g.locale_hours.clone()),
             install_mode: has("install_mode").then(|| g.install_mode.clone()),
             font_rendering: has("font_rendering").then(|| g.font_rendering.clone()),
             app_scaling: has("app_scaling").then(|| g.app_scaling.clone()),
@@ -987,6 +998,14 @@ impl Settings {
         set!(gpu, "gpu", g.gpu);
         set!(hyprland_gpu, "hyprland_gpu", g.hyprland_gpu);
         set!(file_dialog, "file_dialog", g.file_dialog);
+        set!(locale_apps, "locale_apps", g.locale_apps);
+        set!(locale_formats, "locale_formats", g.locale_formats);
+        set!(
+            locale_first_weekday,
+            "locale_first_weekday",
+            g.locale_first_weekday
+        );
+        set!(locale_hours, "locale_hours", g.locale_hours);
         set!(install_mode, "install_mode", g.install_mode);
         set!(font_rendering, "font_rendering", g.font_rendering);
         set!(app_scaling, "app_scaling", g.app_scaling);
@@ -1573,6 +1592,16 @@ impl Settings {
         }
         if let Some(v) = self.file_dialog.as_ref().filter(|v| !v.is_empty()) {
             cfg.push(format!("file_dialog = {}", q(v)));
+        }
+        for (k, v) in [
+            ("locale_apps", &self.locale_apps),
+            ("locale_formats", &self.locale_formats),
+            ("locale_first_weekday", &self.locale_first_weekday),
+            ("locale_hours", &self.locale_hours),
+        ] {
+            if let Some(v) = v.as_ref().filter(|v| !v.is_empty()) {
+                cfg.push(format!("{k} = {}", q(v)));
+            }
         }
         if let Some(v) = self.install_mode.as_ref().filter(|v| !v.is_empty()) {
             cfg.push(format!("install_mode = {}", q(v)));
@@ -3501,6 +3530,8 @@ fn section_of(key: &str) -> usize {
         6
     } else if starts(&["index_"]) {
         8
+    } else if starts(&["locale_"]) {
+        1
     } else {
         match k {
             "theme" | "background" | "font" | "font_size" | "font_rendering" | "icon_theme"

@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 238] = [
+const SCENES: [&str; 239] = [
     "desktop",
     "typography",
     "icons",
@@ -136,6 +136,8 @@ const SCENES: [&str; 238] = [
     "stockage-occupation",
     "stockage-carte",
     "stockage-menage",
+    // Réglages → Langue et région (MLG-469).
+    "langue-region",
     "chat-welcome",
     "chat-writing",
     "chat-waiting",
@@ -1193,6 +1195,7 @@ impl Preview {
             "stockage" | "stockage-occupation" | "stockage-carte" | "stockage-menage" => {
                 Some("storage")
             }
+            "langue-region" => Some("language"),
             "raccourcis"
             | "raccourcis-essentiels"
             | "raccourcis-ajout"
@@ -2757,6 +2760,16 @@ impl Preview {
         if SCENES[self.scene] == "performance" {
             crate::perf::Profile::Balanced
                 .apply(&mut Arc::make_mut(&mut self.app.cfg).general.fx.options);
+        }
+        // Langue et région : des locales d'exemple, anglais pour les
+        // applications et formats français (l'aperçu ne lit pas le système).
+        if SCENES[self.scene] == "langue-region" {
+            let g = &mut Arc::make_mut(&mut self.app.cfg).general;
+            g.locale_apps = "en_US.UTF-8".into();
+            g.locale_formats = "fr_FR.UTF-8".into();
+            if let Some(p) = self.app.panel.as_mut() {
+                super::plugins::language::demo(&mut p.language);
+            }
         }
         if SCENES[self.scene] == "date-heure"
             && let Some(p) = self.app.panel.as_mut()

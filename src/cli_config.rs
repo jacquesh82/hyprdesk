@@ -205,6 +205,28 @@ fn choice<T>(v: &str, parse: impl Fn(&str) -> Option<T>, allowed: &str) -> Resul
     })
 }
 
+/// Locale de `locale_apps` / `locale_formats` : `system` (ou vide) pour celle
+/// du système ; sinon une locale connue et générée (`locale -a`).
+fn locale_value(v: &str) -> Result<String, String> {
+    let v = v.trim();
+    if matches!(v, "system" | "auto" | "") {
+        return Ok(String::new());
+    }
+    if !crate::region::valid(v) {
+        return Err(crate::tr!(
+            "« {v} » : locale inconnue (fr_FR.UTF-8, en_US.UTF-8…) ou system",
+            v = v.to_string()
+        ));
+    }
+    if !crate::region::is_generated(&crate::region::generated(), v) {
+        return Err(crate::tr!(
+            "« {v} » n'est pas générée sur ce poste (locale -a) : Réglages → Langue et région la génère",
+            v = v.to_string()
+        ));
+    }
+    Ok(v.to_string())
+}
+
 fn combo(v: &str) -> Result<String, String> {
     if matches!(v, "none" | "aucun" | "off" | "") {
         return Ok(String::new());
@@ -593,6 +615,50 @@ pub static KEYS: &[Key] = keys![
                 tracing::warn!("{}", crate::tr!("dialogue de fichiers : {e}", e = e));
             }
         };
+    "locale_apps", "language", "<locale> | system — langue des applications (LANG, fr_FR.UTF-8…), posée par env.lua pour les applications lancées ensuite ; la locale doit être générée (locale -a)",
+        |c| if c.general.locale_apps.is_empty() { "system".into() } else { c.general.locale_apps.clone() },
+        |s, v, c| {
+            s.locale_apps = Some(locale_value(v)?);
+            Ok(())
+        },
+        |s| s.locale_apps = None;
+    "locale_formats", "language", "<locale> | system — région des formats de date, de nombre, de monnaie, de papier et de mesure (LC_TIME, LC_NUMERIC…), posée par env.lua ; system : ceux de la langue des applications",
+        |c| if c.general.locale_formats.is_empty() { "system".into() } else { c.general.locale_formats.clone() },
+        |s, v, c| {
+            s.locale_formats = Some(locale_value(v)?);
+            Ok(())
+        },
+        |s| s.locale_formats = None;
+    "locale_first_weekday", "language", "monday | sunday | saturday | auto — premier jour de la semaine des calendriers de hyprdesk ; auto : celui de la région",
+        |c| if c.general.locale_first_weekday.is_empty() { "auto".into() } else { c.general.locale_first_weekday.clone() },
+        |s, v, c| {
+            let v = v.trim();
+            if matches!(v, "auto" | "") {
+                s.locale_first_weekday = Some(String::new());
+                return Ok(());
+            }
+            if !crate::region::WEEKDAYS.contains(&v) {
+                return Err(crate::tr!("« {v} » : monday, sunday, saturday ou auto", v = v.to_string()));
+            }
+            s.locale_first_weekday = Some(v.to_string());
+            Ok(())
+        },
+        |s| s.locale_first_weekday = None;
+    "locale_hours", "language", "24 | 12 | auto — heure des horloges de hyprdesk sur 24 ou 12 heures ; auto : celle de la région",
+        |c| if c.general.locale_hours.is_empty() { "auto".into() } else { c.general.locale_hours.clone() },
+        |s, v, c| {
+            let v = v.trim();
+            if matches!(v, "auto" | "") {
+                s.locale_hours = Some(String::new());
+                return Ok(());
+            }
+            if !crate::region::HOURS.contains(&v) {
+                return Err(crate::tr!("« {v} » : 24, 12 ou auto", v = v.to_string()));
+            }
+            s.locale_hours = Some(v.to_string());
+            Ok(())
+        },
+        |s| s.locale_hours = None;
     "install_mode", "desktop", "full | hyprland — mode d'installation retenu par scripts/install.sh : bureau complet (écran de connexion hyprdesk, session « hyprdesk ») ou dans Hyprland (session et gestionnaire de connexion gardés) ; se change en relançant l'installation",
         |c| c.general.install_mode.clone(),
         |s, v, c| {

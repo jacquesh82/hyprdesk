@@ -237,7 +237,11 @@ impl canvas::Program<Msg> for Instrument {
                             f.fill(&Path::circle(center, 4.0), self.accent);
                         } else {
                             let s = now
-                                .format(if *seconds { "%H:%M:%S" } else { "%H:%M" })
+                                .format(&crate::region::clock_format(
+                                    if *seconds { "%H:%M:%S" } else { "%H:%M" },
+                                    now.hour(),
+                                    chrono::Locale::POSIX,
+                                ))
                                 .to_string();
                             let size =
                                 (w / (s.len() as f32 * 0.64)).min(h * 0.55).min(180.0) * self.scale;
