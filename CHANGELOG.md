@@ -8,8 +8,45 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
+hyprdesk answers applications itself: its own portal backend now serves
+the file dialog, printing, screen sharing, screenshots, global shortcuts,
+app launchers, USB devices, your name and avatar, and remote control, each
+card in hyprdesk's theme and nothing passing before you allow it. Files,
+the file index and the terminal become programs of their own (HyprFiles,
+HyprIndex, HyprTerm, with public mirrors), components install alone, phone
+continuity comes through KDE Connect, Settings follows the macOS sidebar,
+and two panes fill in: Storage, to see what takes up space and win it
+back, and Language & Region (MLG-375 to MLG-469).
+
 ### Added
 
+- **Settings → Storage: disks, what takes up space, and cleanup**
+  (MLG-467, MLG-468). The pane announced “to come” fills in three tabs.
+  *Disks* lists every volume on the computer, mounted or not (`lsblk`), with
+  its file system, mount point and a used/free gauge (orange past 90 %);
+  removable drives mount, unmount and eject (`udisksctl`), and “Analyze”
+  opens a mounted volume. *Usage* analyses any folder — typed path, the
+  folder picker, or shortcuts to Home and mounted volumes — split by file
+  type, then by folder as rings (one ring per level, like GNOME's Disk
+  Usage Analyzer) or as a map (nested rectangles, “squarified”): hover to
+  read, click to go into a folder; the list below keeps the same colours,
+  with Open and Move to Trash. *Tidy-up* measures what can be reclaimed
+  without touching documents: the trash on every mounted disk, thumbnails,
+  application caches one by one (Git repositories and worktrees are left
+  out), the pacman package cache (`paccache -rk2`, with what it would free)
+  and the systemd journals (`journalctl --vacuum-size=500M`), the last two
+  through pkexec. Every action that deletes asks for a second click. The
+  folder tree comes from the same walk as the figures
+  (`dirstats::scan_arbre`) and is cached beside them.
+- **Settings → Language & Region** (MLG-469): the language of hyprdesk and
+  of applications (`LANG`), the region of formats (`LC_TIME`,
+  `LC_NUMERIC`, `LC_MONETARY`, `LC_PAPER`, `LC_MEASUREMENT`) with a
+  preview, the first day of the week and 24- or 12-hour time, applied to
+  hyprdesk's calendars and clocks (Bar, widgets, Panorama). A missing
+  locale is generated when chosen (`/etc/locale.gen`, `locale-gen`, through
+  pkexec).
 - **Remote control, only once you allow it, and stopped from the Bar**
   (MLG-429): the `hyprdesk-portal` host now serves the portal's
   RemoteDesktop interface. When a remote-control app (RustDesk, Deskflow,
@@ -309,8 +346,7 @@ and this project adheres to
   video-playing` (exit 0 while a video plays, names the players).
 - **The macOS panes hyprdesk does not have yet, announced “to come”**:
   Concentration (`focus`, the Do Not Disturb of the notification centre is
-  already in place), Screen Time (`screentime`), Storage (`storage`) and
-  Language & Region (`language`) in General, Accessibility (`accessibility`,
+  already in place), Screen Time (`screentime`), Accessibility (`accessibility`,
   where the existing AT-SPI bridge, Full Keyboard Access and Theme's
   contrast/transparency/motion settings will gather), Privacy & Security
   (`privacy`), Screen Saver (`screensaver`), Users & Groups (`users`),

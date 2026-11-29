@@ -262,11 +262,11 @@ et applications par défaut.
 
 ### Paquets
 
-| Distribution | Paquet de la release 0.2.1 |
+| Distribution | Paquet de la release 0.3.0 |
 | --- | --- |
-| Debian, Ubuntu (amd64) | [hyprdesk_0.2.1-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk_0.2.1-1_amd64.deb) |
-| Fedora, openSUSE (x86_64) | [hyprdesk-0.2.1-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk-0.2.1-1.x86_64.rpm) |
-| Arch Linux (x86_64) | [hyprdesk-0.2.1-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk-0.2.1-1-x86_64.pkg.tar.zst) |
+| Debian, Ubuntu (amd64) | [hyprdesk_0.3.0-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.3.0/hyprdesk_0.3.0-1_amd64.deb) |
+| Fedora, openSUSE (x86_64) | [hyprdesk-0.3.0-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.3.0/hyprdesk-0.3.0-1.x86_64.rpm) |
+| Arch Linux (x86_64) | [hyprdesk-0.3.0-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.3.0/hyprdesk-0.3.0-1-x86_64.pkg.tar.zst) |
 
 Chaque release porte aussi `SHA256SUMS`, sa signature Sigstore et une
 nomenclature CycloneDX (`hyprdesk.cdx.json`). Sur Arch,
@@ -278,9 +278,8 @@ compilation du dépôt dans `~/.local/bin` : `hyprdesk` (le démon et ses
 commandes), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`, `hyprdesk-portal` (les portails freedesktop),
 `hyprdesk-index` (l'index de fichiers de `:f`, MLG-465) et `hyprdesk-scout`, le gestionnaire de fichiers HyprFiles, avec son lien
-`hyprfiles`. Le paquet 0.2.1 porte les cinq premiers ; le portail et
-HyprFiles viennent avec la prochaine release, ou dès maintenant avec
-`install_nightly_build.sh`. `install.sh`, `update.sh` et `uninstall.sh` les
+`hyprfiles`. Le paquet 0.3.0 les porte tous, avec le terminal HyprTerm
+(`hyprdesk-term`, lien `hyprterm`). `install.sh`, `update.sh` et `uninstall.sh` les
 traitent tous de la même façon, et le bilan d'installation vérifie chacun.
 
 **HyprFiles seul.** [`packaging/hyprfiles/`](packaging/hyprfiles/) empaquette
