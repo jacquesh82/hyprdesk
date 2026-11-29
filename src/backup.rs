@@ -27,12 +27,15 @@
 //! restic, lecture de ses sorties `--json` et de ses codes de sortie, état et
 //! résumé, unités systemd, nom d'un élément restauré.
 
-use std::io::{BufRead, Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use chrono::{DateTime, FixedOffset, TimeZone};
 use serde::{Deserialize, Serialize};
+
+/// Suivi en direct, arrêt, historique, dossiers effectifs, trousseau (MLG-460).
+pub mod live;
 
 /// Étiquette des instantanés de hyprdesk (les autres ne sont pas touchés).
 pub const TAG: &str = "hyprdesk";
@@ -475,12 +478,12 @@ pub fn password_command(repo: &str) -> String {
     format!("secret-tool lookup {}", keyring_attrs(repo).join(" "))
 }
 
-/// Environnement de restic pour ce dépôt (progression toutes les 2 s).
+/// Environnement de restic pour ce dépôt (progression chaque seconde).
 pub fn env(repo: &str) -> Vec<(&'static str, String)> {
     vec![
         ("RESTIC_REPOSITORY", repo.to_string()),
         ("RESTIC_PASSWORD_COMMAND", password_command(repo)),
-        ("RESTIC_PROGRESS_FPS", "0.5".into()),
+        ("RESTIC_PROGRESS_FPS", "1".into()),
     ]
 }
 
@@ -511,6 +514,8 @@ pub enum Event {
         bytes_done: u64,
         total_bytes: u64,
         seconds_remaining: Option<u64>,
+        /// Fichier en cours de lecture (`current_files`).
+        current: Option<String>,
     },
     /// Fichier illisible : la copie continue.
     Error {
@@ -552,6 +557,11 @@ pub fn parse_event(line: &str) -> Option<Event> {
             bytes_done: u(&v, "bytes_done"),
             total_bytes: u(&v, "total_bytes"),
             seconds_remaining: v.get("seconds_remaining").and_then(|x| x.as_u64()),
+            current: v
+                .get("current_files")
+                .and_then(|c| c.as_array())
+                .and_then(|a| a.iter().find_map(|x| x.as_str()))
+                .map(String::from),
         },
         Some("error") => Event::Error {
             item: s(&v, "item"),
@@ -777,8 +787,8 @@ impl Exit {
 // ---------------------------------------------------------------------------
 // État
 
-/// Copie en cours.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Copie en cours, et sa progression lue dans le flux `--json` de restic.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Running {
     pub pid: u32,
     /// Horodatage Unix du début.
@@ -786,12 +796,79 @@ pub struct Running {
     /// 0 à 1.
     #[serde(default)]
     pub percent: f64,
+    /// Processus restic en cours (arrêt propre).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restic_pid: Option<u32>,
+    /// [`PHASE_BACKUP`], [`PHASE_FORGET`] ou [`PHASE_CHECK`].
+    #[serde(default)]
+    pub phase: String,
+    /// Qui l'a lancée : `timer`, `settings`, `bar`, `hyprfiles`, `cli`.
+    #[serde(default)]
+    pub origin: String,
+    #[serde(default)]
+    pub files_done: u64,
+    #[serde(default)]
+    pub total_files: u64,
+    #[serde(default)]
+    pub bytes_done: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds_remaining: Option<u64>,
+    /// Fichier en cours de lecture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
 }
 
+/// Phases d'une copie ([`Running::phase`]).
+pub const PHASE_BACKUP: &str = "backup";
+pub const PHASE_FORGET: &str = "forget";
+pub const PHASE_CHECK: &str = "check";
+
+/// Cause d'un échec : le mot de passe du trousseau ([`Failure::kind`]).
+pub const KIND_PASSWORD: &str = "password";
+
 /// Dernier échec.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Failure {
     pub at: i64,
+    pub message: String,
+    /// Dépôt visé : un échec d'une autre destination n'est plus montré.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// [`KIND_PASSWORD`] : levé dès que le mot de passe est rangé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+/// Résultat d'une copie ou d'une vérification de l'historique.
+pub const RESULT_OK: &str = "ok";
+pub const RESULT_PARTIAL: &str = "partial";
+pub const RESULT_INTERRUPTED: &str = "interrupted";
+pub const RESULT_FAILED: &str = "failed";
+
+/// Copies (et vérifications) gardées dans l'historique.
+pub const HISTORY_MAX: usize = 30;
+
+/// Une copie ou une vérification passée.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Record {
+    pub started: i64,
+    pub ended: i64,
+    /// [`PHASE_BACKUP`] (copie) ou [`PHASE_CHECK`] (vérification).
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub origin: String,
+    /// [`RESULT_OK`], [`RESULT_PARTIAL`], [`RESULT_INTERRUPTED`], [`RESULT_FAILED`].
+    pub result: String,
+    /// Octets ajoutés au dépôt.
+    #[serde(default)]
+    pub added: u64,
+    #[serde(default)]
+    pub files: u64,
+    /// Message du résultat, ou erreur (dépliable dans la page).
+    #[serde(default)]
     pub message: String,
 }
 
@@ -815,6 +892,12 @@ pub struct State {
     /// Dernière copie sautée faute de disque.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<i64>,
+    /// Dernière copie arrêtée avant la fin (arrêt demandé).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_interrupted: Option<i64>,
+    /// Dernières copies et vérifications, de la plus ancienne à la plus récente.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<Record>,
 }
 
 impl State {
@@ -824,6 +907,30 @@ impl State {
 
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".into())
+    }
+
+    /// Ajoute à l'historique (les [`HISTORY_MAX`] dernières gardées).
+    pub fn record(&mut self, r: Record) {
+        self.history.push(r);
+        let extra = self.history.len().saturating_sub(HISTORY_MAX);
+        self.history.drain(..extra);
+    }
+
+    /// Historique du plus récent au plus ancien, les `limit` premiers.
+    pub fn recent(&self, limit: usize) -> impl Iterator<Item = &Record> {
+        self.history.iter().rev().take(limit)
+    }
+
+    /// Le mot de passe de `repo` vient d'être rangé : l'échec qu'il causait
+    /// n'a plus lieu d'être montré.
+    pub fn clear_password_failure(&mut self, repo: &str) -> bool {
+        let stale = self.last_failure.as_ref().is_some_and(|f| {
+            f.kind.as_deref() == Some(KIND_PASSWORD) && f.repo.as_deref().is_none_or(|r| r == repo)
+        });
+        if stale {
+            self.last_failure = None;
+        }
+        stale
     }
 }
 
@@ -839,6 +946,10 @@ pub enum Summary {
     Failed {
         at: i64,
         message: String,
+    },
+    /// La dernière copie a été arrêtée avant la fin.
+    Interrupted {
+        at: i64,
     },
     /// Disque absent depuis la dernière copie.
     Waiting {
@@ -864,6 +975,29 @@ pub fn summarize(
     now: i64,
     alive: impl Fn(u32) -> bool,
 ) -> Summary {
+    summarize_core(st, configured, None, schedule, now, alive)
+}
+
+/// [`summarize`] pour le dépôt `repo` (`None` : aucune destination) : un
+/// échec noté pour une autre destination n'est pas le sien.
+pub fn summarize_for(
+    st: &State,
+    repo: Option<&str>,
+    schedule: Schedule,
+    now: i64,
+    alive: impl Fn(u32) -> bool,
+) -> Summary {
+    summarize_core(st, repo.is_some(), repo, schedule, now, alive)
+}
+
+fn summarize_core(
+    st: &State,
+    configured: bool,
+    repo: Option<&str>,
+    schedule: Schedule,
+    now: i64,
+    alive: impl Fn(u32) -> bool,
+) -> Summary {
     if !configured {
         return Summary::Unconfigured;
     }
@@ -873,13 +1007,27 @@ pub fn summarize(
         return Summary::Running { percent: r.percent };
     }
     let last = st.last_success;
-    if let Some(f) = &st.last_failure
-        && last.is_none_or(|l| f.at > l)
+    let newer = |t: i64| last.is_none_or(|l| t > l);
+    // Copie dont le processus a disparu sans finir d'écrire l'état : arrêtée.
+    let dead = st.running.as_ref().map(|r| r.started);
+    let interrupted = st.last_interrupted.max(dead);
+    let failure = st.last_failure.as_ref().filter(|f| match (repo, &f.repo) {
+        (Some(cur), Some(r)) => cur == r,
+        _ => true,
+    });
+    if let Some(f) = failure
+        && newer(f.at)
+        && interrupted.is_none_or(|i| f.at >= i)
     {
         return Summary::Failed {
             at: f.at,
             message: f.message.clone(),
         };
+    }
+    if let Some(i) = interrupted
+        && newer(i)
+    {
+        return Summary::Interrupted { at: i };
     }
     if let Some(w) = st.waiting
         && last.is_none_or(|l| w > l)
@@ -921,7 +1069,10 @@ pub fn service_unit(exe: &str) -> String {
          Type=oneshot\n\
          ExecStart={} backup run --scheduled\n\
          Nice=10\n\
-         IOSchedulingClass=idle\n",
+         IOSchedulingClass=idle\n\
+         # Arrêt : SIGTERM à hyprdesk seul, qui arrête restic proprement.\n\
+         KillMode=mixed\n\
+         TimeoutStopSec=2min\n",
         exec_arg(exe)
     )
 }
@@ -1035,6 +1186,9 @@ pub fn summary_text(s: &Summary, now: i64) -> String {
         Summary::Failed { at, message } => {
             crate::tr!("Échec {t} : {m}", t = ago_text(now - at), m = message)
         }
+        Summary::Interrupted { at } => {
+            crate::tr!("Dernière copie interrompue {t}", t = ago_text(now - at))
+        }
         Summary::Waiting { last: Some(l) } => crate::tr!(
             "Disque de sauvegarde absent ; dernière copie {t}",
             t = ago_text(now - l)
@@ -1108,6 +1262,21 @@ fn save_state(st: &State) {
     }
 }
 
+/// Relit l'état, le change et l'écrit, sous verrou : la copie, l'arrêt et
+/// la page écrivent chacun leur part sans effacer celle des autres.
+pub(crate) fn update_state(f: impl FnOnce(&mut State)) {
+    let _ = std::fs::create_dir_all(state_dir());
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(state_dir().join("state.lock"));
+    let _guard = lock.as_ref().ok().filter(|l| l.lock().is_ok());
+    let mut st = load_state();
+    f(&mut st);
+    save_state(&st);
+}
+
 /// Le processus d'une copie tourne-t-il encore (et c'est bien elle) ?
 pub fn copy_alive(pid: u32) -> bool {
     std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| {
@@ -1118,9 +1287,9 @@ pub fn copy_alive(pid: u32) -> bool {
 
 /// Résumé de l'état pour ces réglages.
 pub fn summary(o: &Options) -> Summary {
-    summarize(
+    summarize_for(
         &load_state(),
-        o.destination(&home()).is_some(),
+        o.destination(&home()).map(|d| d.repository()).as_deref(),
         o.schedule,
         now(),
         copy_alive,
@@ -1148,13 +1317,7 @@ pub fn secret_tool_present() -> bool {
 
 /// Le trousseau a-t-il le mot de passe de ce dépôt ?
 pub fn has_password(repo: &str) -> bool {
-    Command::new("secret-tool")
-        .arg("lookup")
-        .args(keyring_attrs(repo))
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .is_ok_and(|o| o.status.success() && !o.stdout.trim_ascii().is_empty())
+    live::keyring(repo) == live::Keyring::Present
 }
 
 /// Range le mot de passe du dépôt dans le trousseau.
@@ -1269,7 +1432,10 @@ pub fn init(o: &Options, password: Option<String>) -> Result<Option<String>, Str
     let out = restic(&repo, &init_args())
         .output()
         .map_err(|e| e.to_string())?;
+    // Mot de passe rangé et dépôt prêt : l'échec qu'il causait est levé.
+    let linked = || update_state(|s| _ = s.clear_password_failure(&repo));
     if out.status.success() {
+        linked();
         return Ok((generated && !keep_existing).then_some(pw));
     }
     // Dépôt déjà là : on s'y relie si le mot de passe l'ouvre.
@@ -1277,179 +1443,19 @@ pub fn init(o: &Options, password: Option<String>) -> Result<Option<String>, Str
         .output()
         .map_err(|e| e.to_string())?;
     if check.status.success() {
+        linked();
         return Ok(None);
     }
     Err(failure(&check))
 }
 
-/// Une copie : `backup` puis `forget --prune`. État tenu à jour ; un échec
-/// prévient aussi par une notification. Rend le message du résultat.
+/// Une copie : `backup` puis `forget --prune`, suivie en direct dans l'état
+/// partagé et arrêtable ([`live::run`]). Rend le message du résultat.
 pub fn run(o: &Options) -> Result<String, String> {
-    let mut st = load_state();
-    if let Some(r) = &st.running
-        && r.pid != std::process::id()
-        && copy_alive(r.pid)
-    {
-        return Err(crate::i18n::tr("Une sauvegarde est déjà en cours").into());
-    }
-    let d = match o.destination(&home()) {
-        Some(d) => d,
-        None => return Err(ready(o).err().unwrap_or_default()),
-    };
-    if d.availability(&mounts()) == Availability::DiskAbsent {
-        st.waiting = Some(now());
-        save_state(&st);
-        return Ok(
-            crate::i18n::tr("Disque de sauvegarde absent : la copie attend son retour").into(),
-        );
-    }
-    let fail = |st: &mut State, message: String| {
-        st.running = None;
-        st.last_failure = Some(Failure {
-            at: now(),
-            message: message.clone(),
-        });
-        save_state(st);
-        notify_failure(&message);
-        Err(message)
-    };
-    if let Err(e) = ready(o) {
-        return fail(&mut st, e);
-    }
-    let repo = d.repository();
-    if !has_password(&repo) {
-        return fail(
-            &mut st,
-            crate::i18n::tr("Mot de passe du dépôt absent du trousseau : reliez la destination dans Réglages → Sauvegarde").into(),
-        );
-    }
-    let h = home();
-    let selections = match selections::list() {
-        Ok(selections) => selections,
-        Err(error) => return fail(&mut st, error),
-    };
-    let base = o.source_paths(&h);
-    let mut extra = Vec::new();
-    let mut skipped = 0;
-    for source in selections.into_iter().filter(|path| !base.contains(path)) {
-        if source
-            .ancestors()
-            .any(|parent| parent.join(NOBACKUP).exists())
-        {
-            continue;
-        }
-        if std::fs::symlink_metadata(&source).is_ok() {
-            extra.push(source);
-        } else {
-            skipped += 1;
-        }
-    }
-    let dir = state_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let exclude = dir.join("exclude.txt");
-    if let Err(e) = std::fs::write(&exclude, o.exclude_file(&h)) {
-        return fail(&mut st, format!("{} : {e}", exclude.display()));
-    }
-    st.running = Some(Running {
-        pid: std::process::id(),
-        started: now(),
-        percent: 0.0,
-    });
-    save_state(&st);
-
-    let child = restic(&repo, &backup_args(o, &h, &exclude))
-        .args(extra)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match child {
-        Ok(c) => c,
-        Err(e) => return fail(&mut st, e.to_string()),
-    };
-    let stderr = child.stderr.take().map(|mut e| {
-        std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = e.read_to_string(&mut s);
-            s
-        })
-    });
-    let mut summary = None;
-    let mut exit_message = String::new();
-    let mut unreadable = skipped;
-    let mut saved_at = std::time::Instant::now();
-    if let Some(out) = child.stdout.take() {
-        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
-            match parse_event(&line) {
-                Some(Event::Status { percent, .. }) => {
-                    if let Some(r) = st.running.as_mut() {
-                        r.percent = percent;
-                    }
-                    if saved_at.elapsed() >= std::time::Duration::from_secs(2) {
-                        save_state(&st);
-                        saved_at = std::time::Instant::now();
-                    }
-                }
-                Some(Event::Error { .. }) => unreadable += 1,
-                Some(Event::Summary(s)) => summary = Some(s),
-                Some(Event::Exit { message, .. }) => exit_message = message,
-                _ => {}
-            }
-        }
-    }
-    let status = child.wait().map_err(|e| e.to_string());
-    let err_text = stderr.and_then(|t| t.join().ok()).unwrap_or_default();
-    let exit = Exit::of(status.ok().and_then(|s| s.code()));
-    if !exit.saved() {
-        if exit_message.is_empty() {
-            exit_message = err_text
-                .lines()
-                .rfind(|l| !l.trim().is_empty())
-                .unwrap_or_default()
-                .to_string();
-        }
-        return fail(&mut st, exit.message(&exit_message));
-    }
-    st.running = None;
-    st.last_success = Some(now());
-    st.last_unreadable = unreadable;
-    if let Some(s) = &summary {
-        st.last_snapshot = Some(s.snapshot_id.clone());
-        st.last_added = s.data_added;
-    }
-    save_state(&st);
-
-    let mut msg = exit.message("");
-    if let Some(s) = &summary {
-        msg = crate::tr!(
-            "{m} : {n} fichiers, {a} ajoutés",
-            m = msg,
-            n = s.total_files,
-            a = size_text(s.data_added)
-        );
-    }
-    if skipped != 0 {
-        msg = crate::tr!(
-            "{m} ({n} élément(s) sélectionné(s) indisponible(s))",
-            m = msg,
-            n = skipped
-        );
-    }
-    // Rétention : un échec ici ne défait pas la copie.
-    match restic(&repo, &forget_args(o.keep)).output() {
-        Ok(out) if out.status.success() => {}
-        Ok(out) => {
-            msg = crate::tr!(
-                "{m} (nettoyage des anciennes copies : {e})",
-                m = msg,
-                e = failure(&out)
-            )
-        }
-        Err(e) => msg = crate::tr!("{m} (nettoyage des anciennes copies : {e})", m = msg, e = e),
-    }
-    Ok(msg)
+    live::run(o, "cli")
 }
 
-fn notify_failure(message: &str) {
+pub(crate) fn notify_failure(message: &str) {
     let _ = Command::new("notify-send")
         .args([
             "-a",
@@ -1626,6 +1632,21 @@ pub fn schedule(o: &Options) -> Result<String, String> {
     let service = dir.join(format!("{UNIT}.service"));
     let timer = dir.join(format!("{UNIT}.timer"));
     let wanted = o.destination(&home()).and_then(|_| timer_unit(o.schedule));
+    // Pas encore de mot de passe pour ce dépôt : le minuteur attend qu'il
+    // soit créé ou relié (Persistent=true lancerait sur-le-champ une copie
+    // vouée à l'échec). `init` le pose ensuite.
+    if wanted.is_some()
+        && let Some(d) = o.destination(&home())
+        && live::keyring(&d.repository()).missing()
+    {
+        if timer.exists() {
+            systemctl(&["disable", "--now", &format!("{UNIT}.timer")]);
+        }
+        return Ok(crate::i18n::tr(
+            "Minuteur en attente : il sera posé dès que le dépôt sera créé ou relié",
+        )
+        .into());
+    }
     let Some(timer_text) = wanted else {
         if timer.exists() || service.exists() {
             systemctl(&["disable", "--now", &format!("{UNIT}.timer")]);
@@ -1636,6 +1657,7 @@ pub fn schedule(o: &Options) -> Result<String, String> {
         return Ok(crate::i18n::tr("Sauvegardes automatiques coupées").into());
     };
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = live::service_exe(&exe, &home(), |p| p.is_file());
     let service_text = service_unit(&exe.to_string_lossy());
     std::fs::create_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
     let mut changed = false;
@@ -1692,6 +1714,7 @@ pub fn summary_id(s: &Summary) -> &'static str {
         Summary::Unconfigured => "unconfigured",
         Summary::Running { .. } => "running",
         Summary::Failed { .. } => "failed",
+        Summary::Interrupted { .. } => "interrupted",
         Summary::Waiting { .. } => "waiting",
         Summary::Never => "never",
         Summary::Late { .. } => "late",
@@ -1710,6 +1733,8 @@ pub struct BarStatus {
     pub text: String,
     /// restic est installé.
     pub restic: bool,
+    /// Pendant une copie : fichiers, octets, temps (une ligne par élément).
+    pub detail: Vec<String>,
 }
 
 /// État du module de barre pour ces réglages, à l'instant `now`.
@@ -1722,6 +1747,7 @@ pub fn bar_status_of(s: &Summary, now: i64, restic: bool) -> BarStatus {
         },
         text: summary_text(s, now),
         restic,
+        detail: Vec::new(),
     }
 }
 
@@ -1729,7 +1755,16 @@ pub fn bar_status_of(s: &Summary, now: i64, restic: bool) -> BarStatus {
 /// aucun processus.
 pub fn bar_status() -> BarStatus {
     let o = live().unwrap_or_default();
-    bar_status_of(&summary(&o), now(), crate::launch::executable("restic"))
+    let mut b = bar_status_of(&summary(&o), now(), crate::launch::executable("restic"));
+    if b.state == "running"
+        && let Some(r) = load_state().running
+    {
+        b.detail = live::progress_lines(&r, now())
+            .into_iter()
+            .skip(1)
+            .collect();
+    }
+    b
 }
 
 /// Ce que `hyprdesk doctor` relève de la sauvegarde.
@@ -2192,8 +2227,14 @@ mod tests {
                 bytes_done: 1000,
                 total_bytes: 4000,
                 seconds_remaining: Some(30),
+                current: None,
             })
         );
+        let st = r#"{"message_type":"status","seconds_elapsed":4,"percent_done":0.5,"total_files":2,"files_done":1,"total_bytes":10,"bytes_done":5,"current_files":["/home/u/a.iso","/home/u/b"]}"#;
+        assert!(matches!(
+            parse_event(st),
+            Some(Event::Status { current: Some(c), seconds_remaining: None, .. }) if c == "/home/u/a.iso"
+        ));
         let err = r#"{"message_type":"error","error":{"message":"open /home/u/x: permission denied"},"during":"archival","item":"/home/u/x"}"#;
         assert_eq!(
             parse_event(err),
@@ -2320,6 +2361,7 @@ mod tests {
         st.last_failure = Some(Failure {
             at: now - 5,
             message: "x".into(),
+            ..Default::default()
         });
         assert!(matches!(
             summarize(&st, true, Schedule::Hourly, now, alive),
@@ -2336,6 +2378,7 @@ mod tests {
             pid: 42,
             started: now - 30,
             percent: 0.4,
+            ..Default::default()
         });
         assert_eq!(
             summarize(&st, true, Schedule::Hourly, now, alive),
@@ -2351,12 +2394,103 @@ mod tests {
         assert_eq!(State::parse(r#"{"last_success": 5}"#).last_success, Some(5));
     }
 
+    /// MLG-460 : un échec noté pour une autre destination n'est pas montré ;
+    /// une copie arrêtée, ou disparue sans finir, se dit interrompue ; le
+    /// mot de passe rangé lève l'échec qu'il causait.
+    #[test]
+    fn echec_d_une_autre_destination_et_copie_interrompue() {
+        let now = 1_000_000;
+        let dead = |_: u32| false;
+        let mut st = State {
+            last_success: Some(now - 7200),
+            last_failure: Some(Failure {
+                at: now - 600,
+                message: "pas de mot de passe".into(),
+                repo: Some("/run/media/u/A/hyprdesk-sauvegarde".into()),
+                kind: Some(KIND_PASSWORD.into()),
+            }),
+            ..Default::default()
+        };
+        let a = Some("/run/media/u/A/hyprdesk-sauvegarde");
+        let b = Some("/run/media/u/B/hyprdesk-sauvegarde");
+        assert!(matches!(
+            summarize_for(&st, a, Schedule::Hourly, now, dead),
+            Summary::Failed { .. }
+        ));
+        assert!(matches!(
+            summarize_for(&st, b, Schedule::Hourly, now, dead),
+            Summary::UpToDate { .. }
+        ));
+        assert_eq!(
+            summarize_for(&st, None, Schedule::Hourly, now, dead),
+            Summary::Unconfigured
+        );
+        // Le mot de passe rangé pour A lève l'échec ; pour B, il reste.
+        let mut other = st.clone();
+        assert!(!other.clear_password_failure("/run/media/u/B/hyprdesk-sauvegarde"));
+        assert!(other.last_failure.is_some());
+        assert!(st.clear_password_failure("/run/media/u/A/hyprdesk-sauvegarde"));
+        assert!(st.last_failure.is_none());
+        // Copie arrêtée après la dernière réussite.
+        st.last_interrupted = Some(now - 60);
+        assert_eq!(
+            summarize_for(&st, a, Schedule::Hourly, now, dead),
+            Summary::Interrupted { at: now - 60 }
+        );
+        assert!(summary_text(&Summary::Interrupted { at: now - 60 }, now).contains('1'));
+        assert_eq!(summary_id(&Summary::Interrupted { at: 1 }), "interrupted");
+        // Processus d'une copie disparu (tué) : interrompue elle aussi.
+        st.last_interrupted = None;
+        st.running = Some(Running {
+            pid: 7,
+            started: now - 30,
+            ..Default::default()
+        });
+        assert_eq!(
+            summarize_for(&st, a, Schedule::Hourly, now, dead),
+            Summary::Interrupted { at: now - 30 }
+        );
+        // Un échec postérieur à l'arrêt l'emporte.
+        st.last_failure = Some(Failure {
+            at: now - 5,
+            message: "x".into(),
+            ..Default::default()
+        });
+        assert!(matches!(
+            summarize_for(&st, a, Schedule::Hourly, now, dead),
+            Summary::Failed { at, .. } if at == now - 5
+        ));
+    }
+
+    #[test]
+    fn historique_borne() {
+        let mut st = State::default();
+        for i in 0..(HISTORY_MAX as i64 + 5) {
+            st.record(Record {
+                started: i,
+                ended: i + 1,
+                result: RESULT_OK.into(),
+                ..Default::default()
+            });
+        }
+        assert_eq!(st.history.len(), HISTORY_MAX);
+        assert_eq!(st.recent(1).next().unwrap().started, HISTORY_MAX as i64 + 4);
+        assert_eq!(st.history[0].started, 5);
+        // Ancien état.json sans historique ni champs nouveaux : lu tel quel.
+        let old = State::parse(r#"{"running":{"pid":3,"started":9,"percent":0.5}}"#);
+        assert_eq!(old.running.as_ref().unwrap().phase, "");
+        assert!(old.history.is_empty());
+        assert_eq!(State::parse(&st.to_json()), st);
+    }
+
     #[test]
     fn unites_systemd() {
         let s = service_unit("/home/u/.local/bin/hyprdesk");
         assert!(s.contains("ExecStart=/home/u/.local/bin/hyprdesk backup run --scheduled\n"));
         assert!(s.contains("Type=oneshot"));
         assert!(s.contains("IOSchedulingClass=idle"));
+        // MLG-460 : systemd arrête hyprdesk seul, qui arrête restic proprement.
+        assert!(s.contains("KillMode=mixed\n"));
         let q = service_unit("/opt/mon dossier/100%/hyprdesk");
         assert!(
             q.contains("ExecStart=\"/opt/mon dossier/100%%/hyprdesk\" backup run"),

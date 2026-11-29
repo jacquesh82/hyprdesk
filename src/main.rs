@@ -586,16 +586,14 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
                 Some(d) => {
                     let repo = d.repository();
                     println!("{}", hyprdesk::tr!("Destination : {d}", d = repo));
-                    println!(
-                        "{}",
-                        if backup::has_password(&repo) {
-                            hyprdesk::i18n::tr("Mot de passe : dans le trousseau")
-                        } else {
-                            hyprdesk::i18n::tr(
-                                "Mot de passe : absent du trousseau (hyprdesk backup init)",
-                            )
+                    // La vraie cause quand le mot de passe n'est pas lisible.
+                    let k = backup::live::keyring(&repo);
+                    match k.problem(&repo, backup::live::keyring_owner().as_deref()) {
+                        None => {
+                            println!("{}", hyprdesk::i18n::tr("Mot de passe : dans le trousseau"))
                         }
-                    );
+                        Some(p) => println!("{}", hyprdesk::tr!("Mot de passe : {p}", p = p)),
+                    }
                 }
                 None => println!(
                     "{}",
@@ -623,6 +621,13 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
                     }
                 )
             );
+            // MLG-460 : copie en cours, prochaine copie, dossiers, historique.
+            for l in backup::live::status_lines(&o) {
+                println!("{l}");
+            }
+            if args.iter().any(|a| a == "--follow") {
+                backup::live::follow(&o);
+            }
             ExitCode::SUCCESS
         }
         "init" => {
@@ -644,16 +649,27 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
                         )
                     );
                     println!("{pw}");
+                    if let Ok(m) = backup::schedule(&o) {
+                        println!("{m}");
+                    }
                     ExitCode::SUCCESS
                 }
                 Ok(None) => {
                     println!("{}", hyprdesk::i18n::tr("Dépôt prêt."));
+                    // Le minuteur attendait le mot de passe : posé maintenant.
+                    if let Ok(m) = backup::schedule(&o) {
+                        println!("{m}");
+                    }
                     ExitCode::SUCCESS
                 }
                 Err(e) => fail(e),
             }
         }
-        "run" => done(backup::run(&o)),
+        // MLG-460 : origine notée (--scheduled : le minuteur ; --origin bar,
+        // settings, hyprfiles), copie suivie en direct et arrêtable.
+        "run" => done(backup::live::run(&o, &backup::live::origin_arg(args))),
+        "stop" => done(backup::live::stop()),
+        "check" => done(backup::live::check(&o, &backup::live::origin_arg(args))),
         "schedule" => done(backup::schedule(&o)),
         "snapshots" => match backup::snapshots(&o) {
             Ok(list) => {
@@ -704,7 +720,7 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
             eprintln!(
                 "{}",
                 hyprdesk::i18n::tr(
-                    "usage : hyprdesk backup [status | init [--password-stdin] | run | schedule | snapshots | ls <instantané> <dossier> | restore <instantané> <chemin>]"
+                    "usage : hyprdesk backup [status [--follow] | init [--password-stdin] | run | stop | check | schedule | snapshots | ls <instantané> <dossier> | restore <instantané> <chemin>]"
                 )
             );
             ExitCode::FAILURE

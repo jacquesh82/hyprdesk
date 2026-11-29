@@ -630,6 +630,8 @@ pub fn install(lua: &Lua, hd: &Table) -> mlua::Result<()> {
             t.set("percent", b.percent)?;
             t.set("text", b.text)?;
             t.set("restic", b.restic)?;
+            // MLG-460 : progression de la copie en cours, pour le menu.
+            t.set("detail", lua.create_sequence_from(b.detail)?)?;
             Ok(t)
         })?,
     )?;
