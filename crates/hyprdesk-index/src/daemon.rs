@@ -1,4 +1,5 @@
-//! Le démon d'indexation : `hyprdesk index daemon`.
+//! Le démon d'indexation : `hyprdesk-index` (MLG-465 ; `hyprdesk index
+//! daemon` lui passe la main).
 //!
 //! Trois fils d'exécution autour d'un état partagé : le serveur de socket
 //! (tokio), la veille inotify (lots appliqués au fil des événements) et la
@@ -16,7 +17,7 @@
 //! (`Adopt`) s'il le trouve encore en route. Au démarrage, les vrais
 //! doublons sont arrêtés : un seul index par session (MLG-377) ; celui
 //! d'une autre session vivante reste (MLG-378,
-//! [`crate::fileindex::processus::doublon`]).
+//! [`crate::processus::doublon`]).
 //!
 //! Au repos, aucun fil ne se réveille pour rien : la veille dort sur son
 //! canal d'événements, la maintenance sur une `Condvar` jusqu'à sa
@@ -34,9 +35,9 @@ use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::fileindex::index::{EntryMeta, Index, KIND_DIR, KIND_FILE, KIND_LINK, Volume};
-use crate::fileindex::proto::{Reply, Request, socket_path};
-use crate::fileindex::{IndexConfig, processus, scan, store, watch};
+use crate::index::{EntryMeta, Index, KIND_DIR, KIND_FILE, KIND_LINK, Volume};
+use crate::proto::{Reply, Request, socket_path};
+use crate::{IndexConfig, processus, scan, store, watch};
 
 /// Déchargement de l'index après autant de secondes sans requête.
 const IDLE_UNLOAD_SECS: i64 = 600;
@@ -190,16 +191,34 @@ fn epoque() -> i64 {
         .unwrap_or(0)
 }
 
-/// Point d'entrée `hyprdesk index daemon` : bloque jusqu'à l'arrêt.
+/// Point d'entrée de `hyprdesk-index` : bloque jusqu'à l'arrêt.
+///
+/// La priorité du profil `index.resources` est posée d'abord, sur le seul
+/// fil du processus : tous les fils lancés ensuite (veille, maintenance,
+/// parcours, service) en héritent.
 ///
 /// La socket est liée avant tout le reste : le lanceur qui vient de
 /// démarrer le démon a sa réponse en quelques millisecondes, même quand
 /// le snapshot (plusieurs centaines de Mo en mémoire) met des secondes à
 /// se charger sous pression mémoire ; il reçoit `loading` en attendant.
 pub fn run(config: IndexConfig, proprietaire: Option<u32>) -> anyhow::Result<()> {
+    let ressources = config.ressources;
+    ressources.appliquer_priorite();
+    tracing::info!(
+        "{}",
+        crate::tr!(
+            "index : profil de ressources {r} ({n} fils de parcours, nice {nice})",
+            r = ressources.as_str(),
+            n = match ressources.fils_ici() {
+                0 => crate::tr!("auto").to_string(),
+                n => n.to_string(),
+            },
+            nice = ressources.nice()
+        )
+    );
     let (socket, _verrou) = lier_socket()?;
     // nouvelle vie : un arrêt voulu d'avant ne compte plus
-    let _ = std::fs::remove_file(crate::fileindex::proto::marque_arret());
+    let _ = std::fs::remove_file(crate::proto::marque_arret());
     let etat = Arc::new(Etat::new(config));
     // chargement du snapshot (ou premier scan) par la maintenance
     etat.a_charger.store(true, Ordering::SeqCst);
@@ -223,7 +242,7 @@ pub fn run(config: IndexConfig, proprietaire: Option<u32>) -> anyhow::Result<()>
         .spawn(move || boucle_maintenance(&maint_etat))?;
 
     let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+        .worker_threads(ressources.fils_service())
         .enable_all()
         .build()?;
     rt.block_on(async move {
@@ -705,7 +724,7 @@ fn boucle_maintenance(etat: &Arc<Etat>) {
     // arrêt propre (Stop) : dernière sauvegarde ; la marque dit à
     // hyprdesk que cette fin est voulue (pas de relance)
     sauvegarder(etat);
-    let _ = std::fs::write(crate::fileindex::proto::marque_arret(), b"");
+    let _ = std::fs::write(crate::proto::marque_arret(), b"");
     std::process::exit(0);
 }
 
@@ -936,6 +955,7 @@ fn statut_json(etat: &Arc<Etat>) -> String {
         "veilles": veilles,
         "dernier_scan": etat.dernier_scan.load(Ordering::Relaxed),
         "interval_s": etat.config.interval,
+        "ressources": etat.config.ressources.as_str(),
         "snapshot": store::snapshot_path().display().to_string(),
         "snapshot_size": taille_snapshot,
         "pid": std::process::id(),

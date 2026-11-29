@@ -1,0 +1,22 @@
+# Unité systemd utilisateur de HyprIndex lancé seul (sans hyprdesk) :
+#   install -Dm644 hyprindex.service ~/.config/systemd/user/hyprindex.service
+#   systemctl --user daemon-reload && systemctl --user enable --now hyprindex
+# Avec hyprdesk, inutile : hyprdesk lance le démon lui-même.
+[Unit]
+Description=HyprIndex - file name index (trigrams, inotify)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+# Racines par défaut : le home et les volumes montés. Pour resserrer :
+#   --paths %h/Documents,%h/Images
+# Consommation : --resources minimal | low | normal. Pour une borne stricte
+# en plus : CPUQuota=25%, MemoryMax=1G.
+ExecStart=%h/.local/bin/hyprdesk-index --resources low
+Restart=on-failure
+RestartSec=5
+Slice=session.slice
+
+[Install]
+WantedBy=graphical-session.target

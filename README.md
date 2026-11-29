@@ -254,8 +254,8 @@ with `makepkg -si`. It is not on the AUR yet.
 **What gets installed.** The package puts its binaries in `/usr/bin`, a
 build of the repository in `~/.local/bin`: `hyprdesk` (the daemon and its
 commands), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
-`hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals), and
-`hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link. The
+`hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals),
+`hyprdesk-index` (the file index behind `:f`, MLG-465), and `hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link. The
 0.2.1 package has the first five; the portal and HyprFiles come with the
 next release, or now with `install_nightly_build.sh`. `install.sh`,
 `update.sh`, and `uninstall.sh` handle them all the same way, and the
@@ -272,9 +272,11 @@ same for `hyprdesk-term` and its `hyprterm` link (`makepkg -si`, or
 `bash packaging/hyprterm/install.sh` after
 `cargo build --release --locked -p hyprdesk-term`).
 
-**Public mirrors.** HyprFiles and HyprTerm each have their own repository,
-[jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) and
-[jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm), with their
+**Public mirrors.** HyprFiles, HyprTerm and HyprIndex (the file index
+daemon, `crates/hyprdesk-index`) each have their own repository,
+[jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles),
+[jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm) and
+[jacquesh82/hyprindex](https://github.com/jacquesh82/hyprindex), with their
 packaging, CI and releases. This repository stays the source of truth: every
 push to `main` touching them is synced by `scripts/miroir.sh`
 (`.github/workflows/miroirs.yml`, manifests in `packaging/miroirs/`), one

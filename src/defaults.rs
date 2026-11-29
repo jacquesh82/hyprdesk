@@ -143,7 +143,7 @@ components! {
     "index" => [
         index_paths, index_exclude, index_exclude_regex, index_exclude_ext,
         index_exclude_cat, index_max_size, index_interval, index_max_watches,
-        index_autostart,
+        index_resources, index_autostart,
     ];
     "apps" => [apps, file_dialog];
     "autostart" => [] + [Autostart];

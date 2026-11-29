@@ -1,12 +1,13 @@
 # Miroirs publics des applications autonomes (scripts/miroir.sh) : HyprTerm
-# vers jacquesh82/hyprterm, HyprFiles vers jacquesh82/hyprfiles. Chaque push
+# vers jacquesh82/hyprterm, HyprFiles vers jacquesh82/hyprfiles, HyprIndex
+# vers jacquesh82/hyprindex (MLG-466). Chaque push
 # sur main qui touche leurs fichiers les synchronise : un commit dans le
 # miroir, qui cite le commit de hyprdesk. hyprdesk fait foi ; les miroirs ne
 # reçoivent rien d'autre.
 #
 # Authentification : une clé de déploiement en écriture par miroir, sa partie
-# privée dans le secret MIROIR_HYPRTERM_KEY ou MIROIR_HYPRFILES_KEY de
-# hyprdesk. Rien d'autre n'est accessible avec.
+# privée dans le secret MIROIR_HYPRTERM_KEY, MIROIR_HYPRFILES_KEY ou
+# MIROIR_HYPRINDEX_KEY de hyprdesk. Rien d'autre n'est accessible avec.
 name: Miroirs
 on:
   push:
@@ -15,6 +16,8 @@ on:
       - 'crates/hyprdesk-term/**'
       - 'crates/hyprterm-*/**'
       - 'crates/hyprdesk-scout/**'
+      - 'crates/hyprdesk-index/**'
+      - 'crates/hyprdesk-preview/**'
       - 'crates/hyprdesk-theme-client/**'
       - 'crates/hyprdesk-i18n/**'
       - 'assets/fonts/mindlog/**'
@@ -55,6 +58,8 @@ jobs:
             secret: MIROIR_HYPRTERM_KEY
           - nom: hyprfiles
             secret: MIROIR_HYPRFILES_KEY
+          - nom: hyprindex
+            secret: MIROIR_HYPRINDEX_KEY
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

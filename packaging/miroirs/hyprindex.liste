@@ -1,0 +1,12 @@
+# Miroir public de HyprIndex (scripts/miroir.sh) : ce qui part de hyprdesk
+# vers github.com/jacquesh82/hyprindex, aux mêmes chemins. Clés : voir
+# hyprterm.liste. Pas d'installeur en une ligne : un démon sans entrée
+# .desktop, posé par cargo et son unité systemd (README du modèle).
+depot   jacquesh82/hyprindex
+paquet  hyprdesk-index
+membre  crates/hyprdesk-index
+membre  crates/hyprdesk-i18n
+membre  crates/hyprdesk-preview
+chemin  locales/en.toml
+chemin  LICENSE
+modele  hyprindex

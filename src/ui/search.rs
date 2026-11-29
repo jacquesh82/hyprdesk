@@ -948,7 +948,7 @@ impl App {
             .and_then(|s| s.files.as_ref())
             .map(|f| (f.kind, f.cat))
             .unwrap_or((None, None));
-        let reglage = crate::fileindex::IndexConfig::depuis_general(&self.cfg.general);
+        let reglage = crate::fileindex::depuis_general(&self.cfg.general);
         let mot_reponse = mot.clone();
         Task::perform(
             async move {

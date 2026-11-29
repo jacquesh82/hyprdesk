@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::fileindex::index::Hit;
+use crate::index::Hit;
 
 /// Préfixe court du mode fichiers dans le lanceur.
 pub const PREFIX: &str = ":f";
@@ -87,7 +87,7 @@ pub fn socket_path() -> PathBuf {
     if let Ok(d) = hyprpanel_core::ipc::instance_dir() {
         return d.join("hyprdesk-index.sock");
     }
-    crate::policy::private_runtime_or_unusable().join("hyprdesk-index.sock")
+    crate::systeme::private_runtime_or_unusable().join("hyprdesk-index.sock")
 }
 
 /// Le lanceur demande-t-il une recherche de fichiers ?
@@ -123,7 +123,7 @@ pub fn request(req: &Request) -> Result<Reply, String> {
 /// démon — le second appel trouve la socket du premier.
 static LANCEMENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Le démon tourne-t-il ? Sinon, le lance en arrière-plan (même binaire)
+/// Le démon tourne-t-il ? Sinon, le lance en arrière-plan (`hyprdesk-index`)
 /// et attend la socket, avec les réglages résolus par hyprdesk (`index.*` —
 /// racines vides : défauts du démon). Utilisé au démarrage de hyprdesk
 /// (`index.autostart`), par le lanceur au premier `:f` et par la page
@@ -132,7 +132,7 @@ static LANCEMENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Le démon lie sa socket avant de charger son snapshot : il répond en
 /// quelques millisecondes, puis annonce le chargement (`loading`) tant
 /// que l'index n'est pas en mémoire.
-pub fn ensure_daemon(config: &crate::fileindex::IndexConfig) -> Result<(), String> {
+pub fn ensure_daemon(config: &crate::IndexConfig) -> Result<(), String> {
     let r = lancer_si_besoin(config);
     if r.is_ok() {
         armer_veille();
@@ -140,8 +140,8 @@ pub fn ensure_daemon(config: &crate::fileindex::IndexConfig) -> Result<(), Strin
     r
 }
 
-fn lancer_si_besoin(config: &crate::fileindex::IndexConfig) -> Result<(), String> {
-    use crate::fileindex::processus;
+fn lancer_si_besoin(config: &crate::IndexConfig) -> Result<(), String> {
+    use crate::processus;
     if let Ok(rep) = request(&Request::Status)
         && reprendre(&rep)
     {
@@ -225,7 +225,7 @@ pub fn reprise(
 /// Reprend le démon qui a répondu, ou l'arrête s'il faut le remplacer.
 /// Vrai : il sert ; faux : à relancer.
 fn reprendre(rep: &Reply) -> bool {
-    use crate::fileindex::processus;
+    use crate::processus;
     let Reply::Status(j) = rep else {
         return true;
     };
@@ -257,85 +257,35 @@ fn reprendre(rep: &Reply) -> bool {
     }
 }
 
-/// Ligne de commande du démon : réglages en arguments, sorties fermées,
-/// groupe de processus à lui, priorité basse (processeur et disque) — un
-/// scan complet ne dispute pas la machine à la session.
-fn commande(config: &crate::fileindex::IndexConfig, imbrique: bool) -> std::process::Command {
+/// Ligne de commande du démon : le binaire dédié `hyprdesk-index` posé à
+/// côté de hyprdesk (MLG-465), sinon `hyprdesk index daemon` ; réglages en
+/// arguments, sorties fermées, groupe de processus à lui. La priorité
+/// processeur et disque (`index.resources`) est posée par le démon
+/// lui-même, avant ses fils ([`crate::ressources`]).
+fn commande(config: &crate::IndexConfig, imbrique: bool) -> std::process::Command {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hyprdesk"));
-    let mut cmd = Command::new(exe);
-    cmd.args(["index", "daemon"]);
-    if !config.roots.is_empty() {
-        cmd.arg("--paths").arg(
-            config
-                .roots
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect::<Vec<_>>()
-                .join(","),
-        );
-    }
-    if !config.extra_excludes.is_empty() {
-        cmd.arg("--exclude").arg(config.extra_excludes.join(","));
-    }
-    if !config.exclude_regex.is_empty() {
-        cmd.arg("--exclude-regex")
-            .arg(config.exclude_regex.join(","));
-    }
-    if !config.exclude_ext.is_empty() {
-        cmd.arg("--exclude-ext").arg(config.exclude_ext.join(","));
-    }
-    if !config.exclude_cat.is_empty() {
-        cmd.arg("--exclude-cat").arg(config.exclude_cat.join(","));
-    }
-    if config.max_size > 0 {
-        cmd.arg("--max-size").arg(config.max_size.to_string());
-    }
-    cmd.arg("--interval").arg(config.interval.to_string());
-    if config.max_watches > 0 {
-        cmd.arg("--max-watches").arg(config.max_watches.to_string());
-    }
+    let mut cmd = match crate::binaire_dedie() {
+        Some(dedie) => Command::new(dedie),
+        None => {
+            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hyprdesk"));
+            let mut c = Command::new(exe);
+            c.args(["index", "daemon"]);
+            c
+        }
+    };
+    cmd.args(config.vers_args());
     // le démon sort avec ce processus (sauf reprise par le hyprdesk suivant)
     cmd.arg("--owner").arg(std::process::id().to_string());
     if imbrique {
         // snapshot à part : jamais celui de la vraie session
-        cmd.env(
-            "HYPRDESK_INDEX_DIR",
-            crate::fileindex::store::dossier_imbrique(),
-        );
+        cmd.env("HYPRDESK_INDEX_DIR", crate::store::dossier_imbrique());
     }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0);
-    // SAFETY : entre fork et exec, seulement deux appels système sans
-    // allocation ; un échec laisse la priorité normale.
-    unsafe {
-        cmd.pre_exec(|| {
-            priorite_basse();
-            Ok(())
-        });
-    }
     cmd
-}
-
-/// nice 10 et classe d'E/S « best effort » au plus bas (7) : le démon
-/// reste servi sans attendre, mais cède au reste de la session.
-fn priorite_basse() {
-    // ioprio : classe << 13 | niveau ; IOPRIO_CLASS_BE = 2, qui = processus.
-    const IOPRIO_WHO_PROCESS: libc::c_long = 1;
-    const IOPRIO_BE_BAS: libc::c_long = (2 << 13) | 7;
-    // SAFETY : appels sans pointeur, sur le processus courant.
-    unsafe {
-        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
-        libc::syscall(
-            libc::SYS_ioprio_set,
-            IOPRIO_WHO_PROCESS,
-            0 as libc::c_long,
-            IOPRIO_BE_BAS,
-        );
-    }
 }
 
 /// Marque posée par le démon arrêté à la demande (`Stop` : `hyprdesk index
@@ -372,7 +322,7 @@ pub fn relance(voulu: bool, tenu: bool, vie: Duration, rapides: u32) -> (Option<
 /// Veille du démon d'index par hyprdesk : réglages de relance (posés par
 /// [`tenir`]), fil en route, morts rapides d'affilée.
 struct Veille {
-    reglage: Option<crate::fileindex::IndexConfig>,
+    reglage: Option<crate::IndexConfig>,
     en_route: bool,
     rapides: u32,
 }
@@ -387,7 +337,7 @@ static VEILLE: std::sync::Mutex<Veille> = std::sync::Mutex::new(Veille {
 /// relance dès qu'il meurt, sans attendre le prochain `:f` (MLG-378) ;
 /// `None` : plus de relance. Appelé à chaque chargement de la
 /// configuration, les réglages restent frais.
-pub fn tenir(reglage: Option<crate::fileindex::IndexConfig>) {
+pub fn tenir(reglage: Option<crate::IndexConfig>) {
     VEILLE.lock().unwrap_or_else(|e| e.into_inner()).reglage = reglage;
 }
 
@@ -408,6 +358,24 @@ fn armer_veille() {
     }
 }
 
+/// Remplace le démon en route par un neuf avec ces réglages (profil de
+/// ressources choisi dans Réglages, MLG-465) : SIGTERM — il sauvegarde son
+/// index et sort, même au milieu d'un scan — puis relance. Sans démon en
+/// route : rien (`Ok(false)`), il prendra les réglages à son démarrage.
+pub fn relancer(config: &crate::IndexConfig) -> Result<bool, String> {
+    let Some(pid) = pid_servi() else {
+        return Ok(false);
+    };
+    if !crate::processus::arreter_demon(pid, Duration::from_secs(10)) {
+        return Err(crate::tr!(
+            "démon d'index (pid {pid}) : arrêt impossible, réglages pris au prochain démarrage",
+            pid = pid
+        )
+        .to_string());
+    }
+    ensure_daemon(config).map(|()| true)
+}
+
 /// Pid du démon qui répond sur la socket de la session.
 pub fn pid_servi() -> Option<u32> {
     match request(&Request::Status) {
@@ -421,7 +389,7 @@ pub fn pid_servi() -> Option<u32> {
 }
 
 fn boucle_veille() {
-    use crate::fileindex::processus::{Fin, attendre_fin};
+    use crate::processus::{Fin, attendre_fin};
     while let Some(pid) = pid_servi() {
         let debut = std::time::Instant::now();
         while attendre_fin(pid, Duration::from_secs(3600)) == Fin::Vivante {}
@@ -505,7 +473,7 @@ mod tests {
     #[test]
     fn ligne_de_commande_porte_le_proprietaire() {
         let c = commande(
-            &crate::fileindex::IndexConfig {
+            &crate::IndexConfig {
                 roots: vec![PathBuf::from("/home/j")],
                 max_watches: 1000,
                 ..Default::default()
@@ -529,7 +497,7 @@ mod tests {
                 .any(|(k, v)| k == "HYPRDESK_INDEX_DIR" && v.is_some())
         };
         assert!(!a_part(&c));
-        let imb = commande(&crate::fileindex::IndexConfig::default(), true);
+        let imb = commande(&crate::IndexConfig::default(), true);
         assert!(a_part(&imb));
         let dir = imb
             .get_envs()
@@ -537,7 +505,7 @@ mod tests {
             .and_then(|(_, v)| v)
             .map(PathBuf::from)
             .expect("HYPRDESK_INDEX_DIR");
-        assert_ne!(dir, crate::fileindex::store::snapshot_dir());
+        assert_ne!(dir, crate::store::snapshot_dir());
     }
 
     #[test]
@@ -591,8 +559,8 @@ mod tests {
             Request::Query {
                 q: "hypr".into(),
                 limit: 10,
-                kinds: Some(vec![crate::fileindex::index::KIND_DIR]),
-                cat: Some(crate::fileindex::index::CAT_IMAGES),
+                kinds: Some(vec![crate::index::KIND_DIR]),
+                cat: Some(crate::index::CAT_IMAGES),
                 root: Some("/home/test".into()),
             },
             Request::Status,

@@ -26,6 +26,28 @@ and this project adheres to
   the same optional tools as Quick Look (`packaging/hyprfiles/PKGBUILD`,
   checked against `packaging/dependances.tsv`).
 
+- **The file index runs in its own binary, with a resource setting**
+  (MLG-465): the daemon behind `:f` is now `hyprdesk-index`, installed with
+  the other dedicated binaries; it links neither iced nor Lua, and
+  `hyprdesk index daemon` hands over to it. The new `index.resources`
+  setting (Settings → Index → Resource use, `hyprdesk config set
+  index.resources`, `--resources` on the binary) bounds what it takes:
+  `minimal` (one thread, nice 19, idle I/O class, pauses that keep the scan
+  under about a quarter of a core), `low` (the default: half the cores, 4 at
+  most, nice 10, lowest best-effort I/O) or `normal` (all threads, normal
+  priority). The daemon sets its own priority, so one started by hand or by
+  `hyprdesk-index.service` follows the setting too; changing it in Settings
+  restarts the daemon, and `hyprdesk index status` shows the active profile.
+  The `low` default scans with at most 4 threads, where the walker used up to
+  12 before.
+- **HyprIndex, the file index on its own** (MLG-466): the index is now its
+  own crate, `crates/hyprdesk-index` (library and `hyprdesk-index` binary),
+  which depends on neither hyprdesk, iced nor Lua; hyprdesk uses it as
+  `crate::fileindex` and gives it the machine policy. Alone, the binary is
+  also its own client (`hyprdesk-index query <word>`, `status`, `rebuild`,
+  `stop`). Public mirror:
+  [jacquesh82/hyprindex](https://github.com/jacquesh82/hyprindex), synced
+  like HyprFiles and HyprTerm, with a systemd user unit, CI and releases.
 - **Components installed alone** (MLG-461): the lock screen, the login
   screen, the polkit agent and the theme engine each get an `install.sh` and
   an `uninstall.sh` in `packaging/<component>/`, on the HyprFiles model, to

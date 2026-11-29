@@ -1668,11 +1668,11 @@ impl App {
         if !self.preview {
             crate::fileindex::proto::tenir(
                 n.index_autostart
-                    .then(|| crate::fileindex::IndexConfig::depuis_general(n)),
+                    .then(|| crate::fileindex::depuis_general(n)),
             );
         }
         if !self.preview && n.index_autostart && (!o.index_autostart || old.catalog.is_empty()) {
-            let reglage = crate::fileindex::IndexConfig::depuis_general(n);
+            let reglage = crate::fileindex::depuis_general(n);
             let delai = if old.catalog.is_empty() { 5 } else { 0 };
             tasks.push(Task::perform(
                 async move {
