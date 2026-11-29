@@ -883,11 +883,12 @@ pub fn mounts(mountinfo: &str, user: &str) -> Vec<Mount> {
 /// même temps que le socle saura y répondre.
 pub fn portal_file() -> String {
     format!(
-        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};{};{};{};\nUseIn=hyprdesk;Hyprland\n",
+        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};{};{};{};{};\nUseIn=hyprdesk;Hyprland\n",
         crate::portal_socle::WALLPAPER,
         crate::filedialog::FILECHOOSER,
         crate::portal_socle::INHIBIT,
-        crate::portal_socle::BACKGROUND
+        crate::portal_socle::BACKGROUND,
+        crate::portal_access::ACCESS
     )
 }
 
@@ -1446,7 +1447,8 @@ mod tests {
                 crate::portal_socle::WALLPAPER,
                 crate::filedialog::FILECHOOSER,
                 crate::portal_socle::INHIBIT,
-                crate::portal_socle::BACKGROUND
+                crate::portal_socle::BACKGROUND,
+                crate::portal_access::ACCESS
             ]
         );
         // Le service D-Bus activé : le socle, plus le démon.

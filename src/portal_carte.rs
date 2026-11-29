@@ -623,3 +623,323 @@ pub async fn arrière_plan(
     });
     attendre(rx, fini, abandon).await
 }
+
+// --- Carte du portail Access (FDO.8, MLG-388) --------------------------------
+
+/// Titre de la fenêtre de permission (sa taille suit la demande :
+/// `portal_access::taille`).
+fn titre_accès() -> String {
+    crate::i18n::tr("Autorisation").to_string()
+}
+
+#[to_layer_message(multi)]
+#[derive(Debug, Clone)]
+enum MAccès {
+    Accordé,
+    Refusé,
+    /// Case à cocher `i` cochée ou non.
+    Case(usize, bool),
+    /// Option `j` de la liste `i`.
+    Option(usize, usize),
+    Touche(Touche),
+    Veille,
+    Closed(iced::window::Id),
+}
+
+/// L'icône de la carte : une image du thème d'icônes (SVG ou bitmap).
+#[derive(Clone)]
+enum Icône {
+    Svg(iced::widget::svg::Handle),
+    Image(iced::widget::image::Handle),
+}
+
+fn icône_de(chemin: &std::path::Path) -> Icône {
+    if chemin
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"))
+    {
+        Icône::Svg(iced::widget::svg::Handle::from_path(chemin))
+    } else {
+        Icône::Image(iced::widget::image::Handle::from_path(chemin))
+    }
+}
+
+/// La carte de permission : l'icône et le nom de l'application, le titre, le
+/// sous-titre et le corps de la demande, ses choix, « Refuser » et le bouton
+/// d'accord (libellés de l'application).
+struct Accès {
+    look: Look,
+    demande: crate::portal_access::Demande,
+    nom: String,
+    icône: Option<Icône>,
+    valeurs: Vec<String>,
+    décision: Arc<Mutex<Option<Vec<String>>>>,
+    abandon: Arc<AtomicBool>,
+    win: Option<iced::window::Id>,
+}
+
+impl Accès {
+    fn update(&mut self, msg: MAccès) -> Task<MAccès> {
+        match msg {
+            MAccès::Accordé => {
+                *self.décision.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(self.valeurs.clone());
+                iced::exit()
+            }
+            // Entrée n'accorde pas : la demande ne vient pas toujours d'un
+            // geste de l'utilisateur (comme la carte Background).
+            MAccès::Touche(Touche::Entrée) => Task::none(),
+            MAccès::Refusé | MAccès::Touche(Touche::Échap) => iced::exit(),
+            MAccès::Case(i, on) => {
+                if let Some(v) = self.valeurs.get_mut(i) {
+                    *v = if on { "true" } else { "false" }.into();
+                }
+                Task::none()
+            }
+            MAccès::Option(i, j) => {
+                if let (Some(v), Some((id, _))) = (
+                    self.valeurs.get_mut(i),
+                    self.demande.choix.get(i).and_then(|c| c.options.get(j)),
+                ) {
+                    *v = id.clone();
+                }
+                Task::none()
+            }
+            MAccès::Veille => {
+                if self.abandon.load(Ordering::SeqCst) {
+                    iced::exit()
+                } else {
+                    Task::none()
+                }
+            }
+            MAccès::Closed(id) => {
+                if self.win == Some(id) {
+                    // Fermée par le compositeur : refusée.
+                    iced::exit()
+                } else {
+                    Task::none()
+                }
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn view(&self, id: iced::window::Id) -> Element<'_, MAccès> {
+        if self.win != Some(id) {
+            return iced::widget::Space::new().into();
+        }
+        let l = &self.look;
+        let r = crate::theme::readable(l.fg, l.bg, l.accent);
+        let c = |rgba: Rgba, a: f32| {
+            Color::from_rgba(
+                rgba.0 as f32 / 255.0,
+                rgba.1 as f32 / 255.0,
+                rgba.2 as f32 / 255.0,
+                a,
+            )
+        };
+        let (fond_b, texte_b) = (r.button, r.on_button);
+        let d = &self.demande;
+        const ICÔNE: f32 = 48.0;
+        let icône: Element<'_, MAccès> = match &self.icône {
+            Some(Icône::Svg(h)) => iced::widget::svg(h.clone())
+                .width(ICÔNE)
+                .height(ICÔNE)
+                .into(),
+            Some(Icône::Image(h)) => image_widget(h.clone()).width(ICÔNE).height(ICÔNE).into(),
+            None => iced::widget::Space::new().width(ICÔNE).height(ICÔNE).into(),
+        };
+        let mut tête = column![
+            text(d.titre.clone())
+                .font(l.title_font)
+                .size(17)
+                .color(c(r.fg, 1.0)),
+        ]
+        .spacing(4);
+        let sous_titre = if d.sous_titre.is_empty() {
+            self.nom.clone()
+        } else {
+            d.sous_titre.clone()
+        };
+        tête = tête.push(text(sous_titre).font(l.font).size(13).color(c(r.fg, 0.9)));
+        let mut corps = column![
+            row![icône, tête.width(Length::Fill)]
+                .spacing(14)
+                .align_y(Alignment::Center),
+        ]
+        .spacing(12);
+        if !d.corps.is_empty() {
+            corps = corps.push(
+                text(d.corps.clone())
+                    .font(l.font)
+                    .size(12)
+                    .color(c(r.dim, 1.0)),
+            );
+        }
+        for (i, ch) in d.choix.iter().enumerate() {
+            let valeur = self.valeurs.get(i).cloned().unwrap_or_default();
+            if ch.est_une_case() {
+                corps = corps.push(
+                    iced::widget::checkbox(valeur == "true")
+                        .label(ch.libellé.clone())
+                        .font(l.font)
+                        .text_size(13)
+                        .on_toggle(move |on| MAccès::Case(i, on)),
+                );
+            } else {
+                let choisie = ch.options.iter().position(|(id, _)| *id == valeur);
+                let mut liste = column![
+                    text(ch.libellé.clone())
+                        .font(l.font)
+                        .size(13)
+                        .color(c(r.fg, 1.0)),
+                ]
+                .spacing(6);
+                for (j, (_, libellé)) in ch.options.iter().enumerate() {
+                    liste = liste.push(
+                        radio(libellé.clone(), j, choisie, move |j| MAccès::Option(i, j))
+                            .font(l.font)
+                            .size(14)
+                            .text_size(13),
+                    );
+                }
+                corps = corps.push(liste);
+            }
+        }
+        corps = corps.push(iced::widget::Space::new().height(Length::Fill));
+        corps = corps.push(
+            row![
+                iced::widget::Space::new().width(Length::Fill),
+                button(
+                    text(d.refuser.clone())
+                        .font(l.font)
+                        .size(13)
+                        .color(c(r.fg, 1.0)),
+                )
+                .padding([8, 18])
+                .style(move |_t, _s| iced::widget::button::Style {
+                    background: Some(Color::TRANSPARENT.into()),
+                    border: Border {
+                        radius: 10.0.into(),
+                        width: 1.0,
+                        color: c(r.edge, 1.0),
+                    },
+                    ..iced::widget::button::Style::default()
+                })
+                .on_press(MAccès::Refusé),
+                button(
+                    text(d.accorder.clone())
+                        .font(l.font)
+                        .size(13)
+                        .color(c(texte_b, 1.0)),
+                )
+                .padding([8, 18])
+                .style(move |_t, _s| iced::widget::button::Style {
+                    background: Some(c(fond_b, 1.0).into()),
+                    border: Border {
+                        radius: 10.0.into(),
+                        width: 0.0,
+                        color: Color::TRANSPARENT,
+                    },
+                    ..iced::widget::button::Style::default()
+                })
+                .on_press(MAccès::Accordé),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+        container(corps)
+            .padding(MARGE)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_t| iced::widget::container::Style {
+                background: Some(c(l.bg, 1.0).into()),
+                ..iced::widget::container::Style::default()
+            })
+            .into()
+    }
+}
+
+/// La carte bloquante du portail Access : `Some(valeurs)` accordée (une
+/// valeur par choix), `None` refusée.
+fn accès_bloquant(
+    demande: crate::portal_access::Demande,
+    nom: String,
+    icône: Option<std::path::PathBuf>,
+    qui: Demandeur,
+    abandon: Arc<AtomicBool>,
+) -> Option<Vec<String>> {
+    let décision: Arc<Mutex<Option<Vec<String>>>> = Default::default();
+    let d = décision.clone();
+    let taille = crate::portal_access::taille(&demande);
+    préparer(&titre_accès(), taille, &qui);
+    let icône = icône.as_deref().map(icône_de);
+    let r = daemon(
+        move || {
+            let win = iced::window::Id::unique();
+            let a = Accès {
+                look: look(),
+                valeurs: crate::portal_access::valeurs_de_départ(&demande.choix),
+                demande: demande.clone(),
+                nom: nom.clone(),
+                icône: icône.clone(),
+                décision: décision.clone(),
+                abandon: abandon.clone(),
+                win: Some(win),
+            };
+            (
+                a,
+                Task::done(MAccès::NewBaseWindow {
+                    settings: portal_fenetre::réglages(&titre_accès(), taille, &qui.parent),
+                    id: win,
+                }),
+            )
+        },
+        || NAMESPACE.to_string(),
+        Accès::update,
+        Accès::view,
+    )
+    .title(|a: &Accès, id| (a.win == Some(id)).then(titre_accès))
+    .subscription(|_c| {
+        iced::Subscription::batch([
+            iced::window::close_events().map(MAccès::Closed),
+            iced::event::listen_with(|e, _, _| touche(e).map(MAccès::Touche)),
+            iced::time::every(VEILLE).map(|_| MAccès::Veille),
+        ])
+    })
+    .style(|_, _| iced::theme::Style {
+        background_color: Color::TRANSPARENT,
+        text_color: Color::WHITE,
+    })
+    .settings(Settings {
+        fonts: crate::fonts::bundled(),
+        default_font: crate::fonts::DEFAULT,
+        layer_settings: LayerShellSettings {
+            start_mode: StartMode::Background,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let _ = r.run();
+    d.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Ouvre la carte de permission et attend : `Some(Some(valeurs))` accordée,
+/// `Some(None)` refusée (bouton, Échap, fenêtre fermée), `None` la demande
+/// abandonnée (`fini` : `Request.Close` ou départ de l'application).
+pub async fn accès(
+    demande: crate::portal_access::Demande,
+    nom: &str,
+    icône: Option<std::path::PathBuf>,
+    qui: Demandeur,
+    fini: Fermeture,
+) -> Option<Option<Vec<String>>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let nom = nom.to_owned();
+    let abandon = Arc::new(AtomicBool::new(false));
+    let a = abandon.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(Some(accès_bloquant(demande, nom, icône, qui, a)));
+    });
+    attendre(rx, fini, abandon).await
+}

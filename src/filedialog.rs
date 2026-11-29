@@ -69,8 +69,8 @@ const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk 
 # gtk, dialogue de fichiers compris (le choix de Réglages → Applications
 # écrit la copie de l'utilisateur, ~/.config/xdg-desktop-portal/). Les
 # interfaces servies par hyprdesk lui reviennent avec son backend : le fond
-# d'écran (MLG-385), l'inhibition de veille (MLG-386) et l'arrière-plan des
-# applications (MLG-387).
+# d'écran (MLG-385), l'inhibition de veille (MLG-386), l'arrière-plan des
+# applications (MLG-387) et les permissions (MLG-388), gtk en repli.
 [preferred]
 default=gtk
 org.freedesktop.impl.portal.ScreenCast=hyprland
@@ -79,6 +79,7 @@ org.freedesktop.impl.portal.GlobalShortcuts=hyprland
 org.freedesktop.impl.portal.Wallpaper=hyprdesk
 org.freedesktop.impl.portal.Inhibit=hyprdesk
 org.freedesktop.impl.portal.Background=hyprdesk
+org.freedesktop.impl.portal.Access=hyprdesk;gtk
 ";
 
 /// Fichiers de drapeaux (`~/.config/<fichier>`) et programmes qui les lisent.
@@ -697,9 +698,13 @@ pub fn portals_conf(base: &str, b: Backend) -> String {
 
 /// Interfaces du portail que hyprdesk sert lui-même (son socle
 /// `hyprdesk-portal`) et qu'il prend par défaut (MLG-419) : le fond d'écran
-/// (MLG-385) et l'inhibition de veille (MLG-386). gtk en repli, si
-/// `hyprdesk.portal` n'est pas posé.
-pub const SERVED: [&str; 2] = [crate::portal_socle::WALLPAPER, crate::portal_socle::INHIBIT];
+/// (MLG-385), l'inhibition de veille (MLG-386) et les permissions (MLG-388).
+/// gtk en repli, si `hyprdesk.portal` n'est pas posé.
+pub const SERVED: [&str; 3] = [
+    crate::portal_socle::WALLPAPER,
+    crate::portal_socle::INHIBIT,
+    crate::portal_access::ACCESS,
+];
 
 /// Valeur des lignes de [`SERVED`].
 const SERVED_VALUE: &str = "hyprdesk;gtk";
@@ -820,7 +825,7 @@ pub fn accorder(roots: &Roots, setting: Option<Backend>) -> Result<Option<String
     relancer_portail();
     if d_accord {
         return Ok(Some(crate::tr!(
-            "préférences du portail : fond d'écran et inhibition de veille confiés à hyprdesk ({c})",
+            "préférences du portail : interfaces servies par hyprdesk ajoutées ({c})",
             c = conf.display()
         )));
     }
@@ -1847,10 +1852,11 @@ mod tests {
         // (MLG-419).
         let w = crate::portal_socle::WALLPAPER;
         let i = crate::portal_socle::INHIBIT;
+        let a = crate::portal_access::ACCESS;
         assert_eq!(
             c,
             format!(
-                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\ndefault=hyprland;gtk\n"
+                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\ndefault=hyprland;gtk\n"
             )
         );
         // Rejouée, rien ne bouge ; un autre choix remplace la ligne.
@@ -1889,7 +1895,7 @@ mod tests {
         let msg = accorder(&r, Some(Backend::Hyprdesk))
             .unwrap()
             .expect("copie complétée");
-        assert!(msg.contains("fond d'écran"), "{msg}");
+        assert!(msg.contains("interfaces servies par hyprdesk"), "{msg}");
         let t = std::fs::read_to_string(&conf).unwrap();
         assert_eq!(
             ini_get(&t, "preferred", crate::portal_socle::WALLPAPER).as_deref(),
@@ -1897,6 +1903,11 @@ mod tests {
         );
         assert_eq!(
             ini_get(&t, "preferred", crate::portal_socle::INHIBIT).as_deref(),
+            Some("hyprdesk;gtk")
+        );
+        // Les permissions (MLG-388) aussi.
+        assert_eq!(
+            ini_get(&t, "preferred", crate::portal_access::ACCESS).as_deref(),
             Some("hyprdesk;gtk")
         );
         assert_eq!(chosen_in_conf(&t).as_deref(), Some("hyprdesk;gtk"));
@@ -1922,6 +1933,21 @@ mod tests {
         assert_eq!(nom(i, &ps).as_deref(), Some("hyprdesk"));
         assert_eq!(nom(i, &ps[1..]).as_deref(), Some("gtk"));
         assert_eq!(nom(w, &ps[1..]), None);
+        // Un `hyprdesk.portal` d'avant MLG-388 (sans Access) : les
+        // permissions retombent sur gtk, qui les sert.
+        let anciens = [
+            Portail::lire(
+                "hyprdesk",
+                "[portal]\nInterfaces=org.freedesktop.impl.portal.Wallpaper;\n",
+            ),
+            Portail::lire(
+                "gtk",
+                "[portal]\nInterfaces=org.freedesktop.impl.portal.Access;\n",
+            ),
+        ];
+        let a = crate::portal_access::ACCESS;
+        assert_eq!(nom(a, &anciens).as_deref(), Some("gtk"));
+        assert_eq!(nom(a, &ps[..1]), None);
         // Le fichier de l'utilisateur, même sans ces lignes, reste à lui.
         let perso = format!("[preferred]\n{FILECHOOSER}=hyprdesk;gtk\n");
         std::fs::write(&conf, &perso).unwrap();

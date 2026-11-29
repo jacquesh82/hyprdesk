@@ -327,12 +327,17 @@ pub async fn service() -> ExitCode {
     let r1 = conn.object_server().at(OBJECT_PATH, wallpaper).await;
     let r2 = conn.object_server().at(OBJECT_PATH, inhibiteur).await;
     let r3 = conn.object_server().at(OBJECT_PATH, Fond::default()).await;
-    if r1.is_err() || r2.is_err() || r3.is_err() {
+    let r4 = conn
+        .object_server()
+        .at(OBJECT_PATH, Permissions::default())
+        .await;
+    if r1.is_err() || r2.is_err() || r3.is_err() || r4.is_err() {
         tracing::error!(
-            "portail : service des interfaces : wallpaper {:?} / inhibit {:?} / background {:?}",
+            "portail : service des interfaces : wallpaper {:?} / inhibit {:?} / background {:?} / access {:?}",
             r1.err(),
             r2.err(),
-            r3.err()
+            r3.err(),
+            r4.err()
         );
         return ExitCode::FAILURE;
     }
@@ -345,7 +350,7 @@ pub async fn service() -> ExitCode {
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background"
+                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access"
             );
         }
         Ok(RequestNameReply::InQueue) => {
@@ -1104,6 +1109,105 @@ impl Fond {
     }
 }
 
+// --- Portail Access (FDO.8, MLG-388) -----------------------------------------
+
+/// L'implémentation du portail Access servie par le socle : le dialogue de
+/// permission au thème (caméra, position, capture…). La réponse est rangée
+/// par le frontend dans le magasin de permissions ; le socle n'y touche pas.
+pub struct Permissions {
+    n: AtomicU64,
+    /// La réponse sans carte (les tests) : `Some(true)` accordée avec les
+    /// valeurs de départ, `Some(false)` refusée ; `None` : la carte.
+    pub sans_carte: Option<bool>,
+}
+
+impl Default for Permissions {
+    fn default() -> Self {
+        Permissions {
+            n: AtomicU64::new(0),
+            sans_carte: None,
+        }
+    }
+}
+
+/// Les résultats d'une demande d'accès accordée : `choices` (`a(ss)`), seul
+/// résultat de la spec, absent sans choix.
+pub fn résultats_accès(choix: &[(String, String)]) -> HashMap<String, OwnedValue> {
+    let mut r = HashMap::new();
+    if !choix.is_empty()
+        && let Ok(v) = OwnedValue::try_from(Value::from(choix.to_vec()))
+    {
+        r.insert("choices".to_string(), v);
+    }
+    r
+}
+
+#[zbus::interface(name = "org.freedesktop.impl.portal.Access")]
+impl Permissions {
+    /// Une application demande un accès : la carte au thème, réponse 0
+    /// (accordé, avec `choices`), 1 (refusé) ou 2 (abandonné).
+    #[allow(clippy::too_many_arguments)]
+    async fn access_dialog(
+        &self,
+        handle: zbus::zvariant::OwnedObjectPath,
+        app_id: String,
+        parent_window: String,
+        title: String,
+        subtitle: String,
+        body: String,
+        options: HashMap<String, OwnedValue>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> (u32, HashMap<String, OwnedValue>) {
+        use crate::portal_access as pa;
+        let n = self.n.fetch_add(1, Ordering::Relaxed) + 1;
+        let demande = pa::demande(&title, &subtitle, &body, &options);
+        tracing::info!(
+            "portail access : demande {n} de {app_id} (parent {parent_window}) : {}",
+            pa::résumé(&demande)
+        );
+        // L'objet Request au handle : `Close` de l'application, ou son
+        // départ du bus, ferme la carte (réponse « autre »).
+        let fermer = match publier_request(server, &handle.as_ref()).await {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!("portail access : objet Request {handle} : {e}");
+                return (pa::AUTRE, HashMap::new());
+            }
+        };
+        let fini = fermeture(abandon(conn, &handle.as_ref(), fermer));
+        let décision = match self.sans_carte {
+            Some(true) => Some(Some(pa::valeurs_de_départ(&demande.choix))),
+            Some(false) => Some(None),
+            None => {
+                let apps = crate::launch::installed_apps();
+                let nom = pa::nom_de_l_application(&app_id, &apps);
+                let icône = pa::icônes(&demande, &app_id, &apps)
+                    .iter()
+                    .find_map(|i| crate::launch::lookup_icon(i, None, 48));
+                let qui = demandeur(conn, handle.as_str(), &app_id, &parent_window).await;
+                crate::portal_carte::accès(demande.clone(), &nom, icône, qui, fini).await
+            }
+        };
+        retirer_request(server, &handle.as_ref()).await;
+        match décision {
+            Some(Some(valeurs)) => {
+                let choix = pa::résultats(&demande.choix, &valeurs);
+                tracing::info!("portail access : demande {n} accordée {choix:?}");
+                (pa::ACCORDÉ, résultats_accès(&choix))
+            }
+            Some(None) => {
+                tracing::info!("portail access : demande {n} refusée");
+                (pa::REFUSÉ, HashMap::new())
+            }
+            None => {
+                tracing::info!("portail access : demande {n} abandonnée");
+                (pa::AUTRE, HashMap::new())
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1602,5 +1706,122 @@ mod tests {
             .unwrap();
         assert!(états.is_empty());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Le portail Access sur le bus (MLG-388), sans carte : accordé avec les
+    /// valeurs de départ des choix (`choices`, `a(ss)`), puis refusé sans
+    /// résultat ; l'objet `Request` retiré après chaque réponse.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn access_sur_le_bus() {
+        let conn = zbus::Connection::session().await.unwrap();
+        conn.object_server()
+            .at(
+                OBJECT_PATH,
+                Permissions {
+                    n: AtomicU64::new(0),
+                    sans_carte: Some(true),
+                },
+            )
+            .await
+            .unwrap();
+        let dest = conn.unique_name().unwrap().to_string();
+        let mut options: HashMap<String, OwnedValue> = HashMap::new();
+        options.insert(
+            "icon".into(),
+            OwnedValue::try_from(Value::from("camera-web-symbolic")).unwrap(),
+        );
+        options.insert(
+            "choices".into(),
+            OwnedValue::try_from(Value::from(vec![
+                (
+                    "remember".to_string(),
+                    "Se souvenir".to_string(),
+                    Vec::<(String, String)>::new(),
+                    "true".to_string(),
+                ),
+                (
+                    "accuracy".to_string(),
+                    "Précision".to_string(),
+                    vec![
+                        ("city".to_string(), "Ville".to_string()),
+                        ("exact".to_string(), "Exacte".to_string()),
+                    ],
+                    "inconnue".to_string(),
+                ),
+            ]))
+            .unwrap(),
+        );
+        let appel = |jeton: &'static str, options: HashMap<String, OwnedValue>| {
+            let conn = conn.clone();
+            let dest = dest.clone();
+            async move {
+                let handle = ObjectPath::try_from(format!(
+                    "/org/freedesktop/portal/desktop/request/org_example/{jeton}"
+                ))
+                .unwrap();
+                let r: (u32, HashMap<String, OwnedValue>) = conn
+                    .call_method(
+                        Some(dest.as_str()),
+                        OBJECT_PATH,
+                        Some(crate::portal_access::ACCESS),
+                        "AccessDialog",
+                        &(
+                            handle.clone(),
+                            "org.exemple.app",
+                            "",
+                            "Allow Exemple to Use the Camera?",
+                            "Exemple wants to access the camera",
+                            "",
+                            options,
+                        ),
+                    )
+                    .await
+                    .unwrap()
+                    .body()
+                    .deserialize()
+                    .unwrap();
+                // L'objet Request ne reste pas servi après la réponse.
+                let close = conn
+                    .call_method(
+                        Some(dest.as_str()),
+                        handle,
+                        Some("org.freedesktop.impl.portal.Request"),
+                        "Close",
+                        &(),
+                    )
+                    .await;
+                assert!(close.is_err());
+                r
+            }
+        };
+        let (réponse, résultats) = appel("a1", options.clone()).await;
+        assert_eq!(réponse, crate::portal_access::ACCORDÉ);
+        let choix = Vec::<(String, String)>::try_from(
+            résultats.get("choices").unwrap().try_clone().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            choix,
+            vec![
+                ("remember".to_string(), "true".to_string()),
+                ("accuracy".to_string(), "city".to_string())
+            ]
+        );
+        // Sans choix : pas de `choices`.
+        let (réponse, résultats) = appel("a2", HashMap::new()).await;
+        assert_eq!(réponse, crate::portal_access::ACCORDÉ);
+        assert!(résultats.is_empty());
+        // Refusée : réponse 1, sans résultat.
+        conn.object_server()
+            .interface::<_, Permissions>(OBJECT_PATH)
+            .await
+            .unwrap()
+            .get_mut()
+            .await
+            .sans_carte = Some(false);
+        let (réponse, résultats) = appel("a3", options).await;
+        assert_eq!(réponse, crate::portal_access::REFUSÉ);
+        assert!(résultats.is_empty());
     }
 }

@@ -224,6 +224,10 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
         ("Dialogue de fichiers", FILECHOOSER),
         ("Fond d'écran", WALLPAPER),
         ("Inhibition de veille", INHIBIT),
+        (
+            "Permissions (caméra, position…)",
+            crate::portal_access::ACCESS,
+        ),
     ] {
         let holder = match filedialog::implementation_du_portail(
             texte.as_deref(),

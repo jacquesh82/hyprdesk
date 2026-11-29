@@ -5768,7 +5768,7 @@
 "XDG_CURRENT_DESKTOP : {f}" = "XDG_CURRENT_DESKTOP: {f}"
 "Bureau XDG : le dialogue de fichiers, les portails et les applications par défaut de hyprdesk, session « hyprdesk » ou Hyprland" = "XDG desktop: hyprdesk's file dialog, portals and default applications, in the “hyprdesk” session or in Hyprland"
 "Bureau XDG posé par hyprdesk (env.lua) : sans l'avertissement « géré de l'extérieur » de Hyprland ; vos réglages, plus bas, gagnent" = "XDG desktop set by hyprdesk (env.lua): without Hyprland's “managed externally” warning; your settings, below, win"
-"préférences du portail : fond d'écran et inhibition de veille confiés à hyprdesk ({c})" = "portal preferences: wallpaper and sleep inhibition handed to hyprdesk ({c})"
+"préférences du portail : interfaces servies par hyprdesk ajoutées ({c})" = "portal preferences: interfaces served by hyprdesk added ({c})"
 "{label} ({what}) : {state}" = "{label} ({what}): {state}"
 "Inhibition de veille" = "Sleep inhibition"
 # Mode d'installation et plan de l'installation (MLG-423).
@@ -5962,3 +5962,8 @@
 "Faire sonner (Trouver mon téléphone)" = "Ring (Find my phone)"
 "Envoyer le presse-papiers" = "Send the clipboard"
 "Ouvrir KDE Connect…" = "Open KDE Connect…"
+# Portails Access et AppChooser (FDO.8, MLG-388).
+"Une application" = "An application"
+"application inconnue : {id}" = "unknown application: {id}"
+"Permissions (caméra, position…)" = "Permissions (camera, location…)"
+"Autorisation" = "Permission"

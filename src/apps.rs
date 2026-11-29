@@ -244,6 +244,28 @@ fn pose_mimeapps(p: &Path, mimes: &[&str], desktop: &str) -> Result<bool, String
     Ok(true)
 }
 
+/// « Toujours ouvrir avec » du choix d'application du portail (FDO.8,
+/// MLG-388) : `id` devient l'application par défaut du type `mime` dans
+/// `~/.config/hyprdesk-mimeapps.list` (jamais le mimeapps.list commun). Une
+/// application inconnue n'est pas écrite. Rend vrai si le fichier a changé.
+pub fn toujours_ouvrir_avec(mime: &str, id: &str) -> Result<bool, String> {
+    let id = id.trim().trim_end_matches(".desktop");
+    if launch::find_desktop_file(id).is_none() {
+        return Err(crate::tr!("application inconnue : {id}", id = id).to_string());
+    }
+    toujours_ouvrir_avec_dans(&launch::mimeapps_hyprdesk(), mime, id)
+}
+
+/// La même écriture dans le fichier donné (les tests).
+pub fn toujours_ouvrir_avec_dans(p: &Path, mime: &str, id: &str) -> Result<bool, String> {
+    let mime = mime.trim();
+    let id = id.trim().trim_end_matches(".desktop");
+    if !mime.contains('/') || id.is_empty() {
+        return Ok(false);
+    }
+    pose_mimeapps(p, &[mime], &format!("{id}.desktop"))
+}
+
 /// Rend `value` application du système pour ce rôle (s'il s'agit d'une
 /// application installée ; une simple commande ne concerne que hyprdesk) :
 /// elle va dans le fichier du bureau hyprdesk (MLG-383).
@@ -351,6 +373,26 @@ mod tests {
         let texte = std::fs::read_to_string(&p).unwrap();
         assert!(texte.contains("x-scheme-handler/https=brave-browser.desktop"));
         assert!(texte.contains("text/html=firefox.desktop"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// « Toujours ouvrir avec » (MLG-388) : une ligne du type, l'autre type
+    /// gardé, `.desktop` ajouté une fois, rejoué sans effet ; type ou
+    /// application vides : rien.
+    #[test]
+    fn toujours_ouvrir_avec_écrit_le_type() {
+        let base = std::env::temp_dir().join(format!("hyprdesk-toujours-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let p = base.join("hyprdesk-mimeapps.list");
+        pose_mimeapps(&p, &["text/html"], "firefox.desktop").unwrap();
+        assert!(toujours_ouvrir_avec_dans(&p, "image/png", "gimp.desktop").unwrap());
+        assert!(!toujours_ouvrir_avec_dans(&p, "image/png", "gimp").unwrap());
+        let texte = std::fs::read_to_string(&p).unwrap();
+        assert!(texte.contains("text/html=firefox.desktop"));
+        assert!(texte.contains("image/png=gimp.desktop\n"));
+        assert!(!texte.contains(".desktop.desktop"));
+        assert!(!toujours_ouvrir_avec_dans(&p, "", "gimp").unwrap());
+        assert!(!toujours_ouvrir_avec_dans(&p, "image/png", " ").unwrap());
         let _ = std::fs::remove_dir_all(&base);
     }
 
