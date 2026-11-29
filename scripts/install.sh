@@ -127,7 +127,11 @@ while [ $# -gt 0 ]; do
         --keyboard) KEYBOARD="${2:?--keyboard disposition[:variante[:options]]}"; shift ;;
         --system-keyboard) SYSTEM_KEYBOARD=1 ;;
         --no-deps) export HYPRDESK_NO_DEPS=1 ;;
-        --from-source) FROM_SOURCE=1 ;;
+        # Compiler le dépôt (install_nightly_build.sh) n'est pas une réponse
+        # de l'assistant : il s'ouvre quand même, et l'installation qu'il
+        # relance compile aussi (FROM_SOURCE exporté, hérité par
+        # wizard.sh et par « hyprdesk install-wizard »).
+        --from-source) FROM_SOURCE=1; export FROM_SOURCE; ARGC=$((ARGC - 1)) ;;
         --no-autostart) AUTOSTART=0 ;;
         --no-lock-key) LOCK_KEY=0 ;;
         --remove-hyprpaper) REMOVE_HYPRPAPER=1; REMOVE_HYPRPAPER_SET=1 ;;
