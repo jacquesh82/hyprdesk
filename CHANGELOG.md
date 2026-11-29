@@ -10,6 +10,18 @@ and this project adheres to
 
 ### Added
 
+- **Screen sharing in hyprdesk's theme** (MLG-428): when an app shares the
+  screen (a video call in a browser, OBS…), the choice now opens hyprdesk's
+  "Share Screen" card, a real dialog window, instead of
+  xdg-desktop-portal-hyprland's Qt picker: screens and windows with live
+  thumbnails, or an area drawn with slurp, and a box to let the app resume
+  the share without asking again. xdg-desktop-portal-hyprland still produces
+  the stream; hyprdesk adds its picker to `~/.config/hypr/xdph.conf` when the
+  daemon starts (an existing file is copied once to `.avant-hyprdesk.bak`,
+  a picker you chose is kept) and restarts xdph only when nothing is being
+  shared. A new "Screen sharing" bar module shows, only during a share, what
+  is shared. `hyprdesk doctor` says who picks the screen or window, xdph's
+  version and whether grim and slurp are missing.
 - **Screenshots and color picking requested by apps, by hyprdesk**
   (MLG-427): the `hyprdesk-portal` host now serves the portal's Screenshot
   interface (version 3, with targets). An interactive request opens a

@@ -255,6 +255,33 @@ is hyprpicker (`-f hex`); when it is missing a notification says so and
 `hyprdesk doctor` lists it. "Screenshot and color picker" line under
 "freedesktop services".
 
+**Screen sharing** (core, ScreenCast portal; not a plugin, MLG-428):
+xdg-desktop-portal-hyprland keeps the ScreenCast interface and produces the
+PipeWire stream (`ScreenCast=hyprland`); hyprdesk serves its dialog, through
+the picker xdph runs (`screencopy:custom_picker_binary` in
+`~/.config/hypr/xdph.conf`), the only way to name one window exactly. When
+the daemon starts, `portal_screencast::poser` writes the launcher
+`~/.local/share/hyprdesk/hyprdesk-share-picker` (`hyprdesk-portal
+--selecteur-partage`), then appends a `screencopy { … }` block to
+`xdph.conf` (created when missing; an existing file is copied once to
+`.avant-hyprdesk.bak` and its settings kept; a picker chosen by the user is
+never replaced); xdph is restarted to read it only when it holds no request,
+no session and no stream in PipeWire, waiting 10 minutes at most, otherwise
+at the next start. The "Share Screen" card (a real dialog window, centered
+on the requesting app, found in the frontend's object tree) has three tabs:
+Screens (`grim -o` thumbnails), Windows (`grim -T` thumbnails, as in Exposé)
+and Area (drawn with slurp; when missing, the card says so); the "Allow … to
+resume this share without asking again" box gives xdph's `r` flag: the
+choice is kept by xdph and the frontend, nothing on hyprdesk's side. Escape,
+"Cancel" or closing the window refuse. While a share is on, the Bar plugin's
+"Screen sharing" module (`assets/widgets/integres/screencast.lua`,
+`hd.screencast()`, Hyprland's `screencast>>` events, initial state read from
+PipeWire) shows its icon in the accent color and what is shared; hidden
+otherwise. It does not stop the share: xdph tells neither the portal nor the
+app about a session closed from outside, so stopping stays with the app.
+"Screen sharing (choice of screen or window)" line under "freedesktop
+services".
+
 **Portal versions and restarts** (core, MLG-439; `src/portal_relance.rs`):
 every interface of the host publishes `version`, under the specification's
 name (`#[zbus(property, name = "version")]`: zbus would otherwise write

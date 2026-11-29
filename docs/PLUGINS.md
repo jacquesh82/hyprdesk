@@ -285,6 +285,33 @@ son `uri` est rendue. `AvailableTargets` suit les outils présents. La pipette
 `hyprdesk doctor` le liste. Ligne « Capture d'écran et pipette » de
 « Services freedesktop ».
 
+**Partage d'écran** (cœur, portail ScreenCast ; pas un plugin, MLG-428) :
+xdg-desktop-portal-hyprland garde l'interface ScreenCast et produit le flux
+PipeWire (`ScreenCast=hyprland`) ; hyprdesk en sert le dialogue, par le
+sélecteur que xdph lance (`screencopy:custom_picker_binary` de
+`~/.config/hypr/xdph.conf`), seule voie qui désigne une fenêtre exactement.
+Au démarrage du démon, `portal_screencast::poser` écrit le lanceur
+`~/.local/share/hyprdesk/hyprdesk-share-picker` (`hyprdesk-portal
+--selecteur-partage`) puis ajoute un bloc `screencopy { … }` à `xdph.conf`
+(fichier créé s'il manque ; un fichier déjà là est copié une fois en
+`.avant-hyprdesk.bak` et ses réglages gardés ; un sélecteur choisi par
+l'utilisateur n'est jamais remplacé) ; xdph est relancé pour le lire
+seulement s'il n'a ni demande, ni session, ni flux dans PipeWire, attendu
+10 min au plus, sinon au prochain démarrage. La carte « Partager l'écran »
+(vraie fenêtre de dialogue, centrée sur l'application qui demande, retrouvée
+dans l'arbre du frontend) a trois onglets : Écrans (vignettes `grim -o`),
+Fenêtres (vignettes `grim -T`, comme l'Exposé) et Zone (tracée avec slurp ;
+absent, la carte le dit) ; la case « Permettre à … de reprendre ce partage
+sans redemander » donne le drapeau `r` de xdph : le choix est gardé par xdph
+et le frontend, rien côté hyprdesk. Échap, « Annuler » ou la fenêtre fermée
+refusent. Pendant un partage, le module « Partage d'écran » du plugin Barre
+(`assets/widgets/integres/screencast.lua`, `hd.screencast()`, événements
+`screencast>>` d'Hyprland, état de départ lu dans PipeWire) montre son icône
+à l'accent et ce qui est partagé ; caché sinon. Il n'arrête pas le partage :
+xdph ne prévient ni le portail ni l'application d'une fermeture venue de
+dehors, l'arrêt reste à l'application. Ligne « Partage d'écran (choix de
+l'écran ou de la fenêtre) » de « Services freedesktop ».
+
 **Versions et relance du portail** (cœur, MLG-439 ; `src/portal_relance.rs`)
 : chaque interface du socle publie `version`, sous le nom de la spec
 (`#[zbus(property, name = "version")]` : zbus l'écrirait sinon `Version`,

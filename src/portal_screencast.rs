@@ -548,11 +548,11 @@ pub fn chemin_lanceur() -> PathBuf {
 /// Suffixe de la copie de `xdph.conf` faite avant la première écriture.
 const BAK: &str = ".avant-hyprdesk.bak";
 
-/// La pose est-elle faite au démarrage du démon ? Pas avant la fin de
-/// MLG-428 : une installation de `main` faite par une autre session, ticket
-/// en cours, ne doit pas encore remplacer le sélecteur de xdph de la session
-/// (consigne de la boucle). L'étape 5 du plan la met en marche.
-pub const POSÉ_AU_DÉMARRAGE: bool = false;
+/// La pose est-elle faite au démarrage du démon ? Oui depuis la fin de
+/// MLG-428 (étape 5) : le lanceur et le bloc de `xdph.conf` sont posés à
+/// chaque démarrage (rien s'ils sont déjà là, jamais à la place d'un
+/// sélecteur choisi par l'utilisateur), xdph relancé sans partage en cours.
+pub const POSÉ_AU_DÉMARRAGE: bool = true;
 
 /// Ce que [`poser`] a fait.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
