@@ -530,11 +530,15 @@ impl App {
                 let Some(app) = self.apps.get(i) else {
                     continue;
                 };
-                let item = Node::new(Role::ListItem, app.name.clone())
+                let mut item = Node::new(Role::ListItem, app.name.clone())
                     .key(format!("app:{}", app.id))
                     .action()
                     .state(State::Selectable)
                     .state(State::Focusable);
+                // Ce qui l'a trouvée, comme le sous-titre de sa ligne (MLG-443).
+                if let Some(f) = self.app_found_by(i, &s.query) {
+                    item = item.describe(f);
+                }
                 items.push(if k == s.selected {
                     item.state(State::Selected).state(State::Focused)
                 } else {

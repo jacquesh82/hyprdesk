@@ -521,6 +521,9 @@ mod tests {
         // Le nom de son entrée `.desktop`, par `StartupWMClass` ou par
         // l'identifiant ; à défaut, la classe. Borné dans la confirmation.
         let app = |id: &str, name: &str, wm: Option<&str>| crate::launch::AppInfo {
+            generic_name: None,
+            keywords: Vec::new(),
+            program: None,
             id: id.into(),
             name: name.into(),
             icon: None,

@@ -2488,6 +2488,9 @@ mod tests {
             true,
         );
         app.apps = std::sync::Arc::new(vec![crate::launch::AppInfo {
+            generic_name: None,
+            keywords: Vec::new(),
+            program: None,
             id: "firefox".into(),
             name: "Firefox".into(),
             icon: Some("firefox".into()),

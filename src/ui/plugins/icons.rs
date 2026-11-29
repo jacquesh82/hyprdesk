@@ -117,9 +117,8 @@ impl App {
             let matches: Vec<&AppInfo> = self
                 .apps
                 .iter()
-                .filter(|a| {
-                    a.name.to_lowercase().contains(&filter) || a.id.to_lowercase().contains(&filter)
-                })
+                // Nom, identifiant, puis nom générique, mots-clés, programme (MLG-443).
+                .filter(|a| a.matches_filter(&filter))
                 .take(12)
                 .collect();
             if matches.is_empty() {

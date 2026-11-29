@@ -28,7 +28,7 @@ struct Preview {
     impression: Option<crate::portal_impression_carte::Boîte>,
 }
 
-const SCENES: [&str; 225] = [
+const SCENES: [&str; 227] = [
     "desktop",
     "typography",
     "icons",
@@ -300,6 +300,10 @@ const SCENES: [&str; 225] = [
     // l'avancement des étapes (une en cours, un avertissement, le journal).
     "installation",
     "installation-avancement",
+    // Lanceur (MLG-443) : « scout » trouve HyprFiles par un mot-clé, une
+    // autre par son programme ; sous-titre dans la liste, puis dans la grille.
+    "recherche-mots",
+    "applications-mots",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -1431,6 +1435,9 @@ impl Preview {
             "applications" | "lanceur-central" | "bar-convex-launcher"
         ) {
             let app = |id: &str, name: &str, icon: &str, cat: &str| crate::launch::AppInfo {
+                generic_name: None,
+                keywords: Vec::new(),
+                program: None,
                 id: id.into(),
                 name: name.into(),
                 icon: Some(icon.into()),
@@ -1494,6 +1501,9 @@ impl Preview {
         } else if SCENES[self.scene] == "recherche" {
             // Lanceur avec recherche : « fi » parmi quelques applications.
             let app = |id: &str, name: &str, icon: &str| crate::launch::AppInfo {
+                generic_name: None,
+                keywords: Vec::new(),
+                program: None,
                 id: id.into(),
                 name: name.into(),
                 icon: Some(icon.into()),
@@ -1529,6 +1539,52 @@ impl Preview {
             let _ = self
                 .app
                 .search_update(super::search::SMsg::Query("fi".into()));
+        } else if matches!(SCENES[self.scene], "recherche-mots" | "applications-mots") {
+            // « scout » : HyprFiles par un mot-clé, un autre par sa commande,
+            // un troisième par son nom (devant).
+            let app = |id: &str, name: &str, icon: &str, kw: &[&str], prog: &str| {
+                crate::launch::AppInfo {
+                    generic_name: None,
+                    keywords: kw.iter().map(|k| k.to_string()).collect(),
+                    program: Some(prog.into()),
+                    id: id.into(),
+                    name: name.into(),
+                    icon: Some(icon.into()),
+                    wm_class: None,
+                    mime_types: Vec::new(),
+                    categories: vec!["Utility".into()],
+                    available: true,
+                }
+            };
+            self.app.apps = Arc::new(vec![
+                app(
+                    "io.github.jacquesh82.HyprFiles",
+                    "HyprFiles",
+                    "system-file-manager-symbolic",
+                    &["scout", "fichiers", "dossiers", "explorateur"],
+                    "hyprdesk-scout",
+                ),
+                app("firefox", "Firefox", "firefox", &[], "firefox"),
+                app(
+                    "org.example.Releve",
+                    "Relevé",
+                    "utilities-terminal",
+                    &[],
+                    "scoutd",
+                ),
+                app("scout-radar", "Scout Radar", "vlc", &[], "scout-radar"),
+            ]);
+            Arc::make_mut(&mut self.app.cfg).general.apps_launcher.style =
+                if SCENES[self.scene] == "applications-mots" {
+                    crate::config::AppsStyle::Sheet
+                } else {
+                    crate::config::AppsStyle::Spotlight
+                };
+            self.app.search = None;
+            let _ = self.app.toggle_search();
+            let _ = self
+                .app
+                .search_update(super::search::SMsg::Query("scout".into()));
         } else if SCENES[self.scene] == "caracteres" || SCENES[self.scene] == "caracteres-recherche"
         {
             // Visualiseur de caractères (MLG-365) : les récents, puis « :e coeur ».
@@ -2485,6 +2541,9 @@ impl Preview {
         if SCENES[self.scene] == "reglages-permissions" {
             use crate::permission_store::Permission;
             let app = |id: &str, name: &str| crate::launch::AppInfo {
+                generic_name: None,
+                keywords: Vec::new(),
+                program: None,
                 id: id.into(),
                 name: name.into(),
                 icon: Some(id.into()),
@@ -2525,6 +2584,9 @@ impl Preview {
         if SCENES[self.scene] == "reglages-notifications" {
             use crate::notifications::{Authorization, Delivery};
             let app = |id: &str, name: &str, icon: &str| crate::launch::AppInfo {
+                generic_name: None,
+                keywords: Vec::new(),
+                program: None,
                 id: id.into(),
                 name: name.into(),
                 icon: Some(icon.into()),
@@ -5178,6 +5240,9 @@ impl Preview {
         let win = Id::unique();
         self.app.sizes.insert(win, self.size);
         let app = |id: &str, name: &str, icon: &str, cat: &str| crate::launch::AppInfo {
+            generic_name: None,
+            keywords: Vec::new(),
+            program: None,
             id: id.into(),
             name: name.into(),
             icon: Some(icon.into()),

@@ -694,6 +694,9 @@ mod tests {
         app.active_window = None;
         assert!(live_titles(&app).iter().all(|(k, ..)| *k != APP));
         app.apps = std::sync::Arc::new(vec![crate::launch::AppInfo {
+            generic_name: None,
+            keywords: Vec::new(),
+            program: None,
             id: "org.mozilla.firefox".into(),
             name: "Firefox".into(),
             icon: None,

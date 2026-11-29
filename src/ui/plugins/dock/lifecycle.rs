@@ -669,6 +669,9 @@ mod tests {
     fn une_fin_de_lancement_est_annoncee_une_fois_et_jamais_si_une_fenetre_est_arrivee() {
         let mut app = app();
         Arc::make_mut(&mut app.apps).push(crate::launch::AppInfo {
+            generic_name: None,
+            keywords: Vec::new(),
+            program: None,
             id: "test-app".into(),
             name: "Application d'essai".into(),
             icon: None,

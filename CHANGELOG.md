@@ -292,6 +292,16 @@ and this project adheres to
 
 ### Fixed
 
+- **Apps found by their other names in the launcher** (MLG-443): the
+  launcher's search (list and grid) no longer compares only an app's name.
+  It also looks at the generic name and keywords of its `.desktop` entry, in
+  your language, at the program it runs and at its identifier, each a little
+  behind the name, and shows under the app what matched when it is not the
+  name (“Keyword: scout”, “Command: hyprdesk-scout”). “scout” now finds
+  HyprFiles, whose entry also gains keywords (`scout`, `files`, `folders`;
+  `fichiers`, `dossiers`, `explorateur` in French). The app pickers of
+  Settings (desktop icons, workspace rules) follow the same rule.
+
 - **Portal versions read as 0, and the portal restarted before its backend**
   (MLG-439): every interface of the `hyprdesk-portal` host now publishes
   its `version` property under the name the specification uses (it was

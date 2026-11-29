@@ -398,6 +398,9 @@ mod tests {
 
     fn app(id: &str, mimes: &[&str], cats: &[&str]) -> AppInfo {
         AppInfo {
+            generic_name: None,
+            keywords: Vec::new(),
+            program: None,
             id: id.into(),
             name: id.into(),
             icon: None,
@@ -447,6 +450,9 @@ mod tests {
             ),
             app("antigravity", &[], &["Development"]),
             AppInfo {
+                generic_name: None,
+                keywords: Vec::new(),
+                program: None,
                 available: false,
                 ..app(
                     "microsoft-edge",

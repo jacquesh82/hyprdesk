@@ -1961,6 +1961,9 @@ mod tests {
 
     fn app(id: &str, name: &str, mimes: &[&str], available: bool) -> crate::launch::AppInfo {
         crate::launch::AppInfo {
+            generic_name: None,
+            keywords: Vec::new(),
+            program: None,
             id: id.into(),
             name: name.into(),
             icon: None,

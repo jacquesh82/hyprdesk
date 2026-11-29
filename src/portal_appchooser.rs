@@ -299,6 +299,9 @@ mod tests {
 
     fn app(id: &str, name: &str, mimes: &[&str]) -> AppInfo {
         AppInfo {
+            generic_name: None,
+            keywords: Vec::new(),
+            program: None,
             id: id.into(),
             name: name.into(),
             icon: Some(id.into()),
@@ -321,6 +324,9 @@ mod tests {
             app("brave-browser", "Brave", &["x-scheme-handler/https"]),
             app("feh", "feh", &["image/*"]),
             AppInfo {
+                generic_name: None,
+                keywords: Vec::new(),
+                program: None,
                 available: false,
                 ..app("absente", "Absente", &["image/png"])
             },

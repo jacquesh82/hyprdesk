@@ -6135,3 +6135,8 @@
 "recto verso, bord court" = "two-sided, short edge"
 "recto verso, bord long" = "two-sided, long edge"
 "{n} pages par feuille" = "{n} pages per sheet"
+
+# Lanceur : ce qui a trouvé une application, quand ce n'est pas son nom (MLG-443).
+"Mot-clé : {v}" = "Keyword: {v}"
+"Commande : {v}" = "Command: {v}"
+"Identifiant : {v}" = "Identifier: {v}"

@@ -407,6 +407,9 @@ mod tests {
 
     fn app(id: &str, name: &str, wm_class: Option<&str>) -> AppInfo {
         AppInfo {
+            generic_name: None,
+            keywords: Vec::new(),
+            program: None,
             id: id.into(),
             name: name.into(),
             icon: None,

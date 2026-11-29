@@ -36,6 +36,12 @@ pub struct DesktopEntry {
     /// `Comment` (localisé), sinon `GenericName` : ce que fait l'application
     /// (« À propos » du menu de l'application, MLG-366).
     pub comment: Option<String>,
+    /// `GenericName` localisé (« Gestionnaire de fichiers ») : la recherche
+    /// des applications le compare aussi (MLG-443).
+    pub generic_name: Option<String>,
+    /// `Keywords` localisés (« ; ») : d'autres mots qui trouvent
+    /// l'application dans la recherche (MLG-443).
+    pub keywords: Vec<String>,
     /// Bureaux déclarés par une session (`DesktopNames`, séparés par « ; ») :
     /// d'où vient XDG_CURRENT_DESKTOP au démarrage (MLG-381).
     pub desktop_names: Vec<String>,
@@ -80,6 +86,7 @@ pub fn parse_desktop_entry(src: &str, lang: &str) -> Option<DesktopEntry> {
     // `Comment` et `GenericName`, chacun : défaut, localisé complet, court.
     let mut comment: [Option<String>; 3] = Default::default();
     let mut generic: [Option<String>; 3] = Default::default();
+    let mut keywords: [Option<String>; 3] = Default::default();
     for line in src.lines() {
         let line = line.trim();
         if let Some(head) = line.strip_prefix('[') {
@@ -184,13 +191,16 @@ pub fn parse_desktop_entry(src: &str, lang: &str) -> Option<DesktopEntry> {
                 "Type" => e.is_app = v == "Application",
                 "Comment" => comment[0] = Some(v.to_string()),
                 "GenericName" => generic[0] = Some(v.to_string()),
+                "Keywords" => keywords[0] = Some(v.to_string()),
                 _ => match localized(k, "Name") {
                     Some(true) => name_full = Some(v.to_string()),
                     Some(false) => name_short = Some(v.to_string()),
                     None => {
-                        for (key, slot) in
-                            [("Comment", &mut comment), ("GenericName", &mut generic)]
-                        {
+                        for (key, slot) in [
+                            ("Comment", &mut comment),
+                            ("GenericName", &mut generic),
+                            ("Keywords", &mut keywords),
+                        ] {
                             match localized(k, key) {
                                 Some(true) => slot[1] = Some(v.to_string()),
                                 Some(false) => slot[2] = Some(v.to_string()),
@@ -208,7 +218,18 @@ pub fn parse_desktop_entry(src: &str, lang: &str) -> Option<DesktopEntry> {
     let pick = |[d, full, short]: [Option<String>; 3]| {
         full.or(short).or(d).filter(|s| !s.trim().is_empty())
     };
+    e.generic_name = pick(generic.clone());
     e.comment = pick(comment).or_else(|| pick(generic));
+    // Mots-clés : la liste de la langue remplace celle par défaut (spécification).
+    e.keywords = pick(keywords)
+        .map(|k| {
+            k.split(';')
+                .map(str::trim)
+                .filter(|w| !w.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
     // Seules les actions listées par `Actions=` comptent (spécification
     // freedesktop), dans son ordre ; une action sans nom ni commande est ignorée.
     e.actions = listed
@@ -314,6 +335,15 @@ pub fn xdg_open_error(code: i32) -> Option<String> {
         5 => tr("lecture refusée").to_string(),
         c => crate::tr!("xdg-open a rendu le code {c}", c = c),
     })
+}
+
+/// Programme d'une ligne Exec, sans chemin (`/usr/bin/hyprdesk-scout %F` →
+/// `hyprdesk-scout`), au-delà des enveloppes (`env`, `flatpak run`…).
+pub fn program_name(exec: &str) -> Option<String> {
+    crate::autostart::main_program(exec)
+        .or_else(|| exec_program(exec))
+        .map(|p| p.rsplit('/').next().unwrap_or(&p).to_string())
+        .filter(|p| !p.is_empty())
 }
 
 /// Premier mot d'une ligne Exec (guillemets compris), après `env VAR=…`.
@@ -427,6 +457,38 @@ pub struct AppInfo {
     pub categories: Vec<String>,
     /// Programme présent sur la machine (`DesktopEntry::available`).
     pub available: bool,
+    /// `GenericName` et `Keywords` localisés, et le programme de `Exec`
+    /// (sans chemin) : la recherche les compare après le nom (MLG-443).
+    pub generic_name: Option<String>,
+    pub keywords: Vec<String>,
+    pub program: Option<String>,
+}
+
+impl AppInfo {
+    /// Les champs que la recherche des applications compare (MLG-443).
+    pub fn search_fields(&self) -> crate::search::AppFields<'_> {
+        crate::search::AppFields {
+            name: &self.name,
+            generic: self.generic_name.as_deref(),
+            keywords: &self.keywords,
+            program: self.program.as_deref(),
+            id: &self.id,
+        }
+    }
+
+    /// Un filtre tapé (liste « ajouter une application ») trouve cette
+    /// application : nom ou identifiant contenant le texte, comme avant, ou
+    /// un autre champ dont un mot commence par lui.
+    pub fn matches_filter(&self, filter: &str) -> bool {
+        let f = filter.trim().to_lowercase();
+        if f.is_empty() {
+            return true;
+        }
+        if self.name.to_lowercase().contains(&f) || self.id.to_lowercase().contains(&f) {
+            return true;
+        }
+        crate::search::best_field(&f, &self.search_fields()).is_some()
+    }
 }
 
 /// Applications visibles des dossiers XDG ; le dossier utilisateur masque le
@@ -466,8 +528,12 @@ pub fn installed_apps() -> Vec<AppInfo> {
                 continue;
             }
             let available = e.available();
+            let program = program_name(&e.exec);
             out.push(AppInfo {
                 available,
+                generic_name: e.generic_name,
+                keywords: e.keywords,
+                program,
                 id: id.to_string(),
                 name: e.name,
                 icon: e.icon,
@@ -1186,6 +1252,50 @@ mod tests {
         assert_eq!(in_terminal("kitty", "htop"), "kitty -e htop");
         assert_eq!(in_terminal("foot {cmd}", "htop"), "foot htop");
         assert_eq!(sh_quote("l'été"), r"'l'\''été'");
+    }
+
+    #[test]
+    fn nom_generique_et_mots_cles() {
+        let src = "[Desktop Entry]\nType=Application\nName=HyprFiles\n\
+                   GenericName=File Manager\nGenericName[fr]=Gestionnaire de fichiers\n\
+                   Comment=Browse files\n\
+                   Keywords=scout;hyprdesk-scout;files;folders;\n\
+                   Keywords[fr]=scout;fichiers; dossiers ;explorateur;\n\
+                   Exec=/usr/bin/hyprdesk-scout %F\n";
+        let fr = parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
+        assert_eq!(fr.generic_name.as_deref(), Some("Gestionnaire de fichiers"));
+        // La liste de la langue remplace celle par défaut.
+        assert_eq!(
+            fr.keywords,
+            ["scout", "fichiers", "dossiers", "explorateur"]
+        );
+        assert_eq!(fr.comment.as_deref(), Some("Browse files"));
+        let en = parse_desktop_entry(src, "C").unwrap();
+        assert_eq!(en.generic_name.as_deref(), Some("File Manager"));
+        assert_eq!(en.keywords, ["scout", "hyprdesk-scout", "files", "folders"]);
+        // Le programme, sans chemin ni code de champ.
+        assert_eq!(program_name(&en.exec).as_deref(), Some("hyprdesk-scout"));
+        assert_eq!(
+            program_name("env A=1 /opt/x/bin/outil --y").as_deref(),
+            Some("outil")
+        );
+        // Le filtre des listes « ajouter une application » les voit aussi.
+        let a = AppInfo {
+            id: "io.github.jacquesh82.HyprFiles".into(),
+            name: fr.name.clone(),
+            icon: None,
+            wm_class: None,
+            mime_types: Vec::new(),
+            categories: Vec::new(),
+            available: true,
+            generic_name: fr.generic_name.clone(),
+            keywords: fr.keywords.clone(),
+            program: program_name(&fr.exec),
+        };
+        assert!(a.matches_filter("scout"));
+        assert!(a.matches_filter("Explo"));
+        assert!(a.matches_filter("hyprf"));
+        assert!(!a.matches_filter("navigateur"));
     }
 
     #[test]

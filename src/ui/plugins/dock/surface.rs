@@ -2001,6 +2001,9 @@ mod tests {
     #[test]
     fn le_dock_epingle_un_fichier_desktop_connu() {
         let app = |id: &str| crate::launch::AppInfo {
+            generic_name: None,
+            keywords: Vec::new(),
+            program: None,
             id: id.into(),
             name: id.into(),
             icon: None,

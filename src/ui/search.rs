@@ -436,7 +436,9 @@ impl App {
                 category.is_none_or(|c| super::apps_grid::in_category(&self.apps[i].categories, c))
             })
             .collect();
-        let names: Vec<&str> = cand.iter().map(|&i| self.apps[i].name.as_str()).collect();
+        // Nom, puis nom générique, mots-clés, programme et identifiant (MLG-443).
+        let fields: Vec<crate::search::AppFields> =
+            cand.iter().map(|&i| self.apps[i].search_fields()).collect();
         // Les applications souvent lancées d'ici passent devant.
         let usage = crate::search::load_usage();
         let now = std::time::SystemTime::now()
@@ -452,10 +454,26 @@ impl App {
                     .unwrap_or(0)
             })
             .collect();
-        crate::search::rank_with(query, &names, &bonus, limit)
+        crate::search::rank_apps(query, &fields, &bonus, limit)
             .into_iter()
-            .map(|k| cand[k])
+            .map(|(k, _)| cand[k])
             .collect()
+    }
+
+    /// Ce qui a trouvé l'application `i` pour `query`, quand ce n'est pas son
+    /// nom (MLG-443) : sous-titre de sa ligne ou de sa tuile (« Mot-clé :
+    /// scout », « Commande : hyprdesk-scout »).
+    pub(super) fn app_found_by(&self, i: usize, query: &str) -> Option<String> {
+        use crate::search::Field;
+        let a = self.apps.get(i)?;
+        let (field, _, text) = crate::search::best_field(query, &a.search_fields())?;
+        Some(match field {
+            Field::Name => return None,
+            Field::Generic => text,
+            Field::Keyword => crate::tr!("Mot-clé : {v}", v = text),
+            Field::Program => crate::tr!("Commande : {v}", v = text),
+            Field::Id => crate::tr!("Identifiant : {v}", v = text),
+        })
     }
 
     /// Le lanceur s'ouvre en grande feuille (sinon en carte centrée) : selon

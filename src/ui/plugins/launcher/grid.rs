@@ -308,18 +308,43 @@ impl App {
         } else {
             name.clone()
         };
-        let tile = button(
-            column![
-                self.app_icon(i, icon),
-                text(short)
+        // Trouvée par un autre champ que le nom (MLG-443) : lequel, dessous.
+        let found = self
+            .search
+            .as_ref()
+            .filter(|s| !s.query.trim().is_empty())
+            .and_then(|s| self.app_found_by(i, &s.query))
+            .map(|f| {
+                let max = max + 4;
+                if f.chars().count() > max {
+                    format!("{}…", f.chars().take(max - 1).collect::<String>())
+                } else {
+                    f
+                }
+            });
+        let mut label = column![
+            text(short)
+                .font(self.font)
+                .size(text_size)
+                .color(fg)
+                .align_x(Alignment::Center)
+                .width(Length::Fill)
+        ]
+        .spacing(2);
+        if let Some(f) = found {
+            label = label.push(
+                text(f)
                     .font(self.font)
-                    .size(text_size)
-                    .color(fg)
+                    .size(crate::ui::tokens::ts(11.0))
+                    .color(color(r.dim, 1.0))
                     .align_x(Alignment::Center)
-                    .width(Length::Fill)
-            ]
-            .spacing(8)
-            .align_x(Alignment::Center),
+                    .width(Length::Fill),
+            );
+        }
+        let tile = button(
+            column![self.app_icon(i, icon), label]
+                .spacing(8)
+                .align_x(Alignment::Center),
         )
         .width(tile)
         .padding(Padding {
@@ -339,6 +364,35 @@ impl App {
         mouse_area(tile)
             .on_right_press(Msg::GridMenu(self.apps[i].id.clone()))
             .into()
+    }
+
+    /// Nom d'une ligne du lanceur, avec dessous ce qui l'a trouvée quand ce
+    /// n'est pas son nom (« Mot-clé : scout », MLG-443).
+    fn spot_label<'a>(
+        &'a self,
+        i: usize,
+        found: Option<String>,
+        fg: Color,
+        dim: Color,
+    ) -> Element<'a, Msg> {
+        let name = text(self.apps[i].name.clone())
+            .font(self.font)
+            .size(crate::ui::tokens::ts(15.0))
+            .color(fg)
+            .width(Length::Fill);
+        match found {
+            Some(f) => column![
+                name,
+                text(f)
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(dim)
+                    .width(Length::Fill)
+            ]
+            .width(Length::Fill)
+            .into(),
+            None => name.into(),
+        }
     }
 
     /// Titre de section du lanceur (« Suggestions », « Toutes les applications »).
@@ -661,15 +715,14 @@ impl App {
         }
         for (k, &i) in s.results.iter().enumerate().take(rows) {
             let selected = k == s.selected;
+            // Sous-titre (MLG-443) : la ligne garde sa hauteur, son bord rétrécit.
+            let found = self.app_found_by(i, &s.query);
+            let pad = if found.is_some() { [3, 12] } else { [8, 12] };
             list = list.push(
                 button(
                     row![
                         self.app_icon(i, 28.0),
-                        text(self.apps[i].name.clone())
-                            .font(self.font)
-                            .size(crate::ui::tokens::ts(15.0))
-                            .color(fg)
-                            .width(Length::Fill),
+                        self.spot_label(i, found.clone(), fg, dim),
                         if selected {
                             Element::from(
                                 text("↵")
@@ -684,7 +737,7 @@ impl App {
                     .spacing(14)
                     .align_y(Alignment::Center),
                 )
-                .padding([8, 12])
+                .padding(pad)
                 .width(Length::Fill)
                 .height(spot_row())
                 .style(move |_, st| {
