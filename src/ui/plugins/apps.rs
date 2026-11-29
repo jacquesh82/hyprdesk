@@ -40,6 +40,54 @@ pub struct State {
     pub dialog: Option<filedialog::Etat>,
     /// Gestionnaire de fichiers relié au bureau (MLG-369).
     pub fm: Option<crate::filemanager::Etat>,
+    /// Permissions des applications : qui répond, ce qui est accordé
+    /// (MLG-388).
+    pub permissions: Option<Permissions>,
+}
+
+/// Relevé de la section « Permissions des applications » (MLG-388) : qui sert
+/// les dialogues de permission et « Ouvrir avec », et les permissions gardées
+/// par le magasin du portail.
+#[derive(Debug, Clone)]
+pub struct Permissions {
+    /// (libellé, implémentation qui répond).
+    pub répondants: Vec<(&'static str, Option<String>)>,
+    pub liste: Result<Vec<crate::permission_store::Permission>, String>,
+}
+
+/// Les interfaces dont la section dit qui répond.
+const RÉPONDANTS: [(&str, &str); 2] = [
+    (
+        "Permissions (caméra, position…)",
+        crate::portal_access::ACCESS,
+    ),
+    (
+        "Ouvrir avec (choix d'application)",
+        crate::portal_appchooser::APP_CHOOSER,
+    ),
+];
+
+/// Relevé des permissions, hors du fil de l'interface.
+pub fn load_permissions() -> Task<UiMsg> {
+    Task::perform(
+        async {
+            let ifaces: Vec<&'static str> = RÉPONDANTS.iter().map(|(_, i)| *i).collect();
+            let noms =
+                tokio::task::spawn_blocking(move || crate::fdo_services::qui_répond(&ifaces))
+                    .await
+                    .unwrap_or_default();
+            let répondants = RÉPONDANTS
+                .iter()
+                .enumerate()
+                .map(|(k, (label, _))| (*label, noms.get(k).cloned().flatten()))
+                .collect();
+            Permissions {
+                répondants,
+                liste: crate::permission_store::lire().await,
+            }
+        },
+        |p| wrap(Msg::PermissionsLoaded(p)),
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +107,9 @@ pub enum Msg {
     FmPose,
     /// Aucun gestionnaire : Thunar s'installe dans un terminal.
     FmInstall,
+    PermissionsLoaded(Permissions),
+    /// Retire une permission accordée (le magasin du portail).
+    Retirer(crate::permission_store::Permission),
 }
 
 /// Choix d'une liste : valeur enregistrée, libellé affiché.
@@ -267,7 +318,119 @@ impl App {
         }
         col = col.push(self.file_manager_section());
         col = col.push(self.file_dialog_section());
+        col = col.push(self.permissions_section());
         col.into()
+    }
+
+    /// Section « Permissions des applications » (MLG-388) : qui répond aux
+    /// demandes de permission et à « Ouvrir avec », puis les permissions que
+    /// les applications ont reçues par le portail, chacune retirable.
+    fn permissions_section(&self) -> Element<'_, UiMsg> {
+        use crate::permission_store as ps;
+        let dim = self.ink().dim;
+        let fg = self.ink().fg;
+        let petit = |s: String, c| {
+            text(s)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(c)
+        };
+        let etat = self
+            .panel
+            .as_ref()
+            .and_then(|p| p.apps.permissions.as_ref());
+        let mut qui = column![].spacing(2);
+        let mut liste = column![].spacing(6);
+        match etat {
+            Some(e) => {
+                for (label, nom) in &e.répondants {
+                    let label = crate::i18n::tr(label);
+                    let (marque, ligne, c) = match nom.as_deref() {
+                        Some(crate::filechooser::PORTAL_ID) => {
+                            ("✓", crate::tr!("{l} : hyprdesk", l = label), dim)
+                        }
+                        Some(n) => (
+                            "·",
+                            crate::tr!("{l} : {n} (hyprdesk ne répond pas)", l = label, n = n),
+                            fg,
+                        ),
+                        None => ("✗", crate::tr!("{l} : personne", l = label), fg),
+                    };
+                    qui = qui.push(petit(format!("{marque} {ligne}"), c));
+                }
+                match &e.liste {
+                    Ok(v) if v.is_empty() => {
+                        liste = liste.push(petit(
+                            crate::i18n::tr(
+                                "Aucune application n'a reçu de permission par le portail.",
+                            )
+                            .to_string(),
+                            dim,
+                        ));
+                    }
+                    Ok(v) => {
+                        for p in v {
+                            let nom = if p.app.is_empty() {
+                                crate::i18n::tr("Applications sans identifiant").to_string()
+                            } else {
+                                crate::portal_access::nom_de_l_application(&p.app, &self.apps)
+                            };
+                            let ligne = crate::tr!(
+                                "{a} — {quoi} : {etat}",
+                                a = nom,
+                                quoi = ps::libellé(&p.table, &p.id),
+                                etat = ps::texte_état(&ps::état(p))
+                            );
+                            liste = liste.push(
+                                row![
+                                    text(ligne)
+                                        .font(self.font)
+                                        .size(crate::ui::tokens::ts(13.0))
+                                        .color(fg)
+                                        .width(Length::Fill),
+                                    self.focusable(
+                                        button(
+                                            text(crate::i18n::tr("Retirer"))
+                                                .font(self.font)
+                                                .size(crate::ui::tokens::ts(12.0)),
+                                        )
+                                        .padding([4, 8])
+                                        .style(button::secondary)
+                                        .on_press(wrap(Msg::Retirer(p.clone()))),
+                                    ),
+                                ]
+                                .spacing(10)
+                                .align_y(Alignment::Center),
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        liste = liste.push(petit(format!("✗ {err}"), fg));
+                    }
+                }
+            }
+            None => {
+                qui = qui.push(petit(
+                    crate::i18n::tr("Relevé des permissions…").to_string(),
+                    dim,
+                ));
+            }
+        }
+        column![
+            self.section("Permissions des applications"),
+            text(
+                "Les demandes des applications (caméra, position, capture…) et « Ouvrir avec » \
+                 passent par le portail ; hyprdesk les sert au thème. Une permission retirée \
+                 est redemandée à l'application la prochaine fois."
+            )
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
+            self.field("Qui répond", "", qui.width(Length::Fill)),
+            self.field("Permissions accordées", "", liste.width(Length::Fill)),
+        ]
+        .spacing(14)
+        .into()
     }
 
     /// Section « Gestionnaire de fichiers » (MLG-369) : ce qui relie le
@@ -441,6 +604,37 @@ impl App {
 
     pub(in crate::ui) fn apps_update(&mut self, msg: Msg) -> Task<UiMsg> {
         match msg {
+            Msg::PermissionsLoaded(e) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.apps.permissions = Some(e);
+                }
+                Task::none()
+            }
+            Msg::Retirer(perm) => Task::perform(
+                async move {
+                    let r = crate::permission_store::retirer(&perm).await;
+                    (perm, r)
+                },
+                |(perm, r)| {
+                    match r {
+                        Ok(()) => tracing::info!(
+                            "{}",
+                            crate::tr!(
+                                "permission retirée : {a} ({t}/{i})",
+                                a = perm.app.clone(),
+                                t = perm.table.clone(),
+                                i = perm.id.clone()
+                            )
+                        ),
+                        Err(e) => {
+                            tracing::warn!("{}", crate::tr!("permission non retirée : {e}", e = e));
+                            crate::hypr::notify(3, 5000, &format!("hyprdesk : {e}"));
+                        }
+                    }
+                    UiMsg::Noop
+                },
+            )
+            .chain(load_permissions()),
             Msg::FmLoaded(e) => {
                 if let Some(p) = self.panel.as_mut() {
                     p.apps.fm = Some(e);

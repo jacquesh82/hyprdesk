@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 220] = [
+const SCENES: [&str; 221] = [
     "desktop",
     "typography",
     "icons",
@@ -248,6 +248,10 @@ const SCENES: [&str; 220] = [
     // Réglages → Bureau → Coins actifs (MLG-412) : sous l'action de chaque
     // coin réglé, la touche à tenir ; le coin bas-gauche demande ⌃ Ctrl.
     "reglages-coins",
+    // Réglages → Applications → Permissions des applications (MLG-388) : qui
+    // répond, la caméra accordée à Firefox, refusée à Signal, la position à
+    // la ville.
+    "reglages-permissions",
     // Coup d'œil (MLG-362) : un code coloré, une image, la fiche d'un dossier.
     "expose",
     "expose-filtre",
@@ -1142,6 +1146,7 @@ impl Preview {
             | "reglages-surfaces" => Some("theme"),
             "reglages-notifications" => Some("notifications"),
             "reglages-coins" => Some("desktop"),
+            "reglages-permissions" => Some("apps"),
             "bar-graphite-edit" => Some("bar"),
             _ => None,
         });
@@ -2400,6 +2405,48 @@ impl Preview {
         // à l'historique, qui leur donne nom et icône ; une quatrième, refusée,
         // n'y est pas et garde sa clé. Même idiome : icônes résolues tout de
         // suite (pas de tâche dans l'aperçu).
+        // Permissions des applications (MLG-388) : l'aperçu ne lit ni le
+        // magasin du portail ni ses préférences.
+        if SCENES[self.scene] == "reglages-permissions" {
+            use crate::permission_store::Permission;
+            let app = |id: &str, name: &str| crate::launch::AppInfo {
+                id: id.into(),
+                name: name.into(),
+                icon: Some(id.into()),
+                wm_class: None,
+                mime_types: Vec::new(),
+                categories: Vec::new(),
+                available: true,
+            };
+            self.app.apps = Arc::new(vec![
+                app("org.mozilla.firefox", "Firefox"),
+                app("org.signal.Signal", "Signal"),
+            ]);
+            let perm = |table: &str, id: &str, a: &str, v: &[&str]| Permission {
+                table: table.into(),
+                id: id.into(),
+                app: a.into(),
+                valeurs: v.iter().map(|s| s.to_string()).collect(),
+            };
+            if let Some(p) = self.app.panel.as_mut() {
+                p.apps.permissions = Some(plugins::apps::Permissions {
+                    répondants: vec![
+                        ("Permissions (caméra, position…)", Some("hyprdesk".into())),
+                        ("Ouvrir avec (choix d'application)", Some("gtk".into())),
+                    ],
+                    liste: Ok(vec![
+                        perm("devices", "camera", "org.mozilla.firefox", &["yes"]),
+                        perm("devices", "camera", "org.signal.Signal", &["no"]),
+                        perm(
+                            "location",
+                            "location",
+                            "org.mozilla.firefox",
+                            &["CITY", "1795900000"],
+                        ),
+                    ]),
+                });
+            }
+        }
         if SCENES[self.scene] == "reglages-notifications" {
             use crate::notifications::{Authorization, Delivery};
             let app = |id: &str, name: &str, icon: &str| crate::launch::AppInfo {

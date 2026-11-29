@@ -159,6 +159,26 @@ pub struct Settings {
     pub env_lua: bool,
 }
 
+/// Qui répond pour chaque interface du portail donnée : le nom de
+/// l'implémentation que le portail choisira (`hyprdesk`, `gtk`…), d'après les
+/// préférences qu'il lit pour ses bureaux ; `None` : personne. Pour
+/// Réglages → Applications (MLG-388). Lit des fichiers : hors du fil de
+/// l'interface.
+pub fn qui_répond(ifaces: &[&str]) -> Vec<Option<String>> {
+    let roots = Roots::from_env();
+    let (proots, desktops, _) = filedialog::contexte_du_portail(&roots);
+    let lu = filedialog::conf_lu(&proots, &desktops);
+    let texte = lu.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+    let portails = filedialog::portails(&proots);
+    ifaces
+        .iter()
+        .map(|iface| {
+            filedialog::implementation_du_portail(texte.as_deref(), &portails, &desktops, iface)
+                .map(|p| p.nom.clone())
+        })
+        .collect()
+}
+
 /// Relevé de la session.
 pub async fn collect(settings: Settings) -> Vec<Service> {
     let conn = zbus::Connection::session().await.ok();
