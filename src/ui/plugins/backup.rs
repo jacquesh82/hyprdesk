@@ -8,13 +8,18 @@
 //! copie tourne dans son propre processus (`hyprdesk backup run`), page
 //! fermée ou non.
 //!
+//! Suivi en direct (MLG-460) : panneau « En cours » relu chaque seconde
+//! (jauge, fichiers et octets, débit, temps, fichier en cours), Arrêter,
+//! Réessayer, prochaine copie, historique, vérification du dépôt ; liste
+//! effective des dossiers sauvegardés, sélections de HyprFiles comprises.
+//!
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
 use std::path::PathBuf;
 
-use crate::backup::{self, Availability, Summary};
+use crate::backup::{self, Availability, Summary, live};
 use crate::i18n::text;
-use iced::widget::{button, column, container, radio, row, text_input};
+use iced::widget::{button, column, container, progress_bar, radio, row, text_input};
 use iced::{Alignment, Color, Element, Length, Task};
 
 use super::super::panel::PanelMsg;
@@ -51,6 +56,15 @@ pub struct Probe {
     /// Un cache restic existe déjà (`~/.cache/restic`) sans destination
     /// réglée : un dépôt d'avant hyprdesk, à reprendre.
     pub foreign_repo: bool,
+    /// Réponse du trousseau pour le dépôt réglé, et qui le tient.
+    pub keyring: live::Keyring,
+    pub keyring_owner: Option<String>,
+    /// Prochaine copie prévue par le minuteur.
+    pub next: Option<i64>,
+    /// Dossiers effectivement sauvegardés (réglage et HyprFiles).
+    pub sources: Vec<live::Source>,
+    /// Registre des sélections de HyprFiles illisible.
+    pub sources_error: Option<String>,
 }
 
 impl Default for Probe {
@@ -65,6 +79,11 @@ impl Default for Probe {
             state: backup::State::default(),
             summary: Summary::Unconfigured,
             foreign_repo: false,
+            keyring: live::Keyring::Missing,
+            keyring_owner: None,
+            next: None,
+            sources: Vec::new(),
+            sources_error: None,
         }
     }
 }
@@ -131,6 +150,10 @@ pub struct State {
     pub reading: bool,
     /// Dernier élément restauré.
     pub restored: Option<PathBuf>,
+    /// Arrêt de la copie demandé, en attente de sa fin.
+    pub stopping: bool,
+    /// Copie de l'historique dépliée (son début).
+    pub expanded: Option<i64>,
 }
 
 /// Copies montrées avant « Toutes les copies ».
@@ -174,6 +197,19 @@ pub enum Msg {
     Restored(Result<PathBuf, String>),
     /// Ouvre le dossier qui contient l'élément restauré.
     Reveal(PathBuf),
+    /// Relecture légère de l'état pendant une copie (chaque seconde).
+    Tick,
+    Live(Box<backup::State>),
+    /// Arrête proprement la copie en cours.
+    Stop,
+    Stopped(Result<String, String>),
+    /// `restic check`, dans son propre processus.
+    Check,
+    /// Retire une sélection de HyprFiles de la sauvegarde.
+    RemoveSelection(PathBuf),
+    SelectionRemoved(Result<Vec<PathBuf>, String>),
+    /// Déplie ou replie le détail d'une copie de l'historique.
+    ToggleRecord(i64),
 }
 
 /// Oublie le parcours (destination changée : un autre dépôt).
@@ -229,15 +265,24 @@ pub fn read(o: &backup::Options) -> Probe {
         && std::fs::read_dir(&cache)
             .map(|d| d.flatten().any(|e| e.path().is_dir()))
             .unwrap_or(false);
+    let keyring = dest
+        .as_ref()
+        .map_or(live::Keyring::Missing, |d| live::keyring(&d.repository()));
+    let (sources, sources_error) = live::sources(o);
+    let timer = backup::timer_active();
     Probe {
         restic: backup::restic_version(),
         secret_tool,
-        password: secret_tool
-            && dest
-                .as_ref()
-                .is_some_and(|d| backup::has_password(&d.repository())),
+        password: secret_tool && keyring == live::Keyring::Present,
+        keyring_owner: (keyring != live::Keyring::Present)
+            .then(live::keyring_owner)
+            .flatten(),
+        keyring,
+        next: timer.then(live::next_run).flatten(),
+        sources,
+        sources_error,
         availability: dest.as_ref().map(|d| d.availability(&mounts)),
-        timer: backup::timer_active(),
+        timer,
         disks: backup::removable_mounts(&mounts),
         state: backup::load_state(),
         summary: backup::summary(o),
@@ -295,10 +340,10 @@ fn reschedule(o: backup::Options) -> Task<UiMsg> {
 
 /// Lance une copie dans son propre processus (`hyprdesk backup run`) : elle
 /// survit à la fermeture des Réglages et tient l'état partagé à jour.
-fn spawn_run() -> Result<(), String> {
+fn spawn_run(what: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut child = std::process::Command::new(exe)
-        .args(["backup", "run"])
+        .args(["backup", what, "--origin", "settings"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -316,6 +361,29 @@ fn later(ms: u64) -> Task<UiMsg> {
     Task::perform(
         async move { tokio::time::sleep(std::time::Duration::from_millis(ms)).await },
         |_| wrap(Msg::Refresh),
+    )
+}
+
+/// Relecture légère de l'état (sans processus), une seconde après.
+fn tick() -> Task<UiMsg> {
+    Task::perform(
+        async move { tokio::time::sleep(std::time::Duration::from_millis(1000)).await },
+        |_| wrap(Msg::Tick),
+    )
+}
+
+/// Arrête la copie en cours (attend sa fin), hors du fil de l'interface.
+fn stop_task() -> Task<UiMsg> {
+    if cfg!(test) {
+        return Task::none();
+    }
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(live::stop)
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+        },
+        |r| wrap(Msg::Stopped(r)),
     )
 }
 
@@ -616,7 +684,10 @@ impl App {
         // — État —
         col = col.push(self.section("État"));
         let tone = match &pr.summary {
-            Summary::Failed { .. } | Summary::Late { .. } | Summary::Waiting { .. } => warn,
+            Summary::Failed { .. }
+            | Summary::Late { .. }
+            | Summary::Waiting { .. }
+            | Summary::Interrupted { .. } => warn,
             Summary::Running { .. } => accent,
             _ => fg,
         };
@@ -659,14 +730,111 @@ impl App {
                 },
             ));
         }
+        if let Some(n) = pr.next.filter(|_| pr.timer && dest.is_some()) {
+            col = col.push(small(live::next_text(n, now), dim));
+        }
         let running = matches!(pr.summary, Summary::Running { .. });
+        // — En cours — : la copie suivie en direct, d'où qu'elle vienne.
+        if running && let Some(r) = &pr.state.running {
+            col = col.push(self.section("Suivi en direct"));
+            let track = color(g.theme.fg, 0.15);
+            col = col.push(
+                progress_bar(0.0..=1.0, r.percent.clamp(0.0, 1.0) as f32)
+                    .girth(8)
+                    .length(Length::Fill)
+                    .style(move |_| progress_bar::Style {
+                        background: track.into(),
+                        bar: accent.into(),
+                        border: iced::Border::default().rounded(4),
+                    }),
+            );
+            for (i, l) in live::progress_lines(r, now).into_iter().enumerate() {
+                col = col.push(if i == 0 {
+                    text(l)
+                        .font(font)
+                        .size(crate::ui::tokens::ts(13.0))
+                        .color(fg)
+                        .into()
+                } else {
+                    small(l, dim)
+                });
+            }
+            col = col.push(if st.stopping {
+                small(
+                    crate::i18n::tr("Arrêt en cours : restic finit proprement…").to_string(),
+                    dim,
+                )
+            } else {
+                self.backup_button("Arrêter", Some(Msg::Stop))
+            });
+        }
         let can_run = dest.is_some()
             && pr.restic.is_some()
             && pr.password
             && !running
             && pr.availability != Some(Availability::DiskAbsent);
-        col =
-            col.push(self.backup_button("Sauvegarder maintenant", can_run.then_some(Msg::RunNow)));
+        let retry = matches!(
+            pr.summary,
+            Summary::Failed { .. } | Summary::Interrupted { .. }
+        );
+        col = col.push(
+            row![
+                self.backup_button(
+                    if retry {
+                        "Réessayer"
+                    } else {
+                        "Sauvegarder maintenant"
+                    },
+                    can_run.then_some(Msg::RunNow)
+                ),
+                self.backup_button("Vérifier le dépôt", can_run.then_some(Msg::Check)),
+            ]
+            .spacing(8)
+            .wrap(),
+        );
+
+        // — Historique —
+        if !pr.state.history.is_empty() {
+            col = col.push(self.section("Historique"));
+            for r in pr.state.recent(10) {
+                let bad = matches!(
+                    r.result.as_str(),
+                    backup::RESULT_FAILED | backup::RESULT_INTERRUPTED
+                );
+                let mut line = row![small(
+                    backup::live::record_line(r),
+                    if r.result == backup::RESULT_FAILED {
+                        warn
+                    } else {
+                        fg
+                    }
+                )]
+                .spacing(10)
+                .align_y(Alignment::Center);
+                if bad && !r.message.is_empty() {
+                    line = line.push(self.backup_button(
+                        if st.expanded == Some(r.started) {
+                            "Masquer"
+                        } else {
+                            "Détails"
+                        },
+                        Some(Msg::ToggleRecord(r.started)),
+                    ));
+                }
+                col = col.push(line);
+                if bad && st.expanded == Some(r.started) {
+                    col = col.push(
+                        container(
+                            super::super::selectable::selectable(r.message.clone())
+                                .font(font)
+                                .size(crate::ui::tokens::ts(12.0))
+                                .color(dim),
+                        )
+                        .padding([0, 16]),
+                    );
+                }
+            }
+        }
 
         // — Restaurer —
         col = col.push(
@@ -778,11 +946,18 @@ impl App {
 
         // Dépôt à créer ou à relier : le mot de passe va au trousseau.
         if dest.is_some() && !pr.password && pr.secret_tool && pr.restic.is_some() {
+            // La vraie cause : pas d'entrée, trousseau verrouillé ou injoignable.
+            let cause = repo
+                .as_deref()
+                .and_then(|r| pr.keyring.problem(r, pr.keyring_owner.as_deref()));
             col = col.push(small(
-                crate::i18n::tr(
-                    "Mot de passe du dépôt absent du trousseau : créez le dépôt, ou reliez un dépôt existant avec son mot de passe.",
-                )
-                .to_string(),
+                match cause {
+                    Some(c) if !pr.keyring.missing() => c,
+                    _ => crate::i18n::tr(
+                        "Mot de passe du dépôt absent du trousseau : créez le dépôt, ou reliez un dépôt existant avec son mot de passe.",
+                    )
+                    .to_string(),
+                },
                 warn,
             ));
             let ready = !st.busy && pr.availability != Some(Availability::DiskAbsent);
@@ -867,6 +1042,41 @@ impl App {
 
         // — Dossiers et conservation —
         col = col.push(self.section("Dossiers et conservation"));
+        // Liste effective : le réglage, puis ce qu'ajoute HyprFiles.
+        col = col.push(small(
+            crate::i18n::tr("Dossiers sauvegardés à chaque copie :").to_string(),
+            dim,
+        ));
+        for src in &pr.sources {
+            let mut line = row![
+                text(live::tilde(&src.path, &home))
+                    .font(font)
+                    .size(crate::ui::tokens::ts(13.0))
+                    .color(fg),
+                small(
+                    crate::tr!("ajouté par {o}", o = live::source_origin_text(src.origin)),
+                    dim
+                ),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center);
+            if let Some(n) = live::source_note(src, &home) {
+                line = line.push(small(n, if src.covered_by.is_some() { dim } else { warn }));
+            }
+            line = line.push(iced::widget::Space::new().width(Length::Fill));
+            if src.origin == live::SourceOrigin::HyprFiles {
+                line = line.push(
+                    self.backup_button("Retirer", Some(Msg::RemoveSelection(src.path.clone()))),
+                );
+            }
+            col = col.push(line.wrap());
+        }
+        if let Some(e) = &pr.sources_error {
+            col = col.push(small(
+                crate::tr!("Sélections de HyprFiles illisibles : {e}", e = e),
+                warn,
+            ));
+        }
         for (i, f) in Field::ALL.iter().enumerate() {
             let Some(opt) = crate::design_options::find(&format!("backup.{}", f.key())) else {
                 continue;
@@ -930,11 +1140,106 @@ impl App {
                 };
                 p.backup.loaded = true;
                 p.backup.probe = *probe;
+                if !running {
+                    p.backup.stopping = false;
+                }
                 if running && p.tab == INFO.id {
-                    later(2000)
+                    tick()
                 } else {
                     Task::none()
                 }
+            }
+            Msg::Tick => match self.panel.as_ref() {
+                Some(p) if p.tab == INFO.id => Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(backup::load_state)
+                            .await
+                            .unwrap_or_default()
+                    },
+                    |st| wrap(Msg::Live(Box::new(st))),
+                ),
+                _ => Task::none(),
+            },
+            Msg::Live(st) => {
+                let o = backup::options(&self.cfg.general);
+                let repo = o.destination(&backup::home()).map(|d| d.repository());
+                let summary = backup::summarize_for(
+                    &st,
+                    repo.as_deref(),
+                    o.schedule,
+                    chrono::Utc::now().timestamp(),
+                    backup::copy_alive,
+                );
+                let running = matches!(summary, Summary::Running { .. });
+                let Some(p) = self.panel.as_mut() else {
+                    return Task::none();
+                };
+                p.backup.probe.state = *st;
+                p.backup.probe.summary = summary;
+                if running {
+                    tick()
+                } else {
+                    // Fin de la copie : tout est relu (historique, minuteur).
+                    load(self)
+                }
+            }
+            Msg::Stop => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.backup.stopping = true;
+                    p.backup.outcome = None;
+                }
+                stop_task()
+            }
+            Msg::Stopped(r) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.backup.stopping = false;
+                    p.backup.outcome = Some(match r {
+                        Ok(m) => (true, m),
+                        Err(e) => (false, e),
+                    });
+                }
+                load(self)
+            }
+            Msg::Check => {
+                let r = if cfg!(test) {
+                    Ok(())
+                } else {
+                    spawn_run("check")
+                };
+                Task::done(wrap(Msg::RunStarted(r)))
+            }
+            Msg::RemoveSelection(path) => {
+                if cfg!(test) {
+                    return Task::none();
+                }
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            backup::selections::edit(false, vec![path])
+                        })
+                        .await
+                        .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    |r| wrap(Msg::SelectionRemoved(r)),
+                )
+            }
+            Msg::SelectionRemoved(r) => match r {
+                Ok(_) => {
+                    if let Some(p) = self.panel.as_mut() {
+                        p.backup.outcome = Some((
+                            true,
+                            crate::i18n::tr("Retiré de la sauvegarde.").to_string(),
+                        ));
+                    }
+                    load(self)
+                }
+                Err(e) => fail(self, e),
+            },
+            Msg::ToggleRecord(at) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.backup.expanded = (p.backup.expanded != Some(at)).then_some(at);
+                }
+                Task::none()
             }
             Msg::Refresh => match self.panel.as_ref() {
                 Some(p) if p.tab == INFO.id => load(self),
@@ -1036,7 +1341,7 @@ impl App {
                 Task::none()
             }
             Msg::RunNow => {
-                let r = if cfg!(test) { Ok(()) } else { spawn_run() };
+                let r = if cfg!(test) { Ok(()) } else { spawn_run("run") };
                 Task::done(wrap(Msg::RunStarted(r)))
             }
             Msg::RunStarted(r) => match r {
@@ -1350,6 +1655,57 @@ mod tests {
         assert_eq!(backup::options(&a.cfg.general).keep.daily, 7);
         let _ = a.backup_update(Msg::DestClear);
         assert!(backup::options(&a.cfg.general).destination.is_empty());
+    }
+
+    /// MLG-460 : copie suivie en direct, arrêt, historique déplié, dossiers
+    /// effectifs ; la page se dessine à chaque étape.
+    #[test]
+    fn suivi_en_direct() {
+        let mut a = app();
+        let now = chrono::Utc::now().timestamp();
+        let home = backup::home();
+        {
+            let p = &mut a.panel.as_mut().unwrap().backup;
+            p.loaded = true;
+            p.probe.sources = vec![live::Source {
+                path: home.join("Pictures"),
+                origin: live::SourceOrigin::HyprFiles,
+                covered_by: Some(home.clone()),
+                missing: false,
+                excluded: false,
+            }];
+            p.probe.state.running = Some(backup::Running {
+                pid: 1,
+                started: now - 10,
+                percent: 0.3,
+                total_files: 10,
+                ..Default::default()
+            });
+            p.probe.summary = Summary::Running { percent: 0.3 };
+            p.probe.state.record(backup::Record {
+                started: now - 3600,
+                ended: now - 3500,
+                result: backup::RESULT_FAILED.into(),
+                message: "trousseau verrouillé".into(),
+                ..Default::default()
+            });
+        }
+        let _ = a.backup_page();
+        let _ = a.backup_update(Msg::Stop);
+        assert!(st(&a).stopping);
+        let _ = a.backup_page();
+        let _ = a.backup_update(Msg::ToggleRecord(now - 3600));
+        assert_eq!(st(&a).expanded, Some(now - 3600));
+        let _ = a.backup_page();
+        let _ = a.backup_update(Msg::ToggleRecord(now - 3600));
+        assert_eq!(st(&a).expanded, None);
+        // La copie s'est finie : l'état relu ne la montre plus en cours.
+        let _ = a.backup_update(Msg::Live(Box::new(backup::State::default())));
+        assert!(!matches!(st(&a).probe.summary, Summary::Running { .. }));
+        let _ = a.backup_update(Msg::Stopped(Ok("arrêtée".into())));
+        assert!(!st(&a).stopping);
+        assert_eq!(st(&a).outcome, Some((true, "arrêtée".into())));
+        let _ = a.backup_page();
     }
 
     #[test]

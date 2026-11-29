@@ -177,6 +177,9 @@ Commandes :
   backup init [--password-stdin] | run | schedule | snapshots
                     crée le dépôt ou s'y relie (mot de passe tiré au hasard, montré une fois), copie maintenant,
                     pose ou retire le minuteur selon backup.schedule, liste les copies
+  backup status --follow | stop | check
+                    suit la copie en cours en direct ; l'arrête proprement (dépôt déverrouillé, copie
+                    notée interrompue) ; vérifie le dépôt (restic check)
   backup ls <copie> <dossier> | restore <copie> <chemin>
                     parcourt une copie ; restaure à côté de l'original, jamais par-dessus (copie : début d'identifiant, ou latest)
   apps              ouvre ou referme la grille des applications (plein écran, catégories)

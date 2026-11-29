@@ -33,7 +33,7 @@ struct Preview {
     lanceur: Option<crate::portal_lanceur_carte::Carte>,
 }
 
-const SCENES: [&str; 230] = [
+const SCENES: [&str; 231] = [
     "desktop",
     "typography",
     "icons",
@@ -304,6 +304,9 @@ const SCENES: [&str; 230] = [
     "sauvegarde",
     // Réglages → Sauvegarde : une copie parcourue, un fichier supprimé depuis.
     "sauvegarde-restaurer",
+    // Réglages → Sauvegarde (MLG-460) : copie du minuteur suivie en direct,
+    // dossiers effectifs (une sélection de HyprFiles), historique.
+    "sauvegarde-en-cours",
     // Assistant d'installation iced (MLG-423) : le choix du mode, puis
     // l'avancement des étapes (une en cours, un avertissement, le journal).
     "installation",
@@ -1160,7 +1163,7 @@ impl Preview {
             "clavier-souris" | "acces-clavier" | "raccourcis-applications" => Some("input"),
             "ecran-connexion" => Some("login"),
             "mots-de-passe" => Some("passwords"),
-            "sauvegarde" | "sauvegarde-restaurer" => Some("backup"),
+            "sauvegarde" | "sauvegarde-restaurer" | "sauvegarde-en-cours" => Some("backup"),
             "ia-services" | "smartui" => Some("assistant"),
             "a-propos" => Some("about"),
             "raccourcis"
@@ -2372,7 +2375,10 @@ impl Preview {
             });
         }
         // Sauvegarde : dépôt sur un disque externe, à jour, un second disque.
-        if matches!(SCENES[self.scene], "sauvegarde" | "sauvegarde-restaurer") {
+        if matches!(
+            SCENES[self.scene],
+            "sauvegarde" | "sauvegarde-restaurer" | "sauvegarde-en-cours"
+        ) {
             let disk = std::path::PathBuf::from(demo::BACKUP_DISK);
             Arc::make_mut(&mut self.app.cfg)
                 .general
@@ -2401,7 +2407,86 @@ impl Preview {
                     },
                     summary: crate::backup::Summary::UpToDate { last },
                     foreign_repo: false,
+                    keyring: crate::backup::live::Keyring::Present,
+                    keyring_owner: None,
+                    next: Some(last + 60 * 60),
+                    sources: Vec::new(),
+                    sources_error: None,
                 };
+                if SCENES[self.scene] == "sauvegarde-en-cours" {
+                    use crate::backup::live::{Source, SourceOrigin};
+                    use crate::backup::{RESULT_FAILED, RESULT_OK, Record, Running};
+                    let home = std::path::PathBuf::from(demo::SHOWN_HOME);
+                    let now = chrono::Utc::now().timestamp();
+                    let b = &mut p.backup.probe;
+                    b.sources = vec![
+                        Source {
+                            path: home.clone(),
+                            origin: SourceOrigin::Settings,
+                            covered_by: None,
+                            missing: false,
+                            excluded: false,
+                        },
+                        Source {
+                            path: home.join("Pictures"),
+                            origin: SourceOrigin::HyprFiles,
+                            covered_by: Some(home.clone()),
+                            missing: false,
+                            excluded: false,
+                        },
+                        Source {
+                            path: "/srv/photos".into(),
+                            origin: SourceOrigin::HyprFiles,
+                            covered_by: None,
+                            missing: false,
+                            excluded: false,
+                        },
+                    ];
+                    b.state.running = Some(Running {
+                        pid: std::process::id(),
+                        started: now - 263,
+                        percent: 0.42,
+                        phase: crate::backup::PHASE_BACKUP.into(),
+                        origin: "timer".into(),
+                        files_done: 48_210,
+                        total_files: 112_400,
+                        bytes_done: 19_800_000_000,
+                        total_bytes: 47_100_000_000,
+                        seconds_remaining: Some(362),
+                        current: Some(
+                            home.join("Pictures/2026/vacances/IMG_4182.jpg")
+                                .to_string_lossy()
+                                .into_owned(),
+                        ),
+                        ..Default::default()
+                    });
+                    b.summary = crate::backup::Summary::Running { percent: 0.42 };
+                    for (i, (result, added, msg)) in [
+                        (RESULT_OK, 48_300_000, ""),
+                        (
+                            RESULT_FAILED,
+                            0,
+                            "Aucun mot de passe au trousseau pour le dépôt /run/media/u/T7/hyprdesk-sauvegarde",
+                        ),
+                        (RESULT_OK, 12_100_000, ""),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let at = last - (3 - i as i64) * 3600;
+                        b.state.record(Record {
+                            started: at,
+                            ended: at + 95,
+                            kind: crate::backup::PHASE_BACKUP.into(),
+                            origin: "timer".into(),
+                            result: result.into(),
+                            added,
+                            files: 112_000,
+                            message: msg.into(),
+                        });
+                    }
+                    p.backup.expanded = b.state.history.get(1).map(|r| r.started);
+                }
                 if SCENES[self.scene] == "sauvegarde-restaurer" {
                     use crate::backup::{Node, NodeKind, Snapshot};
                     let home = std::path::PathBuf::from(demo::SHOWN_HOME);
