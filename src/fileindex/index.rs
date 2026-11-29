@@ -15,6 +15,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -495,6 +497,28 @@ impl Index {
         kinds: Option<&[u8]>,
         cat: Option<u8>,
     ) -> Vec<Hit> {
+        self.search_candidates(query, limit, kinds, cat, None)
+    }
+
+    pub fn search_in(
+        &self,
+        query: &str,
+        limit: usize,
+        kinds: Option<&[u8]>,
+        cat: Option<u8>,
+        root: &Path,
+    ) -> Vec<Hit> {
+        self.search_candidates(query, limit, kinds, cat, Some(root))
+    }
+
+    fn search_candidates(
+        &self,
+        query: &str,
+        limit: usize,
+        kinds: Option<&[u8]>,
+        cat: Option<u8>,
+        root: Option<&Path>,
+    ) -> Vec<Hit> {
         let fq = query.trim().to_lowercase();
         if fq.is_empty() || limit == 0 {
             return Vec::new();
@@ -529,6 +553,13 @@ impl Index {
                 && !ks.contains(&self.kinds[i as usize])
             {
                 continue;
+            }
+            if let Some(root) = root {
+                let bytes = self.chemin_brut(i as usize);
+                let path = Path::new(std::ffi::OsStr::from_bytes(bytes));
+                if path == root || !path.starts_with(root) {
+                    continue;
+                }
             }
             let raw = self.path(i as usize);
             let name = dernier_composant(&raw);
@@ -725,6 +756,17 @@ mod tests {
         let noms: std::collections::HashSet<&str> = hits.iter().map(|h| h.name.as_str()).collect();
         assert!(noms.contains("hyprdesk.lua"));
         assert!(noms.contains("HyprDesk.rs"));
+    }
+
+    #[test]
+    fn recherche_limitee_au_dossier_avant_le_classement() {
+        let mut idx = Index::new();
+        idx.push("/home/projet", meta(KIND_DIR));
+        idx.push("/home/projet-archive/projet.txt", meta(KIND_FILE));
+        idx.push("/home/projet/rapport-projet.md", meta(KIND_FILE));
+        let hits = idx.search_in("projet", 1, None, None, Path::new("/home/projet"));
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "/home/projet/rapport-projet.md");
     }
 
     #[test]

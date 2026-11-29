@@ -1,23 +1,34 @@
 mod app;
+mod backend;
 mod browser;
 mod cli;
 mod config;
 mod dbus;
+mod desktop;
+mod filename;
 mod fs;
 mod ipc;
 mod locale;
 mod metadata;
 mod model;
+mod network;
 mod occupancy;
 mod operations;
+mod plugins;
 mod preview;
 mod theme;
+mod tour;
 mod ui;
 mod watch;
 
 fn main() -> std::process::ExitCode {
     let roots = config::Roots::new();
-    let request = match cli::parse(std::env::args_os().skip(1).collect(), &roots) {
+    let mut arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let detach = arguments.first().is_some_and(|arg| arg == "--detach");
+    if detach {
+        arguments.remove(0);
+    }
+    let request = match cli::parse(arguments.clone(), &roots) {
         Ok(cli::Cli::Run(request)) => request,
         Ok(cli::Cli::Print(message)) => {
             println!("{message}");
@@ -28,6 +39,36 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
+    if detach {
+        use std::process::{Command, Stdio};
+        let result = (|| -> std::io::Result<_> {
+            let executable = std::env::current_exe()?;
+            std::fs::create_dir_all(&roots.state)?;
+            let log = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(roots.state.join("launch.log"))?;
+            Command::new("setsid")
+                .args(["-f", "--"])
+                .arg(executable)
+                .args(&arguments)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(log)
+                .status()
+        })();
+        return match result {
+            Ok(status) if status.success() => std::process::ExitCode::SUCCESS,
+            Ok(status) => {
+                eprintln!("hyprdesk-scout: {status}");
+                std::process::ExitCode::FAILURE
+            }
+            Err(error) => {
+                eprintln!("hyprdesk-scout: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     let server = match ipc::start(&request) {
         Ok(ipc::Endpoint::Forwarded) => return std::process::ExitCode::SUCCESS,
         Ok(ipc::Endpoint::Server(server)) => Some(server),

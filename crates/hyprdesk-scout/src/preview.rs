@@ -87,39 +87,42 @@ impl PreviewProvider for Vector {
         if data.len() > 512 * 1024 || data.starts_with(&[0x1f, 0x8b]) {
             return Err("SVG exceeds preview limits / SVG hors limites d’aperçu".into());
         }
-        let options = resvg::usvg::Options {
-            image_href_resolver: resvg::usvg::ImageHrefResolver {
-                resolve_data: Box::new(|_, _, _| None),
-                resolve_string: Box::new(|_, _| None),
-            },
-            ..Default::default()
-        };
-        let tree = resvg::usvg::Tree::from_data(&data, &options).map_err(|e| e.to_string())?;
         cancelled(cancel).map_err(|e| e.to_string())?;
-        let size = tree.size();
-        let scale = edge as f32 / size.width().max(size.height());
-        let width = (size.width() * scale).ceil().max(1.) as u32;
-        let height = (size.height() * scale).ceil().max(1.) as u32;
-        let mut pixmap =
-            resvg::tiny_skia::Pixmap::new(width, height).ok_or("SVG allocation failed")?;
-        resvg::render(
-            &tree,
-            resvg::tiny_skia::Transform::from_scale(scale, scale),
-            &mut pixmap.as_mut(),
-        );
-        let rgba: Vec<u8> = pixmap
-            .pixels()
-            .iter()
-            .flat_map(|pixel| {
-                let pixel = pixel.demultiply();
-                [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()]
-            })
-            .collect();
-        Ok(Preview::Image {
-            handle: Handle::from_rgba(width, height, rgba),
-            dimensions: (size.width() as u32, size.height() as u32),
-        })
+        render_svg(&data, edge)
     }
+}
+
+pub fn render_svg(data: &[u8], edge: u32) -> Result<Preview, String> {
+    let options = resvg::usvg::Options {
+        image_href_resolver: resvg::usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..Default::default()
+    };
+    let tree = resvg::usvg::Tree::from_data(data, &options).map_err(|e| e.to_string())?;
+    let size = tree.size();
+    let scale = edge as f32 / size.width().max(size.height());
+    let width = (size.width() * scale).ceil().max(1.) as u32;
+    let height = (size.height() * scale).ceil().max(1.) as u32;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height).ok_or("SVG allocation failed")?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    let rgba: Vec<u8> = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|pixel| {
+            let pixel = pixel.demultiply();
+            [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()]
+        })
+        .collect();
+    Ok(Preview::Image {
+        handle: Handle::from_rgba(width, height, rgba),
+        dimensions: (size.width() as u32, size.height() as u32),
+    })
 }
 
 impl PreviewProvider for Text {

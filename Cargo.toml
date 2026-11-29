@@ -56,6 +56,7 @@ exclude = ["vendor"]
 # Langue et authentification, en crates à part (voir crates/).
 hyprdesk-i18n = { path = "crates/hyprdesk-i18n" }
 hyprdesk-auth = { path = "crates/hyprdesk-auth" }
+hyprdesk-theme-client = { path = "crates/hyprdesk-theme-client" }
 # Couple iced / iced_layershell : iced_layershell 0.19 suit iced 0.14.
 # winit-core est épinglé en 0.31.0-beta.2 dans Cargo.lock : la beta.4 casse
 # iced_exdevtools (énumération NativeKeyCode devenue non exhaustive).
@@ -78,6 +79,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 sysinfo = "0.40"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 freedesktop-icons = "0.4"
+shlex = "2"
 chrono = { version = "0.4", features = ["unstable-locales"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -123,8 +125,6 @@ sessionlockev = { path = "vendor/sessionlockev" }
 [dev-dependencies]
 # Tests : langue source figée (ils lisent des textes français).
 hyprdesk-i18n = { path = "crates/hyprdesk-i18n", features = ["fixed-lang"] }
-# Fin de chaîne du moteur de thème : la palette publiée relue par la cliente.
-hyprdesk-theme-client = { path = "crates/hyprdesk-theme-client" }
 
 # Binaires sans table de symboles : 88 → 69 Mo pour hyprdesk, sans coût de
 # compilation (les paquets les strippaient déjà). Les traces de panique

@@ -56,6 +56,7 @@ enum Wire {
     },
     Trash,
     Settings,
+    Plugins,
 }
 
 impl Wire {
@@ -82,6 +83,7 @@ impl Wire {
             },
             Request::Trash => Self::Trash,
             Request::Settings => Self::Settings,
+            Request::Plugins => Self::Plugins,
         }
     }
 
@@ -114,6 +116,7 @@ impl Wire {
             Self::Search { .. } => None,
             Self::Trash => Some(Request::Trash),
             Self::Settings => Some(Request::Settings),
+            Self::Plugins => Some(Request::Plugins),
         }
     }
 }

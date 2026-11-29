@@ -6105,3 +6105,5 @@
 "{titre} attend sur {file} : {pourquoi}" = "{titre} is waiting on {file}: {pourquoi}"
 "{titre} sur {file}" = "{titre} on {file}"
 "{titre} sur {file} : {pourquoi}" = "{titre} on {file}: {pourquoi}"
+
+"  browse [chemin]   ouvre le gestionnaire de fichiers choisi" = "  browse [path]     opens the chosen file manager"

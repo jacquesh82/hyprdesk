@@ -132,6 +132,7 @@ fn search_filters_and_leaves_symlink_loops_and_credentials_out() {
     }
     symlink(".", temp.path().join("cycle")).unwrap();
     let place = Place::Search {
+        backend: crate::plugins::SearchBackend::Direct,
         root: temp.path().into(),
         query: "ext:rs content:\"fn main\" OR type:pdf NOT name:draft".into(),
     };
@@ -318,6 +319,7 @@ fn tags_roundtrip_and_follow_renamed_symlinks() {
         tags: vec![tag],
     };
     let place = Place::Search {
+        backend: crate::plugins::SearchBackend::Direct,
         root,
         query: "tag:work".into(),
     };
@@ -439,4 +441,213 @@ fn grid_handles_stale_offsets_when_switching_to_a_short_folder() {
     let range = crate::browser::grid_entries(5, 7, 112., 140_000., 600.);
     assert_eq!(range, 5..5);
     assert!([0; 5].get(range).unwrap().is_empty());
+}
+
+#[test]
+fn search_plugins_keep_overrides_and_network_protocols_independent() {
+    use crate::plugins::{Plugins, Protocol, SearchBackend};
+    let plugins = Plugins::default();
+    assert_eq!(
+        plugins.backend("invoice"),
+        (SearchBackend::Direct, "invoice")
+    );
+    assert_eq!(
+        plugins.backend(":f invoice"),
+        (SearchBackend::Indexed, "invoice")
+    );
+    assert_eq!(
+        plugins.backend(":fichiers invoice"),
+        (SearchBackend::Indexed, "invoice")
+    );
+    assert_eq!(
+        plugins.backend(":folder"),
+        (SearchBackend::Direct, ":folder")
+    );
+    let plugins = Plugins {
+        search: SearchBackend::Indexed,
+        network: vec![Protocol::Nfs],
+        ..plugins
+    };
+    assert_eq!(
+        plugins.backend("invoice"),
+        (SearchBackend::Indexed, "invoice")
+    );
+    assert_eq!(
+        plugins.backend(":local invoice"),
+        (SearchBackend::Direct, "invoice")
+    );
+    let saved: Plugins = serde_json::from_str(&serde_json::to_string(&plugins).unwrap()).unwrap();
+    assert_eq!(saved.network, [Protocol::Nfs]);
+}
+
+#[test]
+fn network_validates_protocol_and_excludes_passwords_from_uris() {
+    use crate::{network::Server, plugins::Protocol};
+    for protocol in Protocol::ALL {
+        assert_eq!(
+            Server::parse(protocol, protocol.example())
+                .unwrap()
+                .protocol,
+            protocol
+        );
+    }
+    let uri = Server::parse(
+        Protocol::WebDav,
+        "davs://user@[::1]:8443/Documents and notes",
+    )
+    .unwrap();
+    assert_eq!(uri.uri, "davs://user@[::1]:8443/Documents%20and%20notes");
+    for uri in [
+        "smb://user:secret@localhost/share",
+        "smb://-x/share",
+        "smb://example.org:0/share",
+        "smb://localhost/%0Ashare",
+        "smb://localhost/%gg",
+        "davs://localhost/",
+    ] {
+        assert!(Server::parse(Protocol::Smb, uri).is_err(), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn gio_auth_answers_pipe_prompts_without_requiring_echo() {
+    use crate::backend::{self, Answers, Password};
+    let mut command = tokio::process::Command::new("sh");
+    command.args([
+        "-c",
+        r#"
+        printf 'User [guest]: '
+        IFS= read -r user || exit 2
+        printf 'Domain [WORKGROUP]: '
+        IFS= read -r domain || exit 3
+        printf 'Password: '
+        IFS= read -r password || exit 4
+        test "$user" = test-user && test "$domain" = TEST && test "$password" = test-value
+    "#,
+    ]);
+    let output = backend::run(
+        command,
+        3,
+        1000,
+        Some(Answers {
+            user: Some("test-user".into()),
+            domain: "TEST".into(),
+            password: Password::new("test-value".into()),
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("test-value"));
+}
+
+#[tokio::test]
+async fn query_index_uses_reply_metadata_and_filters_to_the_current_folder() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let temp = tempfile::tempdir().unwrap();
+    let current = temp.path().join("current");
+    fs::create_dir(&current).unwrap();
+    let expected = current.join("match.rs");
+    let hidden = current.join(".match.rs");
+    let outside = temp.path().join("match.rs");
+    for path in [&expected, &hidden, &outside] {
+        fs::write(path, "").unwrap();
+    }
+    let socket = temp.path().join("index.sock");
+    let server = tokio::net::UnixListener::bind(&socket).unwrap();
+    let hits = [&expected, &hidden, &outside]
+        .into_iter()
+        .map(|path| serde_json::json!({"path": path}))
+        .collect::<Vec<_>>();
+    let scope = current.clone();
+    let reply = tokio::spawn(async move {
+        for scanning in [None, Some(8)] {
+            let (stream, _) = server.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["cmd"], "Query");
+            assert_eq!(request["arg"]["q"], "match");
+            assert_eq!(request["arg"]["root"], scope.to_str().unwrap());
+            let reply = serde_json::json!({"rep": "Hits", "data": {"hits": hits, "loading": false, "scanning": scanning, "total": 5000}});
+            stream
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+    });
+    let result = crate::plugins::query_index("match", Some(&socket), &current)
+        .await
+        .unwrap();
+    assert!(!result.partial);
+    let result = crate::plugins::query_index("match", Some(&socket), &current)
+        .await
+        .unwrap();
+    let listing = scout_fs::filter_index(
+        result,
+        &current,
+        false,
+        Sort::Name,
+        false,
+        &Cancel::default(),
+    )
+    .unwrap();
+    assert!(listing.partial);
+    assert_eq!(listing.entries.len(), 1);
+    assert_eq!(listing.entries[0].path, expected);
+    reply.await.unwrap();
+}
+
+#[test]
+fn scout_reads_resolved_typography_and_validated_smartui_icons() {
+    use hyprdesk_theme_client::{
+        ThemeClient,
+        desktop::{self, Preferences},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let desktop_file = temp.path().join("desktop.json");
+    let palette_file = temp.path().join("palette.json");
+    let apps = desktop::smartui_apps(temp.path());
+    fs::create_dir_all(&apps).unwrap();
+    fs::write(desktop::smartui_icon(&apps, "text-x-generic"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="red"/></svg>"#).unwrap();
+    let desktop = Preferences {
+        schema: desktop::SCHEMA,
+        smartui: true,
+        icon_theme: None,
+        font: Some("Test Desk".into()),
+        text_scale: 1.25,
+        language: "fr".into(),
+        terminal: vec!["kitty".into()],
+        index_socket: None,
+    };
+    fs::write(&desktop_file, serde_json::to_vec(&desktop).unwrap()).unwrap();
+    fs::write(
+        &palette_file,
+        r#"{"schema":1,"pack":"test","variant":"dark","revision":4,"colors":{},
+        "design":{"typography":{"family":"Pack font","body":16,"title":21,"weight":500}}}"#,
+    )
+    .unwrap();
+    let scout = crate::desktop::snapshot(&desktop_file, &apps);
+    assert!(scout.icon("text-x-generic").is_some());
+    let palette = ThemeClient::from_path(palette_file).palette().unwrap();
+    let design = crate::theme::Design::new(
+        &config::Settings::default(),
+        Some(&palette),
+        scout.preferences.as_ref(),
+    );
+    assert_eq!(design.typography.body_size, 20.);
+    assert_eq!(
+        design.typography.body.family,
+        iced::font::Family::Name("Test Desk")
+    );
+    assert_eq!(design.typography.body.weight, iced::font::Weight::Medium);
+    fs::remove_file(desktop::smartui_icon(&apps, "text-x-generic")).unwrap();
+    assert!(
+        crate::desktop::snapshot(&desktop_file, &apps)
+            .preferences
+            .unwrap()
+            .smartui
+    );
 }

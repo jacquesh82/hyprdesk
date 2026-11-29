@@ -36,6 +36,10 @@ makedepends=('cargo')
 # packaging/dependances.tsv, la source unique (MLG-442) ; .SRCINFO reprend
 # cette liste à la lettre (tests de src/doctor.rs).
 optdepends=(
+  'gvfs-smb: HyprFiles SMB plugin'
+  'gvfs-nfs: HyprFiles NFS plugin'
+  'gvfs-dnssd: HyprFiles WebDAV plugin'
+  'sshfs: HyprFiles SSHFS plugin'
   'greetd: full desktop mode, hyprdesk login screen (hyprdesk greeter setup)'
   'cage: full desktop mode, kiosk compositor of the login screen'
   'hypridle: idle and automatic lock'

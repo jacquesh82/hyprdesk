@@ -1659,6 +1659,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sessionlockev",
+ "shlex",
  "socket2",
  "sysinfo",
  "thiserror 2.0.21",
@@ -1698,6 +1699,7 @@ name = "hyprdesk-scout"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "freedesktop-icons",
  "hyprdesk-theme-client",
  "iced",
  "image",
@@ -1712,7 +1714,9 @@ dependencies = [
  "tempfile",
  "tokio",
  "trash",
+ "unicode-segmentation",
  "zbus",
+ "zeroize",
 ]
 
 [[package]]
