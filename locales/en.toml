@@ -6401,3 +6401,12 @@
 "      --standalone             processus à part (sans le serveur commun)" = "      --standalone             separate process (without the shared server)"
 "  -h, --help                   cette aide" = "  -h, --help                   this help"
 "  -V, --version                version" = "  -V, --version                version"
+
+# Assistant d'installation : terminal à droite (install.sh, sudo)
+"Ce qui sera lancé" = "What will run"
+"Le terminal de l'installation s'affichera ici : chaque étape, puis le bilan." = "The installation terminal will show here: each step, then the report."
+"Les autorisations root s'ouvriront dans une fenêtre (pkexec)." = "Root authorizations will open in a window (pkexec)."
+"Les gestes root demandent votre mot de passe dans le terminal à droite : cliquez-y et tapez-le." = "Root steps ask for your password in the terminal on the right: click it and type it."
+"Terminal de l'installation" = "Installation terminal"
+"sudo demande votre mot de passe dans le terminal à droite de cette fenêtre (paquets, clavier du système, écran de connexion) : {r}." = "sudo asks for your password in the terminal on the right of this window (packages, system keyboard, login screen): {r}."
+"sudo demandera votre mot de passe ici, dans le terminal de l'installation." = "sudo will ask for your password here, in the installation terminal."
