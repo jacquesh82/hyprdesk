@@ -506,12 +506,11 @@ impl App {
                         row(
                             BAR_STYLES
                                 .iter()
-                                // Styles en développement : en configuration
-                                // avancée seulement — sauf celui déjà choisi,
-                                // pour que la sélection reste visible.
-                                .filter(|&&(style, _, _)| {
-                                    !style.in_development() || self.advanced() || style == b.style
-                                })
+                                // Styles en développement : jamais proposés,
+                                // même en configuration avancée — sauf celui
+                                // déjà choisi, pour que la sélection reste
+                                // visible (demande de Jacques, 2026-11-29).
+                                .filter(|&&(style, _, _)| !style.in_development() || style == b.style)
                                 .map(|&(style, _, label)| {
                                     let choice = self.focusable(radio(
                                         crate::i18n::tr(label),
