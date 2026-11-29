@@ -80,12 +80,16 @@ pub fn périmé(
 /// frontend lit la version (`None` : il ne la lit pas). Screenshot
 /// (`screenshot.c`, 1.22) : `MIN (MAX (version, 2), 3)`. GlobalShortcuts
 /// (MLG-431) : 1 pour une implémentation sans `version` (xdph 1.5.0, mesuré),
-/// 2 au plus (`ConfigureShortcuts`).
+/// 2 au plus (`ConfigureShortcuts`). DynamicLauncher (MLG-430) : le
+/// frontend publie toujours 1, mais seulement s'il a trouvé une
+/// implémentation à son démarrage (sinon l'interface lui manque).
 pub fn vue_attendue(iface: &str, socle: u32) -> Option<u32> {
     if iface == crate::portal_screenshot::SCREENSHOT {
         Some(socle.clamp(2, 3))
     } else if iface == crate::portal_raccourcis::GLOBAL_SHORTCUTS {
         Some(socle.clamp(1, 2))
+    } else if iface == crate::portal_lanceur::DYNAMIC_LAUNCHER {
+        Some(1)
     } else {
         None
     }
@@ -98,6 +102,8 @@ pub fn interface_du_frontend(iface: &str) -> Option<&'static str> {
         Some("org.freedesktop.portal.Screenshot")
     } else if iface == crate::portal_raccourcis::GLOBAL_SHORTCUTS {
         Some("org.freedesktop.portal.GlobalShortcuts")
+    } else if iface == crate::portal_lanceur::DYNAMIC_LAUNCHER {
+        Some("org.freedesktop.portal.DynamicLauncher")
     } else {
         None
     }
@@ -862,6 +868,30 @@ mod tests {
             !Vue {
                 vue: Some(2),
                 ..raccourcis.clone()
+            }
+            .frontend_en_retard()
+        );
+        // DynamicLauncher (MLG-430) : 1 au frontend ; absente (le frontend
+        // a démarré sans implémentation) : en retard.
+        let dl = crate::portal_lanceur::DYNAMIC_LAUNCHER;
+        assert_eq!(vue_attendue(dl, 1), Some(1));
+        assert_eq!(
+            interface_du_frontend(dl),
+            Some("org.freedesktop.portal.DynamicLauncher")
+        );
+        let lanceur = Vue {
+            iface: dl.into(),
+            socle: Some(1),
+            répond: true,
+            frontend: true,
+            vue: Some(1),
+            ..Vue::default()
+        };
+        assert!(!lanceur.frontend_en_retard());
+        assert!(
+            Vue {
+                vue: None,
+                ..lanceur.clone()
             }
             .frontend_en_retard()
         );

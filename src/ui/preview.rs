@@ -26,9 +26,12 @@ struct Preview {
     /// La boîte d'impression du portail Print (MLG-425), une vraie fenêtre
     /// hors de l'`App` : montrée au centre dans ses scènes.
     impression: Option<crate::portal_impression_carte::Boîte>,
+    /// La carte « Ajouter un lanceur » du portail DynamicLauncher (MLG-430),
+    /// une vraie fenêtre elle aussi.
+    lanceur: Option<crate::portal_lanceur_carte::Carte>,
 }
 
-const SCENES: [&str; 227] = [
+const SCENES: [&str; 228] = [
     "desktop",
     "typography",
     "icons",
@@ -71,6 +74,7 @@ const SCENES: [&str; 227] = [
     "polkit",
     "impression",
     "impression-sans-cups",
+    "lanceur",
     "notifications",
     // Résumé du Silence (HIG PAT-20).
     "notifications-resume",
@@ -777,6 +781,7 @@ impl Preview {
             remaining_scenes: scenes,
             size,
             impression: None,
+            lanceur: None,
         };
         if scene != 0 {
             preview.set_scene();
@@ -1706,6 +1711,17 @@ impl Preview {
             }
             _ => None,
         };
+        // La carte « Ajouter un lanceur » (MLG-430) : une application web.
+        self.lanceur = (SCENES[self.scene] == "lanceur").then(|| {
+            let th = &self.app.cfg.general.theme;
+            crate::portal_lanceur_carte::exemple(crate::portal_carte::Look {
+                fg: th.fg,
+                bg: th.bg,
+                accent: th.accent,
+                font: self.app.font,
+                title_font: self.app.title_font(),
+            })
+        });
         // La boîte « Forcer à quitter » n'appartient qu'à ses scènes (HIG ENT-10) :
         // quatre applications, l'active en tête ; armée dans la seconde.
         let scene = SCENES[self.scene];
@@ -5150,6 +5166,30 @@ impl Preview {
             layers.push(
                 container(
                     container(b.view(std::time::Instant::now()).map(|_| Msg::Noop))
+                        .width(w as f32)
+                        .height(h as f32)
+                        .style(move |_| container::Style {
+                            border: iced::Border::default()
+                                .rounded(12)
+                                .width(1)
+                                .color(iced::Color::from_rgba8(edge.0, edge.1, edge.2, 0.25)),
+                            ..Default::default()
+                        })
+                        .clip(true),
+                )
+                .center(Length::Fill)
+                .into(),
+            );
+        }
+        if let Some(c) = &self.lanceur {
+            let (w, h) = crate::portal_lanceur::taille(&crate::portal_lanceur::Options {
+                cible: Some(String::new()),
+                ..Default::default()
+            });
+            let edge = self.app.cfg.general.theme.fg;
+            layers.push(
+                container(
+                    container(c.vue().map(|_| Msg::Noop))
                         .width(w as f32)
                         .height(h as f32)
                         .style(move |_| container::Style {

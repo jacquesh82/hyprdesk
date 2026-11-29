@@ -342,13 +342,39 @@ allows "Cancel". No printing to a file (`output-uri`). "Application
 printing" line of "Freedesktop services", with the state of CUPS and its
 queues.
 
+**Application launcher installs** (core, DynamicLauncher portal; not a
+plugin, MLG-430): the `hyprdesk-portal` host serves
+`org.freedesktop.impl.portal.DynamicLauncher` version 1
+(`portal_lanceur_bus::Lanceurs`, pure logic in `src/portal_lanceur.rs`),
+declared in `hyprdesk.portal` and handed to hyprdesk with gtk as the
+fallback (`hyprdesk;gtk`; a line already there is a choice and stays).
+`PrepareInstall` opens the "Add a launcher" card
+(`src/portal_lanceur_carte.rs`, a real dialog window attached to the app):
+the icon received (PNG, JPEG or SVG), the proposed name in a focused field
+(unless `editable_name` is false), the address of a web app; "Add" (or Enter
+in the field) returns the chosen name, cleaned up, and the icon as received,
+and is greyed out while the name is empty; "Cancel" or Escape return 1.
+`SupportedLauncherTypes` is 3 (application and web app).
+`RequestInstallToken` (installing without the card) is only granted to
+software centers (`org.gnome.Software`, `org.kde.discover`) and hyprdesk.
+`Install` and `Uninstall` stay with the frontend, as the spec says: it
+writes the `.desktop` file (`$XDG_DATA_HOME/xdg-desktop-portal/applications/`,
+linked from `applications/`) and the icon (`Icon=` as an absolute path). The
+daemon reloads the application list as soon as its folders change
+(`launch::apps_changes`, a stamp read every 2 s off the UI thread): the
+launcher shows up right away in the Launcher and the dock, found by its
+name, and by the `GenericName`, `Keywords` and `Exec` command the app wrote
+(MLG-443). "Application launcher installs" line of "Freedesktop services".
+
 **Portal versions and restarts** (core, MLG-439; `src/portal_relance.rs`):
 every interface of the host publishes `version`, under the specification's
 name (`#[zbus(property, name = "version")]`: zbus would otherwise write
 `Version`, which the frontend does not read), at the version of the
 xdg-desktop-portal 1.22 interface files (`portal_socle::VERSIONS`:
 Screenshot 3, GlobalShortcuts 2, the others 1 — only Screenshot and
-GlobalShortcuts are read by the frontend, which sets its own at startup). When the daemon starts, a host whose program was
+GlobalShortcuts are read by the frontend, which sets its own at startup;
+it only publishes DynamicLauncher if it found an implementation at
+startup). When the daemon starts, a host whose program was
 replaced is restarted first, then the frontend; the frontend also when its
 preferences changed or its view does not match the host; never while a
 request is in progress (a `request/…` object on the frontend or the host:

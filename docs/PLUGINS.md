@@ -375,13 +375,39 @@ qu'« Annuler ». Pas d'impression dans un fichier (`output-uri`). Ligne
 « Impression des applications » de « Services freedesktop », avec l'état de
 CUPS et ses files.
 
+**Ajout de lanceurs d'applications** (cœur, portail DynamicLauncher ; pas
+un plugin, MLG-430) : le socle `hyprdesk-portal` sert
+`org.freedesktop.impl.portal.DynamicLauncher` version 1
+(`portal_lanceur_bus::Lanceurs`, logique pure `src/portal_lanceur.rs`),
+déclaré dans `hyprdesk.portal` et confié à hyprdesk avec gtk en repli
+(`hyprdesk;gtk` ; une ligne déjà présente est un choix et reste).
+`PrepareInstall` ouvre la carte « Ajouter un lanceur »
+(`src/portal_lanceur_carte.rs`, vraie fenêtre de dialogue rattachée à
+l'application) : l'icône reçue (PNG, JPEG ou SVG), le nom proposé dans un
+champ qui a le focus (sauf `editable_name` faux), l'adresse d'une application
+web ; « Ajouter » (ou Entrée dans le champ) rend le nom choisi, nettoyé, et
+l'icône telle que reçue, grisé tant que le nom est vide ; « Annuler » ou
+Échap rendent 1. `SupportedLauncherTypes` vaut 3 (application et application
+web). `RequestInstallToken` (installer sans carte) n'est accordé qu'aux
+logithèques (`org.gnome.Software`, `org.kde.discover`) et à hyprdesk.
+`Install` et `Uninstall` restent au frontend, comme le veut la spec : il
+écrit le `.desktop` (`$XDG_DATA_HOME/xdg-desktop-portal/applications/`, lié
+depuis `applications/`) et l'icône (`Icon=` en chemin absolu). Le démon
+relit la liste des applications dès que ses dossiers changent
+(`launch::apps_changes`, empreinte relevée toutes les 2 s hors du fil de
+l'interface) : le lanceur paraît aussitôt dans le Lanceur et le dock, trouvé
+par son nom, et par `GenericName`, `Keywords` et la commande de `Exec` que
+l'application a écrits (MLG-443). Ligne « Ajout de lanceurs d'applications »
+de « Services freedesktop ».
+
 **Versions et relance du portail** (cœur, MLG-439 ; `src/portal_relance.rs`)
 : chaque interface du socle publie `version`, sous le nom de la spec
 (`#[zbus(property, name = "version")]` : zbus l'écrirait sinon `Version`,
 que le frontend ne lit pas), à la version des fichiers d'interface de
 xdg-desktop-portal 1.22 (`portal_socle::VERSIONS` : Screenshot 3,
 GlobalShortcuts 2, les autres 1 — seuls Screenshot et GlobalShortcuts sont
-lus par le frontend, qui fixe la sienne à son démarrage). Au démarrage du démon, un socle dont le programme a été remplacé
+lus par le frontend, qui fixe la sienne à son démarrage ; il ne publie
+DynamicLauncher que s'il en a trouvé une implémentation à son démarrage). Au démarrage du démon, un socle dont le programme a été remplacé
 est relancé d'abord, puis le frontend ; le frontend aussi quand ses
 préférences ont changé ou que sa vue ne concorde pas avec le socle ; jamais
 pendant une demande en cours (objet `request/…` au frontend ou au socle :

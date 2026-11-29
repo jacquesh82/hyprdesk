@@ -273,6 +273,10 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             "Impression des applications",
             crate::portal_impression::PRINT,
         ),
+        (
+            "Ajout de lanceurs d'applications",
+            crate::portal_lanceur::DYNAMIC_LAUNCHER,
+        ),
     ] {
         let holder = match filedialog::implementation_du_portail(
             texte.as_deref(),

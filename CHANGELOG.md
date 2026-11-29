@@ -10,6 +10,21 @@ and this project adheres to
 
 ### Added
 
+- **Adding app launchers, confirmed by hyprdesk** (MLG-430): the
+  `hyprdesk-portal` host now serves the portal's DynamicLauncher interface.
+  When an app offers to add a launcher — a browser's "Install as app" for a
+  web app, a software center — hyprdesk's "Add a launcher" card opens as a
+  real window attached to the app: the launcher's icon, its name in a field
+  you can edit, and the web app's address. "Add" confirms, "Cancel" or
+  Escape do not; an empty name cannot be added. Only software centers
+  (GNOME Software, KDE Discover) and hyprdesk may add a launcher without the
+  card. The launcher shows up right away in the Launcher and the dock:
+  hyprdesk now reloads its list of applications as soon as an app is
+  installed, added or removed, without a restart. xdg-desktop-portal-gtk
+  stays as the fallback (`hyprdesk;gtk`); your own choice in the portal
+  preferences is kept. `hyprdesk doctor` has an "Application launcher
+  installs" line.
+
 - **Printing in hyprdesk's theme** (MLG-425): the `hyprdesk-portal` host
   now serves the portal's Print interface. When an app prints through the
   portal (Firefox, LibreOffice, Papers, Flatpak apps…), hyprdesk's print

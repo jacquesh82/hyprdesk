@@ -880,10 +880,11 @@ pub fn mounts(mountinfo: &str, user: &str) -> Vec<Mount> {
 /// Texte de `/usr/share/xdg-desktop-portal/portals/hyprdesk.portal`. Le nom
 /// du backend et son `UseIn` ; les interfaces servies s'y ajoutent avec leurs
 /// tickets (Wallpaper avec FDO.5, MLG-385 ; FileChooser, MLG-380 ; Print,
-/// MLG-425), chacune en même temps que le socle saura y répondre.
+/// MLG-425 ; DynamicLauncher, MLG-430), chacune en même temps que le socle
+/// saura y répondre.
 pub fn portal_file() -> String {
     format!(
-        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};{};{};{};{};{};{};{};{};\nUseIn=hyprdesk;Hyprland\n",
+        "[portal]\nDBusName={BUS_NAME}\nInterfaces={};{};{};{};{};{};{};{};{};{};\nUseIn=hyprdesk;Hyprland\n",
         crate::portal_socle::WALLPAPER,
         crate::filedialog::FILECHOOSER,
         crate::portal_socle::INHIBIT,
@@ -892,7 +893,8 @@ pub fn portal_file() -> String {
         crate::portal_appchooser::APP_CHOOSER,
         crate::portal_screenshot::SCREENSHOT,
         crate::portal_raccourcis::GLOBAL_SHORTCUTS,
-        crate::portal_impression::PRINT
+        crate::portal_impression::PRINT,
+        crate::portal_lanceur::DYNAMIC_LAUNCHER
     )
 }
 
@@ -1456,7 +1458,8 @@ mod tests {
                 crate::portal_appchooser::APP_CHOOSER,
                 crate::portal_screenshot::SCREENSHOT,
                 crate::portal_raccourcis::GLOBAL_SHORTCUTS,
-                crate::portal_impression::PRINT
+                crate::portal_impression::PRINT,
+                crate::portal_lanceur::DYNAMIC_LAUNCHER
             ]
         );
         // Le service D-Bus activé : le socle, plus le démon.

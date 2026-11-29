@@ -6156,3 +6156,12 @@
 "{k} est le raccourci de hyprdesk « {label} » ({key}) : tant que cette ligne reste, hyprdesk ne le pose que bureau affiché" = "{k} is the hyprdesk shortcut “{label}” ({key}): while this line stays, hyprdesk only binds it with the desktop shown"
 "raccourci | none — ouvrir les fichiers : HyprFiles (hyprdesk-scout), sinon le gestionnaire choisi dans Réglages → Applications (SUPER + E, hyprdesk files)" = "shortcut | none — open files: HyprFiles (hyprdesk-scout), otherwise the file manager chosen in Settings → Applications (SUPER + E, hyprdesk files)"
 "  browse [chemin]   ouvre le gestionnaire de fichiers choisi" = "  browse [path]     opens the chosen file manager"
+
+# Portail DynamicLauncher : la carte d'ajout d'un lanceur (MLG-430).
+"Ajouter un lanceur" = "Add a launcher"
+"Nom du lanceur" = "Launcher name"
+"Donnez-lui un nom." = "Give it a name."
+"{app} propose d'ajouter ce lanceur" = "{app} wants to add this launcher"
+"Application web : {site}" = "Web app: {site}"
+"Il paraîtra aussitôt dans le Lanceur, d'où vous pourrez l'épingler au dock." = "It will show up right away in the Launcher, where you can pin it to the dock."
+"Ajout de lanceurs d'applications" = "Application launcher installs"

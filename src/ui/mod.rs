@@ -7218,6 +7218,12 @@ impl App {
             );
         }
         subs.push(self.chat_subscription());
+        // Applications relues quand leurs dossiers changent : un lanceur
+        // ajouté par le portail DynamicLauncher (MLG-430), une application
+        // installée paraissent aussitôt dans le Lanceur et le dock.
+        if !self.preview {
+            subs.push(Subscription::run(launch::apps_changes).map(Msg::Apps));
+        }
         // Glisser-déposer de fichiers : toujours écouté ; pendant un survol, la
         // position du pointeur est suivie pour savoir où déposer.
         subs.push(iced::event::listen_with(|e, _, id| match e {

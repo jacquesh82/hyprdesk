@@ -495,12 +495,22 @@ impl AppInfo {
 /// système. Les entrées réservées à d'autres bureaux (`OnlyShowIn`,
 /// `NotShowIn`) restent hors de la session « hyprdesk » (MLG-381).
 pub fn installed_apps() -> Vec<AppInfo> {
+    let dirs: Vec<PathBuf> = data_dirs()
+        .into_iter()
+        .map(|d| d.join("applications"))
+        .collect();
+    installed_apps_in(&dirs, &lang(), &crate::autostart::current_desktops())
+}
+
+/// [`installed_apps`] des dossiers `dirs`, dans l'ordre (le premier masque
+/// les suivants), pour la langue `lang` et les bureaux `desktops`. Une
+/// entrée liée (lanceur du portail DynamicLauncher) est lue à travers son
+/// lien.
+pub fn installed_apps_in(dirs: &[PathBuf], lang: &str, desktops: &[String]) -> Vec<AppInfo> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    let lang = lang();
-    let desktops = crate::autostart::current_desktops();
-    for dir in data_dirs().into_iter().map(|d| d.join("applications")) {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
+    for dir in dirs {
+        let Ok(rd) = std::fs::read_dir(dir) else {
             continue;
         };
         for entry in rd.flatten() {
@@ -517,14 +527,14 @@ pub fn installed_apps() -> Vec<AppInfo> {
             }
             let Some(e) = std::fs::read_to_string(&path)
                 .ok()
-                .and_then(|s| parse_desktop_entry(&s, &lang))
+                .and_then(|s| parse_desktop_entry(&s, lang))
             else {
                 continue;
             };
             if e.hidden || !e.is_app {
                 continue;
             }
-            if !crate::autostart::shown_in(&e.only_in, &e.not_in, &desktops) {
+            if !crate::autostart::shown_in(&e.only_in, &e.not_in, desktops) {
                 continue;
             }
             let available = e.available();
@@ -545,6 +555,72 @@ pub fn installed_apps() -> Vec<AppInfo> {
     }
     out.sort_by_key(|a| a.name.to_lowercase());
     out
+}
+
+/// Les dossiers dont le contenu fait la liste des applications : les
+/// `applications/` des dossiers XDG, et celui où le portail DynamicLauncher
+/// écrit les lanceurs (`$XDG_DATA_HOME/xdg-desktop-portal/applications/`,
+/// liés depuis `$XDG_DATA_HOME/applications/` : un lanceur réécrit sous le
+/// même nom ne change que ce dossier-là, MLG-430).
+pub fn applications_dirs() -> Vec<PathBuf> {
+    let dirs = data_dirs();
+    let mut out: Vec<PathBuf> = dirs.iter().map(|d| d.join("applications")).collect();
+    if let Some(home) = dirs.first() {
+        out.push(home.join("xdg-desktop-portal").join("applications"));
+    }
+    out
+}
+
+/// L'empreinte des dossiers d'applications : la date de modification de
+/// chacun (`None` s'il manque). Elle change quand une entrée y est ajoutée,
+/// retirée ou remplacée (écriture par renommage, comme le font le portail et
+/// les gestionnaires de paquets).
+pub fn applications_stamp(dirs: &[PathBuf]) -> Vec<Option<std::time::SystemTime>> {
+    dirs.iter()
+        .map(|d| std::fs::metadata(d).and_then(|m| m.modified()).ok())
+        .collect()
+}
+
+/// Cadence du relevé des dossiers d'applications.
+const APPS_WATCH: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// La liste des applications, relue chaque fois que les dossiers
+/// d'applications changent ([`applications_stamp`], relevée toutes les 2 s
+/// hors du fil de l'interface) : un lanceur ajouté par le portail
+/// DynamicLauncher (MLG-430), une application installée ou retirée
+/// paraissent dans le Lanceur et le dock sans redémarrer. Rien n'est envoyé
+/// tant que rien ne change.
+pub fn apps_changes() -> impl iced::futures::Stream<Item = Vec<AppInfo>> {
+    use iced::futures::SinkExt;
+    iced::stream::channel(
+        2,
+        async move |mut out: iced::futures::channel::mpsc::Sender<Vec<AppInfo>>| {
+            let relever = || async {
+                tokio::task::spawn_blocking(|| applications_stamp(&applications_dirs()))
+                    .await
+                    .unwrap_or_default()
+            };
+            let mut avant = relever().await;
+            loop {
+                tokio::time::sleep(APPS_WATCH).await;
+                let maintenant = relever().await;
+                if maintenant == avant {
+                    continue;
+                }
+                // Une rafale (le portail écrit l'entrée, puis son lien) : un
+                // seul relevé, une fois l'écriture finie.
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                avant = relever().await;
+                let apps = tokio::task::spawn_blocking(installed_apps)
+                    .await
+                    .unwrap_or_default();
+                tracing::info!("applications relues : {} entrée(s)", apps.len());
+                if out.send(apps).await.is_err() {
+                    return;
+                }
+            }
+        },
+    )
 }
 
 /// Nom d'icône (`Icon=`) de l'application d'une classe de fenêtre : entrée
@@ -1075,6 +1151,90 @@ pub fn resolve(def: &IconDef, theme: Option<&str>, size: u16, terminal: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un lanceur tel que l'écrit le portail DynamicLauncher (MLG-430) :
+    /// l'entrée dans `xdg-desktop-portal/applications/`, liée depuis
+    /// `applications/`, `Icon=` en chemin absolu. Elle paraît dans la liste,
+    /// trouvée par son nom, ses mots-clés et sa commande (MLG-443) ;
+    /// l'empreinte des dossiers change à l'ajout, au remplacement et au
+    /// retrait.
+    #[test]
+    fn lanceur_du_portail_lu_et_suivi() {
+        let racine =
+            std::env::temp_dir().join(format!("hyprdesk-lanceur-portail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&racine);
+        let apps = racine.join("applications");
+        let portail = racine.join("xdg-desktop-portal/applications");
+        let icônes = racine.join("xdg-desktop-portal/icons/64x64");
+        for d in [&apps, &portail, &icônes] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let dirs = vec![apps.clone(), portail.clone()];
+        let avant = applications_stamp(&dirs);
+        assert!(avant.iter().all(Option::is_some));
+        let icône = icônes.join("org.exemple.Navigateur.WebApp_video.png");
+        std::fs::write(&icône, b"\x89PNG").unwrap();
+        let id = "org.exemple.Navigateur.WebApp_video";
+        std::fs::write(
+            portail.join(format!("{id}.desktop")),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Mes vidéos\nIcon={}\nExec=sh --app=https://video.exemple.org/ %U\nKeywords=vidéo;film;\nStartupWMClass=video.exemple.org\n",
+                icône.display()
+            ),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            format!("../xdg-desktop-portal/applications/{id}.desktop"),
+            apps.join(format!("{id}.desktop")),
+        )
+        .unwrap();
+        let après = applications_stamp(&dirs);
+        assert_ne!(après, avant);
+        // Seul `applications/` est listé : l'entrée y est lue par son lien,
+        // une fois.
+        let liste = installed_apps_in(std::slice::from_ref(&apps), "fr_FR.UTF-8", &[]);
+        let l: Vec<_> = liste.iter().filter(|a| a.id == id).collect();
+        assert_eq!(l.len(), 1, "{liste:?}");
+        let a = l[0];
+        assert_eq!(a.name, "Mes vidéos");
+        assert_eq!(a.icon.as_deref(), Some(icône.to_str().unwrap()));
+        assert_eq!(a.wm_class.as_deref(), Some("video.exemple.org"));
+        assert_eq!(
+            lookup_icon(a.icon.as_deref().unwrap(), None, 48),
+            Some(icône.clone())
+        );
+        assert!(a.matches_filter("film"));
+        assert!(a.matches_filter("sh"));
+        assert!(a.matches_filter("vidéos"));
+        assert!(!a.matches_filter("musique"));
+        // Réécrit sous le même nom (renommage, comme le portail) : seul le
+        // dossier du portail change, l'empreinte aussi.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let tmp = portail.join(".tmp-lanceur");
+        std::fs::write(
+            &tmp,
+            "[Desktop Entry]\nType=Application\nName=Vidéos\nExec=sh\n",
+        )
+        .unwrap();
+        std::fs::rename(&tmp, portail.join(format!("{id}.desktop"))).unwrap();
+        let réécrit = applications_stamp(&dirs);
+        assert_ne!(réécrit, après);
+        let liste = installed_apps_in(std::slice::from_ref(&apps), "", &[]);
+        assert!(liste.iter().any(|a| a.id == id && a.name == "Vidéos"));
+        // Retiré (`Uninstall`) : le lien parti, l'entrée ne paraît plus.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::remove_file(apps.join(format!("{id}.desktop"))).unwrap();
+        std::fs::remove_file(portail.join(format!("{id}.desktop"))).unwrap();
+        assert_ne!(applications_stamp(&dirs), réécrit);
+        assert!(
+            !installed_apps_in(std::slice::from_ref(&apps), "", &[])
+                .iter()
+                .any(|a| a.id == id)
+        );
+        // Un dossier absent : `None`, sans erreur.
+        assert_eq!(applications_stamp(&[racine.join("absent")]), vec![None]);
+        let _ = std::fs::remove_dir_all(&racine);
+    }
 
     /// Écrit un fichier de la chaîne et rend son chemin.
     fn ecris(dir: &Path, nom: &str, contenu: &str) -> PathBuf {
