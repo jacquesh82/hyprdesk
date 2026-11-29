@@ -354,6 +354,20 @@ and this project adheres to
 
 ### Fixed
 
+- **No more “Hyprland was started without start-hyprland” warning**
+  (MLG-459): the “hyprdesk” session now starts Hyprland through
+  `start-hyprland`, Hyprland's watchdog (`Exec=start-hyprland`, as in
+  Hyprland 0.57's own session; `TryExec=Hyprland` keeps it offered). The
+  hyprdesk login screen runs the session's command as it is.
+  `scripts/install.sh` and `scripts/update.sh` now update the session in
+  `/usr/share/wayland-sessions` when it differs from the repository's, not
+  only when it is missing (root through pkexec or sudo, as before); the AUR
+  `PKGBUILD` ships the session too. `hyprdesk doctor` (Installation) says
+  whether Hyprland runs under the watchdog, and when a session starts it
+  directly: the “hyprdesk” session is updated by `update.sh`; inside
+  Hyprland, the advice is to pick a session that goes through
+  `start-hyprland`, and your login manager is left alone. The warning goes
+  away at the next login.
 - **Apps found by their other names in the launcher** (MLG-443): the
   launcher's search (list and grid) no longer compares only an app's name.
   It also looks at the generic name and keywords of its `.desktop` entry, in

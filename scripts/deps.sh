@@ -94,6 +94,27 @@ hyprdesk_root() {
     fi
 }
 
+# Session « hyprdesk » (MLG-381) : la copie système comparée à celle du dépôt,
+# assets/hyprdesk.desktop. Une copie d'avant (Exec=Hyprland, sans le veilleur
+# start-hyprland : avertissement au démarrage de Hyprland 0.57, MLG-459) est
+# remise à jour, pas seulement une copie absente. Affiche absente, a-jour ou
+# differente.
+HYPRDESK_SESSION_FILE=/usr/share/wayland-sessions/hyprdesk.desktop
+hyprdesk_session_state() {
+    if [[ ! -e "$HYPRDESK_SESSION_FILE" ]]; then
+        echo absente
+    elif cmp -s assets/hyprdesk.desktop "$HYPRDESK_SESSION_FILE"; then
+        echo a-jour
+    else
+        echo differente
+    fi
+}
+
+# Pose (ou remet à jour) la session « hyprdesk », en root (hyprdesk_root).
+hyprdesk_session_install() {
+    hyprdesk_root install -o root -g root -m0644 assets/hyprdesk.desktop "$HYPRDESK_SESSION_FILE"
+}
+
 # Vrai si $1 est un exécutable ordinaire (pas un lien) appartenant à root,
 # dans un dossier appartenant à root, ni l'un ni l'autre modifiable par le
 # groupe ou les autres : un binaire que l'utilisateur ne peut pas remplacer.

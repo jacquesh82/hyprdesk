@@ -101,6 +101,15 @@ with sudo), with the `hyprdesk;Hyprland` desktops. At session start,
 what applies to those desktops. Removing the session (uninstall) restores
 the original value at next login.
 
+The session starts Hyprland through `start-hyprland`, Hyprland's watchdog,
+like Hyprland's own session: Hyprland 0.57 warns at startup when it is
+launched directly (“Hyprland was started without start-hyprland”).
+`scripts/install.sh` and `scripts/update.sh` update a session that differs
+from the repository's, not only a missing one; the change applies at next
+login. Inside Hyprland, `hyprdesk doctor` says when your own session starts
+Hyprland directly and gives the advice, without touching your login
+manager.
+
 On the first launch, a visual setup wizard walks through the essentials:
 language, screens, keyboard, and default apps. Each choice applies at once;
 the Close button of its header, or Esc, leaves it at any step. Customization

@@ -571,13 +571,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("hyprland.desktop"),
-            "[Desktop Entry]\nName=Hyprland\nExec=Hyprland\nType=Application\n",
+            "[Desktop Entry]\nName=Hyprland\nExec=/usr/bin/start-hyprland\nType=Application\n",
         )
         .unwrap();
         std::fs::write(
             dir.join("hyprdesk.desktop"),
-            "[Desktop Entry]\nName=hyprdesk\nExec=Hyprland\nType=Application\n\
-             DesktopNames=hyprdesk;Hyprland;\n",
+            "[Desktop Entry]\nName=hyprdesk\nExec=start-hyprland\nTryExec=Hyprland\n\
+             Type=Application\nDesktopNames=hyprdesk;Hyprland;\n",
         )
         .unwrap();
         std::fs::write(
@@ -590,6 +590,14 @@ mod tests {
         // Par nom : « hyprdesk » avant « Hyprland ».
         assert_eq!(s[0].id, "hyprdesk");
         assert_eq!(s[1].id, "hyprland");
+        // La commande de la session, telle quelle : Hyprland par son veilleur
+        // start-hyprland (MLG-459), comme la session de Hyprland 0.57.
+        assert_eq!(s[0].exec, "start-hyprland");
+        assert_eq!(s[1].exec, "/usr/bin/start-hyprland");
+        assert_eq!(
+            session_cmd("/usr/bin/bash", &s[0].exec),
+            vec!["'/usr/bin/bash' -l -c 'exec start-hyprland'"]
+        );
         // La session hyprdesk déclare ses bureaux : hyprdesk d'abord (MLG-381).
         assert_eq!(s[0].desktop_names, ["hyprdesk", "Hyprland"]);
         assert_eq!(
@@ -607,5 +615,18 @@ mod tests {
             ["XDG_SESSION_TYPE=wayland", "XDG_SESSION_DESKTOP=hyprland"]
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn session_du_depot_par_start_hyprland() {
+        // La session posée par le paquet et install.sh (MLG-459) : Hyprland
+        // par start-hyprland, plus d'avertissement « started without
+        // start-hyprland » ; TryExec=Hyprland la garde proposée.
+        let src = include_str!("../assets/hyprdesk.desktop");
+        let e = crate::launch::parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
+        assert_eq!(crate::launch::strip_field_codes(&e.exec), "start-hyprland");
+        assert_eq!(e.try_exec.as_deref(), Some("Hyprland"));
+        assert_eq!(e.desktop_names, ["hyprdesk", "Hyprland"]);
+        assert!(!crate::install_plan::bare_hyprland(&e.exec));
     }
 }
