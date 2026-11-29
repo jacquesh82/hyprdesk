@@ -11,3 +11,5 @@ publish = false
 
 [dependencies]
 memchr = "2"
+unicode-segmentation = "1.13"
+unicode-width = "0.2"

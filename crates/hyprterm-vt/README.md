@@ -11,7 +11,8 @@ Moteur de terminal de HyprTerm : portage en Rust du cœur de
 | `keys`, `keys_fkeys` | `kitty/key_encoding.c`, `glfw/glfw3.h` | porté (MLG-448) |
 | `cell`, `store` | `kitty/data-types.h`, `line.h`, `cursor.c` (SGR), `text-cache.c`, `style-table.c` | porté (MLG-449, étape 1) |
 | `line`, `linebuf`, `history` | `kitty/line.c`, `line-buf.c`, `history.c` | porté (MLG-449, étape 1), sans réagencement |
-| écran | `kitty/screen.c` | MLG-449, étapes suivantes |
+| `screen` | `kitty/screen.c` : dessin, curseur, défilement, marges, modes, écran alternatif, réponses | porté (MLG-449, étape 2) |
+| `screen` : redimensionnement, liens, couleurs, OSC 133, OSC 66 | `kitty/screen.c`, `rewrap.h` | MLG-449, étapes 3 et 4 |
 | protocole graphique | `kitty/graphics.c` | MLG-455 |
 
 Référence : kitty au commit `8769fd7` (2026-11-29). Les tests de
@@ -28,6 +29,9 @@ est donc en `GPL-3.0-only`. Chaque fichier porté garde la mention
 - `line`, `linebuf` et `history` sont écrits en Rust idiomatique d'après
   les tests de kitty (`kitty_tests/datatypes.py`) plutôt que ligne à ligne :
   même encodage des cellules, des styles et des couleurs, mêmes opérations.
+- Largeurs et graphèmes : crates `unicode-width` et `unicode-segmentation`
+  (UAX 29) au lieu des tables générées de kitty (`char-props`) ; les
+  indicateurs régionaux sont larges comme chez kitty.
 - Une cellule pèse 20 octets (12 chez kitty, qui range les champs du
   protocole de taille de texte en bits).
 

@@ -15,6 +15,8 @@
 //! - [`cell`], [`store`], [`line`], [`linebuf`], [`history`] : cellules,
 //!   styles, lignes, grille et historique (`line.c`, `line-buf.c`,
 //!   `history.c`, `cursor.c`).
+//! - [`screen`] : l'écran, qui reçoit les commandes de l'analyseur
+//!   (`screen.c`).
 
 pub mod cell;
 pub mod charsets;
@@ -23,9 +25,11 @@ pub mod keys;
 pub mod line;
 pub mod linebuf;
 pub mod parser;
+pub mod screen;
 pub mod store;
 pub mod utf8;
 
 mod charset_tables;
 
 pub use parser::{Handler, Parser, Region, VteState};
+pub use screen::Screen;

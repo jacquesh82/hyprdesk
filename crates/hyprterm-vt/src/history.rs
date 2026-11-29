@@ -127,7 +127,18 @@ impl HistoryBuf {
         Some(out)
     }
 
-    /// La ligne `lnum` continue la ligne plus ancienne qui la précède.
+    /// La ligne `lnum` se poursuit sur la suivante, plus récente
+    /// (`is_continued` de l'historique de kitty).
+    pub fn line_wraps(&self, lnum: usize) -> bool {
+        lnum < self.count
+            && self
+                .line(lnum)
+                .last()
+                .is_some_and(Cell::next_char_was_wrapped)
+    }
+
+    /// La ligne `lnum` continue la ligne plus ancienne qui la précède (même
+    /// sens que [`LineBuf::is_continued`](crate::linebuf::LineBuf::is_continued)).
     pub fn is_continued(&self, lnum: usize) -> bool {
         lnum + 1 < self.count
             && self
