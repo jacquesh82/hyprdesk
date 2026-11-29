@@ -586,9 +586,9 @@ impl<M> canvas::Program<M> for Graphe<M> {
                 && let Some(n) = au_bout(&self.arbre, &m.chemin)
             {
                 f.fill_text(canvas::Text {
-                    content: n.name.clone(),
+                    content: abrégé(&n.name, r.width - 8.0, 11.0),
                     position: Point::new(r.x + 4.0, r.y + 2.0),
-                    max_width: r.width - 8.0,
+                    max_width: f32::INFINITY,
                     color: encre_sur(c),
                     size: 11.0.into(),
                     font: self.font,
