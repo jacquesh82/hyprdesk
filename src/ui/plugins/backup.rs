@@ -1700,7 +1700,7 @@ mod tests {
         let _ = a.backup_update(Msg::ToggleRecord(now - 3600));
         assert_eq!(st(&a).expanded, None);
         // La copie s'est finie : l'état relu ne la montre plus en cours.
-        let _ = a.backup_update(Msg::Live(Box::new(backup::State::default())));
+        let _ = a.backup_update(Msg::Live(Box::default()));
         assert!(!matches!(st(&a).probe.summary, Summary::Running { .. }));
         let _ = a.backup_update(Msg::Stopped(Ok("arrêtée".into())));
         assert!(!st(&a).stopping);

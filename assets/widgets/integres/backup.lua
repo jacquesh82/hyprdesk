@@ -65,7 +65,7 @@ return {
             m[#m + 1] = { label = line, disabled = true }
         end
         if s.state == "running" then
-            m[#m + 1] = { label = hd.t("Arrêter la copie"), icon = "process-stop-symbolic",
+            m[#m + 1] = { label = hd.t("Arrêter la copie"), icon = "media-playback-stop-symbolic",
                           action = function() hyprdesk("backup stop") end }
         elseif s.state ~= "unconfigured" and s.restic then
             local retry = s.state == "failed" or s.state == "interrupted"
