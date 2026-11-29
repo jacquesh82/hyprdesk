@@ -457,7 +457,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     hyprdesk_bins_place "${CARGO_TARGET_DIR:-target}/release" "$BIN_DIR"
     BINS_STALE="$(hyprdesk_bins_differ "${CARGO_TARGET_DIR:-target}/release" "$BIN_DIR" | tr '\n' ' ')"
     [[ -z "$BINS_STALE" ]] || { hd_die_line "$(t "binaires différents de la compilation :" "binaries differ from the build:") $BINS_STALE"; false; }
-    hd_ok "$(t "${#HYPRDESK_BINARIES[@]} binaires posés dans" "${#HYPRDESK_BINARIES[@]} binaries installed in") ${BIN_DIR/#$HOME/\~} : ${HYPRDESK_BINARIES[*]}, hyprfiles"
+    hd_ok "$(t "${#HYPRDESK_BINARIES[@]} binaires posés dans" "${#HYPRDESK_BINARIES[@]} binaries installed in") ${BIN_DIR/#$HOME/\~} : ${HYPRDESK_BINARIES[*]}, ${HYPRDESK_BIN_LINKS[*]%%:*}"
     # Commit de la compilation, pour update.sh (seconde ligne « modifie » :
     # arbre de travail modifié, compilé tel quel).
     INSTALL_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk"
@@ -550,6 +550,27 @@ else
     hd_note "$(t "mode $(plan_mode_label "$MODE") non retenu : ce binaire ne connaît pas encore install_mode (release antérieure)" \
                  "$(plan_mode_label "$MODE") mode not kept: this binary does not know install_mode yet (older release)")"
 fi
+
+# Applications par défaut : HyprTerm et HyprFiles, livrés avec hyprdesk,
+# deviennent le terminal et le gestionnaire de fichiers tant que
+# l'utilisateur n'en a pas choisi d'autres (une valeur du système, « kitty
+# (système) », n'est pas un choix). Un choix fait dans Réglages → Applications
+# ou par hyprdesk config n'est jamais remplacé. config set apps.<rôle> pose
+# aussi la valeur du système : xdg-terminals.list, et inode/directory dans
+# hyprdesk-mimeapps.list (le mimeapps.list commun reste tel quel).
+for spec in "terminal:io.github.jacquesh82.HyprTerm:HyprTerm:hyprdesk-term" \
+            "files:io.github.jacquesh82.HyprFiles:HyprFiles:hyprdesk-scout"; do
+    IFS=: read -r role app_id app_name app_bin <<< "$spec"
+    current="$(HYPRDESK_LANG=fr "$BIN" config get "apps.$role" 2>/dev/null || true)"
+    if [[ -n "$current" && "$current" != *" (système)" ]]; then
+        hd_note "$(t "$app_name non imposé : $current, choisi, est gardé" "$app_name not forced: $current, chosen, is kept")"
+    elif [[ ! -x "$BIN_DIR/$app_bin" && ! -x "/usr/bin/$app_bin" ]] \
+        || ! "$BIN" config set "apps.$role" "$app_id" >>"$HD_LOG" 2>&1; then
+        hd_note "$(t "$app_name absent : ${current% (système)} reste en place" "$app_name missing: ${current% (système)} stays")"
+    else
+        hd_ok "$(t "$app_name par défaut" "$app_name by default")${current:+ ($(t "au lieu de" "instead of") ${current% (système)})}"
+    fi
+done
 
 # -- LYRA --------------------------------------------------------------------------------
 if [[ "$LYRA" == 1 ]]; then

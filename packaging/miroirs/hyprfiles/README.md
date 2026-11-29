@@ -4,6 +4,8 @@ A file manager for Linux, written in Rust with [iced](https://iced.rs):
 Wayland or X11, WGPU with a software fallback. Tabs, Quick Look, tags,
 removable drives, network places through plugins, the desktop theme.
 
+![HyprFiles showing a Pictures folder with thumbnails, favorites and devices in the sidebar](screenshots/pictures.png)
+
 HyprFiles is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
 desktop for Hyprland. It also runs on its own, in any Linux session. When
 hyprdesk is there, HyprFiles follows its theme live and `SUPER + E` opens it.
@@ -17,7 +19,15 @@ hyprdesk is there, HyprFiles follows its theme live and `SUPER + E` opens it.
 
 ## Install
 
-From a release: download `hyprfiles-<version>-x86_64-linux.tar.gz` and copy
+```sh
+curl -fsSL https://raw.githubusercontent.com/jacquesh82/hyprfiles/main/install.sh | bash
+```
+
+It installs the latest release under `~/.local` (or builds from source when
+there is none for your machine). Add `-s -- --default` after `bash` to make
+HyprFiles open your folders; `-s -- --uninstall` removes it again.
+
+From a release by hand: download `hyprfiles-<version>-x86_64-linux.tar.gz` and copy
 its `usr/` tree under `/usr` or `~/.local`.
 
 From source, with Rust 1.99 or later:

@@ -54,6 +54,11 @@ and this project adheres to
   truth: `scripts/miroir.sh` assembles each mirror from its manifest
   (`packaging/miroirs/*.liste`) and the `Miroirs` workflow syncs it on every
   push to `main` that touches it, one commit citing the hyprdesk commit.
+- **HyprTerm and HyprFiles by default**: the installer makes them the
+  terminal and the file manager (Settings → Applications, `xdg-terminals.list`
+  and `inode/directory` in `hyprdesk-mimeapps.list`) unless another one was
+  chosen; a system value such as kitty or Thunar is not a choice, a choice
+  made in Settings is never replaced.
 - **Open a terminal** (MLG-454): `SUPER + Return` (`keys.terminal`) runs the
   new `hyprdesk term`, the terminal chosen in Settings → Applications.
 - **Your own shortcuts** (MLG-445): Settings → Shortcuts gets an **Add a

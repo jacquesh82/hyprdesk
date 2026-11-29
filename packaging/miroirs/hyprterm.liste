@@ -25,3 +25,7 @@ chemin  packaging/hyprterm
 chemin  docs/hyprterm
 chemin  LICENSE
 modele  hyprterm
+# installeur : install.sh en une ligne à la racine du miroir
+# (packaging/miroirs/installeur.sh) — nom, binaire, lien, entrée .desktop,
+# rôle (terminal | files) et ce qu'il devient, en clair.
+installeur hyprterm hyprdesk-term hyprterm io.github.jacquesh82.HyprTerm terminal the_default_terminal
