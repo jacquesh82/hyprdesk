@@ -10,6 +10,7 @@ use crate::{
     operations::{self, Collision, Operation, Outcome, Undo},
     plugins::{self, Protocol, SearchBackend},
     preview::{self, Preview, Thumbnails},
+    udisks::{self, Change as VolumeChange, Volume, VolumeId},
     watch,
 };
 use hyprdesk_theme_client::Palette;
@@ -20,7 +21,7 @@ use iced::{
 };
 use keyboard::{Key, Modifiers, key::Named};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering},
 };
@@ -55,6 +56,8 @@ pub enum Message {
     Palette(Palette),
     Desktop(crate::desktop::Desktop),
     NetworkReady(window::Id, u64, Result<NetworkChange, String>),
+    RemovableVolumes(Vec<Volume>),
+    VolumeReady(window::Id, VolumeId, Result<VolumeChange, String>),
     Begin(Request),
     Opened(window::Id, Result<Entry, String>, OpenTarget),
     RequestReady(Vec<(Place, Option<PathBuf>)>, bool, Inspection),
@@ -110,6 +113,8 @@ pub struct App {
     pub looks: HashMap<window::Id, Look>,
     pub user_dirs: Vec<(String, PathBuf)>,
     pub volumes: Vec<PathBuf>,
+    pub removable_volumes: Vec<Volume>,
+    pub volume_jobs: HashSet<VolumeId>,
     pub palette: Option<Palette>,
     pub desktop: crate::desktop::Desktop,
     pub mounts: Vec<Mount>,
@@ -164,6 +169,8 @@ impl App {
             theme,
             user_dirs: roots.user_dirs(),
             volumes: fs::mounts(),
+            removable_volumes: Vec::new(),
+            volume_jobs: HashSet::new(),
             lang: Lang::new(
                 settings
                     .language
@@ -275,7 +282,10 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let mut values = vec![event::listen_with(events)];
+        let mut values = vec![
+            event::listen_with(events),
+            Subscription::run(udisks::subscription),
+        ];
         if let Some(server) = &self.server {
             values.push(Subscription::run_with(server.clone(), ipc::subscription));
         }
@@ -927,6 +937,54 @@ impl App {
                     }
                 }
             }
+            Message::RemovableVolumes(volumes) => {
+                self.removable_volumes = volumes;
+                self.volumes = fs::mounts();
+            }
+            Message::VolumeReady(id, volume, result) => {
+                self.volume_jobs.remove(&volume);
+                self.volumes = fs::mounts();
+                if let Ok(change) = &result
+                    && let Some(entry) = self
+                        .removable_volumes
+                        .iter_mut()
+                        .find(|entry| entry.id == volume)
+                {
+                    match change {
+                        VolumeChange::Open(path) if !entry.mount_points.contains(path) => {
+                            entry.mount_points.push(path.clone());
+                        }
+                        VolumeChange::Unmounted(_) => entry.mount_points.clear(),
+                        VolumeChange::Open(_) => {}
+                    }
+                }
+                return self.with_browser(id, |app, browser| match result {
+                    Ok(VolumeChange::Open(path)) => {
+                        app.navigate(id, browser, Place::Local(path), true)
+                    }
+                    Ok(VolumeChange::Unmounted(paths)) => {
+                        browser.status = None;
+                        if browser
+                            .tab()
+                            .place()
+                            .root()
+                            .is_some_and(|path| paths.iter().any(|mount| path.starts_with(mount)))
+                        {
+                            return app.navigate(
+                                id,
+                                browser,
+                                Place::Local(app.roots.home.clone()),
+                                false,
+                            );
+                        }
+                        Task::none()
+                    }
+                    Err(error) => {
+                        browser.status = Some(error);
+                        Task::none()
+                    }
+                });
+            }
             Message::JobDone(id, mut outcome) => {
                 let error = outcome.errors.first().cloned();
                 if !outcome.undo.is_empty() {
@@ -1501,6 +1559,35 @@ impl App {
             Action::Reload => {
                 self.volumes = fs::mounts();
                 return self.refresh(id, browser);
+            }
+            action @ (Action::OpenVolume(_) | Action::UnmountVolume(_)) => {
+                let (volume, mount) = match action {
+                    Action::OpenVolume(volume) => (volume, true),
+                    Action::UnmountVolume(volume) => (volume, false),
+                    _ => unreachable!(),
+                };
+                if !self.volume_jobs.insert(volume.clone()) {
+                    return Task::none();
+                }
+                browser.status = Some(
+                    self.lang
+                        .get(if mount {
+                            "Opening volume…"
+                        } else {
+                            "Unmounting volume…"
+                        })
+                        .into(),
+                );
+                let missing = self
+                    .lang
+                    .get("This volume is no longer available")
+                    .to_owned();
+                let timeout = self.lang.get("The volume operation timed out").to_owned();
+                let target = volume.clone();
+                return Task::perform(
+                    udisks::change(volume, mount, missing, timeout),
+                    move |result| Message::VolumeReady(id, target.clone(), result),
+                );
             }
             Action::Hidden => {
                 self.settings.show_hidden = !self.settings.show_hidden;

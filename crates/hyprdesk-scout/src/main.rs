@@ -19,6 +19,7 @@ mod plugins;
 mod preview;
 mod theme;
 mod tour;
+mod udisks;
 mod ui;
 mod watch;
 

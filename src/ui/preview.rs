@@ -5,6 +5,8 @@ use super::*;
 use crate::config::{Anchor, BarDef, BarItem, BarPosition, Origin, Selector, WidgetDef};
 use iced::widget::{Stack, container, pin};
 
+mod demo;
+
 #[derive(Debug, Clone)]
 enum PreviewMsg {
     Ui(Box<Msg>),
@@ -313,6 +315,9 @@ const SCENES: [&str; 230] = [
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
+    // Les chemins montrés partent du dossier de démonstration, comme d'un
+    // dossier personnel : rien du poste dans une capture (MLG-457).
+    super::quicklook::show_home_as(demo::home().to_path_buf());
     let panorama_only = std::env::var("HYPRDESK_PREVIEW_SCENES").is_ok_and(|s| {
         !s.is_empty()
             && s.split(',')
@@ -1299,7 +1304,7 @@ impl Preview {
                     action: "org.freedesktop.udisks2.filesystem-mount".into(),
                     message: crate::i18n::tr("Authentification requise pour monter un disque")
                         .into(),
-                    user: "jacques".into(),
+                    user: demo::USER.into(),
                     cookie: String::new(),
                     attempt: 2,
                     details: vec![("program".into(), "/usr/bin/udisksctl".into())],
@@ -1700,9 +1705,9 @@ impl Preview {
         }
         if let Some(kind) = match SCENES[self.scene] {
             "coffre-creation" => Some(super::mymfa::Kind::Create),
-            "coffre-sauvegarde" => Some(super::mymfa::Kind::Install(PathBuf::from(
-                "/home/jacques/Téléchargements/mymfa-vault-2026-11-11.json",
-            ))),
+            "coffre-sauvegarde" => Some(super::mymfa::Kind::Install(
+                PathBuf::from(demo::SHOWN_HOME).join("Downloads/mymfa-vault-2026-11-11.json"),
+            )),
             "coffre-pret" => Some(super::mymfa::Kind::Ready { sealed: true }),
             _ => None,
         } {
@@ -1805,28 +1810,15 @@ impl Preview {
             None
         };
         // Coup d'œil (MLG-362) : l'aperçu est lu aussitôt (les scènes
-        // n'exécutent pas les tâches), sur des fichiers du dépôt.
+        // n'exécutent pas les tâches), sur le dossier de démonstration.
         self.app.quicklook = {
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-            let path = match scene {
-                "coup-doeil-texte" | "coup-doeil-ouvrir-avec" => Some(root.join("src/control.rs")),
-                "coup-doeil-image" => Some(root.join("assets/wizard/bar-island.jpg")),
-                "coup-doeil-dossier" | "coup-doeil-dossier-calcul" => Some(root.join("assets")),
-                "coup-doeil-pdf" => quicklook_sample("pdf"),
-                "coup-doeil-video" => Some(root.join("assets/greeter/fond.mp4")),
-                "coup-doeil-son" => quicklook_sample("mp3"),
-                "coup-doeil-onde" => quicklook_sample("flac"),
-                "coup-doeil-page" | "coup-doeil-page-source" => quicklook_sample("html"),
-                "coup-doeil-document" => quicklook_sample("fodt"),
-                _ => None,
-            };
-            path.map(|p| {
+            demo::quicklook(scene).map(|p| {
                 let theme = self.app.cfg.general.icon_theme.clone();
                 let content = super::quicklook::load(&p, theme.as_deref(), true);
                 let now = std::time::Instant::now();
                 super::quicklook::QuickLook {
                     win: Id::unique(),
-                    paths: vec![p.clone(), root.join("Cargo.toml")],
+                    paths: vec![p.clone(), demo::quicklook_next()],
                     index: 0,
                     content: Some(content),
                     opening: super::Fade {
@@ -1922,16 +1914,16 @@ impl Preview {
                 }
             }
         }
-        // Dialogue de fichiers (MLG-380) : sur le dossier des sources du dépôt.
+        // Dialogue de fichiers (MLG-380) : sur le dossier de démonstration,
+        // ses signets factices.
         self.app.filechooser = None;
-        if matches!(
-            scene,
-            "dialogue-fichiers-ouvrir"
-                | "dialogue-fichiers-enregistrer"
-                | "dialogue-fichiers-dossier"
-        ) {
+        if let Some(demo::Chooser {
+            at,
+            chosen,
+            current_name,
+        }) = demo::chooser(scene)
+        {
             use crate::filechooser::{Choice, Filter, Method, Request, Rule};
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
             let save = scene == "dialogue-fichiers-enregistrer";
             // Un dossier choisi : son occupation dans le panneau (MLG-417).
             let dossier = scene == "dialogue-fichiers-dossier";
@@ -1969,19 +1961,14 @@ impl Preview {
                         value: "true".into(),
                     }]
                 },
-                current_name: save.then(|| "Cargo.toml".into()),
-                current_folder: Some(root.to_path_buf()),
+                current_name,
+                current_folder: Some(at.clone()),
                 current_file: None,
                 files: Vec::new(),
                 caller: None,
             };
-            let at = if save || dossier {
-                root.to_path_buf()
-            } else {
-                root.join("assets/wizard")
-            };
             self.app
-                .filechooser_preview(req, at, save, dossier.then(|| root.join("assets")));
+                .filechooser_preview(req, at, &demo::bookmarks(), save, chosen);
             for name in [
                 "user-home",
                 "document-open-recent",
@@ -2386,7 +2373,7 @@ impl Preview {
         }
         // Sauvegarde : dépôt sur un disque externe, à jour, un second disque.
         if matches!(SCENES[self.scene], "sauvegarde" | "sauvegarde-restaurer") {
-            let disk = std::path::PathBuf::from("/run/media/jacques/Sauvegardes");
+            let disk = std::path::PathBuf::from(demo::BACKUP_DISK);
             Arc::make_mut(&mut self.app.cfg)
                 .general
                 .plugin_options
@@ -2406,7 +2393,7 @@ impl Preview {
                     password: true,
                     availability: Some(crate::backup::Availability::Ready),
                     timer: true,
-                    disks: vec![disk, "/run/media/jacques/Photos".into()],
+                    disks: vec![disk, demo::OTHER_DISK.into()],
                     state: crate::backup::State {
                         last_success: Some(last),
                         last_added: 48_300_000,
@@ -2417,7 +2404,7 @@ impl Preview {
                 };
                 if SCENES[self.scene] == "sauvegarde-restaurer" {
                     use crate::backup::{Node, NodeKind, Snapshot};
-                    let home = std::path::PathBuf::from("/home/jacques");
+                    let home = std::path::PathBuf::from(demo::SHOWN_HOME);
                     let snaps: Vec<Snapshot> = (0..30)
                         .map(|i| Snapshot {
                             id: format!("{i:08x}"),
@@ -5521,88 +5508,6 @@ impl Preview {
         .height(Length::Fill)
         .into()
     }
-}
-
-/// Fichier d'essai du Coup d'œil, écrit à la volée (le dépôt ne garde ni PDF
-/// ni son) : un PDF d'une page, ou un son de trois secondes avec titre,
-/// artiste et pochette fait par `ffmpeg` (absent : un fichier vide, montré
-/// en fiche).
-fn quicklook_sample(ext: &str) -> Option<std::path::PathBuf> {
-    let dir = std::env::temp_dir().join("hyprdesk-preview-quicklook");
-    std::fs::create_dir_all(&dir).ok()?;
-    let out = dir.join(format!("Coup d'œil.{ext}"));
-    if out.is_file() {
-        return Some(out);
-    }
-    match ext {
-        "pdf" => std::fs::write(&out, sample_pdf()).ok()?,
-        "html" => {
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-            std::fs::copy(
-                root.join("assets/wizard/bar-island.jpg"),
-                dir.join("photo.jpg"),
-            )
-            .ok()?;
-            std::fs::write(dir.join("page.css"), SAMPLE_CSS).ok()?;
-            std::fs::write(&out, SAMPLE_HTML).ok()?;
-        }
-        "fodt" => std::fs::write(&out, SAMPLE_FODT).ok()?,
-        // Un son sans pochette (MLG-437) : sa forme d'onde ; une amplitude
-        // qui ondule, pour qu'elle se lise.
-        "flac" => {
-            let made = std::process::Command::new("ffmpeg")
-                .args([
-                    "-y",
-                    "-v",
-                    "error",
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    "aevalsrc=sin(2*PI*220*t)*(0.15+0.85*abs(sin(2*PI*0.4*t))*exp(-0.08*t)):d=8",
-                    "-metadata",
-                    "title=Marée basse",
-                    "-metadata",
-                    "artist=hyprdesk",
-                ])
-                .arg(&out)
-                .status()
-                .is_ok_and(|s| s.success());
-            if !made {
-                std::fs::write(&out, b"").ok()?;
-            }
-        }
-        _ => {
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-            let made = std::process::Command::new("ffmpeg")
-                .args(["-y", "-v", "error", "-f", "lavfi", "-i", "sine=d=3", "-i"])
-                .arg(root.join("assets/wizard/bar-island.jpg"))
-                .args([
-                    "-map",
-                    "0",
-                    "-map",
-                    "1",
-                    "-c:a",
-                    "libmp3lame",
-                    "-c:v",
-                    "mjpeg",
-                    "-disposition:v",
-                    "attached_pic",
-                    "-metadata",
-                    "title=Aurore boréale",
-                    "-metadata",
-                    "artist=hyprdesk",
-                    "-metadata",
-                    "album=Coup d'œil",
-                ])
-                .arg(&out)
-                .status()
-                .is_ok_and(|s| s.success());
-            if !made {
-                std::fs::write(&out, b"").ok()?;
-            }
-        }
-    }
-    Some(out)
 }
 
 /// Page HTML d'essai du Coup d'œil (MLG-436) : CSS et image relatifs, un
