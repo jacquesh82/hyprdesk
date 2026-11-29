@@ -96,6 +96,10 @@ pub const CHARACTERS_LABEL: &str = "Emoji et symboles";
 /// gestionnaire choisi dans Réglages → Applications.
 pub const FILES_LABEL: &str = "Ouvrir les fichiers (HyprFiles)";
 
+/// Libellé du raccourci du terminal (MLG-454) : le terminal choisi dans
+/// Réglages → Applications (HyprTerm, kitty…).
+pub const TERMINAL_LABEL: &str = "Ouvrir un terminal";
+
 /// Libellé du raccourci de l'accès clavier complet (HIG ENT-01).
 pub const ACCESS_LABEL: &str = "Accès clavier complet";
 
@@ -175,6 +179,14 @@ pub fn actions(k: &Keys) -> Vec<Action> {
     );
     // Les fichiers (MLG-441) : HyprFiles s'ouvre partout, sans changer de mode.
     push("files", "keys.files", FILES_LABEL, &k.files, Everywhere);
+    // Le terminal (MLG-454) : celui choisi, partout, sans changer de mode.
+    push(
+        "terminal",
+        "keys.terminal",
+        TERMINAL_LABEL,
+        &k.terminal,
+        Everywhere,
+    );
     push(
         "assistant",
         "keys.assistant",
@@ -1131,6 +1143,8 @@ hl.bind(mainMod .. " + Tab", function()
 
     #[test]
     fn raccourci_des_fichiers() {
+        // Voir aussi raccourci_du_terminal.
+
         // MLG-441 : SUPER + E ouvre HyprFiles, partout, libre parmi les
         // raccourcis de hyprdesk ; `none` le coupe.
         let acts = actions(&Keys::default());
@@ -1181,6 +1195,9 @@ hl.bind(mainMod .. " + Tab", function()
                 Custom::new("SUPER + t", K::Command, "kitty"),
                 Custom::new("SUPER + Return", K::Command, "foot"),
             ],
+            // SUPER + Return libre parmi les raccourcis de hyprdesk (le
+            // terminal, MLG-454, coupé) : seule la ligne de Hyprland compte.
+            terminal: String::new(),
             ..Default::default()
         };
         let binds: Value = serde_json::from_str(
@@ -1225,7 +1242,7 @@ hl.bind(mainMod .. " + Tab", function()
                 .iter()
                 .chain(FOCUS_LABELS)
                 .chain(DIALOG_LABELS)
-                .chain(&[ACCESS_LABEL, FILES_LABEL])
+                .chain(&[ACCESS_LABEL, FILES_LABEL, TERMINAL_LABEL])
                 .copied(),
         );
         assert!(missing.is_empty(), "{missing:?}");

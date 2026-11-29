@@ -207,7 +207,10 @@ mod tests {
                 "{c} absent des compagnons"
             );
         }
-        assert_eq!(liens, ["hyprfiles:hyprdesk-scout", "hyprterm:hyprdesk-term"]);
+        assert_eq!(
+            liens,
+            ["hyprfiles:hyprdesk-scout", "hyprterm:hyprdesk-term"]
+        );
         let hyprfiles = include_str!("../packaging/hyprfiles/install.sh");
         assert!(hyprfiles.contains(r#"ln -snf -- hyprdesk-scout "$bin_dir/hyprfiles""#));
         let hyprterm = include_str!("../packaging/hyprterm/install.sh");
@@ -232,7 +235,11 @@ mod tests {
             );
         }
         let nfpm = include_str!("../packaging/nfpm.yaml.in");
-        for b in binaires.iter().map(String::as_str).chain(["hyprfiles", "hyprterm"]) {
+        for b in binaires
+            .iter()
+            .map(String::as_str)
+            .chain(["hyprfiles", "hyprterm"])
+        {
             assert!(
                 nfpm.contains(&format!("    dst: /usr/bin/{b}\n")),
                 "nfpm : /usr/bin/{b} absent"

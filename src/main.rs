@@ -2226,6 +2226,33 @@ fn main() -> ExitCode {
         }
         // Les fichiers (MLG-441, raccourci keys.files) : HyprFiles, sinon le
         // gestionnaire choisi dans Réglages → Applications.
+        // Le terminal (MLG-454, raccourci keys.terminal) : celui choisi dans
+        // Réglages → Applications (HyprTerm, kitty…).
+        "term" if args.len() == 1 => {
+            let g = config::lua::load_settings_only(&config_path)
+                .map(|c| c.general)
+                .unwrap_or_default();
+            let Some(cmd) =
+                apps::role("terminal").and_then(|r| apps::command(r, &g.apps, &g.terminal))
+            else {
+                eprintln!("{}", hyprdesk::i18n::tr("hyprdesk : aucun terminal choisi"));
+                return ExitCode::FAILURE;
+            };
+            let lance = hyprdesk::hypr::exec(&cmd).or_else(|_| {
+                std::process::Command::new("sh")
+                    .args(["-c", &format!("setsid -f {cmd} >/dev/null 2>&1")])
+                    .status()
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            });
+            match lance {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{}", hyprdesk::tr!("hyprdesk : {e}", e = e));
+                    ExitCode::FAILURE
+                }
+            }
+        }
         "files" if args.len() == 1 => {
             let g = config::lua::load_settings_only(&config_path)
                 .map(|c| c.general)

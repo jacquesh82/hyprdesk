@@ -253,6 +253,7 @@ impl App {
             "keys.expose" => keys.expose = combo.clone(),
             "keys.characters" => keys.characters = combo.clone(),
             "keys.files" => keys.files = combo.clone(),
+            "keys.terminal" => keys.terminal = combo.clone(),
             "keys.assistant" => keys.assistant = combo.clone(),
             "keys.focus_bar" => keys.focus_bar = combo.clone(),
             "keys.focus_dock" => keys.focus_dock = combo.clone(),

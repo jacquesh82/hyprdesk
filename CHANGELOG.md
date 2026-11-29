@@ -27,6 +27,20 @@ and this project adheres to
   full install is unchanged, and takes over a standalone polkit agent.
   `scripts/verify.sh` checks the scripts (`bash -n`, shellcheck) and dry-runs
   each of them (`scripts/verifier-composants.sh`).
+- **HyprTerm** (MLG-446 to MLG-454): a terminal emulator of its own, whose
+  engine is ported from kitty (escape codes, kitty keyboard protocol, wide
+  characters and emoji, scrollback reflowed on resize, hyperlinks, shell
+  integration marks) and drawn by iced. It follows the desktop theme live —
+  the theme engine now publishes 16 ANSI colors (`ansi_0` … `ansi_15`) —,
+  uses the Mindlog Terminal font (embedded, now with italics, braille and
+  sextants), selects with the mouse (word, line, rectangle), copies to the
+  primary selection and the clipboard, opens links with Ctrl + click, and
+  lets programs use the mouse and OSC 52. Its throughput matches kitty's.
+  Installed as `hyprdesk-term` with a `hyprterm` link, it works without
+  hyprdesk on any Wayland desktop, and appears in Settings → Applications →
+  Terminal.
+- **Open a terminal** (MLG-454): `SUPER + Return` (`keys.terminal`) runs the
+  new `hyprdesk term`, the terminal chosen in Settings → Applications.
 - **Your own shortcuts** (MLG-445): Settings → Shortcuts gets an **Add a
   shortcut** button (also found by the Settings search). It captures a key
   combination, then opens an application (searched by name, keyword or

@@ -692,6 +692,10 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.keys.files.clone(),
         |s, v, c| { s.key_files = Some(combo(v)?); Ok(()) },
         |s| s.key_files = None;
+    "keys.terminal", "keys", "raccourci | none — ouvrir un terminal : celui choisi dans Réglages → Applications, HyprTerm compris (SUPER + Return, hyprdesk term)",
+        |c| c.general.keys.terminal.clone(),
+        |s, v, c| { s.key_terminal = Some(combo(v)?); Ok(()) },
+        |s| s.key_terminal = None;
     "keys.assistant", "keys", "raccourci | none — ouvrir ou refermer LYRA, l'assistant IA (hyprdesk assistant, SUPER + SHIFT + L)",
         |c| c.general.keys.assistant.clone(),
         |s, v, c| { s.key_assistant = Some(combo(v)?); Ok(()) },
@@ -3199,6 +3203,15 @@ mod tests {
         );
         run_s(&p, &["set", "keys.files", "none"]).unwrap();
         assert!(run_s(&p, &["get", "keys.files"]).unwrap().is_empty());
+        // Le terminal (MLG-454) : SUPER + Return ; réglé, coupé.
+        assert_eq!(
+            run_s(&p, &["get", "keys.terminal"]).unwrap(),
+            "SUPER + Return"
+        );
+        run_s(&p, &["set", "keys.terminal", "SUPER", "+", "T"]).unwrap();
+        assert_eq!(run_s(&p, &["get", "keys.terminal"]).unwrap(), "SUPER + T");
+        run_s(&p, &["set", "keys.terminal", "none"]).unwrap();
+        assert!(run_s(&p, &["get", "keys.terminal"]).unwrap().is_empty());
         // Raccourcis personnels (MLG-445) : ajoutés, lus, coupés, retirés ;
         // refusés sur une combinaison prise.
         run_s(&p, &["set", "keys.custom.SUPER+T", "app", "firefox"]).unwrap();

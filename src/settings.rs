@@ -234,6 +234,8 @@ pub struct Settings {
     pub key_characters: Option<String>,
     /// Ouvrir les fichiers : HyprFiles (MLG-441).
     pub key_files: Option<String>,
+    /// Ouvrir un terminal (MLG-454).
+    pub key_terminal: Option<String>,
     pub key_assistant: Option<String>,
     /// Un raccourci par surface du shell (HIG ENT-02).
     pub key_focus_bar: Option<String>,
@@ -523,6 +525,7 @@ impl Settings {
             key_expose: has("keys.expose").then(|| g.keys.expose.clone()),
             key_characters: has("keys.characters").then(|| g.keys.characters.clone()),
             key_files: has("keys.files").then(|| g.keys.files.clone()),
+            key_terminal: has("keys.terminal").then(|| g.keys.terminal.clone()),
             key_assistant: has("keys.assistant").then(|| g.keys.assistant.clone()),
             key_focus_bar: has("keys.focus_bar").then(|| g.keys.focus_bar.clone()),
             key_focus_dock: has("keys.focus_dock").then(|| g.keys.focus_dock.clone()),
@@ -847,6 +850,7 @@ impl Settings {
         set!(key_expose, "keys.expose", g.keys.expose);
         set!(key_characters, "keys.characters", g.keys.characters);
         set!(key_files, "keys.files", g.keys.files);
+        set!(key_terminal, "keys.terminal", g.keys.terminal);
         set!(key_assistant, "keys.assistant", g.keys.assistant);
         set!(key_focus_bar, "keys.focus_bar", g.keys.focus_bar);
         set!(key_focus_dock, "keys.focus_dock", g.keys.focus_dock);
@@ -1345,6 +1349,7 @@ impl Settings {
             ("expose", &self.key_expose),
             ("characters", &self.key_characters),
             ("files", &self.key_files),
+            ("terminal", &self.key_terminal),
             ("assistant", &self.key_assistant),
             ("focus_bar", &self.key_focus_bar),
             ("focus_dock", &self.key_focus_dock),

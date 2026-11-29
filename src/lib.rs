@@ -180,6 +180,8 @@ Commandes :
   reveal <chemin>   Afficher dans le dossier : le gestionnaire de fichiers choisi ouvre le dossier, le fichier sélectionné
   files             ouvre les fichiers : HyprFiles (hyprdesk-scout), sinon le gestionnaire choisi
                     dans Réglages → Applications (raccourci keys.files, SUPER + E)
+  term              ouvre un terminal : celui choisi dans Réglages → Applications
+                    (HyprTerm, kitty… ; raccourci keys.terminal, SUPER + Return)
   backup [status]   sauvegarde des données (restic) : état, destination, mot de passe au trousseau, minuteur
   backup init [--password-stdin] | run | schedule | snapshots
                     crée le dépôt ou s'y relie (mot de passe tiré au hasard, montré une fois), copie maintenant,
