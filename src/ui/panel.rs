@@ -865,6 +865,7 @@ impl App {
             k.keyboard_access.clone(),
             k.expose.clone(),
             k.characters.clone(),
+            k.files.clone(),
         ];
         self.panel = Some(p);
         let from = self

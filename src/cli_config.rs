@@ -688,6 +688,10 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.keys.characters.clone(),
         |s, v, c| { s.key_characters = Some(combo(v)?); Ok(()) },
         |s| s.key_characters = None;
+    "keys.files", "keys", "raccourci | none — ouvrir les fichiers : HyprFiles (hyprdesk-scout), sinon le gestionnaire choisi dans Réglages → Applications (SUPER + E, hyprdesk files)",
+        |c| c.general.keys.files.clone(),
+        |s, v, c| { s.key_files = Some(combo(v)?); Ok(()) },
+        |s| s.key_files = None;
     "keys.assistant", "keys", "raccourci | none — ouvrir ou refermer LYRA, l'assistant IA (hyprdesk assistant, SUPER + SHIFT + L)",
         |c| c.general.keys.assistant.clone(),
         |s, v, c| { s.key_assistant = Some(combo(v)?); Ok(()) },
@@ -3097,6 +3101,15 @@ mod tests {
             run_s(&p, &["get", "keys.characters"]).unwrap(),
             "SUPER + CTRL + Space"
         );
+        // Les fichiers (MLG-441) : SUPER + E ouvre HyprFiles ; réglé, coupé.
+        assert_eq!(run_s(&p, &["get", "keys.files"]).unwrap(), "SUPER + E");
+        run_s(&p, &["set", "keys.files", "SUPER", "+", "SHIFT", "+", "E"]).unwrap();
+        assert_eq!(
+            run_s(&p, &["get", "keys.files"]).unwrap(),
+            "SUPER + SHIFT + E"
+        );
+        run_s(&p, &["set", "keys.files", "none"]).unwrap();
+        assert!(run_s(&p, &["get", "keys.files"]).unwrap().is_empty());
         // Accès clavier complet (HIG ENT-01) : Control-F1, activé par défaut.
         assert_eq!(
             run_s(&p, &["get", "keys.keyboard_access"]).unwrap(),

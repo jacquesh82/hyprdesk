@@ -431,6 +431,15 @@ Hyprland, une classe d'application rassemble souvent plusieurs processus :
 ils sont tous tués, d'où le nombre. Le raccourci se règle dans
 **Réglages → Raccourcis** (`keys.force_quit`), dans tous les modes du bureau.
 
+**Ouvrir les fichiers.** `SUPER + E` ouvre HyprFiles (`hyprdesk-scout`), dans
+tous les modes du bureau (`hyprdesk files` en ligne de commande). Sans
+HyprFiles, c'est le gestionnaire choisi dans **Réglages → Applications** qui
+s'ouvre, et `hyprdesk doctor` le dit. Le raccourci se règle dans
+**Réglages → Raccourcis** (`keys.files`, `none` le coupe). Si `hyprland.lua`
+ou un fichier qu'il charge (`binds.lua`) lie déjà `SUPER + E`, `hyprdesk
+hyprland-check` le signale comme doublon, et `hyprdesk hyprland-fix
+binds.lua:<ligne>` met la ligne en commentaire.
+
 ### Lecteur d'écran (Orca)
 
 hyprdesk décrit ses surfaces à un lecteur d'écran par le bus d'accessibilité

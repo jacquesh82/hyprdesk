@@ -421,6 +421,15 @@ often gathers several processes: they are all killed, hence the number. The
 shortcut is set in **Settings → Shortcuts** (`keys.force_quit`), in every
 desktop mode.
 
+**Open files.** `SUPER + E` opens HyprFiles (`hyprdesk-scout`), in every
+desktop mode (`hyprdesk files` from the command line). Without HyprFiles, the
+file manager chosen in **Settings → Applications** opens instead, and
+`hyprdesk doctor` says so. The shortcut is set in **Settings → Shortcuts**
+(`keys.files`, `none` turns it off). If `hyprland.lua` or a file it loads
+(`binds.lua`) already binds `SUPER + E`, `hyprdesk hyprland-check` reports it
+as a duplicate, and `hyprdesk hyprland-fix binds.lua:<line>` comments the
+line out.
+
 ### Screen reader (Orca)
 
 hyprdesk describes its surfaces to a screen reader over the accessibility bus

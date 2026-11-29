@@ -2167,6 +2167,22 @@ fn main() -> ExitCode {
                 }
             }
         }
+        // Les fichiers (MLG-441, raccourci keys.files) : HyprFiles, sinon le
+        // gestionnaire choisi dans Réglages → Applications.
+        "files" if args.len() == 1 => {
+            let g = config::lua::load_settings_only(&config_path)
+                .map(|c| c.general)
+                .unwrap_or_default();
+            let command =
+                || apps::role("files").and_then(|r| apps::command(r, &g.apps, &g.terminal));
+            match hyprdesk::filemanager::open_files(&g.apps, command) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{}", hyprdesk::tr!("hyprdesk : {e}", e = e));
+                    ExitCode::FAILURE
+                }
+            }
+        }
         "desktop-context" if args.len() <= 2 => {
             let result = (|| -> anyhow::Result<()> {
                 let config = config::lua::load_file(&config_path)

@@ -25,6 +25,16 @@ and this project adheres to
   choice in the portal preferences is kept. `hyprdesk doctor` has an
   "Application printing" line with the state of CUPS, and the portal is not
   restarted while a print job is being sent.
+- **SUPER + E opens HyprFiles** (MLG-441): a new default shortcut,
+  `keys.files`, opens HyprFiles (`hyprdesk-scout`) in every desktop mode
+  (`hyprdesk files`). Without HyprFiles, the file manager chosen in
+  Settings → Applications opens instead, and `hyprdesk doctor` and
+  Settings → Applications say so. It is set in Settings → Shortcuts or with
+  `hyprdesk config set keys.files <combo|none>`, with the usual conflict
+  detection. A `SUPER + E` already bound in `hyprland.lua` or a file it loads
+  (`binds.lua`) is reported by `hyprdesk hyprland-check` as a duplicate of
+  hyprdesk's shortcut, and `hyprdesk hyprland-fix binds.lua:<line>` comments
+  it out, after a check by Hyprland.
 - **Global shortcuts for apps, bound by hyprdesk** (MLG-431): the
   `hyprdesk-portal` host now serves the portal's GlobalShortcuts interface
   (version 2). When an app (OBS, Discord, a music player, a browser…) asks
