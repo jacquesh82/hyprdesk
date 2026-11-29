@@ -496,7 +496,13 @@ mod tests {
         assert!(out.contains("foreground               #f2f4fc"), "{out}");
         assert!(out.contains("background               #171b27"), "{out}");
         assert!(out.contains("selection_background     #a69cff"), "{out}");
-        assert_eq!(out.lines().filter(|l| l.starts_with("color")).count(), 4);
+        // MLG-446 : les 16 couleurs ANSI, rouge = danger.
+        assert_eq!(out.lines().filter(|l| l.starts_with("color")).count(), 16);
+        let danger = super::super::color::fmt(r.palette["danger"], Fmt::Hex);
+        assert!(
+            out.contains(&format!("color1                   {danger}")),
+            "{out}"
+        );
     }
 
     #[test]
