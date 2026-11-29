@@ -286,6 +286,9 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "video-display" => {
             r#"<rect x="2" y="5" width="12" height="9" rx="2"/><rect x="16" y="3" width="6" height="12" rx="1.5"/><path d="M6 19h4M8 14v5"/>"#
         }
+        "utilities-terminal" => {
+            r#"<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6.5 9 3 3-3 3m6 0h5"/>"#
+        }
         "workspace-switcher" => {
             r#"<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><path d="M14 17h6m-3-3v6"/>"#
         }

@@ -288,6 +288,7 @@ pub struct State {
     pub modules_edit: bool,
     /// Tuile Notes : échec du dernier lancement.
     pub notes_error: Option<String>,
+    pub terminal_error: Option<String>,
     /// Tuile Météo : dernier bulletin, dernière erreur de lecture, dernier
     /// relevé demandé ; premier relevé reçu (avant : « Lecture… »).
     pub meteo: Option<crate::panorama::modules::meteo::Weather>,
@@ -386,8 +387,11 @@ pub enum PMsg {
     SideModule(String),
     /// Zone d'accueil : fenêtre (adresse) à ramener.
     SideWindow(String),
+    /// Tuile Terminal sur un écran, puis adresse de la nouvelle fenêtre.
+    TerminalOpen(String),
+    TerminalReady(Instant, Result<String, String>),
     /// Fenêtre ramenée, ou pourquoi elle ne l'a pas été.
-    SideTaken(Result<crate::panorama::guest::Guest, String>),
+    SideTaken(Instant, bool, Result<crate::panorama::guest::Guest, String>),
     /// Fin d'une pose ou d'une restitution de la fenêtre invitée.
     SideDone(Result<(), String>),
     /// Préréglage de la zone d'accueil (rang 0 à 4) : appuyé (true) ou relâché.
@@ -1800,7 +1804,9 @@ impl App {
             m @ (PMsg::Side(_)
             | PMsg::SideModule(_)
             | PMsg::SideWindow(_)
-            | PMsg::SideTaken(_)
+            | PMsg::TerminalOpen(_)
+            | PMsg::TerminalReady(..)
+            | PMsg::SideTaken(..)
             | PMsg::SideDone(_)
             | PMsg::SidePreset(..)
             | PMsg::SideHold(..)
@@ -1833,7 +1839,9 @@ impl App {
             | PMsg::VideoClose
             | PMsg::CastCard(_)) => self.panorama_panes_update(m),
             PMsg::PreviewAt(at) => {
-                self.panorama.preview_at = at;
+                if self.panorama.preview.is_some() && at.is_some() {
+                    self.panorama.preview_at = at;
+                }
                 Task::none()
             }
             PMsg::Detected(screens, touch) => {
@@ -2037,9 +2045,8 @@ impl App {
                         ),
                     ]);
                 }
-                // Vidéo posée dans l'aperçu : la fenêtre suit la sienne.
-                // (dès l'ouverture : la position est connue quand elle apparaît).
-                let follow = if self.panorama.preview.is_some() && self.panorama.video.is_some() {
+                // Les fenêtres accueillies suivent la position de l'aperçu.
+                let follow = if self.panorama.preview.is_some() {
                     Task::perform(
                         async {
                             tokio::task::spawn_blocking(|| {
@@ -2425,6 +2432,7 @@ impl App {
             .unwrap_or((1920, 1080));
         let ((w, h), scale) = preview_fit(size, screen);
         let win = Id::unique();
+        self.panorama.preview_at = None;
         self.panorama.preview = Some(Preview {
             win,
             virtual_size: size,

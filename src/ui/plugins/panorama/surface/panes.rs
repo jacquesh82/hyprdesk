@@ -239,7 +239,21 @@ impl App {
                 target,
             };
         }
-        let panes = match self.panorama_layout_at(&s.key) {
+        let layout = self.panorama_layout_at(&s.key);
+        let player = matches!(c.design.shortcut_profile.as_str(), "video" | "audio");
+        if let Some(sp) = &self.panorama.split
+            && sp
+                .terminal_screen
+                .as_ref()
+                .map_or(layout == Layout::Dashboard && player, |key| key == &s.key)
+        {
+            return Geo {
+                panes: self.panorama_side_panes(s, sp),
+                header: target,
+                target,
+            };
+        }
+        let panes = match layout {
             // Pages : leur composition ; un seul widget sur tout l'écran
             // garde l'écran entier. La veille passe à l'horloge.
             Layout::Single => match self.panorama_page_at(&s.key) {
@@ -251,15 +265,6 @@ impl App {
                 None => full("clock"),
             },
             Layout::Dashboard => {
-                let player = matches!(c.design.shortcut_profile.as_str(), "video" | "audio");
-                // Côte à côte : le média et la zone d'accueil.
-                if player && let Some(sp) = &self.panorama.split {
-                    return Geo {
-                        panes: self.panorama_side_panes(s, sp),
-                        header: target,
-                        target,
-                    };
-                }
                 let mut panes = map(&c.design.active_tiles(s.w, s.h), player);
                 self.panorama_embed_media(&mut panes);
                 panes
@@ -329,17 +334,22 @@ impl App {
 
     /// Trous de la surface (zone de la fenêtre vidéo posée, et celle de la
     /// fenêtre ramenée dans la zone d'accueil du côte à côte).
-    fn panorama_holes(&self, geo: &Geo) -> Vec<Rect> {
+    fn panorama_surface_holes(&self, s: &Surf, geo: &Geo) -> Vec<Rect> {
         let mut holes = Vec::new();
-        if self
-            .panorama
-            .video
-            .as_ref()
-            .is_some_and(|v| v.address.is_some())
+        if self.panorama_video_host() == Some(s.id)
+            && self
+                .panorama
+                .video
+                .as_ref()
+                .is_some_and(|v| v.address.is_some())
         {
             holes.extend(geo.video_pane().map(|p| geo.content(p)));
         }
-        if self.panorama_side_hosting() {
+        if self.panorama_side_hosting()
+            && self
+                .panorama_aside_location()
+                .is_some_and(|(id, _)| id == s.id)
+        {
             holes.extend(
                 geo.panes
                     .iter()
@@ -378,14 +388,6 @@ impl App {
             over_content: c.scope != "background",
             fade: Duration::from_millis(u64::from(c.fade)),
             hover: c.hover_factor(),
-        }
-    }
-
-    fn panorama_surface_holes(&self, s: &Surf, geo: &Geo) -> Vec<Rect> {
-        if self.panorama_video_host() == Some(s.id) {
-            self.panorama_holes(geo)
-        } else {
-            Vec::new()
         }
     }
 
@@ -1958,7 +1960,7 @@ impl App {
             })
             .collect();
         let paged = |content| self.panorama_paged(&s.key, axis, content, yields.clone());
-        if lay == Layout::Dashboard {
+        if lay == Layout::Dashboard || geo.panes.iter().any(|p| p.widget == "aside") {
             return fx::stage(paged(self.panorama_dashboard(&s, &geo, video_at)), scene);
         }
         // Page composée de plusieurs zones : rendue comme la composition.
@@ -2144,6 +2146,7 @@ impl App {
             "modules" => self.panorama_modules(&s.key, iced::Size::new(content.w, content.h)),
             "voice" => self.panorama_voice_module(iced::Size::new(content.w, content.h)),
             "notes" => self.panorama_notes(iced::Size::new(content.w, content.h)),
+            "terminal" => self.panorama_terminal(&s.key, iced::Size::new(content.w, content.h)),
             "meteo" => self.panorama_meteo(iced::Size::new(content.w, content.h)),
             "updates" => self.panorama_updates(iced::Size::new(content.w, content.h)),
             "aside" => self.panorama_aside(&s.key, iced::Size::new(content.w, content.h)),

@@ -44,6 +44,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("notes", "Notes"),
     ("voice", "LYRA vocale"),
     ("meteo", "Météo"),
+    ("terminal", "Terminal"),
 ];
 
 /// Libellé d'une page (« Page » si elle est inconnue).
