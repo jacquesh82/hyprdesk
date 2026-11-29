@@ -273,8 +273,26 @@ pub enum QlMsg {
     SendToPhone(String, String),
 }
 
+/// Dossier personnel montré par l'aperçu (`hyprdesk preview`) : son dossier
+/// de démonstration, posé une fois au lancement, pour qu'une capture ne
+/// montre aucun chemin du poste (MLG-457). Ailleurs, jamais posé.
+static SHOWN_HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub(super) fn show_home_as(home: PathBuf) {
+    let _ = SHOWN_HOME.set(home);
+}
+
+/// Le dossier personnel tel que l'interface le montre : `$HOME`, ou celui de
+/// l'aperçu.
+pub(super) fn shown_home() -> Option<PathBuf> {
+    SHOWN_HOME
+        .get()
+        .cloned()
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+}
+
 pub(super) fn tilde(p: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = shown_home();
     match home.as_deref().and_then(|h| p.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),

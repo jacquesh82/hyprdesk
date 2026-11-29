@@ -300,7 +300,7 @@ impl std::fmt::Display for OptItem {
 }
 
 fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/".into()))
+    super::quicklook::shown_home().unwrap_or_else(|| "/".into())
 }
 
 /// Les emplacements de la barre latérale : dossier personnel, Récents, les
@@ -2547,18 +2547,12 @@ impl App {
         &mut self,
         req: Request,
         at: PathBuf,
+        bookmarks: &str,
         confirm: bool,
         choisi: Option<PathBuf>,
     ) {
-        let home = home();
-        let roots = crate::filedialog::Roots::from_env();
-        let places = places(
-            &home,
-            &std::fs::read_to_string(roots.gtk_bookmarks()).unwrap_or_default(),
-            "",
-            "",
-            Path::is_dir,
-        );
+        // Les signets viennent de l'aperçu, jamais du poste.
+        let places = places(&home(), bookmarks, "", "", Path::is_dir);
         let mut f = FileChooser::new(Id::unique(), 0, req, Responder::detached(), places);
         f.opening = Fade {
             from: 1.0,
