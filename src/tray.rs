@@ -24,18 +24,42 @@ async fn bus() -> zbus::Result<&'static zbus::Connection> {
     .await
 }
 
-/// La barre montre la zone de notification (un hôte est là).
+/// La barre montre la zone de notification (un hôte est là) : lu par la
+/// propriété `IsStatusNotifierHostRegistered`, posé par [`serve`].
 static HOST: AtomicBool = AtomicBool::new(false);
-/// Le démon a demandé le nom du watcher (une fois).
-static SERVED: AtomicBool = AtomicBool::new(false);
 
-/// Le démon doit-il (re)passer par [`serve`] : premier appel, ou la barre
-/// vient de prendre ou de perdre la zone de notification. Retient l'état
-/// aussitôt, pour qu'un seul appel parte.
-pub fn sync_needed(host: bool) -> bool {
-    let first = !SERVED.swap(true, Ordering::Relaxed);
-    let changed = HOST.swap(host, Ordering::Relaxed) != host;
-    first || changed
+/// Ce que le démon a déjà fait du watcher : nom demandé, hôte annoncé.
+/// Tenu par l'interface du démon (un par processus), hors des relevés des
+/// modules : le nom est demandé au démarrage, verrou ou écrans éteints
+/// compris (MLG-440), et l'hôte suit la barre à chaque relevé.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Suivi {
+    demandé: bool,
+    hôte: bool,
+}
+
+impl Suivi {
+    /// Le démon doit-il (re)passer par [`serve`], et avec quel hôte :
+    /// premier appel (le nom n'a pas encore été demandé), ou la barre vient
+    /// de prendre ou de perdre la zone de notification. Retient l'état
+    /// aussitôt, pour qu'un seul appel parte.
+    pub fn à_servir(&mut self, host: bool) -> Option<bool> {
+        let premier = !self.demandé;
+        let changé = self.hôte != host;
+        self.demandé = true;
+        self.hôte = host;
+        (premier || changé).then_some(host)
+    }
+
+    /// Le nom du watcher a été demandé.
+    pub fn demandé(&self) -> bool {
+        self.demandé
+    }
+
+    /// Dernier état de l'hôte annoncé.
+    pub fn hôte(&self) -> bool {
+        self.hôte
+    }
 }
 
 /// Le watcher `org.kde.StatusNotifierWatcher` tenu par le démon, que la
@@ -44,6 +68,7 @@ pub fn sync_needed(host: bool) -> bool {
 /// s'il est libre (un watcher externe reste maître). `host` : la barre
 /// montre la zone ; son arrivée est annoncée (`StatusNotifierHostRegistered`).
 pub async fn serve(host: bool) {
+    HOST.store(host, Ordering::Relaxed);
     let Ok(conn) = bus().await else {
         return;
     };
@@ -755,6 +780,22 @@ pub async fn clicked(conn: &zbus::Connection, bus_name: &str, menu_path: &str, i
 
 #[cfg(test)]
 mod tests {
+    /// Le nom du watcher est demandé au premier appel, barre ou non
+    /// (MLG-440) ; ensuite, seul un changement de l'hôte rappelle `serve`.
+    #[test]
+    fn watcher_demandé_une_fois_hôte_suivi() {
+        let mut s = Suivi::default();
+        assert!(!s.demandé());
+        assert_eq!(s.à_servir(false), Some(false), "démarrage sans barre");
+        assert!(s.demandé());
+        assert_eq!(s.à_servir(false), None);
+        assert_eq!(s.à_servir(true), Some(true), "la barre prend la zone");
+        assert_eq!(s.à_servir(true), None);
+        assert_eq!(s.à_servir(false), Some(false), "la barre la quitte");
+        let mut d = Suivi::default();
+        assert_eq!(d.à_servir(true), Some(true), "démarrage avec la barre");
+        assert!(d.hôte());
+    }
 
     fn item(id: i32, label: &str) -> Node {
         Node {
@@ -806,14 +847,15 @@ mod tests {
     fn watcher_servi_puis_hote_selon_la_barre() {
         // Premier passage : le démon prend le watcher, sans hôte (barre sans
         // zone de notification) ; puis seulement quand la barre change.
-        assert!(sync_needed(false));
-        assert!(!HOST.load(Ordering::Relaxed));
-        assert!(!sync_needed(false));
-        assert!(sync_needed(true));
-        assert!(HOST.load(Ordering::Relaxed));
-        assert!(!sync_needed(true));
-        assert!(sync_needed(false));
-        assert!(!sync_needed(false));
+        let mut s = Suivi::default();
+        assert!(s.à_servir(false).is_some());
+        assert!(!s.hôte());
+        assert!(s.à_servir(false).is_none());
+        assert!(s.à_servir(true).is_some());
+        assert!(s.hôte());
+        assert!(s.à_servir(true).is_none());
+        assert!(s.à_servir(false).is_some());
+        assert!(s.à_servir(false).is_none());
     }
 
     #[test]
@@ -988,8 +1030,45 @@ mod tests {
     #[tokio::test]
     #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
     async fn native_watcher_lifecycle() {
-        assert!(items().await.is_empty());
+        // Démarrage du démon sans barre (verrou, écrans éteints, MLG-440) :
+        // `serve` prend le nom libre, sans hôte annoncé.
+        serve(false).await;
         let watcher = bus().await.unwrap();
+        let owner = |c: &'static zbus::Connection| async move {
+            c.call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "GetNameOwner",
+                &(WATCHER,),
+            )
+            .await
+            .ok()
+            .and_then(|r| r.body().deserialize::<String>().ok())
+        };
+        let host = |c: &'static zbus::Connection| async move {
+            let r = c
+                .call_method(
+                    Some(WATCHER),
+                    "/StatusNotifierWatcher",
+                    Some("org.freedesktop.DBus.Properties"),
+                    "Get",
+                    &(WATCHER, "IsStatusNotifierHostRegistered"),
+                )
+                .await
+                .unwrap();
+            bool::try_from(r.body().deserialize::<OwnedValue>().unwrap()).unwrap()
+        };
+        assert_eq!(
+            owner(watcher).await.as_deref(),
+            Some(watcher.unique_name().unwrap().as_str())
+        );
+        assert!(!host(watcher).await, "pas d'hôte sans la barre");
+        serve(true).await;
+        assert!(host(watcher).await, "l'hôte suit la barre");
+        serve(false).await;
+        assert!(!host(watcher).await);
+        assert!(items().await.is_empty());
         let app = zbus::Connection::session().await.unwrap();
         let name = app.unique_name().unwrap().to_string();
         app.call_method(

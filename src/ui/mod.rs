@@ -796,6 +796,9 @@ pub struct App {
     curve_name: String,
     /// Première synchronisation avec le moteur de thème faite.
     engine_synced: bool,
+    /// Watcher de la zone de notification : nom demandé, hôte annoncé
+    /// (MLG-440).
+    tray_suivi: crate::tray::Suivi,
 }
 
 /// Surfaces qu'un message peut changer (MLG-131, `iced_layershell::damage`) :
@@ -1153,7 +1156,7 @@ impl App {
     }
 
     fn boot_with(config_path: PathBuf, preview: bool) -> (Self, Task<Msg>) {
-        let app = App {
+        let mut app = App {
             lua: LuaHandle::spawn(),
             config_path,
             cfg: Arc::new(Config::default()),
@@ -1334,6 +1337,7 @@ impl App {
             preview,
             curve_name: String::new(),
             engine_synced: false,
+            tray_suivi: crate::tray::Suivi::default(),
         };
         let apps = Task::perform(
             async {
@@ -1343,7 +1347,10 @@ impl App {
             },
             Msg::Apps,
         );
-        let mut tasks = vec![app.load_config(), apps];
+        // Watcher de la zone de notification pris dès le démarrage, avant
+        // tout relevé : ni verrou ni écran éteint ne le retardent (MLG-440).
+        let tray = app.tray_sync();
+        let mut tasks = vec![tray, app.load_config(), apps];
         if !preview {
             tasks.push(app.read_follow_mouse());
         }
@@ -3655,12 +3662,30 @@ impl App {
         })
     }
 
+    /// Watcher de la zone de notification tenu par le démon, module de la
+    /// barre ou non (MLG-419) : demandé dès le démarrage, et suivi à chaque
+    /// relevé avant l'attente du verrou et des écrans éteints (MLG-440) ;
+    /// l'hôte suit la barre.
+    fn tray_sync(&mut self) -> Task<Msg> {
+        let shows_tray = self.bar_has(&config::BarItem::Tray);
+        match self.tray_suivi.à_servir(shows_tray) {
+            Some(host) if !self.preview => Task::perform(crate::tray::serve(host), |_| Msg::Noop),
+            _ => Task::none(),
+        }
+    }
+
     fn poll(&mut self) -> Task<Msg> {
+        self.poll_at(crate::lock::running())
+    }
+
+    /// Relevé périodique, `locked` : le verrou tourne.
+    fn poll_at(&mut self, locked: bool) -> Task<Msg> {
+        let tray = self.tray_sync();
         // Verrouillée ou écrans éteints : les relevés attendent (rien ne se
-        // voit), seul l'état du verrou est suivi (MLG-136).
-        self.locked = crate::lock::running();
+        // voit), seuls l'état du verrou et le watcher sont suivis (MLG-136).
+        self.locked = locked;
         if self.locked || (!self.monitors.is_empty() && self.monitors.iter().all(|m| m.dpms_off)) {
-            return Task::none();
+            return tray;
         }
         let refresh = self.refresh_tray_menu();
         // Minimaps vivantes (écran d'organisation, miniatures du sélecteur) :
@@ -3696,7 +3721,7 @@ impl App {
         } else {
             Task::none()
         };
-        Task::batch([refresh, fresh, geos, self.poll_widgets()])
+        Task::batch([tray, refresh, fresh, geos, self.poll_widgets()])
     }
 
     fn poll_widgets(&mut self) -> Task<Msg> {
@@ -3767,12 +3792,7 @@ impl App {
             }
             tasks.push(Task::perform(bar::read_light(known), Msg::LightValue));
         }
-        // Watcher de la zone de notification tenu par le démon, module de
-        // la barre ou non (MLG-419) ; l'hôte suit la barre.
         let shows_tray = self.bar_has(&config::BarItem::Tray);
-        if !self.preview && crate::tray::sync_needed(shows_tray) {
-            tasks.push(Task::perform(crate::tray::serve(shows_tray), |_| Msg::Noop));
-        }
         if shows_tray
             && !self.pending_widgets.contains("bar:tray")
             && self
@@ -7773,6 +7793,25 @@ mod regression_tests {
 
     fn app() -> App {
         App::boot_with(PathBuf::from("/tmp/hyprdesk-ui-test/config.lua"), true).0
+    }
+
+    /// Démon démarré pendant le verrou, écrans éteints (MLG-440) : le nom
+    /// du watcher est demandé au démarrage, et le relevé le suit encore
+    /// alors que les modules attendent la fin du verrou.
+    #[test]
+    fn watcher_pris_au_demarrage_meme_verrouille() {
+        let mut a = app();
+        assert!(a.tray_suivi.demandé(), "demandé au démarrage, sans relevé");
+        assert!(!a.tray_suivi.hôte(), "pas d'hôte sans barre");
+        a.test_mode(DesktopMode::FullDesktop);
+        a.monitors[0].dpms_off = true;
+        a.tray_suivi = crate::tray::Suivi::default();
+        let _ = a.poll_at(true);
+        assert!(a.locked);
+        assert!(
+            a.tray_suivi.demandé(),
+            "verrou simulé et écrans éteints : le relevé demande le watcher"
+        );
     }
 
     /// Apparence des icônes : `auto` suit la variante du thème, les autres
