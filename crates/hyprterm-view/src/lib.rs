@@ -26,8 +26,13 @@ use iced::{Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, 
 /// Taille d'une cellule en pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metrics {
+    /// Largeur de cellule, en pixels entiers.
     pub cell_width: f32,
+    /// Hauteur de cellule, en pixels entiers.
     pub cell_height: f32,
+    /// Taille de police de rendu : la taille demandée, ajustée pour que
+    /// l'avance d'un caractère tombe sur un nombre entier de pixels.
+    pub font_size: f32,
 }
 
 /// Nouvelle taille de la grille, à passer à l'écran et au pseudo-terminal.
@@ -55,7 +60,8 @@ impl Default for Appearance {
     fn default() -> Self {
         Appearance {
             font: Font::MONOSPACE,
-            size: 14.0,
+            // 12 pt à 96 ppp, comme le font_size 12 de kitty.
+            size: 16.0,
             line_height: 1.25,
             padding: 6.0,
             background_opacity: 1.0,
@@ -126,22 +132,32 @@ struct State {
 
 /// Mesure d'une cellule pour une police et une taille.
 pub fn measure(font: Font, size: f32, line_height: f32) -> Metrics {
-    let sample = "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
-    let p = <iced::Renderer as text::Renderer>::Paragraph::with_text(text::Text {
-        content: sample,
-        bounds: Size::new(f32::INFINITY, f32::INFINITY),
-        size: Pixels(size),
-        line_height: text::LineHeight::Relative(1.0),
-        font,
-        align_x: text::Alignment::Left,
-        align_y: iced::alignment::Vertical::Top,
-        shaping: text::Shaping::Basic,
-        wrapping: text::Wrapping::None,
-    });
-    let w = (p.min_width() / sample.len() as f32).max(1.0);
+    // Comme kitty, la cellule tombe sur des pixels entiers : chaque glyphe
+    // se pose sur la grille, sans flou ni espacement inégal. kitty recentre
+    // chaque glyphe dans sa cellule arrondie ; ici le texte passe par suites,
+    // donc la taille est ajustée pour que l'avance soit entière.
+    let advance = |size: f32| {
+        let sample = "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
+        let p = <iced::Renderer as text::Renderer>::Paragraph::with_text(text::Text {
+            content: sample,
+            bounds: Size::new(f32::INFINITY, f32::INFINITY),
+            size: Pixels(size),
+            line_height: text::LineHeight::Relative(1.0),
+            font,
+            align_x: text::Alignment::Left,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: text::Shaping::Basic,
+            wrapping: text::Wrapping::None,
+        });
+        (p.min_width() / sample.len() as f32).max(0.1)
+    };
+    let w = advance(size);
+    let cell_width = w.round().max(1.0);
+    let font_size = size * cell_width / w;
     Metrics {
-        cell_width: w,
-        cell_height: (size * line_height).ceil().max(1.0),
+        cell_width,
+        cell_height: (font_size * line_height).round().max(1.0),
+        font_size,
     }
 }
 
@@ -506,7 +522,7 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
                     text::Text {
                         content: run.clone(),
                         bounds: Size::new(width + cw, ch),
-                        size: Pixels(self.appearance.size),
+                        size: Pixels(m.font_size),
                         line_height: text::LineHeight::Absolute(Pixels(ch)),
                         font,
                         align_x: text::Alignment::Left,
@@ -616,7 +632,7 @@ impl<'a, Message> TerminalView<'a, Message> {
                         text::Text {
                             content: t,
                             bounds: Size::new(width * cw + cw, ch),
-                            size: Pixels(self.appearance.size),
+                            size: Pixels(m.font_size),
                             line_height: text::LineHeight::Absolute(Pixels(ch)),
                             font: self.appearance.font,
                             align_x: text::Alignment::Left,
