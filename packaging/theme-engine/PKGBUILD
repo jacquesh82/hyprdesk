@@ -1,0 +1,33 @@
+# Build this file from a Hyprdesk source checkout or pass HYPRDESK_SOURCE to
+# makepkg (MLG-461 : moteur de thème, sans le démon hyprdesk).
+pkgname=hyprdesk-theme-engine
+pkgver=0.2.1
+pkgrel=1
+pkgdesc='hyprdesk theme engine: packs, palettes and app theming from the command line'
+arch=('x86_64' 'aarch64')
+url='https://github.com/jacquesh82/hyprdesk'
+license=('GPL-3.0-or-later')
+depends=('glibc' 'gcc-libs')
+makedepends=('cargo' 'git' 'pkgconf')
+optdepends=('glib2: gsettings, hot reload of GTK settings' 'hyprland: hot reload of Hyprland colors')
+# Le paquet hyprdesk le contient déjà : jamais les deux côte à côte.
+conflicts=('hyprdesk')
+# Sans LTO, comme packaging/arch/PKGBUILD (Lua compilée par mlua).
+options=('!lto')
+
+_source="${HYPRDESK_SOURCE:-$startdir/../..}"
+
+prepare() {
+    cd "$_source"
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+    cd "$_source"
+    cargo build --frozen --release --bin hyprdesk-theme-engine --target-dir "$srcdir/target"
+}
+
+package() {
+    cd "$_source"
+    bash packaging/theme-engine/install.sh --prefix "$pkgdir/usr" --binary "$srcdir/target/release/hyprdesk-theme-engine" --no-deps
+}

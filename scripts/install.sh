@@ -385,12 +385,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     # Pile PAM du verrouillage, que le paquet pose sinon (postinstall.sh) :
     # sans elle, hyprdesk se replie sur « login ». Jamais écrasée.
     if [[ ! -e /etc/pam.d/hyprdesk-lock ]]; then
-        PAM_LOCK_SRC=""
-        if [[ -f /etc/pam.d/system-auth ]]; then
-            PAM_LOCK_SRC=packaging/pam/hyprdesk-lock.system-auth
-        elif [[ -f /etc/pam.d/common-auth && -f /etc/pam.d/common-account ]]; then
-            PAM_LOCK_SRC=packaging/pam/hyprdesk-lock.common-auth
-        fi
+        PAM_LOCK_SRC="$(hyprdesk_lock_pam_source)"
         if [[ -n "$PAM_LOCK_SRC" ]] \
             && hd_sudo_ready "$(t "poser la pile PAM du verrouillage" "install the lock screen PAM stack")" \
             && hd_run "$(t "pile PAM du verrouillage" "lock screen PAM stack") (/etc/pam.d/hyprdesk-lock)" \
@@ -975,6 +970,13 @@ if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
 fi
 # Surcharges locales (relance, environnement…) : jamais écrasées ici.
 mkdir -p "$UNIT_DIR/hyprdesk.service.d"
+# Agent polkit posé seul avant (packaging/polkit, MLG-461) : le démon tient
+# désormais l'agent, son service s'efface, jamais deux agents à la fois.
+if [[ -f "$UNIT_DIR/hyprdesk-polkit.service" ]]; then
+    systemctl --user disable --now hyprdesk-polkit.service >/dev/null 2>&1 || true
+    rm -f "$UNIT_DIR/hyprdesk-polkit.service"
+    hd_note "$(t "agent polkit seul (hyprdesk-polkit.service) retiré : le démon le lance désormais" "standalone polkit agent (hyprdesk-polkit.service) removed: the daemon runs it from now on")"
+fi
 systemctl --user daemon-reload
 systemctl --user enable hyprdesk.service >/dev/null 2>&1
 hd_ok "$(t "service installé et activé" "service installed and enabled")"

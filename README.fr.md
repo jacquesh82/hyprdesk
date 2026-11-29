@@ -289,6 +289,25 @@ traitent tous de la même façon, et le bilan d'installation vérifie chacun.
 `cargo build --release --locked -p hyprdesk-scout` pour `~/.local/bin`. Le
 paquet hyprdesk l'inclut déjà : les deux ne s'installent jamais côte à côte.
 
+**Les autres composants seuls** (MLG-461). Quatre autres binaires tournent
+sans le démon hyprdesk, chacun avec son `install.sh` et son `uninstall.sh`
+dans `packaging/<composant>/` : compilé depuis ce dépôt ou donné par
+`--binary`, avec `--bin-dir`, `--dry-run`, et ses dépendances prises dans la
+table ci-dessous (proposées comme le fait l'installation ; gestes root par
+`pkexec` ou `sudo`) :
+
+| Composant | Dossier | Sans le démon | Ce que pose le script |
+| --- | --- | --- | --- |
+| Verrouillage, `hyprdesk-lock` | [`packaging/lock/`](packaging/lock/) | oui : couleurs et fond par défaut (le `lock.json` du démon est absent) | le binaire, `/etc/pam.d/hyprdesk-lock` (jamais écrasé) ; affiche les lignes `hl.bind` et `hypridle` ; PKGBUILD |
+| Écran de connexion, `hyprdesk-greeter` | [`packaging/greeter/`](packaging/greeter/) | oui : greetd le lance avant toute session, et il ouvre n'importe quelle session | copies root dans `/usr/local/bin` de `hyprdesk-greeter` et de `hyprdesk`, qui ne sert que d'outil `greeter setup` (le démon n'est jamais lancé) ; greetd, `/etc/greetd`, PAM, la bascule au prochain démarrage (`--no-enable` la saute) |
+| Agent polkit, `hyprdesk-polkit` | [`packaging/polkit/`](packaging/polkit/) | oui, avec son propre service utilisateur (sinon le démon le supervise) | le binaire, `hyprdesk-polkit.service`, activé et démarré ; il s'efface quand `hyprdesk.service` est activé ; PKGBUILD |
+| Moteur de thème, `hyprdesk-theme-engine` | [`packaging/theme-engine/`](packaging/theme-engine/) | oui : une ligne de commande, sans Lua ni iced | le binaire seul ; PKGBUILD |
+| Portail, `hyprdesk-portal` | — | pas encore : son dialogue de fichiers et le fond d'écran passent par le démon | aucun : autonome après MLG-462, script livré avec lui |
+
+Le paquet hyprdesk installé, les scripts s'arrêtent : il fournit déjà ces
+binaires. `scripts/install.sh` installe tout comme avant, et reprend un
+agent polkit seul posé auparavant.
+
 Les **dépendances facultatives** viennent d'une seule table,
 [`packaging/dependances.tsv`](packaging/dependances.tsv) : une ligne par
 programme, avec la fonction qu'il sert et son paquet sur chaque

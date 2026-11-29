@@ -94,6 +94,19 @@ hyprdesk_root() {
     fi
 }
 
+# Pile PAM du verrouillage (MLG-153), /etc/pam.d/hyprdesk-lock : celle du
+# dépôt qui suit la pile du système (system-auth : Arch, Fedora ;
+# common-auth et common-account : Debian, Ubuntu, openSUSE). Rien : aucune
+# ne convient, le verrou se replie sur « login ». Lue par install.sh
+# (compilation) et packaging/lock/install.sh (MLG-461).
+hyprdesk_lock_pam_source() {
+    if [[ -f /etc/pam.d/system-auth ]]; then
+        echo packaging/pam/hyprdesk-lock.system-auth
+    elif [[ -f /etc/pam.d/common-auth && -f /etc/pam.d/common-account ]]; then
+        echo packaging/pam/hyprdesk-lock.common-auth
+    fi
+}
+
 # Session « hyprdesk » (MLG-381) : la copie système comparée à celle du dépôt,
 # assets/hyprdesk.desktop. Une copie d'avant (Exec=Hyprland, sans le veilleur
 # start-hyprland : avertissement au démarrage de Hyprland 0.57, MLG-459) est
@@ -300,6 +313,9 @@ hyprdesk_pkg_pick() {
 # absentes, une par ligne : nom, paquet de la table pour ce gestionnaire
 # (a|b possible), fonction dans la langue des messages, séparés par des
 # tabulations. Celles qui sont sans objet ici (« - ») ne sont pas dites.
+# HYPRDESK_DEPS_ONLY="<nom> <nom>…" : seulement ces lignes de la table,
+# requises comme facultatives (installation d'un composant autonome,
+# packaging/composant.sh, MLG-461).
 hyprdesk_optdeps_missing() {
     local pm="${1-$(hyprdesk_pm)}" col name role probe fr en pkg line
     local -a c=()
@@ -307,7 +323,11 @@ hyprdesk_optdeps_missing() {
     while IFS= read -r line; do
         IFS=$'\t' read -r -a c <<< "$line"
         name="${c[0]}" role="${c[1]}" probe="${c[2]}" pkg="${c[$((col - 1))]}" fr="${c[7]}" en="${c[8]}"
-        [[ "$role" == facultatif && "$pkg" != - ]] || continue
+        if [[ -n "${HYPRDESK_DEPS_ONLY:-}" ]]; then
+            [[ " $HYPRDESK_DEPS_ONLY " == *" $name "* && ( "$role" == facultatif || "$role" == requis ) && "$pkg" != - ]] || continue
+        else
+            [[ "$role" == facultatif && "$pkg" != - ]] || continue
+        fi
         hyprdesk_probe "$probe" && continue
         printf '%s\t%s\t%s\n' "$name" "$pkg" "$(hyprdesk_t "$fr" "$en")"
     done < <(hyprdesk_deps_rows)
@@ -599,9 +619,11 @@ hyprdesk_rustup_init() {
 hyprdesk_deps() {
     local dry=0
     [ "${1:-}" = "--dry-run" ] && dry=1
+    local hyp="Hyprland ${HYPRDESK_HYPRLAND_MIN:-0.57}+, "
+    [ "${HYPRDESK_DEPS_NO_HYPRLAND:-0}" = 1 ] && hyp=""
     hd_step "📦" "Prérequis de construction" "Build prerequisites" \
-        "Paquets système, Hyprland ${HYPRDESK_HYPRLAND_MIN:-0.57}+, Rust récente : seul ce qui manque est installé." \
-        "System packages, Hyprland ${HYPRDESK_HYPRLAND_MIN:-0.57}+, recent Rust: only what is missing gets installed."
+        "Paquets système, ${hyp}Rust récente : seul ce qui manque est installé." \
+        "System packages, ${hyp}recent Rust: only what is missing gets installed."
     HD_HINT="$(hyprdesk_t "un prérequis n'a pas pu s'installer : vérifiez la connexion et le gestionnaire de paquets, ou installez-le à la main puis relancez avec --no-deps" \
                          "a prerequisite could not be installed: check the connection and the package manager, or install it by hand and run again with --no-deps")"
     if [ "${HYPRDESK_NO_DEPS:-0}" = 1 ]; then
@@ -637,10 +659,14 @@ hyprdesk_deps() {
     # -- Hyprland -------------------------------------------------------------------
     # 0.57 au moins (API Lua) : en 0.56, hyprdesk le ferait planter en posant ses
     # raccourcis. Mis à jour par la distribution ; la session en cours garde
-    # l'ancien jusqu'à la reconnexion.
+    # l'ancien jusqu'à la reconnexion. Un composant autonome qui ne demande
+    # pas le démon (packaging/composant.sh) saute ce contrôle :
+    # HYPRDESK_DEPS_NO_HYPRLAND=1.
     local hmin="${HYPRDESK_HYPRLAND_MIN:-0.57}" hnow=""
     hnow="$(hyprdesk_hyprland_installed || true)"
-    if [ -n "$hnow" ] && hyprdesk_version_ge "$hnow" "$hmin"; then
+    if [ "${HYPRDESK_DEPS_NO_HYPRLAND:-0}" = 1 ]; then
+        :
+    elif [ -n "$hnow" ] && hyprdesk_version_ge "$hnow" "$hmin"; then
         hd_ok "Hyprland $hnow (≥ $hmin)"
     elif [ -n "$pm" ]; then
         hd_warn "$(hyprdesk_t "Hyprland ${hnow:-absent} : $hmin ou plus est requis" "Hyprland ${hnow:-missing}: $hmin or newer is required")"

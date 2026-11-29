@@ -10,6 +10,23 @@ and this project adheres to
 
 ### Added
 
+- **Components installed alone** (MLG-461): the lock screen, the login
+  screen, the polkit agent and the theme engine each get an `install.sh` and
+  an `uninstall.sh` in `packaging/<component>/`, on the HyprFiles model, to
+  run them without the hyprdesk desktop or its daemon. Each builds its
+  binary (or takes one with `--binary`), places it (`--bin-dir`), offers the
+  dependencies it needs from `packaging/dependances.tsv`, and does its root
+  steps through `pkexec` or `sudo`; `--dry-run` shows everything without
+  changing anything. The lock screen sets `/etc/pam.d/hyprdesk-lock` up; the
+  login screen sets greetd up with `hyprdesk greeter setup` (the `hyprdesk`
+  binary comes along in `/usr/local/bin` as its setup tool, the daemon is
+  never started); the polkit agent gets its own user service, which steps
+  aside when hyprdesk itself is installed. The lock screen, polkit agent and
+  theme engine also have a PKGBUILD. The portal is not standalone yet (its
+  file dialog goes through the daemon): its script comes with MLG-462. The
+  full install is unchanged, and takes over a standalone polkit agent.
+  `scripts/verify.sh` checks the scripts (`bash -n`, shellcheck) and dry-runs
+  each of them (`scripts/verifier-composants.sh`).
 - **Your own shortcuts** (MLG-445): Settings → Shortcuts gets an **Add a
   shortcut** button (also found by the Settings search). It captures a key
   combination, then opens an application (searched by name, keyword or
