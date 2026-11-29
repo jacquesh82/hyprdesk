@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use ignore::{DirEntry, WalkBuilder, WalkState};
 use regex::RegexSet;
 
-use crate::fileindex::IndexConfig;
-use crate::fileindex::index::{EntryMeta, KIND_DIR, KIND_FILE, KIND_LINK};
+use crate::IndexConfig;
+use crate::index::{EntryMeta, KIND_DIR, KIND_FILE, KIND_LINK};
 
 /// Filtres d'indexation appliqués pendant le parcours et à la veille :
 /// noms exclus (composants exacts), expressions régulières sur le chemin
@@ -37,7 +37,7 @@ pub struct Filtres {
     pub chemins_exclus: Vec<PathBuf>,
     /// Profil de consommation (`index.resources`) : fils et rythme des
     /// parcours (scan et pose de la veille).
-    pub ressources: crate::fileindex::Ressources,
+    pub ressources: crate::Ressources,
 }
 
 impl Filtres {
@@ -58,9 +58,9 @@ impl Filtres {
             cat_excl: config
                 .exclude_cat
                 .iter()
-                .filter_map(|n| crate::fileindex::index::categorie_code(n))
+                .filter_map(|n| crate::index::categorie_code(n))
                 .collect(),
-            chemins_exclus: vec![crate::fileindex::store::snapshot_dir()],
+            chemins_exclus: vec![crate::store::snapshot_dir()],
             ressources: config.ressources,
         }
     }
@@ -145,11 +145,7 @@ pub fn parcours(root: &Path, filtres: Arc<Filtres>, dossiers_seuls: bool) -> Wal
             }
             // parcours de la veille : magasins de paquets et profils
             // d'applications indexés mais pas veillés
-            if dossiers_seuls
-                && e.file_name()
-                    .to_str()
-                    .is_some_and(crate::fileindex::watch::non_veille)
-            {
+            if dossiers_seuls && e.file_name().to_str().is_some_and(crate::watch::non_veille) {
                 return false;
             }
             !ecarte(e, &filtres)
@@ -214,7 +210,7 @@ pub fn scan_volume(
             let errors = errors.clone();
             let prog = progress.clone();
             let filtres = filtres.clone();
-            let mut rythme = crate::fileindex::ressources::Rythme::new(filtres.ressources);
+            let mut rythme = crate::ressources::Rythme::new(filtres.ressources);
             Box::new(move |res: Result<DirEntry, ignore::Error>| match res {
                 Ok(e) => {
                     rythme.tic();
@@ -398,7 +394,7 @@ mod tests {
         std::fs::write(base.join("node_modules").join("gros.js"), b"x").expect("write");
 
         let filtres = Filtres {
-            excludes: crate::fileindex::DEFAULT_EXCLUDES
+            excludes: crate::DEFAULT_EXCLUDES
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
@@ -452,7 +448,7 @@ mod tests {
     #[test]
     fn filtre_de_chemin_comme_le_parcours() {
         let filtres = Filtres {
-            excludes: crate::fileindex::DEFAULT_EXCLUDES
+            excludes: crate::DEFAULT_EXCLUDES
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
@@ -491,7 +487,7 @@ mod tests {
             roots: vec![],
             ..Default::default()
         });
-        let dir = crate::fileindex::store::snapshot_dir();
+        let dir = crate::store::snapshot_dir();
         assert!(f.chemins_exclus.contains(&dir));
         assert!(f.ecarte_chemin(Path::new("/"), &dir.join("snapshot.tmp"), Some(true)));
         assert!(f.excludes.contains(".git"));

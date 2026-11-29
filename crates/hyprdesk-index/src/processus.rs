@@ -37,7 +37,7 @@ pub fn est_demon_index(cmdline: &[u8]) -> bool {
         return false;
     };
     let nom = prog.rsplit(|b| *b == b'/').next().unwrap_or(prog);
-    if nom == crate::companion::INDEX.as_bytes() {
+    if nom == crate::BINAIRE.as_bytes() {
         return true;
     }
     if !nom.starts_with(b"hyprdesk") {
@@ -124,9 +124,9 @@ pub struct Processus {
     pub cmdline: Vec<u8>,
 }
 
-/// Processus de l'utilisateur courant (parcours commun : [`crate::procfs`]).
+/// Processus de l'utilisateur courant (parcours commun : [`crate::systeme`]).
 fn processus_a_moi() -> Vec<Processus> {
-    crate::procfs::mine()
+    crate::systeme::mine()
         .into_iter()
         .filter_map(|p| {
             let cmdline = p.cmdline()?;
@@ -175,7 +175,7 @@ pub fn surveillances_de(pid: u32) -> usize {
 
 /// Session que sert un démon d'index, c'est-à-dire sa socket : fixée par
 /// `HYPRDESK_INDEX_SOCK`, sinon celle du répertoire de l'instance Hyprland
-/// ([`crate::fileindex::proto::socket_path`]). Aucune des deux : la socket
+/// ([`crate::proto::socket_path`]). Aucune des deux : la socket
 /// de repli, commune à tout ce qui tourne hors de Hyprland.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lieu {
@@ -229,8 +229,8 @@ fn hyprdesk_vivant(pid: u32) -> bool {
     let dir = Path::new("/proc").join(pid.to_string());
     let a_moi = std::fs::read_to_string(dir.join("status"))
         .ok()
-        .and_then(|s| crate::procfs::uid_de_status(&s))
-        == Some(crate::procfs::my_uid());
+        .and_then(|s| crate::systeme::uid_de_status(&s))
+        == Some(crate::systeme::my_uid());
     a_moi && std::fs::read(dir.join("cmdline")).is_ok_and(|c| est_hyprdesk(&c))
 }
 
@@ -283,7 +283,7 @@ pub fn doublon(c: &Candidat, moi: Option<&Lieu>) -> Option<Motif> {
 
 impl Motif {
     pub fn texte(self) -> &'static str {
-        crate::i18n::tr(match self {
+        hyprdesk_i18n::tr(match self {
             Motif::BinaireSupprime => "binaire supprimé",
             Motif::ProprietaireMort => "lanceur disparu",
             Motif::MemeSession => "même session",
@@ -307,8 +307,11 @@ pub fn sorties_imbriquees<S: AsRef<str>>(noms: &[S]) -> bool {
 /// La session Hyprland courante est-elle imbriquée ? Hors de Hyprland
 /// (IPC injoignable) : non.
 pub fn session_imbriquee() -> bool {
-    crate::hypr::monitors().is_ok_and(|m| {
-        let noms: Vec<&str> = m.iter().map(|m| m.name.as_str()).collect();
+    hyprpanel_core::ipc::query_json("monitors").is_ok_and(|v| {
+        let noms: Vec<&str> = v
+            .as_array()
+            .map(|a| a.iter().filter_map(|m| m["name"].as_str()).collect())
+            .unwrap_or_default();
         sorties_imbriquees(&noms)
     })
 }
@@ -494,19 +497,19 @@ impl Constat {
 pub fn rapport(constats: &[Constat], usage: &Usage, imbrique: bool) -> String {
     let mut out = format!(
         "{}\n\n",
-        crate::i18n::tr("Index des fichiers (recherche :f)")
+        hyprdesk_i18n::tr("Index des fichiers (recherche :f)")
     );
     if imbrique && !constats.iter().any(|c| c.servi) {
         out.push_str(&format!(
             "  · {}\n",
-            crate::i18n::tr(
+            hyprdesk_i18n::tr(
                 "session Hyprland imbriquée : pas d'index des fichiers (index.paths pour en lancer un, à part de la vraie session)"
             )
         ));
     } else if constats.is_empty() {
         out.push_str(&format!(
             "  · {}\n",
-            crate::i18n::tr("démon d'index arrêté (lancé au premier :f ou avec hyprdesk)")
+            hyprdesk_i18n::tr("démon d'index arrêté (lancé au premier :f ou avec hyprdesk)")
         ));
     }
     for c in constats {
@@ -514,13 +517,13 @@ pub fn rapport(constats: &[Constat], usage: &Usage, imbrique: bool) -> String {
         if c.orphelin() {
             let mut pourquoi = Vec::new();
             if !c.servi {
-                pourquoi.push(crate::i18n::tr("ne sert pas cette session"));
+                pourquoi.push(hyprdesk_i18n::tr("ne sert pas cette session"));
             }
             if c.exe_supprime {
-                pourquoi.push(crate::i18n::tr("binaire supprimé"));
+                pourquoi.push(hyprdesk_i18n::tr("binaire supprimé"));
             }
             if c.sans_parent {
-                pourquoi.push(crate::i18n::tr("lanceur disparu"));
+                pourquoi.push(hyprdesk_i18n::tr("lanceur disparu"));
             }
             out.push_str(&format!(
                 "  ✗ {}\n",
@@ -579,7 +582,7 @@ pub fn rapport(constats: &[Constat], usage: &Usage, imbrique: bool) -> String {
 
 /// Relevé complet pour `hyprdesk doctor`.
 pub fn constater() -> (Vec<Constat>, Usage) {
-    use crate::fileindex::proto::{Reply, Request, request};
+    use crate::proto::{Reply, Request, request};
     let servi: Option<u32> = match request(&Request::Status) {
         Ok(Reply::Status(j)) => serde_json::from_str::<serde_json::Value>(&j)
             .ok()

@@ -11,8 +11,9 @@ default-run = "hyprdesk"
 
 # Une bibliothèque, plusieurs binaires : chacun ne lie que ce qu'il atteint.
 # L'écran de verrouillage, l'écran de connexion et l'agent polkit (code
-# d'authentification) n'embarquent ni le démon, ni Lua, ni l'index ; le démon
-# d'index (hyprdesk-index) n'embarque ni iced ni Lua.
+# d'authentification) n'embarquent ni le démon, ni Lua, ni l'index. Le démon
+# d'index est sa propre crate (crates/hyprdesk-index, binaire hyprdesk-index,
+# MLG-466) : ni iced, ni Lua, ni hyprdesk.
 [lib]
 path = "src/lib.rs"
 doctest = false
@@ -41,12 +42,6 @@ path = "src/bin/hyprdesk-portal.rs"
 name = "hyprdesk-theme-engine"
 path = "src/bin/hyprdesk-theme-engine.rs"
 
-# Démon d'index de fichiers (MLG-465) : l'index, sa veille et sa socket,
-# sans iced ni Lua.
-[[bin]]
-name = "hyprdesk-index"
-path = "src/bin/hyprdesk-index.rs"
-
 [workspace]
 # Crates du dépôt ; vendor/ reste hors de l'espace de travail (copies
 # vérifiées de crates.io, branchées par [patch.crates-io]).
@@ -60,8 +55,9 @@ members = [
     "crates/hyprterm-pty",
     "crates/hyprterm-view",
     "crates/hyprdesk-term",
+    "crates/hyprdesk-index",
 ]
-default-members = [".", "crates/hyprdesk-scout", "crates/hyprdesk-term"]
+default-members = [".", "crates/hyprdesk-scout", "crates/hyprdesk-term", "crates/hyprdesk-index"]
 exclude = ["vendor"]
 
 [dependencies]
@@ -72,6 +68,8 @@ hyprdesk-theme-client = { path = "crates/hyprdesk-theme-client" }
 # Aperçus du Coup d'œil sans interface (MLG-462), partagés avec le portail
 # et HyprFiles.
 hyprdesk-preview = { path = "crates/hyprdesk-preview" }
+# Index de fichiers (MLG-466), repris sous crate::fileindex.
+hyprdesk-index = { path = "crates/hyprdesk-index" }
 # Couple iced / iced_layershell : iced_layershell 0.19 suit iced 0.14.
 # winit-core est épinglé en 0.31.0-beta.2 dans Cargo.lock : la beta.4 casse
 # iced_exdevtools (énumération NativeKeyCode devenue non exhaustive).

@@ -101,7 +101,7 @@ pub fn save_to(path: &std::path::Path, index: &Index) -> std::io::Result<()> {
     let data = gz.finish()?;
     // Fichier 0600 créé à neuf, puis renommage atomique : un crash laisse
     // l'ancien snapshot intact.
-    crate::policy::write_private(path, &data)
+    crate::systeme::write_private(path, &data)
 }
 
 /// Charge le snapshot par défaut.
@@ -274,7 +274,7 @@ fn lire(brut: &[u8], p: &mut usize) -> Result<Index, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fileindex::index::{EntryMeta, KIND_DIR, KIND_FILE};
+    use crate::index::{EntryMeta, KIND_DIR, KIND_FILE};
 
     fn index_exemple() -> Index {
         let mut idx = Index::new();

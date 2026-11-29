@@ -1,31 +1,50 @@
-//! Index de fichiers pour le lanceur — le « $MFT » de hyprdesk.
+//! HyprIndex — l'index de fichiers de hyprdesk, le « $MFT » du bureau
+//! (crate `hyprdesk-index`, MLG-465 et MLG-466).
 //!
-//! Aucun FS Linux n'a de table centrale des fichiers : ce module la
+//! Aucun FS Linux n'a de table centrale des fichiers : cette crate la
 //! reconstitue à la manière de plocate — un index inversé de trigrammes sur
 //! les noms, construit par un parcours parallèle des volumes (ext4, btrfs,
 //! xfs, NTFS et FAT montés…), tenu à jour par inotify (`notify`) et rescan
 //! périodique, persisté en snapshot compressé.
 //!
-//! Le démon (binaire dédié `hyprdesk-index`, MLG-465 ; `hyprdesk index
-//! daemon` lui passe la main) sert les requêtes sur un socket unix ; le lanceur interroge ce socket depuis son mode `:f`
-//! (prototype : le mode `:clip`). Les réglages (`index.paths`,
-//! `index.exclude`, `index.interval`) suivent le motif des réglages de
-//! hyprdesk et sont passés au démon par le lanceur au démarrage.
+//! Le démon (binaire `hyprdesk-index`, `src/main.rs`) sert les requêtes sur
+//! une socket unix ; le lanceur de hyprdesk l'interroge depuis son mode `:f`,
+//! HyprFiles et le sélecteur de fichiers aussi ([`proto`]). Les réglages
+//! (`index.paths`, `index.exclude`, `index.resources`…) sont résolus par
+//! hyprdesk et passés au démon en ligne de commande ([`IndexConfig`]).
+//!
+//! La crate ne dépend pas de hyprdesk : la langue vient de `hyprdesk-i18n`,
+//! les catégories de fichiers de `hyprdesk-preview`, la session Hyprland de
+//! `hyprpanel-core`, et ce que seul hyprdesk sait (la
+//! politique du poste) lui est fourni par [`hote`].
 
-// Le cœur (index + store) est testable d'abord ; les modules suivants
-// arrivent avec le démon.
 pub mod daemon;
+pub mod hote;
 pub mod index;
 pub mod processus;
 pub mod proto;
 pub mod ressources;
 pub mod scan;
 pub mod store;
+pub mod systeme;
 pub mod watch;
 
 use std::path::PathBuf;
 
+use hyprdesk_i18n::tr;
 pub use ressources::Ressources;
+
+/// Nom du binaire du démon.
+pub const BINAIRE: &str = "hyprdesk-index";
+
+/// Le binaire du démon posé à côté de l'exécutable courant (hyprdesk le
+/// pose dans le même dossier que lui), s'il est exécutable.
+pub fn binaire_dedie() -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let p = std::env::current_exe().ok()?.with_file_name(BINAIRE);
+    let m = std::fs::metadata(&p).ok()?;
+    (m.is_file() && m.permissions().mode() & 0o111 != 0).then_some(p)
+}
 
 /// Réglages de l'index, résolus par hyprdesk (`hd.config`) et passés au
 /// démon en ligne de commande ; les défauts s'appliquent si absents.
@@ -93,26 +112,6 @@ impl Default for IndexConfig {
 }
 
 impl IndexConfig {
-    /// Réglages `index.*` résolus de la configuration (racines vides :
-    /// défauts du démon) — les mêmes pour le lanceur et le démarrage avec
-    /// hyprdesk.
-    pub fn depuis_general(g: &crate::config::General) -> Self {
-        let mut c = Self::default();
-        if !g.index_paths.is_empty() {
-            c.roots = g.index_paths.iter().map(|p| expand_root(p)).collect();
-            c.racines_choisies = true;
-        }
-        c.extra_excludes = g.index_exclude.clone();
-        c.exclude_regex = g.index_exclude_regex.clone();
-        c.exclude_ext = g.index_exclude_ext.clone();
-        c.exclude_cat = g.index_exclude_cat.clone();
-        c.max_size = g.index_max_size;
-        c.interval = g.index_interval;
-        c.max_watches = g.index_max_watches;
-        c.ressources = g.index_resources;
-        c
-    }
-
     /// Réglages passés au démon en ligne de commande (le lanceur les reprend
     /// de la configuration) : `--paths /a,/b --exclude nom --interval N
     /// --resources low`… Une option inconnue ou une valeur illisible est
@@ -240,7 +239,7 @@ pub fn default_roots() -> Vec<PathBuf> {
     if let Some(home) = home_dir() {
         roots.push(home);
     }
-    if !crate::policy::get().removable_allowed() {
+    if !crate::hote::amovibles() {
         return roots;
     }
     for base in media_bases() {

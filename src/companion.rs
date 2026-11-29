@@ -20,7 +20,7 @@ pub const PORTAL: &str = "hyprdesk-portal";
 /// Démon d'index de fichiers (recherche `:f`, MLG-465) : lancé par
 /// hyprdesk au démarrage ou au premier `:f` ; `hyprdesk index daemon` lui
 /// passe la main.
-pub const INDEX: &str = "hyprdesk-index";
+pub const INDEX: &str = hyprdesk_index::BINAIRE;
 /// Le contrôle « une vidéo joue-t-elle ? » de la veille
 /// (`hyprdesk-idle-video` : repli sur `hyprdesk idle video-playing`,
 /// `crate::idle_video`).

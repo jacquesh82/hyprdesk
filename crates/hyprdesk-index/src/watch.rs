@@ -22,7 +22,7 @@
 //! navigateurs…) restent indexés mais ne sont pas veillés — des dizaines de
 //! milliers de dossiers que personne ne cherche à la seconde ; le rescan
 //! périodique les tient à jour. Le nombre de watches est plafonné
-//! ([`crate::fileindex::processus::plafond`], réglage `index.max_watches`) :
+//! ([`crate::processus::plafond`], réglage `index.max_watches`) :
 //! au-delà, la racine passe au rescan périodique, comme à la saturation.
 
 use std::collections::{BTreeSet, HashSet};
@@ -33,12 +33,12 @@ use std::sync::{Arc, mpsc};
 use notify::event::{Flag, ModifyKind};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 
-use crate::fileindex::scan::{self, Filtres};
+use crate::scan::{self, Filtres};
 
 /// Dossiers indexés mais jamais veillés : caches de paquets, chaînes
 /// d'outils et profils d'applications, vastes et sans intérêt à la seconde
 /// (rescan périodique). Les caches massifs (`.cache`, `node_modules`,
-/// `target`…) sont, eux, hors de l'index tout entier ([`crate::fileindex::DEFAULT_EXCLUDES`]).
+/// `target`…) sont, eux, hors de l'index tout entier ([`crate::DEFAULT_EXCLUDES`]).
 pub const NON_VEILLES: &[&str] = &[
     ".npm",
     ".gradle",
@@ -148,7 +148,7 @@ pub struct Veilleur {
     incompletes: HashSet<PathBuf>,
     /// `max_user_watches` ou plafond atteint : signalé une seule fois.
     sature: bool,
-    /// Watches posés au plus ([`crate::fileindex::processus::plafond`]).
+    /// Watches posés au plus ([`crate::processus::plafond`]).
     plafond: usize,
 }
 
@@ -239,8 +239,7 @@ impl Veilleur {
             return;
         }
         let parcours = scan::parcours(dossier, self.perimetre.filtres.clone(), true).build();
-        let mut rythme =
-            crate::fileindex::ressources::Rythme::new(self.perimetre.filtres.ressources);
+        let mut rythme = crate::ressources::Rythme::new(self.perimetre.filtres.ressources);
         for res in parcours {
             rythme.tic();
             // illisible (permissions) : le scan ne l'indexe pas non plus
@@ -445,7 +444,7 @@ mod tests {
 
     fn filtres_par_defaut() -> Arc<Filtres> {
         Arc::new(Filtres {
-            excludes: crate::fileindex::DEFAULT_EXCLUDES
+            excludes: crate::DEFAULT_EXCLUDES
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
@@ -590,11 +589,11 @@ mod tests {
         );
 
         // et les filtres du démon portent le vrai dossier du snapshot
-        let dir = crate::fileindex::store::snapshot_dir();
+        let dir = crate::store::snapshot_dir();
         let racine = dir.ancestors().nth(2).expect("ancêtre").to_path_buf();
         let demon = Perimetre::new(
             vec![racine],
-            Arc::new(Filtres::depuis_config(&crate::fileindex::IndexConfig {
+            Arc::new(Filtres::depuis_config(&crate::IndexConfig {
                 roots: vec![],
                 ..Default::default()
             })),

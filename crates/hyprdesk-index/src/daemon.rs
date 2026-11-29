@@ -17,7 +17,7 @@
 //! (`Adopt`) s'il le trouve encore en route. Au démarrage, les vrais
 //! doublons sont arrêtés : un seul index par session (MLG-377) ; celui
 //! d'une autre session vivante reste (MLG-378,
-//! [`crate::fileindex::processus::doublon`]).
+//! [`crate::processus::doublon`]).
 //!
 //! Au repos, aucun fil ne se réveille pour rien : la veille dort sur son
 //! canal d'événements, la maintenance sur une `Condvar` jusqu'à sa
@@ -35,9 +35,9 @@ use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::fileindex::index::{EntryMeta, Index, KIND_DIR, KIND_FILE, KIND_LINK, Volume};
-use crate::fileindex::proto::{Reply, Request, socket_path};
-use crate::fileindex::{IndexConfig, processus, scan, store, watch};
+use crate::index::{EntryMeta, Index, KIND_DIR, KIND_FILE, KIND_LINK, Volume};
+use crate::proto::{Reply, Request, socket_path};
+use crate::{IndexConfig, processus, scan, store, watch};
 
 /// Déchargement de l'index après autant de secondes sans requête.
 const IDLE_UNLOAD_SECS: i64 = 600;
@@ -218,7 +218,7 @@ pub fn run(config: IndexConfig, proprietaire: Option<u32>) -> anyhow::Result<()>
     );
     let (socket, _verrou) = lier_socket()?;
     // nouvelle vie : un arrêt voulu d'avant ne compte plus
-    let _ = std::fs::remove_file(crate::fileindex::proto::marque_arret());
+    let _ = std::fs::remove_file(crate::proto::marque_arret());
     let etat = Arc::new(Etat::new(config));
     // chargement du snapshot (ou premier scan) par la maintenance
     etat.a_charger.store(true, Ordering::SeqCst);
@@ -724,7 +724,7 @@ fn boucle_maintenance(etat: &Arc<Etat>) {
     // arrêt propre (Stop) : dernière sauvegarde ; la marque dit à
     // hyprdesk que cette fin est voulue (pas de relance)
     sauvegarder(etat);
-    let _ = std::fs::write(crate::fileindex::proto::marque_arret(), b"");
+    let _ = std::fs::write(crate::proto::marque_arret(), b"");
     std::process::exit(0);
 }
 

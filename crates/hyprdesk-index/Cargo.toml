@@ -1,0 +1,40 @@
+[package]
+name = "hyprdesk-index"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "HyprIndex, the file index daemon of hyprdesk: trigram index of file names, inotify, unix socket"
+publish = false
+
+# Bibliothèque (le client de hyprdesk, HyprFiles, le sélecteur de fichiers)
+# et binaire du démon (src/main.rs) : ni iced, ni Lua, ni hyprdesk.
+[lib]
+name = "hyprdesk_index"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+hyprdesk-i18n = { path = "../hyprdesk-i18n" }
+# Catégories de fichiers (documents, images…) : leur source unique, partagée
+# avec le Coup d'œil, le portail et HyprFiles (MLG-462).
+hyprdesk-preview = { path = "../hyprdesk-preview" }
+# Session Hyprland (dossier d'instance de la socket, écrans) : la même
+# révision que hyprdesk, pour la même socket.
+hyprpanel-core = { version = "0.1.0", git = "https://github.com/jacquesh82/mindlog.hyprland_tools", rev = "275671f" }
+anyhow = "1"
+flate2 = "1.1.11"
+ignore = "0.4.34"
+libc = "0.2"
+notify = "8.2"
+regex = "1.13.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+# Langue source figée : les tests lisent des textes français.
+hyprdesk-i18n = { path = "../hyprdesk-i18n", features = ["fixed-lang"] }
