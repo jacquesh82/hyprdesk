@@ -120,7 +120,7 @@ fn readable(color: Color, surfaces: [Color; 3]) -> Color {
         .unwrap_or(best)
 }
 
-fn contrast(a: Color, b: Color) -> f32 {
+pub(crate) fn contrast(a: Color, b: Color) -> f32 {
     let linear = |channel: f32| {
         if channel <= 0.04045 {
             channel / 12.92

@@ -101,6 +101,14 @@ impl Drop for Slot {
     }
 }
 
+/// L'occupation d'un dossier : le dernier résultat, et si un calcul tourne.
+#[derive(Debug, Clone)]
+pub struct Occupied {
+    pub path: PathBuf,
+    pub result: Option<Result<crate::occupancy::Occupancy, crate::occupancy::Failure>>,
+    pub busy: bool,
+}
+
 pub struct Tab {
     pub id: u64,
     pub mode: Mode,
@@ -115,6 +123,10 @@ pub struct Tab {
     pub preview_generation: u64,
     pub preview_page: u32,
     pub preview_cancel: Option<Cancel>,
+    /// Occupation du dossier choisi, demandée à hyprdesk.
+    pub occupancy: Option<Occupied>,
+    pub occupancy_generation: u64,
+    pub occupancy_cancel: Option<Cancel>,
     pub thumbnail_generation: u64,
     pub thumbnail_cancel: Option<Cancel>,
     pub thumbnail_range: Range<usize>,
@@ -137,6 +149,9 @@ impl Tab {
             preview_generation: 0,
             preview_page: 1,
             preview_cancel: None,
+            occupancy: None,
+            occupancy_generation: 0,
+            occupancy_cancel: None,
             thumbnail_generation: 0,
             thumbnail_cancel: None,
             thumbnail_range: 0..0,
@@ -178,7 +193,15 @@ impl Tab {
         if let Some(cancel) = self.preview_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
+        self.clear_occupancy();
         self.thumbnail_range = 0..0;
+    }
+
+    pub fn clear_occupancy(&mut self) {
+        self.occupancy = None;
+        if let Some(cancel) = self.occupancy_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
     }
 
     pub fn saved(&self, fallback: &Path) -> SavedTab {
@@ -188,9 +211,13 @@ impl Tab {
 
 impl Drop for Tab {
     fn drop(&mut self) {
-        for cancel in [self.preview_cancel.take(), self.thumbnail_cancel.take()]
-            .into_iter()
-            .flatten()
+        for cancel in [
+            self.preview_cancel.take(),
+            self.thumbnail_cancel.take(),
+            self.occupancy_cancel.take(),
+        ]
+        .into_iter()
+        .flatten()
         {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -436,6 +463,8 @@ pub enum Action {
     CancelJob,
     QuickLook,
     Zoom(f32),
+    /// Recalcule l'occupation du dossier choisi.
+    RefreshOccupancy,
     Rotate,
     Fullscreen,
     LookStep(isize),

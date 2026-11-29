@@ -121,6 +121,24 @@ Chacun tient dans son dossier, rangé de la même façon :
   Le gestionnaire reçoit aussi « Coup d'œil » dans son menu contextuel (action
   Thunar, script Nautilus, menu de service Dolphin, action Nemo), état dans
   Réglages → Applications et `hyprdesk doctor`.
+  **Occupation d'un dossier** (MLG-417, service du cœur `src/dirstats.rs`,
+  vue partagée `src/ui/dirstats.rs`) : le Coup d'œil d'un dossier montre une
+  barre empilée par catégorie (Images, Vidéos, Sons, Documents, Code,
+  Archives, Autres ; couleurs tirées de l'accent, 3:1 sur le fond), sa
+  légende (taille, fichiers, part : la couleur ne porte jamais seule le sens),
+  les plus gros sous-dossiers en jauges, ce qui manque au compte (« au
+  moins »), l'âge (« calculé il y a 3 h ») et « Rafraîchir ». Parcours hors du
+  fil de l'interface, borné (10 millions d'entrées, 60 s, profondeur 64),
+  sans suivre de lien ni changer de disque, liens durs comptés une fois ;
+  cache daté commun dans `$XDG_CACHE_HOME/hyprdesk/dirstats/` (périmé à 24 h
+  ou quand le dossier change : recalcul de lui-même, l'ancien chiffre montré
+  en attendant), abandonné au fichier suivant ou à la fermeture. Le panneau
+  du dialogue de fichiers en montre une vue compacte ; Thunar l'a par son
+  action « Coup d'œil », qui vaut aussi pour un dossier ; HyprFiles la montre
+  dans l'inspecteur et le Coup d'œil d'un dossier, par `hyprdesk dirstats
+  <dossier> --json` (même cache ; sans hyprdesk, il le dit). L'équivalent
+  texte est lu par le lecteur d'écran et imprimé par `hyprdesk dirstats
+  <dossier> [--refresh] [--json]`.
 - **Panorama** : `surface/` (pages, gestes, tuiles dans `surface/modules/`),
   `design.rs` et `modules.rs` (onglets de Réglages) ; logique dans
   `src/panorama/` (voir [PANORAMA.md](PANORAMA.md)).

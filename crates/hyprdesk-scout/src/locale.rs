@@ -20,6 +20,10 @@ impl Lang {
         )
     }
 
+    pub fn french(self) -> bool {
+        self.0
+    }
+
     pub fn mode(self, mode: Mode) -> &'static str {
         match mode {
             Mode::Icons => self.get("Icons"),
@@ -141,6 +145,15 @@ impl Lang {
             "Special file" => "Fichier spécial",
             "Loading…" => "Chargement…",
             "Preview unavailable" => "Aperçu indisponible",
+            "Computing folder usage…" => "Calcul de l'occupation…",
+            "Folder usage needs hyprdesk (hyprdesk dirstats)" => {
+                "L'occupation du dossier demande hyprdesk (hyprdesk dirstats)"
+            }
+            "Folder usage unavailable" => "Occupation indisponible",
+            "at least" => "au moins",
+            "Largest subfolders" => "Plus gros sous-dossiers",
+            "Files in this folder" => "Fichiers de ce dossier",
+            "Updating…" => "Mise à jour…",
             "No selection" => "Aucune sélection",
             "Select a file to preview it" => "Sélectionnez un fichier à prévisualiser",
             "This folder is empty" => "Ce dossier est vide",

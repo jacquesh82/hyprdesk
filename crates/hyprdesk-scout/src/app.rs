@@ -28,6 +28,13 @@ pub enum Message {
     Act(window::Id, Action),
     Loaded(window::Id, u64, usize, u64, Result<Listing, String>),
     Previewed(window::Id, u64, u64, PathBuf, Result<Preview, String>),
+    Occupied(
+        window::Id,
+        u64,
+        u64,
+        PathBuf,
+        Result<crate::occupancy::Occupancy, crate::occupancy::Failure>,
+    ),
     Thumbnails(
         window::Id,
         u64,
@@ -304,12 +311,13 @@ impl App {
             return Task::none();
         }
         let entry = tab.slot().current().unwrap().clone();
+        let occupancy = self.update_occupancy(id, tab, &entry, false);
         if tab
             .preview
             .as_ref()
             .is_some_and(|(path, _)| *path == entry.path)
         {
-            return Task::none();
+            return occupancy;
         }
         if let Some(cancel) = tab.preview_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
@@ -323,7 +331,7 @@ impl App {
         let path = entry.path.clone();
         let tab_id = tab.id;
         let page = tab.preview_page;
-        Task::perform(
+        let preview = Task::perform(
             async move {
                 let _permit = pool.acquire().await.map_err(|e| e.to_string())?;
                 tokio::task::spawn_blocking(move || preview::load_page(&entry, 1600, page, &cancel))
@@ -331,6 +339,58 @@ impl App {
                     .map_err(|e| e.to_string())?
             },
             move |result| Message::Previewed(id, tab_id, generation, path.clone(), result),
+        );
+        Task::batch([preview, occupancy])
+    }
+
+    /// L'occupation d'un dossier choisi, demandée à hyprdesk (cache commun
+    /// au Coup d'œil et au dialogue de fichiers, sinon calcul) ; abandonnée
+    /// dès qu'une autre ligne est choisie. `refresh` : « Rafraîchir ».
+    fn update_occupancy(
+        &mut self,
+        id: window::Id,
+        tab: &mut Tab,
+        entry: &Entry,
+        refresh: bool,
+    ) -> Task<Message> {
+        if !entry.is_dir() || entry.link {
+            tab.clear_occupancy();
+            return Task::none();
+        }
+        let same = tab.occupancy.as_ref().is_some_and(|o| o.path == entry.path);
+        if same && !refresh {
+            return Task::none();
+        }
+        if same && tab.occupancy.as_ref().is_some_and(|o| o.busy) {
+            return Task::none();
+        }
+        if let Some(cancel) = tab.occupancy_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        let previous = tab.occupancy.take().filter(|_| same).and_then(|o| o.result);
+        let generation = self.id();
+        tab.occupancy_generation = generation;
+        tab.occupancy = Some(crate::browser::Occupied {
+            path: entry.path.clone(),
+            result: previous,
+            busy: true,
+        });
+        let cancel = Cancel::default();
+        tab.occupancy_cancel = Some(cancel.clone());
+        let path = entry.path.clone();
+        let tab_id = tab.id;
+        Task::perform(
+            {
+                let path = path.clone();
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        crate::occupancy::load(&path, refresh, &cancel)
+                    })
+                    .await
+                    .unwrap_or(Err(crate::occupancy::Failure::Cancelled))
+                }
+            },
+            move |result| Message::Occupied(id, tab_id, generation, path.clone(), result),
         )
     }
 
@@ -560,6 +620,19 @@ impl App {
                 {
                     tab.preview_cancel = None;
                     tab.preview = Some((path, result));
+                }
+            }
+            Message::Occupied(id, tab_id, generation, path, result) => {
+                if let Some(tab) = self.browsers.get_mut(&id).and_then(|b| b.find(tab_id))
+                    && tab.occupancy_generation == generation
+                    && let Some(state) = tab.occupancy.as_mut()
+                    && state.path == path
+                {
+                    tab.occupancy_cancel = None;
+                    state.busy = false;
+                    if result != Err(crate::occupancy::Failure::Cancelled) {
+                        state.result = Some(result);
+                    }
                 }
             }
             Message::Thumbnails(id, tab, generation, values) => {
@@ -1840,6 +1913,7 @@ impl App {
                 }
             }
             Action::QuickLook => return self.quicklook(id, browser),
+            Action::RefreshOccupancy => return self.refresh_occupancy(id, browser),
             Action::Zoom(_)
             | Action::Rotate
             | Action::Fullscreen
@@ -1973,6 +2047,14 @@ impl App {
         ])
     }
 
+    fn refresh_occupancy(&mut self, id: window::Id, browser: &mut Browser) -> Task<Message> {
+        let tab = browser.tab_mut();
+        let Some(entry) = tab.slot().current().cloned() else {
+            return Task::none();
+        };
+        self.update_occupancy(id, tab, &entry, true)
+    }
+
     fn look_action(&mut self, id: window::Id, action: Action) -> Task<Message> {
         let Some(look) = self.looks.get_mut(&id) else {
             return Task::none();
@@ -1997,6 +2079,12 @@ impl App {
                         window::Mode::Windowed
                     },
                 );
+            }
+            Action::RefreshOccupancy => {
+                let browser = look.browser;
+                return self.with_browser(browser, |app, browser_state| {
+                    app.refresh_occupancy(browser, browser_state)
+                });
             }
             Action::PreviewPage(delta) => {
                 let browser = look.browser;

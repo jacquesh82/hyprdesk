@@ -10,6 +10,18 @@ and this project adheres to
 
 ### Added
 
+- **Folder usage, as a chart** (MLG-417): Quick Look on a folder, the file
+  dialog's preview pane and HyprFiles show what a folder holds — a stacked
+  bar by category (images, videos, audio, documents, code, archives, other)
+  with its legend (size, number of files, share), the largest subfolders as
+  gauges, and how old the figures are ("computed 3 h ago") with a "Refresh"
+  button. A core service (`src/dirstats.rs`) walks the folder off the UI
+  thread, bounded in entries, time and depth, without following links or
+  crossing file systems, and keeps a dated cache shared by every surface
+  (stale after 24 h or when the folder changes). Thunar gets it through its
+  "Quick Look" action; HyprFiles and other file managers through
+  `hyprdesk dirstats <folder> [--refresh] [--json]`. Partial counts say "at
+  least"; the screen reader reads the chart as lines of text.
 - **Preview pane in the file dialog** (MLG-415): hyprdesk's file dialog
   shows the selected row in a pane to the right of the list — a compact
   Quick Look (picture, first page of a PDF or document, video thumbnail,

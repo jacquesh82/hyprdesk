@@ -8,6 +8,7 @@ mod ipc;
 mod locale;
 mod metadata;
 mod model;
+mod occupancy;
 mod operations;
 mod preview;
 mod theme;

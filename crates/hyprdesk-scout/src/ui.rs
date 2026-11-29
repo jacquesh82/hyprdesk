@@ -1236,18 +1236,22 @@ impl<'a> Ui<'a> {
             .center(Fill)
             .padding(16)
             .into(),
-            Ok(Preview::Details) => container(
-                column![
+            Ok(Preview::Details) => {
+                let mut body = column![
                     file_icon(entry.kind, 82.),
                     self.heading(entry.label.as_str()),
                     self.caption(self.lang.kind(entry.kind)),
                 ]
                 .spacing(10)
-                .align_x(Alignment::Center),
-            )
-            .center(Fill)
-            .padding(16)
-            .into(),
+                .align_x(Alignment::Center);
+                if let Some(occupancy) = self.occupancy(tab) {
+                    body = body.push(occupancy);
+                }
+                scrollable(container(body).center_x(Fill).padding(16))
+                    .width(Fill)
+                    .height(Fill)
+                    .into()
+            }
             Err(error) => container(
                 column![
                     file_icon(entry.kind, 64.),
@@ -1261,6 +1265,163 @@ impl<'a> Ui<'a> {
             .padding(16)
             .into(),
         }
+    }
+
+    /// L'occupation du dossier choisi (servie par hyprdesk) : total, barre
+    /// empilée par catégorie et sa légende (la couleur ne porte jamais seule
+    /// le sens), plus gros sous-dossiers, âge du calcul et « Actualiser ».
+    fn occupancy(self, tab: &'a Tab) -> Option<El<'a>> {
+        use crate::occupancy::{self as occ, Failure};
+        let state = tab.occupancy.as_ref()?;
+        let lang = self.lang;
+        let o = match &state.result {
+            None => {
+                return Some(
+                    self.caption(self.tr_label("Computing folder usage…"))
+                        .into(),
+                );
+            }
+            Some(Err(Failure::Missing)) => {
+                return Some(
+                    self.caption(self.tr_label("Folder usage needs hyprdesk (hyprdesk dirstats)"))
+                        .align_x(alignment::Horizontal::Center)
+                        .into(),
+                );
+            }
+            Some(Err(Failure::Failed(message))) => {
+                let mut c = column![self.caption(self.tr_label("Folder usage unavailable"))]
+                    .spacing(4)
+                    .align_x(Alignment::Center);
+                if !message.is_empty() {
+                    c = c.push(self.caption(message.as_str()));
+                }
+                return Some(c.into());
+            }
+            Some(Err(Failure::Cancelled)) => return None,
+            Some(Ok(o)) => o,
+        };
+        let d = self.design;
+        let tints = occ::tints(d.accent, d.surface, d.ink);
+        let least = if o.complete() {
+            String::new()
+        } else {
+            format!("{} ", self.tr_label("at least"))
+        };
+        let mut c = column![self.body(format!(
+            "{least}{} · {}",
+            byte_size(o.size),
+            occ::files(lang, o.files)
+        ))]
+        .spacing(8)
+        .width(Fill)
+        .max_width(360);
+        let portions = o.portions();
+        if !portions.is_empty() {
+            let mut bar = row![].spacing(2).height(8).width(Fill);
+            for &(i, p) in &portions {
+                let color = tints[i];
+                bar = bar.push(
+                    container(Space::new())
+                        .width(iced::Length::FillPortion(p))
+                        .height(8)
+                        .style(move |_| container::Style {
+                            background: fill(color),
+                            border: Border {
+                                radius: 2.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }),
+                );
+            }
+            c = c.push(bar);
+            for &(i, _) in &portions {
+                let name = occ::CATEGORIES[i];
+                let Some(share) = o.categories.iter().find(|s| s.category == name) else {
+                    continue;
+                };
+                let color = tints[i];
+                c = c.push(
+                    row![
+                        container(Space::new()).width(9).height(9).style(move |_| {
+                            container::Style {
+                                background: fill(color),
+                                border: Border {
+                                    radius: 2.0.into(),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            }
+                        }),
+                        self.caption(occ::label(lang, name)).width(Fill),
+                        self.caption(format!(
+                            "{} · {} · {}",
+                            byte_size(share.size),
+                            occ::files(lang, share.files),
+                            occ::percent(share.size, o.size)
+                        )),
+                    ]
+                    .spacing(7)
+                    .align_y(Alignment::Center),
+                );
+            }
+        }
+        let largest = o.largest(3);
+        if !largest.is_empty() {
+            c = c.push(self.caption(self.tr_label("Largest subfolders")));
+            for (name, size) in largest {
+                let name = name.map_or_else(
+                    || self.tr_label("Files in this folder").to_owned(),
+                    str::to_owned,
+                );
+                let ratio = if o.size == 0 {
+                    0.
+                } else {
+                    size as f32 / o.size as f32
+                };
+                let accent = d.accent;
+                let track = mix(d.surface, d.ink, 0.15);
+                c = c.push(
+                    column![
+                        row![
+                            one_line(name, (self.size() - 2.).max(11.))
+                                .color(d.ink)
+                                .width(Fill),
+                            self.caption(format!(
+                                "{} · {}",
+                                byte_size(size),
+                                occ::percent(size, o.size)
+                            )),
+                        ]
+                        .spacing(7),
+                        widget::progress_bar(0.0..=1.0, ratio)
+                            .girth(4)
+                            .style(move |_| widget::progress_bar::Style {
+                                background: iced::Background::Color(track),
+                                bar: iced::Background::Color(accent),
+                                border: Border {
+                                    radius: 2.0.into(),
+                                    ..Default::default()
+                                },
+                            }),
+                    ]
+                    .spacing(3),
+                );
+            }
+        }
+        let mut foot = row![
+            self.caption(occ::age(lang, occ::now(), o.computed))
+                .width(Fill)
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        foot = if state.busy {
+            foot.push(self.caption(self.tr_label("Updating…")))
+        } else {
+            foot.push(self.control("Refresh", Action::RefreshOccupancy))
+        };
+        c = c.push(foot);
+        Some(c.into())
     }
 
     fn quicklook(self, look: &'a Look) -> El<'a> {

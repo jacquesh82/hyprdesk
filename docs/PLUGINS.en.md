@@ -69,6 +69,24 @@ lives in its own folder, laid out the same way:
   does not; same setting as idle-during-video (`idle_video`), and nothing
   when the machine policy enforces locking. Without libmpv (package `mpv`):
   the thumbnail, "Playback unavailable", and a line in `hyprdesk doctor`.
+  **Folder usage** (MLG-417, core service `src/dirstats.rs`, shared view
+  `src/ui/dirstats.rs`): Quick Look on a folder shows a stacked bar by
+  category (Images, Videos, Audio, Documents, Code, Archives, Other; colours
+  derived from the accent, 3:1 on the background), its legend (size, files,
+  share: colour never carries the meaning alone), the largest subfolders as
+  gauges, what the count misses ("at least"), the age ("computed 3 h ago")
+  and "Refresh". The walk runs off the UI thread, bounded (10 million
+  entries, 60 s, depth 64), never follows a link nor crosses into another
+  file system, and counts hard links once; a dated cache shared by every
+  surface lives in `$XDG_CACHE_HOME/hyprdesk/dirstats/` (stale after 24 h or
+  when the folder changes: recomputed by itself, the old figure shown
+  meanwhile), and the walk is dropped on the next file or on close. The file
+  dialog's preview pane shows a compact view; Thunar gets it through its
+  "Quick Look" action, which also applies to folders; HyprFiles shows it in
+  the inspector and in Quick Look on a folder, through `hyprdesk dirstats
+  <folder> --json` (same cache; without hyprdesk, it says so). The text
+  equivalent is read by the screen reader and printed by `hyprdesk dirstats
+  <folder> [--refresh] [--json]`.
 - **Panorama**: `surface/` (pages, gestures, tiles in `surface/modules/`),
   `design.rs` and `modules.rs` (Settings tabs); logic in `src/panorama/`.
 
