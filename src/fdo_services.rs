@@ -256,6 +256,10 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             "Capture d'écran et pipette",
             crate::portal_screenshot::SCREENSHOT,
         ),
+        (
+            "Raccourcis globaux des applications",
+            crate::portal_raccourcis::GLOBAL_SHORTCUTS,
+        ),
     ] {
         let holder = match filedialog::implementation_du_portail(
             texte.as_deref(),

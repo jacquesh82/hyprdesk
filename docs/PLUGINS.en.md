@@ -282,17 +282,51 @@ app about a session closed from outside, so stopping stays with the app.
 "Screen sharing (choice of screen or window)" line under "freedesktop
 services".
 
+**Application global shortcuts** (core, GlobalShortcuts portal; not a plugin,
+MLG-431): the `hyprdesk-portal` host serves
+`org.freedesktop.impl.portal.GlobalShortcuts` version 2
+(`portal_raccourcis_bus::Raccourcis`, pure logic in
+`src/portal_raccourcis.rs`), declared in `hyprdesk.portal` and given to
+hyprdesk with hyprland as fallback (`hyprdesk;hyprland`; in the copy written
+by hyprdesk, the old `hyprland` line it had put there becomes
+`hyprdesk;hyprland`, any other value stays). xdg-desktop-portal-hyprland is
+only the fallback now: it ignores the key the app prefers, binds no key,
+never gives a shortcut back and mixes up two unsandboxed apps with the same
+id. An app is known by its `app_id`, otherwise by the program that opened it
+(`programme:<name>`). Its shortcuts already chosen are given back at once
+with their key (`~/.config/hypr/hyprdesk/global-shortcuts.json`, hyprdesk's
+file); new ones open the binding dialog (`src/portal_raccourcis_carte.rs`, a
+real dialog window): one row per shortcut, the proposed key (the app's
+preference when free, otherwise a free neighbour), "Change" (records a
+combination, Hyprland staying in the empty `hyprdesk-capture` submap
+meanwhile), "No key", the conflict in plain words ("already taken by
+hyprdesk: …", "by Hyprland: …", "by <app>: …"); "Bind" (only without a
+conflict), "Don't bind" (remembered, never asked again), "Cancel" (nothing
+remembered). The host binds the keys of live sessions in Hyprland itself
+(Lua table `__hyprdesk_gs`, apart from `__hyprdesk_binds`; two binds per
+key, on press and on release, `hl.dsp.event("hyprdesk-gs:p|r:<app>:<id>")`,
+active while the desktop is shown) and reads those events on socket2 to emit
+`Activated` and `Deactivated` to the one session holding the shortcut; a
+combination held by hyprdesk or Hyprland is never bound; binds are removed
+when the session closes or the app leaves. Settings → Keyboard & mouse →
+Keyboard, "Application shortcuts" section: each app and its shortcuts,
+"Capture", "Remove the key", "Forget"; a change announces `ShortcutsChanged` to
+the affected sessions only, and `ConfigureShortcuts` opens this page.
+"Application global shortcuts" line under "freedesktop services".
+
 **Portal versions and restarts** (core, MLG-439; `src/portal_relance.rs`):
 every interface of the host publishes `version`, under the specification's
 name (`#[zbus(property, name = "version")]`: zbus would otherwise write
 `Version`, which the frontend does not read), at the version of the
 xdg-desktop-portal 1.22 interface files (`portal_socle::VERSIONS`:
-Screenshot 3, the others 1 — only Screenshot is read by the frontend, which
-sets its own at startup). When the daemon starts, a host whose program was
+Screenshot 3, GlobalShortcuts 2, the others 1 — only Screenshot and
+GlobalShortcuts are read by the frontend, which sets its own at startup). When the daemon starts, a host whose program was
 replaced is restarted first, then the frontend; the frontend also when its
 preferences changed or its view does not match the host; never while a
 request is in progress (a `request/…` object on the frontend or the host:
-an open dialog, a held inhibition). "Portal: backend versions and the
+an open dialog, a held inhibition), while the host holds a global shortcuts
+session (the app keeps it for its lifetime and would not open it again), nor
+while xdph holds a request or a session. "Portal: backend versions and the
 frontend's view" section of `hyprdesk doctor`.
 
 ## 1. Settings packages

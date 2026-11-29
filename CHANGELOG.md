@@ -10,6 +10,23 @@ and this project adheres to
 
 ### Added
 
+- **Global shortcuts for apps, bound by hyprdesk** (MLG-431): the
+  `hyprdesk-portal` host now serves the portal's GlobalShortcuts interface
+  (version 2). When an app (OBS, Discord, a music player, a browser…) asks
+  for a global shortcut for the first time, hyprdesk's binding dialog opens
+  as a real window: the proposed key (the app's preference when it is free,
+  otherwise a free one next to it), "Change" to record another combination,
+  "No key", and conflicts with hyprdesk's or Hyprland's shortcuts said in
+  plain words. Once bound, the key works at once, even while the desktop is
+  shown, and the app is told when it is pressed and released; the choice is
+  remembered, so the app is not asked again. A combination already used by
+  hyprdesk or Hyprland is never bound. Settings → Keyboard & mouse →
+  Keyboard lists every app's shortcuts under "Application shortcuts", to
+  change a key, remove it, or forget the app. xdg-desktop-portal-hyprland,
+  which bound no key at all, stays as the fallback (`hyprdesk;hyprland`);
+  your own choice in the portal preferences is kept. `hyprdesk doctor` has
+  an "Application global shortcuts" line, and the portal is restarted only
+  when no app holds a global shortcuts session.
 - **Screen sharing in hyprdesk's theme** (MLG-428): when an app shares the
   screen (a video call in a browser, OBS…), the choice now opens hyprdesk's
   "Share Screen" card, a real dialog window, instead of

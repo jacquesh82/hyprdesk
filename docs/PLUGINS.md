@@ -312,17 +312,54 @@ xdph ne prévient ni le portail ni l'application d'une fermeture venue de
 dehors, l'arrêt reste à l'application. Ligne « Partage d'écran (choix de
 l'écran ou de la fenêtre) » de « Services freedesktop ».
 
+**Raccourcis globaux des applications** (cœur, portail GlobalShortcuts ; pas
+un plugin, MLG-431) : le socle `hyprdesk-portal` sert
+`org.freedesktop.impl.portal.GlobalShortcuts` en version 2
+(`portal_raccourcis_bus::Raccourcis`, logique pure `src/portal_raccourcis.rs`),
+déclaré dans `hyprdesk.portal` et confié à hyprdesk avec hyprland en repli
+(`hyprdesk;hyprland` ; dans la copie écrite par hyprdesk, l'ancienne ligne
+`hyprland` qu'il y avait mise passe à `hyprdesk;hyprland`, toute autre valeur
+reste). xdg-desktop-portal-hyprland n'en est plus que le repli : il ne lit
+pas la touche que l'application préfère, ne pose aucune touche, ne rend
+jamais un raccourci et confond deux applications hors bac à sable de même
+identifiant. Une application est reconnue par son `app_id`, sinon par le
+programme qui l'a ouverte (`programme:<nom>`). Ses raccourcis déjà choisis
+lui sont rendus aussitôt avec leur touche (`~/.config/hypr/hyprdesk/global-shortcuts.json`,
+fichier de hyprdesk) ; les nouveaux ouvrent le dialogue de liaison
+(`src/portal_raccourcis_carte.rs`, vraie fenêtre de dialogue) : une ligne par
+raccourci, la touche proposée (la préférence de l'application si elle est
+libre, sinon une voisine libre), « Changer » (saisie d'une combinaison,
+Hyprland passant le temps de la saisie dans la submap vide
+`hyprdesk-capture`), « Sans touche », le conflit dit en clair (« déjà pris
+par hyprdesk : … », « par Hyprland : … », « par <application> : … ») ;
+« Lier » (seulement sans conflit), « Ne pas lier » (retenu, plus jamais
+redemandé), « Annuler » (rien retenu). Le socle pose lui-même les liaisons
+des sessions vivantes dans Hyprland (table Lua `__hyprdesk_gs`, à part de
+`__hyprdesk_binds` ; deux liaisons par touche, à l'appui et au relâchement,
+`hl.dsp.event("hyprdesk-gs:p|r:<app>:<id>")`, actives bureau affiché) et lit
+ces événements sur la socket2 pour émettre `Activated` et `Deactivated` à la
+seule session qui tient le raccourci ; une combinaison tenue par hyprdesk ou
+par Hyprland n'est jamais posée ; elles sont retirées à la fermeture de la
+session ou au départ de l'application. Réglages → Clavier et souris →
+Clavier, section « Raccourcis des applications » : chaque application et ses
+raccourcis, « Capturer », « Retirer la touche », « Oublier » ; un changement
+annonce `ShortcutsChanged` aux seules sessions touchées, et
+`ConfigureShortcuts` ouvre cette page. Ligne « Raccourcis globaux des
+applications » de « Services freedesktop ».
+
 **Versions et relance du portail** (cœur, MLG-439 ; `src/portal_relance.rs`)
 : chaque interface du socle publie `version`, sous le nom de la spec
 (`#[zbus(property, name = "version")]` : zbus l'écrirait sinon `Version`,
 que le frontend ne lit pas), à la version des fichiers d'interface de
-xdg-desktop-portal 1.22 (`portal_socle::VERSIONS` : Screenshot 3, les autres
-1 — seul Screenshot est lu par le frontend, qui fixe la sienne à son
-démarrage). Au démarrage du démon, un socle dont le programme a été remplacé
+xdg-desktop-portal 1.22 (`portal_socle::VERSIONS` : Screenshot 3,
+GlobalShortcuts 2, les autres 1 — seuls Screenshot et GlobalShortcuts sont
+lus par le frontend, qui fixe la sienne à son démarrage). Au démarrage du démon, un socle dont le programme a été remplacé
 est relancé d'abord, puis le frontend ; le frontend aussi quand ses
 préférences ont changé ou que sa vue ne concorde pas avec le socle ; jamais
 pendant une demande en cours (objet `request/…` au frontend ou au socle :
-dialogue ouvert, inhibition tenue). Section « Portail : versions du socle et
+dialogue ouvert, inhibition tenue), une session de raccourcis globaux du
+socle (l'application la garde le temps de sa vie et ne la rouvrirait pas),
+ni quand xdph tient une demande ou une session. Section « Portail : versions du socle et
 vue du frontend » de `hyprdesk doctor`.
 
 **Menu global** (cœur, registrar `com.canonical.AppMenu.Registrar` ; pas

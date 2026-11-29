@@ -8,7 +8,8 @@
 //! l'ancien socle. Le démon, à son démarrage, relance donc un socle dont le
 //! programme a été remplacé, puis le frontend ; le frontend aussi quand sa
 //! vue ne concorde pas avec le socle. Une demande en cours (un dialogue
-//! ouvert, une inhibition tenue) fait attendre : relancer la couperait.
+//! ouvert, une inhibition tenue), une session de raccourcis globaux (MLG-431)
+//! ou ce que tient xdph font attendre : relancer les couperait.
 //!
 //! `hyprdesk doctor` compare la version que voit le frontend à celle du
 //! socle ([`rapport`]).
@@ -76,15 +77,29 @@ pub fn périmé(
 /// La version de son interface que le frontend publie quand le socle sert
 /// l'implémentation en version `socle`, pour les interfaces dont le
 /// frontend lit la version (`None` : il ne la lit pas). Screenshot
-/// (`screenshot.c`, 1.22) : `MIN (MAX (version, 2), 3)`.
+/// (`screenshot.c`, 1.22) : `MIN (MAX (version, 2), 3)`. GlobalShortcuts
+/// (MLG-431) : 1 pour une implémentation sans `version` (xdph 1.5.0, mesuré),
+/// 2 au plus (`ConfigureShortcuts`).
 pub fn vue_attendue(iface: &str, socle: u32) -> Option<u32> {
-    (iface == crate::portal_screenshot::SCREENSHOT).then(|| socle.clamp(2, 3))
+    if iface == crate::portal_screenshot::SCREENSHOT {
+        Some(socle.clamp(2, 3))
+    } else if iface == crate::portal_raccourcis::GLOBAL_SHORTCUTS {
+        Some(socle.clamp(1, 2))
+    } else {
+        None
+    }
 }
 
 /// L'interface du frontend qui lit l'implémentation `iface`, pour celles
 /// dont il lit la version.
 pub fn interface_du_frontend(iface: &str) -> Option<&'static str> {
-    (iface == crate::portal_screenshot::SCREENSHOT).then_some("org.freedesktop.portal.Screenshot")
+    if iface == crate::portal_screenshot::SCREENSHOT {
+        Some("org.freedesktop.portal.Screenshot")
+    } else if iface == crate::portal_raccourcis::GLOBAL_SHORTCUTS {
+        Some("org.freedesktop.portal.GlobalShortcuts")
+    } else {
+        None
+    }
 }
 
 /// Le relevé d'une interface du socle.
@@ -176,6 +191,16 @@ pub fn lignes(socle: bool, vues: &[Vue]) -> Vec<(bool, String)> {
                     crate::tr!(
                         "{i} : absente du portail, le socle la sert en version {s} : il a démarré avant elle — systemctl --user restart xdg-desktop-portal, sans demande en cours",
                         i = nom,
+                        s = s
+                    )
+                    .to_string(),
+                ),
+                Some(s) if v.frontend_en_retard() && v.cibles_socle.is_none() => (
+                    false,
+                    crate::tr!(
+                        "{i} : le portail voit la version {vu}, le socle sert la {s} : il a lu un socle d'avant ou une autre implémentation — systemctl --user restart xdg-desktop-portal, sans demande ni session en cours",
+                        i = nom,
+                        vu = v.vue.unwrap_or(0),
                         s = s
                     )
                     .to_string(),
@@ -353,18 +378,28 @@ fn systemctl_try_restart(unité: &str) {
     }
 }
 
-/// Attend qu'aucune demande ne soit en cours, `attente` au plus ; rend
-/// faux si une demande tient encore.
+/// Ce qu'une relance couperait : les demandes au frontend et au socle, les
+/// sessions de raccourcis globaux du socle (MLG-431 : l'application les
+/// garde le temps de sa vie et ne les rouvre pas), et ce que tient xdph
+/// (partage d'écran, raccourcis globaux servis en repli).
+fn en_cours() -> usize {
+    demandes_en_cours()
+        + sessions_de_raccourcis(crate::portal_socle::BUS_NAME)
+        + usize::from(xdph_tient_quelque_chose())
+}
+
+/// Attend que rien ne soit en cours ([`en_cours`]), `attente` au plus ;
+/// rend faux si une demande ou une session tient encore.
 fn attendre_sans_demande(attente: Duration) -> bool {
     let fin = Instant::now() + attente;
     loop {
-        let n = demandes_en_cours();
+        let n = en_cours();
         if n == 0 {
             return true;
         }
         if Instant::now() >= fin {
             tracing::warn!(
-                "portail : relance remise, {n} demande(s) en cours (doctor le dira si le frontend garde une vue d'avant)"
+                "portail : relance remise, {n} demande(s) ou session(s) en cours (doctor le dira si le frontend garde une vue d'avant)"
             );
             return false;
         }
@@ -417,16 +452,48 @@ const PRÉFIXE_SESSION: &str = "/org/freedesktop/portal/desktop/session/";
 /// --list`) : chez xdph, un partage d'écran, ou des raccourcis globaux
 /// qu'une application tient. Une relance les fermerait.
 pub fn sessions(liste: &str) -> usize {
+    chemins_de_session(liste).len()
+}
+
+/// Les chemins des sessions ouvertes (`session/<envoyeur>/<jeton>`) d'une
+/// liste d'objets.
+pub fn chemins_de_session(liste: &str) -> Vec<&str> {
     liste
         .lines()
-        .filter_map(|l| l.trim().strip_prefix(PRÉFIXE_SESSION))
-        .filter(|suite| {
-            let mut parts = suite.split('/');
-            matches!(
-                (parts.next(), parts.next(), parts.next()),
-                (Some(a), Some(b), None) if !a.is_empty() && !b.is_empty()
-            )
+        .map(str::trim)
+        .filter(|l| {
+            l.strip_prefix(PRÉFIXE_SESSION).is_some_and(|suite| {
+                let mut parts = suite.split('/');
+                matches!(
+                    (parts.next(), parts.next(), parts.next()),
+                    (Some(a), Some(b), None) if !a.is_empty() && !b.is_empty()
+                )
+            })
         })
+        .collect()
+}
+
+/// Une session du socle (sortie de `busctl introspect` de son chemin) est-
+/// elle celle de raccourcis globaux ? Le socle publie aussi les sessions de
+/// l'écoute de fin de session (Inhibit, qui porte cette interface à son
+/// chemin) : celles-là ne retiennent pas la relance. Introspection
+/// illisible : comptée, par prudence.
+pub fn session_de_raccourcis(introspection: Option<&str>) -> bool {
+    introspection.is_none_or(|t| {
+        !t.lines()
+            .any(|l| l.split_whitespace().next() == Some(crate::portal_socle::INHIBIT))
+    })
+}
+
+/// Sessions de raccourcis globaux tenues par le socle `nom` (MLG-431). Sans
+/// propriétaire : aucune, et personne n'est activé.
+pub fn sessions_de_raccourcis(nom: &str) -> usize {
+    let Some(liste) = objets(nom) else {
+        return 0;
+    };
+    chemins_de_session(&liste)
+        .into_iter()
+        .filter(|c| session_de_raccourcis(busctl(&["introspect", nom, c]).as_deref()))
         .count()
 }
 
@@ -724,6 +791,33 @@ mod tests {
         assert_eq!(vue_attendue(SCREENSHOT, 0), Some(2));
         assert_eq!(vue_attendue(SCREENSHOT, 3), Some(3));
         assert_eq!(vue_attendue(SCREENSHOT, 5), Some(3));
+        // GlobalShortcuts (MLG-431) : 1 sans `version` (xdph), 2 au plus.
+        let gs = crate::portal_raccourcis::GLOBAL_SHORTCUTS;
+        assert_eq!(vue_attendue(gs, 0), Some(1));
+        assert_eq!(vue_attendue(gs, 2), Some(2));
+        assert_eq!(vue_attendue(gs, 3), Some(2));
+        assert_eq!(
+            interface_du_frontend(gs),
+            Some("org.freedesktop.portal.GlobalShortcuts")
+        );
+        let raccourcis = Vue {
+            iface: gs.into(),
+            socle: Some(2),
+            répond: true,
+            frontend: true,
+            vue: Some(1),
+            ..Vue::default()
+        };
+        // Le frontend a lu xdph (ou un socle d'avant) : en retard ; à jour
+        // en version 2, sans cibles à comparer.
+        assert!(raccourcis.frontend_en_retard());
+        assert!(
+            !Vue {
+                vue: Some(2),
+                ..raccourcis.clone()
+            }
+            .frontend_en_retard()
+        );
         // Les autres : le frontend ne lit pas leur version.
         assert_eq!(vue_attendue(crate::portal_socle::WALLPAPER, 1), None);
         assert_eq!(interface_du_frontend(crate::portal_socle::INHIBIT), None);
@@ -836,15 +930,39 @@ mod tests {
                 cibles_vues: Some(15),
                 ..Vue::default()
             },
+            // GlobalShortcuts (MLG-431) : vue de xdph, puis à jour.
+            Vue {
+                iface: crate::portal_raccourcis::GLOBAL_SHORTCUTS.into(),
+                socle: Some(2),
+                répond: true,
+                frontend: true,
+                vue: Some(1),
+                ..Vue::default()
+            },
+            Vue {
+                iface: crate::portal_raccourcis::GLOBAL_SHORTCUTS.into(),
+                socle: Some(2),
+                répond: true,
+                frontend: true,
+                vue: Some(2),
+                ..Vue::default()
+            },
         ];
         let l = lignes(true, &vues);
-        assert_eq!(l.len(), 6);
+        assert_eq!(l.len(), 8);
         assert!(l[0].0 && l[0].1.starts_with("Wallpaper"), "{l:?}");
         assert!(!l[1].0 && l[1].1.contains("« Version »"), "{l:?}");
         assert!(!l[2].0 && l[2].1.contains("pas de « version »"), "{l:?}");
         assert!(!l[3].0 && l[3].1.contains("version 4"), "{l:?}");
         assert!(!l[4].0 && l[4].1.contains("version 2"), "{l:?}");
         assert!(l[5].0 && l[5].1.contains("3 vue par le portail"), "{l:?}");
+        assert!(
+            !l[6].0
+                && l[6].1.contains("version 1, le socle sert la 2")
+                && !l[6].1.contains("cibles"),
+            "{l:?}"
+        );
+        assert!(l[7].0 && l[7].1.contains("2 vue par le portail"), "{l:?}");
     }
 
     #[test]
@@ -859,6 +977,20 @@ mod tests {
         assert_eq!(sessions(liste), 1);
         assert_eq!(demandes(liste), 1);
         assert_eq!(sessions("/\n/org\n"), 0);
+        assert_eq!(
+            chemins_de_session(liste),
+            vec!["/org/freedesktop/portal/desktop/session/1_42/brave1"]
+        );
+        // Une session du socle : raccourcis globaux, sauf l'écoute de fin de
+        // session (Inhibit à son chemin) ; illisible, comptée.
+        let gs = "NAME TYPE SIGNATURE RESULT/VALUE FLAGS\n\
+org.freedesktop.DBus.Introspectable interface - - -\n\
+org.freedesktop.impl.portal.Session interface - - -\n\
+.Close method - - -\n";
+        assert!(session_de_raccourcis(Some(gs)));
+        let monitor = format!("{gs}org.freedesktop.impl.portal.Inhibit interface - - -\n");
+        assert!(!session_de_raccourcis(Some(&monitor)));
+        assert!(session_de_raccourcis(None));
         // Relevé de `pw-cli ls Node` : le nœud de xdph compté, les autres non.
         let pw = "\tid 29, type PipeWire:Interface:Node/3\n \t\tnode.name = \"Dummy-Driver\"\n\
 \tid 97, type PipeWire:Interface:Node/3\n \t\tmedia.class = \"Video/Source\"\n \t\tnode.name = \"xdg-desktop-portal-hyprland\"\n";
@@ -901,10 +1033,41 @@ mod tests {
                 .await
                 .unwrap()
         );
+        // Session seule : celle de raccourcis globaux (MLG-431), qui retient
+        // la relance ; avec Inhibit à son chemin, une écoute de fin de
+        // session, qui ne la retient pas.
+        assert_eq!(
+            tokio::task::spawn_blocking(|| sessions_de_raccourcis(NOM))
+                .await
+                .unwrap(),
+            1
+        );
+        struct FauxInhibit;
+        #[zbus::interface(name = "org.freedesktop.impl.portal.Inhibit")]
+        impl FauxInhibit {
+            fn query_end_response(&self) {}
+        }
+        conn.object_server().at(session, FauxInhibit).await.unwrap();
+        assert_eq!(
+            tokio::task::spawn_blocking(|| sessions_de_raccourcis(NOM))
+                .await
+                .unwrap(),
+            0
+        );
+        conn.object_server()
+            .remove::<FauxInhibit, _>(session)
+            .await
+            .unwrap();
         conn.object_server()
             .remove::<Faux, _>(session)
             .await
             .unwrap();
+        assert_eq!(
+            tokio::task::spawn_blocking(|| sessions_de_raccourcis(NOM))
+                .await
+                .unwrap(),
+            0
+        );
         assert!(
             !tokio::task::spawn_blocking(|| tient_quelque_chose(NOM))
                 .await

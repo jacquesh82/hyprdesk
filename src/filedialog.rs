@@ -61,23 +61,23 @@ const QT_KEY: &str = "standard_dialogs";
 const QT_PORTAL: &str = "xdgdesktopportal";
 /// Préférences du portail livrées pour le bureau hyprdesk (MLG-382), le
 /// contenu du fichier système (`assets/hyprdesk-portals.conf`, dont un test
-/// garantit l'égalité) : la capture et les raccourcis globaux restent à
-/// hyprland, le reste à gtk. Sert de base quand le fichier système n'est pas
-/// encore posé.
+/// garantit l'égalité) : le partage d'écran reste à hyprland ; la capture
+/// d'écran et les raccourcis globaux vont à hyprdesk, hyprland en repli ; le
+/// reste à gtk. Sert de base quand le fichier système n'est pas encore posé.
 const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk (MLG-382) : le partage
-# d'écran et les raccourcis globaux restent à hyprland ; le reste à gtk,
-# dialogue de fichiers compris (le choix de Réglages → Applications écrit la
-# copie de l'utilisateur, ~/.config/xdg-desktop-portal/). Les interfaces
-# servies par hyprdesk lui reviennent avec son backend : le fond d'écran
-# (MLG-385), l'inhibition de veille (MLG-386), l'arrière-plan des
-# applications (MLG-387), les permissions et le choix d'application
-# (MLG-388), gtk en repli ; la capture d'écran et la pipette (MLG-427),
-# hyprland en repli.
+# d'écran reste à hyprland ; le reste à gtk, dialogue de fichiers compris (le
+# choix de Réglages → Applications écrit la copie de l'utilisateur,
+# ~/.config/xdg-desktop-portal/). Les interfaces servies par hyprdesk lui
+# reviennent avec son backend : le fond d'écran (MLG-385), l'inhibition de
+# veille (MLG-386), l'arrière-plan des applications (MLG-387), les
+# permissions et le choix d'application (MLG-388), gtk en repli ; la capture
+# d'écran et la pipette (MLG-427), les raccourcis globaux des applications
+# (MLG-431), hyprland en repli.
 [preferred]
 default=gtk
 org.freedesktop.impl.portal.ScreenCast=hyprland
 org.freedesktop.impl.portal.Screenshot=hyprdesk;hyprland
-org.freedesktop.impl.portal.GlobalShortcuts=hyprland
+org.freedesktop.impl.portal.GlobalShortcuts=hyprdesk;hyprland
 org.freedesktop.impl.portal.Wallpaper=hyprdesk
 org.freedesktop.impl.portal.Inhibit=hyprdesk
 org.freedesktop.impl.portal.Background=hyprdesk
@@ -721,20 +721,28 @@ const SERVED_VALUE: &str = "hyprdesk;gtk";
 
 /// Interfaces servies par hyprdesk avec un autre repli que gtk : interface,
 /// valeur, et l'ancienne valeur que les préférences livrées par hyprdesk
-/// portaient. La capture d'écran et la pipette (MLG-427) : hyprland en
-/// repli, qui les servait seul jusque-là.
-pub const SERVED_REPLI: [(&str, &str, &str); 1] = [(
-    crate::portal_screenshot::SCREENSHOT,
-    "hyprdesk;hyprland",
-    "hyprland",
-)];
+/// portaient. La capture d'écran et la pipette (MLG-427), les raccourcis
+/// globaux des applications (MLG-431) : hyprland en repli, qui les servait
+/// seul jusque-là.
+pub const SERVED_REPLI: [(&str, &str, &str); 2] = [
+    (
+        crate::portal_screenshot::SCREENSHOT,
+        "hyprdesk;hyprland",
+        "hyprland",
+    ),
+    (
+        crate::portal_raccourcis::GLOBAL_SHORTCUTS,
+        "hyprdesk;hyprland",
+        "hyprland",
+    ),
+];
 
 /// Les lignes de [`SERVED`] et de [`SERVED_REPLI`] absentes de
 /// `[preferred]`, ajoutées après celle du dialogue : une copie écrite avant
 /// MLG-385 confiait ces interfaces à `default`. Une ligne présente est un
 /// choix, elle reste — sauf, dans des préférences écrites par hyprdesk
-/// (`nôtre`), l'ancienne valeur qu'il y avait mise lui-même (Screenshot à
-/// hyprland), qui passe à hyprdesk avec son repli.
+/// (`nôtre`), l'ancienne valeur qu'il y avait mise lui-même (Screenshot,
+/// GlobalShortcuts à hyprland), qui passe à hyprdesk avec son repli.
 fn with_served(mut out: Vec<String>, nôtre: bool) -> Vec<String> {
     if nôtre {
         let mut section = String::new();
@@ -1898,12 +1906,38 @@ mod tests {
         let o = crate::portal_appchooser::APP_CHOOSER;
         // La capture d'écran (MLG-427) : hyprland en repli.
         let s = crate::portal_screenshot::SCREENSHOT;
+        // Les raccourcis globaux (MLG-431) : hyprland en repli aussi.
+        let g = crate::portal_raccourcis::GLOBAL_SHORTCUTS;
         assert_eq!(
             c,
             format!(
-                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\n{s}=hyprdesk;hyprland\ndefault=hyprland;gtk\n"
+                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\n{s}=hyprdesk;hyprland\n{g}=hyprdesk;hyprland\ndefault=hyprland;gtk\n"
             )
         );
+        // La copie de hyprdesk d'avant MLG-431 (celle du poste : raccourcis
+        // globaux à hyprland, partage d'écran à hyprland) : seule la ligne
+        // des raccourcis passe à hyprdesk, le partage d'écran reste.
+        let sc = "org.freedesktop.impl.portal.ScreenCast";
+        let avant = format!(
+            "{MARK}\n# Préférences du portail pour le bureau hyprdesk (MLG-382)\n[preferred]\n{FILECHOOSER}=hyprdesk;gtk\ndefault=gtk\n{sc}=hyprland\n{s}=hyprdesk;hyprland\n{g}=hyprland\n"
+        );
+        let n = portals_conf(&avant, Backend::Hyprdesk);
+        assert_eq!(
+            ini_get(&n, "preferred", g).as_deref(),
+            Some("hyprdesk;hyprland")
+        );
+        assert_eq!(ini_get(&n, "preferred", sc).as_deref(), Some("hyprland"));
+        assert_eq!(n.matches(g).count(), 1);
+        assert_eq!(portals_conf(&n, Backend::Hyprdesk), n);
+        // Un autre choix pour les raccourcis, ou le fichier de l'utilisateur :
+        // gardés.
+        let n = portals_conf(
+            &format!("{MARK}\n[preferred]\n{g}=kde\n"),
+            Backend::Hyprdesk,
+        );
+        assert_eq!(ini_get(&n, "preferred", g).as_deref(), Some("kde"));
+        let n = portals_conf(&format!("[preferred]\n{g}=hyprland\n"), Backend::Hyprdesk);
+        assert_eq!(ini_get(&n, "preferred", g).as_deref(), Some("hyprland"));
         // La copie de hyprdesk d'avant MLG-427 (Screenshot à hyprland, qu'il
         // avait écrit lui-même) passe à hyprdesk avec son repli ; une autre
         // valeur est un choix, gardée.
