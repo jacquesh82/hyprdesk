@@ -41,6 +41,7 @@ if command -v dbus-run-session >/dev/null && [[ "${HYPRDESK_SKIP_DBUS:-0}" != "1
     dbus-run-session -- cargo test --locked portal_lanceur_bus::tests::lanceur_sur_le_bus -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked portal_compte_bus::tests::compte_sur_le_bus -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked portal_usb_bus::tests::usb_sur_le_bus -- --ignored --test-threads=1
+    dbus-run-session -- cargo test --locked portal_screencast_bus::tests::relais_sur_le_bus -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked permission_store::tests::magasin_sur_le_bus -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked filechooser::bus::tests::abandon_sur_le_bus -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked portal_fichiers::tests::filechooser_sans_le_demon -- --ignored --test-threads=1

@@ -104,6 +104,7 @@ pub mod portal_raccourcis_bus;
 pub mod portal_raccourcis_carte;
 pub mod portal_relance;
 pub mod portal_screencast;
+pub mod portal_screencast_bus;
 pub mod portal_screenshot;
 pub mod portal_socle;
 pub mod portal_usb;
