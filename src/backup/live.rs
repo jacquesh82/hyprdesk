@@ -291,7 +291,7 @@ impl Keyring {
 /// D'où vient un dossier sauvegardé.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceOrigin {
-    /// `backup.sources` (Réglages → Sauvegarde), le dossier personnel par défaut.
+    /// `backup.sources` (Réglages → Sauvegarde).
     Settings,
     /// Ajouté depuis HyprFiles (`selected-sources.json`).
     HyprFiles,
@@ -364,7 +364,7 @@ pub fn under_nobackup(p: &Path) -> bool {
 /// HyprFiles s'il y en a une.
 pub fn sources(o: &super::Options) -> (Vec<Source>, Option<String>) {
     let home = super::home();
-    let (selected, error) = match super::selections::list() {
+    let (selected, error) = match super::selections::list(o) {
         Ok(v) => (v, None),
         Err(e) => (Vec::new(), Some(e)),
     };
@@ -521,14 +521,14 @@ pub(super) fn stop_requested() -> bool {
 /// Arrête la copie (ou la vérification) en cours, d'où qu'elle vienne :
 /// SIGTERM à son processus, qui arrête restic proprement et note la copie
 /// « interrompue ». Attend sa fin (2 min au plus).
-pub fn stop() -> Result<String, String> {
-    let st = super::load_state();
+pub fn stop(o: &super::Options) -> Result<String, String> {
+    let st = super::load_state(o);
     let Some(r) = st.running.clone() else {
         return Ok(tr("Aucune copie en cours").into());
     };
     if !super::copy_alive(r.pid) {
         // Processus disparu sans finir d'écrire l'état : noté interrompu.
-        super::update_state(|s| {
+        super::update_state(o, |s| {
             if s.running.as_ref().is_some_and(|x| x.pid == r.pid) {
                 interrupted(s, &r, tr("processus de la copie disparu"));
             }
@@ -658,6 +658,23 @@ fn last_line(s: &str) -> String {
         .to_string()
 }
 
+fn lock_operation(o: &super::Options) -> Result<std::fs::File, String> {
+    let dir = o.repository_state_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("operation.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.try_lock().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => tr("Une sauvegarde est déjà en cours").into(),
+        std::fs::TryLockError::Error(e) => e.to_string(),
+    })?;
+    Ok(lock)
+}
+
 /// Une copie : `backup` puis `forget --prune`. Progression, arrêt et
 /// résultat dans l'état partagé ; un échec prévient aussi par une
 /// notification, une copie arrêtée est notée « interrompue ».
@@ -667,9 +684,10 @@ pub fn run(o: &super::Options, origin: &str) -> Result<String, String> {
         update_state,
     };
     use std::io::BufRead;
+    let _operation = lock_operation(o)?;
     catch_stop();
     let me = std::process::id();
-    let st = super::load_state();
+    let st = super::load_state(o);
     if let Some(r) = &st.running
         && r.pid != me
         && super::copy_alive(r.pid)
@@ -678,7 +696,7 @@ pub fn run(o: &super::Options, origin: &str) -> Result<String, String> {
     }
     // Copie précédente disparue sans finir d'écrire l'état : interrompue.
     if let Some(r) = st.running.clone() {
-        update_state(|s| {
+        update_state(o, |s| {
             if s.running.as_ref().is_some_and(|x| x.pid == r.pid) {
                 interrupted(s, &r, tr("processus de la copie disparu"));
             }
@@ -689,13 +707,13 @@ pub fn run(o: &super::Options, origin: &str) -> Result<String, String> {
         None => return Err(super::ready(o).err().unwrap_or_default()),
     };
     if d.availability(&super::mounts()) == Availability::DiskAbsent {
-        update_state(|s| s.waiting = Some(super::now()));
+        update_state(o, |s| s.waiting = Some(super::now()));
         return Ok(tr("Disque de sauvegarde absent : la copie attend son retour").into());
     }
     let repo = d.repository();
     let started = super::now();
     let fail = |message: String, kind: Option<&str>| -> Result<String, String> {
-        update_state(|s: &mut State| {
+        update_state(o, |s: &mut State| {
             s.running = None;
             s.last_failure = Some(Failure {
                 at: super::now(),
@@ -716,6 +734,18 @@ pub fn run(o: &super::Options, origin: &str) -> Result<String, String> {
         super::notify_failure(&message);
         Err(message)
     };
+    let (list, selection_error) = sources(o);
+    if let Some(e) = selection_error {
+        return fail(e, None);
+    }
+    let mut paths = list
+        .iter()
+        .filter(|s| s.passed())
+        .map(|s| &s.path)
+        .peekable();
+    if paths.peek().is_none() {
+        return Ok(tr("Aucune source de sauvegarde disponible.").into());
+    }
     if let Err(e) = super::ready(o) {
         return fail(e, None);
     }
@@ -725,24 +755,14 @@ pub fn run(o: &super::Options, origin: &str) -> Result<String, String> {
     // Aucune autre copie ne tourne : le verrou d'un restic tué (arrêt brutal,
     // coupure) est ôté, sinon le nettoyage des anciennes copies échouerait.
     unlock(&repo);
-    let h = super::home();
-    let (list, selection_error) = sources(o);
-    if let Some(e) = selection_error {
-        return fail(e, None);
-    }
-    let extra: Vec<PathBuf> = list
-        .iter()
-        .filter(|s| s.origin == SourceOrigin::HyprFiles && s.passed())
-        .map(|s| s.path.clone())
-        .collect();
     let skipped = list
         .iter()
         .filter(|s| s.origin == SourceOrigin::HyprFiles && s.covered_by.is_none() && s.missing)
         .count() as u64;
-    let dir = super::state_dir();
+    let dir = o.repository_state_dir();
     let _ = std::fs::create_dir_all(&dir);
     let exclude = dir.join("exclude.txt");
-    if let Err(e) = std::fs::write(&exclude, o.exclude_file(&h)) {
+    if let Err(e) = std::fs::write(&exclude, o.exclude_file(&super::home())) {
         return fail(format!("{} : {e}", exclude.display()), None);
     }
     let mut r = Running {
@@ -752,14 +772,14 @@ pub fn run(o: &super::Options, origin: &str) -> Result<String, String> {
         origin: origin.into(),
         ..Default::default()
     };
-    let mut cmd = super::restic(&repo, &super::backup_args(o, &h, &exclude));
-    cmd.args(&extra);
+    let mut cmd = super::restic(&repo, &super::backup_args(&exclude));
+    cmd.args(paths);
     let mut child = match spawn_tracked(cmd) {
         Ok(c) => c,
         Err(e) => return fail(e, None),
     };
     r.restic_pid = Some(child.id());
-    update_state(|s| s.running = Some(r.clone()));
+    update_state(o, |s| s.running = Some(r.clone()));
     let stderr = drain(&mut child);
     let mut summary = None;
     let mut exit_message = String::new();
@@ -787,7 +807,7 @@ pub fn run(o: &super::Options, origin: &str) -> Result<String, String> {
                         r.current = current;
                     }
                     if saved_at.elapsed() >= std::time::Duration::from_millis(900) {
-                        update_state(|s| s.running = Some(r.clone()));
+                        update_state(o, |s| s.running = Some(r.clone()));
                         saved_at = std::time::Instant::now();
                     }
                 }
@@ -804,7 +824,7 @@ pub fn run(o: &super::Options, origin: &str) -> Result<String, String> {
     let exit = Exit::of(status.ok().and_then(|s| s.code()));
     if stop_requested() || exit == Exit::Interrupted {
         unlock(&repo);
-        update_state(|s| interrupted(s, &r, tr("arrêt demandé")));
+        update_state(o, |s| interrupted(s, &r, tr("arrêt demandé")));
         return Ok(tr("Sauvegarde interrompue : arrêtée proprement, dépôt déverrouillé").into());
     }
     if !exit.saved() {
@@ -836,7 +856,7 @@ pub fn run(o: &super::Options, origin: &str) -> Result<String, String> {
     r.seconds_remaining = None;
     let forget = spawn_tracked(super::restic(&repo, &super::forget_args(o.keep)));
     r.restic_pid = forget.as_ref().ok().map(|c| c.id());
-    update_state(|s| s.running = Some(r.clone()));
+    update_state(o, |s| s.running = Some(r.clone()));
     let forget = forget.and_then(|c| c.wait_with_output().map_err(|e| e.to_string()));
     track(None);
     match forget {
@@ -854,7 +874,7 @@ pub fn run(o: &super::Options, origin: &str) -> Result<String, String> {
         Err(e) => msg = crate::tr!("{m} (nettoyage des anciennes copies : {e})", m = msg, e = e),
     }
     let ended = super::now();
-    update_state(|s| {
+    update_state(o, |s| {
         s.running = None;
         s.last_success = Some(ended);
         s.last_unreadable = unreadable;
@@ -884,8 +904,9 @@ pub fn run(o: &super::Options, origin: &str) -> Result<String, String> {
 /// copie, résultat dans l'historique.
 pub fn check(o: &super::Options, origin: &str) -> Result<String, String> {
     use super::{Exit, RESULT_FAILED, update_state};
+    let _operation = lock_operation(o)?;
     catch_stop();
-    let st = super::load_state();
+    let st = super::load_state(o);
     if let Some(r) = &st.running
         && super::copy_alive(r.pid)
     {
@@ -906,13 +927,13 @@ pub fn check(o: &super::Options, origin: &str) -> Result<String, String> {
     };
     let child = spawn_tracked(super::restic(&repo, &["check".into()]))?;
     r.restic_pid = Some(child.id());
-    update_state(|s| s.running = Some(r.clone()));
+    update_state(o, |s| s.running = Some(r.clone()));
     let out = child.wait_with_output().map_err(|e| e.to_string());
     track(None);
     let exit = Exit::of(out.as_ref().ok().and_then(|o| o.status.code()));
     if stop_requested() || exit == Exit::Interrupted {
         unlock(&repo);
-        update_state(|s| interrupted(s, &r, tr("arrêt demandé")));
+        update_state(o, |s| interrupted(s, &r, tr("arrêt demandé")));
         return Ok(tr("Vérification interrompue").into());
     }
     let (ok, message) = match &out {
@@ -920,7 +941,7 @@ pub fn check(o: &super::Options, origin: &str) -> Result<String, String> {
         Ok(o) => (false, super::failure(o)),
         Err(e) => (false, e.clone()),
     };
-    update_state(|s| {
+    update_state(o, |s| {
         s.running = None;
         s.record(Record {
             started,
@@ -942,7 +963,7 @@ pub fn follow(o: &super::Options) {
     // Copie lancée à l'instant : on lui laisse 5 s pour apparaître.
     let wait = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        let st = super::load_state();
+        let st = super::load_state(o);
         let now = super::now();
         match st.running.as_ref().filter(|r| super::copy_alive(r.pid)) {
             Some(r) => {
@@ -965,7 +986,7 @@ pub fn follow(o: &super::Options) {
 /// Lignes ajoutées à `hyprdesk backup status` : copie en cours, prochaine
 /// copie, dossiers sauvegardés (avec leur origine), dernières copies.
 pub fn status_lines(o: &super::Options) -> Vec<String> {
-    let st = super::load_state();
+    let st = super::load_state(o);
     let now = super::now();
     let home = super::home();
     let mut out = Vec::new();
@@ -985,6 +1006,11 @@ pub fn status_lines(o: &super::Options) -> Vec<String> {
         out.push(crate::tr!(
             "  sélections de HyprFiles illisibles : {e}",
             e = e
+        ));
+    } else if !list.iter().any(Source::passed) {
+        out.push(format!(
+            "  {}",
+            tr("Aucune source de sauvegarde disponible.")
         ));
     }
     if !st.history.is_empty() {

@@ -2437,6 +2437,7 @@ impl Preview {
                     availability: Some(crate::backup::Availability::Ready),
                     timer: true,
                     disks: vec![disk, demo::OTHER_DISK.into()],
+                    repositories: Vec::new(),
                     state: crate::backup::State {
                         last_success: Some(last),
                         last_added: 48_300_000,

@@ -45,6 +45,7 @@ pub const KEYRING_SERVICE: &str = "hyprdesk-backup";
 pub const UNIT: &str = "hyprdesk-backup";
 /// Marque d'un dossier à ne pas sauvegarder.
 pub const NOBACKUP: &str = ".nobackup";
+pub mod profiles;
 pub mod selections;
 pub mod time_machine;
 
@@ -292,12 +293,14 @@ impl Default for Keep {
 pub struct Options {
     /// Chemin ou `sftp:…` ; vide : aucune sauvegarde.
     pub destination: String,
-    /// Dossiers sauvegardés ; vide : le dossier personnel.
+    /// Dossiers sauvegardés choisis dans les Réglages.
     pub sources: Vec<String>,
     /// Exclusions de l'utilisateur, en plus de `DEFAULT_EXCLUDES`.
     pub exclude: Vec<String>,
     pub schedule: Schedule,
     pub keep: Keep,
+    /// Dépôt qui conserve l'état et les sélections d'avant les profils.
+    pub legacy_repository: Option<String>,
 }
 
 /// Liste d'un réglage texte : séparée par des virgules ou des retours.
@@ -314,19 +317,17 @@ impl Options {
         Destination::parse(&self.destination, home)
     }
 
-    /// Dossiers à copier, chemins absolus (le dossier personnel par défaut).
+    fn repository_state_dir(&self) -> PathBuf {
+        profiles::storage_dir(state_dir(), self, &home())
+    }
+
+    /// Dossiers à copier depuis les Réglages, en chemins absolus.
     pub fn source_paths(&self, home: &Path) -> Vec<PathBuf> {
-        let v: Vec<PathBuf> = self
-            .sources
+        self.sources
             .iter()
             .map(|s| expand(s.trim(), home))
             .filter(|p| p.is_absolute())
-            .collect();
-        if v.is_empty() {
-            vec![home.to_path_buf()]
-        } else {
-            v
-        }
+            .collect()
     }
 
     /// Contenu du fichier d'exclusions (`--exclude-file`), une ligne par motif.
@@ -364,8 +365,8 @@ pub fn init_args() -> Vec<String> {
     vec!["init".into(), "--json".into()]
 }
 
-/// `restic backup` : sources, étiquette, exclusions.
-pub fn backup_args(o: &Options, home: &Path, exclude_file: &Path) -> Vec<String> {
+/// Arguments communs à `restic backup`, avant les sources.
+pub fn backup_args(exclude_file: &Path) -> Vec<String> {
     let mut v: Vec<String> = [
         "backup",
         "--json",
@@ -380,11 +381,6 @@ pub fn backup_args(o: &Options, home: &Path, exclude_file: &Path) -> Vec<String>
     .map(|s| s.to_string())
     .collect();
     v.push(exclude_file.to_string_lossy().into_owned());
-    v.extend(
-        o.source_paths(home)
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned()),
-    );
     v
 }
 
@@ -1225,6 +1221,7 @@ pub fn options(g: &crate::config::General) -> Options {
             daily: keep("keep_daily"),
             weekly: keep("keep_weekly"),
         },
+        legacy_repository: profiles::legacy_repository(&g.plugin_options),
     }
 }
 
@@ -1241,18 +1238,18 @@ fn mounts() -> String {
     std::fs::read_to_string("/proc/self/mounts").unwrap_or_default()
 }
 
-pub fn state_path() -> PathBuf {
-    state_dir().join("state.json")
+pub fn state_path(o: &Options) -> PathBuf {
+    o.repository_state_dir().join("state.json")
 }
 
-pub fn load_state() -> State {
-    std::fs::read_to_string(state_path())
+pub fn load_state(o: &Options) -> State {
+    std::fs::read_to_string(state_path(o))
         .map(|s| State::parse(&s))
         .unwrap_or_default()
 }
 
-fn save_state(st: &State) {
-    let path = state_path();
+fn save_state(o: &Options, st: &State) {
+    let path = state_path(o);
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
     }
@@ -1264,17 +1261,18 @@ fn save_state(st: &State) {
 
 /// Relit l'état, le change et l'écrit, sous verrou : la copie, l'arrêt et
 /// la page écrivent chacun leur part sans effacer celle des autres.
-pub(crate) fn update_state(f: impl FnOnce(&mut State)) {
-    let _ = std::fs::create_dir_all(state_dir());
+pub(crate) fn update_state(o: &Options, f: impl FnOnce(&mut State)) {
+    let dir = o.repository_state_dir();
+    let _ = std::fs::create_dir_all(&dir);
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(state_dir().join("state.lock"));
+        .open(dir.join("state.lock"));
     let _guard = lock.as_ref().ok().filter(|l| l.lock().is_ok());
-    let mut st = load_state();
+    let mut st = load_state(o);
     f(&mut st);
-    save_state(&st);
+    save_state(o, &st);
 }
 
 /// Le processus d'une copie tourne-t-il encore (et c'est bien elle) ?
@@ -1288,7 +1286,7 @@ pub fn copy_alive(pid: u32) -> bool {
 /// Résumé de l'état pour ces réglages.
 pub fn summary(o: &Options) -> Summary {
     summarize_for(
-        &load_state(),
+        &load_state(o),
         o.destination(&home()).map(|d| d.repository()).as_deref(),
         o.schedule,
         now(),
@@ -1419,6 +1417,23 @@ fn failure(out: &std::process::Output) -> String {
 pub fn init(o: &Options, password: Option<String>) -> Result<Option<String>, String> {
     let d = ready(o)?;
     let repo = d.repository();
+    if let Destination::Disk(path) | Destination::Folder(path) = &d
+        && profiles::is_repository(path)
+        && let Some(pw) = password.as_ref()
+    {
+        // Vérifie le mot de passe saisi avant de remplacer l'entrée du trousseau.
+        let check = restic(&repo, &["cat".into(), "config".into()])
+            .env_remove("RESTIC_PASSWORD_COMMAND")
+            .env("RESTIC_PASSWORD", pw)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !check.status.success() {
+            return Err(failure(&check));
+        }
+        store_password(&repo, pw)?;
+        update_state(o, |s| _ = s.clear_password_failure(&repo));
+        return Ok(None);
+    }
     let generated = password.is_none();
     let pw = password.unwrap_or_else(|| generate_password(&mut rand::rng()));
     // Mot de passe déjà au trousseau et rien de neuf : on le garde.
@@ -1433,7 +1448,7 @@ pub fn init(o: &Options, password: Option<String>) -> Result<Option<String>, Str
         .output()
         .map_err(|e| e.to_string())?;
     // Mot de passe rangé et dépôt prêt : l'échec qu'il causait est levé.
-    let linked = || update_state(|s| _ = s.clear_password_failure(&repo));
+    let linked = || update_state(o, |s| _ = s.clear_password_failure(&repo));
     if out.status.success() {
         linked();
         return Ok((generated && !keep_existing).then_some(pw));
@@ -1757,7 +1772,7 @@ pub fn bar_status() -> BarStatus {
     let o = live().unwrap_or_default();
     let mut b = bar_status_of(&summary(&o), now(), crate::launch::executable("restic"));
     if b.state == "running"
-        && let Some(r) = load_state().running
+        && let Some(r) = load_state(&o).running
     {
         b.detail = live::progress_lines(&r, now())
             .into_iter()
@@ -2070,6 +2085,10 @@ mod tests {
     fn sources_et_exclusions() {
         let h = home();
         let mut o = Options::default();
+        assert!(o.source_paths(&h).is_empty());
+        o.sources = split_list("relatif");
+        assert!(o.source_paths(&h).is_empty());
+        o.sources = split_list("~");
         assert_eq!(o.source_paths(&h), vec![h.clone()]);
         o.sources = split_list("~/Documents, /srv/photos,\nrelatif, ");
         assert_eq!(
@@ -2093,9 +2112,7 @@ mod tests {
 
     #[test]
     fn arguments_de_restic() {
-        let h = home();
-        let o = Options::default();
-        let a = backup_args(&o, &h, Path::new("/s/exclude"));
+        let a = backup_args(Path::new("/s/exclude"));
         assert_eq!(&a[..2], &["backup", "--json"]);
         assert!(a.windows(2).any(|w| w == ["--tag", TAG]));
         assert!(a.contains(&"--exclude-caches".to_string()));
@@ -2104,7 +2121,7 @@ mod tests {
                 .any(|w| w == ["--exclude-if-present", NOBACKUP])
         );
         assert!(a.windows(2).any(|w| w == ["--exclude-file", "/s/exclude"]));
-        assert_eq!(a.last().map(String::as_str), Some("/home/u"));
+        assert_eq!(a.last().map(String::as_str), Some("/s/exclude"));
 
         let f = forget_args(Keep::default());
         assert!(f.windows(2).any(|w| w == ["--keep-hourly", "24"]));

@@ -738,6 +738,12 @@ pub fn set(
     let all = s
         .plugin_options
         .get_or_insert_with(|| cfg.general.plugin_options.clone());
+    if name == "backup.destination"
+        && let OptValue::Str(value) = v
+    {
+        crate::backup::profiles::switch_destination(all, value, &crate::backup::home());
+        return Ok(());
+    }
     all.entry(store(o.component))
         .or_default()
         .insert(o.key.to_string(), v);
@@ -763,6 +769,10 @@ pub fn unset(s: &mut crate::settings::Settings, cfg: &Config, name: &str) {
     let all = s
         .plugin_options
         .get_or_insert_with(|| cfg.general.plugin_options.clone());
+    if name == "backup.destination" {
+        crate::backup::profiles::switch_destination(all, String::new(), &crate::backup::home());
+        return;
+    }
     if let Some(m) = all.get_mut(&store(o.component)) {
         m.remove(o.key);
     }

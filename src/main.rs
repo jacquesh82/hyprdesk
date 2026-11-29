@@ -514,13 +514,17 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
         eprintln!("{}", hyprdesk::tr!("hyprdesk backup : {e}", e = e));
         ExitCode::FAILURE
     };
+    let o = match config::lua::load_settings_only(config_path) {
+        Ok(c) => backup::options(&c.general),
+        Err(e) => return fail(e),
+    };
     if args.first().is_some_and(|arg| arg == "selections") {
         use backup::selections;
         let result = match args {
-            [_, op] if op == "list" => selections::list(),
+            [_, op] if op == "list" => selections::list(&o),
             [_, op] if matches!(op.as_str(), "add" | "remove") => {
                 selections::decode_input(std::io::stdin().lock())
-                    .and_then(|paths| selections::edit(op == "add", paths))
+                    .and_then(|paths| selections::edit(&o, op == "add", paths))
             }
             _ => Err("Usage: hyprdesk backup selections list|add|remove (add/remove read JSON paths from stdin)".into()),
         };
@@ -534,9 +538,6 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
             Err(error) => fail(error),
         };
     }
-    let o = config::lua::load_settings_only(config_path)
-        .map(|c| backup::options(&c.general))
-        .unwrap_or_default();
     let done = |r: Result<String, String>| match r {
         Ok(m) => {
             println!("{m}");
@@ -668,7 +669,7 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
         // MLG-460 : origine notée (--scheduled : le minuteur ; --origin bar,
         // settings, hyprfiles), copie suivie en direct et arrêtable.
         "run" => done(backup::live::run(&o, &backup::live::origin_arg(args))),
-        "stop" => done(backup::live::stop()),
+        "stop" => done(backup::live::stop(&o)),
         "check" => done(backup::live::check(&o, &backup::live::origin_arg(args))),
         "schedule" => done(backup::schedule(&o)),
         "snapshots" => match backup::snapshots(&o) {
