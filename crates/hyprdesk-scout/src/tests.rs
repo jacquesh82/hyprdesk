@@ -523,6 +523,7 @@ fn saved_connections_roundtrip_and_update_without_storing_passwords() {
         anonymous: false,
         password_saved: true,
     };
+    assert_eq!(profile.display_label(), "Team Files · nas.local");
     let mut plugins = Plugins::default();
     plugins.remember(profile.clone());
     plugins.remember(SavedConnection {
