@@ -4,8 +4,11 @@
 //! Historique de défilement : anneau de lignes sorties par le haut de
 //! l'écran. La ligne 0 est la plus récente.
 //!
-//! La mémoire est prise au fur et à mesure (un historique de 100 000 lignes
-//! ne coûte rien tant qu'il est vide), comme les segments de kitty.
+//! Chaque ligne n'est gardée que jusqu'à sa dernière cellule non vide (fond
+//! coloré compris) ; une ligne renvoyée à la ligne reste entière, son
+//! dernier caractère portant le renvoi. Les emplacements de l'anneau gardent
+//! leur mémoire d'une ligne à l'autre : pas d'allocation en régime établi,
+//! et un historique de 100 000 lignes courtes reste petit.
 
 use crate::cell::{Cell, CellStyle, LineAttrs};
 use crate::line;
@@ -17,10 +20,22 @@ pub struct HistoryBuf {
     /// Capacité en lignes.
     ynum: usize,
     count: usize,
-    /// Ligne physique de la plus ancienne ligne.
+    /// Emplacement de la plus ancienne ligne.
     start: usize,
-    cells: Vec<Cell>,
+    rows: Vec<Vec<Cell>>,
     attrs: Vec<LineAttrs>,
+}
+
+/// Longueur utile d'une ligne : entière si elle est renvoyée à la ligne,
+/// sinon jusqu'à la dernière cellule non vide.
+fn used_len(cells: &[Cell]) -> usize {
+    if cells.last().is_some_and(Cell::next_char_was_wrapped) {
+        return cells.len();
+    }
+    cells
+        .iter()
+        .rposition(|c| *c != Cell::default())
+        .map_or(0, |p| p + 1)
 }
 
 impl HistoryBuf {
@@ -30,7 +45,7 @@ impl HistoryBuf {
             ynum,
             count: 0,
             start: 0,
-            cells: Vec::new(),
+            rows: Vec::new(),
             attrs: Vec::new(),
         }
     }
@@ -58,12 +73,8 @@ impl HistoryBuf {
         (self.start + self.count - 1 - lnum) % self.ynum
     }
 
-    fn row(&self, phys: usize) -> std::ops::Range<usize> {
-        phys * self.xnum..(phys + 1) * self.xnum
-    }
-
-    /// Ajoute une ligne (tronquée ou complétée à la largeur) ; la plus
-    /// ancienne sort si l'historique est plein. Rend `false` sans capacité.
+    /// Ajoute une ligne (tronquée à la largeur) ; la plus ancienne sort si
+    /// l'historique est plein. Rend `false` sans capacité.
     pub fn push(&mut self, cells: &[Cell], attrs: LineAttrs) -> bool {
         if self.ynum == 0 {
             return false;
@@ -77,38 +88,27 @@ impl HistoryBuf {
             self.start = (self.start + 1) % self.ynum;
             p
         };
-        let need = (phys + 1) * self.xnum;
-        if self.cells.len() < need {
-            self.cells.resize(need, Cell::default());
+        if self.rows.len() <= phys {
+            self.rows.resize_with(phys + 1, Vec::new);
             self.attrs.resize(phys + 1, LineAttrs::default());
         }
-        let r = self.row(phys);
-        let n = cells.len().min(self.xnum);
-        let dest = &mut self.cells[r];
-        dest[..n].copy_from_slice(&cells[..n]);
-        dest[n..].fill(Cell::default());
+        let cells = &cells[..cells.len().min(self.xnum)];
+        let row = &mut self.rows[phys];
+        row.clear();
+        row.extend_from_slice(&cells[..used_len(cells)]);
         self.attrs[phys] = attrs;
         true
     }
 
-    /// Ligne `lnum` (0 : la plus récente).
+    /// Ligne `lnum` (0 : la plus récente), sans ses cellules vides de la
+    /// fin : peut être plus courte que [`xnum`](Self::xnum).
     pub fn line(&self, lnum: usize) -> &[Cell] {
         assert!(
             lnum < self.count,
             "ligne {lnum} hors de l'historique ({})",
             self.count
         );
-        &self.cells[self.row(self.physical(lnum))]
-    }
-
-    pub fn line_mut(&mut self, lnum: usize) -> &mut [Cell] {
-        assert!(
-            lnum < self.count,
-            "ligne {lnum} hors de l'historique ({})",
-            self.count
-        );
-        let r = self.row(self.physical(lnum));
-        &mut self.cells[r]
+        &self.rows[self.physical(lnum)]
     }
 
     pub fn attrs(&self, lnum: usize) -> LineAttrs {
@@ -122,7 +122,7 @@ impl HistoryBuf {
             return None;
         }
         let phys = self.physical(0);
-        let out = (self.cells[self.row(phys)].to_vec(), self.attrs[phys]);
+        let out = (std::mem::take(&mut self.rows[phys]), self.attrs[phys]);
         self.count -= 1;
         Some(out)
     }
@@ -140,18 +140,14 @@ impl HistoryBuf {
     /// La ligne `lnum` continue la ligne plus ancienne qui la précède (même
     /// sens que [`LineBuf::is_continued`](crate::linebuf::LineBuf::is_continued)).
     pub fn is_continued(&self, lnum: usize) -> bool {
-        lnum + 1 < self.count
-            && self
-                .line(lnum + 1)
-                .last()
-                .is_some_and(Cell::next_char_was_wrapped)
+        lnum + 1 < self.count && self.line_wraps(lnum + 1)
     }
 
     /// Vide l'historique.
     pub fn clear(&mut self) {
         self.count = 0;
         self.start = 0;
-        self.cells = Vec::new();
+        self.rows = Vec::new();
         self.attrs = Vec::new();
     }
 
@@ -209,6 +205,13 @@ mod tests {
         assert_eq!(hb.count(), 2);
         assert_eq!(hb.line(0), lb.line(2));
         assert_eq!(hb.line(1), lb.line(1));
+        // Ligne courte : gardée sans ses cellules vides.
+        let mut short = HistoryBuf::new(2, 5);
+        let mut l = crate::line::Line::new(5);
+        set_text(&mut l.cells, 0, "ab", 0);
+        short.push(&l.cells, l.attrs);
+        assert_eq!(short.line(0), &l.cells[..2]);
+        assert_eq!(short.line_as_string(0, &store), "ab");
         let mut hb = filled_history_buf(5, 5);
         assert_eq!(hb.line_as_string(0, &store), "44444");
         assert_eq!(hb.line_as_string(4, &store), "00000");
@@ -242,6 +245,7 @@ mod tests {
         assert!(!hb.is_continued(1));
         let (cells, _) = hb.pop().unwrap();
         assert_eq!(cells, lb.line(1));
+        assert_eq!(first.cells.len(), 4);
         assert_eq!(hb.count(), 1);
     }
 

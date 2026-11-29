@@ -686,11 +686,9 @@ impl Screen {
         self.nuke_multiline_chars_torn(top, bottom);
         self.lb().index(top, bottom);
         if add_to_history {
-            let (cells, attrs) = {
-                let lb = self.linebuf();
-                (lb.line(bottom).to_vec(), lb.attrs(bottom))
-            };
-            if self.history.push(&cells, attrs)
+            // Écran principal : la ligne va droit dans l'historique.
+            let attrs = self.main.attrs(bottom);
+            if self.history.push(self.main.line(bottom), attrs)
                 && self.scrolled_by > 0
                 && self.scrolled_by < self.history.count()
             {
@@ -932,7 +930,41 @@ impl Screen {
         let style = self.cursor_style_idx();
         let link = self.active_hyperlink;
         let mut scratch = String::new();
-        for &raw in chars {
+        let mut i = 0;
+        while i < chars.len() {
+            let raw = chars[i];
+            // Chemin rapide : suite d'ASCII imprimable, sans jeu de caractères
+            // ni insertion, sur des cellules sans caractère large (comme kitty).
+            if (0x20..0x7f).contains(&raw)
+                && self.charsets.g[self.charsets.current].is_none()
+                && !self.modes.irm
+                && self.cursor.x < self.columns
+            {
+                let (x, y) = (self.cursor.x, self.cursor.y);
+                let room = self.columns - x;
+                let run = chars[i..]
+                    .iter()
+                    .take(room)
+                    .position(|c| !(0x20..0x7f).contains(c))
+                    .unwrap_or(room.min(chars.len() - i));
+                let cells = self.lb().line_mut(y);
+                let n = cells[x..x + run]
+                    .iter()
+                    .position(Cell::is_multicell)
+                    .unwrap_or(run);
+                if n > 0 {
+                    for (cell, &c) in cells[x..x + n].iter_mut().zip(&chars[i..i + n]) {
+                        *cell = Cell::blank(style);
+                        cell.set_char(c);
+                        cell.hyperlink = link;
+                    }
+                    self.last_graphic_char = chars[i + n - 1];
+                    self.cursor.x += n;
+                    i += n;
+                    continue;
+                }
+            }
+            i += 1;
             let ch = self.charsets.map(raw);
             if ch < 0x20 {
                 self.draw_control_char(ch);

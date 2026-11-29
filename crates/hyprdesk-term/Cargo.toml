@@ -17,4 +17,4 @@ hyprterm-pty = { path = "../hyprterm-pty" }
 hyprterm-view = { path = "../hyprterm-view" }
 hyprterm-vt = { path = "../hyprterm-vt" }
 iced = { version = "0.14", features = ["advanced", "tokio"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }

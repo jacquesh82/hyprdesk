@@ -18,6 +18,13 @@ static READER: Mutex<Option<File>> = Mutex::new(None);
 
 const SCROLLBACK: usize = 10_000;
 
+/// Attente maximale avant de transmettre la sortie du programme (un écran
+/// rafraîchi au plus ~120 fois par seconde pendant un flux).
+const REPAINT_DELAY: std::time::Duration = std::time::Duration::from_millis(8);
+
+/// Taille maximale d'un lot de sortie.
+const MAX_BATCH: usize = 4 << 20;
+
 /// Police par défaut de HyprTerm.
 pub const DEFAULT_FONT: &str = "Mindlog Terminal";
 
@@ -292,13 +299,20 @@ fn pty_output() -> impl Stream<Item = Message> {
                 }
             }
         });
-        while let Some(chunk) = rx.recv().await {
-            // Regrouper ce qui attend déjà : moins de redessins.
-            let mut chunk = chunk;
-            while chunk.len() < 1 << 20
-                && let Ok(more) = rx.try_recv()
-            {
-                chunk.extend_from_slice(&more);
+        while let Some(mut chunk) = rx.recv().await {
+            // Regrouper ce qui arrive pendant quelques millisecondes : un
+            // flux continu ne redessine pas à chaque lecture (repaint_delay
+            // de kitty), une frappe isolée part aussitôt.
+            let deadline = tokio::time::Instant::now() + REPAINT_DELAY;
+            while chunk.len() < MAX_BATCH {
+                match tokio::time::timeout_at(deadline, rx.recv()).await {
+                    Ok(Some(more)) => chunk.extend_from_slice(&more),
+                    Ok(None) | Err(_) => break,
+                }
+                if rx.is_empty() && chunk.len() < 4096 {
+                    // Petite sortie (écho d'une frappe) : pas d'attente.
+                    break;
+                }
             }
             if out.send(Message::Output(chunk)).await.is_err() {
                 return;

@@ -1219,7 +1219,7 @@ fn random_resizes_keep_invariants() {
                 );
             }
             for i in 0..s.history.count() {
-                assert_eq!(s.history.line(i).len(), s.columns());
+                assert!(s.history.line(i).len() <= s.columns());
             }
         }
     }
