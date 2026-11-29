@@ -52,6 +52,8 @@ Saisissez une recherche puis Entrée pour parcourir le dossier courant et ses so
 
 ## Visite guidée et plugins
 
+Les clés et disques USB reconnus par UDisks2 apparaissent sous **Emplacements**, dès le branchement. **Monter** ouvre le volume une fois le montage confirmé. L’icône **Démonter** libère le volume et garde son entrée visible jusqu’à son retrait. HyprFiles utilise l’autorisation système pour ces opérations. Sur une installation autonome, le paquet `udisks2` fournit ce service. [Documentation UDisks2](https://storaged.org/doc/udisks2-api/latest/gdbus-org.freedesktop.UDisks2.Filesystem.html)
+
 La visite guidée s’ouvre au premier lancement de l’explorateur. Elle explique la navigation, les quatre vues, **Coup d’œil** avec Espace et les deux modes de recherche. Les flèches changent d’étape, Entrée avance et Échap ferme la visite. Relancez-la avec F1 ou depuis **Actions → Visite guidée**.
 
 **Actions → Plugins**, **Réglages → Plugins** et `hyprfiles plugins` ouvrent le gestionnaire. La recherche directe est le mode initial. Choisissez **Index Hyprdesk** comme moteur par défaut ou saisissez `:f facture` pour une seule recherche. `:local facture` force le parcours direct. Le mode indexé utilise le même service que le lanceur Hyprdesk et affiche les résultats accessibles dans le dossier courant. Les filtres de contenu et de tags utilisent la recherche directe. Un dossier intelligent mémorise aussi le moteur qui l’a créé.

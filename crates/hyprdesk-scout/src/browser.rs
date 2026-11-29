@@ -432,6 +432,8 @@ pub enum Action {
     Sidebar,
     Inspector,
     Section(usize),
+    OpenVolume(crate::udisks::VolumeId),
+    UnmountVolume(crate::udisks::VolumeId),
     AddFavorite,
     RemoveFavorite(PathBuf),
     Actions,

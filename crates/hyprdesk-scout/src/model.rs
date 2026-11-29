@@ -136,6 +136,10 @@ fn natural(mut a: &[u8], mut b: &[u8]) -> std::cmp::Ordering {
 
 pub fn display_name(path: &Path) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());
+    display_component(name)
+}
+
+pub fn display_component(name: &OsStr) -> String {
     // Keep directional controls and line breaks out of filenames displayed in the UI.
     name.to_string_lossy()
         .chars()
