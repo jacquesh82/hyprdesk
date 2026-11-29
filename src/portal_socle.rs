@@ -69,6 +69,10 @@ pub const VERSIONS: &[(&str, u32)] = &[
         crate::portal_screenshot::VERSION,
     ),
     (crate::filedialog::FILECHOOSER, 1),
+    (
+        crate::portal_raccourcis::GLOBAL_SHORTCUTS,
+        crate::portal_raccourcis::VERSION,
+    ),
     (SESSION, 1),
 ];
 
@@ -375,15 +379,29 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
     let r4 = serveur.at(OBJECT_PATH, Permissions::default()).await;
     let r5 = serveur.at(OBJECT_PATH, ChoixApplication::default()).await;
     let r6 = serveur.at(OBJECT_PATH, Capture::default()).await;
-    if r1.is_err() || r2.is_err() || r3.is_err() || r4.is_err() || r5.is_err() || r6.is_err() {
+    let r7 = serveur
+        .at(
+            OBJECT_PATH,
+            crate::portal_raccourcis_bus::Raccourcis::default(),
+        )
+        .await;
+    if r1.is_err()
+        || r2.is_err()
+        || r3.is_err()
+        || r4.is_err()
+        || r5.is_err()
+        || r6.is_err()
+        || r7.is_err()
+    {
         return Err(format!(
-            "wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?}",
+            "wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?} / globalshortcuts {:?}",
             r1.err(),
             r2.err(),
             r3.err(),
             r4.err(),
             r5.err(),
-            r6.err()
+            r6.err(),
+            r7.err()
         ));
     }
     crate::filechooser::bus::servir_au_socle(conn)
@@ -405,10 +423,15 @@ pub async fn service() -> ExitCode {
         tracing::error!("portail : service des interfaces : {e}");
         return ExitCode::FAILURE;
     }
+    // Les raccourcis globaux des applications (MLG-431) : leurs lignes
+    // `custom>>hyprdesk-gs:…` lues sur la socket2 de Hyprland.
+    tokio::spawn(crate::portal_raccourcis_bus::écouter_hyprland(
+        conn.clone(),
+    ));
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser, screenshot"
+                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser, screenshot, globalshortcuts"
             );
         }
         Ok(RequestNameReply::InQueue) => {
