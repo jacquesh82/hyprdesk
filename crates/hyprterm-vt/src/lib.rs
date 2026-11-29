@@ -20,6 +20,7 @@
 
 pub mod cell;
 pub mod charsets;
+pub mod colors;
 pub mod history;
 pub mod keys;
 pub mod line;

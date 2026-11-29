@@ -13,14 +13,17 @@
 //! Le défilement à l'écran, les sélections, le bidi et le rendu ne sont pas
 //! ici : ce sont les autres étapes de MLG-449 et les crates de rendu.
 
+use crate::cell::PromptKind;
 use crate::cell::{Cell, CellStyle, LineAttrs};
 use crate::charsets::translation_table;
+use crate::colors::{ColorProfile, Dynamic, color_report, parse_color};
 use crate::history::HistoryBuf;
 use crate::line;
 use crate::linebuf::LineBuf;
 use crate::parser::{Handler, Region};
 use crate::resize::{Row, Tracked, rewrap};
 use crate::store::{MAX_NUM_CODEPOINTS_PER_CELL, Store};
+use std::collections::HashMap;
 use unicode_segmentation::GraphemeCursor;
 use unicode_width::UnicodeWidthChar;
 
@@ -199,6 +202,82 @@ pub enum ScreenEvent {
     },
     /// Message d'erreur de l'analyseur.
     ParseError(String),
+    /// OSC 7 (ou 9;9) : dossier courant, tel que reçu (`file://hôte/chemin`).
+    Cwd(String),
+    /// OSC 9, 99, 777, 1337 : notification.
+    Notification {
+        code: i32,
+        payload: Vec<u8>,
+    },
+    /// OSC 52 et 5522 : presse-papiers (`code` -52 : morceau d'un long OSC 52).
+    Clipboard {
+        code: i32,
+        payload: Vec<u8>,
+    },
+    /// OSC 133 ; A : début d'invite.
+    PromptStart {
+        secondary: bool,
+    },
+    /// OSC 133 ; C : la commande démarre.
+    CommandStart {
+        cmdline: String,
+    },
+    /// OSC 133 ; D : la commande est finie (code de sortie tel que reçu).
+    CommandFinished {
+        status: String,
+    },
+    /// Les couleurs ont changé (OSC 4, 10–19, 104–119, piles).
+    ColorsChanged,
+    /// OSC 7501 : état d'avancement du programme.
+    ProgramStatus(String),
+    /// OSC 5524 : demande de jeton d'activation.
+    ActivationToken(String),
+    /// OSC 21 : protocole des couleurs de kitty.
+    ColorControl(Vec<u8>),
+    /// OSC 5113 : transfert de fichiers.
+    FileTransmission(Vec<u8>),
+    /// DCS @ kitty-… (contrôle à distance, kittens).
+    KittyDcs {
+        name: &'static str,
+        payload: Vec<u8>,
+    },
+}
+
+/// Liens (OSC 8) d'un écran : chaque couple identifiant + adresse reçoit un
+/// numéro, rangé dans les cellules.
+#[derive(Debug, Default)]
+pub struct HyperlinkPool {
+    index: HashMap<String, u16>,
+    urls: Vec<String>,
+}
+
+impl HyperlinkPool {
+    /// Numéro du lien (1 et plus ; 0 si la table est pleine).
+    pub fn get_or_insert(&mut self, id: Option<&str>, url: &str) -> u16 {
+        let key = format!("{}:{url}", id.unwrap_or(""));
+        if let Some(&n) = self.index.get(&key) {
+            return n;
+        }
+        if self.urls.len() >= u16::MAX as usize {
+            return 0;
+        }
+        self.urls.push(url.to_owned());
+        let n = self.urls.len() as u16;
+        self.index.insert(key, n);
+        n
+    }
+
+    /// Adresse d'un numéro de lien.
+    pub fn url(&self, link: u16) -> Option<&str> {
+        (link > 0)
+            .then(|| self.urls.get(link as usize - 1).map(String::as_str))
+            .flatten()
+    }
+
+    pub fn clear(&mut self) {
+        self.index.clear();
+        self.urls.clear();
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -291,6 +370,9 @@ pub struct Screen {
     on_alt: bool,
     pub history: HistoryBuf,
     pub store: Store,
+    pub colors: ColorProfile,
+    pub hyperlinks: HyperlinkPool,
+    command_running: bool,
     pub cursor: Cursor,
     pub modes: Modes,
     saved_modes: Modes,
@@ -331,6 +413,9 @@ impl Screen {
             on_alt: false,
             history: HistoryBuf::new(scrollback, columns),
             store: Store::default(),
+            colors: ColorProfile::default(),
+            hyperlinks: HyperlinkPool::default(),
+            command_running: false,
             cursor: Cursor::default(),
             modes: Modes::default(),
             saved_modes: Modes::default(),
@@ -465,6 +550,17 @@ impl Screen {
     fn write_csi(&mut self, s: &str) {
         self.response.extend_from_slice(b"\x1b[");
         self.response.extend_from_slice(s.as_bytes());
+    }
+
+    fn write_osc(&mut self, s: &str) {
+        self.response.extend_from_slice(b"\x1b]");
+        self.response.extend_from_slice(s.as_bytes());
+        self.response.extend_from_slice(b"\x1b\\");
+    }
+
+    /// Une commande est en cours (entre OSC 133 ; C et D).
+    pub fn command_running(&self) -> bool {
+        self.command_running
     }
 
     fn write_dcs(&mut self, s: &str) {
@@ -1469,7 +1565,10 @@ impl Screen {
             self.history.clear();
             self.alt.clear();
             self.scrolled_by = 0;
+            self.hyperlinks.clear();
         }
+        self.colors.reset();
+        self.command_running = false;
         self.modes = Modes::default();
         self.saved_modes = Modes::default();
         self.active_hyperlink = 0;
@@ -1697,6 +1796,167 @@ impl Handler for Screen {
     }
     fn set_icon(&mut self, icon: &[u8]) {
         self.events.push(ScreenEvent::Icon(lossy(icon)));
+    }
+    fn set_color_table_color(&mut self, code: i32, payload: &[u8]) {
+        let value = lossy(payload);
+        let mut changed = false;
+        if code == 4 {
+            let parts: Vec<&str> = value.split(';').collect();
+            if !parts.len().is_multiple_of(2) {
+                return;
+            }
+            for pair in parts.chunks(2) {
+                let Ok(i) = pair[0].parse::<u8>() else {
+                    continue;
+                };
+                if pair[1] == "?" {
+                    let c = self.colors.table(i);
+                    self.write_osc(&format!("4;{i};{}", color_report(c)));
+                } else if let Some(c) = parse_color(pair[1]) {
+                    self.colors.set_table(i, Some(c));
+                    changed = true;
+                }
+            }
+        } else if code == 104 {
+            if value.trim().is_empty() {
+                self.colors.reset_table();
+                changed = true;
+            } else {
+                for i in value.split(';').filter_map(|v| v.trim().parse::<u8>().ok()) {
+                    self.colors.set_table(i, None);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.events.push(ScreenEvent::ColorsChanged);
+        }
+    }
+    fn set_dynamic_color(&mut self, code: i32, payload: &[u8]) {
+        if code == 22 {
+            // Forme du pointeur : tenue par l'application.
+            return;
+        }
+        let value = lossy(payload);
+        let mut changed = false;
+        for (code, val) in (code..).zip(value.split(';')) {
+            if let Some(d) = Dynamic::from_osc(code) {
+                if val == "?" {
+                    let c = self.colors.dynamic(d).unwrap_or(0);
+                    self.write_osc(&format!("{code};{}", color_report(c)));
+                } else {
+                    let v = if code >= 100 { None } else { parse_color(val) };
+                    self.colors.set_dynamic(d, v);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.events.push(ScreenEvent::ColorsChanged);
+        }
+    }
+    fn color_control(&mut self, _code: i32, payload: &[u8]) {
+        self.events
+            .push(ScreenEvent::ColorControl(payload.to_vec()));
+    }
+    fn process_cwd_notification(&mut self, _code: i32, payload: &[u8]) {
+        self.events.push(ScreenEvent::Cwd(lossy(payload)));
+    }
+    fn set_active_hyperlink(&mut self, id: Option<&[u8]>, url: Option<&[u8]>) {
+        self.active_hyperlink = match url {
+            Some(u) => {
+                let id = id.map(lossy);
+                self.hyperlinks.get_or_insert(id.as_deref(), &lossy(u))
+            }
+            None => 0,
+        };
+    }
+    fn desktop_notify(&mut self, code: i32, payload: &[u8]) {
+        self.events.push(ScreenEvent::Notification {
+            code,
+            payload: payload.to_vec(),
+        });
+    }
+    fn clipboard_control(&mut self, code: i32, payload: &[u8]) {
+        self.events.push(ScreenEvent::Clipboard {
+            code,
+            payload: payload.to_vec(),
+        });
+    }
+    fn shell_prompt_marking(&mut self, payload: &[u8]) {
+        if self.cursor.y >= self.lines {
+            return;
+        }
+        let y = self.cursor.y;
+        let rest = lossy(&payload[1..]);
+        match payload[0] {
+            b'A' => {
+                let secondary = rest.split(';').any(|t| t == "k=s");
+                self.lb().attrs_mut(y).prompt_kind = if secondary {
+                    PromptKind::SecondaryPrompt
+                } else {
+                    PromptKind::PromptStart
+                };
+                if !secondary {
+                    self.command_running = false;
+                }
+                self.events.push(ScreenEvent::PromptStart { secondary });
+            }
+            b'C' => {
+                self.lb().attrs_mut(y).prompt_kind = PromptKind::OutputStart;
+                self.command_running = true;
+                let cmdline = rest
+                    .strip_prefix(";cmdline")
+                    .map(|c| c.trim_start_matches(['=', ';']))
+                    .unwrap_or("");
+                self.events.push(ScreenEvent::CommandStart {
+                    cmdline: cmdline.to_owned(),
+                });
+            }
+            b'D' => {
+                self.command_running = false;
+                let status = rest.strip_prefix(';').unwrap_or("").to_owned();
+                self.events.push(ScreenEvent::CommandFinished { status });
+            }
+            _ => {}
+        }
+    }
+    fn file_transmission(&mut self, payload: &[u8]) {
+        self.events
+            .push(ScreenEvent::FileTransmission(payload.to_vec()));
+    }
+    fn push_dynamic_colors(&mut self) {
+        self.colors.push(0);
+    }
+    fn pop_dynamic_colors(&mut self) {
+        if self.colors.pop(0) {
+            self.events.push(ScreenEvent::ColorsChanged);
+        }
+    }
+    fn program_status_report(&mut self, payload: &[u8]) {
+        self.events.push(ScreenEvent::ProgramStatus(lossy(payload)));
+    }
+    fn activation_token_request(&mut self, payload: &[u8]) {
+        self.events
+            .push(ScreenEvent::ActivationToken(lossy(payload)));
+    }
+    fn kitty_dcs(&mut self, name: &'static str, payload: &[u8]) {
+        self.events.push(ScreenEvent::KittyDcs {
+            name,
+            payload: payload.to_vec(),
+        });
+    }
+    fn push_colors(&mut self, index: u32) {
+        self.colors.push(index as usize);
+    }
+    fn pop_colors(&mut self, index: u32) {
+        if self.colors.pop(index as usize) {
+            self.events.push(ScreenEvent::ColorsChanged);
+        }
+    }
+    fn report_color_stack(&mut self) {
+        let n = self.colors.stack_len();
+        self.write_csi(&format!("{n};{n}#Q"));
     }
 
     fn request_capabilities(&mut self, kind: u8, query: &[u8]) {

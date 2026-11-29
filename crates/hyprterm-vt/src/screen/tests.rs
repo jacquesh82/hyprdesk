@@ -1224,3 +1224,134 @@ fn random_resizes_keep_invariants() {
         }
     }
 }
+
+#[test]
+fn hyperlinks() {
+    let mut s = Screen::new(3, 10, 5);
+    parse(&mut s, "a\x1b]8;;https://a.example\x1b\\bc\x1b]8;;\x1b\\d");
+    let link = |s: &Screen, x: usize| s.linebuf().line(0)[x].hyperlink;
+    assert_eq!(link(&s, 0), 0);
+    assert_ne!(link(&s, 1), 0);
+    assert_eq!(link(&s, 1), link(&s, 2));
+    assert_eq!(link(&s, 3), 0);
+    assert_eq!(s.hyperlinks.url(link(&s, 1)), Some("https://a.example"));
+    // Même identifiant et même adresse : même lien ; autre identifiant : autre lien.
+    parse(
+        &mut s,
+        "\x1b]8;id=x;https://a.example\x1b\\e\x1b]8;id=x;https://a.example\x1b\\f\x1b]8;id=y;https://a.example\x1b\\g\x1b]8;;\x1b\\",
+    );
+    assert_eq!(link(&s, 4), link(&s, 5));
+    assert_ne!(link(&s, 5), link(&s, 6));
+    // L'écran alternatif repart sans lien actif.
+    parse(&mut s, "\x1b]8;;https://b.example\x1b\\\x1b[?1049h");
+    assert_eq!(s.active_hyperlink(), 0);
+    s.reset();
+    assert_eq!(s.hyperlinks.url(1), None);
+}
+
+#[test]
+fn dynamic_colors() {
+    let mut s = screen();
+    parse(&mut s, "\x1b]4;1;?\x07");
+    assert_eq!(s.take_response(), b"\x1b]4;1;rgb:cccc/0404/0303\x1b\\");
+    parse(
+        &mut s,
+        "\x1b]4;1;#102030;2;rgb:ff/00/00\x07\x1b]4;1;?;2;?\x07",
+    );
+    assert_eq!(
+        s.take_response(),
+        b"\x1b]4;1;rgb:1010/2020/3030\x1b\\\x1b]4;2;rgb:ffff/0000/0000\x1b\\"
+    );
+    assert!(s.take_events().contains(&ScreenEvent::ColorsChanged));
+    parse(&mut s, "\x1b]104;1\x07");
+    assert_eq!(s.colors.table(1), 0xcc0403);
+    assert_eq!(s.colors.table(2), 0xff0000);
+    parse(&mut s, "\x1b]104\x07");
+    assert_eq!(s.colors.table(2), 0x19cb00);
+
+    parse(&mut s, "\x1b]10;?\x07\x1b]11;?\x07");
+    assert_eq!(
+        s.take_response(),
+        b"\x1b]10;rgb:dddd/dddd/dddd\x1b\\\x1b]11;rgb:0000/0000/0000\x1b\\"
+    );
+    // Plusieurs valeurs : codes successifs.
+    parse(&mut s, "\x1b]10;#ffffff;#202020\x07");
+    assert_eq!(
+        (s.colors.foreground(), s.colors.background()),
+        (0xffffff, 0x202020)
+    );
+    parse(&mut s, "\x1b]110\x07");
+    assert_eq!(s.colors.foreground(), 0xdddddd);
+    assert_eq!(s.colors.background(), 0x202020);
+    parse(&mut s, "\x1b]111\x07\x1b]12;red\x07");
+    assert_eq!(s.colors.background(), 0);
+    assert_eq!(s.colors.dynamic(Dynamic::Cursor), Some(0xff0000));
+
+    // Piles : CSI # P / # Q, OSC 30001 / 30101.
+    parse(&mut s, "\x1b[#P\x1b]4;5;#010101\x07\x1b[#R");
+    assert_eq!(s.take_response(), b"\x1b[1;1#Q");
+    assert_eq!(s.colors.table(5), 0x010101);
+    parse(&mut s, "\x1b[#Q");
+    assert_eq!(s.colors.table(5), 0xcb1ed1);
+    parse(&mut s, "\x1b]30001\x07\x1b]11;#333333\x07\x1b]30101\x07");
+    assert_eq!(s.colors.background(), 0);
+    // RIS oublie les changements du programme.
+    parse(&mut s, "\x1b]4;5;#010101\x07\x1bc");
+    assert_eq!(s.colors.table(5), 0xcb1ed1);
+}
+
+#[test]
+fn shell_integration() {
+    let mut s = Screen::new(5, 20, 5);
+    parse(
+        &mut s,
+        "\x1b]133;A\x07$ \x1b]133;C;cmdline=ls\x07\r\nfichier\r\n\x1b]133;D;0\x07\x1b]133;A;k=s\x07",
+    );
+    assert_eq!(s.linebuf().attrs(0).prompt_kind, PromptKind::OutputStart);
+    assert_eq!(
+        s.linebuf().attrs(2).prompt_kind,
+        PromptKind::SecondaryPrompt
+    );
+    let ev: Vec<ScreenEvent> = s.take_events();
+    assert_eq!(
+        ev,
+        [
+            ScreenEvent::PromptStart { secondary: false },
+            ScreenEvent::CommandStart {
+                cmdline: "ls".into()
+            },
+            ScreenEvent::CommandFinished { status: "0".into() },
+            ScreenEvent::PromptStart { secondary: true },
+        ]
+    );
+    assert!(!s.command_running());
+    parse(&mut s, "\x1b]133;C\x07");
+    assert!(s.command_running());
+}
+
+#[test]
+fn osc_events() {
+    let mut s = screen();
+    parse(
+        &mut s,
+        "\x1b]0;titre\x07\x1b]7;file://hote/home/moi\x07\x1b]9;fini\x07\x1b]52;c;YWJj\x07\x1b]7501;state=working\x07\x07",
+    );
+    assert_eq!(
+        s.take_events(),
+        [
+            ScreenEvent::Title("titre".into()),
+            ScreenEvent::Icon("titre".into()),
+            ScreenEvent::Cwd("file://hote/home/moi".into()),
+            ScreenEvent::Notification {
+                code: 9,
+                payload: b"fini".to_vec()
+            },
+            ScreenEvent::Clipboard {
+                code: 52,
+                payload: b"c;YWJj".to_vec()
+            },
+            ScreenEvent::ProgramStatus("state=working".into()),
+            ScreenEvent::Bell,
+        ]
+    );
+}

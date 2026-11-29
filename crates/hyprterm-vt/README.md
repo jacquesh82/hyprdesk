@@ -13,7 +13,8 @@ Moteur de terminal de HyprTerm : portage en Rust du cœur de
 | `line`, `linebuf`, `history` | `kitty/line.c`, `line-buf.c`, `history.c` | porté (MLG-449, étape 1), sans réagencement |
 | `screen` | `kitty/screen.c` : dessin, curseur, défilement, marges, modes, écran alternatif, réponses | porté (MLG-449, étape 2) |
 | `resize`, `Screen::resize` | `screen_resize`, `rewrap.h` | porté (MLG-449, étape 3), d'après les tests |
-| `screen` : liens, couleurs, OSC 133, OSC 66 | `kitty/screen.c` | MLG-449, étape 4 |
+| `colors`, liens, OSC 133, évènements | `kitty/colors.c`, gestionnaires de `kitty/window.py`, `screen.c` | porté (MLG-449, étape 4) |
+| protocole de taille de texte (OSC 66) | `parse-multicell-command.h`, `screen.c` | MLG-455, avec le protocole graphique |
 | protocole graphique | `kitty/graphics.c` | MLG-455 |
 
 Référence : kitty au commit `8769fd7` (2026-11-29). Les tests de
@@ -42,6 +43,8 @@ est donc en `GPL-3.0-only`. Chaque fichier porté garde la mention
 
 - Pas de fil de lecture ni de verrou : l'appelant passe les octets à
   `Parser::feed`, coupés n'importe où.
+- Les couleurs dynamiques (OSC 4, 10–19, 104–119) sont tenues par l'écran ;
+  chez kitty, c'est le code Python de `window.py`.
 - Les charges utiles des protocoles pas encore portés (OSC 66, 72, 2254,
   APC G) sont transmises brutes au `Handler`.
 - `convert_kp_key_to_normal_key` traite tous les chiffres du pavé numérique
