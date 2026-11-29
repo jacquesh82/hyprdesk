@@ -6521,3 +6521,11 @@
 "{n} autres montages" = "{n} other mount points"
 "{size} à reprendre" = "{size} to reclaim"
 "Éjecté : le disque peut être débranché." = "Ejected: the disk can be unplugged."
+
+# Réglages → Stockage : choix du dossier, anneaux et carte (MLG-468).
+"Anneaux" = "Rings"
+"Carte" = "Map"
+"Dossier introuvable : {p}" = "Folder not found: {p}"
+"Dossier à analyser" = "Folder to analyze"
+"Survolez pour lire un dossier, cliquez pour y entrer." = "Hover to read a folder, click to go into it."
+"Total" = "Total"

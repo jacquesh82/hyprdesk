@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 237] = [
+const SCENES: [&str; 238] = [
     "desktop",
     "typography",
     "icons",
@@ -134,6 +134,7 @@ const SCENES: [&str; 237] = [
     // Réglages → Stockage (MLG-467) : disques, occupation, ménage.
     "stockage",
     "stockage-occupation",
+    "stockage-carte",
     "stockage-menage",
     "chat-welcome",
     "chat-writing",
@@ -1189,7 +1190,9 @@ impl Preview {
             "sauvegarde" | "sauvegarde-restaurer" | "sauvegarde-en-cours" => Some("backup"),
             "ia-services" | "smartui" => Some("assistant"),
             "a-propos" => Some("about"),
-            "stockage" | "stockage-occupation" | "stockage-menage" => Some("storage"),
+            "stockage" | "stockage-occupation" | "stockage-carte" | "stockage-menage" => {
+                Some("storage")
+            }
             "raccourcis"
             | "raccourcis-essentiels"
             | "raccourcis-ajout"
@@ -2416,6 +2419,10 @@ impl Preview {
             match SCENES[self.scene] {
                 "stockage-occupation" => {
                     self.app.subtabs.insert("storage", "occupation");
+                }
+                "stockage-carte" => {
+                    self.app.subtabs.insert("storage", "occupation");
+                    p.storage.forme = super::occupation_graphe::Forme::Carte;
                 }
                 "stockage-menage" => {
                     self.app.subtabs.insert("storage", "menage");
