@@ -9,7 +9,9 @@ Moteur de terminal de HyprTerm : portage en Rust du cœur de
 | `charsets`, `charset_tables` | `kitty/charsets.c` | porté (MLG-448) |
 | `utf8` | `kitty/charsets.c`, `kitty/simd-string.c` (décodeur scalaire) | porté (MLG-448) |
 | `keys`, `keys_fkeys` | `kitty/key_encoding.c`, `glfw/glfw3.h` | porté (MLG-448) |
-| écran, lignes, historique | `kitty/screen.c`, `line*.c`, `history.c` | MLG-449 |
+| `cell`, `store` | `kitty/data-types.h`, `line.h`, `cursor.c` (SGR), `text-cache.c`, `style-table.c` | porté (MLG-449, étape 1) |
+| `line`, `linebuf`, `history` | `kitty/line.c`, `line-buf.c`, `history.c` | porté (MLG-449, étape 1), sans réagencement |
+| écran | `kitty/screen.c` | MLG-449, étapes suivantes |
 | protocole graphique | `kitty/graphics.c` | MLG-455 |
 
 Référence : kitty au commit `8769fd7` (2026-11-29). Les tests de
@@ -22,6 +24,12 @@ est donc en `GPL-3.0-only`. Chaque fichier porté garde la mention
 « Copyright (C) Kovid Goyal <kovid at kovidgoyal.net> ».
 
 ## Écarts voulus
+
+- `line`, `linebuf` et `history` sont écrits en Rust idiomatique d'après
+  les tests de kitty (`kitty_tests/datatypes.py`) plutôt que ligne à ligne :
+  même encodage des cellules, des styles et des couleurs, mêmes opérations.
+- Une cellule pèse 20 octets (12 chez kitty, qui range les champs du
+  protocole de taille de texte en bits).
 
 - Pas de fil de lecture ni de verrou : l'appelant passe les octets à
   `Parser::feed`, coupés n'importe où.

@@ -12,10 +12,18 @@
 //! - [`utf8`] : décodeur UTF-8 incrémental (`charsets.c`, `simd-string.c`).
 //! - [`keys`] : encodage des touches pour le programme du terminal, protocole
 //!   clavier de kitty compris (`key_encoding.c`).
+//! - [`cell`], [`store`], [`line`], [`linebuf`], [`history`] : cellules,
+//!   styles, lignes, grille et historique (`line.c`, `line-buf.c`,
+//!   `history.c`, `cursor.c`).
 
+pub mod cell;
 pub mod charsets;
+pub mod history;
 pub mod keys;
+pub mod line;
+pub mod linebuf;
 pub mod parser;
+pub mod store;
 pub mod utf8;
 
 mod charset_tables;
