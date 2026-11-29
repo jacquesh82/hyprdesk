@@ -24,7 +24,11 @@ impl Mode {
 pub enum Place {
     Local(PathBuf),
     Trash,
-    Search { root: PathBuf, query: String },
+    Search {
+        root: PathBuf,
+        query: String,
+        backend: crate::plugins::SearchBackend,
+    },
 }
 
 impl Place {

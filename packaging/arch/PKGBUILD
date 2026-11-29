@@ -34,6 +34,10 @@ makedepends=('cargo')
 # l'assistante restent des choix explicites. Descriptions en anglais : c'est
 # ce que la page AUR et pacman -Si affichent.
 optdepends=(
+  'gvfs-smb: HyprFiles SMB plugin'
+  'gvfs-nfs: HyprFiles NFS plugin'
+  'gvfs-dnssd: HyprFiles WebDAV plugin'
+  'sshfs: HyprFiles SSHFS plugin'
   'greetd: full desktop mode, hyprdesk login screen (hyprdesk greeter setup)'
   'cage: full desktop mode, kiosk compositor of the login screen'
   'hypridle: idle and automatic lock'

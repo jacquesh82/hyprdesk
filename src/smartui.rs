@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Nom du thème d'icônes (dossier dans `$XDG_DATA_HOME/icons`).
-pub const THEME_NAME: &str = "hyprdesk-smartui";
+pub use hyprdesk_theme_client::desktop::SMARTUI_THEME as THEME_NAME;
 
 /// Option active : le thème passe avant celui de l'utilisateur.
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -82,20 +82,7 @@ pub fn dir() -> PathBuf {
 
 /// Nom de fichier d'une classe de fenêtre (ou d'un id .desktop).
 pub fn slug(class: &str) -> String {
-    let s: String = class
-        .trim()
-        .to_lowercase()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let s = s.trim_start_matches('.').to_string();
-    if s.is_empty() { "_".into() } else { s }
+    hyprdesk_theme_client::desktop::smartui_slug(class)
 }
 
 /// Dossier du thème d'icônes SmartUI.
