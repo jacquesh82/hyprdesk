@@ -10,7 +10,8 @@ depends=('glibc' 'gcc-libs' 'coreutils' 'xdg-utils' 'wayland' 'libxkbcommon' 'vu
 makedepends=('cargo' 'git')
 optdepends=('vulkan-driver: WGPU Vulkan renderer' 'libglvnd: EGL fallback' 'xdg-terminal-exec: open a terminal'  'poppler: PDF Quick Look'
             'gvfs-smb: SMB plugin' 'gvfs-nfs: NFS plugin'
-            'gvfs-dnssd: WebDAV plugin' 'sshfs: SSHFS plugin')
+            'gvfs-dnssd: WebDAV plugin' 'sshfs: SSHFS plugin'
+            'libsecret: save network passwords in the system keyring')
 provides=('hyprfiles')
 conflicts=('hyprdesk' 'hyprfiles')
 

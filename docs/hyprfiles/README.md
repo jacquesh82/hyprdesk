@@ -69,7 +69,9 @@ Pour SMB, une adresse de serveur seule comme `smb://nas.local/` permet de **List
 | WebDAV | `davs://utilisateur@serveur.local/documents` | `gvfs`, `gvfs-dnssd` |
 | SSHFS | `sshfs://utilisateur@serveur.local/home/utilisateur` | `sshfs`, `fuse3` |
 
-Les fichiers SMB, NFS et WebDAV passent par le pont FUSE de GVfs. Les mots de passe saisis dans Scout restent en mémoire le temps de la connexion. SSHFS utilise l’agent SSH et les clés déjà enregistrées dans `known_hosts`. Le bouton **Déconnecter** demande le démontage du montage sélectionné. [Paquets GVfs](https://archlinux.org/packages/extra/x86_64/gvfs/) · [Manuel SSHFS](https://man.archlinux.org/man/sshfs.1)
+Après un montage réussi, le partage apparaît dans **Plugins → Connexions mémorisées**. Cliquez sur son adresse pour le rouvrir. Décochez **Mémoriser cette connexion** avant le montage pour utiliser une connexion temporaire. **Déconnecter** démonte le partage. **Oublier** retire le profil et son mot de passe du trousseau.
+
+Les fichiers SMB, NFS et WebDAV passent par le pont FUSE de GVfs. Scout enregistre les adresses et les réglages dans sa configuration. Les mots de passe des connexions mémorisées sont conservés dans le trousseau de la session via `secret-tool` (paquet `libsecret` sur Arch). Lorsque le trousseau est indisponible, Scout mémorise l’adresse et vous invite à ressaisir le mot de passe au prochain montage. SSHFS utilise l’agent SSH et les clés déjà enregistrées dans `known_hosts`. [Paquets GVfs](https://archlinux.org/packages/extra/x86_64/gvfs/) · [Secret Service](https://specifications.freedesktop.org/secret-service/latest/) · [Manuel SSHFS](https://man.archlinux.org/man/sshfs.1)
 
 ## Ligne de commande
 

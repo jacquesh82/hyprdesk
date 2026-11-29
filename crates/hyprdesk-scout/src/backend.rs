@@ -34,10 +34,28 @@ pub struct Answers {
 }
 
 pub async fn run(
+    command: Command,
+    seconds: u64,
+    limit: usize,
+    answers: Option<Answers>,
+) -> Result<Output, String> {
+    run_with_stdin(command, seconds, limit, answers, None).await
+}
+
+pub async fn run_with_secret(
+    command: Command,
+    seconds: u64,
+    password: Password,
+) -> Result<Output, String> {
+    run_with_stdin(command, seconds, 4096, None, Some(password)).await
+}
+
+async fn run_with_stdin(
     mut command: Command,
     seconds: u64,
     limit: usize,
     answers: Option<Answers>,
+    secret: Option<Password>,
 ) -> Result<Output, String> {
     let program = command
         .as_std()
@@ -45,7 +63,7 @@ pub async fn run(
         .to_string_lossy()
         .into_owned();
     let mut process = command
-        .stdin(if answers.is_some() {
+        .stdin(if answers.is_some() || secret.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -59,6 +77,11 @@ pub async fn run(
     let stderr = process.stderr.take().ok_or("Missing stderr pipe")?;
     let mut stdin = process.stdin.take();
     let output = async {
+        if let Some(secret) = secret
+            && let Some(mut writer) = stdin.take()
+        {
+            writer.write_all(secret.get().as_bytes()).await?;
+        }
         let read_stdout = async {
             let mut output = Vec::new();
             let mut buf = [0; 4096];

@@ -205,7 +205,12 @@ impl Tab {
     }
 
     pub fn saved(&self, fallback: &Path) -> SavedTab {
-        SavedTab::new(self.place().root().unwrap_or(fallback), self.mode)
+        let root = self
+            .place()
+            .root()
+            .filter(|path| !crate::network::is_network_path(path))
+            .unwrap_or(fallback);
+        SavedTab::new(root, self.mode)
     }
 }
 
@@ -436,6 +441,9 @@ pub enum Action {
     SearchBackend(crate::plugins::SearchBackend),
     NetworkEnabled(crate::plugins::Protocol, bool),
     Connect(crate::plugins::Protocol),
+    OpenSavedConnection(String),
+    ForgetConnection(String),
+    RememberConnection(bool),
     ConnectAddress(String),
     ConnectPassword(crate::backend::Password),
     ConnectDomain(String),

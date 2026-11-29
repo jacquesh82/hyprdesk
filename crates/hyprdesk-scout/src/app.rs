@@ -86,8 +86,9 @@ pub enum Inspection {
 
 #[derive(Debug, Clone)]
 pub enum NetworkChange {
-    Mounted(Mount),
+    Mounted(network::Connected),
     Unmounted(String),
+    Forgotten(String),
     SmbShares {
         address: String,
         shares: Vec<String>,
@@ -876,29 +877,48 @@ impl App {
                             form.shares = Some(shares);
                         }
                     }
-                    Ok(NetworkChange::Mounted(mount)) => {
+                    Ok(NetworkChange::Mounted(connection)) => {
+                        let save = if let Some(profile) = connection.profile {
+                            self.settings.plugins.remember(profile);
+                            self.save_settings(id)
+                        } else {
+                            Task::none()
+                        };
+                        let mount = connection.mount;
                         let path = mount.path.clone();
                         self.mounts
                             .retain(|item| item.server.uri != mount.server.uri);
                         self.mounts.push(mount);
                         self.volumes = fs::mounts();
-                        return self.with_browser(id, |app, browser| {
+                        let navigate = self.with_browser(id, |app, browser| {
                             if matches!(browser.dialog, Some(Dialog::Connect(_))) {
                                 browser.dialog = Some(Dialog::Plugins);
                             }
                             if let Some(path) = path {
                                 browser.dialog = None;
-                                return app.navigate(id, browser, Place::Local(path), true);
+                                let task = app.navigate(id, browser, Place::Local(path), true);
+                                if connection.keyring_failed {
+                                    browser.status = Some(app.lang.get("Connection saved; the keyring could not save the password.").into());
+                                }
+                                return task;
                             }
                             browser.status =
                                 Some(app.lang.get("Mounted, local path unavailable").into());
                             Task::none()
                         });
+                        return Task::batch([save, navigate]);
                     }
                     Ok(NetworkChange::Unmounted(uri)) => {
                         self.mounts.retain(|mount| mount.server.uri != uri);
                         self.volumes = fs::mounts();
                         return self.with_browser(id, |app, browser| app.refresh(id, browser));
+                    }
+                    Ok(NetworkChange::Forgotten(uri)) => {
+                        self.settings
+                            .plugins
+                            .connections
+                            .retain(|saved| saved.uri != uri);
+                        return self.save_settings(id);
                     }
                     Err(error) => {
                         if let Some(browser) = self.browsers.get_mut(&id) {
@@ -1112,6 +1132,16 @@ impl App {
             return window::close(id);
         }
         if !self.browsers.contains_key(&id) {
+            return Task::none();
+        }
+        if self.browsers.len() == 1 && self.network_busy() {
+            if let Some(browser) = self.browsers.get_mut(&id) {
+                browser.status = Some(
+                    self.lang
+                        .get("Wait for the current operation or cancel it before closing")
+                        .into(),
+                );
+            }
             return Task::none();
         }
         if self.browsers.len() == 1 && self.active_job.is_some() {
@@ -1768,10 +1798,64 @@ impl App {
                     return focus_input(input_id(id, "server"));
                 }
             }
+            Action::OpenSavedConnection(uri) => {
+                if self.network_busy() {
+                    return Task::none();
+                }
+                let plugins = &self.settings.plugins;
+                let Some(profile) = plugins.connections.iter().find(|saved| saved.uri == uri)
+                else {
+                    return Task::none();
+                };
+                if !plugins.network.contains(&profile.protocol) {
+                    browser.status = Some(
+                        self.lang
+                            .get("Enable the corresponding network plugin first")
+                            .into(),
+                    );
+                    return Task::none();
+                }
+                if let Some(path) = self
+                    .mounts
+                    .iter()
+                    .find(|mount| mount.server.uri == uri)
+                    .and_then(|mount| mount.path.clone())
+                {
+                    browser.dialog = None;
+                    return self.navigate(id, browser, Place::Local(path), true);
+                }
+                browser.dialog = Some(Dialog::Connect(NetworkForm::saved(profile.clone())));
+                return self.action(id, browser, Action::SubmitConnection);
+            }
+            Action::ForgetConnection(uri) => {
+                if self.network_busy() {
+                    return Task::none();
+                }
+                let connections = &mut self.settings.plugins.connections;
+                if connections
+                    .iter()
+                    .any(|saved| saved.uri == uri && saved.password_saved)
+                {
+                    browser.status = None;
+                    let message = self.lang.get("The saved password could not be removed. Unlock the keyring and try again.").to_owned();
+                    return self.network_task(id, async move {
+                        crate::keyring::forget(&uri).await.map_err(|()| message)?;
+                        Ok(NetworkChange::Forgotten(uri))
+                    });
+                }
+                connections.retain(|saved| saved.uri != uri);
+                return self.save_settings(id);
+            }
+            Action::RememberConnection(remember) => {
+                if let Some(Dialog::Connect(form)) = &mut browser.dialog {
+                    form.remember = remember;
+                }
+            }
             Action::ConnectAddress(value) => {
                 if let Some(Dialog::Connect(form)) = &mut browser.dialog {
                     form.address = value;
                     form.shares = None;
+                    form.use_keyring = false;
                     browser.status = None;
                 }
             }
@@ -1836,10 +1920,28 @@ impl App {
                             password: std::mem::take(&mut form.credentials.password),
                             ..form.credentials.clone()
                         };
+                        let password_saved = self
+                            .settings
+                            .plugins
+                            .connections
+                            .iter()
+                            .any(|saved| saved.uri == server.uri && saved.password_saved);
+                        let remember = form.remember && self.settings_valid;
+                        let use_keyring = std::mem::take(&mut form.use_keyring);
+                        let keyring_error = self.lang
+                            .get("The saved password is unavailable. Unlock the keyring or enter the password.")
+                            .to_owned();
                         return self.network_task(id, async move {
-                            network::mount(server, credentials)
-                                .await
-                                .map(NetworkChange::Mounted)
+                            network::connect(
+                                server,
+                                credentials,
+                                remember,
+                                password_saved,
+                                use_keyring,
+                                &keyring_error,
+                            )
+                            .await
+                            .map(NetworkChange::Mounted)
                         });
                     }
                     Err(error) => browser.status = Some(error),
@@ -2285,10 +2387,15 @@ impl App {
         let message = self.lang.get("Cancelled").to_owned();
         Task::perform(
             async move {
-                tokio::select! {
+                let mut result = tokio::select! {
                     result = work => result,
                     _ = receive => Err(message),
+                };
+                // Once the mount completed, finish recording its credential before publishing the result.
+                if let Ok(NetworkChange::Mounted(connection)) = &mut result {
+                    connection.remember_password().await;
                 }
+                result
             },
             move |result| Message::NetworkReady(id, operation, result),
         )

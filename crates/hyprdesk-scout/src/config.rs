@@ -149,6 +149,10 @@ impl Settings {
         settings.inspector_width = settings.inspector_width.clamp(180., 440.);
         settings.icon_size = settings.icon_size.clamp(32., 128.);
         settings.text_size = settings.text_size.clamp(12., 22.);
+        let mut endpoints = std::collections::HashSet::new();
+        settings.plugins.connections.retain_mut(|connection| {
+            connection.validate() && endpoints.insert(connection.uri.clone())
+        });
         Ok(settings)
     }
 }

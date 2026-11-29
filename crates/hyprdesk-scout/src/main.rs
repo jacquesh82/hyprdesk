@@ -8,6 +8,7 @@ mod desktop;
 mod filename;
 mod fs;
 mod ipc;
+mod keyring;
 mod locale;
 mod metadata;
 mod model;

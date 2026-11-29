@@ -2069,6 +2069,31 @@ impl<'a> Ui<'a> {
         .spacing(9)
         .width(Fill);
         let busy = self.app.network_busy();
+        if !plugins.connections.is_empty() {
+            controls = controls.push(self.caption(self.tr_label("Saved connections")));
+        }
+        for profile in &plugins.connections {
+            let can_open = plugins.network.contains(&profile.protocol)
+                && self.app.network_ready.contains(&profile.protocol);
+            controls = controls.push(
+                row![
+                    self.button(
+                        self.filename(&profile.uri),
+                        (can_open && !busy)
+                            .then(|| Action::OpenSavedConnection(profile.uri.clone())),
+                        false
+                    )
+                    .width(Fill),
+                    self.button(
+                        self.body(self.tr_label("Forget")),
+                        (!busy).then(|| Action::ForgetConnection(profile.uri.clone())),
+                        false
+                    ),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+        }
         for protocol in Protocol::ALL {
             let enabled = plugins.network.contains(&protocol);
             let available = self.app.network_ready.contains(&protocol);
@@ -2196,6 +2221,15 @@ impl<'a> Ui<'a> {
             content = content
                 .push(self.caption(self.tr_label("Use davs:// for an encrypted connection.")));
         }
+        content = content.push(
+            toggler(form.remember)
+                .label(self.tr_label("Remember this connection"))
+                .on_toggle_maybe(
+                    (!busy)
+                        .then_some(move |remember| self.act(Action::RememberConnection(remember))),
+                )
+                .text_size(self.size()),
+        );
         content = content.push(if busy {
             self.control("Cancel connection", Action::CancelConnection)
         } else {

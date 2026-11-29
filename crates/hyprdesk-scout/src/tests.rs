@@ -510,6 +510,42 @@ fn network_validates_protocol_and_excludes_passwords_from_uris() {
 }
 
 #[test]
+fn saved_connections_roundtrip_and_update_without_storing_passwords() {
+    use crate::{
+        network::{NetworkForm, SavedConnection},
+        plugins::{Plugins, Protocol},
+    };
+
+    let profile = SavedConnection {
+        protocol: Protocol::Smb,
+        uri: "smb://alice@nas.local/Team%20Files".into(),
+        domain: "OFFICE".into(),
+        anonymous: false,
+        password_saved: true,
+    };
+    let mut plugins = Plugins::default();
+    plugins.remember(profile.clone());
+    plugins.remember(SavedConnection {
+        domain: "PROJECTS".into(),
+        ..profile
+    });
+    let json = serde_json::to_value(&plugins).unwrap();
+    assert_eq!(json["connections"].as_array().unwrap().len(), 1);
+    assert!(json["connections"][0].get("password").is_none());
+
+    let restored: Plugins = serde_json::from_value(json).unwrap();
+    let form = NetworkForm::saved(restored.connections[0].clone());
+    assert_eq!(form.address, "smb://alice@nas.local/Team%20Files");
+    assert_eq!(form.credentials.domain, "PROJECTS");
+    assert!(form.credentials.password.get().is_empty());
+    assert!(form.use_keyring && form.remember);
+
+    let mut invalid = restored.connections[0].clone();
+    invalid.uri = "smb://alice:password@nas.local/Team".into();
+    assert!(!invalid.validate());
+}
+
+#[test]
 fn smb_server_lists_mountable_shares_and_keeps_the_original_authority() {
     use crate::{
         network::{Server, parse_smb_shares},
