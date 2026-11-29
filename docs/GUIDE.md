@@ -79,6 +79,16 @@ screenshots, screen sharing picker, global shortcuts, printing…), and
 of them the same way, from the package or from a build; the install report
 checks that each one is in place.
 
+Four of them also install alone, without the desktop or its daemon:
+`bash packaging/lock/install.sh` (lock screen and its PAM stack),
+`packaging/greeter/install.sh` (login screen through greetd; the `hyprdesk`
+binary comes along in `/usr/local/bin` as its setup tool only),
+`packaging/polkit/install.sh` (polkit agent with its own user service) and
+`packaging/theme-engine/install.sh` (theme engine). Each has an
+`uninstall.sh`, `--dry-run` to see what would change, `--binary` for a
+binary already built, and offers its own dependencies from the table below.
+The portal follows once it no longer needs the daemon (MLG-462).
+
 Optional dependencies (screenshots, OCR, Quick Look with mpv, Firefox or
 LibreOffice, backup with restic, KDE Connect, printing with CUPS…) come from
 one table, [`packaging/dependances.tsv`](../packaging/dependances.tsv): the
@@ -100,6 +110,15 @@ with sudo), with the `hyprdesk;Hyprland` desktops. At session start,
 (`OnlyShowIn`, `NotShowIn`) keep showing: the launcher and the dock list
 what applies to those desktops. Removing the session (uninstall) restores
 the original value at next login.
+
+The session starts Hyprland through `start-hyprland`, Hyprland's watchdog,
+like Hyprland's own session: Hyprland 0.57 warns at startup when it is
+launched directly (“Hyprland was started without start-hyprland”).
+`scripts/install.sh` and `scripts/update.sh` update a session that differs
+from the repository's, not only a missing one; the change applies at next
+login. Inside Hyprland, `hyprdesk doctor` says when your own session starts
+Hyprland directly and gives the advice, without touching your login
+manager.
 
 On the first launch, a visual setup wizard walks through the essentials:
 language, screens, keyboard, and default apps. Each choice applies at once;

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2034,SC2005,SC2153
+# shellcheck disable=SC2034,SC2005,SC2153,SC1111
 # (SC2034 : HYPRDESK_ROOT et HD_STEP_TOTAL lus par deps.sh et ui.sh sourcés ;
 #  SC2153 : LYRA_REF et MYMFA_REF viennent de versions.sh sourcé ;
-#  SC2005 : t() écrit par printf %s sans saut de ligne — le echo l'ajoute.)
+#  SC2005 : t() écrit par printf %s sans saut de ligne — le echo l'ajoute ;
+#  SC1111 : “ ” typographiques des traductions anglaises.)
 # Mise à jour de hyprdesk : relève ce qui a changé, puis l'applique.
 #
 #   ./scripts/update.sh            relevé, puis mise à jour après confirmation
@@ -30,12 +31,16 @@
 #   - les dépendances facultatives absentes (packaging/dependances.tsv) :
 #     dites, puis proposées après la mise à jour ;
 #   - Hyprbars (hyprpm) : recompilé quand la version de Hyprland change ;
+#   - la session « hyprdesk » (/usr/share/wayland-sessions) qui diffère de
+#     celle du dépôt : remise à jour (MLG-459, Hyprland par start-hyprland),
+#     sauf en mode « dans Hyprland » ;
 #   - LYRA et myMFA, s'ils ont été installés par hyprdesk : leurs sources
 #     (~/.local/share/hyprdesk/src) qui ne sont pas à la release attendue par
 #     la version de hyprdesk tirée (scripts/versions.sh).
 # Application : git pull --ff-only ; install.sh avec les options de la
 # dernière installation (install-options) ; LYRA et myMFA recompilés s'ils
-# ont changé ; copie du binaire de l'écran de connexion rafraîchie ;
+# ont changé ; copie du binaire de l'écran de connexion rafraîchie ; session
+# « hyprdesk » remise à jour ;
 # dépendances facultatives proposées ; bilan. Services : install.sh relance
 # hyprdesk.service seulement ; le démon, à son démarrage, relance le socle du
 # portail remplacé, puis le frontend, sans demande en cours, et xdph sans
@@ -57,7 +62,7 @@ while [ $# -gt 0 ]; do
         --yes|-y) YES=1 ;;
         --optional-deps) OPT_DEPS="${2:?--optional-deps ask|all|none}"; shift ;;
         --verbose) export HYPRDESK_VERBOSE=1 ;;
-        -h|--help) sed -n '6,47p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '7,52p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2 ;;
     esac
     shift
@@ -274,6 +279,18 @@ if greeter_stale; then
     PENDING+=("$(t "écran-de-connexion" "login-screen")")
 fi
 
+# Session « hyprdesk » posée (bureau complet, ou par le paquet) qui diffère
+# de celle du dépôt (MLG-459 : l'ancienne lançait Hyprland sans start-hyprland) :
+# remise à jour, sauf en mode « dans Hyprland » où elle ne sert pas.
+session_stale() {
+    [[ "$(hyprdesk_session_state)" == differente ]] \
+        && [[ "$("$INSTALLED_BIN" config get install_mode 2>/dev/null | head -1 | tr -d '[:space:]')" != hyprland ]]
+}
+if session_stale; then
+    hd_info "$(t "session « hyprdesk » : différente de celle du dépôt" "“hyprdesk” session: differs from the repository's")"
+    PENDING+=("session")
+fi
+
 if ((${#PENDING[@]} == 0)); then
     hd_panel "$C_GREEN" "$C_GREEN$C_BOLD$I_OK $(t "Tout est à jour." "Everything is up to date.")$C_RESET"
     echo
@@ -396,6 +413,19 @@ if greeter_stale; then
         DONE+=("$(t "écran de connexion" "login screen")")
     else
         hd_warn "$(t "écran de connexion non mis à jour : sudo hyprdesk greeter setup install" "login screen not updated: sudo hyprdesk greeter setup install")"
+    fi
+fi
+# Session « hyprdesk » : la copie du dépôt tiré à l'instant (install.sh l'a
+# peut-être déjà posée).
+if session_stale; then
+    hd_step "🖥" "Session" "Session"
+    if hd_sudo_ready "$(t "remettre à jour la session « hyprdesk »" "update the “hyprdesk” session")" \
+        && hd_run "$(t "session « hyprdesk »" "“hyprdesk” session") ($HYPRDESK_SESSION_FILE)" hyprdesk_session_install; then
+        hd_ok "$(t "Hyprland par start-hyprland à la prochaine connexion" "Hyprland through start-hyprland at next login")"
+        DONE+=("session")
+    else
+        hd_warn "$(t "session non mise à jour : sudo install -m0644 assets/hyprdesk.desktop $HYPRDESK_SESSION_FILE" \
+                     "session not updated: sudo install -m0644 assets/hyprdesk.desktop $HYPRDESK_SESSION_FILE")"
     fi
 fi
 

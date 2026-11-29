@@ -83,6 +83,17 @@ HyprFiles, avec son lien `hyprfiles`. `install.sh`, `update.sh` et
 même façon, par le paquet comme en compilation ; le bilan de l'installation
 vérifie que chacun est en place.
 
+Quatre d'entre eux s'installent aussi seuls, sans le bureau ni son démon :
+`bash packaging/lock/install.sh` (verrouillage et sa pile PAM),
+`packaging/greeter/install.sh` (écran de connexion par greetd ; le binaire
+`hyprdesk` l'accompagne dans `/usr/local/bin`, comme seul outil de mise en
+place), `packaging/polkit/install.sh` (agent polkit avec son propre service
+utilisateur) et `packaging/theme-engine/install.sh` (moteur de thème).
+Chacun a son `uninstall.sh`, `--dry-run` pour voir ce qui changerait,
+`--binary` pour un binaire déjà construit, et propose ses propres
+dépendances, prises dans la table ci-dessous. Le portail suivra quand il ne
+dépendra plus du démon (MLG-462).
+
 Les dépendances facultatives (captures, OCR, Coup d'œil avec mpv, Firefox
 ou LibreOffice, sauvegarde par restic, KDE Connect, impression par CUPS…)
 viennent d'une seule table,
@@ -106,6 +117,15 @@ avec sudo), avec les bureaux `hyprdesk;Hyprland`. Au démarrage de la session,
 bureau (`OnlyShowIn`, `NotShowIn`) continuent de s'afficher : le lanceur et
 le dock montent ce qui vaut pour ces bureaux. Retirer la session
 (désinstallation) rend la valeur d'origine à la prochaine connexion.
+
+La session lance Hyprland par `start-hyprland`, le veilleur de Hyprland,
+comme la session de Hyprland lui-même : Hyprland 0.57 avertit au démarrage
+quand il est lancé directement (« Hyprland was started without
+start-hyprland »). `scripts/install.sh` et `scripts/update.sh` remettent à
+jour une session qui diffère de celle du dépôt, pas seulement une session
+absente ; le changement vaut à la prochaine connexion. Dans Hyprland,
+`hyprdesk doctor` signale une session à vous qui lance Hyprland directement
+et donne le conseil, sans toucher à votre gestionnaire de connexion.
 
 Au premier démarrage, un assistant de configuration visuel passe en revue
 l'essentiel : langue, écrans, clavier, applications par défaut. Chaque choix

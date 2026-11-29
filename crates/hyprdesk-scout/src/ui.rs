@@ -446,11 +446,16 @@ impl<'a> Ui<'a> {
                 groups = groups.push(self.control("Manage connections", Action::Plugins));
             }
         }
+        if !self.app.removable_volumes.is_empty() {
+            groups = groups.push(self.group("Removable devices", 5, browser.sidebar_sections[5]));
+            if browser.sidebar_sections[5] {
+                for volume in &self.app.removable_volumes {
+                    groups = groups.push(self.removable_volume(volume, tab));
+                }
+            }
+        }
         groups = groups.push(self.group("Locations", 1, browser.sidebar_sections[1]));
         if browser.sidebar_sections[1] {
-            for volume in &self.app.removable_volumes {
-                groups = groups.push(self.removable_volume(volume, tab));
-            }
             groups = groups
                 .push(self.location(
                     self.tr_label("File system").into(),
@@ -726,22 +731,27 @@ impl<'a> Ui<'a> {
             Some(Action::Pane(pane_index)),
             browser.panes.len() == 2 && browser.active == pane_index,
         );
-        let header = row![
-            control,
-            Space::new().width(Fill),
-            self.caption(match tab.place() {
+        let mut header = row![control, Space::new().width(Fill)];
+        if matches!(tab.place(), Place::Trash) {
+            header = header.push(self.button(
+                self.body(self.tr_label("Empty Trash")),
+                (!self.app.emptying_trash()).then_some(Action::EmptyTrash),
+                false,
+            ));
+        }
+        let header = header
+            .push(self.caption(match tab.place() {
                 Place::Search {
                     backend: SearchBackend::Indexed,
                     ..
                 } => self.tr_label("Hyprdesk index"),
                 Place::Search { .. } => self.tr_label("Direct search"),
                 _ => self.lang.mode(tab.mode),
-            }),
-        ]
-        .align_y(Alignment::Center)
-        .spacing(6)
-        .padding([6, 10])
-        .height(43.);
+            }))
+            .align_y(Alignment::Center)
+            .spacing(6)
+            .padding([6, 10])
+            .height(43.);
         if pane.tabs.len() == 1 && browser.panes.len() == 1 {
             return header.into();
         }
@@ -1718,6 +1728,10 @@ impl<'a> Ui<'a> {
                 content = content.push(self.backup(browser));
                 "Backup"
             }
+            Dialog::TimeMachine(timeline) => {
+                content = content.push(self.time_machine(timeline));
+                "Time Machine (Backup)"
+            }
             Dialog::Connect(form) => {
                 content = content.push(self.connection(browser, form));
                 "Connect to server"
@@ -1812,15 +1826,28 @@ impl<'a> Ui<'a> {
                     );
                 "Copy or move files"
             }
-            Dialog::Purge(_) | Dialog::Erase(_) => {
-                let (count, warning) = match dialog {
+            Dialog::EmptyTrash { items: None, .. } => {
+                content = content.push(self.caption(self.tr_label("Loading…")));
+                "Empty Trash"
+            }
+            Dialog::Purge(_) | Dialog::Erase(_) | Dialog::EmptyTrash { items: Some(_), .. } => {
+                let (count, warning, action) = match dialog {
                     Dialog::Purge(items) => (
                         items.len(),
                         "This permanently deletes the selected items from the Trash.",
+                        "Delete permanently",
                     ),
                     Dialog::Erase(paths) => (
                         paths.len(),
                         "This permanently deletes the selected files and folders.",
+                        "Delete permanently",
+                    ),
+                    Dialog::EmptyTrash {
+                        items: Some(items), ..
+                    } => (
+                        items.len(),
+                        "This permanently deletes these items from the Trash.",
+                        "Empty Trash",
                     ),
                     _ => unreachable!(),
                 };
@@ -1836,15 +1863,14 @@ impl<'a> Ui<'a> {
                             Space::new().width(Fill),
                             self.control("Cancel", Action::Dismiss),
                             self.button(
-                                self.body(self.tr_label("Delete permanently"))
-                                    .color(self.design.danger),
+                                self.body(self.tr_label(action)).color(self.design.danger),
                                 Some(Action::ConfirmPurge),
                                 true
                             ),
                         ]
                         .spacing(6),
                     );
-                "Delete permanently"
+                action
             }
             Dialog::Tags {
                 value,
@@ -1924,7 +1950,13 @@ impl<'a> Ui<'a> {
         let heading = row![
             self.heading(self.tr_label(title)),
             Space::new().width(Fill),
-            self.glyph("close", Some(Action::Dismiss), "Close", false),
+            self.glyph(
+                "close",
+                (!matches!(dialog, Dialog::TimeMachine(timeline) if timeline.busy == Some(crate::backup::Work::Restore)))
+                    .then_some(Action::Dismiss),
+                "Close",
+                false,
+            ),
         ]
         .align_y(Alignment::Center);
         let body = column![
@@ -1961,6 +1993,7 @@ impl<'a> Ui<'a> {
                 ]);
             } else {
                 if self.app.settings.plugins.backup && self.app.backup_available {
+                    actions.push(("Time Machine (Backup)", Action::TimeMachine));
                     actions.push(("Add to Hyprdesk backup", Action::AddToBackup));
                 }
                 if slot.current().is_some_and(|entry| entry.is_dir()) {
@@ -2005,6 +2038,9 @@ impl<'a> Ui<'a> {
             if self.app.clipboard.is_some() {
                 actions.push(("Paste", Action::Paste));
             }
+        }
+        if trash && !self.app.emptying_trash() {
+            actions.push(("Empty Trash", Action::EmptyTrash));
         }
         if matches!(tab.place(), Place::Search { .. }) {
             actions.push(("Save search", Action::SaveSearch));
@@ -2104,6 +2140,7 @@ impl<'a> Ui<'a> {
                 Operation::Trash(_) => "Move to Trash",
                 Operation::Restore(_) => "Restore",
                 Operation::Purge(_) | Operation::Erase(_) => "Delete permanently",
+                Operation::EmptyTrash(_) => "Empty Trash",
                 Operation::Link { symbolic: true, .. } => "Create symbolic link",
                 Operation::Link {
                     symbolic: false, ..
@@ -2160,6 +2197,91 @@ impl<'a> Ui<'a> {
             jobs = jobs.push(self.control("Cancel", Action::CancelJob));
         }
         jobs.into()
+    }
+
+    fn time_machine(self, timeline: &'a crate::backup::Timeline) -> El<'a> {
+        use crate::backup::Work;
+
+        let mut content = column![].spacing(9).width(Fill);
+        if !timeline.versions.is_empty() {
+            let mut dates = column![].spacing(3).width(Fill);
+            for (index, version) in timeline.versions.iter().enumerate() {
+                let label = row![
+                    self.body(&version.date),
+                    Space::new().width(Fill),
+                    self.caption(&version.short_id),
+                ]
+                .align_y(Alignment::Center);
+                dates = dates.push(
+                    self.button(
+                        label,
+                        timeline
+                            .busy
+                            .is_none()
+                            .then_some(Action::ChooseBackupDate(index)),
+                        timeline.selected == Some(index),
+                    )
+                    .width(Fill),
+                );
+            }
+            content = content
+                .push(self.caption(self.tr_label("Choose a backup date")))
+                .push(container(scrollable(dates).width(Fill)).max_height(220));
+        } else if timeline.busy.is_none() && timeline.error.is_none() {
+            content = content.push(self.body(self.tr_label("No backup dates for this selection")));
+        }
+        if let Some(work) = timeline.busy {
+            let label = match work {
+                Work::History => "Loading backup dates…",
+                Work::Check => "Checking this backup…",
+                Work::Restore => "Restoring from backup…",
+            };
+            content = content.push(self.caption(self.tr_label(label)));
+        }
+        if let Some(error) = &timeline.error {
+            content = content.push(self.body(error).color(self.design.danger));
+        }
+        if let Some(results) = &timeline.results {
+            for result in results {
+                if let Some(destination) = &result.destination {
+                    content = content.push(self.body(destination.display().to_string()));
+                } else if let Some(error) = &result.error {
+                    content = content.push(
+                        self.body(format!("{} · {error}", result.source.display()))
+                            .color(self.design.danger),
+                    );
+                }
+            }
+        } else if let Some(found) = &timeline.found {
+            if found.is_empty() {
+                content = content.push(
+                    self.body(self.tr_label("The selected items are absent from this backup")),
+                );
+            } else {
+                content = content
+                    .push(self.body(format!(
+                        "{} / {} · {}",
+                        found.len(),
+                        timeline.paths.len(),
+                        self.tr_label("Selected items available")
+                    )))
+                    .push(self.caption(
+                        self.tr_label("Dated copies will appear alongside the current items."),
+                    ));
+            }
+        }
+        if !timeline.versions.is_empty() && timeline.results.is_none() {
+            content = content.push(
+                self.button(
+                    self.body(self.tr_label("Restore available items")),
+                    timeline
+                        .can_restore()
+                        .then_some(Action::RestoreBackupVersion),
+                    true,
+                ),
+            );
+        }
+        content.into()
     }
 
     fn plugins(self, browser: &'a Browser) -> El<'a> {

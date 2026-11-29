@@ -369,6 +369,91 @@ pub struct Installed {
     pub dm: Option<String>,
     /// Session « hyprdesk » dans wayland-sessions.
     pub session: bool,
+    /// Sa commande (`Exec`, codes de champ retirés), si elle est lisible.
+    pub session_exec: Option<String>,
+    /// Le veilleur `start-hyprland` (Hyprland 0.53 et plus) est là.
+    pub wrapper: bool,
+    /// Le Hyprland de cette session ; `None` hors de Hyprland.
+    pub launch: Option<Launch>,
+}
+
+/// Comment le Hyprland de cette session a été lancé (MLG-459).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Launch {
+    /// Sous le veilleur `start-hyprland` (Hyprland reçoit `--watchdog-fd`).
+    pub watchdog: bool,
+    /// Session choisie à la connexion (`XDG_SESSION_DESKTOP`).
+    pub session_id: Option<String>,
+    /// Sa commande, si son fichier est trouvé dans wayland-sessions.
+    pub session_exec: Option<String>,
+}
+
+/// Vrai si la commande d'une session lance Hyprland lui-même, sans le
+/// veilleur `start-hyprland` (`Hyprland`, `/usr/bin/hyprland`, précédé ou non
+/// de `env VAR=…`) : Hyprland 0.57 avertit alors au démarrage.
+pub fn bare_hyprland(exec: &str) -> bool {
+    exec.split_whitespace()
+        .find(|w| *w != "env" && !(w.contains('=') && !w.starts_with('-')))
+        .and_then(|w| w.rsplit('/').next())
+        .is_some_and(|prog| prog.eq_ignore_ascii_case("hyprland"))
+}
+
+/// Vrai si la ligne de commande d'un Hyprland (`/proc/<pid>/cmdline`,
+/// arguments terminés par des zéros) porte la marque du veilleur.
+pub fn under_watchdog(cmdline: &[u8]) -> bool {
+    cmdline
+        .split(|b| *b == 0)
+        .any(|a| a == b"--watchdog-fd" || a.starts_with(b"--watchdog-fd="))
+}
+
+/// PID inscrit dans `hyprland.lock` (sa première ligne).
+fn lock_pid(lock: &str) -> Option<u32> {
+    lock.lines().next()?.trim().parse().ok()
+}
+
+/// Le Hyprland de cette session, d'après `$XDG_RUNTIME_DIR/hypr/<signature>/hyprland.lock`.
+fn hyprland_launch() -> Option<Launch> {
+    let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
+    let run = std::env::var("XDG_RUNTIME_DIR").ok()?;
+    let lock = std::fs::read_to_string(
+        std::path::Path::new(&run)
+            .join("hypr")
+            .join(&sig)
+            .join("hyprland.lock"),
+    )
+    .ok()?;
+    let cmdline = std::fs::read(format!("/proc/{}/cmdline", lock_pid(&lock)?)).ok()?;
+    let session_id = std::env::var("XDG_SESSION_DESKTOP")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let session_exec = session_id.as_ref().and_then(|id| {
+        crate::greeter::sessions()
+            .into_iter()
+            .find(|s| s.wayland && s.id.eq_ignore_ascii_case(id))
+            .map(|s| s.exec)
+    });
+    Some(Launch {
+        watchdog: under_watchdog(&cmdline),
+        session_id,
+        session_exec,
+    })
+}
+
+/// Commande (`Exec`) d'un fichier de session.
+fn session_exec_of(path: &str) -> Option<String> {
+    let src = std::fs::read_to_string(path).ok()?;
+    let e = crate::launch::parse_desktop_entry(&src, "")?;
+    Some(crate::launch::strip_field_codes(&e.exec))
+}
+
+/// Vrai si `start-hyprland` est dans le PATH (ou /usr/bin).
+fn has_wrapper() -> bool {
+    std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .chain(["/usr/bin".into()])
+        .any(|d| d.join("start-hyprland").is_file())
 }
 
 /// Fichier de la session « hyprdesk » (bureau complet).
@@ -382,6 +467,9 @@ pub fn installed(install_mode: &str) -> Installed {
         greeter_ours: st.ours && st.on_greetd(),
         dm: st.dm.clone(),
         session: std::path::Path::new(SESSION_FILE).exists(),
+        session_exec: session_exec_of(SESSION_FILE),
+        wrapper: has_wrapper(),
+        launch: hyprland_launch(),
     }
 }
 
@@ -441,7 +529,16 @@ pub fn report(i: &Installed) -> String {
                     ),
                 )
             });
-            lines.push(if i.session {
+            let bare = i.session_exec.as_deref().is_some_and(bare_hyprland);
+            lines.push(if i.session && bare {
+                (
+                    false,
+                    crate::tr!(
+                        "session « hyprdesk » : {f} lance Hyprland sans start-hyprland ; ./scripts/update.sh (ou ./scripts/install.sh) la remet à jour, effet à la prochaine connexion",
+                        f = SESSION_FILE
+                    ),
+                )
+            } else if i.session {
                 (
                     true,
                     crate::tr!("session « hyprdesk » : {f}", f = SESSION_FILE),
@@ -455,6 +552,15 @@ pub fn report(i: &Installed) -> String {
                     ),
                 )
             });
+            if i.session && !bare && !i.wrapper {
+                lines.push((
+                    false,
+                    crate::tr!(
+                        "start-hyprland introuvable : la session « hyprdesk » le lance ; Hyprland 0.53 ou plus le fournit"
+                    )
+                    .to_string(),
+                ));
+            }
         }
         Some(Mode::Hyprland) => lines.push(if i.greeter_ours {
             (
@@ -479,6 +585,9 @@ pub fn report(i: &Installed) -> String {
             },
         )),
     }
+    if let Some(l) = &i.launch {
+        lines.push(launch_line(l));
+    }
     let mut s = crate::i18n::tr("Installation :").to_string();
     for (ok, l) in lines {
         s += &format!("\n  {} {l}", if ok { "✓" } else { "✗" });
@@ -490,6 +599,44 @@ pub fn report(i: &Installed) -> String {
         )
     );
     s
+}
+
+/// Ligne « lancement » de doctor (MLG-459) : Hyprland par son veilleur, ou
+/// la session qui le lance directement et le conseil. Rien n'est changé :
+/// dans Hyprland, le gestionnaire de connexion reste celui de l'utilisateur.
+fn launch_line(l: &Launch) -> (bool, String) {
+    if l.watchdog {
+        return (
+            true,
+            crate::tr!("Hyprland lancé par start-hyprland (veilleur)").to_string(),
+        );
+    }
+    let id = l.session_id.clone().unwrap_or_else(|| "?".into());
+    let s = match &l.session_exec {
+        Some(e) => format!("« {id} » (Exec={e})"),
+        None => format!("« {id} »"),
+    };
+    let ours = id.eq_ignore_ascii_case("hyprdesk");
+    let bare = l.session_exec.as_deref().map(bare_hyprland);
+    let msg = match (ours, bare) {
+        (true, Some(false)) => crate::tr!(
+            "Hyprland lancé sans start-hyprland (avertissement au démarrage) : la session {s} est à jour, effet à la prochaine connexion",
+            s = s
+        ),
+        (true, _) => crate::tr!(
+            "Hyprland lancé sans start-hyprland (avertissement au démarrage) : la session {s} lance Hyprland directement ; ./scripts/update.sh la remet à jour, effet à la prochaine connexion",
+            s = s
+        ),
+        (false, Some(false)) => crate::tr!(
+            "Hyprland lancé sans start-hyprland (avertissement au démarrage) : la session {s} passe pourtant par lui ; effet à la prochaine connexion, ou, lancé à la main, préférer start-hyprland",
+            s = s
+        ),
+        (false, _) => crate::tr!(
+            "Hyprland lancé sans start-hyprland (avertissement au démarrage) : la session {s} lance Hyprland directement. Conseil : choisir à la connexion une session qui passe par start-hyprland (celle de Hyprland : Exec=start-hyprland), ou le mettre dans la sienne ; hyprdesk ne touche pas au gestionnaire de connexion",
+            s = s
+        ),
+    };
+    (false, msg)
 }
 
 // -- Évènements de l'installation ---------------------------------------------------
@@ -1026,6 +1173,9 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
             greeter_ours: true,
             dm: Some("greetd.service".into()),
             session: true,
+            session_exec: Some("start-hyprland".into()),
+            wrapper: true,
+            launch: None,
         };
         let r = report(&full);
         assert!(r.starts_with("Installation :"));
@@ -1046,6 +1196,7 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
             greeter_ours: true,
             dm: Some("greetd.service".into()),
             session: true,
+            ..Default::default()
         };
         assert!(report(&h).contains("✗ écran de connexion de hyprdesk encore en place"));
         let h = Installed {
@@ -1059,6 +1210,114 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
         let n = Installed::default();
         assert!(report(&n).contains("✗ mode non retenu"));
         assert!(summary(&n).starts_with("mode non retenu"));
+    }
+
+    #[test]
+    fn hyprland_nu_ou_par_son_veilleur() {
+        // MLG-459 : Hyprland 0.57 avertit quand il est lancé sans start-hyprland.
+        assert!(bare_hyprland("Hyprland"));
+        assert!(bare_hyprland("/usr/bin/Hyprland --config /etc/x.lua"));
+        assert!(bare_hyprland("hyprland"));
+        assert!(bare_hyprland("env WLR_NO_HARDWARE_CURSORS=1 Hyprland"));
+        assert!(!bare_hyprland("start-hyprland"));
+        assert!(!bare_hyprland("/usr/bin/start-hyprland"));
+        assert!(!bare_hyprland(
+            "start-hyprland -- --config /etc/greetd/hyprdesk-hyprland.lua"
+        ));
+        assert!(!bare_hyprland("uwsm start -e -D Hyprland hyprland.desktop"));
+        assert!(!bare_hyprland(""));
+        assert!(under_watchdog(b"Hyprland\0--watchdog-fd\x004\0"));
+        assert!(under_watchdog(b"/usr/bin/Hyprland\0--watchdog-fd=4\0"));
+        assert!(!under_watchdog(b"Hyprland\0"));
+        assert!(!under_watchdog(b"Hyprland\0--config\0/etc/x.lua\0"));
+        assert_eq!(lock_pid("8480\nwayland-1\n"), Some(8480));
+        assert_eq!(lock_pid(""), None);
+    }
+
+    #[test]
+    fn rapport_du_lancement() {
+        let full = Installed {
+            mode: Some(Mode::Full),
+            greeter_ours: true,
+            dm: Some("greetd.service".into()),
+            session: true,
+            session_exec: Some("start-hyprland".into()),
+            wrapper: true,
+            launch: Some(Launch {
+                watchdog: true,
+                session_id: Some("hyprdesk".into()),
+                session_exec: Some("start-hyprland".into()),
+            }),
+        };
+        let r = report(&full);
+        assert!(!r.contains('✗'), "{r}");
+        assert!(r.contains("✓ Hyprland lancé par start-hyprland"), "{r}");
+        // Session d'avant (Exec=Hyprland) : la session et le lancement, avec
+        // le remède (update.sh) et l'effet à la prochaine connexion.
+        let avant = Installed {
+            session_exec: Some("Hyprland".into()),
+            launch: Some(Launch {
+                watchdog: false,
+                session_id: Some("hyprdesk".into()),
+                session_exec: Some("Hyprland".into()),
+            }),
+            ..full.clone()
+        };
+        let r = report(&avant);
+        assert_eq!(r.matches('✗').count(), 2, "{r}");
+        assert!(r.contains("lance Hyprland sans start-hyprland ; ./scripts/update.sh"));
+        assert!(r.contains("« hyprdesk » (Exec=Hyprland) lance Hyprland directement"));
+        assert!(r.contains("prochaine connexion"));
+        // Session remise à jour, Hyprland encore celui d'avant : la prochaine connexion.
+        let apres = Installed {
+            session_exec: Some("start-hyprland".into()),
+            launch: Some(Launch {
+                watchdog: false,
+                session_id: Some("hyprdesk".into()),
+                session_exec: Some("start-hyprland".into()),
+            }),
+            ..full.clone()
+        };
+        let r = report(&apres);
+        assert_eq!(r.matches('✗').count(), 1, "{r}");
+        assert!(
+            r.contains("est à jour, effet à la prochaine connexion"),
+            "{r}"
+        );
+        // Veilleur absent (Hyprland trop ancien) : dit.
+        let r = report(&Installed {
+            wrapper: false,
+            ..full.clone()
+        });
+        assert!(r.contains("✗ start-hyprland introuvable"), "{r}");
+        // Dans Hyprland : la session de l'utilisateur lance Hyprland
+        // directement ; le conseil, sans rien toucher.
+        let h = Installed {
+            mode: Some(Mode::Hyprland),
+            greeter_ours: false,
+            dm: Some("sddm.service".into()),
+            session: false,
+            session_exec: None,
+            wrapper: true,
+            launch: Some(Launch {
+                watchdog: false,
+                session_id: Some("hyprland-perso".into()),
+                session_exec: Some("Hyprland".into()),
+            }),
+        };
+        let r = report(&h);
+        assert_eq!(r.matches('✗').count(), 1, "{r}");
+        assert!(r.contains("« hyprland-perso » (Exec=Hyprland) lance Hyprland directement"));
+        assert!(r.contains("Conseil") && r.contains("ne touche pas au gestionnaire de connexion"));
+        // Session inconnue (lancé depuis une console) : le même conseil.
+        let r = report(&Installed {
+            launch: Some(Launch::default()),
+            ..h.clone()
+        });
+        assert!(r.contains("« ? » lance Hyprland directement"), "{r}");
+        // Hors de Hyprland : pas de ligne de lancement.
+        let r = report(&Installed { launch: None, ..h });
+        assert!(!r.contains("start-hyprland"), "{r}");
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use crate::{
+    backup::{self, Work},
     browser::*,
     cli::Request,
     config::{self, Appearance, Roots, SavedSearch, SavedWindow, Settings},
@@ -59,6 +60,14 @@ pub enum Message {
     RemovableVolumes(Vec<Volume>),
     VolumeReady(window::Id, VolumeId, Result<VolumeChange, String>),
     BackupReady(window::Id, Result<Vec<PathBuf>, String>),
+    BackupHistory(window::Id, u64, Result<Vec<backup::Version>, String>),
+    BackupChecked(window::Id, u64, Result<Vec<PathBuf>, String>),
+    BackupRestored(window::Id, u64, Result<Vec<backup::RestoreResult>, String>),
+    TrashSnapshot(
+        window::Id,
+        u64,
+        Result<Vec<operations::TrashSnapshotItem>, String>,
+    ),
     Begin(Request),
     Opened(window::Id, Result<Entry, String>, OpenTarget),
     RequestReady(Vec<(Place, Option<PathBuf>)>, bool, Inspection),
@@ -1003,6 +1012,61 @@ impl App {
                     }
                 }
             }
+            Message::BackupHistory(id, request, result) => {
+                if let Some(timeline) = self.backup_timeline(id, request) {
+                    timeline.busy = None;
+                    match result {
+                        Ok(versions) => timeline.versions = versions,
+                        Err(error) => timeline.error = Some(error),
+                    }
+                }
+            }
+            Message::BackupChecked(id, request, result) => {
+                if let Some(timeline) = self.backup_timeline(id, request) {
+                    timeline.busy = None;
+                    match result {
+                        Ok(found) => timeline.found = Some(found),
+                        Err(error) => timeline.error = Some(error),
+                    }
+                }
+            }
+            Message::BackupRestored(id, request, result) => {
+                if let Some(timeline) = self.backup_timeline(id, request) {
+                    timeline.busy = None;
+                    match result {
+                        Ok(results) => timeline.results = Some(results),
+                        Err(error) => timeline.error = Some(error),
+                    }
+                    return self.with_browser(id, |app, browser| app.refresh(id, browser));
+                }
+            }
+            Message::TrashSnapshot(id, request, result) => {
+                return self.with_browser(id, |app, browser| {
+                    let Some(Dialog::EmptyTrash {
+                        request: current,
+                        items,
+                    }) = &mut browser.dialog
+                    else {
+                        return Task::none();
+                    };
+                    if *current != request {
+                        return Task::none();
+                    }
+                    match result {
+                        Ok(snapshot) if snapshot.is_empty() => {
+                            browser.dialog = None;
+                            browser.status = Some(app.lang.get("The Trash is empty").into());
+                            return app.refresh(id, browser);
+                        }
+                        Ok(snapshot) => *items = Some(snapshot),
+                        Err(error) => {
+                            browser.dialog = None;
+                            browser.status = Some(error);
+                        }
+                    }
+                    Task::none()
+                });
+            }
             Message::JobDone(id, mut outcome) => {
                 let error = outcome.errors.first().cloned();
                 if !outcome.undo.is_empty() {
@@ -1207,7 +1271,11 @@ impl App {
         if self.looks.contains_key(&id) {
             return window::close(id);
         }
-        if !self.browsers.contains_key(&id) {
+        let Some(browser) = self.browsers.get(&id) else {
+            return Task::none();
+        };
+        if matches!(&browser.dialog, Some(Dialog::TimeMachine(timeline)) if timeline.busy == Some(Work::Restore))
+        {
             return Task::none();
         }
         if self.browsers.len() == 1 && self.network_busy() {
@@ -1542,6 +1610,10 @@ impl App {
     }
 
     fn action(&mut self, id: window::Id, browser: &mut Browser, action: Action) -> Task<Message> {
+        if matches!(&browser.dialog, Some(Dialog::TimeMachine(timeline)) if timeline.busy == Some(Work::Restore))
+        {
+            return Task::none();
+        }
         match action {
             Action::Navigate(route) => return self.navigate(id, browser, route.into(), true),
             Action::Back | Action::Forward => {
@@ -1895,6 +1967,53 @@ impl App {
                         id,
                         browser,
                         crate::backup::Request::Add(sources),
+                    );
+                }
+            }
+            Action::TimeMachine => {
+                let paths = selected_paths(browser);
+                if self.settings.plugins.backup && self.backup_available && !paths.is_empty() {
+                    let request = self.id();
+                    browser.dialog = Some(Dialog::TimeMachine(backup::Timeline::new(
+                        request,
+                        paths.clone(),
+                    )));
+                    return Task::perform(backup::history(paths), move |result| {
+                        Message::BackupHistory(id, request, result)
+                    });
+                }
+            }
+            Action::ChooseBackupDate(index) => {
+                if let Some(Dialog::TimeMachine(timeline)) = &mut browser.dialog
+                    && timeline.busy.is_none()
+                    && let Some(version) = timeline.versions.get(index)
+                {
+                    let request = self.id();
+                    timeline.request = request;
+                    timeline.selected = Some(index);
+                    timeline.found = None;
+                    timeline.error = None;
+                    timeline.results = None;
+                    timeline.busy = Some(Work::Check);
+                    return Task::perform(
+                        backup::check(version.id.clone(), timeline.paths.clone()),
+                        move |result| Message::BackupChecked(id, request, result),
+                    );
+                }
+            }
+            Action::RestoreBackupVersion => {
+                if let Some(Dialog::TimeMachine(timeline)) = &mut browser.dialog
+                    && timeline.can_restore()
+                    && let Some(index) = timeline.selected
+                    && let Some(paths) = &timeline.found
+                {
+                    let request = self.id();
+                    timeline.request = request;
+                    timeline.error = None;
+                    timeline.busy = Some(Work::Restore);
+                    return Task::perform(
+                        backup::restore(timeline.versions[index].id.clone(), paths.clone()),
+                        move |result| Message::BackupRestored(id, request, result),
                     );
                 }
             }
@@ -2442,6 +2561,25 @@ impl App {
                     browser.dialog = Some(Dialog::Purge(items));
                 }
             }
+            Action::EmptyTrash => {
+                if self.emptying_trash() {
+                    return Task::none();
+                }
+                let request = self.id();
+                browser.status = None;
+                browser.dialog = Some(Dialog::EmptyTrash {
+                    request,
+                    items: None,
+                });
+                return Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(operations::trash_snapshot)
+                            .await
+                            .map_err(|error| error.to_string())?
+                    },
+                    move |result| Message::TrashSnapshot(id, request, result),
+                );
+            }
             Action::Erase => {
                 let paths = selected_paths(browser);
                 if !paths.is_empty() {
@@ -2450,6 +2588,11 @@ impl App {
             }
             Action::ConfirmPurge => match browser.dialog.take() {
                 Some(Dialog::Purge(items)) => return self.enqueue(Operation::Purge(items)),
+                Some(Dialog::EmptyTrash {
+                    items: Some(items), ..
+                }) if !self.emptying_trash() => {
+                    return self.enqueue(Operation::EmptyTrash(items));
+                }
                 Some(Dialog::Erase(paths)) => return self.enqueue(Operation::Erase(paths)),
                 _ => {}
             },
@@ -2498,6 +2641,12 @@ impl App {
         self.network_job.is_some()
     }
 
+    pub fn emptying_trash(&self) -> bool {
+        self.jobs
+            .iter()
+            .any(|job| job.outcome.is_none() && matches!(job.operation, Operation::EmptyTrash(_)))
+    }
+
     fn backup_selection(
         &mut self,
         id: window::Id,
@@ -2513,6 +2662,13 @@ impl App {
         Task::perform(crate::backup::selections(request), move |result| {
             Message::BackupReady(id, result)
         })
+    }
+
+    fn backup_timeline(&mut self, id: window::Id, request: u64) -> Option<&mut backup::Timeline> {
+        match &mut self.browsers.get_mut(&id)?.dialog {
+            Some(Dialog::TimeMachine(timeline)) if timeline.request == request => Some(timeline),
+            _ => None,
+        }
     }
 
     fn network_task(

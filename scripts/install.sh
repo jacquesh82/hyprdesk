@@ -385,12 +385,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     # Pile PAM du verrouillage, que le paquet pose sinon (postinstall.sh) :
     # sans elle, hyprdesk se replie sur « login ». Jamais écrasée.
     if [[ ! -e /etc/pam.d/hyprdesk-lock ]]; then
-        PAM_LOCK_SRC=""
-        if [[ -f /etc/pam.d/system-auth ]]; then
-            PAM_LOCK_SRC=packaging/pam/hyprdesk-lock.system-auth
-        elif [[ -f /etc/pam.d/common-auth && -f /etc/pam.d/common-account ]]; then
-            PAM_LOCK_SRC=packaging/pam/hyprdesk-lock.common-auth
-        fi
+        PAM_LOCK_SRC="$(hyprdesk_lock_pam_source)"
         if [[ -n "$PAM_LOCK_SRC" ]] \
             && hd_sudo_ready "$(t "poser la pile PAM du verrouillage" "install the lock screen PAM stack")" \
             && hd_run "$(t "pile PAM du verrouillage" "lock screen PAM stack") (/etc/pam.d/hyprdesk-lock)" \
@@ -490,17 +485,29 @@ hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
 # (compte « greeter ») comme GDM/SDDM lisent les sessions ; le paquet pose la
 # même copie. Bureau complet seulement (MLG-423) : dans Hyprland, la session
 # de l'utilisateur reste, et env.lua nomme hyprdesk dans XDG_CURRENT_DESKTOP.
+# Une copie qui diffère de celle du dépôt est remise à jour, pas seulement une
+# copie absente (MLG-459) : celle d'avant lançait Hyprland sans son veilleur
+# start-hyprland, d'où l'avertissement de Hyprland 0.57 au démarrage.
 if [[ "$MODE" == full ]]; then
     plan_step session \
         "la session « hyprdesk » déclarée dans /usr/share/wayland-sessions, bureaux hyprdesk:Hyprland." \
         "the “hyprdesk” session declared in /usr/share/wayland-sessions, hyprdesk:Hyprland desktops."
-    if [[ -e /usr/share/wayland-sessions/hyprdesk.desktop ]]; then
-        hd_ok "$(t "session « hyprdesk » déjà posée par le paquet" "“hyprdesk” session already installed by the package")"
+    SESSION_STATE="$(hyprdesk_session_state)"
+    if [[ "$SESSION_STATE" == a-jour ]]; then
+        hd_ok "$(t "session « hyprdesk » à jour (Hyprland par start-hyprland)" "“hyprdesk” session up to date (Hyprland through start-hyprland)")"
     elif hd_sudo_ready "$(t "déclarer la session « hyprdesk »" "declare the “hyprdesk” session")" \
         && hd_run "$(t "session « hyprdesk »" "“hyprdesk” session") (/usr/share/wayland-sessions)" \
-            hyprdesk_root install -o root -g root -m0644 assets/hyprdesk.desktop /usr/share/wayland-sessions/hyprdesk.desktop; then
-        hd_ok "$(t "bureaux hyprdesk;Hyprland : XDG_CURRENT_DESKTOP en tiendra compte à la prochaine connexion" \
-                    "hyprdesk;Hyprland desktops: XDG_CURRENT_DESKTOP will follow at next login")"
+            hyprdesk_session_install; then
+        if [[ "$SESSION_STATE" == differente ]]; then
+            hd_ok "$(t "session « hyprdesk » remise à jour : Hyprland par start-hyprland à la prochaine connexion" \
+                        "“hyprdesk” session updated: Hyprland through start-hyprland at next login")"
+        else
+            hd_ok "$(t "bureaux hyprdesk;Hyprland : XDG_CURRENT_DESKTOP en tiendra compte à la prochaine connexion" \
+                        "hyprdesk;Hyprland desktops: XDG_CURRENT_DESKTOP will follow at next login")"
+        fi
+    elif [[ "$SESSION_STATE" == differente ]]; then
+        hd_warn "$(t "session « hyprdesk » d'avant gardée (Hyprland sans start-hyprland : avertissement au démarrage) ; à refaire : sudo install -m0644 assets/hyprdesk.desktop $HYPRDESK_SESSION_FILE" \
+                     "old “hyprdesk” session kept (Hyprland without start-hyprland: warning at startup); again: sudo install -m0644 assets/hyprdesk.desktop $HYPRDESK_SESSION_FILE")"
     else
         hd_warn "$(t "session « hyprdesk » non posée : env.lua nomme tout de même hyprdesk dans XDG_CURRENT_DESKTOP ; à refaire avec le paquet" \
                      "“hyprdesk” session not installed: env.lua still names hyprdesk in XDG_CURRENT_DESKTOP; again with the package")"
@@ -963,6 +970,13 @@ if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
 fi
 # Surcharges locales (relance, environnement…) : jamais écrasées ici.
 mkdir -p "$UNIT_DIR/hyprdesk.service.d"
+# Agent polkit posé seul avant (packaging/polkit, MLG-461) : le démon tient
+# désormais l'agent, son service s'efface, jamais deux agents à la fois.
+if [[ -f "$UNIT_DIR/hyprdesk-polkit.service" ]]; then
+    systemctl --user disable --now hyprdesk-polkit.service >/dev/null 2>&1 || true
+    rm -f "$UNIT_DIR/hyprdesk-polkit.service"
+    hd_note "$(t "agent polkit seul (hyprdesk-polkit.service) retiré : le démon le lance désormais" "standalone polkit agent (hyprdesk-polkit.service) removed: the daemon runs it from now on")"
+fi
 systemctl --user daemon-reload
 systemctl --user enable hyprdesk.service >/dev/null 2>&1
 hd_ok "$(t "service installé et activé" "service installed and enabled")"

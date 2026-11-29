@@ -43,6 +43,7 @@ pub enum Operation {
     Trash(Vec<PathBuf>),
     Restore(Vec<trash::TrashItem>),
     Purge(Vec<trash::TrashItem>),
+    EmptyTrash(Vec<TrashSnapshotItem>),
     Erase(Vec<PathBuf>),
     Link {
         source: PathBuf,
@@ -65,6 +66,7 @@ impl Operation {
                 sources.len()
             }
             Self::Restore(items) | Self::Purge(items) => items.len(),
+            Self::EmptyTrash(items) => items.len(),
             Self::Undo(items) => items.len(),
             Self::Tags { paths, .. } => paths.len(),
             _ => 1,
@@ -86,6 +88,62 @@ impl From<&fs::Metadata> for Identity {
     fn from(meta: &fs::Metadata) -> Self {
         Self(meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct TrashSnapshotItem {
+    item: trash::TrashItem,
+    info_identity: Identity,
+    data_identity: Option<Identity>,
+}
+
+impl TrashSnapshotItem {
+    pub(crate) fn capture(item: trash::TrashItem) -> io::Result<Option<Self>> {
+        let Some(path) = trash_data_path(&item) else {
+            return Ok(None);
+        };
+        let Some(info_identity) = identity_at(Path::new(&item.id))? else {
+            return Ok(None);
+        };
+        let data_identity = identity_at(&path)?;
+        Ok(Some(Self {
+            item,
+            info_identity,
+            data_identity,
+        }))
+    }
+
+    fn purge(&self) -> io::Result<bool> {
+        let Some(path) = trash_data_path(&self.item) else {
+            return Ok(false);
+        };
+        // A different item may have reused this name while confirmation was open.
+        if identity_at(Path::new(&self.item.id))? != Some(self.info_identity)
+            || identity_at(&path)? != self.data_identity
+        {
+            return Ok(false);
+        }
+        trash::os_limited::purge_all([&self.item]).map_err(io::Error::other)?;
+        Ok(true)
+    }
+}
+
+fn identity_at(path: &Path) -> io::Result<Option<Identity>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(Identity::from(&meta))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn trash_snapshot() -> Result<Vec<TrashSnapshotItem>, String> {
+    let mut snapshot = Vec::new();
+    for item in trash::os_limited::list().map_err(|error| error.to_string())? {
+        if let Some(entry) = TrashSnapshotItem::capture(item).map_err(|error| error.to_string())? {
+            snapshot.push(entry);
+        }
+    }
+    Ok(snapshot)
 }
 
 impl Undo {
@@ -220,6 +278,23 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(usi
                 if !apply(&original, result.map(|_| None)) {
                     break;
                 }
+            }
+        }
+        Operation::EmptyTrash(items) => {
+            for entry in items {
+                if cancelled(cancel).is_err() {
+                    outcome.cancelled = true;
+                    break;
+                }
+                match entry.purge() {
+                    Ok(true) => outcome.completed += 1,
+                    Ok(false) => outcome.skipped += 1,
+                    Err(error) => outcome.errors.push(format!(
+                        "{} · {error}",
+                        entry.item.original_path().display()
+                    )),
+                }
+                report(outcome.completed + outcome.skipped + outcome.errors.len());
             }
         }
         Operation::Erase(paths) => {

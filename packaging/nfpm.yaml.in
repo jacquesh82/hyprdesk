@@ -79,8 +79,10 @@ contents:
     file_info:
       mode: 0644
   # Session « hyprdesk » (MLG-381) : DesktopNames=hyprdesk;Hyprland, d'où
-  # XDG_CURRENT_DESKTOP=hyprdesk:Hyprland dans la session. scripts/install.sh
-  # pose la même copie quand le paquet ne l'a pas fait.
+  # XDG_CURRENT_DESKTOP=hyprdesk:Hyprland dans la session ; Exec=start-hyprland,
+  # le veilleur de Hyprland (MLG-459, fourni par le paquet hyprland). Les
+  # scripts install.sh et update.sh posent la même copie quand le paquet ne
+  # l'a pas fait, ou quand elle en diffère.
   - src: assets/hyprdesk.desktop
     dst: /usr/share/wayland-sessions/hyprdesk.desktop
     file_info:

@@ -1,0 +1,20 @@
+# Unit systemd utilisateur de l'agent polkit de hyprdesk seul (MLG-461),
+# posée par packaging/polkit/install.sh. Avec hyprdesk installé, c'est le
+# démon qui lance et supervise l'agent : ce service s'efface alors devant lui
+# (ExecCondition), pour ne jamais tenir deux agents dans la même session.
+[Unit]
+Description=hyprdesk - agent d'authentification polkit (sans le démon)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecCondition=/bin/sh -c '! systemctl --user -q is-enabled hyprdesk.service'
+ExecStart=%h/.local/bin/hyprdesk-polkit
+# Un autre agent hyprdesk déjà là : sortie propre, sans relance en boucle.
+Restart=on-failure
+RestartSec=3
+Slice=session.slice
+
+[Install]
+WantedBy=graphical-session.target

@@ -1483,12 +1483,13 @@ mod tests {
     fn noms_de_bureau_lus() {
         // Session wayland : DesktopNames devient XDG_CURRENT_DESKTOP au
         // démarrage (MLG-381) — séparateur « ; » dans le fichier.
-        let src = "[Desktop Entry]\nName=hyprdesk\nExec=Hyprland\nType=Application\n\
+        let src = "[Desktop Entry]\nName=hyprdesk\nExec=start-hyprland\nType=Application\n\
                    DesktopNames=hyprdesk;Hyprland;\n";
         let e = parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
         assert_eq!(e.desktop_names, ["hyprdesk", "Hyprland"]);
         // Sans DesktopNames : rien posé, Hyprland garde son défaut.
-        let src = "[Desktop Entry]\nName=Hyprland\nExec=Hyprland\nType=Application\n";
+        let src =
+            "[Desktop Entry]\nName=Hyprland\nExec=/usr/bin/start-hyprland\nType=Application\n";
         let e = parse_desktop_entry(src, "fr_FR.UTF-8").unwrap();
         assert!(e.desktop_names.is_empty());
         // OnlyShowIn / NotShowIn, le filtre des applications (MLG-381).
