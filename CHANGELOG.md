@@ -242,6 +242,33 @@ and this project adheres to
 
 ### Changed
 
+- **Install and update scripts: every binary and every optional dependency,
+  from one list** (MLG-442): optional dependencies now come from a single
+  table, `packaging/dependances.tsv` (the feature, the package on Arch,
+  Debian/Ubuntu, Fedora and openSUSE, and the command, file or library
+  probed). `scripts/install.sh` offers what is missing from it at the
+  "Optional dependencies" step (`--optional-deps ask|all|none`, the terminal
+  and iced assistants show the missing ones), and `scripts/update.sh` lists
+  them, then offers those still missing after an update (same option). The
+  table now covers what the recent features need: mpv and libmpv (Quick
+  Look playback), Firefox (HTML), LibreOffice (office documents),
+  hyprpicker, restic, KDE Connect, Tesseract, ffmpegthumbnailer, Poppler,
+  and CUPS (`lp`, `ipptool`) for printing, which `hyprdesk doctor` now
+  reports, as well as `pkexec`. `hyprdesk doctor`, the PKGBUILD, `.SRCINFO`
+  and the deb, rpm and Arch packages are checked against it by the tests.
+  All the repository's binaries (`hyprdesk`, `hyprdesk-lock`,
+  `hyprdesk-greeter`, `hyprdesk-polkit`, `hyprdesk-portal`,
+  `hyprdesk-theme-engine`, `hyprdesk-scout` and its `hyprfiles` link) are
+  installed, updated and removed the same way by `install.sh`, `update.sh`
+  and `uninstall.sh`, from the package or from a build; a test compares the
+  list with the workspace. A build install now remembers its commit, so
+  `update.sh` rebuilds when the repository has moved on, or when a binary
+  is missing; only `hyprdesk.service` is restarted, and hyprdesk restarts
+  the portal backend, then the portal, with no request in progress.
+  The AUR package now ships `hyprdesk-portal` and its portal files.
+  `uninstall.sh` also removes the root copies of a build (`/usr/local/bin`)
+  and hyprdesk's screen sharing picker from `xdph.conf`.
+
 - **XDG autostart is on by default, without duplicates** (MLG-422): the
   applications of `~/.config/autostart` and `/etc/xdg/autostart` now start
   once per session out of the box, on new installs as on existing ones

@@ -8,22 +8,38 @@
 #   ./scripts/update.sh            relevé, puis mise à jour après confirmation
 #   ./scripts/update.sh --check    relevé seulement (code 10 : mise à jour disponible)
 #   ./scripts/update.sh --yes      sans question
+#   --optional-deps ask|all|none   dépendances facultatives absentes après la
+#                                  mise à jour : proposées (ask, par défaut au
+#                                  terminal sans --yes), toutes installées, ou
+#                                  laissées (none, sans terminal ou avec --yes)
 #   --verbose                      sortie complète des commandes
 #
 # Relevé :
-#   - hyprdesk : la release de la version du dépôt distant (Cargo.toml de la
-#     branche suivie, lu comme donnée ; paquet précompilé et vérifié, installé
-#     par install.sh) comparée à la version installée ; le dépôt cloné est
-#     tiré au passage (scripts, ressources, traductions). Installé depuis le dépôt
-#     en l'état (install_nightly_build.sh) ? la release ne sera pas plus
-#     récente que votre binaire : mettez à jour avec le même script ;
+#   - hyprdesk, installé par le paquet : la release de la version du dépôt
+#     distant (Cargo.toml de la branche suivie, lu comme donnée ; paquet
+#     précompilé et vérifié, installé par install.sh) comparée à la version
+#     installée ; le dépôt cloné est tiré au passage (scripts, ressources,
+#     traductions) ;
+#   - hyprdesk, compilé depuis le dépôt (install_nightly_build.sh, ou
+#     --from-source) : le commit de la compilation (install-commit) comparé à
+#     celui que le dépôt aura après le git pull ; recompilé et réinstallé de
+#     la même façon ;
+#   - dans les deux cas, tous les binaires du dépôt (scripts/deps.sh,
+#     HYPRDESK_BINARIES : hyprdesk, ses binaires dédiés, hyprdesk-scout et le
+#     lien hyprfiles) là où l'installation les pose ; un absent est réinstallé ;
+#   - les dépendances facultatives absentes (packaging/dependances.tsv) :
+#     dites, puis proposées après la mise à jour ;
 #   - Hyprbars (hyprpm) : recompilé quand la version de Hyprland change ;
 #   - LYRA et myMFA, s'ils ont été installés par hyprdesk : leurs sources
 #     (~/.local/share/hyprdesk/src) qui ne sont pas à la release attendue par
 #     la version de hyprdesk tirée (scripts/versions.sh).
 # Application : git pull --ff-only ; install.sh avec les options de la
 # dernière installation (install-options) ; LYRA et myMFA recompilés s'ils
-# ont changé ; copie du binaire de l'écran de connexion rafraîchie ; bilan.
+# ont changé ; copie du binaire de l'écran de connexion rafraîchie ;
+# dépendances facultatives proposées ; bilan. Services : install.sh relance
+# hyprdesk.service seulement ; le démon, à son démarrage, relance le socle du
+# portail remplacé, puis le frontend, sans demande en cours, et xdph sans
+# partage en cours (src/portal_relance.rs) : rien d'autre n'est relancé ici.
 # Un dépôt modifié localement n'est pas tiré (rien n'est écrasé).
 # Rien du dépôt distant n'est exécuté avant la confirmation (le relevé, et
 # --check, le lisent comme données). HYPRDESK_REQUIRE_SIGNATURE=1 : le commit
@@ -34,16 +50,22 @@ cd "$(dirname "$0")/.."
 
 CHECK=0
 YES=0
+OPT_DEPS=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --check) CHECK=1 ;;
         --yes|-y) YES=1 ;;
+        --optional-deps) OPT_DEPS="${2:?--optional-deps ask|all|none}"; shift ;;
         --verbose) export HYPRDESK_VERBOSE=1 ;;
-        -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '6,47p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2 ;;
     esac
     shift
 done
+case "$OPT_DEPS" in ""|ask|all|none) ;; *) echo "--optional-deps : ask, all ou none" >&2; exit 2 ;; esac
+if [[ -z "$OPT_DEPS" ]]; then
+    if ((!YES)) && [[ -t 0 ]]; then OPT_DEPS=ask; else OPT_DEPS=none; fi
+fi
 
 UI=fr
 [[ "${LANG:-}" == fr* ]] || UI=en
@@ -91,19 +113,64 @@ source scripts/release.sh
 # Cargo.toml distant (lu comme donnée, validé), sinon du dépôt local.
 REL="$(git show "$UP_C:Cargo.toml" 2>/dev/null | sed -n 's/^version = "\([0-9A-Za-z.+-]*\)"$/\1/p' | head -1)"
 [[ -n "$REL" ]] || REL="$(release_version)"
+# Installation compilée depuis le dépôt (--from-source, retenu dans
+# install-options ; sans elles, un binaire dans ~/.local/bin) ou par le paquet.
+FROM_SOURCE=0
+if [[ -f "$STATE_DIR/install-options" ]]; then
+    grep -qx -- --from-source "$STATE_DIR/install-options" && FROM_SOURCE=1
+elif [[ -x "$BIN_DIR/hyprdesk" ]]; then
+    FROM_SOURCE=1
+fi
 # Binaire de la session : compilé (~/.local/bin) ou du paquet (/usr/bin).
 INSTALLED_BIN="$BIN_DIR/hyprdesk"
-[[ -x "$INSTALLED_BIN" ]] || INSTALLED_BIN=/usr/bin/hyprdesk
+[[ "$FROM_SOURCE" == 1 && -x "$INSTALLED_BIN" ]] || INSTALLED_BIN=/usr/bin/hyprdesk
 INSTALLED_V="$("$INSTALLED_BIN" --version 2>/dev/null | sed -n 's/^hyprdesk //p')"
+# Les binaires du dépôt, là où l'installation les pose (MLG-442).
+BINS_DIR="$BIN_DIR"
+[[ "$FROM_SOURCE" == 1 ]] || BINS_DIR=/usr/bin
+BINS_ABSENT="$(hyprdesk_bins_missing "$BINS_DIR" | tr '\n' ' ' | sed 's/ *$//')"
 if [[ -z "$INSTALLED_V" ]]; then
     hd_warn "$(t "version installée inconnue : installation proposée" "installed version unknown: install offered")"
     PENDING+=("hyprdesk")
+elif [[ "$FROM_SOURCE" == 1 ]]; then
+    # Le commit que la compilation aura : celui du dépôt après le git pull.
+    WANT_C="$HEAD_C"
+    ((BEHIND > 0)) && [[ -z "$DIRTY" ]] && WANT_C="$UP_C"
+    BUILT_C="$(head -1 "$STATE_DIR/install-commit" 2>/dev/null || true)"
+    if [[ "$BUILT_C" != "$WANT_C" ]]; then
+        if [[ -n "$BUILT_C" ]]; then
+            hd_info "$(t "hyprdesk compilé au commit ${BUILT_C:0:12}, dépôt à ${WANT_C:0:12} : à recompiler" \
+                         "hyprdesk built at commit ${BUILT_C:0:12}, repository at ${WANT_C:0:12}: to rebuild")"
+        else
+            hd_info "$(t "hyprdesk compilé (v$INSTALLED_V), commit de la compilation inconnu : recompilé à ${WANT_C:0:12}" \
+                         "built hyprdesk (v$INSTALLED_V), build commit unknown: rebuilt at ${WANT_C:0:12}")"
+        fi
+        PENDING+=("hyprdesk")
+    elif [[ -n "$BINS_ABSENT" ]]; then
+        hd_info "$(t "binaires absents de $BINS_DIR : $BINS_ABSENT" "binaries missing from $BINS_DIR: $BINS_ABSENT")"
+        PENDING+=("hyprdesk")
+    else
+        hd_ok "$(t "hyprdesk à jour" "hyprdesk up to date") (v$INSTALLED_V, ${WANT_C:0:12})"
+    fi
+    [[ -z "$DIRTY" ]] || hd_note "$(t "modifications locales : la compilation les prendra telles quelles" "local changes: the build takes them as they are")"
 elif [[ "$REL" != "$INSTALLED_V" ]]; then
     hd_info "$(t "hyprdesk : release v$REL disponible (installée : v$INSTALLED_V)" \
                  "hyprdesk: release v$REL available (installed: v$INSTALLED_V)")"
     PENDING+=("hyprdesk")
 else
     hd_ok "$(t "hyprdesk à jour" "hyprdesk up to date") (v$INSTALLED_V)"
+    # Le paquet installé ne les a pas : une release plus récente les apportera.
+    [[ -z "$BINS_ABSENT" ]] \
+        || hd_warn "$(t "absents du paquet v$INSTALLED_V, dans /usr/bin : $BINS_ABSENT" "missing from the v$INSTALLED_V package, in /usr/bin: $BINS_ABSENT")"
+fi
+# Dépendances facultatives (packaging/dependances.tsv) : dites ici, proposées
+# après la mise à jour.
+OPT_ABSENT="$(hyprdesk_optdeps_missing | cut -f1 | paste -sd, - | sed 's/,/, /g')"
+if [[ -n "$OPT_ABSENT" ]]; then
+    hd_note "$(t "dépendances facultatives $(hyprdesk_optdeps_count) présentes ; absentes : $OPT_ABSENT" \
+                 "optional dependencies $(hyprdesk_optdeps_count) present; missing: $OPT_ABSENT")"
+else
+    hd_ok "$(t "dépendances facultatives toutes présentes" "optional dependencies all present") ($(hyprdesk_optdeps_count))"
 fi
 if ((BEHIND > 0)); then
     hd_info "$(t "dépôt : $BEHIND commit(s) à tirer de $UP (scripts et ressources)" \
@@ -329,6 +396,20 @@ if greeter_stale; then
         DONE+=("$(t "écran de connexion" "login screen")")
     else
         hd_warn "$(t "écran de connexion non mis à jour : sudo hyprdesk greeter setup install" "login screen not updated: sudo hyprdesk greeter setup install")"
+    fi
+fi
+
+# Dépendances facultatives qui manquent après la mise à jour (une version
+# nouvelle peut en demander une) : la table tirée à l'instant.
+if ((${#DONE[@]} > 0)) && [[ -n "$(hyprdesk_optdeps_missing)" ]]; then
+    hd_step "🩺" "Dépendances facultatives" "Optional dependencies"
+    hyprdesk_optdeps_scan
+    if ((${#OPT_PKGS[@]} == 0)); then
+        hd_info "$(t "absentes des dépôts : à installer à la main" "not in the repositories: to install by hand") (${OPT_MANUAL[*]})"
+    elif hyprdesk_optdeps_offer "$OPT_DEPS"; then
+        ((${#OPT_CHOSEN[@]} == 0)) || { hd_ok "$(hyprdesk_optdeps_count) $(t "présentes désormais" "present now")"; DONE+=("${OPT_CHOSEN[@]}"); }
+    else
+        hd_warn "$(t "dépendances facultatives non installées (voir le journal)" "optional dependencies not installed (see the log)")"
     fi
 fi
 

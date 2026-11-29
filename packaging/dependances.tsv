@@ -1,0 +1,90 @@
+# Dépendances externes de hyprdesk : la source unique (MLG-442).
+#
+# Lue par scripts/deps.sh, donc par install.sh (étape « Dépendances
+# facultatives », --optional-deps ask|all|none), update.sh (ce qui manque
+# après une mise à jour) et install-plan.sh (modèle de l'assistant iced et de
+# l'assistant texte). Tenue d'accord, par les tests de src/doctor.rs (cargo
+# test, scripts/verify.sh), avec hyprdesk doctor (DEPS : même nom, sonde,
+# paquet Arch, fonction) et avec les paquets : packaging/arch/PKGBUILD et
+# .SRCINFO (depends, optdepends), packaging/nfpm.yaml.in (deb, rpm et
+# archlinux : depends, recommends, suggests).
+#
+# Une ligne par dépendance, neuf colonnes séparées par une tabulation :
+#   nom       le nom que montre doctor (sans sonde : celui du paquet)
+#   rôle      requis : sans elle hyprdesk ne marche pas (contrôles préalables) ;
+#             facultatif : sa fonction seule est inopérante, l'installation la
+#             propose ; compagnon : posé par l'installation de hyprdesk ;
+#             suggéré : paquet seulement suggéré, ni sondé ni proposé
+#   sonde     prog:a,b (un de ces programmes dans le PATH), fichier:/a,/b (un
+#             de ces fichiers), lib:liba.so.2,liba.so (une de ces
+#             bibliothèques dans les dossiers du chargeur) ; « - » : aucune
+#   arch deb rpm suse
+#             le paquet sur Arch, Debian et Ubuntu, Fedora (rpm de nfpm),
+#             openSUSE ; a|b : le premier que les dépôts proposent ; « - » :
+#             sans objet sur cette distribution (jamais proposé). Paquets
+#             toujours là, hors des comparaisons : hyprdesk, pacman.
+#   fonction  ce qui en dépend, en français (clé de traduction de doctor)
+#   function  la même, en anglais (celle de locales/en.toml)
+hyprdesk-theme-engine	compagnon	prog:hyprdesk-theme-engine	hyprdesk	hyprdesk	hyprdesk	hyprdesk	Moteur de thème en ligne de commande : packs, palette, outils de LYRA	Theme engine command line: packs, palette, LYRA tools
+curl	facultatif	prog:curl	curl	curl	curl	curl	Services IA : appels aux API (SmartUI design)	AI services: API calls (SmartUI design)
+secret-tool	facultatif	prog:secret-tool	libsecret	libsecret-tools	libsecret	libsecret-tools	Services IA et Sauvegarde : clés et mot de passe dans le trousseau	AI services and Backup: keys and password in the keyring
+hyprctl	requis	prog:hyprctl	hyprland	hyprland	hyprland	hyprland	Hyprland : fenêtres, workspaces, raccourcis	Hyprland: windows, workspaces, shortcuts
+wpctl	facultatif	prog:wpctl	wireplumber	wireplumber	wireplumber	wireplumber	Son : volume, sorties et entrées	Sound: volume, outputs and inputs
+nmcli	facultatif	prog:nmcli	networkmanager	network-manager	NetworkManager	NetworkManager	Réseau : Wi-Fi, Ethernet, VPN	Network: Wi-Fi, Ethernet, VPN
+bluetoothctl	facultatif	prog:bluetoothctl	bluez-utils	bluez	bluez	bluez	Bluetooth	Bluetooth
+powerprofilesctl	facultatif	prog:powerprofilesctl	power-profiles-daemon	power-profiles-daemon	power-profiles-daemon	power-profiles-daemon	Profils d'énergie	Power profiles
+hypridle	facultatif	prog:hypridle	hypridle	hypridle	hypridle	hypridle	Veille et verrouillage automatique	Idle and automatic locking
+checkupdates	facultatif	prog:checkupdates	pacman-contrib	-	-	-	Mises à jour en attente (Arch)	Pending updates (Arch)
+ddcutil	facultatif	prog:ddcutil	ddcutil	ddcutil	ddcutil	ddcutil	Luminosité des écrans externes (DDC/CI)	External screen brightness (DDC/CI)
+brightnessctl	facultatif	prog:brightnessctl	brightnessctl	brightnessctl	brightnessctl	brightnessctl	Assombrir l'écran à l'inactivité	Dim the screen when idle
+polkit-agent-helper-1	facultatif	fichier:/usr/lib/polkit-1/polkit-agent-helper-1,/usr/libexec/polkit-agent-helper-1,/usr/lib/polkit-agent-helper-1	polkit	polkitd	polkit	polkit	Authentification administrateur (agent polkit)	Administrator authentication (polkit agent)
+pkexec	facultatif	prog:pkexec	polkit	pkexec	polkit	polkit	Mises à jour et assistant d'installation : autorisation administrateur (pkexec)	Updates and install assistant: administrator authorization (pkexec)
+xdg-mime	facultatif	prog:xdg-mime	xdg-utils	xdg-utils	xdg-utils	xdg-utils	Ouverture des fichiers hors de hyprdesk (xdg-open)	Opening files outside hyprdesk (xdg-open)
+xdg-desktop-portal-hyprland	facultatif	fichier:/usr/share/xdg-desktop-portal/portals/hyprland.portal	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	Partage d'écran par les applications	Screen sharing by applications
+xdg-desktop-portal	facultatif	fichier:/usr/lib/xdg-desktop-portal,/usr/libexec/xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	Dialogue de fichiers unique pour toutes les applications (portail)	Single file dialog for all applications (portal)
+xdg-desktop-portal-gtk	facultatif	fichier:/usr/share/xdg-desktop-portal/portals/gtk.portal	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	Sélecteur de fichiers des applications	File chooser for applications
+lp	facultatif	prog:lp	cups	cups-client	cups-client	cups-client	Impression depuis les applications (portail Print) : files et envoi par CUPS	Printing from applications (Print portal): queues and sending through CUPS
+ipptool	facultatif	prog:ipptool	cups	cups-ipp-utils	cups-ipptool	cups-client	Impression depuis les applications : formats et options des imprimantes (CUPS)	Printing from applications: printer paper sizes and options (CUPS)
+hyprshot	facultatif	prog:hyprshot	hyprshot	hyprshot	hyprshot	hyprshot	Captures d'écran	Screenshots
+hyprpicker	facultatif	prog:hyprpicker	hyprpicker	hyprpicker	hyprpicker	hyprpicker	Pipette des applications (portail Screenshot)	Color picker for applications (Screenshot portal)
+wf-recorder	facultatif	prog:wf-recorder	wf-recorder	wf-recorder	wf-recorder	wf-recorder	Enregistrement de l'écran	Screen recording
+slurp	facultatif	prog:slurp	slurp	slurp	slurp	slurp	Enregistrement d'une zone de l'écran	Recording an area of the screen
+grim	facultatif	prog:grim	grim	grim	grim	grim	Exposé : aperçus des fenêtres (sinon icônes)	Exposé: window previews (otherwise icons)
+ffmpeg	facultatif	prog:ffmpeg	ffmpeg	ffmpeg	ffmpeg	ffmpeg	Fonds d'écran vidéo (bureau, verrouillage, connexion)	Video wallpapers (desktop, lock, login)
+xrdb	facultatif	prog:xrdb	xorg-xrdb	x11-xserver-utils	xrdb	xrdb	Mise à l'échelle des applications X11 (Xft.dpi, curseur) : Réglages → Écrans	Scaling of X11 applications (Xft.dpi, cursor): Settings → Screens
+pango-view	facultatif	prog:pango-view	pango	pango1.0-tools	pango	pango-tools	Rendu du texte : aperçu dans Réglages → Thème → Texte	Text rendering: preview in Settings → Theme → Text
+restic	facultatif	prog:restic	restic	restic	restic	restic	Sauvegarde : copies du dossier personnel (Réglages → Sauvegarde)	Backup: copies of the home folder (Settings → Backup)
+kdeconnectd	facultatif	fichier:/usr/lib/kdeconnectd,/usr/libexec/kdeconnectd,/usr/lib/x86_64-linux-gnu/libexec/kdeconnectd,/usr/lib/aarch64-linux-gnu/libexec/kdeconnectd,/usr/share/dbus-1/services/org.kde.kdeconnect.service	kdeconnect	kdeconnect	kde-connect	kdeconnect-kde	Téléphone : batterie dans la barre, sonnerie, presse-papiers, envoi de fichiers	Phone: battery in the bar, ring, clipboard, sending files
+pdftoppm	facultatif	prog:pdftoppm	poppler	poppler-utils	poppler-utils	poppler-tools	Coup d'œil : pages des PDF et des documents de bureautique	Quick Look: pages of PDFs and office documents
+ffmpegthumbnailer	facultatif	prog:ffmpegthumbnailer	ffmpegthumbnailer	ffmpegthumbnailer	ffmpegthumbnailer	ffmpegthumbnailer	Coup d'œil : vignette des vidéos (sinon ffmpeg)	Quick Look: video thumbnails (otherwise ffmpeg)
+firefox	facultatif	prog:firefox	firefox	firefox-esr|firefox	firefox	MozillaFirefox	Coup d'œil : rendu des pages HTML (sinon leur source)	Quick Look: rendering of HTML pages (otherwise their source)
+soffice	facultatif	prog:soffice	libreoffice-fresh	libreoffice-core	libreoffice-core	libreoffice	Coup d'œil : pages des documents de bureautique (docx, odt, xlsx, pptx…)	Quick Look: pages of office documents (docx, odt, xlsx, pptx…)
+ffprobe	facultatif	prog:ffprobe	ffmpeg	ffmpeg	ffmpeg	ffmpeg	Coup d'œil : durée, titre et pochette des sons et des vidéos	Quick Look: duration, title and cover of audio and video files
+libmpv	facultatif	lib:libmpv.so.2,libmpv.so	mpv	libmpv2	mpv-libs	libmpv2	Coup d'œil : lecture des sons et des vidéos (libmpv)	Quick Look: playback of audio and video files (libmpv)
+mpv	facultatif	prog:mpv	mpv	mpv	mpv	mpv	Fond vidéo fluide de l'écran de connexion (rendu GPU)	Fluid login screen video wallpaper (GPU rendering)
+tesseract	facultatif	prog:tesseract	tesseract	tesseract-ocr	tesseract	tesseract-ocr	Texte en direct : copier le texte d'une capture (OCR)	Live Text: copy the text of a screenshot (OCR)
+tesseract-fra	facultatif	fichier:/usr/share/tessdata/fra.traineddata,/usr/share/tesseract/tessdata/fra.traineddata,/usr/share/tesseract-ocr/5/tessdata/fra.traineddata,/usr/share/tesseract-ocr/4.00/tessdata/fra.traineddata	tesseract-data-fra	tesseract-ocr-fra	tesseract-langpack-fra	tesseract-ocr-traineddata-french	Texte en direct : lecture du français	Live Text: reading French
+tesseract-eng	facultatif	fichier:/usr/share/tessdata/eng.traineddata,/usr/share/tesseract/tessdata/eng.traineddata,/usr/share/tesseract-ocr/5/tessdata/eng.traineddata,/usr/share/tesseract-ocr/4.00/tessdata/eng.traineddata	tesseract-data-eng	tesseract-ocr-eng	tesseract-langpack-eng	tesseract-ocr-traineddata-english	Texte en direct : lecture de l'anglais	Live Text: reading English
+wvkbd	facultatif	prog:wvkbd-mobintl,wvkbd-deskintl,wvkbd	wvkbd	wvkbd	wvkbd	wvkbd	Clavier virtuel (accessibilité)	On-screen keyboard (accessibility)
+fprintd	facultatif	fichier:/usr/share/dbus-1/system-services/net.reactivated.Fprint.service,/usr/lib/fprintd,/usr/libexec/fprintd	fprintd	fprintd	fprintd	fprintd	Empreinte digitale au verrouillage	Fingerprint on the lock screen
+greetd	facultatif	prog:greetd	greetd	greetd	greetd	greetd	Écran de connexion (hyprdesk greeter)	Login screen (hyprdesk greeter)
+cage	facultatif	prog:cage	cage	cage	cage	cage	Écran de connexion graphique (cage -s -- hyprdesk greeter)	Graphical login screen (cage -s -- hyprdesk greeter)
+udisksctl	facultatif	prog:udisksctl	udisks2	udisks2	udisks2	udisks2	Supports amovibles (montage, éjection)	Removable drives (mount, eject)
+wl-paste	facultatif	prog:wl-paste	wl-clipboard	wl-clipboard	wl-clipboard	wl-clipboard	Presse-papiers ; emoji et symboles (insertion)	Clipboard; Emoji & Symbols (insertion)
+cliphist	facultatif	prog:cliphist	cliphist	cliphist	cliphist	cliphist	Historique du presse-papiers	Clipboard history
+hyprsunset	facultatif	prog:hyprsunset	hyprsunset	hyprsunset	hyprsunset	hyprsunset	Éclairage nocturne	Night light
+notify-send	facultatif	prog:notify-send	libnotify	libnotify-bin	libnotify	libnotify-tools	Notifications des captures, de la batterie et de LYRA	Notifications from screenshots, battery and LYRA
+xdg-user-dir	facultatif	prog:xdg-user-dir	xdg-user-dirs	xdg-user-dirs	xdg-user-dirs	xdg-user-dirs	Dossiers Images et Vidéos des captures	Pictures and Videos folders for screenshots
+gio	facultatif	prog:gio	glib2	libglib2.0-bin	glib2	glib2-tools	Corbeille du bureau	Desktop trash
+pacman	facultatif	prog:pacman	pacman	-	-	-	Menu de l'application : version et paquet de l'application active	Application menu: version and package of the active application
+rfkill	facultatif	prog:rfkill	util-linux	rfkill	util-linux	util-linux	Mode avion	Airplane mode
+wayle	facultatif	prog:wayle	wayle	-	-	-	Notifications par wayle (sans lui, hyprdesk les affiche)	Notifications by wayle (without it, hyprdesk shows them)
+nm-connection-editor	suggéré	-	nm-connection-editor	network-manager-gnome	nm-connection-editor	NetworkManager-connection-editor	Réglages réseau avancés	Advanced network settings
+blueman	suggéré	-	blueman	blueman	blueman	blueman	Réglages Bluetooth avancés	Advanced Bluetooth settings
+pavucontrol	suggéré	-	pavucontrol	pavucontrol	pavucontrol	pavucontrol	Réglages du son avancés	Advanced sound settings
+flatpak	suggéré	-	flatpak	flatpak	flatpak	flatpak	Mises à jour des applications Flatpak	Flatpak application updates
+xdg-desktop-portal-kde	suggéré	-	xdg-desktop-portal-kde	xdg-desktop-portal-kde	xdg-desktop-portal-kde	xdg-desktop-portal-kde	Sélecteur de fichiers (choix KDE)	File picker (KDE choice)
+unzip	suggéré	-	unzip	unzip	unzip	unzip	Thèmes au format .zip	.zip themes
+git	suggéré	-	git	git	git	git	Plugins depuis un dépôt git	Plugins from a git repository
+kitty	suggéré	-	kitty	kitty	kitty	kitty	Thème des applications (terminal)	Application theme (terminal)
+mesa-vulkan-drivers	suggéré	-	-	mesa-vulkan-drivers	mesa-vulkan-drivers	-	Pilote Vulkan de Mesa (rendu de l'interface)	Mesa Vulkan driver (interface rendering)

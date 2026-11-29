@@ -32,7 +32,9 @@ depends=(
 makedepends=('cargo')
 # Installation minimale : l'écran de connexion (greetd, cage), le trousseau et
 # l'assistante restent des choix explicites. Descriptions en anglais : c'est
-# ce que la page AUR et pacman -Si affichent.
+# ce que la page AUR et pacman -Si affichent. Les paquets suivent
+# packaging/dependances.tsv, la source unique (MLG-442) ; .SRCINFO reprend
+# cette liste à la lettre (tests de src/doctor.rs).
 optdepends=(
   'greetd: full desktop mode, hyprdesk login screen (hyprdesk greeter setup)'
   'cage: full desktop mode, kiosk compositor of the login screen'
@@ -55,8 +57,10 @@ optdepends=(
   'libsecret: AI services, API keys in the keyring (secret-tool)'
   'flatpak: Flatpak application updates'
   'xdg-desktop-portal-hyprland: screen sharing'
+  'xdg-desktop-portal: portal frontend, one file dialog for every application'
   'xdg-desktop-portal-gtk: file picker'
   'xdg-desktop-portal-kde: file picker (KDE choice)'
+  'cups: printing from applications (Print portal: queues, paper sizes, sending)'
   'hyprshot: screenshots'
   'hyprpicker: color picker for applications (Screenshot portal)'
   'wf-recorder: screen recording'
@@ -68,9 +72,10 @@ optdepends=(
   'grim: Exposé window previews'
   'poppler: Quick Look, first page of PDFs (pdftoppm)'
   'xorg-xrdb: X11 applications at the screens scale (Xft.dpi, cursor)'
+  'pango: text rendering preview in Settings → Theme → Text (pango-view)'
   'ffmpegthumbnailer: Quick Look, video thumbnails'
   'firefox: Quick Look, rendering of HTML pages'
-  'libreoffice: Quick Look, pages of office documents (docx, odt, xlsx, pptx…)'
+  'libreoffice-fresh: Quick Look, pages of office documents (docx, odt, xlsx, pptx…)'
   'ffmpeg: video wallpapers; Quick Look, duration and cover of media (ffprobe)'
   'mpv: Quick Look, playback of audio and video (libmpv); smooth video background of the login screen'
   'tesseract: Live Text, copy the text of a screenshot (OCR)'
@@ -123,10 +128,22 @@ package() {
   cd "$pkgname-$pkgver"
   install -Dm0755 -t "$pkgdir/usr/bin/" "target/release/$pkgname"
   # Binaires dédiés (à partir de la 0.1.9) : verrouillage, connexion, polkit ;
-  # moteur de thème (MLG-230).
-  for b in hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-theme-engine; do
+  # backend de portail (MLG-384) ; moteur de thème (MLG-230). La liste suit
+  # HYPRDESK_COMPANIONS de scripts/deps.sh (test de src/companion.rs).
+  for b in hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine; do
     [[ ! -x "target/release/$b" ]] || install -Dm0755 -t "$pkgdir/usr/bin/" "target/release/$b"
   done
+  # Backend de portail : sa déclaration, son activation D-Bus et son unité
+  # systemd utilisateur, Exec sur /usr/bin (comme scripts/package.sh).
+  if [[ -x target/release/hyprdesk-portal ]]; then
+    install -Dm0644 assets/hyprdesk.portal "$pkgdir/usr/share/xdg-desktop-portal/portals/hyprdesk.portal"
+    install -Dm0644 assets/hyprdesk-portal.dbus.service \
+      "$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service"
+    sed -e 's#%h/\.local/bin/hyprdesk-portal#/usr/bin/hyprdesk-portal#' \
+      assets/hyprdesk-portal.service > hyprdesk-portal.service
+    grep -q '^ExecStart=/usr/bin/hyprdesk-portal$' hyprdesk-portal.service
+    install -Dm0644 -t "$pkgdir/usr/lib/systemd/user/" hyprdesk-portal.service
+  fi
 
   bash packaging/hyprfiles/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-scout
 

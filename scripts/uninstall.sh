@@ -213,7 +213,7 @@ else
     hd_info "$(t "écran de connexion et session Hyprland gardés tels quels (dans Hyprland)" "login screen and Hyprland session kept as they are (inside Hyprland)")"
 fi
 hd_info "$(t "démarrage de hyprdesk retiré de hyprland.lua" "hyprdesk startup removed from hyprland.lua")"
-hd_info "$(t "service hyprdesk arrêté et retiré ; binaire et police supprimés" "hyprdesk service stopped and removed; binary and font deleted")"
+hd_info "$(t "service hyprdesk arrêté et retiré ; binaires (${HYPRDESK_BINARIES[*]}, lien hyprfiles) et police supprimés" "hyprdesk service stopped and removed; binaries (${HYPRDESK_BINARIES[*]}, hyprfiles link) and font deleted")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "hyprland.lua et binds.lua nettoyés (copie de sauvegarde d'abord)" "hyprland.lua and binds.lua cleaned up (backup copy first)")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "thème des applications retiré (kitty, Thunar, GTK, Qt)" "application theme removed (kitty, Thunar, GTK, Qt)")"
 if [[ "$RESTORE" == 1 ]]; then
@@ -478,15 +478,47 @@ fi
 
 # -- 6. Fichiers ---------------------------------------------------------------------------
 hd_section "🗑" "Fichiers" "Files"
-rm_path "$BIN_DIR/hyprdesk" "$DATA/fonts/hyprdesk" "$CFG/hyprpanel/context.d/hyprdesk.md" \
-    "$CFG/hyprdesk-mimeapps.list"
-if [[ -L "$BIN_DIR/hyprfiles" && $(readlink -- "$BIN_DIR/hyprfiles") == hyprdesk-scout ]]; then
-    rm_path "$BIN_DIR/hyprfiles"
-fi
+# Tous les binaires du dépôt (scripts/deps.sh, HYPRDESK_BINARIES, MLG-442),
+# ceux que install.sh pose en compilation : hyprdesk, ses binaires dédiés,
+# hyprdesk-scout, et leurs liens (hyprfiles, s'il vise bien hyprdesk-scout).
+for l in "${HYPRDESK_BIN_LINKS[@]}"; do
+    if [[ -L "$BIN_DIR/${l%%:*}" && $(readlink -- "$BIN_DIR/${l%%:*}") == "${l#*:}" ]]; then
+        rm_path "$BIN_DIR/${l%%:*}"
+    fi
+done
+for b in "${HYPRDESK_BINARIES[@]}"; do rm_path "$BIN_DIR/$b"; done
+rm_path "$DATA/fonts/hyprdesk" "$CFG/hyprpanel/context.d/hyprdesk.md" "$CFG/hyprdesk-mimeapps.list"
 scout_id=io.github.jacquesh82.HyprFiles
-rm_path "$BIN_DIR/hyprdesk-scout" "$DATA/applications/$scout_id.desktop" "$DATA/icons/hicolor/scalable/apps/$scout_id.svg" \
+rm_path "$DATA/applications/$scout_id.desktop" "$DATA/icons/hicolor/scalable/apps/$scout_id.svg" \
     "$DATA/metainfo/$scout_id.metainfo.xml" "$DATA/licenses/hyprdesk-scout/OFL-Mindlog.txt"
-for b in "${HYPRDESK_COMPANIONS[@]}"; do rm_path "$BIN_DIR/$b"; done
+# Copies root de la compilation (/usr/local/bin : écran de connexion,
+# gestes root), rendues inutiles une fois l'écran de connexion rétabli.
+rm_system /usr/local/bin/hyprdesk "$(t "copie root de hyprdesk" "root copy of hyprdesk")"
+rm_system /usr/local/bin/hyprdesk-greeter "$(t "copie root de l'écran de connexion" "root copy of the login screen")"
+# Sélecteur du partage d'écran (MLG-428) : le bloc de hyprdesk retiré de
+# xdph.conf (copie d'abord ; un sélecteur choisi par vous reste) et son
+# lanceur, qui appelle hyprdesk-portal --selecteur-partage, retiré ensuite.
+XDPH_CONF="$HYPR_DIR/xdph.conf"
+XDPH_MARK="# hyprdesk : sélecteur du partage d'écran au thème (MLG-428)"
+if [[ -f "$XDPH_CONF" ]] && grep -qxF "$XDPH_MARK" "$XDPH_CONF"; then
+    if [[ "$DRY" == 1 ]]; then
+        hd_info "$(t "ferait :" "would:") ${XDPH_CONF/#$HOME/\~} $(t "sans le sélecteur de hyprdesk" "without the hyprdesk picker")"
+    else
+        backup_once "$XDPH_CONF"
+        awk -v mark="$XDPH_MARK" '
+            $0 == mark { skip = 1; next }
+            skip && /^screencopy[[:space:]]*\{[[:space:]]*$/ { next }
+            skip && /custom_picker_binary.*hyprdesk-share-picker/ { next }
+            skip && /^\}[[:space:]]*$/ { skip = 0; next }
+            { skip = 0; print }
+        ' "$XDPH_CONF" > "$XDPH_CONF.hyprdesk-tmp" && mv -f "$XDPH_CONF.hyprdesk-tmp" "$XDPH_CONF"
+        # Fichier créé par hyprdesk, resté vide : retiré.
+        grep -q '[^[:space:]]' "$XDPH_CONF" || rm -f -- "$XDPH_CONF"
+        hd_ok "${XDPH_CONF/#$HOME/\~} : $(t "sélecteur de hyprdesk retiré" "hyprdesk picker removed")"
+        TODO+=("$(t "partage d'écran : xdph relit xdph.conf à son prochain démarrage (systemctl --user restart xdg-desktop-portal-hyprland, sans partage en cours)" "screen sharing: xdph reads xdph.conf again at its next start (systemctl --user restart xdg-desktop-portal-hyprland, with no sharing in progress)")")
+    fi
+fi
+rm_path "$DATA/hyprdesk/hyprdesk-share-picker"
 [[ "$DRY" == 1 ]] || { command -v fc-cache >/dev/null 2>&1 && fc-cache -f >/dev/null 2>&1; } || true
 if [[ "$PURGE" == 1 ]]; then
     rm_path "$HYPR_DIR/hyprdesk.lua" "$HYPR_DIR/hyprdesk.meta.lua" "$HYPR_DIR/hyprdesk" \

@@ -135,6 +135,237 @@ hyprdesk_root_install_build() {
 # shellcheck disable=SC2034 # lue par les scripts qui sourcent celui-ci
 HYPRDESK_COMPANIONS=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine)
 
+# Tous les binaires du dépôt (MLG-442), dans l'ordre de la pose : les dédiés,
+# HyprFiles (hyprdesk-scout, crates/hyprdesk-scout, avec son lien hyprfiles,
+# son entrée .desktop et son icône : packaging/hyprfiles/install.sh), puis
+# hyprdesk en dernier (il ne lance les autres que s'ils sont là). Posés,
+# mis à jour et retirés de la même façon par install.sh, update.sh et
+# uninstall.sh ; un test (src/companion.rs) compare la liste aux [[bin]] de
+# Cargo.toml et aux crates du workspace. Les sous-commandes qui tournent en
+# processus à part (hyprdesk media-player, hyprdesk-portal
+# --selecteur-partage) sont dans ces binaires : rien d'autre à poser.
+HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-scout hyprdesk)
+# Liens posés avec eux : <lien>:<binaire visé>.
+HYPRDESK_BIN_LINKS=(hyprfiles:hyprdesk-scout)
+
+# hyprdesk_bins_place <dossier construit> <dossier cible> : compilation, pose
+# de tous les binaires. Chaque copie remplace l'ancienne d'un coup (mv),
+# jamais un binaire à moitié écrit ; HyprFiles par son script (lien, entrée
+# .desktop, icône). Code 1 au premier binaire absent ou impossible à poser.
+hyprdesk_bins_place() {
+    local src="$1" dst="$2" b stage
+    mkdir -p -- "$dst" || return 1
+    for b in "${HYPRDESK_BINARIES[@]}"; do
+        [[ -x "$src/$b" ]] || { hd_ko "$b : $(hyprdesk_t "absent de" "missing from") $src"; return 1; }
+        if [[ "$b" == hyprdesk-scout ]]; then
+            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprfiles/install.sh" \
+                --bin-dir "$dst" --binary "$src/$b" || return 1
+            continue
+        fi
+        stage="$(mktemp "$dst/.hyprdesk-install.XXXXXX")" || return 1
+        if ! install -m755 -- "$src/$b" "$stage" || ! mv -f -- "$stage" "$dst/$b"; then
+            rm -f -- "$stage"
+            return 1
+        fi
+    done
+}
+
+# hyprdesk_bins_missing <dossier> : les binaires (et liens) absents du
+# dossier, un par ligne.
+hyprdesk_bins_missing() {
+    local dir="$1" b l
+    for b in "${HYPRDESK_BINARIES[@]}"; do
+        [[ -x "$dir/$b" ]] || echo "$b"
+    done
+    for l in "${HYPRDESK_BIN_LINKS[@]}"; do
+        [[ -L "$dir/${l%%:*}" && "$(readlink -- "$dir/${l%%:*}")" == "${l#*:}" ]] || echo "${l%%:*}"
+    done
+    return 0
+}
+
+# hyprdesk_bins_differ <dossier construit> <dossier cible> : les binaires de
+# la cible qui ne sont pas ceux de la construction (absents compris).
+hyprdesk_bins_differ() {
+    local src="$1" dst="$2" b
+    for b in "${HYPRDESK_BINARIES[@]}"; do
+        cmp -s -- "$src/$b" "$dst/$b" || echo "$b"
+    done
+    return 0
+}
+
+# hyprdesk_bins_clear_user <dossier> : paquet installé, les copies de
+# l'utilisateur (installations d'avant, ou une compilation) passeraient
+# devant /usr/bin dans le PATH : chaque binaire que le paquet fournit est
+# retiré du dossier (HyprFiles avec son lien et son entrée .desktop). Écrit
+# les noms retirés ; ceux que le paquet ne fournit pas restent.
+hyprdesk_bins_clear_user() {
+    local dir="$1" b
+    for b in "${HYPRDESK_BINARIES[@]}"; do
+        [[ -e "$dir/$b" || -L "$dir/$b" ]] || continue
+        [[ -x "/usr/bin/$b" ]] || continue
+        if [[ "$b" == hyprdesk-scout ]]; then
+            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprfiles/uninstall.sh" --bin-dir "$dir" || continue
+        else
+            rm -f -- "${dir:?}/$b" || continue
+        fi
+        echo "$b"
+    done
+    return 0
+}
+
+# --- Dépendances externes : packaging/dependances.tsv (MLG-442) ---------------
+# La source unique, que doctor et les paquets suivent (tests de
+# src/doctor.rs). Colonnes : nom, rôle, sonde, arch, deb, rpm, suse, fonction,
+# function.
+
+hyprdesk_deps_table() {
+    printf '%s' "${HYPRDESK_DEPS_TABLE:-$(dirname "${BASH_SOURCE[0]}")/../packaging/dependances.tsv}"
+}
+
+# Les lignes de la table, sans commentaires.
+hyprdesk_deps_rows() {
+    grep -v -e '^#' -e '^[[:space:]]*$' -- "$(hyprdesk_deps_table)" 2>/dev/null || true
+}
+
+# Dossiers où le chargeur trouve une bibliothèque (ceux de doctor).
+hyprdesk_lib_dirs() {
+    local d
+    local -a v=()
+    IFS=: read -r -a v <<< "${LD_LIBRARY_PATH:-}"
+    for d in "${v[@]}" /usr/lib /usr/lib64 /lib /lib64 /usr/local/lib /usr/lib/x86_64-linux-gnu \
+        /usr/lib/aarch64-linux-gnu /usr/lib/riscv64-linux-gnu /usr/lib/i386-linux-gnu; do
+        [[ -n "$d" ]] && echo "$d"
+    done
+}
+
+# hyprdesk_probe <sonde> : vrai si la dépendance est là (prog:a,b, fichier:/a,/b,
+# lib:liba.so.2,liba.so ; « - » : jamais).
+hyprdesk_probe() {
+    local kind="${1%%:*}" x d
+    local -a list=()
+    [[ "$1" == *:* ]] || return 1
+    IFS=, read -r -a list <<< "${1#*:}"
+    case "$kind" in
+        prog) for x in "${list[@]}"; do type -P -- "$x" >/dev/null 2>&1 && return 0; done ;;
+        fichier) for x in "${list[@]}"; do [[ -e "$x" ]] && return 0; done ;;
+        lib)
+            while IFS= read -r d; do
+                for x in "${list[@]}"; do [[ -e "$d/$x" ]] && return 0; done
+            done < <(hyprdesk_lib_dirs) ;;
+    esac
+    return 1
+}
+
+# Colonne de paquet du gestionnaire (arch sans gestionnaire reconnu).
+hyprdesk_deps_column() {
+    case "$1" in
+        apt-get) echo 5 ;; dnf) echo 6 ;; zypper) echo 7 ;; *) echo 4 ;;
+    esac
+}
+
+# hyprdesk_pkg_pick <gestionnaire> <a|b> : le premier paquet que les dépôts
+# proposent, sinon le premier nommé.
+hyprdesk_pkg_pick() {
+    local alt
+    local -a alts=()
+    IFS='|' read -r -a alts <<< "$2"
+    for alt in "${alts[@]}"; do
+        hyprdesk_pkg_available "$1" "$alt" && { echo "$alt"; return 0; }
+    done
+    echo "${alts[0]:-}"
+}
+
+# hyprdesk_optdeps_missing [<gestionnaire>] : les dépendances facultatives
+# absentes, une par ligne : nom, paquet de la table pour ce gestionnaire
+# (a|b possible), fonction dans la langue des messages, séparés par des
+# tabulations. Celles qui sont sans objet ici (« - ») ne sont pas dites.
+hyprdesk_optdeps_missing() {
+    local pm="${1-$(hyprdesk_pm)}" col name role probe fr en pkg line
+    local -a c=()
+    col="$(hyprdesk_deps_column "$pm")"
+    while IFS= read -r line; do
+        IFS=$'\t' read -r -a c <<< "$line"
+        name="${c[0]}" role="${c[1]}" probe="${c[2]}" pkg="${c[$((col - 1))]}" fr="${c[7]}" en="${c[8]}"
+        [[ "$role" == facultatif && "$pkg" != - ]] || continue
+        hyprdesk_probe "$probe" && continue
+        printf '%s\t%s\t%s\n' "$name" "$pkg" "$(hyprdesk_t "$fr" "$en")"
+    done < <(hyprdesk_deps_rows)
+    return 0
+}
+
+# hyprdesk_optdeps_count : « présentes/sondées », comme le dit doctor.
+hyprdesk_optdeps_count() {
+    local n=0 m=0 probe
+    while IFS=$'\t' read -r _ _ probe _; do
+        [[ "$probe" == - ]] && continue
+        m=$((m + 1))
+        hyprdesk_probe "$probe" && n=$((n + 1))
+    done < <(hyprdesk_deps_rows)
+    echo "$n/$m"
+}
+
+# hyprdesk_optdeps_scan [<gestionnaire>] : relève les dépendances facultatives
+# absentes et les classe (OPT_PKGS : installables depuis les dépôts, noms de
+# la distribution ; OPT_MANUAL : hors des dépôts ; OPT_NUM : paquet de chaque
+# ligne numérotée) ; affiche la liste numérotée.
+OPT_PKGS=() OPT_MANUAL=() OPT_NUM=()
+hyprdesk_optdeps_scan() {
+    local pm="${1-$(hyprdesk_pm)}" aur="" name spec feature dpkg i=0 seen=" "
+    OPT_PKGS=() OPT_MANUAL=() OPT_NUM=()
+    [[ "$pm" == pacman ]] && aur="$(hyprdesk_aur_helper || true)"
+    while IFS=$'\t' read -r name spec feature; do
+        [[ -n "$name" ]] || continue
+        dpkg=""
+        [[ -n "$pm" ]] && dpkg="$(hyprdesk_pkg_pick "$pm" "$spec")"
+        if [[ -n "$dpkg" ]] && hyprdesk_pkg_available "$pm" "$dpkg"; then
+            i=$((i + 1))
+            printf '  %s%2d%s %s%s%s — %s %s(%s)%s\n' "$C_ACCENT$C_BOLD" "$i" "$C_RESET" "$C_BOLD" "$name" "$C_RESET" \
+                "$feature" "$C_GREY" "$dpkg" "$C_RESET"
+            OPT_NUM+=("$dpkg")
+            [[ "$seen" == *" $dpkg "* ]] || { OPT_PKGS+=("$dpkg"); seen+="$dpkg "; }
+        else
+            dpkg="${spec%%|*}"
+            printf '   %s—%s %s%s%s — %s %s(%s)%s\n' "$C_GREY" "$C_RESET" "$C_BOLD" "$name" "$C_RESET" "$feature" "$C_GREY" \
+                "$dpkg, $(hyprdesk_t "absent des dépôts" "not in the repositories")${aur:+ : $aur -S $dpkg}" "$C_RESET"
+            [[ " ${OPT_MANUAL[*]} " == *" $dpkg "* ]] || OPT_MANUAL+=("$dpkg")
+        fi
+    done < <(hyprdesk_optdeps_missing "$pm")
+    return 0
+}
+
+# hyprdesk_optdeps_offer <ask|all|none> [<gestionnaire>] : après
+# hyprdesk_optdeps_scan, installe celles des dépôts selon le choix (ask :
+# toutes, aucune, ou les numéros de la liste). Code 1 si l'installation
+# choisie n'a pas abouti ; OPT_CHOSEN : les paquets choisis.
+OPT_CHOSEN=()
+hyprdesk_optdeps_offer() {
+    local mode="$1" pm="${2-$(hyprdesk_pm)}" reply n
+    OPT_CHOSEN=()
+    ((${#OPT_PKGS[@]} > 0)) || return 0
+    case "$mode" in
+        all) OPT_CHOSEN=("${OPT_PKGS[@]}") ;;
+        none) hd_note "$(hyprdesk_t "non installées (--optional-deps none)" "not installed (--optional-deps none)")" ;;
+        ask)
+            printf '  %s?%s ' "$C_ACCENT$C_BOLD" "$C_RESET"
+            read -r -p "$(hyprdesk_t "Installer : [T]outes, [n]on, ou les numéros (ex. 1 3) ? " "Install: [A]ll, [n]one, or the numbers (e.g. 1 3)? ")" reply || reply=n
+            case "$reply" in
+                ""|[tTaAoOyY]*) OPT_CHOSEN=("${OPT_PKGS[@]}") ;;
+                [nN]*) ;;
+                *)
+                    # Numéros de la liste.
+                    for n in $reply; do
+                        if [[ "$n" =~ ^[0-9]+$ ]] && ((n >= 1 && n <= ${#OPT_NUM[@]})); then
+                            OPT_CHOSEN+=("${OPT_NUM[$((n - 1))]}")
+                        fi
+                    done ;;
+            esac ;;
+    esac
+    ((${#OPT_CHOSEN[@]} > 0)) || return 0
+    mapfile -t OPT_CHOSEN < <(printf '%s\n' "${OPT_CHOSEN[@]}" | awk '!seen[$0]++')
+    hd_sudo_ready "$(hyprdesk_t "installer les dépendances facultatives" "install the optional dependencies")" \
+        && hd_run "$(hyprdesk_t "installation de" "installing") ${OPT_CHOSEN[*]}" hyprdesk_install_packages "$pm" "${OPT_CHOSEN[@]}"
+}
+
 # hyprdesk_check_commit <dossier> <commit attendu> <nom> (MLG-154) : la copie
 # git est-elle au commit épinglé par scripts/versions.sh ? Commit attendu vide
 # (référence passée à la main) : signalé, accepté. Différent : code 1.
@@ -472,36 +703,26 @@ hyprdesk_deps() {
     esac
 }
 
-# Nom du paquet sur cette distribution, depuis le nom Arch de `hyprdesk doctor`
-# (vide : pas d'équivalent).
+# Nom du paquet sur cette distribution, depuis son nom Arch : la colonne du
+# gestionnaire dans packaging/dependances.tsv (a|b : le premier des dépôts ;
+# la ligne du même nom d'abord), sinon le même nom (vide : pas d'équivalent).
 hyprdesk_pkg_name() { # <gestionnaire> <paquet Arch>
-    local p="$2"
-    case "$1" in
-        apt-get)
-            case "$p" in
-                libsecret) p=libsecret-tools ;; networkmanager) p=network-manager ;;
-                bluez-utils) p=bluez ;; pacman-contrib) p="" ;; libnotify) p=libnotify-bin ;;
-                glib2) p=libglib2.0-bin ;; polkit) p=polkitd ;; hyprland) p=hyprland ;;
-                poppler) p=poppler-utils ;; tesseract) p=tesseract-ocr ;; xorg-xrdb) p=x11-xserver-utils ;;
-                tesseract-data-fra) p=tesseract-ocr-fra ;; tesseract-data-eng) p=tesseract-ocr-eng ;;
-            esac ;;
-        dnf)
-            case "$p" in
-                networkmanager) p=NetworkManager ;; bluez-utils) p=bluez ;; pacman-contrib) p="" ;;
-                libnotify) p=libnotify ;; glib2) p=glib2 ;;
-                poppler) p=poppler-utils ;; xorg-xrdb) p=xrdb ;;
-                tesseract-data-fra) p=tesseract-langpack-fra ;; tesseract-data-eng) p=tesseract-langpack-eng ;;
-            esac ;;
-        zypper)
-            case "$p" in
-                networkmanager) p=NetworkManager ;; bluez-utils) p=bluez ;; pacman-contrib) p="" ;;
-                libsecret) p=libsecret-tools ;; libnotify) p=libnotify-tools ;; glib2) p=glib2-tools ;;
-                poppler) p=poppler-tools ;; tesseract) p=tesseract-ocr ;; xorg-xrdb) p=xrdb ;;
-                tesseract-data-fra) p=tesseract-ocr-traineddata-french ;;
-                tesseract-data-eng) p=tesseract-ocr-traineddata-english ;;
-            esac ;;
+    local pm="$1" p="$2" col spec="" line
+    local -a c=()
+    col="$(hyprdesk_deps_column "$pm")"
+    # La ligne du même nom d'abord (mpv : le lecteur, pas libmpv).
+    while IFS= read -r line; do
+        IFS=$'\t' read -r -a c <<< "$line"
+        [[ "${c[3]:-}" == "$p" ]] || continue
+        [[ -z "$spec" || "${c[0]}" == "$p" ]] && spec="${c[$((col - 1))]:-}"
+        [[ "${c[0]}" == "$p" ]] && break
+    done < <(hyprdesk_deps_rows)
+    case "$spec" in
+        "") echo "$p" ;;
+        -) echo "" ;;
+        *"|"*) hyprdesk_pkg_pick "$pm" "$spec" ;;
+        *) echo "$spec" ;;
     esac
-    echo "$p"
 }
 
 # Vrai si le paquet est dans les dépôts configurés (installable sans AUR, PPA…).

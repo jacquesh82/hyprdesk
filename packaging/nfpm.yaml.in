@@ -189,6 +189,9 @@ archlinux:
 #   Dépendances) et les renvois des menus : gio (corbeille), rfkill (mode
 #   avion), pkexec (mises à jour, assistant d'installation), checkupdates / flatpak (mises à jour).
 # Le binaire ne lie que glibc, libgcc et PAM (objdump -p : NEEDED).
+# recommends et suggests (deb, rpm), depends et suggests (archlinux) suivent
+# packaging/dependances.tsv, la source unique (MLG-442 ; tests de
+# src/doctor.rs) : une dépendance s'y ajoute d'abord.
 overrides:
   deb:
     depends:
@@ -228,7 +231,9 @@ overrides:
       - flatpak
       - xdg-desktop-portal-hyprland
       - xdg-desktop-portal-gtk
+      - xdg-desktop-portal
       - hyprshot
+      - hyprpicker
       - wf-recorder
       - cliphist
       - hyprsunset
@@ -238,6 +243,7 @@ overrides:
       - grim
       - poppler-utils
       - x11-xserver-utils
+      - pango1.0-tools
       - ffmpegthumbnailer
       - "firefox-esr | firefox"
       - libreoffice-core
@@ -249,12 +255,15 @@ overrides:
       - restic
       - kdeconnect
       - xdg-desktop-portal-kde
+      - cups-client
+      - cups-ipp-utils
       - wvkbd
       - fprintd
       - pavucontrol
       - unzip
       - git
       - curl
+      - libsecret-tools
       - kitty
   rpm:
     depends:
@@ -294,7 +303,9 @@ overrides:
       - flatpak
       - xdg-desktop-portal-hyprland
       - xdg-desktop-portal-gtk
+      - xdg-desktop-portal
       - hyprshot
+      - hyprpicker
       - wf-recorder
       - cliphist
       - hyprsunset
@@ -304,6 +315,7 @@ overrides:
       - grim
       - poppler-utils
       - xrdb
+      - pango
       - ffmpegthumbnailer
       - firefox
       - libreoffice-core
@@ -315,12 +327,15 @@ overrides:
       - restic
       - kde-connect
       - xdg-desktop-portal-kde
+      - cups-client
+      - cups-ipptool
       - wvkbd
       - fprintd
       - pavucontrol
       - unzip
       - git
       - curl
+      - libsecret
       - kitty
   archlinux:
     # Sous Arch, fc-cache est lancé par le hook de fontconfig : pas de
@@ -366,8 +381,10 @@ overrides:
       - "pacman-contrib: paquets à mettre à jour (checkupdates)"
       - "flatpak: mises à jour des applications Flatpak"
       - "xdg-desktop-portal-hyprland: partage d'écran"
+      - "xdg-desktop-portal: frontend du portail, un dialogue de fichiers pour toutes les applications"
       - "xdg-desktop-portal-gtk: sélecteur de fichiers"
       - "xdg-desktop-portal-kde: sélecteur de fichiers (choix KDE)"
+      - "cups: impression depuis les applications (portail Print : files, formats, envoi)"
       - "hyprshot: captures d'écran"
       - "hyprpicker: pipette des applications (portail Screenshot)"
       - "wf-recorder: enregistrement de l'écran"
@@ -379,13 +396,16 @@ overrides:
       - "grim: Exposé, aperçus des fenêtres"
       - "poppler: Coup d'œil, première page des PDF (pdftoppm)"
       - "xorg-xrdb: applications X11 à l'échelle des écrans (Xft.dpi, curseur)"
+      - "pango: aperçu du rendu du texte dans Réglages → Thème → Texte (pango-view)"
       - "ffmpegthumbnailer: Coup d'œil, vignette des vidéos"
       - "firefox: Coup d'œil, rendu des pages HTML"
-      - "libreoffice: Coup d'œil, pages des documents de bureautique"
+      - "libreoffice-fresh: Coup d'œil, pages des documents de bureautique"
       - "mpv: Coup d'œil, lecture des sons et des vidéos (libmpv) ; fond vidéo fluide de l'écran de connexion"
       - "tesseract: Texte en direct, copier le texte d'une capture (OCR)"
       - "tesseract-data-fra: Texte en direct, français"
       - "tesseract-data-eng: Texte en direct, anglais"
+      - "restic: Sauvegarde du dossier personnel (Réglages → Sauvegarde)"
+      - "kdeconnect: téléphone (batterie dans la barre, sonnerie, presse-papiers, envoi de fichiers)"
       - "wvkbd: clavier virtuel"
       - "fprintd: empreinte digitale au verrouillage"
       - "pavucontrol: réglages du son avancés"

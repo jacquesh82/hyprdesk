@@ -121,4 +121,115 @@ mod tests {
         assert_eq!(beside(&exe, LOCK), Some(lock));
         std::fs::remove_dir_all(&d).unwrap();
     }
+    // --- Tous les binaires du dépôt (MLG-442) ---------------------------------
+
+    /// Un tableau bash d'une ligne (`NOM=(a b c)`) de scripts/deps.sh.
+    fn tableau_bash(texte: &str, nom: &str) -> Vec<String> {
+        let ligne = texte
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{nom}=(")))
+            .unwrap_or_else(|| panic!("scripts/deps.sh : {nom} introuvable"));
+        let fin = ligne.find(')').expect("tableau non fermé");
+        ligne[..fin]
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Les binaires que construit le workspace : les `[[bin]]` du Cargo.toml
+    /// racine, et ceux des crates membres (`[[bin]]`, ou `src/main.rs` : le
+    /// nom du paquet).
+    fn binaires_du_workspace() -> std::collections::BTreeSet<String> {
+        let racine = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let noms_de_bin = |toml: &str| -> Vec<String> {
+            let mut v = Vec::new();
+            let mut dans_bin = false;
+            for l in toml.lines() {
+                let l = l.trim();
+                if l.starts_with('[') {
+                    dans_bin = l == "[[bin]]";
+                } else if dans_bin && let Some(n) = l.strip_prefix("name = ") {
+                    v.push(n.trim_matches('"').to_string());
+                }
+            }
+            v
+        };
+        let toml = std::fs::read_to_string(racine.join("Cargo.toml")).unwrap();
+        let mut bins: std::collections::BTreeSet<String> = noms_de_bin(&toml).into_iter().collect();
+        let membres = &toml[toml.find("members = [").expect("workspace.members")..];
+        let membres = &membres[..membres.find(']').unwrap()];
+        for m in membres.split('"').skip(1).step_by(2) {
+            let d = racine.join(m);
+            let t = std::fs::read_to_string(d.join("Cargo.toml")).unwrap();
+            bins.extend(noms_de_bin(&t));
+            if d.join("src/main.rs").exists() {
+                let nom = t
+                    .lines()
+                    .find_map(|l| l.strip_prefix("name = "))
+                    .expect("nom du paquet")
+                    .trim_matches('"');
+                bins.insert(nom.to_string());
+            }
+        }
+        bins
+    }
+
+    #[test]
+    fn tous_les_binaires_du_workspace_sont_posés() {
+        let deps = include_str!("../scripts/deps.sh");
+        let binaires = tableau_bash(deps, "HYPRDESK_BINARIES");
+        let compagnons = tableau_bash(deps, "HYPRDESK_COMPANIONS");
+        let liens = tableau_bash(deps, "HYPRDESK_BIN_LINKS");
+        let workspace = binaires_du_workspace();
+        assert!(workspace.contains("hyprdesk-scout"), "{workspace:?}");
+        assert_eq!(
+            binaires
+                .iter()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>(),
+            workspace,
+            "HYPRDESK_BINARIES (scripts/deps.sh) et les binaires du workspace"
+        );
+        assert_eq!(binaires.len(), workspace.len(), "binaire en double");
+        // hyprdesk en dernier : il ne lance les autres que s'ils sont là.
+        assert_eq!(binaires.last().map(String::as_str), Some("hyprdesk"));
+        // Les dédiés : tous sauf hyprdesk et HyprFiles (posé par son script).
+        let attendus: Vec<String> = binaires
+            .iter()
+            .filter(|b| *b != "hyprdesk" && *b != "hyprdesk-scout")
+            .cloned()
+            .collect();
+        assert_eq!(compagnons, attendus, "HYPRDESK_COMPANIONS");
+        for c in [LOCK, GREETER, POLKIT, PORTAL] {
+            assert!(
+                compagnons.iter().any(|b| b == c),
+                "{c} absent des compagnons"
+            );
+        }
+        assert_eq!(liens, ["hyprfiles:hyprdesk-scout"]);
+        let hyprfiles = include_str!("../packaging/hyprfiles/install.sh");
+        assert!(hyprfiles.contains(r#"ln -snf -- hyprdesk-scout "$bin_dir/hyprfiles""#));
+
+        // Les paquets posent les mêmes : PKGBUILD et scripts/package.sh par
+        // leur boucle des dédiés et le script de HyprFiles, nfpm par ses
+        // entrées dans /usr/bin.
+        let boucle = format!("for b in {}; do", compagnons.join(" "));
+        for (quoi, texte) in [
+            ("PKGBUILD", include_str!("../packaging/arch/PKGBUILD")),
+            ("scripts/package.sh", include_str!("../scripts/package.sh")),
+        ] {
+            assert!(texte.contains(&boucle), "{quoi} : « {boucle} » attendu");
+            assert!(
+                texte.contains("bash packaging/hyprfiles/install.sh --prefix"),
+                "{quoi} : HyprFiles"
+            );
+        }
+        let nfpm = include_str!("../packaging/nfpm.yaml.in");
+        for b in binaires.iter().map(String::as_str).chain(["hyprfiles"]) {
+            assert!(
+                nfpm.contains(&format!("    dst: /usr/bin/{b}\n")),
+                "nfpm : /usr/bin/{b} absent"
+            );
+        }
+    }
 }

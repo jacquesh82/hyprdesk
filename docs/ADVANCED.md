@@ -307,7 +307,9 @@ already holds it, so your existing setup stays in charge.
 | Your components | `hd.component(name, { exec, restart })`: started with the daemon, restarted after a crash with growing delays, stopped with it | — |
 
 `hyprdesk doctor` lists every external tool, what depends on it, and the
-package that provides it. A missing tool never prevents startup: only the
+package that provides it. The list comes from
+[`packaging/dependances.tsv`](../packaging/dependances.tsv), the one table
+the install and update scripts read and the packages follow. A missing tool never prevents startup: only the
 feature that relies on it stays inactive. When a service is held elsewhere,
 Settings offers a ready-made request so the assistant can find where it is
 launched and offer to hand it over to hyprdesk. It always asks before acting.

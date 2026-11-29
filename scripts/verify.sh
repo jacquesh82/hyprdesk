@@ -3,6 +3,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo fmt --all -- --check
+# Scripts d'installation (MLG-442) : syntaxe, puis shellcheck comme la CI.
+# La table des dépendances et la liste des binaires sont comparées aux
+# paquets, à doctor et au workspace par cargo test (src/doctor.rs,
+# src/companion.rs).
+for f in scripts/*.sh packaging/*.sh packaging/arch/*.sh packaging/hyprfiles/*.sh packaging/arch/PKGBUILD; do
+    bash -n "$f"
+done
+if command -v shellcheck >/dev/null; then
+    shellcheck scripts/*.sh packaging/arch/*.sh packaging/*.sh packaging/hyprfiles/*.sh
+fi
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --workspace
