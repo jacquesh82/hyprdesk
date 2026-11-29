@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 219] = [
+const SCENES: [&str; 220] = [
     "desktop",
     "typography",
     "icons",
@@ -245,6 +245,9 @@ const SCENES: [&str; 219] = [
     // Réglages → Thème → Surfaces (MLG-336) : matériau et transparence de
     // chaque surface, le dock en verre clair.
     "reglages-surfaces",
+    // Réglages → Bureau → Coins actifs (MLG-412) : sous l'action de chaque
+    // coin réglé, la touche à tenir ; le coin bas-gauche demande ⌃ Ctrl.
+    "reglages-coins",
     // Coup d'œil (MLG-362) : un code coloré, une image, la fiche d'un dossier.
     "expose",
     "expose-filtre",
@@ -1138,6 +1141,7 @@ impl Preview {
             | "reglages-composants"
             | "reglages-surfaces" => Some("theme"),
             "reglages-notifications" => Some("notifications"),
+            "reglages-coins" => Some("desktop"),
             "bar-graphite-edit" => Some("bar"),
             _ => None,
         });
@@ -2031,6 +2035,19 @@ impl Preview {
             }
             if SCENES[self.scene] == "reglages-icones" {
                 self.app.subtabs.insert("theme", "couleurs");
+            }
+            if SCENES[self.scene] == "reglages-coins" {
+                self.app.subtabs.insert("desktop", "coins");
+                let cfg = config::Config::default();
+                let mut s = crate::settings::Settings::default();
+                for (k, v) in [
+                    ("corners.top_right", "launcher"),
+                    ("corners.bottom_left_modifier", "ctrl"),
+                ] {
+                    let _ = crate::design_options::set(&mut s, &cfg, k, v);
+                }
+                Arc::make_mut(&mut self.app.cfg).general.plugin_options =
+                    s.plugin_options.unwrap_or_default();
             }
             // Valeur d'un curseur saisie (HIG SEL-08) : « Taille des icônes »,
             // Dock → Apparence ; l'aperçu ne peut pas cliquer la valeur.

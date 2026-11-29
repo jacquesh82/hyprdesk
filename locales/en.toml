@@ -5352,6 +5352,23 @@
 "none | expose | desktop | launcher | notifications | lock | screens-off | panorama — action du coin en bas à droite" = "none | expose | desktop | launcher | notifications | lock | screens-off | panorama — action of the bottom right corner"
 "0..2000 — temps passé au coin avant que son action parte (ms)" = "0..2000 — time spent in the corner before its action runs (ms)"
 
+# Coins actifs : touche de modification (MLG-412).
+"Touche du coin en haut à gauche" = "Key for the top left corner"
+"none | super | alt | ctrl | shift — touche à tenir enfoncée pour que le coin en haut à gauche parte (none : aucune)" = "none | super | alt | ctrl | shift — key to hold down for the top left corner to run (none: no key)"
+"Touche du coin en haut à droite" = "Key for the top right corner"
+"none | super | alt | ctrl | shift — touche à tenir enfoncée pour que le coin en haut à droite parte (none : aucune)" = "none | super | alt | ctrl | shift — key to hold down for the top right corner to run (none: no key)"
+"Touche du coin en bas à gauche" = "Key for the bottom left corner"
+"none | super | alt | ctrl | shift — touche à tenir enfoncée pour que le coin en bas à gauche parte (none : aucune)" = "none | super | alt | ctrl | shift — key to hold down for the bottom left corner to run (none: no key)"
+"Touche du coin en bas à droite" = "Key for the bottom right corner"
+"none | super | alt | ctrl | shift — touche à tenir enfoncée pour que le coin en bas à droite parte (none : aucune)" = "none | super | alt | ctrl | shift — key to hold down for the bottom right corner to run (none: no key)"
+"Sans touche" = "No key"
+"Avec ⌘ Super" = "With ⌘ Super"
+"Avec ⌥ Alt" = "With ⌥ Alt"
+"Avec ⌃ Ctrl" = "With ⌃ Ctrl"
+"Avec ⇧ Maj" = "With ⇧ Shift"
+"Une touche choisie sous un coin doit être tenue enfoncée pour qu'il parte, au survol comme au clic : le coin ne part plus par mégarde." = "A key chosen under a corner must be held down for it to run, on hover as on click: the corner no longer runs by accident."
+"Ce Hyprland ne dit pas quelles touches sont enfoncées (hl.is_key_down, Hyprland 0.57 ou plus) : un coin qui demande une touche ne part pas." = "This Hyprland does not tell which keys are held down (hl.is_key_down, Hyprland 0.57 or later): a corner that asks for a key does not run."
+
 # Visualiseur de caractères et emoji (MLG-365).
 "Récents" = "Recents"
 "Émoticônes et émotions" = "Smileys & Emotion"

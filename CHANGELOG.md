@@ -10,6 +10,14 @@ and this project adheres to
 
 ### Added
 
+- **Hot corners can ask for a modifier key** (MLG-412): as on macOS, each
+  corner can require ⌘ Super, ⌥ Alt, ⌃ Ctrl or ⇧ Shift to be held down, on
+  hover as on click, so it no longer fires by accident (Settings → Desktop →
+  Hot corners, under each corner's action; `corners.<corner>_modifier`).
+  A corner never has the keyboard: the core (`src/modkeys.rs`) asks
+  Hyprland's `hl.is_key_down` when the delay has run out, then again while
+  the pointer stays in the corner. No bind is added, so none of the user's
+  shortcuts is consumed or changed. Without a key, nothing changes.
 - **Phone continuity through KDE Connect** (MLG-375): a "Phone" bar module,
   added once to the bar and hidden until a paired phone is reachable, shows
   its battery (amber at 20 %, red at 10 %, unless charging); its menu rings

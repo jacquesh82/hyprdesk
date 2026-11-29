@@ -34,9 +34,12 @@ lives in its own folder, laid out the same way:
   the `Overlay` layer per configured corner and screen, none on a screen
   showing a fullscreen window nor at a corner touched by a neighbouring
   screen; the action runs after `corners.delay`, the corner lights up, then
-  waits for the pointer to leave). Its page: Display, Forced modes, Hot
+  waits for the pointer to leave; a corner can ask for a key held down,
+  `corners.<corner>_modifier`, read by the core in `src/modkeys.rs` without
+  any bind). Its page: Display, Forced modes, Hot
   corners (a sketch of the screen, one action per corner: Exposé, full
-  desktop, Launcher, notification centre, lock, screens off, Panorama),
+  desktop, Launcher, notification centre, lock, screens off, Panorama, and
+  under it the key to hold: ⌘ Super, ⌥ Alt, ⌃ Ctrl, ⇧ Shift),
   Session, Dependencies. It is part of the core (`CORE_PLUGINS`): the shell does not
   exist without it. Settings list it first in the « Plugins » group, with
   the other shell plugins.

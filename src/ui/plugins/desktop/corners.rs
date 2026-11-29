@@ -12,6 +12,13 @@
 //! thème) puis reste éteint tant que le pointeur ne l'a pas quitté : une
 //! surface ouverte par-dessus (Exposé) ne le relance pas en se refermant.
 //!
+//! Un coin peut demander une touche de modification tenue enfoncée
+//! (MLG-412, `corners.<coin>_modifier`), au survol comme au clic : il ne
+//! part plus par mégarde. Un coin n'a jamais le clavier ; l'état des
+//! touches est lu au cœur ([`crate::modkeys`]) au moment où le délai est
+//! écoulé, puis relu tant que le pointeur reste au coin sans la touche.
+//! Sans touche choisie, rien ne change.
+//!
 //! Réglages : `ui.corners` (`corners.top_left`… `corners.delay`), page
 //! Réglages → Bureau → Coins actifs ; `hyprdesk config set corners.<coin>`.
 
@@ -27,6 +34,7 @@ use iced_layershell::reexport::{
 
 use crate::config::General;
 use crate::control::Command;
+use crate::modkeys::{Held, Modifier};
 use crate::ui::{App, Msg, color};
 
 /// Côté de la surface d'un coin au repos (px logiques).
@@ -39,6 +47,9 @@ const FLASH_MS: u64 = 420;
 const AWAY: f32 = 12.0;
 /// Rythme du relevé du pointeur, le temps qu'il quitte un coin déclenché.
 const WATCH_MS: u64 = 300;
+/// Rythme de la relecture des touches, le pointeur au coin sans la touche
+/// demandée.
+const KEYS_MS: u64 = 150;
 const NAMESPACE: &str = "hyprdesk-corner";
 
 /// Un coin d'écran.
@@ -120,6 +131,25 @@ pub fn action(g: &General, corner: Corner) -> String {
         a
     } else {
         "none".into()
+    }
+}
+
+/// Touche demandée par un coin (`None` : aucune, ou réglage inconnu).
+pub fn modifier(g: &General, corner: Corner) -> Option<Modifier> {
+    Modifier::parse(&crate::design_options::choice(
+        g,
+        &format!("corners.{}_modifier", corner.key()),
+    ))
+}
+
+/// Libellé du choix de touche d'un coin (Réglages).
+pub fn modifier_label(m: Option<Modifier>) -> &'static str {
+    match m {
+        None => "Sans touche",
+        Some(Modifier::Super) => "Avec ⌘ Super",
+        Some(Modifier::Alt) => "Avec ⌥ Alt",
+        Some(Modifier::Ctrl) => "Avec ⌃ Ctrl",
+        Some(Modifier::Shift) => "Avec ⇧ Maj",
     }
 }
 
@@ -241,6 +271,11 @@ pub enum CMsg {
     Seen(Id, Option<(f32, f32)>),
     /// Fin du retour visuel.
     FlashEnd(Id, u64),
+    /// Touches relues pour un coin qui en demande une : après le délai
+    /// (génération du survol) ou après un clic (`None`).
+    Keys(Id, Option<u64>, Option<Held>),
+    /// Hyprland sait-il dire l'état des touches (`None` : injoignable) ?
+    KeysKnown(Option<bool>),
 }
 
 /// État des coins actifs.
@@ -252,6 +287,10 @@ pub struct Corners {
     /// Coin déclenché que le pointeur n'a pas encore quitté.
     spent: Option<Id>,
     flash: Option<(Id, u64)>,
+    /// `hl.is_key_down` présent dans ce Hyprland, relevé une fois qu'un
+    /// coin demande une touche (`None` : pas encore su).
+    keys_known: Option<bool>,
+    keys_asked: bool,
 }
 
 impl Corners {
@@ -302,6 +341,18 @@ impl App {
             .collect();
         let want = wanted(&screens, &actions);
         let mut tasks = Vec::new();
+        if !self.corners.keys_asked && Corner::ALL.iter().any(|c| modifier(g, *c).is_some()) {
+            self.corners.keys_asked = true;
+            tasks.push(Task::perform(
+                async {
+                    tokio::task::spawn_blocking(crate::modkeys::available)
+                        .await
+                        .ok()
+                        .flatten()
+                },
+                |k| wrap(CMsg::KeysKnown(k)),
+            ));
+        }
         let gone: Vec<Id> = self
             .corners
             .surfaces
@@ -375,13 +426,43 @@ impl App {
                 if self.corners.hover != Some((id, generation)) {
                     return Task::none();
                 }
+                if self.corner_modifier(id).is_some() {
+                    return read_keys(id, Some(generation));
+                }
                 self.corner_fire(id)
             }
             CMsg::Press(id) => {
                 if self.corners.spent == Some(id) {
                     return Task::none();
                 }
+                if self.corner_modifier(id).is_some() {
+                    return read_keys(id, None);
+                }
                 self.corner_fire(id)
+            }
+            CMsg::Keys(id, generation, held) => {
+                let current = match generation {
+                    Some(g) => self.corners.hover == Some((id, g)),
+                    None => self.corners.spent != Some(id) && !self.locked,
+                };
+                if !current {
+                    return Task::none();
+                }
+                if crate::modkeys::allows(self.corner_modifier(id), held) {
+                    return self.corner_fire(id);
+                }
+                match generation {
+                    // Toujours au coin : relire, la touche peut venir.
+                    Some(g) => Task::perform(
+                        tokio::time::sleep(Duration::from_millis(KEYS_MS)),
+                        move |_| wrap(CMsg::Arm(id, g)),
+                    ),
+                    None => Task::none(),
+                }
+            }
+            CMsg::KeysKnown(k) => {
+                self.corners.keys_known = k;
+                Task::none()
             }
             CMsg::Watch(id) => Task::perform(
                 async {
@@ -419,6 +500,12 @@ impl App {
                 })
             }
         }
+    }
+
+    /// Touche demandée par le coin `id`.
+    fn corner_modifier(&self, id: Id) -> Option<Modifier> {
+        let (_, corner) = self.corners.surfaces.get(&id)?;
+        modifier(&self.cfg.general, *corner)
     }
 
     /// Le pointeur relevé est-il loin du coin `id` ? Position inconnue :
@@ -497,6 +584,29 @@ impl App {
     }
 }
 
+/// Relit les touches enfoncées (hors du fil de l'interface).
+fn read_keys(id: Id, generation: Option<u64>) -> Task<Msg> {
+    Task::perform(
+        async {
+            tokio::task::spawn_blocking(crate::modkeys::held)
+                .await
+                .ok()
+                .flatten()
+        },
+        move |held| wrap(CMsg::Keys(id, generation, held)),
+    )
+}
+
+/// Choix d'une touche dans la liste d'un coin (Réglages).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyChoice(pub Option<Modifier>);
+
+impl std::fmt::Display for KeyChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::i18n::tr(modifier_label(self.0)))
+    }
+}
+
 /// Choix d'une action dans la liste d'un coin (Réglages).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Choice(pub &'static str);
@@ -529,17 +639,41 @@ impl App {
             .iter()
             .map(|a| Choice(a))
             .collect();
+        let keys: Vec<KeyChoice> = std::iter::once(KeyChoice(None))
+            .chain(Modifier::ALL.into_iter().map(|m| KeyChoice(Some(m))))
+            .collect();
         let pick = |corner: Corner| -> Element<'_, Msg> {
-            let current = action(g, corner);
-            let current = choices.iter().copied().find(|c| c.0 == current);
-            self.choosable(
+            let chosen = action(g, corner);
+            let current = choices.iter().copied().find(|c| c.0 == chosen);
+            let actions = self.choosable(
                 pick_list(choices.clone(), current, move |c: Choice| {
                     design_opt(format!("corners.{}", corner.key()), c.0.to_string(), true)
                 })
                 .font(self.font)
                 .text_size(13)
                 .width(200),
-            )
+            );
+            if chosen == "none" {
+                return actions;
+            }
+            // La touche à tenir, sous l'action (MLG-412).
+            let key = self.choosable(
+                pick_list(
+                    keys.clone(),
+                    Some(KeyChoice(modifier(g, corner))),
+                    move |k: KeyChoice| {
+                        design_opt(
+                            format!("corners.{}_modifier", corner.key()),
+                            k.0.map_or("none", Modifier::key).to_string(),
+                            true,
+                        )
+                    },
+                )
+                .font(self.font)
+                .text_size(13)
+                .width(200),
+            );
+            column![actions, key].spacing(6).into()
         };
         let radius = crate::ui::design::RADIUS;
         let screen = container(
@@ -586,7 +720,17 @@ impl App {
             ),
         };
         let delay_ms = crate::design_options::num(g, "corners.delay");
-        column![
+        let with_keys = Corner::ALL
+            .iter()
+            .any(|c| action(g, *c) != "none" && modifier(g, *c).is_some());
+        let keys_note = match self.corners.keys_known {
+            Some(false) if with_keys => Some(
+                "Ce Hyprland ne dit pas quelles touches sont enfoncées (hl.is_key_down, \
+                 Hyprland 0.57 ou plus) : un coin qui demande une touche ne part pas.",
+            ),
+            _ => None,
+        };
+        let page = column![
             self.section("Coins actifs"),
             text(
                 "Amenez le pointeur dans un coin de l'écran et laissez-le le temps du délai : \
@@ -614,18 +758,37 @@ impl App {
                 ),
             ),
             text(
+                "Une touche choisie sous un coin doit être tenue enfoncée pour qu'il parte, \
+                 au survol comme au clic : le coin ne part plus par mégarde."
+            )
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
+            text(
                 "Les coins sont inactifs sur un écran qui affiche une fenêtre en plein écran, \
                  et là où un autre écran touche le coin : le pointeur y passe au voisin."
             )
             .font(self.font)
             .size(crate::ui::tokens::ts(12.0))
             .color(dim),
+        ]
+        .spacing(14);
+        let ink = self.ink().fg;
+        let page = match keys_note {
+            Some(n) => page.push(
+                text(n)
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(ink),
+            ),
+            None => page,
+        };
+        page.push(
             text(state)
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
-        ]
-        .spacing(14)
+        )
         .into()
     }
 }
@@ -724,5 +887,128 @@ mod tests {
         assert_eq!(action(&g, Corner::BottomLeft), "expose");
         assert_eq!(action(&g, Corner::TopLeft), "none");
         assert_eq!(delay(&g), Duration::from_millis(250));
+        // Sans touche par défaut (MLG-412) : le comportement de MLG-364.
+        for c in Corner::ALL {
+            assert_eq!(modifier(&g, c), None, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn touche_reglee_par_coin() {
+        use crate::config::Config;
+        use crate::design_options::{set, unset};
+        let cfg = Config::default();
+        let mut s = crate::settings::Settings::default();
+        set(&mut s, &cfg, "corners.bottom_left_modifier", "ctrl").unwrap();
+        set(&mut s, &cfg, "corners.top_right_modifier", "super").unwrap();
+        // Hors de la liste : refusé.
+        assert!(set(&mut s, &cfg, "corners.top_left_modifier", "hyper").is_err());
+        let mut g = cfg.general.clone();
+        g.plugin_options = s.plugin_options.clone().unwrap();
+        assert_eq!(modifier(&g, Corner::BottomLeft), Some(Modifier::Ctrl));
+        assert_eq!(modifier(&g, Corner::TopRight), Some(Modifier::Super));
+        assert_eq!(modifier(&g, Corner::TopLeft), None);
+        assert_eq!(modifier(&g, Corner::BottomRight), None);
+        unset(&mut s, &cfg, "corners.bottom_left_modifier");
+        g.plugin_options = s.plugin_options.clone().unwrap();
+        assert_eq!(modifier(&g, Corner::BottomLeft), None);
+    }
+
+    /// Une `App` d'essai avec le coin bas-gauche (Exposé) sur `DP-1`,
+    /// `modifier` réglé ou non.
+    fn app_au_coin(modifier: Option<&str>) -> (App, Id) {
+        use crate::config::Config;
+        let mut app = App::boot_with(
+            std::path::PathBuf::from("/tmp/hyprdesk-ui-test/config.lua"),
+            true,
+        )
+        .0;
+        if let Some(m) = modifier {
+            let cfg = Config::default();
+            let mut s = crate::settings::Settings::default();
+            crate::design_options::set(&mut s, &cfg, "corners.bottom_left_modifier", m).unwrap();
+            std::sync::Arc::make_mut(&mut app.cfg)
+                .general
+                .plugin_options = s.plugin_options.clone().unwrap();
+        }
+        let id = Id::unique();
+        app.corners
+            .surfaces
+            .insert(id, ("DP-1".into(), Corner::BottomLeft));
+        (app, id)
+    }
+
+    fn survol(app: &mut App, id: Id) -> u64 {
+        let _ = app.corners_update(CMsg::Hover(id, true));
+        app.corners.hover.unwrap().1
+    }
+
+    #[tokio::test]
+    async fn coin_sans_touche_inchange() {
+        let (mut app, id) = app_au_coin(None);
+        let g = survol(&mut app, id);
+        let _ = app.corners_update(CMsg::Arm(id, g));
+        assert_eq!(app.corners.spent, Some(id));
+    }
+
+    #[tokio::test]
+    async fn coin_avec_touche_au_survol() {
+        let (mut app, id) = app_au_coin(Some("ctrl"));
+        let g = survol(&mut app, id);
+        // Le délai écoulé : rien ne part avant la relecture des touches.
+        let _ = app.corners_update(CMsg::Arm(id, g));
+        assert_eq!(app.corners.spent, None);
+        // Aucune touche, une autre touche, un état inconnu : le coin attend.
+        for held in [
+            Some(Held::default()),
+            Some(Held::of(&[Modifier::Super])),
+            None,
+        ] {
+            let _ = app.corners_update(CMsg::Keys(id, Some(g), held));
+            assert_eq!(app.corners.spent, None);
+            assert_eq!(app.corners.hover, Some((id, g)));
+        }
+        // La touche vient, le pointeur toujours au coin : il part.
+        let _ = app.corners_update(CMsg::Keys(id, Some(g), Some(Held::of(&[Modifier::Ctrl]))));
+        assert_eq!(app.corners.spent, Some(id));
+    }
+
+    #[tokio::test]
+    async fn touche_venue_apres_le_depart_du_pointeur() {
+        let (mut app, id) = app_au_coin(Some("alt"));
+        let g = survol(&mut app, id);
+        let _ = app.corners_update(CMsg::Hover(id, false));
+        let _ = app.corners_update(CMsg::Keys(id, Some(g), Some(Held::of(&[Modifier::Alt]))));
+        assert_eq!(app.corners.spent, None);
+    }
+
+    #[tokio::test]
+    async fn clic_avec_touche() {
+        let (mut app, id) = app_au_coin(Some("shift"));
+        let _ = app.corners_update(CMsg::Press(id));
+        assert_eq!(app.corners.spent, None);
+        let _ = app.corners_update(CMsg::Keys(id, None, Some(Held::default())));
+        assert_eq!(app.corners.spent, None);
+        let _ = app.corners_update(CMsg::Keys(id, None, Some(Held::of(&[Modifier::Shift]))));
+        assert_eq!(app.corners.spent, Some(id));
+        // Déclenché, il ne repart pas tant que le pointeur ne l'a pas quitté.
+        let _ = app.corners_update(CMsg::Keys(id, None, Some(Held::of(&[Modifier::Shift]))));
+        assert_eq!(app.corners.spent, Some(id));
+    }
+
+    #[test]
+    fn chaque_touche_a_son_libelle_et_son_reglage() {
+        assert_eq!(modifier_label(None), "Sans touche");
+        let mut seen = Vec::new();
+        for m in Modifier::ALL {
+            assert!(crate::design_options::CORNER_MODIFIERS.contains(&m.key()));
+            let l = modifier_label(Some(m));
+            assert!(l.starts_with("Avec ") && !seen.contains(&l));
+            seen.push(l);
+        }
+        assert_eq!(
+            crate::design_options::CORNER_MODIFIERS.len(),
+            Modifier::ALL.len() + 1
+        );
     }
 }

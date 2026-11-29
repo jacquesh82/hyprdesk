@@ -402,6 +402,38 @@ pub static OPTIONS: &[Opt] = &[
     ),
     opt(
         "corners",
+        "top_left_modifier",
+        Kind::Choice(CORNER_MODIFIERS),
+        Def::Str("none"),
+        "Touche du coin en haut à gauche",
+        "none | super | alt | ctrl | shift — touche à tenir enfoncée pour que le coin en haut à gauche parte (none : aucune)",
+    ),
+    opt(
+        "corners",
+        "top_right_modifier",
+        Kind::Choice(CORNER_MODIFIERS),
+        Def::Str("none"),
+        "Touche du coin en haut à droite",
+        "none | super | alt | ctrl | shift — touche à tenir enfoncée pour que le coin en haut à droite parte (none : aucune)",
+    ),
+    opt(
+        "corners",
+        "bottom_left_modifier",
+        Kind::Choice(CORNER_MODIFIERS),
+        Def::Str("none"),
+        "Touche du coin en bas à gauche",
+        "none | super | alt | ctrl | shift — touche à tenir enfoncée pour que le coin en bas à gauche parte (none : aucune)",
+    ),
+    opt(
+        "corners",
+        "bottom_right_modifier",
+        Kind::Choice(CORNER_MODIFIERS),
+        Def::Str("none"),
+        "Touche du coin en bas à droite",
+        "none | super | alt | ctrl | shift — touche à tenir enfoncée pour que le coin en bas à droite parte (none : aucune)",
+    ),
+    opt(
+        "corners",
         "delay",
         Kind::Int(0, 2000),
         Def::Num(250.0),
@@ -478,6 +510,10 @@ pub const CORNER_ACTIONS: &[&str] = &[
     "screens-off",
     "panorama",
 ];
+
+/// Touche de modification d'un coin actif (MLG-412) : `none`, ou celle à
+/// tenir enfoncée pour qu'il parte (`crate::modkeys::Modifier::key`).
+pub const CORNER_MODIFIERS: &[&str] = &["none", "super", "alt", "ctrl", "shift"];
 
 /// Réglages surchargeables par écran (MLG-281) : `screen.<écran>.<clé>`,
 /// l'écran désigné par son nom (`DP-1`) ou sa définition (`2570x720`).

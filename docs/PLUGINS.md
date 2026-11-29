@@ -34,9 +34,12 @@ Chacun tient dans son dossier, rangé de la même façon :
   un carré de 2 px au calque `Overlay` par coin réglé et par écran, aucun sur
   un écran en plein écran ni au coin touché par un écran voisin ; l'action
   part après `corners.delay`, le coin s'allume puis attend que le pointeur
-  le quitte). Sa page : Affichage, Modes imposés, Coins actifs (schéma de
+  le quitte ; un coin peut demander une touche tenue enfoncée,
+  `corners.<coin>_modifier`, lue au cœur par `src/modkeys.rs` sans aucun
+  raccourci posé). Sa page : Affichage, Modes imposés, Coins actifs (schéma de
   l'écran, une action par coin : Exposé, plein bureau, Lanceur, centre de
-  notifications, verrouillage, écrans éteints, Panorama), Session,
+  notifications, verrouillage, écrans éteints, Panorama, et sous elle la
+  touche à tenir : ⌘ Super, ⌥ Alt, ⌃ Ctrl, ⇧ Maj), Session,
   Dépendances. Il fait partie du cœur (`CORE_PLUGINS`) :
   le shell n'existe pas sans lui. Les Réglages le rangent en tête du groupe
   « Plugins », avec les autres plugins du shell.

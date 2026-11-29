@@ -66,6 +66,7 @@ pub mod layout;
 pub mod lid;
 pub mod lock;
 pub mod media_player;
+pub mod modkeys;
 pub mod mymfa;
 pub mod new_default;
 pub mod notifications;
