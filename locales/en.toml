@@ -5864,3 +5864,21 @@
 
 "Coup d'œil : espace dans HyprFiles" = "Quick Look: press Space in HyprFiles"
 "Thème : HyprFiles suit la palette publiée par hyprdesk" = "Theme: HyprFiles follows the published Hyprdesk palette"
+
+# Occupation d'un dossier (MLG-417)
+"  dirstats <dossier> [--refresh] [--json]" = "  dirstats <folder> [--refresh] [--json]"
+"                    occupation d'un dossier : par catégorie de fichiers et par sous-dossier, gardée en cache (--refresh : recalculer)" = "                    folder usage: by file category and by subfolder, kept in a cache (--refresh: compute again)"
+"1 fichier" = "1 file"
+"Calcul arrêté : trop d'éléments." = "Stopped: too many items."
+"Calcul arrêté : trop long." = "Stopped: took too long."
+"Plus gros sous-dossiers :" = "Largest subfolders:"
+"au moins {files} · {size}" = "at least {files} · {size}"
+"calculé il y a {n} h" = "computed {n} h ago"
+"calculé il y a {n} j" = "computed {n} d ago"
+"calculé il y a {n} min" = "computed {n} min ago"
+"calculé à l'instant" = "computed just now"
+"hyprdesk dirstats : {p} n'est pas un dossier lisible" = "hyprdesk dirstats: {p} is not a readable folder"
+"{cat} : {size}, {files} ({pc})" = "{cat}: {size}, {files} ({pc})"
+"{files} · {size}" = "{files} · {size}"
+"{name} : {size} ({pc})" = "{name}: {size} ({pc})"
+"{n} dossier(s) d'un autre disque non comptés" = "{n} folder(s) on another disk not counted"

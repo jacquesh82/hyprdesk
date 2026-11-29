@@ -1679,6 +1679,8 @@ fn main() -> ExitCode {
                 }
             }
         }
+        // Occupation d'un dossier (MLG-417), partagée avec les gestionnaires.
+        "dirstats" => hyprdesk::dirstats::cli(&args[1..]),
         // Lecteur du Coup d'œil (MLG-437), lancé et tué par le démon.
         "media-player" => hyprdesk::media_player::cli(&args[1..]),
         // Assistant d'installation iced (MLG-423), lancé par scripts/install.sh.

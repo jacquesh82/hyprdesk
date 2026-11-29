@@ -129,6 +129,13 @@ fn extension(name: &str) -> String {
     }
 }
 
+/// L'extension (en minuscules) est celle d'un code source ou d'un fichier
+/// de configuration : une famille colorée, hors texte simple (MLG-417).
+pub fn is_code_ext(ext: &str) -> bool {
+    matches!(syntax_of_ext(ext), Some(s) if s != Syntax::Plain)
+        || matches!(ext, "json" | "diff" | "patch")
+}
+
 /// Famille d'un nom de fichier de texte ou de code connu.
 fn syntax_of_ext(ext: &str) -> Option<Syntax> {
     Some(match ext {

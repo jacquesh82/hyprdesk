@@ -29,6 +29,7 @@ pub mod defaults;
 pub mod design_options;
 pub mod desktop_files;
 pub mod desktop_focus;
+pub mod dirstats;
 pub mod doctor;
 pub mod essentials;
 pub mod expose;
@@ -145,6 +146,8 @@ Commandes :
   files             ouvre ou referme la recherche de fichiers (loupe du dock, :f)
   quicklook <chemin>…
                     Coup d'œil : aperçu du premier fichier ; Espace ou Échap referme, les flèches passent au suivant, Entrée ouvre, Ctrl + Entrée affiche dans le dossier ; la même commande referme
+  dirstats <dossier> [--refresh] [--json]
+                    occupation d'un dossier : par catégorie de fichiers et par sous-dossier, gardée en cache (--refresh : recalculer)
   reveal <chemin>   Afficher dans le dossier : le gestionnaire de fichiers choisi ouvre le dossier, le fichier sélectionné
   backup [status]   sauvegarde des données (restic) : état, destination, mot de passe au trousseau, minuteur
   backup init [--password-stdin] | run | schedule | snapshots
