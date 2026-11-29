@@ -1676,6 +1676,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
+ "wayland-scanner",
  "zbus",
  "zeroize",
 ]

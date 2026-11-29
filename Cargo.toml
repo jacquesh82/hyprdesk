@@ -90,6 +90,10 @@ wayland-protocols-wlr = { version = "0.3", default-features = false, features = 
 # Clavier virtuel du portail RemoteDesktop (MLG-429) : déjà au graphe
 # (layershellev, sessionlockev), aucune crate nouvelle.
 wayland-protocols-misc = { version = "0.3", default-features = false, features = ["client"] }
+# Client du protocole de capture des entrées de Hyprland (portail
+# InputCapture, MLG-432), généré depuis assets/protocols/ : déjà au graphe
+# (wayland-client, wayland-protocols), aucune crate nouvelle.
+wayland-scanner = "0.31"
 iced = { version = "0.14", features = ["advanced", "canvas", "image", "svg", "tokio", "markdown"] }
 mlua = { version = "0.12", features = ["lua54", "vendored"] }
 # IPC Hyprland partagé avec mindlog.hyprland_tools (MIT), épinglé sur un commit poussé.
