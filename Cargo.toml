@@ -47,6 +47,7 @@ members = [
     "crates/hyprdesk-i18n",
     "crates/hyprdesk-auth",
     "crates/hyprdesk-theme-client",
+    "crates/hyprdesk-preview",
     "crates/hyprdesk-scout",
 ]
 default-members = [".", "crates/hyprdesk-scout"]
@@ -57,6 +58,9 @@ exclude = ["vendor"]
 hyprdesk-i18n = { path = "crates/hyprdesk-i18n" }
 hyprdesk-auth = { path = "crates/hyprdesk-auth" }
 hyprdesk-theme-client = { path = "crates/hyprdesk-theme-client" }
+# Aperçus du Coup d'œil sans interface (MLG-462), partagés avec le portail
+# et HyprFiles.
+hyprdesk-preview = { path = "crates/hyprdesk-preview" }
 # Couple iced / iced_layershell : iced_layershell 0.19 suit iced 0.14.
 # winit-core est épinglé en 0.31.0-beta.2 dans Cargo.lock : la beta.4 casse
 # iced_exdevtools (énumération NativeKeyCode devenue non exhaustive).

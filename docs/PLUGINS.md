@@ -61,7 +61,9 @@ Chacun tient dans son dossier, rangé de la même façon :
   cœur (`CORE_PLUGINS`) : couper le dock ne le coupe pas.
   **Coup d'œil** (mode `:f`, loupe du dock comprise) : Espace sur un résultat
   choisi aux flèches, ou Maj+Espace à tout moment, ouvre l'aperçu du fichier
-  (carte overlay du cœur, `src/quicklook.rs` + `src/ui/quicklook.rs`) ; ←/→
+  (carte du cœur `src/ui/quicklook.rs` ; ses rendus, sans interface, dans la
+  crate commune `crates/hyprdesk-preview`, partagée avec le portail et
+  HyprFiles, MLG-462) ; ←/→
   passent au résultat voisin, Entrée ouvre, « Ouvrir avec… » liste les
   applications du type. Image, texte et code, PDF (`pdftoppm`), vidéo
   (`ffmpegthumbnailer` ou `ffmpeg`), son (`ffprobe`), dossier ; un outil absent
@@ -102,7 +104,7 @@ Chacun tient dans son dossier, rangé de la même façon :
   l'installer.
   Une vidéo ou un son se lit (MLG-437) : la vignette ou la pochette d'abord,
   puis le lecteur, un processus à part (`hyprdesk media-player`,
-  `src/media_player.rs` : libmpv chargée à l'exécution, rendu logiciel en
+  `crates/hyprdesk-preview/src/media_player.rs` : libmpv chargée à l'exécution, rendu logiciel en
   mémoire, trames et état sur un tube), lancé à l'ouverture et tué à la
   fermeture comme au fichier suivant. L'image remplit la place de la fenêtre,
   à sa taille, suivie au redimensionnement. Lecture et pause au clic sur
@@ -124,7 +126,8 @@ Chacun tient dans son dossier, rangé de la même façon :
   Le gestionnaire reçoit aussi « Coup d'œil » dans son menu contextuel (action
   Thunar, script Nautilus, menu de service Dolphin, action Nemo), état dans
   Réglages → Applications et `hyprdesk doctor`.
-  **Occupation d'un dossier** (MLG-417, service du cœur `src/dirstats.rs`,
+  **Occupation d'un dossier** (MLG-417, calcul dans la crate commune
+  `crates/hyprdesk-preview/src/dirstats.rs`,
   vue partagée `src/ui/dirstats.rs`) : le Coup d'œil d'un dossier montre une
   barre empilée par catégorie (Images, Vidéos, Sons, Documents, Code,
   Archives, Autres ; couleurs tirées de l'accent, 3:1 sur le fond), sa

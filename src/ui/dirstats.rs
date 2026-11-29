@@ -14,7 +14,7 @@
 //! seule le sens), puis les plus gros sous-dossiers en jauges ; sous eux,
 //! ce qui manque au compte, l'âge du calcul et « Rafraîchir ».
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -27,12 +27,7 @@ use crate::config::Rgba;
 use crate::dirstats::{self as ds, CATEGORIES, Category, Stale, Stats};
 use crate::quicklook as ql;
 
-/// Un calcul lu du cache, et pourquoi il est à refaire s'il l'est.
-#[derive(Debug, Clone)]
-pub struct Gardé {
-    pub stats: Arc<Stats>,
-    pub périmé: Option<Stale>,
-}
+pub use crate::dirstats::Gardé;
 
 /// Dossier du cache des surfaces (celui du cœur ; à part sous les tests,
 /// pour ne jamais écrire dans le vrai).
@@ -42,20 +37,6 @@ pub fn dossier_cache() -> PathBuf {
     } else {
         ds::cache_dir()
     }
-}
-
-/// Le calcul gardé pour `root` (hors du fil de l'interface : une lecture de
-/// fichier et un `stat`).
-pub fn lire_gardé(root: &Path) -> Option<Gardé> {
-    let st = ds::read_cache(&dossier_cache(), root)?;
-    let mtime = std::fs::metadata(root)
-        .ok()
-        .map(|m| std::os::unix::fs::MetadataExt::mtime(&m));
-    let périmé = ds::staleness(&st, ds::now(), mtime);
-    Some(Gardé {
-        stats: Arc::new(st),
-        périmé,
-    })
 }
 
 /// L'occupation montrée pour un dossier : le dernier chiffre connu, et le
@@ -714,6 +695,7 @@ mod tests {
     /// Le cache des surfaces : écrit par le calcul, relu, daté.
     #[test]
     fn cache_relu() {
+        let lire_gardé = |d: &std::path::Path| ds::lire_gardé(&dossier_cache(), d);
         let d = std::env::temp_dir().join(format!("hyprdesk-uids-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();

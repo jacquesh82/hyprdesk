@@ -57,10 +57,12 @@ lives in its own folder, laid out the same way:
   dock button, `keys.search`); the search engine (`ui/search.rs`) stays
   shared. Its page: Applications, Shape, Shortcut. It is part of the core
   (`CORE_PLUGINS`): turning the dock off does not turn it off.
-  **Quick Look** (core service, `src/quicklook.rs` + `src/ui/quicklook.rs`;
+  **Quick Look** (core card `src/ui/quicklook.rs`, its renderers without any UI in the
+  shared `crates/hyprdesk-preview` crate, used by the portal and HyprFiles
+  too, MLG-462;
   Space in `:f`, on a desktop icon or in the file dialog, `hyprdesk quicklook
   <path>`): a video or a sound plays (MLG-437) in a separate process
-  (`hyprdesk media-player`, `src/media_player.rs`: libmpv loaded at run time,
+  (`hyprdesk media-player`, `crates/hyprdesk-preview/src/media_player.rs`: libmpv loaded at run time,
   software rendering in memory, frames and state over a pipe), started when
   the file is shown and killed on close or on the next file. Play and pause
   by clicking the picture, the button or K (Space still closes); seek bar,
@@ -72,7 +74,8 @@ lives in its own folder, laid out the same way:
   does not; same setting as idle-during-video (`idle_video`), and nothing
   when the machine policy enforces locking. Without libmpv (package `mpv`):
   the thumbnail, "Playback unavailable", and a line in `hyprdesk doctor`.
-  **Folder usage** (MLG-417, core service `src/dirstats.rs`, shared view
+  **Folder usage** (MLG-417, computed in the shared crate
+  `crates/hyprdesk-preview/src/dirstats.rs`, shared view
   `src/ui/dirstats.rs`): Quick Look on a folder shows a stacked bar by
   category (Images, Videos, Sounds, Documents, Code, Archives, Other; colours
   derived from the accent, 3:1 on the background), its legend (size, files,

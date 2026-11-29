@@ -72,7 +72,7 @@ const TS_VIDEO: u64 = 1 << 20;
 /// familles de code du Coup d'œil ; les programmes de l'index vont dans
 /// Autres.
 pub fn category_of(name: &OsStr, size: u64) -> Category {
-    use crate::fileindex::index as ix;
+    use crate::categories as ix;
     let b = name.as_bytes();
     let Some(dot) = b.iter().rposition(|&c| c == b'.').filter(|&i| i > 0) else {
         return Category::Other;
@@ -719,6 +719,25 @@ pub fn cli(args: &[String]) -> std::process::ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Un calcul lu du cache, et pourquoi il est à refaire s'il l'est.
+#[derive(Debug, Clone)]
+pub struct Gardé {
+    pub stats: std::sync::Arc<Stats>,
+    pub périmé: Option<Stale>,
+}
+
+/// Le calcul gardé pour `root` dans le cache `dossier` (hors du fil de
+/// l'interface : une lecture de fichier et un `stat`).
+pub fn lire_gardé(dossier: &Path, root: &Path) -> Option<Gardé> {
+    let st = read_cache(dossier, root)?;
+    let mtime = std::fs::metadata(root).ok().map(|m| m.mtime());
+    let périmé = staleness(&st, now(), mtime);
+    Some(Gardé {
+        stats: std::sync::Arc::new(st),
+        périmé,
+    })
 }
 
 #[cfg(test)]

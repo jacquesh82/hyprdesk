@@ -333,6 +333,14 @@ and this project adheres to
 
 ### Changed
 
+- **Quick Look renderers in a shared crate** (MLG-462, first step): what
+  Quick Look shows of a path and how it makes it — file type, highlighted
+  text, `ffprobe`, waveform, thumbnails, PDF pages, Office documents through
+  LibreOffice, HTML pages through Firefox, folder usage and its cache, the
+  `media-player` process, file categories, the rendering indicator — moves
+  to `crates/hyprdesk-preview`, which depends on neither iced, nor
+  iced_layershell, nor the daemon. The daemon draws from it unchanged; the
+  portal's file dialog and HyprFiles are next.
 - **Install and update scripts: every binary and every optional dependency,
   from one list** (MLG-442): optional dependencies now come from a single
   table, `packaging/dependances.tsv` (the feature, the package on Arch,

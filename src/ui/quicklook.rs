@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use crate::media_player as mp;
 use crate::quicklook::{self as ql, Kind, Tok};
 use crate::ui::tokens::Shown as _;
+use hyprdesk_preview::rendu;
 use iced::widget::{button, column, container, image, row, scrollable, svg, text};
 use iced::window::Id;
 use iced::{Alignment, Border, Color, Element, Font, Length, Shadow, Task, Vector};
@@ -39,15 +40,6 @@ const WIDTH: f32 = 820.0;
 const HEIGHT: f32 = 620.0;
 /// Marge de la surface autour de la carte, pour son ombre et son entrée.
 const SHADOW: f32 = 24.0;
-/// Côté au-delà duquel une image est réduite avant d'être montrée.
-const IMG_MAX: u32 = 1600;
-/// Pixels au-delà desquels une image n'est pas décodée.
-const IMG_MAX_PIXELS: u64 = 80_000_000;
-/// Images d'une animation gardées au plus, et leur poids total.
-const ANIM_MAX_FRAMES: usize = 400;
-const ANIM_MAX_BYTES: usize = 160 * 1024 * 1024;
-/// Côté des images d'une animation (réduites pour tenir en mémoire).
-const ANIM_SIDE: u32 = 760;
 /// Taille de la grande icône de la fiche.
 const ICON: u16 = 128;
 /// Menu « Ouvrir avec… » : largeur, hauteur au-delà de laquelle il défile.
@@ -334,202 +326,70 @@ pub fn load_tant_que(
     // Sans thème d'icônes réglé, le repli des autres surfaces (`want_icon`) :
     // Adwaita, qui a dossiers et types génériques ; hicolor ne les a pas.
     let icon_theme = icon_theme.or(Some("Adwaita"));
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string());
-    let location = path.parent().map(tilde).unwrap_or_default();
-    let mut c = Content {
+    let cache = super::dirstats::dossier_cache();
+    let milieu = rendu::Milieu {
+        mime: &crate::launch::mime_type,
+        présent: &crate::launch::executable,
+        cache_occupation: &cache,
+    };
+    let a = rendu::charger_tant_que(path, still, &milieu, garder);
+    let icon = match a.corps {
+        rendu::Corps::Absent => crate::launch::lookup_icon("text-x-generic", icon_theme, ICON),
+        _ if a.veut_une_icône() => crate::launch::file_image(path, icon_theme, ICON),
+        _ => None,
+    };
+    let default_app = a.mime.as_deref().and_then(ql::default_app);
+    Content {
         path: path.to_path_buf(),
-        kind: Kind::Other,
-        name,
-        size: None,
-        modified: None,
-        location,
-        icon: None,
-        body: Body::Facts,
-        note: None,
-        mime: None,
-        default_app: None,
-        media: None,
-        page: None,
-        onde: None,
-        gardé: None,
-    };
-    let Ok(meta) = std::fs::metadata(path) else {
-        c.body = Body::Missing;
-        c.icon = crate::launch::lookup_icon("text-x-generic", icon_theme, ICON);
-        return c;
-    };
-    c.modified = meta.modified().ok().map(date);
-    if meta.is_file() {
-        c.size = Some(meta.len());
+        kind: a.kind,
+        name: path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string()),
+        size: a.size,
+        modified: a.modified.map(date),
+        location: path.parent().map(tilde).unwrap_or_default(),
+        icon,
+        body: Body::de(a.corps),
+        note: a.note,
+        mime: a.mime,
+        default_app,
+        media: a.media,
+        page: a.page.map(|p| Page {
+            image: handle(p.image),
+            truncated: p.truncated,
+        }),
+        onde: a.onde.map(Arc::new),
+        gardé: a.gardé,
     }
-    let mime = (!meta.is_dir())
-        .then(|| crate::launch::mime_type(path))
-        .flatten();
-    c.default_app = mime.as_deref().and_then(ql::default_app);
-    c.mime = mime.clone();
-    c.kind = ql::kind_of(&c.name, mime.as_deref(), meta.is_dir()).unwrap_or_else(|| {
-        if meta.is_file() {
-            ql::sniff(&head(path))
-        } else {
-            Kind::Other
-        }
-    });
-    c.body = match c.kind {
-        Kind::Image { animated } => {
-            let frames = (animated && !still).then(|| frames(path)).flatten();
-            match frames {
-                Some(f) => Body::Frames(Arc::new(f)),
-                None => match still_image(path) {
-                    Some(h) => Body::Image(h),
-                    None => {
-                        c.note = Some(crate::i18n::tr("Image illisible.").to_string());
-                        Body::Facts
-                    }
-                },
-            }
-        }
-        Kind::Vector => Body::Vector(svg::Handle::from_path(path)),
-        Kind::Text(s) if meta.is_file() => match ql::read_text(path) {
-            Some((lines, more)) => {
-                let mut in_block = false;
-                let lines = lines
-                    .iter()
-                    .map(|l| ql::highlight(l, s, &mut in_block))
-                    .collect();
-                Body::Text {
-                    lines: Arc::new(lines),
-                    more,
-                }
-            }
-            None => Body::Facts,
-        },
-        Kind::Dir => {
-            c.gardé = super::dirstats::lire_gardé(path);
-            Body::Dir(ql::dir_stats(
-                path,
-                200_000,
-                Instant::now() + Duration::from_millis(1500),
-            ))
-        }
-        // Les premières pages, qui défilent (MLG-416).
-        Kind::Pdf => {
-            c.note = ql::missing_note(c.kind, crate::launch::executable);
-            match c
-                .note
-                .is_none()
-                .then(|| render_pages(path, path, &meta, garder))
-            {
-                Some(Some((pages, total))) => {
-                    c.note = ql::pages_more_note(total, pages.len());
-                    Body::Pages(Arc::new(pages))
-                }
-                Some(None) => {
-                    c.note = Some(crate::tr!(
-                        "Aperçu indisponible : {outil} n'a pas pu lire ce fichier.",
-                        outil = ql::Tool::Pdftoppm.program()
-                    ));
-                    Body::Facts
-                }
-                None => Body::Facts,
-            }
-        }
-        // Converti en PDF par LibreOffice, puis comme un PDF (MLG-416).
-        Kind::Office if meta.is_file() => {
-            c.note = ql::office_missing_note(crate::launch::executable);
-            let pdf = c
-                .note
-                .is_none()
-                .then(|| office_pdf(path, &meta, garder))
-                .flatten();
-            let pages = pdf
-                .as_deref()
-                .and_then(|pdf| render_pages(pdf, path, &meta, garder));
-            match pages {
-                Some((pages, total)) => {
-                    c.note = ql::pages_more_note(total, pages.len());
-                    Body::Pages(Arc::new(pages))
-                }
-                None => {
-                    if c.note.is_none() && garder() {
-                        let outil = if pdf.is_none() {
-                            "LibreOffice"
-                        } else {
-                            ql::Tool::Pdftoppm.program()
-                        };
-                        c.note = Some(crate::tr!(
-                            "Aperçu indisponible : {outil} n'a pas pu lire ce fichier.",
-                            outil = outil
-                        ));
-                    }
-                    Body::Facts
-                }
-            }
-        }
-        Kind::Video | Kind::Audio => {
-            let present = crate::launch::executable;
-            c.note = ql::missing_note(c.kind, present);
-            if matches!(c.kind, Kind::Video | Kind::Audio) && present("ffprobe") {
-                c.media = ql::run_tool("ffprobe", &ql::ffprobe_args(path), TOOL_LIMIT)
-                    .and_then(|o| ql::parse_ffprobe(&o));
-            }
-            // Un son sans pochette n'a rien à demander à ffmpeg.
-            let wants = c.kind != Kind::Audio || c.media.as_ref().is_some_and(|m| m.cover);
-            let tool = wants.then(|| ql::thumb_tool(c.kind, present)).flatten();
-            let at = match c.kind {
-                Kind::Video => ql::video_seek(c.media.as_ref().and_then(|m| m.duration)),
-                _ => None,
-            };
-            let thumb = tool.and_then(|t| thumbnail(t, path, &meta, at));
-            if let (Some(t), None) = (tool, &thumb) {
-                c.note.get_or_insert_with(|| {
-                    crate::tr!(
-                        "Aperçu indisponible : {outil} n'a pas pu lire ce fichier.",
-                        outil = t.program()
-                    )
-                });
-            }
-            // Un son sans pochette : sa forme d'onde (MLG-437).
-            if c.kind == Kind::Audio && thumb.is_none() && present("ffmpeg") {
-                c.onde = onde(path, &meta, garder).map(Arc::new);
-            }
-            match (c.kind, thumb) {
-                (Kind::Audio, cover) => Body::Audio(cover),
-                (_, Some(h)) => Body::Image(h),
-                (_, None) => Body::Facts,
-            }
-        }
-        _ => Body::Facts,
-    };
-    // Une page HTML (MLG-436) : son rendu par Firefox ; la source colorée
-    // reste lue (bouton « Source »), et montrée si Firefox manque.
-    if meta.is_file() && ql::is_html(&c.name, c.mime.as_deref()) {
-        let present = crate::launch::executable;
-        match ql::page_missing_note(present) {
-            Some(note) => c.note = Some(note),
-            None => {
-                c.page = render_page(path, &meta);
-                if c.page.is_none() {
-                    c.note = Some(crate::tr!(
-                        "Aperçu indisponible : {outil} n'a pas pu lire ce fichier.",
-                        outil = ql::PAGE_TOOL
-                    ));
-                }
-            }
-        }
-        if c.page.as_ref().is_some_and(|p| p.truncated) {
-            c.note = Some(crate::tr!(
-                "Page longue : ses {px} premiers pixels sont montrés.",
-                px = ql::PAGE_MAX_H
-            ));
+}
+
+/// L'image d'iced d'une image décodée par la crate des aperçus.
+pub fn handle(p: rendu::Pixels) -> image::Handle {
+    image::Handle::from_rgba(p.largeur, p.hauteur, p.rgba)
+}
+
+impl Body {
+    /// Le corps montré d'un aperçu de la crate commune.
+    pub fn de(c: rendu::Corps) -> Body {
+        use rendu::Corps as C;
+        match c {
+            C::Image(p) => Body::Image(handle(p)),
+            C::Trames(v) => Body::Frames(Arc::new(
+                v.into_iter().map(|(p, d)| (handle(p), d)).collect(),
+            )),
+            C::Vecteur(p) => Body::Vector(svg::Handle::from_path(p)),
+            C::Texte { lignes, suite } => Body::Text {
+                lines: Arc::new(lignes),
+                more: suite,
+            },
+            C::Dossier(st) => Body::Dir(st),
+            C::Pages(v) => Body::Pages(Arc::new(v.into_iter().map(handle).collect())),
+            C::Son(p) => Body::Audio(p.map(handle)),
+            C::Fiche => Body::Facts,
+            C::Absent => Body::Missing,
         }
     }
-    if matches!(c.body, Body::Facts | Body::Dir(_) | Body::Audio(None)) && c.onde.is_none() {
-        c.icon = crate::launch::file_image(path, icon_theme, ICON);
-    }
-    c
 }
 
 /// La fiche seule d'un chemin (sans lire son contenu) et ce qui manque à son
@@ -561,163 +421,6 @@ pub fn fiche(path: &Path, icon_theme: Option<&str>, note: String) -> Content {
         onde: None,
         gardé: None,
     }
-}
-
-/// Temps laissé à `pdftoppm` pour les premières pages d'un PDF.
-const PAGES_LIMIT: Duration = Duration::from_secs(15);
-
-/// Les premières pages de `pdf` (au plus `ql::PAGES_MAX`), dans le cache
-/// sous la clé de `key` (le PDF lui-même, ou le document converti : chemin,
-/// date, taille), et le nombre de pages du PDF s'il se lit (`pdfinfo`).
-fn render_pages(
-    pdf: &Path,
-    key: &Path,
-    meta: &std::fs::Metadata,
-    garder: &dyn Fn() -> bool,
-) -> Option<(Vec<image::Handle>, Option<u32>)> {
-    use std::os::unix::fs::MetadataExt;
-    let dir = ql::cache_dir();
-    let at = |n: u32| ql::pages_cache_file(&dir, key, meta.mtime(), meta.len(), n);
-    let total = crate::launch::executable("pdfinfo")
-        .then(|| ql::run_tool_tant_que("pdfinfo", &[pdf.into()], TOOL_LIMIT, garder))
-        .flatten()
-        .and_then(|o| ql::parse_pdfinfo_pages(&o));
-    if !at(1).is_file() {
-        // Écrites dans un dossier de travail, puis renommées : jamais de page
-        // à moitié écrite dans le cache.
-        let work = ql::office_work_dir().join(format!("pages-{}", std::process::id()));
-        let _lock = PAGES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = std::fs::remove_dir_all(&work);
-        std::fs::create_dir_all(&work).ok()?;
-        std::fs::create_dir_all(&dir).ok()?;
-        let (prog, args) = ql::pages_command(pdf, &work.join("p"));
-        // Un outil arrêté au délai a pu écrire ses premières pages : gardées.
-        let _ = ql::run_tool_tant_que(&prog, &args, PAGES_LIMIT, garder);
-        // Abandonné : rien n'entre au cache, une page coupée non plus.
-        if !garder() {
-            let _ = std::fs::remove_dir_all(&work);
-            return None;
-        }
-        let names: Vec<String> = std::fs::read_dir(&work)
-            .ok()?
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        let order = ql::page_order(&names, "p");
-        // La dernière d'un outil arrêté peut être incomplète : écartée.
-        let keep = if order.len() < ql::PAGES_MAX as usize
-            && total.is_some_and(|t| t as usize > order.len())
-        {
-            order.len().saturating_sub(1)
-        } else {
-            order.len()
-        };
-        for (i, n) in order.iter().take(keep).enumerate() {
-            let _ = std::fs::rename(work.join(n), at(i as u32 + 1));
-        }
-        let _ = std::fs::remove_dir_all(&work);
-        ql::prune_cache(&dir);
-    }
-    let pages: Vec<image::Handle> = (1..=ql::PAGES_MAX)
-        .map(at)
-        .take_while(|p| p.is_file())
-        .map_while(|p| still_image(&p))
-        .collect();
-    (!pages.is_empty()).then_some((pages, total))
-}
-
-/// Pages en cours d'écriture : un rendu à la fois (même dossier de travail).
-static PAGES_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Une conversion LibreOffice à la fois : sur un profil déjà ouvert, la
-/// seconde serait passée à la première.
-static OFFICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// PDF d'un document de bureautique, converti par LibreOffice sur un profil
-/// à part, dans le cache (repris si le document n'a pas changé). Abandonné,
-/// LibreOffice est tué.
-fn office_pdf(path: &Path, meta: &std::fs::Metadata, garder: &dyn Fn() -> bool) -> Option<PathBuf> {
-    use std::os::unix::fs::MetadataExt;
-    let dir = ql::cache_dir();
-    let out = ql::office_cache_file(&dir, path, meta.mtime(), meta.len());
-    if out.is_file() {
-        return Some(out);
-    }
-    let _lock = OFFICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if !garder() {
-        return None;
-    }
-    let profile = ql::office_profile_dir();
-    let work = ql::office_work_dir().join(format!("office-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work).ok()?;
-    std::fs::create_dir_all(&profile).ok()?;
-    std::fs::create_dir_all(&dir).ok()?;
-    let (prog, args) = ql::office_command(path, &work, &profile);
-    let ok = ql::run_tool_tant_que(&prog, &args, ql::OFFICE_LIMIT, garder).is_some();
-    let pdf = ql::office_output(&work, path);
-    let ok = ok && pdf.is_file() && std::fs::rename(&pdf, &out).is_ok();
-    let _ = std::fs::remove_dir_all(&work);
-    if !ok {
-        return None;
-    }
-    ql::prune_cache(&dir);
-    Some(out)
-}
-
-/// Temps laissé à Firefox pour rendre une page (profil neuf compris).
-const PAGE_LIMIT: Duration = Duration::from_secs(12);
-
-/// Un rendu de page à la fois : Firefox refuse un profil déjà ouvert.
-static PAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Rendu d'une page HTML par Firefox sans interface, dans le cache (repris
-/// si la page n'a pas changé) : toute sa hauteur, ou son début au-delà de
-/// `ql::PAGE_MAX_H`. JavaScript et réseau coupés par le profil
-/// (`ql::page_prefs`).
-fn render_page(path: &Path, meta: &std::fs::Metadata) -> Option<Page> {
-    use std::os::unix::fs::MetadataExt;
-    let dir = ql::cache_dir();
-    let out = ql::page_cache_file(&dir, path, meta.mtime(), meta.len());
-    if !out.is_file() {
-        let _lock = PAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let profile = ql::page_profile_dir();
-        std::fs::create_dir_all(&dir).ok()?;
-        std::fs::create_dir_all(&profile).ok()?;
-        // Réécrit à chaque rendu : un réglage changé ailleurs ne rouvre pas
-        // le réseau.
-        std::fs::write(profile.join("user.js"), ql::page_prefs()).ok()?;
-        // Écrite à côté puis renommée : jamais de capture à moitié écrite
-        // dans le cache.
-        let tmp = out.with_extension("part.png");
-        let run = |limit: Option<u32>| {
-            let _ = std::fs::remove_file(&tmp);
-            let (prog, args) = ql::page_command(path, &tmp, &profile, limit);
-            ql::run_tool(&prog, &args, PAGE_LIMIT).is_some() && tmp.is_file()
-        };
-        let mut ok = run(None);
-        // Une page plus haute que la borne : rendue de nouveau, bornée.
-        if ok && ::image::image_dimensions(&tmp).is_ok_and(|(_, h)| h > ql::PAGE_MAX_H) {
-            ok = run(Some(ql::PAGE_MAX_H));
-        }
-        if !ok || std::fs::rename(&tmp, &out).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-            return None;
-        }
-        ql::prune_cache(&dir);
-    }
-    let img = ::image::ImageReader::open(&out)
-        .ok()?
-        .with_guessed_format()
-        .ok()?
-        .decode()
-        .ok()?
-        .to_rgba8();
-    let truncated = ql::page_truncated(img.height());
-    Some(Page {
-        image: image::Handle::from_rgba(img.width(), img.height(), img.into_raw()),
-        truncated,
-    })
 }
 
 /// Titre de la fenêtre du Coup d'œil : la retrouver pour la placer.
@@ -812,148 +515,6 @@ fn lecteur_par(programme: PathBuf, d: Demande) -> impl iced::futures::Stream<Ite
 
 pub fn window_title() -> String {
     crate::i18n::tr("Coup d'œil").to_string()
-}
-
-/// Temps laissé à un outil de vignette ou à `ffprobe`.
-const TOOL_LIMIT: Duration = Duration::from_secs(8);
-
-/// Vignette d'un PDF, d'une vidéo ou d'une pochette, faite par `tool` dans
-/// le cache (reprise si le fichier n'a pas changé).
-fn thumbnail(
-    tool: ql::Tool,
-    path: &Path,
-    meta: &std::fs::Metadata,
-    at: Option<Duration>,
-) -> Option<image::Handle> {
-    use std::os::unix::fs::MetadataExt;
-    let dir = ql::cache_dir();
-    let out = ql::cache_file(&dir, path, meta.mtime(), meta.len());
-    if !out.is_file() {
-        std::fs::create_dir_all(&dir).ok()?;
-        let (prog, args) = ql::thumb_command(tool, path, &out, at);
-        if ql::run_tool(&prog, &args, TOOL_LIMIT).is_none() {
-            let _ = std::fs::remove_file(&out);
-            return None;
-        }
-        ql::prune_cache(&dir);
-    }
-    still_image(&out)
-}
-
-/// Forme d'onde d'un son (MLG-437) : ses crêtes, reprises du cache si le
-/// fichier n'a pas changé ; sinon décodé par ffmpeg (abandonné avec
-/// l'aperçu), réduit, gardé. `None` : illisible, ou silence complet.
-fn onde(path: &Path, meta: &std::fs::Metadata, garder: &dyn Fn() -> bool) -> Option<Vec<f32>> {
-    use std::os::unix::fs::MetadataExt;
-    let dir = ql::cache_dir();
-    let out = ql::onde_cache_file(&dir, path, meta.mtime(), meta.len());
-    if let Ok(o) = std::fs::read(&out) {
-        return Some(ql::crêtes_des_octets(&o)).filter(|c| c.iter().any(|x| *x > 0.0));
-    }
-    std::fs::create_dir_all(&dir).ok()?;
-    let brut = out.with_extension("u8");
-    let lu = ql::run_tool_tant_que("ffmpeg", &ql::onde_args(path, &brut), TOOL_LIMIT, garder)
-        .and_then(|_| std::fs::read(&brut).ok());
-    let _ = std::fs::remove_file(&brut);
-    let c = ql::crêtes(&lu?, ql::ONDE_BARRES);
-    if c.is_empty() {
-        return None;
-    }
-    let _ = std::fs::write(&out, ql::crêtes_en_octets(&c));
-    ql::prune_cache(&dir);
-    Some(c).filter(|c| c.iter().any(|x| *x > 0.0))
-}
-
-/// Les 4 premiers Kio d'un fichier ordinaire.
-fn head(path: &Path) -> Vec<u8> {
-    use std::io::Read;
-    let mut buf = Vec::with_capacity(4096);
-    if let Ok(f) = std::fs::File::open(path) {
-        let _ = f.take(4096).read_to_end(&mut buf);
-    }
-    buf
-}
-
-/// Une image fixe, réduite à [`IMG_MAX`] de côté.
-fn still_image(path: &Path) -> Option<image::Handle> {
-    let (w, h) = ::image::image_dimensions(path).ok()?;
-    if u64::from(w) * u64::from(h) > IMG_MAX_PIXELS {
-        return None;
-    }
-    let img = ::image::ImageReader::open(path)
-        .ok()?
-        .with_guessed_format()
-        .ok()?
-        .decode()
-        .ok()?;
-    let img = if w > IMG_MAX || h > IMG_MAX {
-        img.thumbnail(IMG_MAX, IMG_MAX)
-    } else {
-        img
-    };
-    let rgba = img.to_rgba8();
-    Some(image::Handle::from_rgba(
-        rgba.width(),
-        rgba.height(),
-        rgba.into_raw(),
-    ))
-}
-
-/// Les images d'un GIF ou d'un WebP animé, réduites ; `None` : une seule
-/// image (à montrer fixe), ou illisible.
-fn frames(path: &Path) -> Option<Vec<(image::Handle, Duration)>> {
-    use ::image::AnimationDecoder;
-    let f = std::io::BufReader::new(std::fs::File::open(path).ok()?);
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default()
-        .to_lowercase();
-    let decoded: ::image::Frames = match ext.as_str() {
-        "gif" => ::image::codecs::gif::GifDecoder::new(f).ok()?.into_frames(),
-        "webp" => {
-            let d = ::image::codecs::webp::WebPDecoder::new(f).ok()?;
-            if !d.has_animation() {
-                return None;
-            }
-            d.into_frames()
-        }
-        _ => return None,
-    };
-    let mut out = Vec::new();
-    let mut bytes = 0usize;
-    for fr in decoded.take(ANIM_MAX_FRAMES) {
-        let fr = fr.ok()?;
-        let (n, d) = fr.delay().numer_denom_ms();
-        let ms = n.checked_div(d).unwrap_or(100);
-        // Comme les navigateurs : une durée de 10 ms ou moins vaut 100 ms.
-        let delay = Duration::from_millis(if ms <= 10 { 100 } else { u64::from(ms) });
-        let buf = fr.into_buffer();
-        let buf = if buf.width() > ANIM_SIDE || buf.height() > ANIM_SIDE {
-            let (w, h) = fit(buf.width(), buf.height(), ANIM_SIDE);
-            ::image::imageops::resize(&buf, w, h, ::image::imageops::FilterType::Triangle)
-        } else {
-            buf
-        };
-        bytes += buf.as_raw().len();
-        if bytes > ANIM_MAX_BYTES {
-            break;
-        }
-        out.push((
-            image::Handle::from_rgba(buf.width(), buf.height(), buf.into_raw()),
-            delay,
-        ));
-    }
-    (out.len() > 1).then_some(out)
-}
-
-/// Dimensions réduites pour tenir dans `side` × `side`, proportions gardées.
-fn fit(w: u32, h: u32, side: u32) -> (u32, u32) {
-    if w >= h {
-        (side, (h * side / w.max(1)).max(1))
-    } else {
-        ((w * side / h.max(1)).max(1), side)
-    }
 }
 
 /// Image d'une animation à montrer `elapsed` après son début (en boucle).
@@ -2558,12 +2119,6 @@ mod tests {
         // En boucle.
         assert_eq!(frame_at(&d, Duration::from_millis(160)), 0);
         assert_eq!(frame_at(&[], Duration::from_millis(5)), 0);
-    }
-
-    #[test]
-    fn reduction_proportionnelle() {
-        assert_eq!(fit(1520, 760, 760), (760, 380));
-        assert_eq!(fit(100, 400, 200), (50, 200));
     }
 
     #[test]

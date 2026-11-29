@@ -1641,6 +1641,7 @@ dependencies = [
  "freedesktop-icons",
  "hyprdesk-auth",
  "hyprdesk-i18n",
+ "hyprdesk-preview",
  "hyprdesk-theme-client",
  "hyprpanel-core",
  "iced",
@@ -1692,6 +1693,20 @@ dependencies = [
  "chrono",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "hyprdesk-preview"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-i18n",
+ "image",
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "zbus",
 ]
 
 [[package]]

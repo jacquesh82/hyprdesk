@@ -33,7 +33,8 @@ pub mod design_options;
 pub mod desktop_context;
 pub mod desktop_files;
 pub mod desktop_focus;
-pub mod dirstats;
+// Occupation d'un dossier et lecteur des médias : crate commune des aperçus (MLG-462).
+pub use hyprdesk_preview::dirstats;
 pub mod doctor;
 pub mod essentials;
 pub mod expose;
@@ -69,7 +70,7 @@ pub mod launch;
 pub mod layout;
 pub mod lid;
 pub mod lock;
-pub mod media_player;
+pub use hyprdesk_preview::media_player;
 pub mod modkeys;
 pub mod mymfa;
 pub mod new_default;
