@@ -272,6 +272,7 @@ pub enum Dialog {
     Erase(Vec<PathBuf>),
     Properties,
     Plugins,
+    Backup,
     Connect(crate::network::NetworkForm),
     Tour(usize),
     Tags {
@@ -440,6 +441,10 @@ pub enum Action {
     Settings,
     Plugins,
     IndexEnabled(bool),
+    BackupEnabled(bool),
+    OpenBackup,
+    AddToBackup,
+    RemoveFromBackup(PathBuf),
     SearchBackend(crate::plugins::SearchBackend),
     NetworkEnabled(crate::plugins::Protocol, bool),
     Connect(crate::plugins::Protocol),
