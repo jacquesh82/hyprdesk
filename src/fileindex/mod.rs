@@ -192,9 +192,139 @@ fn media_bases() -> Vec<PathBuf> {
     v
 }
 
+/// Réglages du démon passés en ligne de commande (le lanceur les reprend
+/// de la configuration) : --paths /a,/b --exclude nom --interval N. Lus
+/// par `hyprdesk index daemon` comme par `hyprdesk-portal index daemon`
+/// (MLG-462 : le dialogue du portail lance l'index lui-même, sans hyprdesk).
+pub fn config_du_demon(args: &[String]) -> IndexConfig {
+    let mut config = IndexConfig::default();
+    let mut lits = args.iter();
+    while let Some(a) = lits.next() {
+        match a.as_str() {
+            "--paths" => {
+                if let Some(v) = lits.next() {
+                    let chemins: Vec<PathBuf> = v
+                        .split(',')
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .map(expand_root)
+                        .collect();
+                    if !chemins.is_empty() {
+                        config.roots = chemins;
+                    }
+                }
+            }
+            "--exclude" => {
+                if let Some(v) = lits.next() {
+                    config.extra_excludes = v
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                }
+            }
+            "--exclude-regex" => {
+                if let Some(v) = lits.next() {
+                    config.exclude_regex = v
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                }
+            }
+            "--exclude-ext" => {
+                if let Some(v) = lits.next() {
+                    config.exclude_ext = v
+                        .split(',')
+                        .map(|s| s.trim().trim_start_matches('.').to_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                }
+            }
+            "--exclude-cat" => {
+                if let Some(v) = lits.next() {
+                    config.exclude_cat = v
+                        .split(',')
+                        .map(|s| s.trim().to_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                }
+            }
+            "--max-size" => {
+                if let Some(v) = lits.next()
+                    && let Ok(m) = v.parse::<u64>()
+                {
+                    config.max_size = m;
+                }
+            }
+            "--interval" => {
+                if let Some(v) = lits.next()
+                    && let Ok(s) = v.parse()
+                {
+                    config.interval = s;
+                }
+            }
+            "--max-watches" => {
+                if let Some(v) = lits.next()
+                    && let Ok(n) = v.parse()
+                {
+                    config.max_watches = n;
+                }
+            }
+            _ => {}
+        }
+    }
+    config
+}
+
+/// Le processus dont le démon d'index suit la vie (`--owner <pid>`).
+pub fn proprietaire_du_demon(args: &[String]) -> Option<u32> {
+    args.iter()
+        .position(|a| a == "--owner")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse().ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ligne_du_demon_lue() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let args = a(&[
+            "--paths",
+            "/a, /b,",
+            "--exclude",
+            "node_modules,.git",
+            "--exclude-ext",
+            ".ISO,tmp",
+            "--exclude-cat",
+            "Vidéo",
+            "--max-size",
+            "42",
+            "--interval",
+            "7",
+            "--max-watches",
+            "9",
+            "--owner",
+            "1234",
+        ]);
+        let c = config_du_demon(&args);
+        assert_eq!(c.roots, vec![PathBuf::from("/a"), PathBuf::from("/b")]);
+        assert_eq!(c.extra_excludes, vec!["node_modules", ".git"]);
+        assert_eq!(c.exclude_ext, vec!["iso", "tmp"]);
+        assert_eq!(c.exclude_cat, vec!["vidéo"]);
+        assert_eq!((c.max_size, c.interval, c.max_watches), (42, 7, 9));
+        assert_eq!(proprietaire_du_demon(&args), Some(1234));
+        // Rien de donné : les réglages par défaut, sans propriétaire ; une
+        // valeur illisible est ignorée.
+        let d = config_du_demon(&a(&["--max-size", "beaucoup", "--paths", ""]));
+        assert_eq!(d.roots, IndexConfig::default().roots);
+        assert_eq!(d.max_size, IndexConfig::default().max_size);
+        assert_eq!(proprietaire_du_demon(&a(&["--owner"])), None);
+        assert_eq!(proprietaire_du_demon(&a(&["--owner", "x"])), None);
+    }
 
     #[test]
     fn exclusion_par_defaut_et_supplementaires() {

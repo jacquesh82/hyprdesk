@@ -43,7 +43,8 @@ for spec in \
     "lock:hyprdesk-lock:/etc/pam.d/hyprdesk-lock" \
     "greeter:hyprdesk-greeter:greeter setup install" \
     "polkit:hyprdesk-polkit:hyprdesk-polkit.service" \
-    "theme-engine:hyprdesk-theme-engine:hyprdesk-theme-engine list"; do
+    "theme-engine:hyprdesk-theme-engine:hyprdesk-theme-engine list" \
+    "portal:hyprdesk-portal:hyprdesk-portal.service"; do
     IFS=: read -r c b motif <<< "$spec"
     essai 0 "--bin $b" "packaging/$c/install.sh" --dry-run
     essai 0 "$motif" "packaging/$c/install.sh" --dry-run --no-deps --binary "$bins/$b"
@@ -52,18 +53,29 @@ for spec in \
     essai 2 - "packaging/$c/install.sh" --dry-run --option-inconnue
 done
 # Paquet (PKGBUILD) : tout sous le préfixe, ni root ni service.
-for spec in lock:hyprdesk-lock polkit:hyprdesk-polkit theme-engine:hyprdesk-theme-engine; do
+for spec in lock:hyprdesk-lock polkit:hyprdesk-polkit theme-engine:hyprdesk-theme-engine portal:hyprdesk-portal; do
     IFS=: read -r c b <<< "$spec"
     essai 0 "$tmp/pkg/bin" "packaging/$c/install.sh" --dry-run --prefix "$tmp/pkg" --binary "$bins/$b"
 done
 essai 0 "$tmp/pkg/lib/systemd/user/hyprdesk-polkit.service" packaging/polkit/install.sh \
     --dry-run --prefix "$tmp/pkg" --binary "$bins/hyprdesk-polkit"
+# Portail (MLG-462) : déclaration et activation sous le préfixe, Exec sur
+# /usr/bin ; sans le bureau, la déclaration n'a pas Wallpaper ; préférences
+# du bureau de la session dites, jamais écrites en essai à sec.
+essai 0 "$tmp/pkg/share/xdg-desktop-portal/portals/hyprdesk.portal" packaging/portal/install.sh \
+    --dry-run --prefix "$tmp/pkg" --binary "$bins/hyprdesk-portal"
+essai 0 "sans le bureau hyprdesk, pas de Wallpaper" packaging/portal/install.sh \
+    --dry-run --no-deps --binary "$bins/hyprdesk-portal"
+XDG_CURRENT_DESKTOP=Essai:Autre essai 0 "xdg-desktop-portal/essai-portals.conf" packaging/portal/install.sh \
+    --dry-run --no-deps --binary "$bins/hyprdesk-portal"
 # L'écran de connexion se pose dans /usr/local/bin, nulle part ailleurs.
 essai 2 - packaging/greeter/install.sh --dry-run --prefix "$tmp/pkg"
 # Paquet hyprdesk installé : il fournit déjà le composant, rien n'est posé.
 install -m755 /dev/null "$tmp/sys/hyprdesk-lock"
+install -m755 /dev/null "$tmp/sys/hyprdesk-portal"
 essai 0 "déjà fourni par le paquet hyprdesk" packaging/lock/install.sh --dry-run
-rm -f -- "$tmp/sys/hyprdesk-lock"
+essai 0 "déjà fourni par le paquet hyprdesk" packaging/portal/install.sh --dry-run
+rm -f -- "$tmp/sys/hyprdesk-lock" "$tmp/sys/hyprdesk-portal"
 
 # Essai à sec : rien d'écrit dans le dossier personnel ni sous le préfixe.
 written="$(find "$tmp/home" "$tmp/run" -mindepth 1 2>/dev/null | head -5)"

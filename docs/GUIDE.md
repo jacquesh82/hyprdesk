@@ -79,15 +79,46 @@ screenshots, screen sharing picker, global shortcuts, printing…), and
 of them the same way, from the package or from a build; the install report
 checks that each one is in place.
 
-Four of them also install alone, without the desktop or its daemon:
+Five of them also install alone, without the desktop or its daemon:
 `bash packaging/lock/install.sh` (lock screen and its PAM stack),
 `packaging/greeter/install.sh` (login screen through greetd; the `hyprdesk`
 binary comes along in `/usr/local/bin` as its setup tool only),
-`packaging/polkit/install.sh` (polkit agent with its own user service) and
-`packaging/theme-engine/install.sh` (theme engine). Each has an
+`packaging/polkit/install.sh` (polkit agent with its own user service),
+`packaging/theme-engine/install.sh` (theme engine) and
+`packaging/portal/install.sh` (the portal backend, MLG-462). Each has an
 `uninstall.sh`, `--dry-run` to see what would change, `--binary` for a
 binary already built, and offers its own dependencies from the table below.
-The portal follows once it no longer needs the daemon (MLG-462).
+
+**The portal alone.** `hyprdesk-portal` draws its cards itself — file
+dialog with its preview pane, Quick Look (Space) and Ctrl+F through the
+file index, which it starts on its own (`hyprdesk-portal index daemon`) —,
+at the default theme without hyprdesk's settings. The script installs the
+binary (41.7 MiB, linked only to the C library; Wayland, Vulkan, fonts
+and libmpv are opened at run time), `hyprdesk-portal.service` and its D-Bus
+activation, `hyprdesk.portal`, then restarts the backend and the frontend
+when no request is pending (`hyprdesk-portal relancer`). Wallpaper is not
+declared: the wallpaper is set through the hyprdesk desktop. The frontend
+only uses the backend that the desktop's preferences name: the script
+writes `~/.config/xdg-desktop-portal/<desktop>-portals.conf` when it does
+not exist (the system file's `default` kept), and otherwise prints the lines
+to add under `[preferred]`; with the PKGBUILD, add them yourself:
+
+```ini
+org.freedesktop.impl.portal.FileChooser=hyprdesk;gtk
+org.freedesktop.impl.portal.Inhibit=hyprdesk;gtk
+org.freedesktop.impl.portal.Background=hyprdesk;gtk
+org.freedesktop.impl.portal.Access=hyprdesk;gtk
+org.freedesktop.impl.portal.AppChooser=hyprdesk;gtk
+org.freedesktop.impl.portal.Screenshot=hyprdesk;hyprland
+org.freedesktop.impl.portal.GlobalShortcuts=hyprdesk;hyprland
+org.freedesktop.impl.portal.Print=hyprdesk;gtk
+org.freedesktop.impl.portal.DynamicLauncher=hyprdesk;gtk
+org.freedesktop.impl.portal.Account=hyprdesk;gtk
+org.freedesktop.impl.portal.Usb=hyprdesk;gtk
+```
+
+`uninstall.sh` removes that file only while its first line is the script's
+mark.
 
 Optional dependencies (screenshots, OCR, Quick Look with mpv, Firefox or
 LibreOffice, backup with restic, KDE Connect, printing with CUPS…) come from

@@ -220,7 +220,7 @@ Réglages et `hyprdesk doctor` disent son état.
 MLG-434) : chaque dialogue que hyprdesk sert pour le portail (FileChooser,
 Wallpaper, Background, Access, AppChooser et ceux à venir, tous dans le
 socle `hyprdesk-portal` : depuis MLG-462, le dialogue de fichiers et son Coup
-d'œil ne passent plus par le démon, voir `src/portal_fichiers.rs`) est une vraie fenêtre `xdg_toplevel`, pas un calque : Hyprland
+d'œil ne passent plus par le démon, voir `src/portal_fichiers.rs` ; le socle s'installe seul, `packaging/portal/`) est une vraie fenêtre `xdg_toplevel`, pas un calque : Hyprland
 la déplace (Alt + glisser, `movewindow`), elle flotte, porte la bordure, les
 coins et l'ombre de toute fenêtre. Classe unique `hyprdesk-dialog`, une seule
 règle de fenêtre (`règle_lua` : flottante, centrée), posée par le processus

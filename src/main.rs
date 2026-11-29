@@ -738,12 +738,8 @@ fn index_cli(args: &[String]) -> ExitCode {
     match sous {
         "daemon" => {
             init_tracing();
-            let config = config_demon_index(&args[1..]);
-            let proprietaire = args[1..]
-                .iter()
-                .position(|a| a == "--owner")
-                .and_then(|i| args.get(i + 2))
-                .and_then(|v| v.parse().ok());
+            let config = fileindex::config_du_demon(&args[1..]);
+            let proprietaire = fileindex::proprietaire_du_demon(&args[1..]);
             match fileindex::daemon::run(config, proprietaire) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
@@ -886,89 +882,6 @@ fn index_cli(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
-}
-
-/// Réglages du démon passés en ligne de commande (le lanceur les reprend
-/// de la configuration) : --paths /a,/b --exclude nom --interval N.
-fn config_demon_index(args: &[String]) -> fileindex::IndexConfig {
-    let mut config = fileindex::IndexConfig::default();
-    let mut lits = args.iter();
-    while let Some(a) = lits.next() {
-        match a.as_str() {
-            "--paths" => {
-                if let Some(v) = lits.next() {
-                    let chemins: Vec<PathBuf> = v
-                        .split(',')
-                        .map(|s| s.trim())
-                        .filter(|s| !s.is_empty())
-                        .map(fileindex::expand_root)
-                        .collect();
-                    if !chemins.is_empty() {
-                        config.roots = chemins;
-                    }
-                }
-            }
-            "--exclude" => {
-                if let Some(v) = lits.next() {
-                    config.extra_excludes = v
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                }
-            }
-            "--exclude-regex" => {
-                if let Some(v) = lits.next() {
-                    config.exclude_regex = v
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                }
-            }
-            "--exclude-ext" => {
-                if let Some(v) = lits.next() {
-                    config.exclude_ext = v
-                        .split(',')
-                        .map(|s| s.trim().trim_start_matches('.').to_lowercase())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                }
-            }
-            "--exclude-cat" => {
-                if let Some(v) = lits.next() {
-                    config.exclude_cat = v
-                        .split(',')
-                        .map(|s| s.trim().to_lowercase())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                }
-            }
-            "--max-size" => {
-                if let Some(v) = lits.next()
-                    && let Ok(m) = v.parse::<u64>()
-                {
-                    config.max_size = m;
-                }
-            }
-            "--interval" => {
-                if let Some(v) = lits.next()
-                    && let Ok(s) = v.parse()
-                {
-                    config.interval = s;
-                }
-            }
-            "--max-watches" => {
-                if let Some(v) = lits.next()
-                    && let Ok(n) = v.parse()
-                {
-                    config.max_watches = n;
-                }
-            }
-            _ => {}
-        }
-    }
-    config
 }
 
 fn main() -> ExitCode {

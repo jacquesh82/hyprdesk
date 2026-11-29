@@ -451,9 +451,9 @@ fn attendre_sans_demande(attente: Duration) -> bool {
 /// Une passe : sans demande en cours, le socle remplacé relancé d'abord,
 /// puis le frontend si on le veut (préférences changées), si le socle vient
 /// d'être relancé, ou si sa vue ne concorde pas avec le socle.
-fn passe(voulue: bool, attente: Duration) {
+fn passe(voulue: bool, attente: Duration) -> bool {
     if !attendre_sans_demande(attente) {
-        return;
+        return false;
     }
     let mut frontend = voulue;
     if socle_périmé() {
@@ -473,7 +473,9 @@ fn passe(voulue: bool, attente: Duration) {
     }
     if frontend && attendre_sans_demande(attente) {
         systemctl_try_restart(UNITÉ_FRONTEND);
+        return true;
     }
+    !frontend
 }
 
 // --- xdg-desktop-portal-hyprland (MLG-428) ------------------------------------
@@ -729,8 +731,17 @@ pub fn relancer_le_portail() {
         VOULUE.store(true, Ordering::SeqCst);
         lancer_le_fil();
     } else {
-        passe(true, ATTENTE_D_UNE_COMMANDE);
+        let _ = passe(true, ATTENTE_D_UNE_COMMANDE);
     }
+}
+
+/// Relance sur place, hors du démon (`hyprdesk-portal relancer`, lancé par
+/// `packaging/portal/install.sh`, MLG-462) : le socle s'il a été remplacé,
+/// puis le frontend, pour qu'il relise les `.portal` et ses préférences.
+/// Une demande en cours est attendue 5 s au plus ; faux si elle tient
+/// encore : rien n'est relancé, la prochaine connexion s'en charge.
+pub fn relancer_maintenant() -> bool {
+    passe(true, ATTENTE_D_UNE_COMMANDE)
 }
 
 /// Le démon démarre : les relances demandées d'ici là passent par son fil
@@ -760,7 +771,7 @@ fn lancer_le_fil() {
         .spawn(|| {
             loop {
                 let voulue = VOULUE.swap(false, Ordering::SeqCst);
-                passe(voulue, ATTENTE_DU_DÉMON);
+                let _ = passe(voulue, ATTENTE_DU_DÉMON);
                 if XDPH_VOULU.swap(false, Ordering::SeqCst) {
                     passe_xdph(ATTENTE_DU_DÉMON);
                 }

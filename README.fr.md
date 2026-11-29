@@ -303,7 +303,7 @@ paquet, leur CI et leurs releases. Ce dépôt-ci fait foi : chaque push sur
 commit par synchronisation qui cite celui de hyprdesk. Les tickets et les
 pull requests se font ici.
 
-**Les autres composants seuls** (MLG-461). Quatre autres binaires tournent
+**Les autres composants seuls** (MLG-461, MLG-462). Cinq autres binaires tournent
 sans le démon hyprdesk, chacun avec son `install.sh` et son `uninstall.sh`
 dans `packaging/<composant>/` : compilé depuis ce dépôt ou donné par
 `--binary`, avec `--bin-dir`, `--dry-run`, et ses dépendances prises dans la
@@ -316,7 +316,7 @@ table ci-dessous (proposées comme le fait l'installation ; gestes root par
 | Écran de connexion, `hyprdesk-greeter` | [`packaging/greeter/`](packaging/greeter/) | oui : greetd le lance avant toute session, et il ouvre n'importe quelle session | copies root dans `/usr/local/bin` de `hyprdesk-greeter` et de `hyprdesk`, qui ne sert que d'outil `greeter setup` (le démon n'est jamais lancé) ; greetd, `/etc/greetd`, PAM, la bascule au prochain démarrage (`--no-enable` la saute) |
 | Agent polkit, `hyprdesk-polkit` | [`packaging/polkit/`](packaging/polkit/) | oui, avec son propre service utilisateur (sinon le démon le supervise) | le binaire, `hyprdesk-polkit.service`, activé et démarré ; il s'efface quand `hyprdesk.service` est activé ; PKGBUILD |
 | Moteur de thème, `hyprdesk-theme-engine` | [`packaging/theme-engine/`](packaging/theme-engine/) | oui : une ligne de commande, sans Lua ni iced | le binaire seul ; PKGBUILD |
-| Portail, `hyprdesk-portal` | — | pas encore : son dialogue de fichiers et le fond d'écran passent par le démon | aucun : autonome après MLG-462, script livré avec lui |
+| Portail, `hyprdesk-portal` | [`packaging/portal/`](packaging/portal/) | oui (MLG-462) : il dessine lui-même ses cartes, dialogue de fichiers et Coup d'œil compris, au thème par défaut ; seul Wallpaper demande le bureau | le binaire, `hyprdesk-portal.service` et son activation D-Bus, `hyprdesk.portal` (sans Wallpaper), les préférences du bureau de la session (`~/.config/xdg-desktop-portal/<bureau>-portals.conf`, seulement s'il manque), puis le portail relancé sans demande en cours ; PKGBUILD |
 
 Le paquet hyprdesk installé, les scripts s'arrêtent : il fournit déjà ces
 binaires. `scripts/install.sh` installe tout comme avant, et reprend un

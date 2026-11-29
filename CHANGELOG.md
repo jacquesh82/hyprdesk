@@ -22,9 +22,9 @@ and this project adheres to
   binary comes along in `/usr/local/bin` as its setup tool, the daemon is
   never started); the polkit agent gets its own user service, which steps
   aside when hyprdesk itself is installed. The lock screen, polkit agent and
-  theme engine also have a PKGBUILD. The portal is not standalone yet (its
-  file dialog goes through the daemon): its script comes with MLG-462. The
-  full install is unchanged, and takes over a standalone polkit agent.
+  theme engine also have a PKGBUILD. The portal followed with MLG-462
+  (`packaging/portal/`, below). The full install is unchanged, and takes
+  over a standalone polkit agent or portal.
   `scripts/verify.sh` checks the scripts (`bash -n`, shellcheck) and dry-runs
   each of them (`scripts/verifier-composants.sh`).
 - **HyprTerm** (MLG-446 to MLG-454): a terminal emulator of its own, whose
@@ -398,7 +398,22 @@ and this project adheres to
   without the daemon, and warns when an older daemon still holds that name
   (restart hyprdesk). A bus test checks that FileChooser answers with no
   daemon on the bus (`portal_fichiers::tests::filechooser_sans_le_demon`, in
-  `scripts/verify.sh`).
+  `scripts/verify.sh`). Fifth step: the portal installs alone.
+  `packaging/portal/install.sh` and `uninstall.sh` (on `packaging/composant.sh`,
+  with a PKGBUILD) place `hyprdesk-portal`, its user service and D-Bus
+  activation, `hyprdesk.portal` without Wallpaper (the wallpaper is set
+  through the desktop), the preferences of the session's desktop when it
+  has none, and restart the backend and the frontend when no request is
+  pending (`hyprdesk-portal relancer`, through `src/portal_relance.rs`).
+  Ctrl+F no longer needs the `hyprdesk` binary: the portal starts the file
+  index itself (`hyprdesk-portal index daemon`). Weight, measured on the
+  release build: 41.7 MiB (43,719,680 bytes), up from 28.1 MiB before
+  MLG-462 (the dialog, Quick Look and their renderers are drawn in it now);
+  `ldd` is unchanged, the C library only (libc, libm, libgcc_s), Wayland,
+  xkbcommon, Vulkan, fontconfig and libmpv being opened at run time; it
+  links the hyprdesk library and so its 395-crate graph (`cargo tree -e
+  normal`, `hyprdesk-preview` included), of which the linker keeps what the
+  portal reaches. The old private name no longer appears in the binary.
 - **Install and update scripts: every binary and every optional dependency,
   from one list** (MLG-442): optional dependencies now come from a single
   table, `packaging/dependances.tsv` (the feature, the package on Arch,

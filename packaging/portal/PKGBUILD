@@ -1,0 +1,57 @@
+# Build this file from a Hyprdesk source checkout or pass HYPRDESK_SOURCE to
+# makepkg (MLG-462 : backend des portails freedesktop, sans le démon
+# hyprdesk ; dialogue de fichiers et Coup d'œil dessinés par lui).
+pkgname=hyprdesk-portal
+pkgver=0.2.1
+pkgrel=1
+pkgdesc='hyprdesk freedesktop portal backend (file dialog, Quick Look, screenshots, printing…) without the desktop'
+arch=('x86_64' 'aarch64')
+url='https://github.com/jacquesh82/hyprdesk'
+license=('GPL-3.0-or-later')
+# ldd : glibc et gcc-libs seuls ; Wayland, xkbcommon, Vulkan et fontconfig
+# sont ouverts à l'exécution (iced), comme pour hyprdesk-polkit.
+depends=('glibc' 'gcc-libs' 'xdg-desktop-portal' 'wayland' 'libxkbcommon' 'vulkan-icd-loader' 'fontconfig')
+makedepends=('cargo' 'git' 'pkgconf')
+# Les fonctions du portail qui passent par un outil, d'après
+# packaging/dependances.tsv.
+optdepends=(
+  'vulkan-driver: WGPU Vulkan renderer'
+  'libglvnd: EGL fallback'
+  'xdg-desktop-portal-gtk: fallback for the interfaces hyprdesk does not serve'
+  'xdg-desktop-portal-hyprland: screen sharing, fallback for screenshots and global shortcuts'
+  'poppler: Quick Look, pages of PDFs and office documents (pdftoppm)'
+  'ffmpegthumbnailer: Quick Look, video thumbnails'
+  'ffmpeg: Quick Look, duration, title and cover of audio and video files (ffprobe)'
+  'mpv: Quick Look, playback of audio and video files (libmpv)'
+  'libreoffice-fresh: Quick Look, pages of office documents'
+  'firefox: Quick Look, rendering of HTML pages'
+  'cups: printing from applications (Print portal)'
+  'hyprpicker: color picker for applications (Screenshot portal)'
+  'grim: screenshots for applications (Screenshot portal)'
+  'slurp: screenshot of an area (Screenshot portal)'
+)
+# Le paquet hyprdesk le contient déjà : jamais les deux côte à côte.
+conflicts=('hyprdesk')
+# Sans LTO, comme packaging/arch/PKGBUILD (Lua compilée par mlua).
+options=('!lto')
+# Service utilisateur dans /usr/lib/systemd/user, activation D-Bus et
+# déclaration dans /usr/share : le frontend le démarre à la première demande.
+# Les préférences (~/.config/xdg-desktop-portal/<bureau>-portals.conf) sont
+# à l'utilisateur, hors du paquet : leurs lignes sont dans docs/GUIDE.md
+# (« The portal alone »).
+_source="${HYPRDESK_SOURCE:-$startdir/../..}"
+
+prepare() {
+    cd "$_source"
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+    cd "$_source"
+    cargo build --frozen --release --bin hyprdesk-portal --target-dir "$srcdir/target"
+}
+
+package() {
+    cd "$_source"
+    bash packaging/portal/install.sh --prefix "$pkgdir/usr" --binary "$srcdir/target/release/hyprdesk-portal" --no-deps
+}

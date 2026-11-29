@@ -83,16 +83,48 @@ HyprFiles, avec son lien `hyprfiles`. `install.sh`, `update.sh` et
 même façon, par le paquet comme en compilation ; le bilan de l'installation
 vérifie que chacun est en place.
 
-Quatre d'entre eux s'installent aussi seuls, sans le bureau ni son démon :
+Cinq d'entre eux s'installent aussi seuls, sans le bureau ni son démon :
 `bash packaging/lock/install.sh` (verrouillage et sa pile PAM),
 `packaging/greeter/install.sh` (écran de connexion par greetd ; le binaire
 `hyprdesk` l'accompagne dans `/usr/local/bin`, comme seul outil de mise en
 place), `packaging/polkit/install.sh` (agent polkit avec son propre service
-utilisateur) et `packaging/theme-engine/install.sh` (moteur de thème).
+utilisateur), `packaging/theme-engine/install.sh` (moteur de thème) et
+`packaging/portal/install.sh` (le backend des portails, MLG-462).
 Chacun a son `uninstall.sh`, `--dry-run` pour voir ce qui changerait,
 `--binary` pour un binaire déjà construit, et propose ses propres
-dépendances, prises dans la table ci-dessous. Le portail suivra quand il ne
-dépendra plus du démon (MLG-462).
+dépendances, prises dans la table ci-dessous.
+
+**Le portail seul.** `hyprdesk-portal` dessine lui-même ses cartes —
+dialogue de fichiers avec son panneau d'aperçu, Coup d'œil (Espace) et
+Ctrl+F par l'index des fichiers, qu'il lance lui-même
+(`hyprdesk-portal index daemon`) —, au thème par défaut sans les réglages
+de hyprdesk. Le script pose le binaire (41,7 Mio, lié à la seule
+bibliothèque C ; Wayland, Vulkan, les polices et libmpv sont ouverts à
+l'exécution), `hyprdesk-portal.service` et son activation D-Bus,
+`hyprdesk.portal`, puis relance le socle et le frontend sans demande en
+cours (`hyprdesk-portal relancer`). Wallpaper n'est pas déclaré : le fond
+d'écran se pose par le bureau hyprdesk. Le frontend n'emploie que le
+backend que nomment les préférences du bureau : le script écrit
+`~/.config/xdg-desktop-portal/<bureau>-portals.conf` s'il n'existe pas (le
+`default` du fichier du système gardé), et sinon affiche les lignes à
+ajouter sous `[preferred]` ; avec le PKGBUILD, les y mettre soi-même :
+
+```ini
+org.freedesktop.impl.portal.FileChooser=hyprdesk;gtk
+org.freedesktop.impl.portal.Inhibit=hyprdesk;gtk
+org.freedesktop.impl.portal.Background=hyprdesk;gtk
+org.freedesktop.impl.portal.Access=hyprdesk;gtk
+org.freedesktop.impl.portal.AppChooser=hyprdesk;gtk
+org.freedesktop.impl.portal.Screenshot=hyprdesk;hyprland
+org.freedesktop.impl.portal.GlobalShortcuts=hyprdesk;hyprland
+org.freedesktop.impl.portal.Print=hyprdesk;gtk
+org.freedesktop.impl.portal.DynamicLauncher=hyprdesk;gtk
+org.freedesktop.impl.portal.Account=hyprdesk;gtk
+org.freedesktop.impl.portal.Usb=hyprdesk;gtk
+```
+
+`uninstall.sh` ne retire ce fichier que tant que sa première ligne est la
+marque du script.
 
 Les dépendances facultatives (captures, OCR, Coup d'œil avec mpv, Firefox
 ou LibreOffice, sauvegarde par restic, KDE Connect, impression par CUPS…)

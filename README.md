@@ -280,7 +280,7 @@ push to `main` touching them is synced by `scripts/miroir.sh`
 (`.github/workflows/miroirs.yml`, manifests in `packaging/miroirs/`), one
 commit per sync citing the hyprdesk commit. Issues and pull requests go here.
 
-**Other components alone** (MLG-461). Four more binaries run without the
+**Other components alone** (MLG-461, MLG-462). Five more binaries run without the
 hyprdesk daemon, each with its own `install.sh` and `uninstall.sh` in
 `packaging/<component>/`, built from this repository or given with
 `--binary`, with `--bin-dir`, `--dry-run`, and their dependencies from the
@@ -293,7 +293,7 @@ or `sudo`):
 | Login screen, `hyprdesk-greeter` | [`packaging/greeter/`](packaging/greeter/) | yes: greetd starts it before any session, and it opens any session | root copies in `/usr/local/bin` of `hyprdesk-greeter` and of `hyprdesk`, used only as the `greeter setup` tool (the daemon is never started); greetd, `/etc/greetd`, PAM, the switch at next boot (`--no-enable` skips it) |
 | Polkit agent, `hyprdesk-polkit` | [`packaging/polkit/`](packaging/polkit/) | yes, with its own user service (the daemon supervises it otherwise) | the binary, `hyprdesk-polkit.service`, enabled and started; it steps aside when `hyprdesk.service` is enabled; PKGBUILD |
 | Theme engine, `hyprdesk-theme-engine` | [`packaging/theme-engine/`](packaging/theme-engine/) | yes: a command line, no Lua, no iced | the binary only; PKGBUILD |
-| Portal, `hyprdesk-portal` | — | not yet: its file dialog and wallpaper go through the daemon | none: standalone after MLG-462, the script comes with it |
+| Portal, `hyprdesk-portal` | [`packaging/portal/`](packaging/portal/) | yes (MLG-462): it draws its own cards, file dialog and Quick Look included, at the default theme; only Wallpaper needs the desktop | the binary, `hyprdesk-portal.service` and its D-Bus activation, `hyprdesk.portal` (without Wallpaper), the preferences of the session's desktop (`~/.config/xdg-desktop-portal/<desktop>-portals.conf`, only when missing), then the portal restarted when no request is pending; PKGBUILD |
 
 When the hyprdesk package is installed, the scripts stop: it already
 provides these binaries. `scripts/install.sh` installs everything as

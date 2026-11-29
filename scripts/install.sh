@@ -1039,6 +1039,11 @@ elif [[ "${FROM_SOURCE:-0}" != 1 ]] \
         /usr/share/xdg-desktop-portal/portals/hyprdesk.portal; then
     hd_ok "$(t "backend déclaré : org.freedesktop.impl.portal.desktop.hyprdesk" \
                "backend declared: org.freedesktop.impl.portal.desktop.hyprdesk")"
+    # La copie du portail seul (packaging/portal, MLG-462), sans Wallpaper,
+    # passerait devant celle du système : retirée.
+    if [[ "$(head -n1 "$PORTALS_DIR/hyprdesk.portal" 2>/dev/null)" == "# hyprdesk-portal seul"* ]]; then
+        rm -f "$PORTALS_DIR/hyprdesk.portal"
+    fi
 else
     mkdir -p "$PORTALS_DIR"
     install -m644 assets/hyprdesk.portal "$PORTALS_DIR/hyprdesk.portal"
