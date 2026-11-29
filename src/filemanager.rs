@@ -242,6 +242,101 @@ pub fn browse(
     }
 }
 
+// -- Raccourci des fichiers (`keys.files`, MLG-441) -----------------------------
+
+/// Programme de HyprFiles.
+pub const SCOUT_PROGRAM: &str = "hyprdesk-scout";
+
+/// HyprFiles est installé (`hyprdesk-scout` dans le PATH).
+pub fn scout_installed() -> bool {
+    crate::launch::executable(SCOUT_PROGRAM)
+}
+
+/// Ce que `hyprdesk files` ouvre.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilesOpen {
+    /// HyprFiles, sans argument : sa dernière fenêtre, ou une neuve.
+    Scout,
+    /// hyprdesk-scout absent : le gestionnaire choisi dans Réglages →
+    /// Applications (identifiant de son entrée).
+    Chosen(String),
+    /// Ni l'un ni l'autre : le dossier personnel, par l'association du système.
+    Home,
+}
+
+/// HyprFiles d'abord ; sans lui, le gestionnaire choisi — pas une entrée de
+/// HyprFiles restée sans son programme.
+pub fn files_plan(scout: bool, chosen: Option<&str>) -> FilesOpen {
+    if scout {
+        return FilesOpen::Scout;
+    }
+    match chosen.filter(|id| Kind::of(id) != Kind::Scout) {
+        Some(id) => FilesOpen::Chosen(id.to_string()),
+        None => FilesOpen::Home,
+    }
+}
+
+/// Nom lisible d'un gestionnaire (`Thunar`, sinon son identifiant).
+fn manager_name(id: &str) -> String {
+    match Kind::of(id) {
+        Kind::Other => id.to_string(),
+        k => k.label().to_string(),
+    }
+}
+
+/// Ouvre les fichiers (`hyprdesk files`, raccourci `keys.files`).
+/// `command` : la commande du rôle « Fichiers » (`crate::apps::command`).
+pub fn open_files(
+    apps: &std::collections::BTreeMap<String, String>,
+    command: impl FnOnce() -> Option<String>,
+) -> Result<(), String> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "/".into());
+    match files_plan(scout_installed(), chosen(apps).as_deref()) {
+        FilesOpen::Scout => {
+            crate::hypr::exec(SCOUT_PROGRAM).or_else(|_| detached(SCOUT_PROGRAM, [""; 0]))
+        }
+        FilesOpen::Chosen(id) => match command() {
+            Some(cmd) => {
+                crate::hypr::exec(&cmd).map_err(|e| format!("{} : {e}", manager_name(&id)))
+            }
+            None => crate::launch::open_path_checked(&home),
+        },
+        FilesOpen::Home => crate::launch::open_path_checked(&home),
+    }
+}
+
+/// Ligne d'état du raccourci des fichiers (vrai : en ordre) ; aucune s'il est
+/// coupé.
+pub fn files_key_line(key: &str, scout: bool, chosen: Option<&str>) -> Option<(bool, String)> {
+    let k = key.trim();
+    if k.is_empty() {
+        return None;
+    }
+    Some(match files_plan(scout, chosen) {
+        FilesOpen::Scout => (
+            true,
+            crate::tr!("{k} ouvre HyprFiles (hyprdesk-scout)", k = k),
+        ),
+        FilesOpen::Chosen(id) => (
+            false,
+            crate::tr!(
+                "hyprdesk-scout absent : {k} ouvre {m}, le gestionnaire choisi (Réglages → Applications)",
+                k = k,
+                m = manager_name(&id)
+            ),
+        ),
+        FilesOpen::Home => (
+            false,
+            crate::tr!(
+                "hyprdesk-scout absent et aucun gestionnaire choisi : {k} ouvre le dossier personnel",
+                k = k
+            ),
+        ),
+    })
+}
+
 // -- Action « Coup d'œil » dans le menu du gestionnaire -------------------------
 
 /// Dossiers où vivent les actions des gestionnaires.
@@ -519,6 +614,10 @@ pub struct Etat {
     pub gvfs: bool,
     /// Le thème des applications couvre sa boîte à outils (GTK ou Qt).
     pub themed: bool,
+    /// HyprFiles est installé (MLG-441).
+    pub scout: bool,
+    /// Le raccourci des fichiers (`keys.files`) ; vide : coupé.
+    pub files_key: String,
 }
 
 /// Relevé (fichiers seulement, sans appel au bus).
@@ -537,11 +636,20 @@ pub fn etat(cfg: &crate::config::Config, apps: &[crate::launch::AppInfo]) -> Eta
         gvfs: has_gvfs(),
         themed: cfg.plugin_on(crate::apptheme::PLUGIN)
             && cfg.general.app_themes.iter().any(|t| t == target),
+        scout: scout_installed(),
+        files_key: cfg.general.keys.files.clone(),
     }
 }
 
-/// Lignes d'état (vrai : en ordre), pour Réglages et doctor.
+/// Lignes d'état (vrai : en ordre), pour Réglages et doctor : le
+/// gestionnaire choisi, puis le raccourci des fichiers.
 pub fn lines(e: &Etat) -> Vec<(bool, String)> {
+    let mut out = manager_lines(e);
+    out.extend(files_key_line(&e.files_key, e.scout, e.id.as_deref()));
+    out
+}
+
+fn manager_lines(e: &Etat) -> Vec<(bool, String)> {
     use crate::i18n::tr;
     let Some(id) = &e.id else {
         return vec![(
@@ -865,6 +973,7 @@ mod tests {
             bookmarks: 3,
             gvfs: false,
             themed: true,
+            ..Default::default()
         };
         let l = lines(&e);
         assert!(l[0].0 && l[0].1.contains("sélectionné"));
@@ -879,6 +988,43 @@ mod tests {
         assert!(l[2].1.contains("Qt"));
         assert!(!l.iter().any(|(_, t)| t.contains("gvfs")));
         assert!(rapport(&d).starts_with("Gestionnaire de fichiers\n  ✓ "));
+    }
+
+    #[test]
+    fn raccourci_des_fichiers() {
+        // MLG-441 : HyprFiles d'abord, le gestionnaire choisi sans lui, le
+        // dossier personnel sans aucun ; une entrée de HyprFiles sans son
+        // programme ne compte pas.
+        assert_eq!(files_plan(true, Some("thunar")), FilesOpen::Scout);
+        assert_eq!(
+            files_plan(false, Some("thunar")),
+            FilesOpen::Chosen("thunar".into())
+        );
+        assert_eq!(files_plan(false, Some(SCOUT_DESKTOP_ID)), FilesOpen::Home);
+        assert_eq!(files_plan(false, None), FilesOpen::Home);
+        // Ce que doctor et Réglages → Applications en disent.
+        let (ok, t) = files_key_line("SUPER + E", true, Some(SCOUT_DESKTOP_ID)).unwrap();
+        assert!(
+            ok && t.contains("SUPER + E") && t.contains("hyprdesk-scout"),
+            "{t}"
+        );
+        let (ok, t) = files_key_line("SUPER + E", false, Some("thunar")).unwrap();
+        assert!(!ok && t.contains("absent") && t.contains("Thunar"), "{t}");
+        let (ok, t) = files_key_line("SUPER + E", false, None).unwrap();
+        assert!(!ok && t.contains("dossier personnel"), "{t}");
+        assert!(files_key_line("", true, None).is_none());
+        // Dans le relevé, après le gestionnaire.
+        let e = Etat {
+            id: Some("thunar".into()),
+            files_key: "SUPER + E".into(),
+            ..Default::default()
+        };
+        let l = lines(&e);
+        assert!(
+            l.last().unwrap().1.contains("hyprdesk-scout absent"),
+            "{l:?}"
+        );
+        assert!(rapport(&e).contains("✗ hyprdesk-scout absent"));
     }
 
     #[test]

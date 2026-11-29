@@ -184,6 +184,7 @@ pub fn load(app: &App) -> Task<UiMsg> {
         cfg.general.clipboard_history,
     );
     let session = crate::hyprcheck::Session {
+        owned: crate::hyprcheck::owned_keys(&cfg.general.keys),
         monitors: app.monitors.iter().map(|m| m.name.clone()).collect(),
         workspaces: cfg.plugin_on("workspaces"),
         idle_warning: crate::idle::exposure(&cfg.general.idle),
@@ -337,7 +338,7 @@ impl App {
             let mut line = row![info].spacing(10).align_y(Alignment::Center);
             if let Some(fix) = &f.fix {
                 let label = match fix {
-                    Fix::Comment(..) => "Commenter",
+                    Fix::Comment(..) | Fix::CommentIn { .. } => "Commenter",
                     Fix::Delete(..) => "Supprimer la ligne",
                     Fix::DeleteFiles(..) => "Supprimer les copies",
                     Fix::Archive(..) => "Archiver",

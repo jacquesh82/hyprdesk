@@ -822,6 +822,8 @@ pub fn build_keys_lua(
             "characters",
             "emoji et symboles",
         ),
+        // Les fichiers (MLG-441) : HyprFiles, sinon le gestionnaire choisi.
+        ("files", &keys.files, "files", "fichiers"),
         ("assistant", &keys.assistant, "assistant", "LYRA"),
         // Un raccourci par surface du shell (HIG ENT-02) : barre, dock,
         // centre de notifications, volet des Réglages.
@@ -960,6 +962,8 @@ pub fn build_keys_lua(
             "characters",
             "emoji et symboles",
         ),
+        // Les fichiers (MLG-441) : HyprFiles, sinon le gestionnaire choisi.
+        ("files", &keys.files, "files", "fichiers"),
         ("assistant", &keys.assistant, "assistant", "LYRA"),
         // Le clavier va à chaque surface, bureau affiché aussi (HIG ENT-02).
         (
@@ -3241,6 +3245,21 @@ mod tests {
         k.expose.clear();
         let lua = build_keys_lua(&k, &[], "/bin/hyprdesk", &Default::default(), "SUPER");
         assert!(!lua.contains("' expose"), "{lua}");
+    }
+
+    #[test]
+    fn raccourci_des_fichiers() {
+        // MLG-441 : SUPER + E lance `hyprdesk files`, hors de la submap comme
+        // dedans ; coupé, il n'est posé nulle part.
+        let k = crate::config::Keys::default();
+        let lua = build_keys_lua(&k, &[], "/bin/hyprdesk", &Default::default(), "SUPER");
+        let (main, submap) = lua.split_once("hl.define_submap").unwrap();
+        let bind = r#"hl.bind("SUPER + E", hl.dsp.exec_cmd("'/bin/hyprdesk' files"), { description = "hyprdesk : fichiers" })"#;
+        assert!(main.contains(bind) && submap.contains(bind), "{lua}");
+        let mut k = k;
+        k.files.clear();
+        let lua = build_keys_lua(&k, &[], "/bin/hyprdesk", &Default::default(), "SUPER");
+        assert!(!lua.contains("' files"), "{lua}");
     }
 
     #[test]

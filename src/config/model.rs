@@ -1787,6 +1787,10 @@ pub struct Keys {
     pub expose: String,
     /// Visualiseur de caractères et emoji (`hyprdesk characters`, MLG-365).
     pub characters: String,
+    /// Ouvrir les fichiers (`hyprdesk files`, MLG-441) : HyprFiles
+    /// (hyprdesk-scout), sinon le gestionnaire choisi dans Réglages →
+    /// Applications.
+    pub files: String,
     /// Ouvrir ou refermer LYRA, l'assistant IA (`hyprdesk assistant`).
     pub assistant: String,
     /// Le clavier va à la barre de l'écran actif (`hyprdesk focus bar`).
@@ -1841,6 +1845,9 @@ impl Default for Keys {
             // Visualiseur de caractères (MLG-365), sur le modèle de macOS :
             // Contrôle-Commande-Espace.
             characters: "SUPER + CTRL + Space".into(),
+            // Les fichiers (MLG-441) : SUPER + E, la touche des gestionnaires
+            // de fichiers sous Linux et Windows.
+            files: "SUPER + E".into(),
             assistant: "SUPER + SHIFT + L".into(),
             // Un raccourci par surface du shell (HIG ENT-02), sur le modèle
             // de macOS : Control-F2, F3, F6 ; F8, libre, pour le centre.

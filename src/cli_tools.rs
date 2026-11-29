@@ -4,7 +4,7 @@
 //!
 //! - `hyprdesk autostart [list | add <commande> | remove <commande> | on <commande> | off <commande>]`
 //! - `hyprdesk hyprland-check [--json]`
-//! - `hyprdesk hyprland-fix (--safe | <ligne>… | backups)`
+//! - `hyprdesk hyprland-fix (--safe | <ligne>… | <fichier>:<ligne>… | backups)`
 //! - `hyprdesk window-places [forget]`
 //! - `hyprdesk icons [list | add app <id> | add path <chemin> | add exec <commande> | remove <id>]`
 //! - `hyprdesk app-theme [status | apply | remove [--dry-run]]`
@@ -164,6 +164,7 @@ fn findings(config_path: &Path) -> Result<Vec<crate::hyprcheck::Finding>, String
         })
         .unwrap_or_default();
     let session = crate::hyprcheck::Session {
+        owned: crate::hyprcheck::owned_keys(&cfg.general.keys),
         monitors,
         workspaces: cfg.plugin_on("workspaces"),
         idle_warning: crate::idle::exposure(&cfg.general.idle),
@@ -181,6 +182,7 @@ fn hyprland_check(config_path: &Path, json: bool) -> Result<String, String> {
                 serde_json::json!({
                     "kind": crate::i18n::tr(f.kind.label()),
                     "line": f.line,
+                    "file": f.other_file().unwrap_or("hyprland.lua"),
                     "excerpt": f.excerpt,
                     "detail": f.detail,
                     "fix": f.fix.as_ref().map(|x| match x {
@@ -188,6 +190,7 @@ fn hyprland_check(config_path: &Path, json: bool) -> Result<String, String> {
                         Fix::Delete(..) => "delete-line",
                         Fix::DeleteFiles(..) => "delete-backups",
                         Fix::Archive(..) => "archive",
+                        Fix::CommentIn { .. } => "comment",
                     }),
                     "safe": f.safe,
                 })
@@ -200,7 +203,12 @@ fn hyprland_check(config_path: &Path, json: bool) -> Result<String, String> {
     }
     let mut s = String::new();
     for x in &f {
-        let line = x.line.map(|l| format!("{l} · ")).unwrap_or_default();
+        // Ligne d'un autre fichier (binds.lua) : `binds.lua:28`, comme `fix` la prend.
+        let line = match (x.line, x.other_file()) {
+            (Some(l), Some(f)) => format!("{f}:{l} · "),
+            (Some(l), None) => format!("{l} · "),
+            (None, _) => String::new(),
+        };
         s += &format!("[{}] {line}{}", crate::i18n::tr(x.kind.label()), x.excerpt);
         if !x.detail.is_empty() {
             s += &format!(" — {}", x.detail);
@@ -249,20 +257,42 @@ fn hyprland_adopt(config_path: &Path, args: &[String]) -> Result<String, String>
     Ok(crate::adopt::summary(&d))
 }
 
+/// Lignes visées par `hyprdesk hyprland fix` : `28` (hyprland.lua),
+/// `binds.lua:28` (fichier chargé ; `hyprland.lua:28` vaut `28`).
+fn fix_targets(args: &[String]) -> Vec<(Option<String>, usize)> {
+    args.iter()
+        .filter_map(|a| match a.rsplit_once(':') {
+            Some((file, n)) => n.parse().ok().map(|n| {
+                let file = (file != "hyprland.lua").then(|| file.to_string());
+                (file, n)
+            }),
+            None => a.parse().ok().map(|n| (None, n)),
+        })
+        .collect()
+}
+
 fn hyprland_fix(config_path: &Path, args: &[String]) -> Result<String, String> {
     use crate::hyprcheck::Fix;
     let f = findings(config_path)?;
     let safe = args.iter().any(|a| a == "--safe");
     let backups = args.iter().any(|a| a == "backups");
-    let lines: Vec<usize> = args.iter().filter_map(|a| a.parse().ok()).collect();
+    // `28` : ligne de hyprland.lua ; `binds.lua:28` : ligne d'un fichier chargé.
+    let lines = fix_targets(args);
     if !safe && !backups && lines.is_empty() {
-        return Err(crate::i18n::tr("hyprland-fix : --safe | <ligne>… | backups").to_string());
+        return Err(crate::i18n::tr(
+            "hyprland-fix : --safe | <ligne>… | <fichier>:<ligne>… | backups",
+        )
+        .to_string());
     }
     let fixes: Vec<Fix> = f
         .iter()
         .filter(|x| {
             (safe && x.safe)
-                || x.line.is_some_and(|l| lines.contains(&l))
+                || x.line.is_some_and(|l| {
+                    lines
+                        .iter()
+                        .any(|(file, n)| *n == l && file.as_deref() == x.other_file())
+                })
                 || (backups && matches!(x.fix, Some(Fix::DeleteFiles(_))))
         })
         .filter_map(|x| x.fix.clone())

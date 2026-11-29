@@ -92,6 +92,10 @@ pub const EXPOSE_LABEL: &str = "Exposé : les fenêtres de l'espace en vignettes
 /// Libellé du raccourci du visualiseur de caractères (MLG-365).
 pub const CHARACTERS_LABEL: &str = "Emoji et symboles";
 
+/// Libellé du raccourci des fichiers (MLG-441) : HyprFiles, sinon le
+/// gestionnaire choisi dans Réglages → Applications.
+pub const FILES_LABEL: &str = "Ouvrir les fichiers (HyprFiles)";
+
 /// Libellé du raccourci de l'accès clavier complet (HIG ENT-01).
 pub const ACCESS_LABEL: &str = "Accès clavier complet";
 
@@ -169,6 +173,8 @@ pub fn actions(k: &Keys) -> Vec<Action> {
         &k.characters,
         Everywhere,
     );
+    // Les fichiers (MLG-441) : HyprFiles s'ouvre partout, sans changer de mode.
+    push("files", "keys.files", FILES_LABEL, &k.files, Everywhere);
     push(
         "assistant",
         "keys.assistant",
@@ -1019,6 +1025,45 @@ hl.bind(mainMod .. " + Tab", function()
     }
 
     #[test]
+    fn raccourci_des_fichiers() {
+        // MLG-441 : SUPER + E ouvre HyprFiles, partout, libre parmi les
+        // raccourcis de hyprdesk ; `none` le coupe.
+        let acts = actions(&Keys::default());
+        let a = acts.iter().find(|a| a.id == "files").expect("files");
+        assert_eq!(
+            (a.key, a.label, a.combo.as_str()),
+            ("keys.files", FILES_LABEL, "SUPER + E")
+        );
+        assert!(a.scope.outside() && a.scope.desktop());
+        assert_eq!(
+            acts.iter()
+                .filter(|x| norm(&x.combo) == norm(&a.combo))
+                .count(),
+            1
+        );
+        // Thunar sur SUPER + E dans binds.lua : conflit dit, hyprdesk ne pose
+        // la touche que bureau affiché tant que la ligne reste.
+        let src = parse_source("hl.bind(\"SUPER + E\", hl.dsp.exec_cmd(\"thunar\"))\n");
+        let binds: Value = serde_json::from_str(
+            r#"[{"modmask":64,"key":"E","submap":"","submap_universal":"false","description":"","dispatcher":"HL.Dispatcher(exec_cmd)"}]"#,
+        )
+        .unwrap();
+        let (r, plan) = analyse(&Keys::default(), true, &binds, &src);
+        let i = r.issue_for("keys.files").expect("conflit");
+        assert!(
+            matches!(&i.kind, Kind::Hyprland(h) if h.what == "thunar"),
+            "{i:?}"
+        );
+        assert!(!plan.outside("files", "SUPER + E") && plan.desktop("files", "SUPER + E"));
+        // La ligne retirée : posé partout.
+        let (r, plan) = analyse(&Keys::default(), true, &Value::Null, &[]);
+        assert!(r.issue_for("keys.files").is_none());
+        assert!(plan.outside("files", "SUPER + E") && plan.desktop("files", "SUPER + E"));
+        let mut k = Keys::default();
+        k.files.clear();
+        assert!(!actions(&k).iter().any(|a| a.id == "files"));
+    }
+    #[test]
     fn libelles_traduits() {
         let missing = crate::i18n::untranslated(
             "keymap",
@@ -1026,7 +1071,7 @@ hl.bind(mainMod .. " + Tab", function()
                 .iter()
                 .chain(FOCUS_LABELS)
                 .chain(DIALOG_LABELS)
-                .chain(&[ACCESS_LABEL])
+                .chain(&[ACCESS_LABEL, FILES_LABEL])
                 .copied(),
         );
         assert!(missing.is_empty(), "{missing:?}");

@@ -6,6 +6,8 @@
 //! - règles de workspace de hyprland.lua : écran absent (le workspace ne
 //!   s'affiche pas), ou en conflit avec Réglages → Workspaces ;
 //! - raccourcis en double (même combinaison sur deux lignes actives) ;
+//! - raccourcis de hyprland.lua ou des fichiers qu'il charge (binds.lua…) qui
+//!   doublent un raccourci tenu par hyprdesk (`keys.files`, MLG-441) ;
 //! - démarrages en double, ou d'un programme absent ;
 //! - programmes en doublon avec ce que hyprdesk fait lui-même (fond d'écran,
 //!   barre, notifications, veille, agent polkit, presse-papiers) ;
@@ -37,6 +39,9 @@ pub enum Kind {
     Contradiction,
     /// Veille : l'écran s'éteint avant le verrouillage.
     IdleOrder,
+    /// Raccourci de Hyprland sur la combinaison d'un raccourci de hyprdesk
+    /// (MLG-441).
+    HyprdeskBind,
 }
 
 impl Kind {
@@ -54,6 +59,7 @@ impl Kind {
             Kind::DeadFile => "Fichier plus lu",
             Kind::Contradiction => "Commentaire contraire à la config",
             Kind::IdleOrder => "Verrouillage après l'extinction",
+            Kind::HyprdeskBind => "Doublon d'un raccourci de hyprdesk",
         }
     }
 }
@@ -70,6 +76,15 @@ pub enum Fix {
     /// Ranger ces fichiers dans l'archive de hyprdesk
     /// (`$XDG_STATE_HOME/hyprdesk/archive/<date>/`).
     Archive(Vec<PathBuf>),
+    /// Mettre en commentaire la ligne `line` (0 = première) de `file`
+    /// (hyprland.lua ou un fichier qu'il charge, relatif à son dossier), si
+    /// elle vaut toujours `text` ; `note` suit en fin de ligne.
+    CommentIn {
+        file: String,
+        line: usize,
+        text: String,
+        note: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +97,89 @@ pub struct Finding {
     pub fix: Option<Fix>,
     /// Correction sûre, comprise dans « Tout ranger ».
     pub safe: bool,
+}
+
+impl Finding {
+    /// Fichier de la ligne quand ce n'est pas hyprland.lua (`binds.lua`).
+    pub fn other_file(&self) -> Option<&str> {
+        match &self.fix {
+            Some(Fix::CommentIn { file, .. }) if file != "hyprland.lua" => Some(file),
+            _ => None,
+        }
+    }
+}
+
+/// Raccourci tenu par hyprdesk, qu'aucune ligne de Hyprland ne doit doubler.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Owned {
+    /// Clé de configuration (`keys.files`).
+    pub key: &'static str,
+    /// Libellé de l'action (`keymap::FILES_LABEL`), traduit à l'affichage.
+    pub label: &'static str,
+    pub combo: String,
+    /// Fin de la note laissée sur la ligne commentée (« ouvre hyprdesk-scout »).
+    pub does: &'static str,
+}
+
+/// Raccourcis tenus par hyprdesk que le ménage défend : les fichiers
+/// (`keys.files`) ; un raccourci coupé n'y est pas.
+pub fn owned_keys(keys: &crate::config::Keys) -> Vec<Owned> {
+    let mut v = Vec::new();
+    if !keys.files.trim().is_empty() {
+        v.push(Owned {
+            key: "keys.files",
+            label: crate::keymap::FILES_LABEL,
+            combo: keys.files.trim().to_string(),
+            does: "ouvre hyprdesk-scout",
+        });
+    }
+    v
+}
+
+/// Lignes de Hyprland (`source` : hyprland.lua et les fichiers qu'il charge,
+/// `keymap::load_source`) sur la combinaison d'un raccourci de hyprdesk.
+/// `read` : le texte d'un fichier, relatif au dossier de hyprland.lua.
+pub fn hyprdesk_doubles(
+    source: &[crate::keymap::SourceBind],
+    owned: &[Owned],
+    read: impl Fn(&str) -> Option<String>,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let mut texts: HashMap<String, Option<String>> = HashMap::new();
+    for o in owned {
+        let Some(n) = crate::keymap::norm(&o.combo) else {
+            continue;
+        };
+        for b in source.iter().filter(|b| b.combo == n) {
+            let src = texts.entry(b.file.clone()).or_insert_with(|| read(&b.file));
+            let Some(text) = src
+                .as_deref()
+                .and_then(|s| s.lines().nth(b.line - 1))
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            out.push(Finding {
+                kind: Kind::HyprdeskBind,
+                line: Some(b.line),
+                excerpt: format!("{} : {}", b.file, text.trim()),
+                detail: crate::tr!(
+                    "{k} est le raccourci de hyprdesk « {label} » ({key}) : tant que cette ligne reste, hyprdesk ne le pose que bureau affiché",
+                    k = o.combo,
+                    label = crate::i18n::tr(o.label),
+                    key = o.key
+                ),
+                fix: Some(Fix::CommentIn {
+                    file: b.file.clone(),
+                    line: b.line - 1,
+                    text,
+                    note: format!("hyprdesk : {} {} ({})", o.combo, o.does, o.key),
+                }),
+                safe: false,
+            });
+        }
+    }
+    out
 }
 
 /// Ce que hyprdesk fait lui-même : programmes en doublon, et pourquoi.
@@ -195,6 +293,8 @@ pub fn workspace_rules(src: &str) -> Vec<(usize, Option<String>, Option<String>)
 /// Ce que l'analyse doit savoir de la session.
 #[derive(Debug, Clone, Default)]
 pub struct Session {
+    /// Raccourcis tenus par hyprdesk (`owned_keys`).
+    pub owned: Vec<Owned>,
     /// Écrans branchés (vide : inconnus).
     pub monitors: Vec<String>,
     /// hyprdesk place les workspaces (paquet Workspaces actif).
@@ -429,6 +529,11 @@ pub fn full(config_path: &Path, managed: &Managed, session: &Session) -> Vec<Fin
             .is_ok_and(|m| crate::hyprsrc::generated(&m));
         out.extend(contradictions(&src, session.workspaces, monitors_ours));
     }
+    out.extend(hyprdesk_doubles(
+        &crate::keymap::load_source(&hypr),
+        &session.owned,
+        |f| std::fs::read_to_string(dir.join(f)).ok(),
+    ));
     out.extend(dead_files(&dir, managed));
     if let Some(w) = &session.idle_warning {
         out.push(Finding {
@@ -458,12 +563,16 @@ pub fn full(config_path: &Path, managed: &Managed, session: &Session) -> Vec<Fin
 /// passage). Rend le nombre de corrections faites.
 pub fn apply(config_path: &Path, fixes: &[Fix]) -> Result<usize, String> {
     let hypr = crate::session_start::hyprland_path(config_path);
-    let mut done = 0;
+    let dir = hypr.parent().map(Path::to_path_buf).unwrap_or_default();
+    // Lignes des fichiers chargés (binds.lua…), et de hyprland.lua par la même
+    // voie : d'abord, sans décaler les lignes que les suppressions visent.
+    let mut done = comment_in(&dir, fixes)?;
     let line_fixes: Vec<&Fix> = fixes
         .iter()
         .filter(|f| matches!(f, Fix::Comment(..) | Fix::Delete(..)))
         .collect();
     if !line_fixes.is_empty() {
+        let before = done;
         let src = std::fs::read_to_string(&hypr).map_err(|e| e.to_string())?;
         let mut lines: Vec<Option<String>> = src.lines().map(|l| Some(l.to_string())).collect();
         for f in &line_fixes {
@@ -487,10 +596,10 @@ pub fn apply(config_path: &Path, fixes: &[Fix]) -> Result<usize, String> {
                         done += 1;
                     }
                 }
-                Fix::DeleteFiles(_) | Fix::Archive(_) => {}
+                Fix::DeleteFiles(_) | Fix::Archive(_) | Fix::CommentIn { .. } => {}
             }
         }
-        if done > 0 {
+        if done > before {
             let mut out: String = lines.into_iter().flatten().collect::<Vec<_>>().join("\n");
             if src.ends_with('\n') {
                 out.push('\n');
@@ -529,6 +638,74 @@ pub fn apply(config_path: &Path, fixes: &[Fix]) -> Result<usize, String> {
                 }
             }
         }
+    }
+    Ok(done)
+}
+
+/// Texte de `src` avec chaque ligne visée par `fixes` (`Fix::CommentIn` de
+/// `file`) mise en commentaire, la note en fin de ligne ; une ligne qui a
+/// changé n'est pas touchée. Rend le texte et le nombre de lignes commentées.
+pub fn commented(src: &str, file: &str, fixes: &[Fix]) -> (String, usize) {
+    let mut lines: Vec<String> = src.lines().map(str::to_string).collect();
+    let mut n = 0;
+    for f in fixes {
+        if let Fix::CommentIn {
+            file: f_file,
+            line,
+            text,
+            note,
+        } = f
+            && f_file == file
+            && let Some(l) = lines.get_mut(*line)
+            && l == text
+        {
+            let t = l.trim_start();
+            let indent = &l[..l.len() - t.len()];
+            *l = format!("{indent}-- {t} -- {note}");
+            n += 1;
+        }
+    }
+    let mut out = lines.join("\n");
+    if src.ends_with('\n') {
+        out.push('\n');
+    }
+    (out, n)
+}
+
+/// Applique les `Fix::CommentIn`, un fichier à la fois relu, tous écrits
+/// ensemble et vérifiés par Hyprland (une erreur nouvelle les remet).
+fn comment_in(dir: &Path, fixes: &[Fix]) -> Result<usize, String> {
+    let mut files: Vec<&str> = Vec::new();
+    for f in fixes {
+        if let Fix::CommentIn { file, .. } = f
+            && !files.contains(&file.as_str())
+        {
+            files.push(file);
+        }
+    }
+    let mut changes = Vec::new();
+    let mut done = 0;
+    for file in files {
+        // Jamais hors du dossier de Hyprland.
+        if file.split('/').any(|p| p == "..") || file.starts_with('/') {
+            continue;
+        }
+        let path = dir.join(file);
+        let Ok(src) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let (out, n) = commented(&src, file, fixes);
+        if n > 0 {
+            done += n;
+            changes.push(crate::hyprwrite::Change {
+                path,
+                content: Some(out),
+            });
+        }
+    }
+    if !changes.is_empty() {
+        let _reason = crate::history::reason("menage");
+        crate::hyprwrite::write_checked(&changes)?;
     }
     Ok(done)
 }
@@ -766,6 +943,94 @@ end)
         assert!(out.contains("    -- hl.exec_cmd(\"nm-applet\") -- hyprdesk : ménage"));
         assert!(!out.contains("idle_manage"));
         assert!(out.contains("    hl.exec_cmd(\"waybar\")"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn doublon_d_un_raccourci_de_hyprdesk() {
+        // MLG-441 : SUPER + E de binds.lua (Thunar) face à keys.files.
+        let binds = concat!(
+            "local HOME = os.getenv(\"HOME\")\n",
+            "hl.bind(\"SUPER + Return\", hl.dsp.exec_cmd(\"kitty\"))\n",
+            "    hl.bind(\"SUPER + E\", hl.dsp.exec_cmd(\"thunar\"))\n",
+            "-- hl.bind(\"SUPER + E\", hl.dsp.exec_cmd(\"nautilus\"))\n",
+        );
+        let mut source =
+            crate::keymap::parse_source("hl.bind(\"SUPER + R\", hl.dsp.exec_cmd(\"rofi\"))\n");
+        source.extend(crate::keymap::parse_source(binds).into_iter().map(|mut b| {
+            b.file = "binds.lua".into();
+            b
+        }));
+        let owned = owned_keys(&crate::config::Keys::default());
+        assert_eq!(owned.len(), 1);
+        let read = |f: &str| (f == "binds.lua").then(|| binds.to_string());
+        let f = hyprdesk_doubles(&source, &owned, read);
+        assert_eq!(f.len(), 1, "seule la ligne active : {f:?}");
+        let x = &f[0];
+        assert_eq!(
+            (x.kind, x.line, x.safe),
+            (Kind::HyprdeskBind, Some(3), false)
+        );
+        assert_eq!(x.other_file(), Some("binds.lua"));
+        assert!(
+            x.excerpt.starts_with("binds.lua : hl.bind(\"SUPER + E\""),
+            "{x:?}"
+        );
+        assert!(x.detail.contains("keys.files"), "{x:?}");
+        // La correction commente la ligne, l'indentation et la note en plus.
+        let fixes = vec![x.fix.clone().unwrap()];
+        let (out, n) = commented(binds, "binds.lua", &fixes);
+        assert_eq!(n, 1);
+        assert!(out.contains("    -- hl.bind(\"SUPER + E\", hl.dsp.exec_cmd(\"thunar\")) -- hyprdesk : SUPER + E ouvre hyprdesk-scout (keys.files)\n"), "{out}");
+        assert!(out.contains("\nhl.bind(\"SUPER + Return\""));
+        // Relue : plus de doublon.
+        let again: Vec<_> = crate::keymap::parse_source(&out)
+            .into_iter()
+            .map(|mut b| {
+                b.file = "binds.lua".into();
+                b
+            })
+            .collect();
+        assert!(hyprdesk_doubles(&again, &owned, |_| Some(out.clone())).is_empty());
+        // Ligne changée entre-temps, autre fichier : rien.
+        assert_eq!(commented(&out, "binds.lua", &fixes).1, 0);
+        assert_eq!(commented(binds, "hyprland.lua", &fixes).1, 0);
+        // Raccourci coupé : rien à défendre.
+        let mut k = crate::config::Keys::default();
+        k.files.clear();
+        assert!(owned_keys(&k).is_empty());
+    }
+
+    #[test]
+    fn doublon_corrige_sur_le_fichier() {
+        let dir = std::env::temp_dir().join(format!("hyprcheck-gs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("hyprdesk.lua");
+        std::fs::write(dir.join("hyprland.lua"), "require(\"binds\")\n").unwrap();
+        let binds = "hl.bind(\"SUPER + E\", hl.dsp.exec_cmd(\"thunar\"))\n";
+        std::fs::write(dir.join("binds.lua"), binds).unwrap();
+        let source = crate::keymap::load_source(&dir.join("hyprland.lua"));
+        let owned = owned_keys(&crate::config::Keys::default());
+        let f = hyprdesk_doubles(&source, &owned, |f| {
+            std::fs::read_to_string(dir.join(f)).ok()
+        });
+        assert_eq!(f.len(), 1, "{f:?}");
+        let fixes: Vec<Fix> = f.into_iter().filter_map(|x| x.fix).collect();
+        // Un chemin hors du dossier n'est jamais écrit.
+        let outside = Fix::CommentIn {
+            file: "../x.lua".into(),
+            line: 0,
+            text: String::new(),
+            note: String::new(),
+        };
+        assert_eq!(comment_in(&dir, &[outside]).unwrap(), 0);
+        assert_eq!(apply(&cfg, &fixes).unwrap(), 1);
+        let out = std::fs::read_to_string(dir.join("binds.lua")).unwrap();
+        assert!(out.starts_with("-- hl.bind(\"SUPER + E\""), "{out}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("hyprland.lua")).unwrap(),
+            "require(\"binds\")\n"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
