@@ -27,7 +27,7 @@
 #   function  la même, en anglais (celle de locales/en.toml)
 hyprdesk-theme-engine	compagnon	prog:hyprdesk-theme-engine	hyprdesk	hyprdesk	hyprdesk	hyprdesk	Moteur de thème en ligne de commande : packs, palette, outils de LYRA	Theme engine command line: packs, palette, LYRA tools
 curl	facultatif	prog:curl	curl	curl	curl	curl	Services IA : appels aux API (SmartUI design)	AI services: API calls (SmartUI design)
-secret-tool	facultatif	prog:secret-tool	libsecret	libsecret-tools	libsecret	libsecret-tools	Services IA et Sauvegarde : clés et mot de passe dans le trousseau	AI services and Backup: keys and password in the keyring
+secret-tool	facultatif	prog:secret-tool	libsecret	libsecret-tools	libsecret	libsecret-tools	Services IA, Sauvegarde et HyprFiles : clés et mots de passe dans le trousseau	AI services, Backup and HyprFiles: keys and passwords in the keyring
 hyprctl	requis	prog:hyprctl	hyprland	hyprland	hyprland	hyprland	Hyprland : fenêtres, workspaces, raccourcis	Hyprland: windows, workspaces, shortcuts
 wpctl	facultatif	prog:wpctl	wireplumber	wireplumber	wireplumber	wireplumber	Son : volume, sorties et entrées	Sound: volume, outputs and inputs
 nmcli	facultatif	prog:nmcli	networkmanager	network-manager	NetworkManager	NetworkManager	Réseau : Wi-Fi, Ethernet, VPN	Network: Wi-Fi, Ethernet, VPN
