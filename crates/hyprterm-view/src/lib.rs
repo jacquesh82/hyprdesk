@@ -10,6 +10,7 @@
 //! même style ; un caractère large est dessiné seul, à sa cellule.
 
 mod keys;
+mod pointer;
 
 use hyprterm_vt::cell::{Cell, CellStyle};
 use hyprterm_vt::colors::Dynamic;
@@ -79,6 +80,7 @@ pub struct TerminalView<'a, Message> {
     on_input: Option<Callback<'a, Vec<u8>, Message>>,
     on_resize: Option<Callback<'a, GridSize, Message>>,
     on_scroll: Option<Callback<'a, i32, Message>>,
+    on_open: Option<Callback<'a, String, Message>>,
 }
 
 impl<'a, Message> TerminalView<'a, Message> {
@@ -90,6 +92,7 @@ impl<'a, Message> TerminalView<'a, Message> {
             on_input: None,
             on_resize: None,
             on_scroll: None,
+            on_open: None,
         }
     }
 
@@ -116,6 +119,12 @@ impl<'a, Message> TerminalView<'a, Message> {
         self
     }
 
+    /// Ouverture d'un lien (Ctrl + clic).
+    pub fn on_open(mut self, f: impl Fn(String) -> Message + 'a) -> Self {
+        self.on_open = Some(Box::new(f));
+        self
+    }
+
     /// Défilement de la vue dans l'historique (lignes, positif vers le haut).
     pub fn on_scroll(mut self, f: impl Fn(i32) -> Message + 'a) -> Self {
         self.on_scroll = Some(Box::new(f));
@@ -128,6 +137,16 @@ struct State {
     metrics: Option<(u32, Metrics)>,
     reported: Option<(u16, u16)>,
     wheel: f32,
+    /// Sélection en cours ou finie.
+    selection: Option<hyprterm_vt::selection::Selection>,
+    /// Bouton tenu (numérotation de `hyprterm_vt::mouse`), et s'il est
+    /// rapporté au programme ou sert à sélectionner.
+    pressed: Option<(u32, bool)>,
+    /// Dernier clic : instant, cellule, nombre de clics (double, triple).
+    last_click: Option<(std::time::Instant, (usize, i64), u8)>,
+    /// Dernière cellule rapportée au programme (pas de doublon).
+    last_cell: Option<(u32, u32)>,
+    modifiers: keyboard::Modifiers,
 }
 
 /// Mesure d'une cellule pour une police et une taille.
@@ -281,6 +300,27 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
                 }));
             }
         }
+        if state
+            .selection
+            .is_some_and(|sel| !sel.is_valid(self.screen))
+        {
+            state.selection = None;
+        }
+        if let Event::Keyboard(keyboard::Event::ModifiersChanged(mods)) = event {
+            state.modifiers = *mods;
+        }
+        if let Event::Mouse(e) = event
+            && self.handle_mouse(state, e, cursor, layout.bounds(), m, clipboard, shell)
+        {
+            shell.capture_event();
+            return;
+        }
+        if let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event
+            && self.handle_clipboard_keys(state, key, *modifiers, clipboard, shell)
+        {
+            shell.capture_event();
+            return;
+        }
         match event {
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key,
@@ -381,13 +421,16 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
 
     fn mouse_interaction(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         _viewport: &Rectangle,
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        if cursor.is_over(layout.bounds()) {
+        let state = tree.state.downcast_ref::<State>();
+        if state.modifiers.control() && self.link_under(state, cursor, layout.bounds()) {
+            mouse::Interaction::Pointer
+        } else if cursor.is_over(layout.bounds()) {
             mouse::Interaction::Text
         } else {
             mouse::Interaction::None
@@ -434,9 +477,25 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
         let styles = &s.store.styles;
         let mut lc = Vec::new();
         let mut run = String::new();
+        let selection = state
+            .selection
+            .filter(|sel| sel.is_valid(s) && !sel.is_empty());
+        let sel_bg = s
+            .colors
+            .dynamic(Dynamic::SelectionBackground)
+            .map(rgb)
+            .unwrap_or_else(|| rgb(s.colors.foreground()));
+        let sel_fg = s
+            .colors
+            .dynamic(Dynamic::SelectionForeground)
+            .map(rgb)
+            .unwrap_or_else(|| rgb(s.colors.background()));
         for y in 0..s.lines() {
             let Some(cells) = self.row(y) else { continue };
             let top = origin.y + y as f32 * ch;
+            let sel_cols =
+                selection.and_then(|sel| sel.columns_in(s, s.absolute_line_of_visible(y)));
+            let in_sel = |x: usize| sel_cols.is_some_and(|(a, b)| x >= a && x < b);
             // Fonds.
             let mut x = 0;
             while x < cells.len() {
@@ -460,6 +519,19 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
                     );
                 }
             }
+            if let Some((a, b)) = sel_cols {
+                let r = Rectangle::new(
+                    Point::new(origin.x + a as f32 * cw, top),
+                    Size::new(b.saturating_sub(a) as f32 * cw, ch),
+                );
+                renderer.fill_quad(
+                    Quad {
+                        bounds: r,
+                        ..Quad::default()
+                    },
+                    sel_bg,
+                );
+            }
             // Texte, par suites de même style.
             let mut x = 0;
             while x < cells.len() {
@@ -470,6 +542,8 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
                 }
                 let st = *styles.get(c.style);
                 let (fg, _) = cell_colors(s, &st);
+                let selected = in_sel(x);
+                let fg = if selected { sel_fg } else { fg };
                 let font = Font {
                     weight: if st.attrs.bold() {
                         Weight::Bold
@@ -508,7 +582,7 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
                         break;
                     }
                     let n = &cells[x];
-                    if n.is_multicell() || n.style != c.style {
+                    if n.is_multicell() || n.style != c.style || in_sel(x) != selected {
                         break;
                     }
                 }

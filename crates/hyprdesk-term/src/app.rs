@@ -64,6 +64,7 @@ pub enum Message {
     Scroll(i32),
     Palette(Box<Palette>),
     Focus(bool),
+    OpenUrl(String),
 }
 
 pub struct App {
@@ -77,6 +78,8 @@ pub struct App {
     focused: bool,
     hold: bool,
     exited: bool,
+    /// Morceaux d'un OSC 52 trop long, en attente de la fin.
+    osc52_pending: String,
 }
 
 impl App {
@@ -111,6 +114,7 @@ impl App {
             focused: true,
             hold: args.hold,
             exited: false,
+            osc52_pending: String::new(),
         };
         if let Ok(p) = ThemeClient::new().palette() {
             app.apply_palette(&p);
@@ -198,11 +202,27 @@ impl App {
                 self.parser.feed(&bytes, &mut self.screen);
                 let reply = self.screen.take_response();
                 self.write(&reply);
+                let mut tasks = Vec::new();
                 for ev in self.screen.take_events() {
-                    if let ScreenEvent::Title(t) = ev {
-                        self.title = if t.is_empty() { "HyprTerm".into() } else { t };
+                    match ev {
+                        ScreenEvent::Title(t) => {
+                            self.title = if t.is_empty() { "HyprTerm".into() } else { t };
+                        }
+                        ScreenEvent::Clipboard { code: -52, payload } => {
+                            // Morceau d'un long OSC 52 : la suite arrive.
+                            let p = String::from_utf8_lossy(&payload);
+                            self.osc52_pending
+                                .push_str(p.split_once(';').map_or(&*p, |(_, d)| d));
+                        }
+                        ScreenEvent::Clipboard { code: 52, payload } => {
+                            if let Some(t) = self.osc52(&payload) {
+                                tasks.push(t);
+                            }
+                        }
+                        _ => {}
                     }
                 }
+                return Task::batch(tasks);
             }
             Message::Exited => {
                 self.exited = true;
@@ -241,6 +261,7 @@ impl App {
             }
             Message::Palette(p) => self.apply_palette(&p),
             Message::Focus(f) => self.focused = f,
+            Message::OpenUrl(url) => open_url(&url),
         }
         Task::none()
     }
@@ -252,6 +273,7 @@ impl App {
             .on_input(Message::Input)
             .on_resize(Message::Resize)
             .on_scroll(Message::Scroll)
+            .on_open(Message::OpenUrl)
             .into()
     }
 
@@ -273,6 +295,50 @@ impl App {
             }),
         ])
     }
+}
+
+impl App {
+    /// OSC 52 : écriture dans le presse-papiers ou la sélection primaire.
+    /// Les lectures (`?`) sont refusées : un programme ne lit pas ce que
+    /// l'utilisateur a copié.
+    fn osc52(&mut self, payload: &[u8]) -> Option<Task<Message>> {
+        use base64::Engine as _;
+        let p = String::from_utf8_lossy(payload);
+        let (targets, data) = p.split_once(';')?;
+        let data = std::mem::take(&mut self.osc52_pending) + data;
+        if data == "?" {
+            return None;
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data.trim())
+            .ok()?;
+        let text = String::from_utf8(bytes).ok()?;
+        let primary = targets.contains('p');
+        let standard = targets.is_empty() || targets.contains('c') || targets.contains('s');
+        let mut tasks = Vec::new();
+        if standard {
+            tasks.push(iced::clipboard::write(text.clone()));
+        }
+        if primary {
+            tasks.push(iced::clipboard::write_primary(text));
+        }
+        Some(Task::batch(tasks))
+    }
+}
+
+/// Ouvre un lien avec l'application par défaut (`xdg-open`), détachée.
+fn open_url(url: &str) {
+    use std::process::{Command, Stdio};
+    // Seulement des adresses, jamais une option de xdg-open.
+    if url.starts_with('-') {
+        return;
+    }
+    let _ = Command::new("xdg-open")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 fn rgb(c: hyprdesk_theme_client::Color) -> u32 {

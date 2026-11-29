@@ -12,6 +12,7 @@ name = "hyprterm"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
 hyprdesk-theme-client = { path = "../hyprdesk-theme-client" }
 hyprterm-pty = { path = "../hyprterm-pty" }
 hyprterm-view = { path = "../hyprterm-view" }

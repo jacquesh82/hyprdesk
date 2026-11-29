@@ -373,6 +373,12 @@ pub struct Screen {
     pub colors: ColorProfile,
     pub hyperlinks: HyperlinkPool,
     command_running: bool,
+    /// Lignes de l'écran principal parties vers le haut (numérotation
+    /// absolue des lignes, pour la sélection).
+    scrolled_total: i64,
+    /// Change quand le contenu est remplacé (effacement, écran alternatif,
+    /// remise à zéro, taille) : les sélections tombent.
+    generation: u64,
     pub cursor: Cursor,
     pub modes: Modes,
     saved_modes: Modes,
@@ -416,6 +422,8 @@ impl Screen {
             colors: ColorProfile::default(),
             hyperlinks: HyperlinkPool::default(),
             command_running: false,
+            scrolled_total: 0,
+            generation: 0,
             cursor: Cursor::default(),
             modes: Modes::default(),
             saved_modes: Modes::default(),
@@ -488,6 +496,46 @@ impl Screen {
     /// Ce qu'il faut signaler à l'application.
     pub fn take_events(&mut self) -> Vec<ScreenEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    /// Génération du contenu (voir [`crate::selection::Selection`]).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn bump_generation(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Numéro absolu de la ligne visible `y` (vue éventuellement remontée
+    /// dans l'historique).
+    pub fn absolute_line_of_visible(&self, y: usize) -> i64 {
+        self.scrolled_total + y as i64 - self.scrolled_by.min(self.history.count()) as i64
+    }
+
+    /// Cellules d'une ligne absolue (historique ou écran), si elle existe
+    /// encore.
+    pub fn absolute_line(&self, abs: i64) -> Option<&[Cell]> {
+        let total = self.scrolled_total;
+        if abs >= total {
+            let y = (abs - total) as usize;
+            (y < self.lines).then(|| self.linebuf().line(y))
+        } else {
+            let lnum = (total - 1 - abs) as usize;
+            (lnum < self.history.count()).then(|| self.history.line(lnum))
+        }
+    }
+
+    /// La ligne absolue se poursuit sur la suivante.
+    pub fn absolute_line_wraps(&self, abs: i64) -> bool {
+        self.absolute_line(abs).is_some_and(|c| {
+            c.len() == self.columns && c.last().is_some_and(Cell::next_char_was_wrapped)
+        })
+    }
+
+    /// La ligne absolue continue la précédente.
+    pub fn absolute_line_is_continued(&self, abs: i64) -> bool {
+        self.absolute_line_wraps(abs - 1)
     }
 
     /// Texte de la ligne `y` de la grille affichée.
@@ -686,6 +734,7 @@ impl Screen {
         self.nuke_multiline_chars_torn(top, bottom);
         self.lb().index(top, bottom);
         if add_to_history {
+            self.scrolled_total += 1;
             // Écran principal : la ligne va droit dans l'historique.
             let attrs = self.main.attrs(bottom);
             if self.history.push(self.main.line(bottom), attrs)
@@ -738,6 +787,9 @@ impl Screen {
         };
         for _ in 0..count {
             let line = if fill { self.history.pop() } else { None };
+            if line.is_some() {
+                self.scrolled_total -= 1;
+            }
             if line.is_some() && self.scrolled_by > 0 {
                 self.scrolled_by -= 1;
             }
@@ -1131,6 +1183,9 @@ impl Screen {
             2 | 3 => (0, self.lines),
             _ => return,
         };
+        if how >= 2 {
+            self.bump_generation();
+        }
         if b > a {
             if private {
                 for y in a..b {
@@ -1190,6 +1245,7 @@ impl Screen {
         if lines == self.lines && columns == self.columns {
             return;
         }
+        self.bump_generation();
         // Écran principal et historique.
         let mut rows: Vec<Row> = (0..self.history.count())
             .rev()
@@ -1513,6 +1569,7 @@ impl Screen {
 
     pub fn toggle_screen_buffer(&mut self, save_cursor: bool, clear_alt_screen: bool) {
         self.active_hyperlink = 0;
+        self.bump_generation();
         if !self.on_alt {
             if clear_alt_screen {
                 self.alt.clear();
@@ -1584,6 +1641,7 @@ impl Screen {
     }
 
     fn do_reset(&mut self, hard: bool) {
+        self.bump_generation();
         if hard && self.on_alt {
             self.toggle_screen_buffer(true, true);
         }
