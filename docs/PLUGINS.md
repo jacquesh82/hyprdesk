@@ -400,6 +400,30 @@ par son nom, et par `GenericName`, `Keywords` et la commande de `Exec` que
 l'application a écrits (MLG-443). Ligne « Ajout de lanceurs d'applications »
 de « Services freedesktop ».
 
+**Nom et avatar donnés aux applications** (cœur, portail Account ; pas un
+plugin, MLG-426) : le socle `hyprdesk-portal` sert
+`org.freedesktop.impl.portal.Account` version 1
+(`portal_compte_bus::Comptes`, logique pure `src/portal_compte.rs`),
+déclaré dans `hyprdesk.portal` et confié à hyprdesk avec gtk en repli
+(`hyprdesk;gtk` ; une ligne déjà présente est un choix et reste).
+`GetUserInformation` ouvre la carte « Informations personnelles »
+(`src/portal_compte_carte.rs`, vraie fenêtre de dialogue rattachée à
+l'application) : qui demande, la raison donnée (`reason`, nettoyée, 400
+caractères au plus, ou « L'application ne dit pas pourquoi »), l'avatar (un
+disque à l'initiale sans avatar), le nom complet et l'identifiant ;
+« Partager » rend `id`, `name` et `image` (adresse `file://` de l'avatar,
+passée à une application isolée par le portail de documents du frontend) ;
+« Refuser », Échap ou la fenêtre fermée rendent 1 ; Entrée ne partage pas.
+Le compte est lu par le service du cœur `src/compte.rs`, que l'écran de
+verrouillage reprend et que la page « Utilisateurs et groupes » reprendra
+(MLG-438) : AccountsService (`RealName`, `IconFile`) seulement s'il tourne
+déjà (jamais démarré pour lire un nom), sinon passwd (champ GECOS) ;
+l'avatar d'AccountsService, sinon `/var/lib/AccountsService/icons/<id>`,
+`~/.face`, `~/.face.icon`, s'il est une image montrable (PNG, JPEG, GIF,
+WebP, BMP, ICO ; 10 Mio au plus). Le journal ne garde que la provenance du
+nom et de l'avatar, jamais leur contenu. Ligne « Nom et avatar donnés aux
+applications » de « Services freedesktop ».
+
 **Versions et relance du portail** (cœur, MLG-439 ; `src/portal_relance.rs`)
 : chaque interface du socle publie `version`, sous le nom de la spec
 (`#[zbus(property, name = "version")]` : zbus l'écrirait sinon `Version`,

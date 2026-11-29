@@ -277,6 +277,10 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             "Ajout de lanceurs d'applications",
             crate::portal_lanceur::DYNAMIC_LAUNCHER,
         ),
+        (
+            "Nom et avatar donnés aux applications",
+            crate::portal_compte::ACCOUNT,
+        ),
     ] {
         let holder = match filedialog::implementation_du_portail(
             texte.as_deref(),

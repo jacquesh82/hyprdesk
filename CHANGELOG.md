@@ -20,6 +20,18 @@ and this project adheres to
   are listed with the origin “personal”, and can be edited, turned off and
   deleted. `hyprdesk config get|set|unset keys.custom.<combo>` lists, adds and
   removes them; `hyprdesk keys` shows them; `hyprdesk launch <app>` is new.
+- **Sharing your name and avatar, only when you say so** (MLG-426): the
+  `hyprdesk-portal` host now serves the portal's Account interface. When an
+  app asks who you are (to sign what you share, to fill in a profile),
+  hyprdesk's "Personal information" card opens as a real window attached
+  to the app: who is asking, the reason it gives, your avatar, your full
+  name and your user name. "Share" gives them to the app; "Decline", Escape or
+  closing the window give nothing, and Enter alone never shares. The name
+  and avatar come from AccountsService when it is running, otherwise from
+  your account (GECOS field) and `~/.face`. xdg-desktop-portal-gtk stays as
+  the fallback (`hyprdesk;gtk`); your own choice in the portal preferences
+  is kept. `hyprdesk doctor` has a "Name and avatar shared with apps" line.
+
 - **Adding app launchers, confirmed by hyprdesk** (MLG-430): the
   `hyprdesk-portal` host now serves the portal's DynamicLauncher interface.
   When an app offers to add a launcher — a browser's "Install as app" for a

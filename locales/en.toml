@@ -6232,3 +6232,12 @@
 "Modifier le raccourci personnel" = "Edit the personal shortcut"
 "\nRaccourcis personnels\n" = "\nPersonal shortcuts\n"
 "  launch <app>      lance une application par l'identifiant de son .desktop (ex. org.mozilla.firefox)" = "  launch <app>      launches an application by its .desktop identifier (e.g. org.mozilla.firefox)"
+
+# Portail Account : la carte qui partage le nom et l'avatar (MLG-426).
+"Informations personnelles" = "Personal information"
+"{app} demande votre nom et votre photo" = "{app} is asking for your name and picture"
+"Raison donnée par l'application" = "Reason given by the app"
+"L'application ne dit pas pourquoi." = "The app does not say why."
+"Partager lui donne votre nom complet, votre identifiant et votre photo." = "Sharing gives it your full name, your user name and your picture."
+"Partager lui donne votre nom complet et votre identifiant." = "Sharing gives it your full name and your user name."
+"Nom et avatar donnés aux applications" = "Name and avatar shared with apps"

@@ -268,45 +268,22 @@ fn pixels(img: &::image::RgbaImage) -> Vec<Rgba> {
     img.pixels().map(|p| opaque(p.0)).collect()
 }
 
-/// Avatar : AccountsService, sinon `~/.face`.
+/// Avatar : celui d'AccountsService, sinon `~/.face` (service commun
+/// `compte`, MLG-426 ; lu sans passer par le bus, le verrou n'en dépend
+/// pas).
 fn load_avatar(user: &str) -> Option<image::Handle> {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    [
-        PathBuf::from("/var/lib/AccountsService/icons").join(user),
-        home.join(".face"),
-        home.join(".face.icon"),
-    ]
-    .into_iter()
-    .find_map(|p| {
-        let img = ::image::open(&p).ok()?.thumbnail(192, 192).to_rgba8();
-        Some(image::Handle::from_rgba(
-            img.width(),
-            img.height(),
-            img.into_raw(),
-        ))
-    })
+    crate::compte::avatars_candidats(user, &home)
+        .into_iter()
+        .find_map(|(p, _)| crate::compte::vignette(&p, 192))
 }
 
 /// Nom complet du compte (champ GECOS), sinon l'identifiant.
 fn real_name(user: &str) -> String {
-    // SAFETY : getpwuid rend une structure statique, lue aussitôt.
-    let gecos = unsafe {
-        let pw = libc::getpwuid(libc::getuid());
-        if pw.is_null() || (*pw).pw_gecos.is_null() {
-            String::new()
-        } else {
-            std::ffi::CStr::from_ptr((*pw).pw_gecos)
-                .to_string_lossy()
-                .into_owned()
-        }
-    };
-    gecos
-        .split(',')
-        .next()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(user)
-        .to_string()
+    // SAFETY : getuid n'échoue pas.
+    crate::compte::passwd(unsafe { libc::getuid() })
+        .and_then(|p| crate::compte::nom_de_gecos(&p.gecos))
+        .unwrap_or_else(|| user.to_string())
 }
 
 /// Batterie de l'ordinateur : (pourcentage, en charge).

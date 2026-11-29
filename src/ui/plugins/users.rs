@@ -2,6 +2,10 @@
 //! Système de macOS, annoncé vide — le contenu arrive dans une version
 //! future.
 //!
+//! Le nom complet et l'avatar d'un compte se lisent par le service du cœur
+//! `crate::compte` (AccountsService s'il tourne, passwd, `~/.face`), celui
+//! de la carte du portail Account (MLG-426) et de l'écran de verrouillage.
+//!
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
 use iced::Element;

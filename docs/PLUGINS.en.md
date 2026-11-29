@@ -366,6 +366,30 @@ launcher shows up right away in the Launcher and the dock, found by its
 name, and by the `GenericName`, `Keywords` and `Exec` command the app wrote
 (MLG-443). "Application launcher installs" line of "Freedesktop services".
 
+**Name and avatar shared with apps** (core, Account portal; not a plugin,
+MLG-426): the `hyprdesk-portal` host serves
+`org.freedesktop.impl.portal.Account` version 1
+(`portal_compte_bus::Comptes`, pure logic in `src/portal_compte.rs`),
+declared in `hyprdesk.portal` and given to hyprdesk with gtk as the fallback
+(`hyprdesk;gtk`; a line already there is a choice and stays).
+`GetUserInformation` opens the "Personal information" card
+(`src/portal_compte_carte.rs`, a real dialog window attached to the app):
+who is asking, the reason it gives (`reason`, cleaned up, at most 400
+characters, or "The app does not say why"), the avatar (a disc with the
+initial when there is none), the full name and the user name; "Share"
+returns `id`, `name` and `image` (the avatar's `file://` address, handed to
+a sandboxed app through the frontend's document portal); "Decline", Escape or
+closing the window return 1; Enter does not share. The account is read by
+the core service `src/compte.rs`, which the lock screen now uses and the
+"Users & Groups" page will use (MLG-438): AccountsService (`RealName`,
+`IconFile`) only when it is already running (never started just to read a
+name), otherwise passwd (the GECOS field); the AccountsService avatar,
+otherwise `/var/lib/AccountsService/icons/<id>`, `~/.face`, `~/.face.icon`,
+when it is an image hyprdesk can show (PNG, JPEG, GIF, WebP, BMP, ICO; at
+most 10 MiB). The log only keeps where the name and avatar came from, never
+their content. "Name and avatar shared with apps" line in "Freedesktop
+services".
+
 **Portal versions and restarts** (core, MLG-439; `src/portal_relance.rs`):
 every interface of the host publishes `version`, under the specification's
 name (`#[zbus(property, name = "version")]`: zbus would otherwise write

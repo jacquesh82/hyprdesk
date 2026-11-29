@@ -31,9 +31,12 @@ struct Preview {
     /// La carte « Ajouter un lanceur » du portail DynamicLauncher (MLG-430),
     /// une vraie fenêtre elle aussi.
     lanceur: Option<crate::portal_lanceur_carte::Carte>,
+    /// La carte « Informations personnelles » du portail Account (MLG-426),
+    /// pour le compte factice des scènes.
+    compte: Option<crate::portal_compte_carte::Carte>,
 }
 
-const SCENES: [&str; 230] = [
+const SCENES: [&str; 231] = [
     "desktop",
     "typography",
     "icons",
@@ -77,6 +80,7 @@ const SCENES: [&str; 230] = [
     "impression",
     "impression-sans-cups",
     "lanceur",
+    "compte",
     "notifications",
     // Résumé du Silence (HIG PAT-20).
     "notifications-resume",
@@ -789,6 +793,7 @@ impl Preview {
             size,
             impression: None,
             lanceur: None,
+            compte: None,
         };
         if scene != 0 {
             preview.set_scene();
@@ -1769,6 +1774,21 @@ impl Preview {
                 font: self.app.font,
                 title_font: self.app.title_font(),
             })
+        });
+        // La carte « Informations personnelles » (MLG-426) : le compte
+        // factice des scènes, jamais celui du poste.
+        self.compte = (SCENES[self.scene] == "compte").then(|| {
+            let th = &self.app.cfg.general.theme;
+            crate::portal_compte_carte::exemple(
+                crate::portal_carte::Look {
+                    fg: th.fg,
+                    bg: th.bg,
+                    accent: th.accent,
+                    font: self.app.font,
+                    title_font: self.app.title_font(),
+                },
+                demo::USER,
+            )
         });
         // La boîte « Forcer à quitter » n'appartient qu'à ses scènes (HIG ENT-10) :
         // quatre applications, l'active en tête ; armée dans la seconde.
@@ -5237,6 +5257,29 @@ impl Preview {
                 cible: Some(String::new()),
                 ..Default::default()
             });
+            let edge = self.app.cfg.general.theme.fg;
+            layers.push(
+                container(
+                    container(c.vue().map(|_| Msg::Noop))
+                        .width(w as f32)
+                        .height(h as f32)
+                        .style(move |_| container::Style {
+                            border: iced::Border::default()
+                                .rounded(12)
+                                .width(1)
+                                .color(iced::Color::from_rgba8(edge.0, edge.1, edge.2, 0.25)),
+                            ..Default::default()
+                        })
+                        .clip(true),
+                )
+                .center(Length::Fill)
+                .into(),
+            );
+        }
+        if let Some(c) = &self.compte {
+            let (w, h) = crate::portal_compte::taille(Some(
+                "Pour signer de votre nom les recettes que vous partagez avec vos amis.",
+            ));
             let edge = self.app.cfg.general.theme.fg;
             layers.push(
                 container(
