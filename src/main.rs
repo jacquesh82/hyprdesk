@@ -558,6 +558,26 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
     };
     let now = chrono::Utc::now().timestamp();
     match args.first().map(String::as_str).unwrap_or("status") {
+        "time-machine" => {
+            use backup::time_machine;
+            let paths = || backup::selections::decode_input(std::io::stdin().lock());
+            let result = match args {
+                [_, op] if op == "history" => paths().and_then(|paths| {
+                    serde_json::to_string(&time_machine::history(&o, &paths)?)
+                        .map_err(|error| error.to_string())
+                }),
+                [_, op, id] if op == "available" => paths().and_then(|paths| {
+                    serde_json::to_string(&time_machine::available(&o, id, &paths)?)
+                        .map_err(|error| error.to_string())
+                }),
+                [_, op, id] if op == "restore" => paths().and_then(|paths| {
+                    serde_json::to_string(&time_machine::restore_selected(&o, id, paths)?)
+                        .map_err(|error| error.to_string())
+                }),
+                _ => Err("Usage: hyprdesk backup time-machine history|available <id>|restore <id> (reads JSON paths from stdin)".into()),
+            };
+            done(result)
+        }
         "status" => {
             let h = backup::home();
             let dest = o.destination(&h);

@@ -277,6 +277,7 @@ pub enum Dialog {
     Properties,
     Plugins,
     Backup,
+    TimeMachine(crate::backup::Timeline),
     Connect(crate::network::NetworkForm),
     Tour(usize),
     Tags {
@@ -448,6 +449,9 @@ pub enum Action {
     BackupEnabled(bool),
     OpenBackup,
     AddToBackup,
+    TimeMachine,
+    ChooseBackupDate(usize),
+    RestoreBackupVersion,
     RemoveFromBackup(PathBuf),
     SearchBackend(crate::plugins::SearchBackend),
     NetworkEnabled(crate::plugins::Protocol, bool),
