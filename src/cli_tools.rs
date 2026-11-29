@@ -81,8 +81,20 @@ fn autostart(config_path: &Path, args: &[String]) -> Result<String, String> {
                 s += &format!("  {} · [{}] {}\n", i.line + 1, state(i), i.command);
             }
             s += &(crate::i18n::tr("Applications XDG (~/.config/autostart) :").to_string() + "\n");
-            for e in crate::autostart::entries() {
-                s += &format!("  {} — {:?} — {}\n", e.name, e.status, e.exec);
+            let on = crate::config::lua::load_settings_only(config_path)
+                .map(|c| c.general.autostart)
+                .unwrap_or(true);
+            let components = crate::config::lua::load_settings_only(config_path)
+                .map(|c| crate::autostart::components_of(&c))
+                .unwrap_or_default();
+            let launchers = crate::autostart::Launchers::read(config_path, &components);
+            for e in crate::autostart::entries_with(&launchers) {
+                s += &format!(
+                    "  {} — {} — {}\n",
+                    e.name,
+                    crate::autostart::state_label(&e.status, on),
+                    e.exec
+                );
             }
             Ok(s)
         }

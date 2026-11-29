@@ -186,6 +186,17 @@ and this project adheres to
 
 ### Changed
 
+- **XDG autostart is on by default, without duplicates** (MLG-422): the
+  applications of `~/.config/autostart` and `/etc/xdg/autostart` now start
+  once per session out of the box, on new installs as on existing ones
+  that never chose (hyprdesk is the default for the freedesktop services it
+  provides). An entry is skipped when something else already starts its
+  program: systemd's own `xdg-desktop-autostart.target`, an active line of
+  `hyprland.lua`, `autostart.lua`, a hyprdesk component, a systemd user
+  service (active or enabled), or a polkit agent or notification daemon
+  that hyprdesk replaces. Settings → Autostart → Applications, `hyprdesk
+  autostart list` and a new `hyprdesk doctor` section say what is started,
+  what is skipped and why. An explicit `autostart = false` is kept.
 - **Settings navigation follows the macOS System Settings sidebar** (the
   osimulator « macOS 27 » organisation): sixteen groups in the pane order —
   « Réseau et Bluetooth » (Network, Bluetooth), « Énergie et notifications »

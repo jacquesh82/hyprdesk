@@ -1902,7 +1902,8 @@ pub struct General {
     /// Index de fichiers : démon lancé avec hyprdesk (sinon : au premier
     /// `:f`). Il charge son snapshot ou fait son premier scan en arrière-plan.
     pub index_autostart: bool,
-    /// Démarrage automatique XDG (`crate::autostart`), une fois par session.
+    /// Démarrage automatique XDG (`crate::autostart`), une fois par session ;
+    /// actif par défaut (MLG-422).
     pub autostart: bool,
     /// Bureau type gestionnaire de fichiers : le dossier Bureau XDG en icônes (`crate::desktop_files`).
     pub desktop_files: bool,
@@ -2070,7 +2071,9 @@ impl Default for General {
             index_interval: crate::fileindex::DEFAULT_INTERVAL_SECS,
             index_max_watches: 0,
             index_autostart: true,
-            autostart: false,
+            // Actif par défaut (MLG-422) : hyprdesk sert le démarrage XDG,
+            // sans doublon avec hyprland.lua ni systemd (`crate::autostart`).
+            autostart: true,
             desktop_files: false,
             float_launched: true,
             desktop_focus: DesktopFocus::default(),

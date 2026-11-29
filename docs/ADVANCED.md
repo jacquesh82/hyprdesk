@@ -303,7 +303,7 @@ already holds it, so your existing setup stays in charge.
 | Screenshots / recording | orchestrates **hyprshot**, **wf-recorder**, **slurp** | — |
 | Brightness | sysfs + logind `SetBrightness` (no root); external screens over DDC/CI (`ddcutil`) | — |
 | Updates | pacman/AUR (`yay`/`paru`), apt, dnf, zypper, flatpak; upgrade through `pkexec` | — |
-| XDG autostart | `autostart = true`: runs `~/.config/autostart` and `/etc/xdg/autostart` once per session, per spec | off by default |
+| XDG autostart | `autostart = true`: runs `~/.config/autostart` and `/etc/xdg/autostart` once per session, per spec; an entry already started by `hyprland.lua`, `autostart.lua`, a hyprdesk component, a systemd user service (or systemd's own `xdg-desktop-autostart.target`), or a polkit agent or notification daemon hyprdesk replaces, is skipped, with the reason in Settings and `hyprdesk doctor` | on by default; `autostart = false` is kept |
 | Your components | `hd.component(name, { exec, restart })`: started with the daemon, restarted after a crash with growing delays, stopped with it | — |
 
 `hyprdesk doctor` lists every external tool, what depends on it, and the

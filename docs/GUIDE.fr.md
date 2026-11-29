@@ -658,7 +658,11 @@ lanceur sont partagées ; aucun second dock flottant n'est créé sur ces
 - **Démarrage automatique** liste les programmes supervisés par hyprdesk, les
   entrées éligibles du bloc `hl.on("hyprland.start", …)` de `hyprland.lua`,
   et les entrées XDG. Les programmes de hyprdesk vont dans `autostart.lua`,
-  chargé par `require("autostart")`. « Lancer » essaie une commande.
+  chargé par `require("autostart")`. « Lancer » essaie une commande. Les
+  entrées XDG sont lancées une fois par session par défaut ; celle que
+  `hyprland.lua`, hyprdesk ou un service systemd de l'utilisateur lance déjà
+  est dite « sautée », avec la raison (aussi dans `hyprdesk doctor`).
+  `hyprdesk config set autostart off` le coupe pour de bon.
 - **Couleurs des écrans** règle luminosité, contraste, gamma et chaque canal.
   Il accepte les courbes `.cal` (ArgyllCMS) et confie les profils `.icc` ou
   `.icm` à Hyprland via `monitors.lua`. `hyprdesk color-test` affiche la mire

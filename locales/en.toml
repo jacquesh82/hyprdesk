@@ -1630,7 +1630,7 @@
 
 # Démarrage automatique XDG (MLG-15).
 "Démarrage automatique des applications (XDG)" = "Automatic start of applications (XDG)"
-"Lance une fois par session les applications de ~/.config/autostart et /etc/xdg/autostart, sauf celles qui tournent déjà. À laisser coupé si hyprland.lua les lance déjà." = "Starts the applications of ~/.config/autostart and /etc/xdg/autostart once per session, except those already running. Leave off if hyprland.lua already starts them."
+"Lance une fois par session les applications de ~/.config/autostart et /etc/xdg/autostart, sauf celles qui tournent déjà. Celles que hyprland.lua, hyprdesk ou un service systemd lancent déjà sont sautées, avec la raison." = "Starts the applications of ~/.config/autostart and /etc/xdg/autostart once per session, except those already running. Those that hyprland.lua, hyprdesk or a systemd service already start are skipped, with the reason."
 "déjà en cours" = "already running"
 "démarrage automatique : {e}" = "autostart: {e}"
 "démarrage automatique : {n}" = "autostart: {n}"
@@ -1638,9 +1638,22 @@
 "lancée au démarrage" = "started at login"
 "programme absent" = "program missing"
 "réservée à un autre bureau" = "for another desktop"
+# Démarrage XDG sans doublon (MLG-422).
+"systemd lance déjà le démarrage XDG (xdg-desktop-autostart.target)" = "systemd already runs XDG autostart (xdg-desktop-autostart.target)"
+"hyprdesk sert déjà ce service : {f}" = "hyprdesk already provides this service: {f}"
+"lancée par hyprland.lua, ligne {l}" = "started by hyprland.lua, line {l}"
+"lancée par hyprdesk (autostart.lua)" = "started by hyprdesk (autostart.lua)"
+"lancée par hyprdesk (composant {n})" = "started by hyprdesk (component {n})"
+"lancée par systemd ({u})" = "started by systemd ({u})"
+"serait lancée" = "would be started"
+"sautée : {why}" = "skipped: {why}"
+"coupé (choix explicite) ; activé, il ferait ceci — hyprdesk config unset autostart pour le défaut" = "off (explicit choice); turned on, it would do this — hyprdesk config unset autostart for the default"
+"{n} autre(s) écartée(s) par la spécification (désactivée, autre bureau, programme absent)" = "{n} other(s) set aside by the specification (disabled, other desktop, program missing)"
+"aucune entrée" = "no entry"
+"démarrage automatique : « {n} » sautée, {why}" = "autostart: “{n}” skipped, {why}"
 "Activer" = "Enable"
 "Désactiver" = "Disable"
-"on | off — lancer les applications de ~/.config/autostart et /etc/xdg/autostart (une fois par session)" = "on | off — launch the applications of ~/.config/autostart and /etc/xdg/autostart (once per session)"
+"on | off — lancer les applications de ~/.config/autostart et /etc/xdg/autostart (une fois par session, sans doublon ; on par défaut)" = "on | off — launch the applications of ~/.config/autostart and /etc/xdg/autostart (once per session, without duplicates; on by default)"
 
 # Supports amovibles (MLG-16).
 "Aucun support branché" = "No drive plugged in"

@@ -61,6 +61,17 @@ const HOLDERS: &[(&str, &[&str])] = &[
     ("Éclairage nocturne", &["wlsunset", "gammastep", "redshift"]),
 ];
 
+/// Fonction que hyprdesk sert lui-même et que `program` servirait à sa
+/// place : agent polkit (`hyprdesk-polkit`) ou démon de notifications.
+/// Une entrée de démarrage XDG de ces programmes est sautée (MLG-422).
+pub fn hyprdesk_serves(program: &str) -> Option<&'static str> {
+    HOLDERS
+        .iter()
+        .filter(|(f, _)| *f == "Notifications" || f.starts_with("Authentification administrateur"))
+        .find(|(_, names)| names.contains(&program))
+        .map(|(f, _)| *f)
+}
+
 /// Agent polkit en place d'après les processus (pour « occupé par … »).
 pub fn polkit_holder() -> Option<String> {
     let names = HOLDERS
@@ -173,6 +184,18 @@ pub fn cached(notifications_ours: bool, clipboard_on: bool) -> Vec<Conflict> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn services_que_hyprdesk_sert() {
+        assert_eq!(hyprdesk_serves("mako"), Some("Notifications"));
+        assert!(
+            hyprdesk_serves("polkit-gnome-authentication-agent-1")
+                .is_some_and(|f| f.starts_with("Authentification administrateur"))
+        );
+        // L'éclairage nocturne n'est pas servi d'office par hyprdesk.
+        assert_eq!(hyprdesk_serves("wlsunset"), None);
+        assert_eq!(hyprdesk_serves("nm-applet"), None);
+    }
 
     #[test]
     fn services_d_un_autre_compte_ignores() {

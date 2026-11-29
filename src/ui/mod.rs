@@ -1612,12 +1612,19 @@ impl App {
         // Démarrage automatique XDG : une fois par session Hyprland (marqueur),
         // au premier chargement ou quand le réglage vient d'être activé.
         if n.autostart && (!o.autostart || old.catalog.is_empty()) {
+            // Sans doublon (MLG-422) : ce que hyprland.lua, autostart.lua, les
+            // composants de hyprdesk ou systemd lancent déjà est sauté.
             let terminal = n.terminal.clone();
+            let cfg = self.cfg.clone();
+            let config_path = self.config_path.clone();
             tasks.push(Task::perform(
                 async move {
-                    tokio::task::spawn_blocking(move || crate::autostart::launch_all(&terminal))
-                        .await
-                        .unwrap_or_default()
+                    tokio::task::spawn_blocking(move || {
+                        let components = crate::autostart::components_of(&cfg);
+                        crate::autostart::launch_all(&terminal, &config_path, &components)
+                    })
+                    .await
+                    .unwrap_or_default()
                 },
                 |names| {
                     if !names.is_empty() {

@@ -1,12 +1,17 @@
 //! Démarrage automatique XDG (MLG-15) : les entrées de `~/.config/autostart`
 //! et de `/etc/xdg/autostart` (XDG_CONFIG_DIRS), lancées une fois par session.
 //!
-//! Réglage `autostart` (coupé par défaut : beaucoup de configurations lancent
-//! déjà leurs applets depuis hyprland.lua). Activé, le démon lance au
-//! démarrage les entrées retenues par la spécification — l'entrée de
-//! l'utilisateur masque celle du système, `Hidden`, `OnlyShowIn`/`NotShowIn`
-//! (d'après XDG_CURRENT_DESKTOP), `X-GNOME-Autostart-enabled`, `TryExec` —
-//! sauf celles dont le programme tourne déjà. Un marqueur dans le dossier de
+//! Réglage `autostart`, actif par défaut (MLG-422, règle « hyprdesk par
+//! défaut pour les paramètres freedesktop ») ; un `autostart = false` écrit
+//! reste. Le démon lance au démarrage les entrées retenues par la
+//! spécification — l'entrée de l'utilisateur masque celle du système,
+//! `Hidden`, `OnlyShowIn`/`NotShowIn` (d'après XDG_CURRENT_DESKTOP),
+//! `X-GNOME-Autostart-enabled`, `TryExec` — sauf celles qu'un autre lanceur
+//! tient déjà ([`Launchers`] : systemd qui lance lui-même le démarrage XDG,
+//! un service que hyprdesk sert, une ligne de hyprland.lua, autostart.lua,
+//! un composant de hyprdesk, un service systemd de l'utilisateur), dites
+//! « sautées » avec leur raison dans Réglages et `hyprdesk doctor`, et
+//! celles dont le programme tourne déjà. Un marqueur dans le dossier de
 //! l'instance Hyprland évite de relancer à chaque redémarrage du démon.
 //! Désactiver une entrée suit la spécification : `Hidden=true` dans la copie
 //! de l'utilisateur (`~/.config/autostart/<id>.desktop`).
@@ -26,6 +31,420 @@ pub enum Status {
     Missing,
     /// Le programme tourne déjà.
     Running,
+    /// Un autre lanceur le démarre déjà (MLG-422).
+    Skipped(Origin),
+}
+
+/// Ce qui lance déjà le programme d'une entrée (MLG-422).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Origin {
+    /// systemd lance lui-même les entrées XDG (`xdg-desktop-autostart.target`).
+    SystemdAutostart,
+    /// hyprdesk sert lui-même ce service (clé de traduction de la fonction,
+    /// `crate::takeover::hyprdesk_serves`).
+    Hyprdesk(&'static str),
+    /// Ligne active de hyprland.lua (numéro, depuis 1).
+    Hyprland(usize),
+    /// `autostart.lua` de hyprdesk.
+    Ours,
+    /// Composant de session de hyprdesk (nom).
+    Component(String),
+    /// Service systemd de l'utilisateur (unité).
+    Systemd(String),
+}
+
+/// Cible de systemd qui lance les entrées XDG (systemd-xdg-autostart-generator).
+const AUTOSTART_TARGET: &str = "xdg-desktop-autostart.target";
+
+/// Ce qui lance des programmes à l'ouverture de session, hors démarrage XDG.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Launchers {
+    /// Lignes actives des blocs `hl.on("hyprland.start")` de hyprland.lua :
+    /// (ligne depuis 0, commande).
+    pub hyprland: Vec<(usize, String)>,
+    /// Lignes actives de `autostart.lua`.
+    pub ours: Vec<String>,
+    /// Composants de session de hyprdesk : (nom, commande).
+    pub components: Vec<(String, String)>,
+    /// Services systemd de l'utilisateur actifs, en démarrage ou activés :
+    /// (unité, lignes de commande).
+    pub units: Vec<(String, String)>,
+    /// `xdg-desktop-autostart.target` est active.
+    pub systemd_autostart: bool,
+}
+
+impl Launchers {
+    /// Qui lance déjà `program` (nom du programme, sans chemin).
+    pub fn origin(&self, program: &str) -> Option<Origin> {
+        if self.systemd_autostart {
+            return Some(Origin::SystemdAutostart);
+        }
+        if let Some(f) = crate::takeover::hyprdesk_serves(program) {
+            return Some(Origin::Hyprdesk(f));
+        }
+        let has = |cmd: &str| words(cmd).iter().any(|w| w == program);
+        if let Some((l, _)) = self.hyprland.iter().find(|(_, c)| has(c)) {
+            return Some(Origin::Hyprland(l + 1));
+        }
+        if self.ours.iter().any(|c| has(c)) {
+            return Some(Origin::Ours);
+        }
+        if let Some((n, _)) = self.components.iter().find(|(_, c)| has(c)) {
+            return Some(Origin::Component(n.clone()));
+        }
+        self.units
+            .iter()
+            .find(|(_, c)| has(c))
+            .map(|(u, _)| Origin::Systemd(u.clone()))
+    }
+
+    /// Relevé de la session : hyprland.lua et autostart.lua à côté de
+    /// `config_path`, les composants de hyprdesk, les services systemd.
+    pub fn read(config_path: &Path, components: &[(String, String)]) -> Self {
+        let (ours, theirs) = crate::session_start::read(config_path);
+        let (units, systemd_autostart) = systemd_units();
+        let mut components = components.to_vec();
+        for (d, _) in crate::session::snapshot() {
+            if !components.iter().any(|(n, _)| *n == d.name) {
+                components.push((d.name, d.exec));
+            }
+        }
+        Launchers {
+            hyprland: theirs
+                .into_iter()
+                .filter(|i| i.enabled)
+                .map(|i| (i.line, i.command))
+                .collect(),
+            ours: ours
+                .into_iter()
+                .filter(|i| i.enabled)
+                .map(|i| i.command)
+                .collect(),
+            components,
+            units,
+            systemd_autostart,
+        }
+    }
+}
+
+/// Composants de session que hyprdesk lance d'après sa configuration
+/// (`hd.component`, hypridle, cliphist) : (nom, commande).
+pub fn components_of(cfg: &crate::config::Config) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = cfg
+        .components
+        .iter()
+        .map(|c| (c.name.clone(), c.exec.clone()))
+        .collect();
+    let extra = [
+        crate::idle::component(&cfg.general.idle),
+        crate::clipboard::component(cfg.general.clipboard_history),
+    ];
+    for d in extra.into_iter().flatten() {
+        if !out.iter().any(|(n, _)| *n == d.name) {
+            out.push((d.name, d.exec));
+        }
+    }
+    out
+}
+
+/// Noms de programmes qu'une commande peut lancer : chaque mot, sans
+/// chemin, hors options, affectations et variables. Large à dessein : une
+/// commande `sh -c 'wl-paste --watch cliphist store'` lance cliphist.
+pub fn words(cmd: &str) -> Vec<String> {
+    cmd.split(|c: char| {
+        c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '\'' | '"' | '`' | ',')
+    })
+    .filter(|w| !w.is_empty() && !w.starts_with('-') && !w.contains('=') && !w.contains('$'))
+    .filter_map(|w| w.rsplit('/').next())
+    .filter(|w| !w.is_empty())
+    .map(String::from)
+    .collect()
+}
+
+/// Mots d'une ligne de commande, guillemets simples et doubles compris.
+fn shell_words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut has = false;
+    let mut quote: Option<char> = None;
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            None if c.is_whitespace() => {
+                if has {
+                    out.push(std::mem::take(&mut cur));
+                    has = false;
+                }
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                has = true;
+            }
+            Some(q) if c == q => quote = None,
+            None | Some('"') if c == '\\' => {
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                    has = true;
+                }
+            }
+            _ => {
+                cur.push(c);
+                has = true;
+            }
+        }
+    }
+    if has {
+        out.push(cur);
+    }
+    out
+}
+
+/// Programme qu'une ligne Exec lance vraiment (sans chemin), au-delà des
+/// enveloppes : `env A=1`, `nohup`, `setsid`, `exec`, `sh -c "…"`, un
+/// script d'interpréteur (`python3 veille.py`), `flatpak run <id>`,
+/// `uwsm app --`.
+pub fn main_program(exec: &str) -> Option<String> {
+    program_of(&shell_words(&crate::launch::strip_field_codes(exec)), 0)
+}
+
+fn program_of(toks: &[String], depth: u8) -> Option<String> {
+    fn skip_options(toks: &[String], i: &mut usize) {
+        while toks.get(*i).is_some_and(|t| t.starts_with('-')) {
+            *i += 1;
+        }
+    }
+    let base = |t: &str| t.rsplit('/').next().unwrap_or(t).to_string();
+    let next_is = |i: usize, w: &str| toks.get(i + 1).is_some_and(|t| t == w);
+    let mut i = 0;
+    while let Some(t) = toks.get(i) {
+        let b = base(t);
+        match b.as_str() {
+            "env" => {
+                i += 1;
+                while let Some(t) = toks
+                    .get(i)
+                    .filter(|t| t.starts_with('-') || t.contains('='))
+                {
+                    // `-u NOM`, `-C dossier` : l'option prend le mot suivant.
+                    i += if matches!(t.as_str(), "-u" | "-C" | "--unset" | "--chdir") {
+                        2
+                    } else {
+                        1
+                    };
+                }
+            }
+            "nohup" | "setsid" | "exec" => i += 1,
+            "uwsm" if next_is(i, "app") => {
+                i += 2;
+                skip_options(toks, &mut i);
+            }
+            "uwsm-app" | "app2unit" => {
+                i += 1;
+                skip_options(toks, &mut i);
+            }
+            "flatpak" if next_is(i, "run") => {
+                i += 2;
+                skip_options(toks, &mut i);
+                return toks.get(i).cloned();
+            }
+            "sh" | "bash" | "dash" | "zsh" | "fish" => {
+                i += 1;
+                while let Some(o) = toks.get(i).filter(|t| t.starts_with('-')) {
+                    // `-c`, `-lc`, `-ec` : la commande suit.
+                    if !o.starts_with("--") && o.ends_with('c') {
+                        return (depth < 4)
+                            .then(|| toks.get(i + 1))
+                            .flatten()
+                            .and_then(|s| program_of(&shell_words(s), depth + 1));
+                    }
+                    i += 1;
+                }
+            }
+            s if s.starts_with("python")
+                || matches!(s, "perl" | "ruby" | "node" | "lua" | "gjs") =>
+            {
+                i += 1;
+                skip_options(toks, &mut i);
+            }
+            _ => return Some(b),
+        }
+    }
+    None
+}
+
+/// Lecture de `systemctl --user show --property=Id,ActiveState,UnitFileState,ExecStart …` :
+/// services actifs, en démarrage ou activés, avec leurs lignes de commande,
+/// et si `xdg-desktop-autostart.target` est active.
+pub fn parse_units(out: &str) -> (Vec<(String, String)>, bool) {
+    let mut units = Vec::new();
+    let mut target = false;
+    for block in out.split("\n\n") {
+        let (mut id, mut active, mut file, mut exec) = ("", "", "", "");
+        for l in block.lines() {
+            match l.split_once('=') {
+                Some(("Id", v)) => id = v,
+                Some(("ActiveState", v)) => active = v,
+                Some(("UnitFileState", v)) => file = v,
+                Some(("ExecStart", v)) => exec = v,
+                _ => {}
+            }
+        }
+        let live = matches!(active, "active" | "activating" | "reloading");
+        if id == AUTOSTART_TARGET {
+            target |= live;
+            continue;
+        }
+        // Un service nommé deux fois (chargé et activé) ne compte qu'une fois.
+        if id.is_empty() || !(live || file == "enabled") || units.iter().any(|(u, _)| u == id) {
+            continue;
+        }
+        let argv: Vec<&str> = exec
+            .split("argv[]=")
+            .skip(1)
+            .map(|s| s.split(" ;").next().unwrap_or("").trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !argv.is_empty() {
+            units.push((id.to_string(), argv.join(" ; ")));
+        }
+    }
+    (units, target)
+}
+
+/// Services activés d'après `systemctl --user list-unit-files --state=enabled
+/// --no-legend --plain` : un service activé arrêté (oneshot déjà passé,
+/// `xdg-user-dirs.service`) n'est plus chargé, donc absent de `show '*.service'`.
+/// Les gabarits (`x@.service`) sont laissés.
+pub fn enabled_units(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|u| u.ends_with(".service") && !u.contains("@."))
+        .map(String::from)
+        .collect()
+}
+
+/// Services systemd de l'utilisateur ([`parse_units`]) ; rien sans systemd.
+fn systemd_units() -> (Vec<(String, String)>, bool) {
+    let run = |args: &[&str]| {
+        std::process::Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    let enabled = enabled_units(&run(&[
+        "list-unit-files",
+        "--type=service",
+        "--state=enabled",
+        "--no-legend",
+        "--plain",
+    ]));
+    let mut args = vec![
+        "show",
+        "--property=Id,ActiveState,UnitFileState,ExecStart",
+        "*.service",
+        AUTOSTART_TARGET,
+    ];
+    args.extend(enabled.iter().map(String::as_str));
+    parse_units(&run(&args))
+}
+
+/// Sort d'une entrée : une entrée retenue par la spécification (`Run`) est
+/// sautée si un autre lanceur tient son programme, « déjà en cours » s'il
+/// tourne.
+pub fn decide(
+    status: Status,
+    program: Option<&str>,
+    launchers: &Launchers,
+    running: impl Fn(&str) -> bool,
+) -> Status {
+    let Some(p) = program.filter(|_| status == Status::Run) else {
+        return status;
+    };
+    if let Some(o) = launchers.origin(p) {
+        Status::Skipped(o)
+    } else if running(p) {
+        Status::Running
+    } else {
+        Status::Run
+    }
+}
+
+/// Pourquoi une entrée est sautée, dans la langue de l'interface.
+pub fn reason(o: &Origin) -> String {
+    use crate::i18n::tr;
+    match o {
+        Origin::SystemdAutostart => {
+            tr("systemd lance déjà le démarrage XDG (xdg-desktop-autostart.target)").to_string()
+        }
+        Origin::Hyprdesk(f) => {
+            crate::tr!("hyprdesk sert déjà ce service : {f}", f = tr(f)).to_string()
+        }
+        Origin::Hyprland(l) => crate::tr!("lancée par hyprland.lua, ligne {l}", l = l).to_string(),
+        Origin::Ours => tr("lancée par hyprdesk (autostart.lua)").to_string(),
+        Origin::Component(n) => {
+            crate::tr!("lancée par hyprdesk (composant {n})", n = n).to_string()
+        }
+        Origin::Systemd(u) => crate::tr!("lancée par systemd ({u})", u = u).to_string(),
+    }
+}
+
+/// État d'une entrée pour Réglages et doctor ; `on` : réglage actif (sinon,
+/// ce qu'il ferait).
+pub fn state_label(s: &Status, on: bool) -> String {
+    use crate::i18n::tr;
+    match s {
+        Status::Run if on => tr("lancée au démarrage").to_string(),
+        Status::Run => tr("serait lancée").to_string(),
+        Status::Running => tr("déjà en cours").to_string(),
+        Status::Disabled => tr("désactivée").to_string(),
+        Status::OtherDesktop => tr("réservée à un autre bureau").to_string(),
+        Status::Missing => tr("programme absent").to_string(),
+        Status::Skipped(o) => crate::tr!("sautée : {why}", why = reason(o)).to_string(),
+    }
+}
+
+/// Section « Démarrage automatique XDG » de `hyprdesk doctor` : ce qui est
+/// lancé, ce qui est sauté et pourquoi ; coupé, ce qu'il ferait.
+pub fn rapport(on: bool, entries: &[Entry]) -> String {
+    use crate::i18n::tr;
+    let mut s = tr("Démarrage automatique XDG").to_string();
+    if !on {
+        s += &format!(
+            "\n  · {}",
+            tr(
+                "coupé (choix explicite) ; activé, il ferait ceci — hyprdesk config unset autostart pour le défaut"
+            )
+        );
+    }
+    let mut aside = 0;
+    for e in entries {
+        let mark = match &e.status {
+            Status::Run if on => "✓",
+            Status::Run | Status::Running | Status::Skipped(_) => "·",
+            _ => {
+                aside += 1;
+                continue;
+            }
+        };
+        s += &format!("\n  {mark} {} — {}", e.name, state_label(&e.status, on));
+    }
+    if aside > 0 {
+        s += &format!(
+            "\n  · {}",
+            crate::tr!(
+                "{n} autre(s) écartée(s) par la spécification (désactivée, autre bureau, programme absent)",
+                n = aside
+            )
+        );
+    }
+    if entries.is_empty() {
+        s += &format!("\n  · {}", tr("aucune entrée"));
+    }
+    s
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,8 +579,15 @@ fn running_in(procs: &[crate::procfs::Proc], program: &str) -> bool {
     })
 }
 
-/// Entrées d'autostart, l'utilisateur masquant le système, triées par nom.
+/// Entrées d'autostart, l'utilisateur masquant le système, triées par nom ;
+/// les doublons d'après la configuration par défaut et les composants en
+/// route dans ce processus.
 pub fn entries() -> Vec<Entry> {
+    entries_with(&Launchers::read(&crate::config::default_path(), &[]))
+}
+
+/// [`entries`] jugées contre `launchers`.
+pub fn entries_with(launchers: &Launchers) -> Vec<Entry> {
     let desktops = current_desktops();
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -185,14 +611,11 @@ pub fn entries() -> Vec<Entry> {
             let Ok(src) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let Some((e, mut status)) = classify(&src, &desktops) else {
+            let Some((e, status)) = classify(&src, &desktops) else {
                 continue;
             };
-            if status == Status::Run
-                && crate::launch::exec_program(&e.exec).is_some_and(|p| running(&p))
-            {
-                status = Status::Running;
-            }
+            let program = main_program(&e.exec);
+            let status = decide(status, program.as_deref(), launchers, running);
             out.push(Entry {
                 name: if e.name.is_empty() {
                     id.clone()
@@ -236,15 +659,35 @@ fn marker() -> PathBuf {
         .join("hyprdesk-autostart.done")
 }
 
-/// Lance les entrées retenues, une fois par session ; noms lancés.
-pub fn launch_all(terminal: &str) -> Vec<String> {
+/// Lance les entrées retenues, une fois par session ; noms lancés. Les
+/// doublons se jugent sur hyprland.lua et autostart.lua à côté de
+/// `config_path`, les `components` de hyprdesk et les services systemd ;
+/// chaque entrée sautée est dite au journal avec sa raison.
+pub fn launch_all(
+    terminal: &str,
+    config_path: &Path,
+    components: &[(String, String)],
+) -> Vec<String> {
     let m = marker();
     if m.exists() {
         return Vec::new();
     }
     let _ = std::fs::write(&m, "");
     let mut launched = Vec::new();
-    for e in entries().into_iter().filter(|e| e.status == Status::Run) {
+    let all = entries_with(&Launchers::read(config_path, components));
+    for e in &all {
+        if let Status::Skipped(o) = &e.status {
+            tracing::info!(
+                "{}",
+                crate::tr!(
+                    "démarrage automatique : « {n} » sautée, {why}",
+                    n = e.name.clone(),
+                    why = reason(o)
+                )
+            );
+        }
+    }
+    for e in all.into_iter().filter(|e| e.status == Status::Run) {
         let cmd = if e.terminal {
             crate::launch::in_terminal(terminal, &e.exec)
         } else {
@@ -379,6 +822,255 @@ mod tests {
         for e in entries() {
             println!("{:?}\t{}\t{}", e.status, e.id, e.exec);
         }
+    }
+
+    #[test]
+    fn programme_d_une_entree() {
+        let p = |e: &str| main_program(e);
+        assert_eq!(p("nm-applet").as_deref(), Some("nm-applet"));
+        assert_eq!(
+            p("/usr/bin/nm-applet --indicator %u").as_deref(),
+            Some("nm-applet")
+        );
+        assert_eq!(
+            p("env GDK_BACKEND=x11 -u X blueman-applet").as_deref(),
+            Some("blueman-applet")
+        );
+        assert_eq!(
+            p("sh -c \"exec copyq --start-server\"").as_deref(),
+            Some("copyq")
+        );
+        assert_eq!(
+            p("bash -lc 'sleep 3 && nm-applet'").as_deref(),
+            Some("sleep")
+        );
+        assert_eq!(
+            p("python3 -u /home/j/bin/veille.py --x").as_deref(),
+            Some("veille.py")
+        );
+        assert_eq!(
+            p("sh /home/j/bin/demarre.sh").as_deref(),
+            Some("demarre.sh")
+        );
+        assert_eq!(
+            p("flatpak run --branch=stable com.example.App --minimized").as_deref(),
+            Some("com.example.App")
+        );
+        assert_eq!(
+            p("uwsm app -- blueman-applet").as_deref(),
+            Some("blueman-applet")
+        );
+        assert_eq!(
+            p("nohup setsid wl-clip-persist --clipboard regular").as_deref(),
+            Some("wl-clip-persist")
+        );
+        assert_eq!(p("env"), None);
+        assert_eq!(p("sh -c"), None);
+    }
+
+    #[test]
+    fn mots_d_une_commande() {
+        let w = words("sh -c 'wl-paste --type text --watch cliphist store'");
+        assert!(
+            w.contains(&"cliphist".to_string()) && w.contains(&"wl-paste".to_string()),
+            "{w:?}"
+        );
+        assert!(!w.iter().any(|x| x.starts_with('-')), "{w:?}");
+        let w = words("env A=1 /usr/bin/nm-applet --indicator; $HOME/x");
+        assert_eq!(w, vec!["env".to_string(), "nm-applet".to_string()]);
+        assert!(
+            words("/usr/lib/at-spi-bus-launcher ; /bin/true")
+                .contains(&"at-spi-bus-launcher".to_string())
+        );
+    }
+
+    const SHOW: &str = "Id=xdg-desktop-autostart.target\nActiveState=inactive\nUnitFileState=static\n\n\
+Id=at-spi-dbus-bus.service\nActiveState=active\nUnitFileState=static\nExecStart={ path=/usr/lib/at-spi-bus-launcher ; argv[]=/usr/lib/at-spi-bus-launcher ; ignore_errors=no ; start_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n\n\
+Id=xdg-user-dirs.service\nActiveState=inactive\nUnitFileState=enabled\nExecStart={ path=/usr/bin/xdg-user-dirs-update ; argv[]=/usr/bin/xdg-user-dirs-update ; ignore_errors=no }\n\n\
+Id=blueman-applet.service\nActiveState=inactive\nUnitFileState=static\nExecStart={ path=/usr/bin/blueman-applet ; argv[]=/usr/bin/blueman-applet ; ignore_errors=no }\n\n\
+Id=deux.service\nActiveState=activating\nUnitFileState=disabled\nExecStart={ path=/bin/sh ; argv[]=/bin/sh -c exec nm-applet ; ignore_errors=no } ; { path=/usr/bin/b ; argv[]=/usr/bin/b --x ; ignore_errors=no }\n\n\
+Id=sans-exec.service\nActiveState=active\nUnitFileState=static\n";
+
+    #[test]
+    fn services_systemd_lus() {
+        let (units, target) = parse_units(SHOW);
+        assert!(!target);
+        let ids: Vec<&str> = units.iter().map(|(u, _)| u.as_str()).collect();
+        // actif, activé (même arrêté), en démarrage ; pas un statique arrêté
+        assert_eq!(
+            ids,
+            vec![
+                "at-spi-dbus-bus.service",
+                "xdg-user-dirs.service",
+                "deux.service"
+            ]
+        );
+        assert_eq!(units[2].1, "/bin/sh -c exec nm-applet ; /usr/bin/b --x");
+        let actif = SHOW.replacen("ActiveState=inactive", "ActiveState=active", 1);
+        assert!(parse_units(&actif).1, "xdg-desktop-autostart.target active");
+        assert_eq!(parse_units(""), (Vec::new(), false));
+        let deux = format!(
+            "{SHOW}\n\nId=xdg-user-dirs.service\nActiveState=inactive\nUnitFileState=enabled\nExecStart={{ path=/x ; argv[]=/x ; }}\n"
+        );
+        assert_eq!(parse_units(&deux).0.len(), 3, "nommé deux fois");
+        assert_eq!(
+            enabled_units(
+                "hyprdesk.service                        enabled enabled\nxdg-user-dirs.service enabled enabled\ngetty@.service enabled enabled\nx.socket enabled enabled\n"
+            ),
+            vec![
+                "hyprdesk.service".to_string(),
+                "xdg-user-dirs.service".to_string()
+            ]
+        );
+    }
+
+    fn lanceurs() -> Launchers {
+        Launchers {
+            hyprland: vec![
+                (51, "sh -c 'systemctl --user start hyprdesk.service'".into()),
+                (56, "nm-applet --indicator".into()),
+            ],
+            ours: vec!["blueman-applet".into()],
+            components: vec![("clipboard".into(), "wl-paste --watch cliphist store".into())],
+            units: parse_units(SHOW).0,
+            systemd_autostart: false,
+        }
+    }
+
+    #[test]
+    fn doublons_et_leur_raison() {
+        let l = lanceurs();
+        assert_eq!(l.origin("nm-applet"), Some(Origin::Hyprland(57)));
+        assert_eq!(l.origin("blueman-applet"), Some(Origin::Ours));
+        assert_eq!(
+            l.origin("cliphist"),
+            Some(Origin::Component("clipboard".into()))
+        );
+        assert_eq!(
+            l.origin("xdg-user-dirs-update"),
+            Some(Origin::Systemd("xdg-user-dirs.service".into()))
+        );
+        assert_eq!(l.origin("mako"), Some(Origin::Hyprdesk("Notifications")));
+        assert_eq!(l.origin("copyq"), None);
+        // systemd lance lui-même le démarrage XDG : tout est sauté
+        let s = Launchers {
+            systemd_autostart: true,
+            ..Launchers::default()
+        };
+        assert_eq!(s.origin("copyq"), Some(Origin::SystemdAutostart));
+        assert!(Launchers::default().origin("copyq").is_none());
+    }
+
+    #[test]
+    fn decision_d_une_entree() {
+        let l = lanceurs();
+        let off = |_: &str| false;
+        assert_eq!(decide(Status::Run, Some("copyq"), &l, off), Status::Run);
+        assert_eq!(
+            decide(Status::Run, Some("nm-applet"), &l, |_| true),
+            Status::Skipped(Origin::Hyprland(57)),
+            "le lanceur se dit avant « déjà en cours »"
+        );
+        assert_eq!(
+            decide(Status::Run, Some("copyq"), &l, |p| p == "copyq"),
+            Status::Running
+        );
+        // la spécification d'abord : une entrée désactivée le reste
+        assert_eq!(
+            decide(Status::Disabled, Some("nm-applet"), &l, off),
+            Status::Disabled
+        );
+        assert_eq!(
+            decide(Status::OtherDesktop, Some("mako"), &l, off),
+            Status::OtherDesktop
+        );
+        assert_eq!(decide(Status::Run, None, &l, off), Status::Run);
+    }
+
+    fn entree(name: &str, status: Status) -> Entry {
+        Entry {
+            id: name.to_lowercase(),
+            name: name.into(),
+            exec: name.to_lowercase(),
+            terminal: false,
+            path: PathBuf::from(format!("/etc/xdg/autostart/{name}.desktop")),
+            user: false,
+            status,
+        }
+    }
+
+    #[test]
+    fn section_du_doctor() {
+        let list = [
+            entree("CopyQ", Status::Run),
+            entree(
+                "NetworkManager Applet",
+                Status::Skipped(Origin::Hyprland(57)),
+            ),
+            entree(
+                "User folders update",
+                Status::Skipped(Origin::Systemd("xdg-user-dirs.service".into())),
+            ),
+            entree("Plasma", Status::OtherDesktop),
+            entree("Morghulis", Status::Missing),
+        ];
+        let r = rapport(true, &list);
+        let l: Vec<&str> = r.lines().collect();
+        assert_eq!(l.len(), 5, "{r}");
+        assert!(l[1].starts_with("  ✓ CopyQ — "), "{r}");
+        assert!(
+            l[2].starts_with("  · NetworkManager Applet — ")
+                && l[2].contains("hyprland.lua")
+                && l[2].contains("57"),
+            "{r}"
+        );
+        assert!(l[3].contains("xdg-user-dirs.service"), "{r}");
+        assert!(l[4].starts_with("  · 2 "), "{r}");
+        // coupé : ce qu'il ferait, sans ✓
+        let r = rapport(false, &list);
+        let l: Vec<&str> = r.lines().collect();
+        assert_eq!(l.len(), 6, "{r}");
+        assert!(l[1].contains("autostart"), "{r}");
+        assert!(l[2].starts_with("  · CopyQ — "), "{r}");
+        assert!(!r.contains('✓'), "{r}");
+        assert_eq!(rapport(true, &[]).lines().count(), 2);
+    }
+
+    #[test]
+    fn actif_par_defaut_choix_explicite_garde() {
+        assert!(crate::config::Config::default().general.autostart);
+        let d = std::env::temp_dir().join(format!("hd-autostart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let config = d.join("hyprdesk.lua");
+        // sans clé (installation neuve ou existante sans choix) : actif
+        let mut cfg = crate::config::Config::default();
+        cfg.keys_settings.insert("tour_seen".into());
+        cfg.general.tour_seen = true;
+        crate::settings::Settings::from_config(&cfg)
+            .save_versioned(&config, crate::storage::revision())
+            .unwrap();
+        assert!(
+            crate::config::lua::load_settings_only(&config)
+                .unwrap()
+                .general
+                .autostart
+        );
+        // `autostart = false` écrit : gardé
+        cfg.keys_settings.insert("autostart".into());
+        cfg.general.autostart = false;
+        crate::settings::Settings::from_config(&cfg)
+            .save_versioned(&config, crate::storage::revision())
+            .unwrap();
+        let written = std::fs::read_to_string(crate::config::lua::settings_path(&config)).unwrap();
+        assert!(written.contains("autostart = false"), "{written}");
+        assert!(
+            !crate::config::lua::load_settings_only(&config)
+                .unwrap()
+                .general
+                .autostart
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -834,7 +834,7 @@ impl App {
             ),
         );
         col = col.push(
-            text("Lance une fois par session les applications de ~/.config/autostart et /etc/xdg/autostart, sauf celles qui tournent déjà. À laisser coupé si hyprland.lua les lance déjà.")
+            text("Lance une fois par session les applications de ~/.config/autostart et /etc/xdg/autostart, sauf celles qui tournent déjà. Celles que hyprland.lua, hyprdesk ou un service systemd lancent déjà sont sautées, avec la raison.")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
@@ -842,13 +842,13 @@ impl App {
         if self.advanced() || g.autostart {
             for e in crate::autostart::entries_cached() {
                 use crate::autostart::Status;
-                let (state, toggle) = match e.status {
-                    Status::Run => (crate::i18n::tr("lancée au démarrage"), Some(false)),
-                    Status::Running => (crate::i18n::tr("déjà en cours"), Some(false)),
-                    Status::Disabled => (crate::i18n::tr("désactivée"), Some(true)),
-                    Status::OtherDesktop => (crate::i18n::tr("réservée à un autre bureau"), None),
-                    Status::Missing => (crate::i18n::tr("programme absent"), None),
+                // Sautée (MLG-422) : un autre lanceur la tient, la raison le dit.
+                let toggle = match e.status {
+                    Status::Run | Status::Running => Some(false),
+                    Status::Disabled => Some(true),
+                    Status::OtherDesktop | Status::Missing | Status::Skipped(_) => None,
                 };
+                let state = crate::autostart::state_label(&e.status, g.autostart);
                 let mut line = row![
                     column![
                         text(e.name.clone())

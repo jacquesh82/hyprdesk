@@ -471,7 +471,7 @@ pub static KEYS: &[Key] = keys![
         |c| on_off(c.general.index_autostart),
         |s, v, c| { s.index_autostart = Some(parse_bool(v)?); Ok(()) },
         |s| s.index_autostart = None;
-    "autostart", "desktop", "on | off — lancer les applications de ~/.config/autostart et /etc/xdg/autostart (une fois par session)",
+    "autostart", "desktop", "on | off — lancer les applications de ~/.config/autostart et /etc/xdg/autostart (une fois par session, sans doublon ; on par défaut)",
         |c| on_off(c.general.autostart),
         |s, v, c| { s.autostart = Some(parse_bool(v)?); Ok(()) },
         |s| s.autostart = None;

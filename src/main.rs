@@ -2061,6 +2061,18 @@ fn main() -> ExitCode {
                 })
                 .unwrap_or_default();
             println!("\n{}", block_on(hyprdesk::fdo_services::rapport(fdo)));
+            // démarrage XDG (MLG-422) : lancées, sautées (doublons) et pourquoi
+            if let Ok(c) = config::lua::load_settings_only(&config_path) {
+                let launchers = hyprdesk::autostart::Launchers::read(
+                    &config_path,
+                    &hyprdesk::autostart::components_of(&c),
+                );
+                let entries = hyprdesk::autostart::entries_with(&launchers);
+                println!(
+                    "\n{}",
+                    hyprdesk::autostart::rapport(c.general.autostart, &entries)
+                );
+            }
             // installation (MLG-423) : mode retenu, écran de connexion, session
             let mode = config::lua::load_settings_only(&config_path)
                 .map(|c| c.general.install_mode)

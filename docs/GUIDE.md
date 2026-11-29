@@ -631,7 +631,11 @@ and no second floating dock is created on these screens.
 - **Autostart** lists programs managed by hyprdesk, eligible entries in the
   `hl.on("hyprland.start", …)` block of `hyprland.lua`, and XDG autostart
   entries. hyprdesk-managed entries go in `autostart.lua`, loaded with
-  `require("autostart")`. Use **Run** to try a command.
+  `require("autostart")`. Use **Run** to try a command. XDG entries are
+  started once per session by default; one that `hyprland.lua`, hyprdesk or
+  a systemd user service already starts is shown as skipped, with the
+  reason (also in `hyprdesk doctor`). `hyprdesk config set autostart off`
+  turns it off for good.
 - **Screen colours** adjusts brightness, contrast, gamma, and individual color
   channels. It accepts ArgyllCMS `.cal` curves and passes `.icc` or `.icm`
   profiles to Hyprland via `monitors.lua`. Run `hyprdesk color-test` for a
