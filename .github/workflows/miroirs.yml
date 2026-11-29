@@ -1,0 +1,82 @@
+# Miroirs publics des applications autonomes (scripts/miroir.sh) : HyprTerm
+# vers jacquesh82/hyprterm, HyprFiles vers jacquesh82/hyprfiles. Chaque push
+# sur main qui touche leurs fichiers les synchronise : un commit dans le
+# miroir, qui cite le commit de hyprdesk. hyprdesk fait foi ; les miroirs ne
+# reçoivent rien d'autre.
+#
+# Authentification : une clé de déploiement en écriture par miroir, sa partie
+# privée dans le secret MIROIR_HYPRTERM_KEY ou MIROIR_HYPRFILES_KEY de
+# hyprdesk. Rien d'autre n'est accessible avec.
+name: Miroirs
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/hyprdesk-term/**'
+      - 'crates/hyprterm-*/**'
+      - 'crates/hyprdesk-scout/**'
+      - 'crates/hyprdesk-theme-client/**'
+      - 'crates/hyprdesk-i18n/**'
+      - 'assets/fonts/mindlog/**'
+      - 'assets/fonts/mindlog-terminal/**'
+      - 'locales/en.toml'
+      - 'packaging/hyprterm/**'
+      - 'packaging/hyprfiles/**'
+      - 'packaging/miroirs/**'
+      - 'docs/hyprterm/**'
+      - 'docs/hyprfiles/**'
+      - 'vendor/iced_wgpu/**'
+      - 'vendor/iced_graphics/**'
+      - 'vendor/iced_tiny_skia/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'LICENSE'
+      - 'scripts/miroir.sh'
+      - '.github/workflows/miroirs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Une synchronisation à la fois par miroir : la suivante part de l'état
+# laissé par la précédente.
+concurrency:
+  group: miroirs
+  cancel-in-progress: false
+
+jobs:
+  miroir:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nom: hyprterm
+            secret: MIROIR_HYPRTERM_KEY
+          - nom: hyprfiles
+            secret: MIROIR_HYPRFILES_KEY
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # Le journal du miroir cite les commits depuis la dernière synchro.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branche, figée ici)
+        with:
+          toolchain: 1.99.1
+      - name: Synchroniser
+        env:
+          KEY: ${{ secrets[matrix.secret] }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::secret ${{ matrix.secret }} absent : ${{ matrix.nom }} non synchronisé"
+            exit 0
+          fi
+          umask 077
+          key="$RUNNER_TEMP/cle"
+          printf '%s\n' "$KEY" > "$key"
+          # Clé d'hôte publiée par GitHub (docs « GitHub's SSH key fingerprints »).
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          export GIT_AUTHOR_NAME="hyprdesk-miroir" GIT_AUTHOR_EMAIL="hyprdesk-miroir@users.noreply.github.com"
+          bash scripts/miroir.sh --push "${{ matrix.nom }}"

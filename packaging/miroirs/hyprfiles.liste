@@ -1,0 +1,15 @@
+# Miroir public de HyprFiles (scripts/miroir.sh) : ce qui part de hyprdesk
+# vers github.com/jacquesh82/hyprfiles, aux mêmes chemins. Clés : voir
+# hyprterm.liste.
+depot   jacquesh82/hyprfiles
+paquet  hyprdesk-scout
+membre  crates/hyprdesk-scout
+membre  crates/hyprdesk-theme-client
+patch   iced_wgpu
+patch   iced_graphics
+patch   iced_tiny_skia
+chemin  assets/fonts/mindlog
+chemin  packaging/hyprfiles
+chemin  docs/hyprfiles
+chemin  LICENSE
+modele  hyprfiles

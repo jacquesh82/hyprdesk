@@ -1,0 +1,40 @@
+# Build this file from a hyprdesk (or hyprterm mirror) checkout, or pass
+# HYPRTERM_SOURCE to makepkg.
+pkgname=hyprdesk-term
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="HyprTerm, an iced terminal emulator with kitty's engine"
+arch=('x86_64' 'aarch64')
+url='https://github.com/jacquesh82/hyprterm'
+license=('GPL-3.0-only' 'OFL-1.1')
+depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'fontconfig' 'vulkan-icd-loader')
+makedepends=('cargo' 'git')
+optdepends=('kitty-terminfo: kitty protocols (TERM=xterm-kitty)'
+            'vulkan-driver: WGPU Vulkan renderer'
+            'libglvnd: EGL fallback'
+            'xdg-utils: open links')
+provides=('hyprterm')
+conflicts=('hyprdesk' 'hyprterm')
+
+_source="${HYPRTERM_SOURCE:-$startdir/../..}"
+
+prepare() {
+    cd "$_source"
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+    cd "$_source"
+    cargo build --frozen --release -p hyprdesk-term --target-dir "$srcdir/target"
+}
+
+check() {
+    cd "$_source"
+    cargo test --frozen --release -p hyprdesk-term -p hyprterm-vt -p hyprterm-view --target-dir "$srcdir/target"
+}
+
+package() {
+    cd "$_source"
+    bash packaging/hyprterm/install.sh --prefix "$pkgdir/usr" --binary "$srcdir/target/release/hyprdesk-term"
+    install -Dm644 -t "$pkgdir/usr/share/doc/hyprdesk-term/" docs/hyprterm/*.md
+}

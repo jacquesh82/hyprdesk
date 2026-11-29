@@ -46,6 +46,14 @@ and this project adheres to
   folder, closing a terminal with a running program asks first, and a
   right-click menu copies, pastes, opens links and splits. Shortcuts are
   kitty's and gnome-terminal's (`docs/hyprterm/README.md`).
+- **Public mirrors of HyprFiles and HyprTerm**:
+  [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) and
+  [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm), each a
+  standalone workspace that builds alone, with its packaging (install
+  script, PKGBUILD), CI and releases on tags. hyprdesk stays the source of
+  truth: `scripts/miroir.sh` assembles each mirror from its manifest
+  (`packaging/miroirs/*.liste`) and the `Miroirs` workflow syncs it on every
+  push to `main` that touches it, one commit citing the hyprdesk commit.
 - **Open a terminal** (MLG-454): `SUPER + Return` (`keys.terminal`) runs the
   new `hyprdesk term`, the terminal chosen in Settings → Applications.
 - **Your own shortcuts** (MLG-445): Settings → Shortcuts gets an **Add a

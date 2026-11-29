@@ -30,7 +30,7 @@ Hyprland checks every write, and any change can be rolled back.
 
 ![hyprdesk desktop with a top bar, app shortcuts, clock, calendar, system widgets, and a dock](assets/screenshots/desktop.png)
 
-Hyprdesk includes [HyprFiles](docs/hyprfiles/README.md), its native Rust and Iced file manager. Install `hyprdesk-scout` on its own or with Hyprdesk.
+Hyprdesk includes [HyprFiles](docs/hyprfiles/README.md), its native Rust and Iced file manager, and [HyprTerm](docs/hyprterm/README.md), its terminal with kitty's engine. Both install on their own or with Hyprdesk, and each has a public mirror: [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) and [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm).
 
 ## Highlights
 
@@ -266,6 +266,19 @@ packages `hyprdesk-scout` without the desktop: `makepkg -si` in that folder
 on Arch, or `bash packaging/hyprfiles/install.sh` after
 `cargo build --release --locked -p hyprdesk-scout` for `~/.local/bin`. The
 hyprdesk package already includes it, so the two never install side by side.
+
+**HyprTerm alone.** [`packaging/hyprterm/`](packaging/hyprterm/) does the
+same for `hyprdesk-term` and its `hyprterm` link (`makepkg -si`, or
+`bash packaging/hyprterm/install.sh` after
+`cargo build --release --locked -p hyprdesk-term`).
+
+**Public mirrors.** HyprFiles and HyprTerm each have their own repository,
+[jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) and
+[jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm), with their
+packaging, CI and releases. This repository stays the source of truth: every
+push to `main` touching them is synced by `scripts/miroir.sh`
+(`.github/workflows/miroirs.yml`, manifests in `packaging/miroirs/`), one
+commit per sync citing the hyprdesk commit. Issues and pull requests go here.
 
 **Other components alone** (MLG-461). Four more binaries run without the
 hyprdesk daemon, each with its own `install.sh` and `uninstall.sh` in

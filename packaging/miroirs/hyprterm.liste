@@ -1,0 +1,27 @@
+# Miroir public de HyprTerm (scripts/miroir.sh) : ce qui part de hyprdesk
+# vers github.com/jacquesh82/hyprterm, aux mêmes chemins.
+#
+#   depot    dépôt GitHub du miroir
+#   paquet   crate du binaire (default-members, PKGBUILD)
+#   membre   crate de l'espace de travail du miroir
+#   patch    correctif [patch.crates-io] repris de hyprdesk (vendor/<nom>)
+#   chemin   fichier ou dossier copié tel quel
+#   modele   dossier de packaging/miroirs/ posé à la racine (README, CI)
+depot   jacquesh82/hyprterm
+paquet  hyprdesk-term
+membre  crates/hyprdesk-term
+membre  crates/hyprterm-vt
+membre  crates/hyprterm-pty
+membre  crates/hyprterm-view
+membre  crates/hyprdesk-theme-client
+membre  crates/hyprdesk-i18n
+patch   iced_wgpu
+patch   iced_graphics
+patch   iced_tiny_skia
+chemin  assets/fonts/mindlog-terminal
+chemin  assets/fonts/mindlog
+chemin  locales/en.toml
+chemin  packaging/hyprterm
+chemin  docs/hyprterm
+chemin  LICENSE
+modele  hyprterm
