@@ -123,6 +123,10 @@ celles de hyprdesk : une vraie fenêtre rattachée à l'application, avec
 filtres par type, panneau d'aperçu rétractable, Espace pour le Coup d'œil et
 `CTRL + F` pour chercher dans l'index.
 
+| ![Coup d'œil sur une page HTML rendue comme dans un navigateur, image et feuille de style comprises, avec les boutons Source, Afficher dans le dossier, Ouvrir avec et Ouvrir](assets/screenshots/quick-look-web-page.png) | ![Coup d'œil lisant une vidéo, avec barre de position, temps écoulé et volume](assets/screenshots/quick-look-video.png) |
+| --- | --- |
+| ![Coup d'œil sur un dossier : une barre par catégorie de fichiers (images, vidéos, documents, code) et ses plus gros sous-dossiers](assets/screenshots/quick-look-folder.png) | ![Boîte Ouvrir de hyprdesk pour Firefox : barre latérale, liste filtrée sur les images, panneau d'aperçu, boutons Coup d'œil et Recherche](assets/screenshots/file-dialog-open.png) |
+
 ### Fenêtres et menus, à la façon de macOS
 
 L'**Exposé** (`CTRL + Bas`) range les fenêtres du workspace en vignettes.
@@ -132,6 +136,9 @@ global** pour celles qui en publient un (automatique quand le focus ne suit
 pas la souris). **Emoji et symboles** s'ouvre par `SUPER + CTRL + Espace`,
 et le **Texte en direct** (`CTRL + Impr`) copie le texte d'une zone de
 l'écran (OCR).
+
+| ![Exposé : les six fenêtres du workspace 1 en vignettes sous la rangée des workspaces, avec un filtre par titre ou application](assets/screenshots/expose.png) | ![Emoji et symboles : une recherche « main » liste les emoji de mains, avec les teintes de peau de celui qui est choisi](assets/screenshots/emoji-symbols.png) |
+| --- | --- |
 
 ### freedesktop, servi par hyprdesk
 
@@ -146,6 +153,9 @@ barre pendant le partage), **raccourcis globaux** des applications,
 notifications, la zone de notification et l'agent polkit sont aussi ceux de
 hyprdesk.
 
+| ![Dialogue d'impression d'un PDF : imprimante, pages, copies, recto verso, orientation, format du papier, couleur et pages par feuille, avec l'aperçu de la feuille](assets/screenshots/print-dialog.png) | ![Un navigateur demande d'ajouter le lanceur d'une application web : icône, nom modifiable, adresse, boutons Annuler et Ajouter](assets/screenshots/add-launcher.png) |
+| --- | --- |
+
 ### Et aussi
 
 **Sauvegarde** de votre home par restic, vers un disque ou un dossier, avec
@@ -153,6 +163,8 @@ un module de barre et la restauration depuis les Réglages. **Continuité avec
 le téléphone** par KDE Connect : batterie dans la barre, sonnerie,
 presse-papiers, envoi d'un fichier depuis le Coup d'œil. Les **permissions**
 accordées aux applications se relisent et se retirent dans les Réglages.
+
+![Réglages → Sauvegarde : dernière copie il y a 12 minutes, boutons Sauvegarder maintenant et Parcourir les copies, un disque externe pour destination et une copie toutes les heures](assets/screenshots/settings-backup.png)
 
 ### Connexion, verrouillage et trousseau
 
@@ -248,11 +260,51 @@ administrateur passent par votre agent polkit. Hors Wayland, ou avec
 démarrage, un assistant visuel passe en revue écrans, clavier, thème, barre
 et applications par défaut.
 
+### Paquets
+
 | Distribution | Paquet de la release 0.2.1 |
 | --- | --- |
 | Debian, Ubuntu (amd64) | [hyprdesk_0.2.1-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk_0.2.1-1_amd64.deb) |
 | Fedora, openSUSE (x86_64) | [hyprdesk-0.2.1-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk-0.2.1-1.x86_64.rpm) |
-| Arch Linux (x86_64) | [hyprdesk-0.2.1-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk-0.2.1-1-x86_64.pkg.tar.zst), ou le [paquet AUR](https://aur.archlinux.org/packages/hyprdesk) |
+| Arch Linux (x86_64) | [hyprdesk-0.2.1-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk-0.2.1-1-x86_64.pkg.tar.zst) |
+
+Chaque release porte aussi `SHA256SUMS`, sa signature Sigstore et une
+nomenclature CycloneDX (`hyprdesk.cdx.json`). Sur Arch,
+[`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) construit le tag de la
+release par `makepkg -si`. Il n'est pas encore sur l'AUR.
+
+**Ce qui est posé.** Le paquet pose ses binaires dans `/usr/bin`, une
+compilation du dépôt dans `~/.local/bin` : `hyprdesk` (le démon et ses
+commandes), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
+`hyprdesk-theme-engine`, `hyprdesk-portal` (les portails freedesktop) et
+`hyprdesk-scout`, le gestionnaire de fichiers HyprFiles, avec son lien
+`hyprfiles`. Le paquet 0.2.1 porte les cinq premiers ; le portail et
+HyprFiles viennent avec la prochaine release, ou dès maintenant avec
+`install_nightly_build.sh`. `install.sh`, `update.sh` et `uninstall.sh` les
+traitent tous de la même façon, et le bilan d'installation vérifie chacun.
+
+**HyprFiles seul.** [`packaging/hyprfiles/`](packaging/hyprfiles/) empaquette
+`hyprdesk-scout` sans le bureau : `makepkg -si` dans ce dossier sur Arch, ou
+`bash packaging/hyprfiles/install.sh` après
+`cargo build --release --locked -p hyprdesk-scout` pour `~/.local/bin`. Le
+paquet hyprdesk l'inclut déjà : les deux ne s'installent jamais côte à côte.
+
+Les **dépendances facultatives** viennent d'une seule table,
+[`packaging/dependances.tsv`](packaging/dependances.tsv) : une ligne par
+programme, avec la fonction qu'il sert et son paquet sur chaque
+distribution.
+
+| Programme | Fonction | Arch | Debian, Ubuntu | Fedora | openSUSE |
+| --- | --- | --- | --- | --- | --- |
+| `restic` | Sauvegarde | `restic` | `restic` | `restic` | `restic` |
+| `tesseract` | Texte en direct (OCR) | `tesseract` | `tesseract-ocr` | `tesseract` | `tesseract-ocr` |
+| `soffice` | Coup d'œil des documents Office | `libreoffice-fresh` | `libreoffice-core` | `libreoffice-core` | `libreoffice` |
+
+L'installateur et `update.sh` la lisent et proposent ce qui manque
+(`--optional-deps ask|all|none`). Sur Arch, un paquet hors des dépôts
+officiels vient avec sa ligne `yay -S` ou `paru -S` quand l'un d'eux est
+installé. `hyprdesk doctor` et les listes de dépendances des paquets suivent
+la même table. Un programme absent ne coupe que sa propre fonction.
 
 ### Mettre à jour et désinstaller
 
@@ -328,7 +380,7 @@ La [référence de configuration](docs/ADVANCED.md#configuration-reference)
 | --- | --- |
 | `hyprdesk show` / `launcher-only` / `hide` | Règle le mode du bureau du workspace |
 | `hyprdesk settings [page]` | Ouvre les Réglages, ou saute à une page |
-| `hyprdesk files` / `index query <mot>` | Cherche des fichiers depuis la loupe du dock, ou au terminal |
+| `hyprdesk files` / `find` / `index query <mot>` | Ouvre HyprFiles, la recherche de fichiers, ou cherche au terminal |
 | `hyprdesk panorama [show\|hide\|preview]` | Pilote le Panorama, ou l'essaie en fenêtre |
 | `hyprdesk assistant` / `ask <titre> <texte>` | Ouvre LYRA, ou lance une conversation depuis un script |
 | `hyprdesk config get\|set\|list\|history\|reset` | Lit et change les réglages, parcourt les instantanés, revient aux valeurs par défaut |

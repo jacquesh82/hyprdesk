@@ -113,6 +113,10 @@ Every app's **Open** and **Save** dialog is hyprdesk's: a real window
 attached to the app, with type filters, a collapsible preview panel, Space
 for Quick Look, and `CTRL + F` to search the index.
 
+| ![Quick Look showing an HTML page rendered as in a browser, with its image and style sheet, and Source, Show in folder, Open With, and Open buttons](assets/screenshots/quick-look-web-page.png) | ![Quick Look playing a video, with a seek bar, elapsed time, and volume](assets/screenshots/quick-look-video.png) |
+| --- | --- |
+| ![Quick Look on a folder: a bar by file category (images, videos, documents, code) and its largest subfolders](assets/screenshots/quick-look-folder.png) | ![hyprdesk's Open dialog for Firefox: sidebar, file list filtered to images, preview panel, and Quick Look and Search buttons](assets/screenshots/file-dialog-open.png) |
+
 ### Windows and menus, the macOS way
 
 **Exposé** (`CTRL + Down`) lays the workspace's windows out as thumbnails.
@@ -121,6 +125,9 @@ The bar shows the **active app's menu**, and a **global menu** for apps that
 export one (automatic when focus doesn't follow the mouse). **Emoji &
 Symbols** opens with `SUPER + CTRL + Space`, and **Live Text**
 (`CTRL + Print`) copies the text of any screen area (OCR).
+
+| ![Exposé: the six windows of workspace 1 as thumbnails under the workspace row, with a filter by title or app](assets/screenshots/expose.png) | ![Emoji & Symbols: a search for “main” lists hand emoji, with skin tones for the selected one](assets/screenshots/emoji-symbols.png) |
+| --- | --- |
 
 ### freedesktop, served by hyprdesk
 
@@ -133,12 +140,17 @@ area; an indicator sits in the bar while you share), **global shortcuts**
 for apps, **printing** through CUPS, background apps, and wallpaper.
 Notifications, the system tray, and the polkit agent are hyprdesk's too.
 
+| ![Print dialog for a PDF: printer, pages, copies, two-sided, orientation, paper size, color, and pages per sheet, with a preview of the sheet](assets/screenshots/print-dialog.png) | ![A browser asks to add a web app launcher: icon, editable name, address, and Cancel and Add buttons](assets/screenshots/add-launcher.png) |
+| --- | --- |
+
 ### Also on board
 
 **Backup** of your home with restic, to a disk or folder, with a bar module
 and restore from Settings. **Phone continuity** through KDE Connect:
 battery in the bar, ring, clipboard, send a file from Quick Look.
 **Permissions** granted to apps can be reviewed and revoked in Settings.
+
+![Settings → Backup: last backup 12 minutes ago, Back up now and Browse backups buttons, an external disk as destination, and an hourly schedule](assets/screenshots/settings-backup.png)
 
 ### Login, lock, and keyring
 
@@ -226,11 +238,51 @@ agent. Outside Wayland, or with `--no-gui`, the same questions are asked in
 the terminal. On first launch, a visual wizard walks through screens,
 keyboard, theme, bar, and default apps.
 
-| Distribution              | 0.2.1 release package                                                                                                                                                                   |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Debian, Ubuntu (amd64)    | [hyprdesk_0.2.1-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk_0.2.1-1_amd64.deb)                                                                |
-| Fedora, openSUSE (x86_64) | [hyprdesk-0.2.1-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk-0.2.1-1.x86_64.rpm)                                                              |
-| Arch Linux (x86_64)       | [hyprdesk-0.2.1-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk-0.2.1-1-x86_64.pkg.tar.zst), or the [AUR package](https://aur.archlinux.org/packages/hyprdesk) |
+### Packages
+
+| Distribution              | 0.2.1 release package                                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Debian, Ubuntu (amd64)    | [hyprdesk_0.2.1-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk_0.2.1-1_amd64.deb)                   |
+| Fedora, openSUSE (x86_64) | [hyprdesk-0.2.1-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk-0.2.1-1.x86_64.rpm)                 |
+| Arch Linux (x86_64)       | [hyprdesk-0.2.1-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.2.1/hyprdesk-0.2.1-1-x86_64.pkg.tar.zst) |
+
+Each release also carries `SHA256SUMS`, its Sigstore signature, and a
+CycloneDX bill of materials (`hyprdesk.cdx.json`). On Arch,
+[`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) builds the release tag
+with `makepkg -si`. It is not on the AUR yet.
+
+**What gets installed.** The package puts its binaries in `/usr/bin`, a
+build of the repository in `~/.local/bin`: `hyprdesk` (the daemon and its
+commands), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
+`hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals), and
+`hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link. The
+0.2.1 package has the first five; the portal and HyprFiles come with the
+next release, or now with `install_nightly_build.sh`. `install.sh`,
+`update.sh`, and `uninstall.sh` handle them all the same way, and the
+install report checks each one.
+
+**HyprFiles alone.** [`packaging/hyprfiles/`](packaging/hyprfiles/)
+packages `hyprdesk-scout` without the desktop: `makepkg -si` in that folder
+on Arch, or `bash packaging/hyprfiles/install.sh` after
+`cargo build --release --locked -p hyprdesk-scout` for `~/.local/bin`. The
+hyprdesk package already includes it, so the two never install side by side.
+
+**Optional dependencies** come from one table,
+[`packaging/dependances.tsv`](packaging/dependances.tsv): one line per
+program, with the feature it serves and its package on each distribution.
+
+| Program     | Feature                        | Arch                | Debian, Ubuntu     | Fedora             | openSUSE        |
+| ----------- | ------------------------------ | ------------------- | ------------------ | ------------------ | --------------- |
+| `restic`    | Backup                         | `restic`            | `restic`           | `restic`           | `restic`        |
+| `tesseract` | Live Text (OCR)                | `tesseract`         | `tesseract-ocr`    | `tesseract`        | `tesseract-ocr` |
+| `soffice`   | Quick Look of office documents | `libreoffice-fresh` | `libreoffice-core` | `libreoffice-core` | `libreoffice`   |
+
+The installer and `update.sh` read it and offer what is missing
+(`--optional-deps ask|all|none`). On Arch, a package outside the official
+repositories comes with its `yay -S` or `paru -S` line when one of them is
+installed. `hyprdesk doctor`
+and the packages' dependency lists follow the same table. A missing program
+only turns off its own feature.
 
 ### Update and uninstall
 
@@ -302,7 +354,7 @@ widgets and bar modules.
 | ------------------------------------------------ | -------------------------------------------------------------- |
 | `hyprdesk show` / `launcher-only` / `hide`       | Set the workspace's desktop mode                               |
 | `hyprdesk settings [page]`                       | Open Settings, or jump to a page                               |
-| `hyprdesk files` / `index query <word>`          | Search files from the dock's loupe, or in the terminal         |
+| `hyprdesk files` / `find` / `index query <word>` | Open HyprFiles, the file search, or search in the terminal     |
 | `hyprdesk panorama [show\|hide\|preview]`        | Drive the Panorama, or try it in a window                      |
 | `hyprdesk assistant` / `ask <title> <text>`      | Open LYRA, or start a conversation from a script               |
 | `hyprdesk config get\|set\|list\|history\|reset` | Read and change settings, browse snapshots, return to defaults |
