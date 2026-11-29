@@ -10,6 +10,18 @@ and this project adheres to
 
 ### Added
 
+- **Phone continuity through KDE Connect** (MLG-375): a "Phone" bar module,
+  added once to the bar and hidden until a paired phone is reachable, shows
+  its battery (amber at 20 %, red at 10 %, unless charging); its menu rings
+  the phone ("Find my phone") and sends it the clipboard. Quick Look gets
+  "Send to …" for files (so the `:f` search too), next to the desktop's
+  "Share…". A core service (`src/kdeconnect.rs`) talks to `kdeconnectd` on
+  the session bus, followed live by signals rather than `kdeconnect-cli`, and
+  never starts it by D-Bus activation; the clipboard is shared both ways
+  by `kdeconnectd` itself and the phone's notifications land in the
+  notification centre. `hyprdesk phone [list | ring | clipboard | send]`;
+  `hyprdesk doctor` reports a missing or stopped `kdeconnectd` and each
+  device's plugins.
 - **Folder usage, as a chart** (MLG-417): Quick Look on a folder, the file
   dialog's preview pane and HyprFiles show what a folder holds — a stacked
   bar by category (images, videos, sounds, documents, code, archives, other)

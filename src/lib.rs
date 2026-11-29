@@ -59,6 +59,7 @@ pub mod idle;
 pub mod idle_video;
 pub mod inputs;
 pub mod install_plan;
+pub mod kdeconnect;
 pub mod keymap;
 pub mod launch;
 pub mod layout;

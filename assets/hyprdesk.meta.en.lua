@@ -337,6 +337,24 @@ function hd.bluetooth() end
 ---@return { active: string, profiles: string[] }?
 function hd.power_profile() end
 
+---@class HD.Phone
+---@field id string # KDE Connect identifier
+---@field name string
+---@field type string # smartphone, tablet…
+---@field icon string # symbolic icon
+---@field battery? integer # percentage, when known
+---@field charging? boolean
+---@field level "normal"|"warning"|"critical" # amber at 20 %, red at 10 %, unless charging
+---@field text string # "62 %", "62 % · charging"
+---@field ring boolean # "Find my phone"
+---@field clipboard boolean # sending the clipboard
+---@field share boolean # sending files
+
+--- KDE Connect (session bus, MLG-375): paired and reachable phones, and
+--- whether kdeconnect-app is installed; nil without kdeconnectd.
+---@return { devices: HD.Phone[], app: boolean }?
+function hd.phones() end
+
 --- Batteries from /sys/class/power_supply (never nil: empty list without a battery).
 ---@return { name: string, cap: integer, status: string, device: boolean }[]
 function hd.batteries() end

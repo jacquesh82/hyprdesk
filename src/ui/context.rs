@@ -588,14 +588,21 @@ fn reload_after(r: Result<(), String>) -> Msg {
 
 /// Destinations de partage utilisables pour ce chemin (MLG-310) : copier
 /// (toujours) ; un courriel (fichier, `xdg-email` présent) ; un téléphone
-/// appairé par KDE Connect (`kdeconnect-cli` présent, appareil joignable).
+/// appairé et joignable par KDE Connect, qui reçoit les fichiers (MLG-375 :
+/// l'état suivi par le cœur sur le bus de session, sinon `kdeconnect-cli`).
 fn share_targets(path: Option<&Path>) -> Vec<Share> {
     let mut v = vec![Share::Copy];
     let file = path.is_some_and(Path::is_file);
     if file && crate::launch::executable("xdg-email") {
         v.push(Share::Mail);
     }
-    if file && crate::launch::executable("kdeconnect-cli") {
+    if !file {
+        return v;
+    }
+    let phones = phones_for_share();
+    if !phones.is_empty() {
+        v.extend(phones);
+    } else if !crate::kdeconnect::installed() && crate::launch::executable("kdeconnect-cli") {
         let out = std::process::Command::new("kdeconnect-cli")
             .args(["--list-available", "--id-name-only"])
             .output();
@@ -604,6 +611,24 @@ fn share_targets(path: Option<&Path>) -> Vec<Share> {
         }
     }
     v
+}
+
+/// Téléphones qui reçoivent les fichiers : l'instantané suivi, ou une
+/// lecture directe du bus s'il n'a pas encore d'état.
+fn phones_for_share() -> Vec<Share> {
+    let mut list = crate::sources::kdeconnect::peek();
+    if list.is_empty() && crate::kdeconnect::installed() {
+        list = crate::kdeconnect::devices_blocking()
+            .map(|l| crate::kdeconnect::usable(&l).into_iter().cloned().collect())
+            .unwrap_or_default();
+    }
+    list.into_iter()
+        .filter(|d| d.has(crate::kdeconnect::SHARE))
+        .map(|d| Share::Phone {
+            id: d.id,
+            name: d.name,
+        })
+        .collect()
 }
 
 /// Lignes « <id> <nom> » de `kdeconnect-cli --id-name-only`.
@@ -643,6 +668,11 @@ fn share(p: &Path, t: &Share) -> Result<(), String> {
                 .arg(p)
                 .spawn()
                 .map_err(|e| e.to_string())?;
+        }
+        // Par le service du cœur (MLG-375) : envoyé dans un fil à part, puis
+        // dit par une notification.
+        Share::Phone { id, name } if crate::kdeconnect::installed() => {
+            crate::kdeconnect::share_in_background(id.clone(), name.clone(), p.to_path_buf());
         }
         Share::Phone { id, .. } => {
             Command::new("kdeconnect-cli")

@@ -140,6 +140,20 @@ once to the bar: last backup, percentage, failure in red, disk not connected
 in amber; "Back up now" menu) and `hyprdesk doctor`; missing `restic` is said
 in all three.
 
+**Phone** (core, `src/kdeconnect.rs`, followed by `src/sources/kdeconnect.rs`;
+bar module `assets/widgets/integres/phone.lua`): continuity through KDE
+Connect, on the session bus of `kdeconnectd` (rather than `kdeconnect-cli`). The
+"Phone" module, added once to the bar and hidden without a paired, reachable
+device, shows the battery (amber at 20 %, red at 10 %, unless charging); its
+menu rings the phone ("Find my phone") and sends it the clipboard. A file is
+sent to the phone from "Share…" on the desktop and from Quick Look ("Send to
+…", so also from the `:f` search). The clipboard is shared both ways by
+`kdeconnectd` itself; the phone's notifications arrive through
+`org.freedesktop.Notifications`, so in the notification centre.
+`hyprdesk phone [list | ring | clipboard | send]`; `hyprdesk doctor` reports
+a missing or stopped `kdeconnectd`, and each device's plugins. No call starts
+`kdeconnectd` through D-Bus activation.
+
 **freedesktop services** (core, `src/fdo_services.rs`; not a plugin):
 hyprdesk is the default for every freedesktop interface it serves
 (MLG-419); an explicit choice is left as is. The daemon holds the
@@ -504,7 +518,8 @@ state, hyprdesk keeps snapshots up to date over D-Bus (signals, no polling),
 read instantly. `hd.network()` (NetworkManager: state, Wi-Fi enabled, active
 connections with SSID and signal strength), `hd.bluetooth()` (BlueZ: adapter
 powered, paired or connected devices, battery), `hd.power_profile()` (active
-and offered power profiles) return `nil` when the service is unreachable: the
+and offered power profiles), `hd.phones()` (KDE Connect on the session bus:
+paired and reachable phones, battery, plugins) return `nil` when the service is unreachable: the
 plugin then falls back to `hd.exec`. Alongside them, `hd.batteries()`
 (`/sys/class/power_supply`), `hd.gpus()` (NVIDIA GPUs that switch between
 vfio-pci and nvidia, read from sysfs; `gpu` widget), `hd.index_status()` (file index daemon, `nil`

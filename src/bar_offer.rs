@@ -29,6 +29,7 @@ pub const OFFERED: &[&str] = &[
     "gpu",
     "voice",
     "backup",
+    "phone",
 ];
 
 /// Modules devant lesquels les nouveaux se placent (le premier trouvé).
@@ -284,7 +285,8 @@ mod tests {
                 "mymfa",
                 "gpu",
                 "voice",
-                "backup"
+                "backup",
+                "phone"
             ]
         );
         assert!(pending(&OFFERED.join("\n")).is_empty());

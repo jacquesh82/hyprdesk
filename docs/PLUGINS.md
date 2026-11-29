@@ -317,6 +317,21 @@ copie, pourcentage, échec en rouge, disque absent en ambre ; menu
 « Sauvegarder maintenant ») et `hyprdesk doctor` ; `restic` absent est dit
 dans les trois.
 
+**Téléphone** (cœur, `src/kdeconnect.rs`, suivi `src/sources/kdeconnect.rs` ;
+module de barre `assets/widgets/integres/phone.lua`) : continuité par KDE
+Connect, sur le bus de session de `kdeconnectd` (plutôt que `kdeconnect-cli`).
+Le module « Téléphone », ajouté une fois à la barre et masqué sans appareil
+appairé et joignable, montre la batterie (ambre à 20 %, rouge à 10 %, hors
+charge) ; son menu fait sonner le téléphone (« Trouver mon téléphone ») et
+lui envoie le presse-papiers. Un fichier part au téléphone depuis
+« Partager… » du bureau et depuis le Coup d'œil (« Envoyer à … », donc aussi
+depuis la recherche `:f`). Le presse-papiers est partagé dans les deux sens
+par `kdeconnectd` lui-même ; les notifications du téléphone arrivent par
+`org.freedesktop.Notifications`, donc dans le centre de notifications.
+`hyprdesk phone [list | ring | clipboard | send]` ; `hyprdesk doctor` dit
+`kdeconnectd` absent ou arrêté, et les greffons de chaque appareil. Aucun
+appel ne démarre `kdeconnectd` par activation D-Bus.
+
 **Services freedesktop** (cœur, `src/fdo_services.rs` ; pas un plugin) :
 hyprdesk est le choix par défaut de chaque interface freedesktop qu'il sert
 (MLG-419), un choix explicite restant tel quel. Le démon tient le watcher
@@ -667,7 +682,9 @@ processus : pour l'état du système, hyprdesk tient à jour par D-Bus (signaux,
 pas de sondage) des instantanés lus aussitôt. `hd.network()` (NetworkManager :
 état, Wi-Fi activé, connexions actives avec SSID et force du signal),
 `hd.bluetooth()` (BlueZ : adaptateur allumé, appareils appairés ou connectés,
-batterie), `hd.power_profile()` (profil d'énergie actif et proposés) rendent
+batterie), `hd.power_profile()` (profil d'énergie actif et proposés),
+`hd.phones()` (KDE Connect sur le bus de session : téléphones appairés et
+joignables, batterie, greffons) rendent
 `nil` si le service est injoignable : le plugin retombe alors sur `hd.exec`.
 S'y ajoutent `hd.batteries()` (`/sys/class/power_supply`), `hd.gpus()` (GPU
 NVIDIA basculables entre vfio-pci et nvidia, lus dans sysfs ; widget `gpu`),

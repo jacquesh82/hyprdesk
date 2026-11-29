@@ -476,6 +476,10 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "phone" => {
             r#"<path d="M5 3h3l2 5-2.5 1.5a11 11 0 0 0 7 7L16 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2Z"/>"#
         }
+        // Appareils de KDE Connect (MLG-375) : un téléphone portable, une
+        // tablette, plutôt que le combiné.
+        "smartphone" => r#"<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>"#,
+        "tablet" => r#"<rect x="4" y="2" width="16" height="20" rx="3"/><path d="M11 18h2"/>"#,
         "preferences-desktop-wallpaper" => {
             r#"<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9.5" r="1.5"/><path d="m20.5 15.5-4.5-4.5-9.5 9"/>"#
         }

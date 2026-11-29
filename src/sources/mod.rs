@@ -19,6 +19,7 @@
 //! des notifications quand hyprdesk tient lui-même le serveur.
 
 mod bluetooth;
+pub mod kdeconnect;
 mod network;
 mod power;
 
@@ -145,7 +146,32 @@ async fn follow<T: Send + Sync + 'static>(
     names: &'static [&'static str],
     session: Session,
 ) {
-    let Some(conn) = system_bus().await else {
+    follow_on(system_bus().await, slot, names, session).await;
+}
+
+/// Connexion au bus de session, partagée par les sources qui y vivent
+/// (KDE Connect, MLG-375).
+async fn session_bus() -> Option<zbus::Connection> {
+    static BUS: tokio::sync::OnceCell<Option<zbus::Connection>> =
+        tokio::sync::OnceCell::const_new();
+    BUS.get_or_init(|| async {
+        zbus::Connection::session()
+            .await
+            .map_err(|e| tracing::debug!("sources D-Bus : bus de session injoignable : {e}"))
+            .ok()
+    })
+    .await
+    .clone()
+}
+
+/// [`follow`] sur la connexion `conn` (bus système ou de session).
+async fn follow_on<T: Send + Sync + 'static>(
+    conn: Option<zbus::Connection>,
+    slot: &'static Slot<T>,
+    names: &'static [&'static str],
+    session: Session,
+) {
+    let Some(conn) = conn else {
         slot.set(None);
         return;
     };
@@ -293,6 +319,22 @@ fn value_uint(v: &zvariant::Value<'_>) -> Option<u64> {
         zvariant::Value::I16(n) => u64::try_from(*n).ok(),
         zvariant::Value::I32(n) => u64::try_from(*n).ok(),
         zvariant::Value::I64(n) => u64::try_from(*n).ok(),
+        _ => None,
+    }
+}
+
+/// Tableau de chaînes (`as`).
+pub(crate) fn prop_strs(p: &Props, k: &str) -> Option<Vec<String>> {
+    match plain(p.get(k)?) {
+        zvariant::Value::Array(a) => Some(
+            a.inner()
+                .iter()
+                .filter_map(|v| match plain(v) {
+                    zvariant::Value::Str(s) => Some(s.to_string()),
+                    _ => None,
+                })
+                .collect(),
+        ),
         _ => None,
     }
 }
@@ -531,6 +573,19 @@ pub fn install(lua: &Lua, hd: &Table) -> mlua::Result<()> {
             power::SLOT.ensure(|| spawn(power::run()));
             power::SLOT.read(|s| match s {
                 Some(s) => power::to_lua(lua, s).map(Value::Table),
+                None => Ok(Value::Nil),
+            })
+        })?,
+    )?;
+    // Téléphone par KDE Connect (MLG-375), sur le bus de session ; `nil`
+    // sans kdeconnectd.
+    hd.set(
+        "phones",
+        lua.create_function(|lua, ()| {
+            kdeconnect::SLOT.ensure(|| spawn(kdeconnect::run()));
+            kdeconnect::SLOT.read(|s| match s {
+                Some(s) => kdeconnect::to_lua(lua, s, crate::launch::executable("kdeconnect-app"))
+                    .map(Value::Table),
                 None => Ok(Value::Nil),
             })
         })?,

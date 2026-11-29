@@ -247,6 +247,13 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "kdeconnectd",
+        probe: Probe::File(crate::kdeconnect::DAEMON_FILES),
+        package: "kdeconnect",
+        feature: "Téléphone : batterie dans la barre, sonnerie, presse-papiers, envoi de fichiers",
+        essential: false,
+    },
+    Dep {
         name: "pdftoppm",
         probe: Probe::Program(&["pdftoppm"]),
         package: "poppler",

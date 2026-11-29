@@ -76,6 +76,7 @@ optdepends=(
   'tesseract-data-fra: Live Text, French'
   'tesseract-data-eng: Live Text, English'
   'restic: Backup of the home folder (Settings → Backup)'
+  'kdeconnect: phone continuity (battery in the bar, ring, clipboard, send files)'
   'wvkbd: on-screen keyboard'
   'fprintd: fingerprint at the lock screen'
   'pavucontrol: advanced sound settings'
