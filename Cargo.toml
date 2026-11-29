@@ -11,7 +11,8 @@ default-run = "hyprdesk"
 
 # Une bibliothèque, plusieurs binaires : chacun ne lie que ce qu'il atteint.
 # L'écran de verrouillage, l'écran de connexion et l'agent polkit (code
-# d'authentification) n'embarquent ni le démon, ni Lua, ni l'index.
+# d'authentification) n'embarquent ni le démon, ni Lua, ni l'index ; le démon
+# d'index (hyprdesk-index) n'embarque ni iced ni Lua.
 [lib]
 path = "src/lib.rs"
 doctest = false
@@ -39,6 +40,12 @@ path = "src/bin/hyprdesk-portal.rs"
 [[bin]]
 name = "hyprdesk-theme-engine"
 path = "src/bin/hyprdesk-theme-engine.rs"
+
+# Démon d'index de fichiers (MLG-465) : l'index, sa veille et sa socket,
+# sans iced ni Lua.
+[[bin]]
+name = "hyprdesk-index"
+path = "src/bin/hyprdesk-index.rs"
 
 [workspace]
 # Crates du dépôt ; vendor/ reste hors de l'espace de travail (copies

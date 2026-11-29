@@ -467,8 +467,19 @@ carries its name, type (file, folder, link), path and size.
   are not watched, and watches are capped (`index.max_watches`; 0, the
   default, is half of `fs.inotify.max_user_watches`): beyond the cap, the
   rest of the volume falls back to the periodic rescan.
-- **Daemon**: the launcher starts `hyprdesk index daemon` on the first `:f`
-  query with the resolved settings; or enable `hyprdesk-index.service`
+- **Resources** (`index.resources`, Settings → Index → Resource use): how
+  much of the machine the daemon may take. `minimal` scans with one thread
+  at nice 19, uses the disk only when it is idle (I/O class `idle`), and
+  pauses so the scan stays under about a quarter of a core; `low`, the
+  default, uses half the cores (4 at most) at nice 10 and the lowest
+  best-effort I/O priority; `normal` uses every thread of the walker at
+  normal priority. The daemon sets its own priority at start, so a
+  `hyprdesk-index` started by hand follows `--resources` too. Changing the
+  profile in Settings restarts the daemon; `hyprdesk index status` shows the
+  active one.
+- **Daemon**: the indexer is its own binary, `hyprdesk-index` (no iced, no
+  Lua); `hyprdesk index daemon` hands over to it. The launcher starts it on
+  the first `:f` query with the resolved settings; or enable `hyprdesk-index.service`
   (shipped in `assets/`) to index at login. `hyprdesk index query <word>
   [--json]`, `index status` and `index rebuild` drive it from a terminal —
   and agents (LYRA, MCP clients) see those commands in `hyprdesk context`.
@@ -503,7 +514,7 @@ name, a number, a list, or `"*"`.
 | App launcher | `apps_unified` (`true` by default: `keys.search` opens hyprdesk's launcher in every mode, taken from `hyprland.lua` if it binds that key; `false`: `hyprland.lua` keeps it outside the full desktop), `apps_style` (`"spotlight"` by default: centered card in every mode; `"sheet"`: always the large sheet; `"auto"`: large sheet on the full desktop, centered card otherwise), `apps_suggestions` (0 to 16 most launched apps, 8 by default), `apps_categories`, `terminal` |
 | Workspaces and layouts | `workspaces` (1 to 30, or `false`), `workspace_monitors`, `layout` (`dwindle`, `master`, `scrolling`, `monocle`, `grid`, `columns`, `rows`, `centered`, `lua:<name>`), `layout_workspaces`, `dwindle`, `master`, `scrolling` |
 | Keys | `keys = { toggle, launcher, hide, settings, lock, leave, switch, search, search_desktop, overview, media, take }` (`false` disables a key; `search` is `SUPER + R`; `search_desktop` replaces it on the full desktop; `take` lists `hyprland.lua` combinations hyprdesk unbinds and uses — given back when removed), `suspend_binds`, `overview_command` (a Hyprland plugin's overview, such as hyprexpo or Hyprspace; otherwise hyprdesk's switcher, which stays open until you click, press Enter or Escape) |
-| Session | `autostart`, `clipboard_history`, `index_paths` (roots of the `:f` file index; default: home and mounted volumes), `index_exclude` (folder names skipped, on top of the defaults), `index_interval` (safety rescan, seconds), `index_max_watches` (inotify watch cap; 0: half the kernel limit), `index_autostart` (index daemon started with hyprdesk; `false`: on the first `:f`), `idle_manage`, `idle_dim`, `idle_lock`, `idle_dpms`, `idle_suspend`, `idle_wake_volume` (screens turned off by `hyprdesk screens-off` come back on when the volume changes), `lock_fingerprint`, `update_commands` |
+| Session | `autostart`, `clipboard_history`, `index_paths` (roots of the `:f` file index; default: home and mounted volumes), `index_exclude` (folder names skipped, on top of the defaults), `index_interval` (safety rescan, seconds), `index_max_watches` (inotify watch cap; 0: half the kernel limit), `index_resources` (`minimal`, `low` by default, `normal`: threads, CPU and disk priority of the index daemon), `index_autostart` (index daemon started with hyprdesk; `false`: on the first `:f`), `idle_manage`, `idle_dim`, `idle_lock`, `idle_dpms`, `idle_suspend`, `idle_wake_volume` (screens turned off by `hyprdesk screens-off` come back on when the volume changes), `lock_fingerprint`, `update_commands` |
 | Screens | `screen_zones` (screens split into zones), `screen_colors` (brightness, contrast, gamma and channels of each screen), `panorama` (strip screens and their pages: see [`PANORAMA.md`](PANORAMA.md), in French) |
 | Plugins | `plugin_options = { [plugin] = { option = value } }`: defaults for every instance |
 | Interface | `language` (`"auto"`/`"fr"`/`"en"`), `advanced_settings`, `tour_seen` |

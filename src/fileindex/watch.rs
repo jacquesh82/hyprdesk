@@ -239,7 +239,10 @@ impl Veilleur {
             return;
         }
         let parcours = scan::parcours(dossier, self.perimetre.filtres.clone(), true).build();
+        let mut rythme =
+            crate::fileindex::ressources::Rythme::new(self.perimetre.filtres.ressources);
         for res in parcours {
+            rythme.tic();
             // illisible (permissions) : le scan ne l'indexe pas non plus
             let Ok(e) = res else { continue };
             if !e.file_type().is_some_and(|t| t.is_dir()) {

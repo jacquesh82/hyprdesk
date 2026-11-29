@@ -35,6 +35,9 @@ pub struct Filtres {
     /// Sous-arbres exclus par chemin absolu : le dossier du snapshot, dont
     /// l'écriture ne doit ni s'indexer ni réveiller la veille.
     pub chemins_exclus: Vec<PathBuf>,
+    /// Profil de consommation (`index.resources`) : fils et rythme des
+    /// parcours (scan et pose de la veille).
+    pub ressources: crate::fileindex::Ressources,
 }
 
 impl Filtres {
@@ -58,6 +61,7 @@ impl Filtres {
                 .filter_map(|n| crate::fileindex::index::categorie_code(n))
                 .collect(),
             chemins_exclus: vec![crate::fileindex::store::snapshot_dir()],
+            ressources: config.ressources,
         }
     }
 
@@ -200,6 +204,7 @@ pub fn scan_volume(
     let filtres = Arc::new(filtres.clone());
 
     parcours(root, filtres.clone(), false)
+        .threads(filtres.ressources.fils_ici())
         .build_parallel()
         .run(|| {
             // état par fil : compteurs partagés en Arc, collecte via le mutex
@@ -209,8 +214,10 @@ pub fn scan_volume(
             let errors = errors.clone();
             let prog = progress.clone();
             let filtres = filtres.clone();
+            let mut rythme = crate::fileindex::ressources::Rythme::new(filtres.ressources);
             Box::new(move |res: Result<DirEntry, ignore::Error>| match res {
                 Ok(e) => {
+                    rythme.tic();
                     scanned.fetch_add(1, Ordering::Relaxed);
                     if let Some(p) = &prog {
                         p.fetch_add(1, Ordering::Relaxed);

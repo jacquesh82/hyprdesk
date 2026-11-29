@@ -254,8 +254,8 @@ with `makepkg -si`. It is not on the AUR yet.
 **What gets installed.** The package puts its binaries in `/usr/bin`, a
 build of the repository in `~/.local/bin`: `hyprdesk` (the daemon and its
 commands), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
-`hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals), and
-`hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link. The
+`hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals),
+`hyprdesk-index` (the file index behind `:f`, MLG-465), and `hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link. The
 0.2.1 package has the first five; the portal and HyprFiles come with the
 next release, or now with `install_nightly_build.sh`. `install.sh`,
 `update.sh`, and `uninstall.sh` handle them all the same way, and the

@@ -729,22 +729,20 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
     }
 }
 
-/// `hyprdesk index daemon|query|status|rebuild|stop` — démon et client de
-/// l'index de fichiers (recherche :f du lanceur).
+/// `hyprdesk index daemon|query|status|rebuild|stop` — client de l'index de
+/// fichiers (recherche :f du lanceur) ; `daemon` passe la main au binaire
+/// dédié `hyprdesk-index` (MLG-465).
 fn index_cli(args: &[String]) -> ExitCode {
     use fileindex::proto::{Reply, Request, request};
 
     let sous = args.first().map(String::as_str).unwrap_or("");
     match sous {
         "daemon" => {
+            // binaire dédié (MLG-465) ; sinon, ici même
+            hyprdesk::companion::exec(hyprdesk::companion::INDEX, &args[1..]);
             init_tracing();
-            let config = config_demon_index(&args[1..]);
-            let proprietaire = args[1..]
-                .iter()
-                .position(|a| a == "--owner")
-                .and_then(|i| args.get(i + 2))
-                .and_then(|v| v.parse().ok());
-            match fileindex::daemon::run(config, proprietaire) {
+            let config = fileindex::IndexConfig::depuis_args(&args[1..]);
+            match fileindex::daemon::run(config, fileindex::proprietaire_args(&args[1..])) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("{}", hyprdesk::tr!("démon d'index : {e}", e = e));
@@ -886,89 +884,6 @@ fn index_cli(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
-}
-
-/// Réglages du démon passés en ligne de commande (le lanceur les reprend
-/// de la configuration) : --paths /a,/b --exclude nom --interval N.
-fn config_demon_index(args: &[String]) -> fileindex::IndexConfig {
-    let mut config = fileindex::IndexConfig::default();
-    let mut lits = args.iter();
-    while let Some(a) = lits.next() {
-        match a.as_str() {
-            "--paths" => {
-                if let Some(v) = lits.next() {
-                    let chemins: Vec<PathBuf> = v
-                        .split(',')
-                        .map(|s| s.trim())
-                        .filter(|s| !s.is_empty())
-                        .map(fileindex::expand_root)
-                        .collect();
-                    if !chemins.is_empty() {
-                        config.roots = chemins;
-                    }
-                }
-            }
-            "--exclude" => {
-                if let Some(v) = lits.next() {
-                    config.extra_excludes = v
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                }
-            }
-            "--exclude-regex" => {
-                if let Some(v) = lits.next() {
-                    config.exclude_regex = v
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                }
-            }
-            "--exclude-ext" => {
-                if let Some(v) = lits.next() {
-                    config.exclude_ext = v
-                        .split(',')
-                        .map(|s| s.trim().trim_start_matches('.').to_lowercase())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                }
-            }
-            "--exclude-cat" => {
-                if let Some(v) = lits.next() {
-                    config.exclude_cat = v
-                        .split(',')
-                        .map(|s| s.trim().to_lowercase())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                }
-            }
-            "--max-size" => {
-                if let Some(v) = lits.next()
-                    && let Ok(m) = v.parse::<u64>()
-                {
-                    config.max_size = m;
-                }
-            }
-            "--interval" => {
-                if let Some(v) = lits.next()
-                    && let Ok(s) = v.parse()
-                {
-                    config.interval = s;
-                }
-            }
-            "--max-watches" => {
-                if let Some(v) = lits.next()
-                    && let Ok(n) = v.parse()
-                {
-                    config.max_watches = n;
-                }
-            }
-            _ => {}
-        }
-    }
-    config
 }
 
 fn main() -> ExitCode {

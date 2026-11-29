@@ -12,10 +12,12 @@ After=graphical-session.target
 [Service]
 Type=simple
 # Racines par défaut : le home et les volumes montés. Pour resserrer :
-# ExecStart=%h/.local/bin/hyprdesk index daemon --paths %h/Documents,%h/Images
+# ExecStart=%h/.local/bin/hyprdesk-index --paths %h/Documents,%h/Images
 # (les réglages hyprdesk — index.paths… — passés par le lanceur gardent le
 # dernier mot quand c'est lui qui démarre le démon).
-ExecStart=%h/.local/bin/hyprdesk index daemon
+# Consommation (index.resources, MLG-465) : minimal | low | normal. Pour une
+# borne stricte en plus, systemd sait plafonner : CPUQuota=25%, MemoryMax=1G.
+ExecStart=%h/.local/bin/hyprdesk-index --resources low
 # Relancé si un scan crashe ; l'arrêt voulu (hyprdesk index stop, stop
 # systemd) n'est pas une erreur à relancer.
 Restart=on-failure

@@ -17,6 +17,10 @@ pub const POLKIT: &str = "hyprdesk-polkit";
 /// Backend de portail de la session (`hyprdesk-portal`, MLG-384) : activé
 /// par D-Bus ou supervisé par systemd, jamais par le démon.
 pub const PORTAL: &str = "hyprdesk-portal";
+/// Démon d'index de fichiers (recherche `:f`, MLG-465) : lancé par
+/// hyprdesk au démarrage ou au premier `:f` ; `hyprdesk index daemon` lui
+/// passe la main.
+pub const INDEX: &str = "hyprdesk-index";
 /// Le contrôle « une vidéo joue-t-elle ? » de la veille
 /// (`hyprdesk-idle-video` : repli sur `hyprdesk idle video-playing`,
 /// `crate::idle_video`).
@@ -201,7 +205,7 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(compagnons, attendus, "HYPRDESK_COMPANIONS");
-        for c in [LOCK, GREETER, POLKIT, PORTAL] {
+        for c in [LOCK, GREETER, POLKIT, PORTAL, INDEX] {
             assert!(
                 compagnons.iter().any(|b| b == c),
                 "{c} absent des compagnons"

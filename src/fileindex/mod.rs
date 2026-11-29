@@ -6,8 +6,8 @@
 //! xfs, NTFS et FAT montés…), tenu à jour par inotify (`notify`) et rescan
 //! périodique, persisté en snapshot compressé.
 //!
-//! Le démon (`hyprdesk index daemon`, même binaire) sert les requêtes sur un
-//! socket unix ; le lanceur interroge ce socket depuis son mode `:f`
+//! Le démon (binaire dédié `hyprdesk-index`, MLG-465 ; `hyprdesk index
+//! daemon` lui passe la main) sert les requêtes sur un socket unix ; le lanceur interroge ce socket depuis son mode `:f`
 //! (prototype : le mode `:clip`). Les réglages (`index.paths`,
 //! `index.exclude`, `index.interval`) suivent le motif des réglages de
 //! hyprdesk et sont passés au démon par le lanceur au démarrage.
@@ -18,11 +18,14 @@ pub mod daemon;
 pub mod index;
 pub mod processus;
 pub mod proto;
+pub mod ressources;
 pub mod scan;
 pub mod store;
 pub mod watch;
 
 use std::path::PathBuf;
+
+pub use ressources::Ressources;
 
 /// Réglages de l'index, résolus par hyprdesk (`hd.config`) et passés au
 /// démon en ligne de commande ; les défauts s'appliquent si absents.
@@ -51,6 +54,9 @@ pub struct IndexConfig {
     /// Racines posées par l'utilisateur (`index.paths`), pas les défauts :
     /// seules celles-là s'indexent dans une session imbriquée (MLG-378).
     pub racines_choisies: bool,
+    /// Consommation du démon (`index.resources`) : fils du parcours,
+    /// priorité processeur et disque, pauses ([`ressources`]).
+    pub ressources: Ressources,
 }
 
 /// Rescan de sûreté toutes les six heures par défaut.
@@ -81,6 +87,7 @@ impl Default for IndexConfig {
             interval: DEFAULT_INTERVAL_SECS,
             max_watches: 0,
             racines_choisies: false,
+            ressources: Ressources::default(),
         }
     }
 }
@@ -102,7 +109,93 @@ impl IndexConfig {
         c.max_size = g.index_max_size;
         c.interval = g.index_interval;
         c.max_watches = g.index_max_watches;
+        c.ressources = g.index_resources;
         c
+    }
+
+    /// Réglages passés au démon en ligne de commande (le lanceur les reprend
+    /// de la configuration) : `--paths /a,/b --exclude nom --interval N
+    /// --resources low`… Une option inconnue ou une valeur illisible est
+    /// ignorée (défaut).
+    pub fn depuis_args(args: &[String]) -> Self {
+        fn liste(v: &str) -> impl Iterator<Item = &str> {
+            v.split(',').map(str::trim).filter(|s| !s.is_empty())
+        }
+        let mut config = Self::default();
+        let mut lits = args.iter();
+        while let Some(a) = lits.next() {
+            let Some(v) = (match a.as_str() {
+                "--paths" | "--exclude" | "--exclude-regex" | "--exclude-ext" | "--exclude-cat"
+                | "--max-size" | "--interval" | "--max-watches" | "--resources" | "--owner" => {
+                    lits.next()
+                }
+                _ => continue,
+            }) else {
+                break;
+            };
+            match a.as_str() {
+                "--paths" => {
+                    let chemins: Vec<PathBuf> = liste(v).map(expand_root).collect();
+                    // `racines_choisies` reste au lanceur : le démon reçoit
+                    // aussi les racines par défaut en `--paths`
+                    if !chemins.is_empty() {
+                        config.roots = chemins;
+                    }
+                }
+                "--exclude" => config.extra_excludes = liste(v).map(String::from).collect(),
+                "--exclude-regex" => config.exclude_regex = liste(v).map(String::from).collect(),
+                "--exclude-ext" => {
+                    config.exclude_ext = liste(v)
+                        .map(|x| x.trim_start_matches('.').to_lowercase())
+                        .filter(|x| !x.is_empty())
+                        .collect()
+                }
+                "--exclude-cat" => {
+                    config.exclude_cat = liste(v).map(|x| x.to_lowercase()).collect()
+                }
+                "--max-size" => config.max_size = v.parse().unwrap_or(config.max_size),
+                "--interval" => config.interval = v.parse().unwrap_or(config.interval),
+                "--max-watches" => config.max_watches = v.parse().unwrap_or(config.max_watches),
+                "--resources" => {
+                    config.ressources = Ressources::parse(v).unwrap_or(config.ressources)
+                }
+                _ => {} // --owner : lu à part
+            }
+        }
+        config
+    }
+
+    /// La ligne de commande qui redonne ces réglages à
+    /// [`IndexConfig::depuis_args`] (hors `--owner`).
+    pub fn vers_args(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        let mut paire = |k: &str, val: String| {
+            v.push(k.to_string());
+            v.push(val);
+        };
+        if !self.roots.is_empty() {
+            let chemins: Vec<String> = self.roots.iter().map(|p| p.display().to_string()).collect();
+            paire("--paths", chemins.join(","));
+        }
+        for (k, l) in [
+            ("--exclude", &self.extra_excludes),
+            ("--exclude-regex", &self.exclude_regex),
+            ("--exclude-ext", &self.exclude_ext),
+            ("--exclude-cat", &self.exclude_cat),
+        ] {
+            if !l.is_empty() {
+                paire(k, l.join(","));
+            }
+        }
+        if self.max_size > 0 {
+            paire("--max-size", self.max_size.to_string());
+        }
+        paire("--interval", self.interval.to_string());
+        if self.max_watches > 0 {
+            paire("--max-watches", self.max_watches.to_string());
+        }
+        paire("--resources", self.ressources.as_str().to_string());
+        v
     }
 
     /// Liste d'exclusion complète : défauts + réglage utilisateur.
@@ -118,6 +211,25 @@ impl IndexConfig {
         );
         v
     }
+}
+
+/// Journal du démon (`HYPRDESK_LOG`, `info` par défaut) sur stderr.
+pub fn init_tracing() {
+    let filtre = tracing_subscriber::EnvFilter::try_from_env("HYPRDESK_LOG")
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filtre)
+        .with_target(false)
+        .init();
+}
+
+/// Propriétaire passé au démon (`--owner <pid>`) : il sort quand ce
+/// processus meurt.
+pub fn proprietaire_args(args: &[String]) -> Option<u32> {
+    args.iter()
+        .position(|a| a == "--owner")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse().ok())
 }
 
 /// Racines par défaut : le home et les volumes amovibles montés
@@ -208,6 +320,7 @@ mod tests {
             interval: 1,
             max_watches: 0,
             racines_choisies: false,
+            ressources: Ressources::Low,
         };
         let ex = c.excludes();
         assert!(ex.contains(&".git".to_string()));
@@ -216,6 +329,39 @@ mod tests {
         assert!(ex.contains(&"dist".to_string()));
         // le vide n'apporte rien
         assert!(!ex.iter().any(|s| s.is_empty()));
+    }
+
+    #[test]
+    fn ligne_de_commande_aller_retour() {
+        let c = IndexConfig {
+            roots: vec![PathBuf::from("/home/u"), PathBuf::from("/media/cle")],
+            extra_excludes: vec!["dist".into()],
+            exclude_regex: vec!["\\.bak$".into()],
+            exclude_ext: vec!["iso".into(), "vdi".into()],
+            exclude_cat: vec!["vidéos".into()],
+            max_size: 512,
+            interval: 3600,
+            max_watches: 1000,
+            racines_choisies: false,
+            ressources: Ressources::Minimal,
+        };
+        assert_eq!(IndexConfig::depuis_args(&c.vers_args()), c);
+        assert_eq!(IndexConfig::depuis_args(&[]).ressources, Ressources::Low);
+        // valeur illisible : défaut ; option sans valeur : ignorée
+        let args: Vec<String> = ["--resources", "turbo", "--interval"]
+            .map(String::from)
+            .to_vec();
+        let e = IndexConfig::depuis_args(&args);
+        assert_eq!(e.ressources, Ressources::Low);
+        assert_eq!(e.interval, DEFAULT_INTERVAL_SECS);
+        let owner: Vec<String> = ["--paths", "/a", "--owner", "42"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(proprietaire_args(&owner), Some(42));
+        assert_eq!(
+            IndexConfig::depuis_args(&owner).roots,
+            [PathBuf::from("/a")]
+        );
     }
 
     #[test]
