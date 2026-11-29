@@ -83,6 +83,7 @@ pub mod portal_appchooser;
 pub mod portal_carte;
 pub mod portal_fenetre;
 pub mod portal_relance;
+pub mod portal_screencast;
 pub mod portal_screenshot;
 pub mod portal_socle;
 pub mod processes;
