@@ -10,6 +10,18 @@ and this project adheres to
 
 ### Added
 
+- **Screenshots and color picking requested by apps, by hyprdesk**
+  (MLG-427): the `hyprdesk-portal` host now serves the portal's Screenshot
+  interface (version 3, with targets). An interactive request opens a
+  "Screenshot" card in hyprdesk's theme, as a real dialog window: an area, a
+  window, the entire screen or the active window. The picture is taken with
+  hyprdesk's own capture tools (hyprshot, grim), saved in Pictures/Captures
+  and handed to the app; nothing is copied to the clipboard. Permission for
+  non-interactive screenshots stays with the portal's permission store and
+  hyprdesk's permission card. `PickColor` uses hyprpicker when installed;
+  otherwise a notification and `hyprdesk doctor` say it is missing. The
+  portal preferences now give Screenshot to `hyprdesk;hyprland`, so
+  hyprland still answers if hyprdesk's host is missing.
 - **Permission requests and "Open With", in hyprdesk's theme** (MLG-388):
   the `hyprdesk-portal` host now serves the portal's Access and AppChooser
   interfaces, as real windows like its other dialogs (movable with

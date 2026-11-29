@@ -369,6 +369,7 @@ overrides:
       - "xdg-desktop-portal-gtk: sélecteur de fichiers"
       - "xdg-desktop-portal-kde: sélecteur de fichiers (choix KDE)"
       - "hyprshot: captures d'écran"
+      - "hyprpicker: pipette des applications (portail Screenshot)"
       - "wf-recorder: enregistrement de l'écran"
       - "cliphist: historique du presse-papiers"
       - "hyprsunset: éclairage nocturne"

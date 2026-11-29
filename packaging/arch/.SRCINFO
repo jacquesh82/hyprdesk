@@ -43,6 +43,7 @@ pkgbase = hyprdesk
 	optdepends = xdg-desktop-portal-gtk: file picker
 	optdepends = xdg-desktop-portal-kde: file picker (KDE choice)
 	optdepends = hyprshot: screenshots
+	optdepends = hyprpicker: color picker for applications (Screenshot portal)
 	optdepends = wf-recorder: screen recording
 	optdepends = cliphist: clipboard history
 	optdepends = hyprsunset: night light

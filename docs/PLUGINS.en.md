@@ -233,6 +233,28 @@ location permissions granted per app, each one removable (core
 `src/permission_store.rs`, `org.freedesktop.impl.portal.PermissionStore`);
 `hyprdesk doctor` ("freedesktop services") has one line per interface.
 
+**Screenshot and color picker** (core, Screenshot portal; not a plugin,
+MLG-427): the `hyprdesk-portal` host serves
+`org.freedesktop.impl.portal.Screenshot` version 3 (`portal_socle::Capture`,
+pure logic in `src/portal_screenshot.rs`), declared in `hyprdesk.portal` and
+given to hyprdesk with hyprland as fallback (`hyprdesk;hyprland`; in the copy
+hyprdesk wrote, the old `hyprland` line it had put there becomes
+`hyprdesk;hyprland`, any other value stays). Permission for a non-interactive
+screenshot is kept by the frontend: it reads the permission store
+(`screenshot` table), asks through the permission card (Access portal) and
+passes `permission_store_checked`; without that hint, the host reads the
+store itself (`permission_store::valeurs_sur`), never writes to it, and asks
+when nothing is stored. An interactive screenshot opens the "Screenshot" card
+(the same dialog as the permission card): an area, a window, the entire
+screen or the active window, "Cancel" or "Capture". The capture uses the
+tools of `hyprdesk capture` (hyprshot to its output, without saving,
+clipboard or notification; grim for the whole screen; the same selection
+lock), is saved in Pictures/Captures, and its `uri` is returned.
+`AvailableTargets` follows the tools present. The color picker (`PickColor`)
+is hyprpicker (`-f hex`); when it is missing a notification says so and
+`hyprdesk doctor` lists it. "Screenshot and color picker" line under
+"freedesktop services".
+
 ## 1. Settings packages
 
 ### Contract

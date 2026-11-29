@@ -64,18 +64,19 @@ const QT_PORTAL: &str = "xdgdesktopportal";
 /// garantit l'égalité) : la capture et les raccourcis globaux restent à
 /// hyprland, le reste à gtk. Sert de base quand le fichier système n'est pas
 /// encore posé.
-const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk (MLG-382) : la capture
-# (écran, fenêtre) et les raccourcis globaux restent à hyprland ; le reste à
-# gtk, dialogue de fichiers compris (le choix de Réglages → Applications
-# écrit la copie de l'utilisateur, ~/.config/xdg-desktop-portal/). Les
-# interfaces servies par hyprdesk lui reviennent avec son backend : le fond
-# d'écran (MLG-385), l'inhibition de veille (MLG-386), l'arrière-plan des
+const PORTE_SYSTEM: &str = r"# Préférences du portail pour le bureau hyprdesk (MLG-382) : le partage
+# d'écran et les raccourcis globaux restent à hyprland ; le reste à gtk,
+# dialogue de fichiers compris (le choix de Réglages → Applications écrit la
+# copie de l'utilisateur, ~/.config/xdg-desktop-portal/). Les interfaces
+# servies par hyprdesk lui reviennent avec son backend : le fond d'écran
+# (MLG-385), l'inhibition de veille (MLG-386), l'arrière-plan des
 # applications (MLG-387), les permissions et le choix d'application
-# (MLG-388), gtk en repli.
+# (MLG-388), gtk en repli ; la capture d'écran et la pipette (MLG-427),
+# hyprland en repli.
 [preferred]
 default=gtk
 org.freedesktop.impl.portal.ScreenCast=hyprland
-org.freedesktop.impl.portal.Screenshot=hyprland
+org.freedesktop.impl.portal.Screenshot=hyprdesk;hyprland
 org.freedesktop.impl.portal.GlobalShortcuts=hyprland
 org.freedesktop.impl.portal.Wallpaper=hyprdesk
 org.freedesktop.impl.portal.Inhibit=hyprdesk
@@ -662,6 +663,11 @@ pub fn portail_en_cours() -> Option<Vec<(String, String)>> {
 /// ajoutée en tête de `[preferred]`. Rejouée sur son résultat, ne change rien.
 pub fn portals_conf(base: &str, b: Backend) -> String {
     let line = format!("{FILECHOOSER}={}", b.conf_value());
+    // Préférences de hyprdesk : sa copie, celles du système qu'il livre, ou
+    // rien (les siennes, intégrées).
+    let nôtre = base.trim().is_empty()
+        || base.starts_with(MARK)
+        || base.contains("Préférences du portail pour le bureau hyprdesk");
     let mut out = vec![MARK.to_string()];
     let mut section = String::new();
     let mut placed = false;
@@ -695,7 +701,7 @@ pub fn portals_conf(base: &str, b: Backend) -> String {
         );
         out.push(line);
     }
-    with_served(out).join("\n") + "\n"
+    with_served(out, nôtre).join("\n") + "\n"
 }
 
 /// Interfaces du portail que hyprdesk sert lui-même (son socle
@@ -713,15 +719,50 @@ pub const SERVED: [&str; 4] = [
 /// Valeur des lignes de [`SERVED`].
 const SERVED_VALUE: &str = "hyprdesk;gtk";
 
-/// Les lignes de [`SERVED`] absentes de `[preferred]`, ajoutées après celle
-/// du dialogue : une copie écrite avant MLG-385 confiait ces interfaces à
-/// `default`. Une ligne présente est un choix, elle reste.
-fn with_served(mut out: Vec<String>) -> Vec<String> {
+/// Interfaces servies par hyprdesk avec un autre repli que gtk : interface,
+/// valeur, et l'ancienne valeur que les préférences livrées par hyprdesk
+/// portaient. La capture d'écran et la pipette (MLG-427) : hyprland en
+/// repli, qui les servait seul jusque-là.
+pub const SERVED_REPLI: [(&str, &str, &str); 1] = [(
+    crate::portal_screenshot::SCREENSHOT,
+    "hyprdesk;hyprland",
+    "hyprland",
+)];
+
+/// Les lignes de [`SERVED`] et de [`SERVED_REPLI`] absentes de
+/// `[preferred]`, ajoutées après celle du dialogue : une copie écrite avant
+/// MLG-385 confiait ces interfaces à `default`. Une ligne présente est un
+/// choix, elle reste — sauf, dans des préférences écrites par hyprdesk
+/// (`nôtre`), l'ancienne valeur qu'il y avait mise lui-même (Screenshot à
+/// hyprland), qui passe à hyprdesk avec son repli.
+fn with_served(mut out: Vec<String>, nôtre: bool) -> Vec<String> {
+    if nôtre {
+        let mut section = String::new();
+        for l in out.iter_mut() {
+            let t = l.trim().to_string();
+            if t.starts_with('[') {
+                section = t;
+                continue;
+            }
+            if section != "[preferred]" {
+                continue;
+            }
+            if let Some((k, v)) = t.split_once('=')
+                && let Some((_, valeur, ancienne)) =
+                    SERVED_REPLI.iter().find(|(i, _, _)| *i == k.trim())
+                && v.trim() == *ancienne
+            {
+                *l = format!("{}={valeur}", k.trim());
+            }
+        }
+    }
     let text = out.join("\n");
     let missing: Vec<String> = SERVED
         .iter()
-        .filter(|k| ini_get(&text, "preferred", k).is_none())
-        .map(|k| format!("{k}={SERVED_VALUE}"))
+        .map(|k| (*k, SERVED_VALUE))
+        .chain(SERVED_REPLI.iter().map(|(k, v, _)| (*k, *v)))
+        .filter(|(k, _)| ini_get(&text, "preferred", k).is_none())
+        .map(|(k, v)| format!("{k}={v}"))
         .collect();
     let at = out
         .iter()
@@ -1858,12 +1899,33 @@ mod tests {
         let i = crate::portal_socle::INHIBIT;
         let a = crate::portal_access::ACCESS;
         let o = crate::portal_appchooser::APP_CHOOSER;
+        // La capture d'écran (MLG-427) : hyprland en repli.
+        let s = crate::portal_screenshot::SCREENSHOT;
         assert_eq!(
             c,
             format!(
-                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\ndefault=hyprland;gtk\n"
+                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\n{s}=hyprdesk;hyprland\ndefault=hyprland;gtk\n"
             )
         );
+        // La copie de hyprdesk d'avant MLG-427 (Screenshot à hyprland, qu'il
+        // avait écrit lui-même) passe à hyprdesk avec son repli ; une autre
+        // valeur est un choix, gardée.
+        let ancienne =
+            format!("{MARK}\n[preferred]\n{FILECHOOSER}=hyprdesk;gtk\ndefault=gtk\n{s}=hyprland\n");
+        let n = portals_conf(&ancienne, Backend::Hyprdesk);
+        assert_eq!(
+            ini_get(&n, "preferred", s).as_deref(),
+            Some("hyprdesk;hyprland")
+        );
+        assert_eq!(n.matches(s).count(), 1);
+        assert_eq!(portals_conf(&n, Backend::Hyprdesk), n);
+        let choisie = format!("{MARK}\n[preferred]\n{s}=gnome\n");
+        let n = portals_conf(&choisie, Backend::Hyprdesk);
+        assert_eq!(ini_get(&n, "preferred", s).as_deref(), Some("gnome"));
+        // Le fichier de l'utilisateur (sans la marque) : sa ligne reste.
+        let sien = format!("[preferred]\n{s}=hyprland\n");
+        let n = portals_conf(&sien, Backend::Hyprdesk);
+        assert_eq!(ini_get(&n, "preferred", s).as_deref(), Some("hyprland"));
         // Rejouée, rien ne bouge ; un autre choix remplace la ligne.
         assert_eq!(portals_conf(&c, Backend::Kde), c);
         let g = portals_conf(&c, Backend::Gtk);

@@ -252,6 +252,10 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             "Ouvrir avec (choix d'application)",
             crate::portal_appchooser::APP_CHOOSER,
         ),
+        (
+            "Capture d'écran et pipette",
+            crate::portal_screenshot::SCREENSHOT,
+        ),
     ] {
         let holder = match filedialog::implementation_du_portail(
             texte.as_deref(),

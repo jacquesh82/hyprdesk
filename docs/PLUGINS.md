@@ -263,6 +263,28 @@ micro et position accordées par application, chacune retirable (cœur
 `src/permission_store.rs`, `org.freedesktop.impl.portal.PermissionStore`) ;
 `hyprdesk doctor` (« Services freedesktop ») a une ligne par interface.
 
+**Capture d'écran et pipette** (cœur, portail Screenshot ; pas un plugin,
+MLG-427) : le socle `hyprdesk-portal` sert
+`org.freedesktop.impl.portal.Screenshot` en version 3 (`portal_socle::Capture`,
+logique pure `src/portal_screenshot.rs`), déclaré dans `hyprdesk.portal` et
+confié à hyprdesk avec hyprland en repli (`hyprdesk;hyprland` ; dans la copie
+écrite par hyprdesk, l'ancienne ligne `hyprland` qu'il y avait mise passe à
+`hyprdesk;hyprland`, toute autre valeur reste). L'accord d'une capture non
+interactive est gardé par le frontend : il lit le magasin de permissions
+(table `screenshot`), pose la question par la carte de permission (portail
+Access) et passe `permission_store_checked` ; sans cet indice, le socle lit
+lui-même le magasin (`permission_store::valeurs_sur`), sans jamais y écrire,
+et pose la question si rien n'y est rangé. Une capture interactive ouvre la
+carte « Capture d'écran » (même dialogue que la carte de permission) : une
+zone, une fenêtre, tout l'écran ou la fenêtre active, « Annuler » ou
+« Capturer ». La capture passe par les outils de `hyprdesk capture`
+(hyprshot sur sa sortie, sans enregistrement, copie ni bulle ; grim pour
+l'écran entier ; même verrou de sélection), rangée dans Images/Captures, et
+son `uri` est rendue. `AvailableTargets` suit les outils présents. La pipette
+(`PickColor`) est hyprpicker (`-f hex`) ; absent, une bulle le dit et
+`hyprdesk doctor` le liste. Ligne « Capture d'écran et pipette » de
+« Services freedesktop ».
+
 **Menu global** (cœur, registrar `com.canonical.AppMenu.Registrar` ; pas
 un plugin) : `hd.bar({ global_menu = "auto" | true | false })`, Réglages →
 Barre → Général, `config set bar.global_menu auto|on|off` (une application

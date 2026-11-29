@@ -198,6 +198,13 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "hyprpicker",
+        probe: Probe::Program(&["hyprpicker"]),
+        package: "hyprpicker",
+        feature: "Pipette des applications (portail Screenshot)",
+        essential: false,
+    },
+    Dep {
         name: "wf-recorder",
         probe: Probe::Program(&["wf-recorder"]),
         package: "wf-recorder",

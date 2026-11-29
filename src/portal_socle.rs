@@ -335,14 +335,19 @@ pub async fn service() -> ExitCode {
         .object_server()
         .at(OBJECT_PATH, ChoixApplication::default())
         .await;
-    if r1.is_err() || r2.is_err() || r3.is_err() || r4.is_err() || r5.is_err() {
+    let r6 = conn
+        .object_server()
+        .at(OBJECT_PATH, Capture::default())
+        .await;
+    if r1.is_err() || r2.is_err() || r3.is_err() || r4.is_err() || r5.is_err() || r6.is_err() {
         tracing::error!(
-            "portail : service des interfaces : wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?}",
+            "portail : service des interfaces : wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?}",
             r1.err(),
             r2.err(),
             r3.err(),
             r4.err(),
-            r5.err()
+            r5.err(),
+            r6.err()
         );
         return ExitCode::FAILURE;
     }
@@ -355,7 +360,7 @@ pub async fn service() -> ExitCode {
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser"
+                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser, screenshot"
             );
         }
         Ok(RequestNameReply::InQueue) => {
@@ -1365,6 +1370,397 @@ impl ChoixApplication {
     }
 }
 
+// --- Portail Screenshot (FDO.30, MLG-427) ------------------------------------
+
+/// La réponse des cartes sans les montrer (les tests).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureSansCarte {
+    /// Accordée (ou « Capturer ») avec les valeurs de départ.
+    Accorder,
+    /// Refusée (ou « Annuler »).
+    Refuser,
+}
+
+/// L'implémentation du portail Screenshot servie par le socle : la capture
+/// demandée par une application, par les outils de capture de hyprdesk
+/// (hyprshot, grim), la carte de choix au thème pour une capture
+/// interactive, et la pipette (hyprpicker). L'accord d'une capture non
+/// interactive est gardé par le frontend (magasin de permissions, question
+/// par le portail Access) ; le socle ne lit le magasin que sans son indice,
+/// et n'y écrit jamais.
+pub struct Capture {
+    n: AtomicU64,
+    pub sans_carte: Option<CaptureSansCarte>,
+    /// La sortie des outils à la place des outils (les tests) : l'image de
+    /// la capture, la sortie de la pipette.
+    pub essai: Option<(Vec<u8>, String)>,
+    /// Le magasin de permissions lu (son nom sur le bus).
+    pub magasin: String,
+    /// Le dossier des captures (`None` : Images/Captures, comme `hyprdesk
+    /// capture`).
+    pub dossier: Option<std::path::PathBuf>,
+}
+
+impl Default for Capture {
+    fn default() -> Self {
+        Capture {
+            n: AtomicU64::new(0),
+            sans_carte: None,
+            essai: None,
+            magasin: crate::permission_store::NOM.to_string(),
+            dossier: None,
+        }
+    }
+}
+
+/// La fin voulue par l'application, partagée entre la carte et l'outil
+/// lancé ensuite (chacun en reçoit une copie).
+type FinPartagée = iced::futures::future::Shared<Fermeture>;
+
+fn copie(fin: &FinPartagée) -> Fermeture {
+    Box::pin(fin.clone())
+}
+
+/// Une bulle qui dit pourquoi rien n'est rendu (outil absent).
+fn signaler(titre: &str, corps: &str) {
+    if cfg!(test) {
+        return;
+    }
+    let _ = std::process::Command::new("notify-send")
+        .args(["-a", "hyprdesk", titre, corps])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
+/// Lance `prog` et rend sa sortie ; `None` si l'application abandonne avant
+/// (le groupe de l'outil est alors arrêté : hyprshot et son slurp).
+async fn sortie_de(prog: &str, args: &[&str], fin: Fermeture) -> Option<Result<Vec<u8>, String>> {
+    let mut cmd = tokio::process::Command::new(prog);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true);
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return Some(Err(format!("{prog} : {e}"))),
+    };
+    let pid = child.id();
+    tokio::select! {
+        o = child.wait_with_output() => Some(o.map(|o| o.stdout).map_err(|e| format!("{prog} : {e}"))),
+        () = fin => {
+            if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) {
+                // SAFETY : signal envoyé au groupe de l'outil lancé ici.
+                unsafe {
+                    libc::kill(-pid, libc::SIGTERM);
+                }
+            }
+            None
+        }
+    }
+}
+
+impl Capture {
+    /// Les cibles possibles (`AvailableTargets`), d'après les outils.
+    fn masque(&self) -> u32 {
+        if self.essai.is_some() {
+            15
+        } else {
+            crate::portal_screenshot::disponibles(crate::launch::executable)
+        }
+    }
+
+    /// Une carte (choix ou question) : `Some(Some(valeurs))` accordée,
+    /// `Some(None)` refusée, `None` abandonnée.
+    async fn carte(
+        &self,
+        demande: crate::portal_access::Demande,
+        app_id: &str,
+        qui: crate::portal_fenetre::Demandeur,
+        fin: Fermeture,
+    ) -> Option<Option<Vec<String>>> {
+        use crate::portal_access as pa;
+        match self.sans_carte {
+            Some(CaptureSansCarte::Accorder) => Some(Some(pa::valeurs_de_départ(&demande.choix))),
+            Some(CaptureSansCarte::Refuser) => Some(None),
+            None => {
+                let apps = crate::launch::installed_apps();
+                let nom = pa::nom_de_l_application(app_id, &apps);
+                let icône = pa::icônes(&demande, app_id, &apps)
+                    .iter()
+                    .find_map(|i| crate::launch::lookup_icon(i, None, 48));
+                crate::portal_carte::accès(demande, &nom, icône, qui, fin).await
+            }
+        }
+    }
+
+    /// Le nom de l'application pour les cartes.
+    fn nom(app_id: &str) -> String {
+        crate::portal_access::nom_de_l_application(app_id, &crate::launch::installed_apps())
+    }
+
+    /// L'accord rangé au magasin pour `app_id`, lu quand le frontend ne
+    /// l'a pas fait ; un magasin injoignable ne dit rien (la question).
+    async fn rangé(&self, conn: &Connection, app_id: &str) -> Option<bool> {
+        use crate::portal_screenshot as ps;
+        match crate::permission_store::valeurs_sur(conn, &self.magasin, ps::TABLE, ps::ID, app_id)
+            .await
+        {
+            Ok(v) => ps::accord_rangé(v.as_deref()),
+            Err(e) => {
+                tracing::warn!("portail screenshot : {e}");
+                None
+            }
+        }
+    }
+
+    /// La capture de `c`, rangée dans le dossier des captures.
+    async fn capturer(
+        &self,
+        n: u64,
+        c: crate::portal_screenshot::Cible,
+        après_carte: bool,
+        fin: Fermeture,
+    ) -> (u32, HashMap<String, OwnedValue>) {
+        use crate::portal_screenshot as ps;
+        let (prog, args) = c.commande();
+        let octets = match &self.essai {
+            Some((image, _)) => Some(Ok(image.clone())),
+            None => {
+                if self.masque() & c.bit() == 0 {
+                    let manque = if crate::launch::executable(prog) {
+                        "grim"
+                    } else {
+                        prog
+                    };
+                    tracing::warn!("portail screenshot : demande {n} : {manque} absent");
+                    signaler(
+                        crate::i18n::tr("Capture impossible"),
+                        &crate::tr!("{o} n'est pas installé", o = manque),
+                    );
+                    return (ps::AUTRE, HashMap::new());
+                }
+                // Une sélection déjà à l'écran (raccourci de capture) : pas
+                // une seconde par-dessus.
+                let Ok(verrou) = crate::capture::selection_lock() else {
+                    tracing::info!(
+                        "portail screenshot : demande {n} : une capture est déjà en cours"
+                    );
+                    return (ps::AUTRE, HashMap::new());
+                };
+                if après_carte {
+                    // La carte disparaît avant que l'écran soit pris.
+                    tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                }
+                let r = sortie_de(prog, &args, fin).await;
+                drop(verrou);
+                r
+            }
+        };
+        match octets {
+            None => {
+                tracing::info!("portail screenshot : demande {n} abandonnée");
+                (ps::AUTRE, HashMap::new())
+            }
+            Some(Err(e)) => {
+                tracing::warn!("portail screenshot : demande {n} : {e}");
+                (ps::AUTRE, HashMap::new())
+            }
+            Some(Ok(o)) if !ps::est_png(&o) => {
+                // Zone ou fenêtre abandonnée (Échap) : rien de pris.
+                tracing::info!("portail screenshot : demande {n} : rien de capturé");
+                (ps::ANNULÉ, HashMap::new())
+            }
+            Some(Ok(o)) => {
+                let dossier = self
+                    .dossier
+                    .clone()
+                    .unwrap_or_else(crate::capture::shots_dir);
+                let fichier = ps::fichier_libre(&dossier, &crate::capture::stamp_name("png"));
+                let écrit =
+                    std::fs::create_dir_all(&dossier).and_then(|()| std::fs::write(&fichier, &o));
+                match écrit {
+                    Ok(()) => {
+                        tracing::info!(
+                            "portail screenshot : demande {n} : {} capturé ({} octets)",
+                            c.id(),
+                            o.len()
+                        );
+                        (ps::OK, ps::résultats_capture(&fichier))
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "portail screenshot : demande {n} : {} : {e}",
+                            dossier.display()
+                        );
+                        (ps::AUTRE, HashMap::new())
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[zbus::interface(name = "org.freedesktop.impl.portal.Screenshot")]
+impl Capture {
+    /// Une application demande une capture : la carte de choix si elle est
+    /// interactive, la question si rien ne dit l'accord, puis la capture ;
+    /// réponse 0 (`uri`), 1 (annulée, refusée) ou 2 (abandonnée, outil
+    /// absent, refusée par le magasin).
+    #[allow(clippy::too_many_arguments)]
+    async fn screenshot(
+        &self,
+        handle: zbus::zvariant::OwnedObjectPath,
+        app_id: String,
+        parent_window: String,
+        options: HashMap<String, OwnedValue>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> (u32, HashMap<String, OwnedValue>) {
+        use crate::portal_screenshot as ps;
+        use iced::futures::FutureExt;
+        let n = self.n.fetch_add(1, Ordering::Relaxed) + 1;
+        let d = ps::demande(&options);
+        tracing::info!(
+            "portail screenshot : demande {n} de {app_id} (parent {parent_window}) : {}",
+            ps::résumé(&d)
+        );
+        let fermer = match publier_request(server, &handle.as_ref()).await {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!("portail screenshot : objet Request {handle} : {e}");
+                return (ps::AUTRE, HashMap::new());
+            }
+        };
+        let fin: FinPartagée = fermeture(abandon(conn, &handle.as_ref(), fermer)).shared();
+        let magasin = if d.interactive || d.permis {
+            None
+        } else {
+            self.rangé(conn, &app_id).await
+        };
+        let suite = ps::suite(&d, magasin);
+        let (carte, cible) = match suite {
+            ps::Suite::Refuser => {
+                tracing::info!("portail screenshot : demande {n} refusée (magasin de permissions)");
+                retirer_request(server, &handle.as_ref()).await;
+                return (ps::AUTRE, HashMap::new());
+            }
+            ps::Suite::Capturer(c) => (None, c),
+            ps::Suite::Choisir(c) => (
+                Some(ps::carte_choix(&Self::nom(&app_id), c, self.masque())),
+                c,
+            ),
+            ps::Suite::Demander(c) => (Some(ps::carte_permission(&Self::nom(&app_id))), c),
+        };
+        let mut après_carte = false;
+        let cible = match carte {
+            None => Some(cible),
+            Some(mut c) => {
+                c.modal = d.modal;
+                let qui = demandeur(conn, handle.as_str(), &app_id, &parent_window).await;
+                après_carte = true;
+                match self.carte(c, &app_id, qui, copie(&fin)).await {
+                    Some(Some(valeurs)) => Some(match suite {
+                        ps::Suite::Choisir(_) => ps::cible_choisie(&valeurs, cible),
+                        _ => cible,
+                    }),
+                    Some(None) => {
+                        tracing::info!("portail screenshot : demande {n} annulée");
+                        retirer_request(server, &handle.as_ref()).await;
+                        return (ps::ANNULÉ, HashMap::new());
+                    }
+                    None => None,
+                }
+            }
+        };
+        let r = match cible {
+            Some(c) => self.capturer(n, c, après_carte, copie(&fin)).await,
+            None => {
+                tracing::info!("portail screenshot : demande {n} abandonnée");
+                (ps::AUTRE, HashMap::new())
+            }
+        };
+        retirer_request(server, &handle.as_ref()).await;
+        r
+    }
+
+    /// La pipette : la couleur d'un point de l'écran (`color`, `(ddd)`) ;
+    /// 1 si Échap, 2 abandonnée ou hyprpicker absent.
+    #[allow(clippy::too_many_arguments)]
+    async fn pick_color(
+        &self,
+        handle: zbus::zvariant::OwnedObjectPath,
+        app_id: String,
+        parent_window: String,
+        _options: HashMap<String, OwnedValue>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> (u32, HashMap<String, OwnedValue>) {
+        use crate::portal_screenshot as ps;
+        let n = self.n.fetch_add(1, Ordering::Relaxed) + 1;
+        tracing::info!("portail screenshot : pipette {n} de {app_id} (parent {parent_window})");
+        let fermer = match publier_request(server, &handle.as_ref()).await {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!("portail screenshot : objet Request {handle} : {e}");
+                return (ps::AUTRE, HashMap::new());
+            }
+        };
+        let fin = fermeture(abandon(conn, &handle.as_ref(), fermer));
+        let sortie = match &self.essai {
+            Some((_, s)) => Some(Ok(s.clone().into_bytes())),
+            None if !crate::launch::executable(ps::PIPETTE) => {
+                tracing::warn!("portail screenshot : pipette {n} : hyprpicker absent");
+                signaler(
+                    crate::i18n::tr("Pipette impossible"),
+                    &crate::tr!("{o} n'est pas installé", o = ps::PIPETTE),
+                );
+                retirer_request(server, &handle.as_ref()).await;
+                return (ps::AUTRE, HashMap::new());
+            }
+            None => sortie_de(ps::PIPETTE, &ps::PIPETTE_ARGS, fin).await,
+        };
+        retirer_request(server, &handle.as_ref()).await;
+        match sortie {
+            None => {
+                tracing::info!("portail screenshot : pipette {n} abandonnée");
+                (ps::AUTRE, HashMap::new())
+            }
+            Some(Err(e)) => {
+                tracing::warn!("portail screenshot : pipette {n} : {e}");
+                (ps::AUTRE, HashMap::new())
+            }
+            Some(Ok(o)) => match ps::couleur_de(&String::from_utf8_lossy(&o)) {
+                Some(c) => {
+                    tracing::info!("portail screenshot : pipette {n} : couleur prise");
+                    (ps::OK, ps::résultats_couleur(c))
+                }
+                None => {
+                    tracing::info!("portail screenshot : pipette {n} annulée");
+                    (ps::ANNULÉ, HashMap::new())
+                }
+            },
+        }
+    }
+
+    /// Les cibles possibles d'après les outils présents (version 3).
+    #[zbus(property, name = "AvailableTargets")]
+    fn available_targets(&self) -> u32 {
+        self.masque()
+    }
+
+    /// La version de l'interface (3 : `target`, `AvailableTargets`), sous
+    /// le nom de la spec (`version`, en minuscules : le frontend ne lit pas
+    /// `Version`, et sans elle ne vérifierait pas l'accord de capture).
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        crate::portal_screenshot::VERSION
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2164,5 +2560,210 @@ mod tests {
         assert_eq!(réponse, pa::AUTRE);
         assert!(résultats.is_empty());
         assert!(iface.get().await.ouvertes.lock().unwrap().is_empty());
+    }
+
+    /// Le portail Screenshot sur le bus (MLG-427), sans carte et sans
+    /// outils : la version 3 et ses cibles ; une capture interactive
+    /// (« Capturer », l'écran choisi) rangée dans le dossier et rendue par
+    /// son `uri` ; une capture non interactive dont l'accord est vérifié par
+    /// le frontend ; sans l'indice, l'accord lu au magasin (`yes` : capture,
+    /// `no` : 2 sans carte) ; la carte annulée (1) ; une capture vide
+    /// (sélection abandonnée : 1) ; la pipette (`color`) et une pipette
+    /// annulée (1) ; l'objet `Request` retiré après chaque réponse.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn screenshot_sur_le_bus() {
+        use crate::portal_screenshot as ps;
+        let conn = zbus::Connection::session().await.unwrap();
+        let dossier =
+            std::env::temp_dir().join(format!("hyprdesk-portail-captures-{}", std::process::id()));
+        let image = b"\x89PNG\r\n\x1a\nessai".to_vec();
+        conn.object_server()
+            .at(
+                OBJECT_PATH,
+                Capture {
+                    sans_carte: Some(CaptureSansCarte::Accorder),
+                    essai: Some((image.clone(), "#FF8000\n".into())),
+                    // Le magasin : une connexion d'essai à part, plus bas.
+                    magasin: "org.exemple.MagasinAbsent".into(),
+                    dossier: Some(dossier.clone()),
+                    ..Capture::default()
+                },
+            )
+            .await
+            .unwrap();
+        let dest = conn.unique_name().unwrap().to_string();
+        let propriété = |nom: &'static str| {
+            let conn = conn.clone();
+            let dest = dest.clone();
+            async move {
+                let v: OwnedValue = conn
+                    .call_method(
+                        Some(dest.as_str()),
+                        OBJECT_PATH,
+                        Some("org.freedesktop.DBus.Properties"),
+                        "Get",
+                        &(ps::SCREENSHOT, nom),
+                    )
+                    .await
+                    .unwrap()
+                    .body()
+                    .deserialize()
+                    .unwrap();
+                u32::try_from(v).unwrap()
+            }
+        };
+        assert_eq!(propriété("version").await, 3);
+        assert_eq!(propriété("AvailableTargets").await, 15);
+        let appel = |méthode: &'static str,
+                     jeton: &'static str,
+                     app: &'static str,
+                     options: HashMap<String, OwnedValue>| {
+            let conn = conn.clone();
+            let dest = dest.clone();
+            async move {
+                let handle = ObjectPath::try_from(format!(
+                    "/org/freedesktop/portal/desktop/request/org_example/{jeton}"
+                ))
+                .unwrap();
+                let r: (u32, HashMap<String, OwnedValue>) = conn
+                    .call_method(
+                        Some(dest.as_str()),
+                        OBJECT_PATH,
+                        Some(ps::SCREENSHOT),
+                        méthode,
+                        &(handle.clone(), app, "", options),
+                    )
+                    .await
+                    .unwrap()
+                    .body()
+                    .deserialize()
+                    .unwrap();
+                let close = conn
+                    .call_method(
+                        Some(dest.as_str()),
+                        handle,
+                        Some("org.freedesktop.impl.portal.Request"),
+                        "Close",
+                        &(),
+                    )
+                    .await;
+                assert!(close.is_err());
+                r
+            }
+        };
+        let o = |v: &[(&str, Value<'static>)]| -> HashMap<String, OwnedValue> {
+            v.iter()
+                .map(|(k, v)| (k.to_string(), OwnedValue::try_from(v.clone()).unwrap()))
+                .collect()
+        };
+        let uri = |r: &HashMap<String, OwnedValue>| {
+            String::try_from(r.get("uri").unwrap().try_clone().unwrap()).unwrap()
+        };
+        // Interactive, l'écran présélectionné : « Capturer ».
+        let (réponse, r) = appel(
+            "Screenshot",
+            "s1",
+            "org.exemple.app",
+            o(&[
+                ("interactive", Value::Bool(true)),
+                ("target", Value::U32(1)),
+            ]),
+        )
+        .await;
+        assert_eq!(réponse, ps::OK);
+        let u = uri(&r);
+        let chemin = std::path::PathBuf::from(u.strip_prefix("file://").unwrap());
+        assert!(chemin.starts_with(&dossier), "{u}");
+        assert_eq!(std::fs::read(&chemin).unwrap(), image);
+        // Non interactive, l'accord vérifié par le frontend : un autre fichier.
+        let (réponse, r) = appel(
+            "Screenshot",
+            "s2",
+            "org.exemple.app",
+            o(&[("permission_store_checked", Value::Bool(true))]),
+        )
+        .await;
+        assert_eq!(réponse, ps::OK);
+        assert_ne!(uri(&r), u);
+        // Sans l'indice : le magasin, servi par une autre connexion.
+        let magasin = zbus::Connection::session().await.unwrap();
+        magasin
+            .object_server()
+            .at(crate::permission_store::CHEMIN, FauxMagasinCapture)
+            .await
+            .unwrap();
+        let iface = conn
+            .object_server()
+            .interface::<_, Capture>(OBJECT_PATH)
+            .await
+            .unwrap();
+        iface.get_mut().await.magasin = magasin.unique_name().unwrap().to_string();
+        // Refusée au magasin : 2, rien montré même si la carte accorderait.
+        let (réponse, r) = appel("Screenshot", "s3", "org.exemple.refuse", HashMap::new()).await;
+        assert_eq!((réponse, r.is_empty()), (ps::AUTRE, true));
+        // Accordée au magasin : capturée sans carte (refusée ici).
+        iface.get_mut().await.sans_carte = Some(CaptureSansCarte::Refuser);
+        let (réponse, r) = appel("Screenshot", "s4", "org.exemple.accorde", HashMap::new()).await;
+        assert_eq!(réponse, ps::OK);
+        assert!(r.contains_key("uri"));
+        // Rien rangé : la question, refusée → 1.
+        let (réponse, r) = appel("Screenshot", "s5", "org.exemple.inconnue", HashMap::new()).await;
+        assert_eq!((réponse, r.is_empty()), (ps::ANNULÉ, true));
+        // La carte de choix annulée → 1.
+        let (réponse, _) = appel(
+            "Screenshot",
+            "s6",
+            "org.exemple.app",
+            o(&[("interactive", Value::Bool(true))]),
+        )
+        .await;
+        assert_eq!(réponse, ps::ANNULÉ);
+        // La pipette : la couleur en composantes de 0 à 1.
+        let (réponse, r) = appel("PickColor", "c1", "org.exemple.app", HashMap::new()).await;
+        assert_eq!(réponse, ps::OK);
+        let c = <(f64, f64, f64)>::try_from(r.get("color").unwrap().try_clone().unwrap()).unwrap();
+        assert_eq!(c, (1.0, 128.0 / 255.0, 0.0));
+        // Sortie vide des outils (Échap) : 1, pour la capture comme pour la
+        // pipette.
+        {
+            let mut i = iface.get_mut().await;
+            i.essai = Some((Vec::new(), String::new()));
+            i.sans_carte = Some(CaptureSansCarte::Accorder);
+        }
+        let (réponse, r) = appel(
+            "Screenshot",
+            "s7",
+            "org.exemple.app",
+            o(&[("permission_store_checked", Value::Bool(true))]),
+        )
+        .await;
+        assert_eq!((réponse, r.is_empty()), (ps::ANNULÉ, true));
+        let (réponse, r) = appel("PickColor", "c2", "org.exemple.app", HashMap::new()).await;
+        assert_eq!((réponse, r.is_empty()), (ps::ANNULÉ, true));
+        let _ = std::fs::remove_dir_all(&dossier);
+    }
+
+    /// Un magasin de permissions d'essai : la table `screenshot` seule.
+    struct FauxMagasinCapture;
+
+    #[zbus::interface(name = "org.freedesktop.impl.portal.PermissionStore")]
+    impl FauxMagasinCapture {
+        fn lookup(
+            &self,
+            table: &str,
+            id: &str,
+        ) -> zbus::fdo::Result<(HashMap<String, Vec<String>>, OwnedValue)> {
+            if (table, id) != ("screenshot", "screenshot") {
+                return Err(zbus::fdo::Error::Failed("absente".into()));
+            }
+            Ok((
+                HashMap::from([
+                    ("org.exemple.accorde".to_string(), vec!["yes".to_string()]),
+                    ("org.exemple.refuse".to_string(), vec!["no".to_string()]),
+                ]),
+                OwnedValue::from(0u32),
+            ))
+        }
     }
 }

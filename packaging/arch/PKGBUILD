@@ -58,6 +58,7 @@ optdepends=(
   'xdg-desktop-portal-gtk: file picker'
   'xdg-desktop-portal-kde: file picker (KDE choice)'
   'hyprshot: screenshots'
+  'hyprpicker: color picker for applications (Screenshot portal)'
   'wf-recorder: screen recording'
   'cliphist: clipboard history'
   'hyprsunset: night light'

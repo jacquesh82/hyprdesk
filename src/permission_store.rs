@@ -144,6 +144,31 @@ pub async fn lire_sur(conn: &zbus::Connection, dest: &str) -> Result<Vec<Permiss
     Ok(out)
 }
 
+/// Les valeurs rangées pour `app` dans l'entrée `table`/`id` du magasin
+/// `dest` : `None` si rien n'est rangé (entrée ou application absente). Le
+/// portail Screenshot (MLG-427) y lit l'accord de capture quand le frontend
+/// ne l'a pas fait ; hyprdesk n'y écrit pas.
+pub async fn valeurs_sur(
+    conn: &zbus::Connection,
+    dest: &str,
+    table: &str,
+    id: &str,
+    app: &str,
+) -> Result<Option<Vec<String>>, String> {
+    match conn
+        .call_method(Some(dest), CHEMIN, Some(INTERFACE), "Lookup", &(table, id))
+        .await
+    {
+        Ok(m) => {
+            let (mut par_app, _données): (HashMap<String, Vec<String>>, OwnedValue) =
+                m.body().deserialize().map_err(|e| e.to_string())?;
+            Ok(par_app.remove(app))
+        }
+        Err(e) if absente(&e) => Ok(None),
+        Err(e) => Err(crate::tr!("magasin de permissions injoignable : {e}", e = e).to_string()),
+    }
+}
+
 /// Les permissions suivies du magasin de la session.
 pub async fn lire() -> Result<Vec<Permission>, String> {
     let conn = zbus::Connection::session()
@@ -318,6 +343,26 @@ mod tests {
                     État::AccordéeÀ("EXACT".into())
                 ),
             ]
+        );
+        // Une application seule (portail Screenshot, MLG-427) : rangée,
+        // absente de l'entrée, entrée absente.
+        assert_eq!(
+            valeurs_sur(&conn, &dest, "devices", "camera", "org.exemple.Deux")
+                .await
+                .unwrap(),
+            Some(vec(&["no"]))
+        );
+        assert_eq!(
+            valeurs_sur(&conn, &dest, "devices", "camera", "org.exemple.Trois")
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            valeurs_sur(&conn, &dest, "screenshot", "screenshot", "org.exemple.Un")
+                .await
+                .unwrap(),
+            None
         );
         retirer_sur(&conn, &dest, &v[1]).await.unwrap();
         let v = lire_sur(&conn, &dest).await.unwrap();
