@@ -103,10 +103,56 @@ icônes des applications dans un même style.
 
 ### Chaque fichier à une frappe
 
-La loupe du dock, `:f` dans le lanceur ou `hyprdesk files` cherchent dans un
-index de votre home et des volumes montés. Cherchez par nom, chemin ou
-catégorie : la réponse arrive en quelques millisecondes. inotify tient
-l'index à jour en arrière-plan.
+`SUPER + E` ouvre [HyprFiles](docs/hyprfiles/README.md) (`hyprdesk files`).
+La loupe du dock, `:f` dans le lanceur ou `hyprdesk find` cherchent dans un
+index de votre home et des volumes montés, par nom, chemin ou catégorie, en
+quelques millisecondes ; inotify le tient à jour. Le lanceur trouve aussi
+une application par son nom générique, ses mots-clés et sa commande
+(« scout », « fichiers »…).
+
+**Espace** sur un fichier ouvre le **Coup d'œil**, une vraie fenêtre qu'on
+déplace par `ALT + glisser`. Il montre les images, les PDF, les documents
+Office (premières pages, par LibreOffice), les pages web telles qu'elles
+s'affichent (Firefox sans interface, réseau et JavaScript coupés), et lit
+vidéos et sons, avec barre de position, volume et `K` pour la pause. Sur un
+dossier, il montre en graphique ce qui occupe la place, par catégorie et par
+sous-dossier. Un indicateur paraît quand un aperçu prend du temps.
+
+Les boîtes **Ouvrir** et **Enregistrer** de toutes les applications sont
+celles de hyprdesk : une vraie fenêtre rattachée à l'application, avec
+filtres par type, panneau d'aperçu rétractable, Espace pour le Coup d'œil et
+`CTRL + F` pour chercher dans l'index.
+
+### Fenêtres et menus, à la façon de macOS
+
+L'**Exposé** (`CTRL + Bas`) range les fenêtres du workspace en vignettes.
+Les **coins actifs** lancent une action, au besoin seulement avec une touche
+tenue. La barre montre le **menu de l'application active**, et un **menu
+global** pour celles qui en publient un (automatique quand le focus ne suit
+pas la souris). **Emoji et symboles** s'ouvre par `SUPER + CTRL + Espace`,
+et le **Texte en direct** (`CTRL + Impr`) copie le texte d'une zone de
+l'écran (OCR).
+
+### freedesktop, servi par hyprdesk
+
+Partout où hyprdesk sait servir une interface freedesktop, il est le choix
+par défaut, et `hyprdesk doctor` dit qui tient chacune. Les dialogues du
+portail sont de vraies fenêtres, rattachées à l'application qui demande,
+modales pour elle seule et déplaçables par `ALT + glisser` : fichiers,
+**Ouvrir avec**, permissions (caméra, position…), captures et pipette,
+**partage d'écran** (écran, fenêtre ou zone ; un indicateur reste dans la
+barre pendant le partage), **raccourcis globaux** des applications,
+**impression** par CUPS, applications en arrière-plan et fond d'écran. Les
+notifications, la zone de notification et l'agent polkit sont aussi ceux de
+hyprdesk.
+
+### Et aussi
+
+**Sauvegarde** de votre home par restic, vers un disque ou un dossier, avec
+un module de barre et la restauration depuis les Réglages. **Continuité avec
+le téléphone** par KDE Connect : batterie dans la barre, sonnerie,
+presse-papiers, envoi d'un fichier depuis le Coup d'œil. Les **permissions**
+accordées aux applications se relisent et se retirent dans les Réglages.
 
 ### Connexion, verrouillage et trousseau
 
@@ -237,9 +283,14 @@ désinstallation sont dans le
 | `ALT + SUPER + Escape` | Ouvre « Forcer à quitter » : une ligne par application, confirmation en deux temps, puis ses fenêtres sont tuées |
 | `SUPER + SHIFT + L` | Ouvre ou referme LYRA, l'assistant IA |
 | `SUPER + R` | Recherche des applications. `:f` fouille les fichiers, `:r` cherche un réglage, `:clip` le presse-papiers, `:2fa` et `:mdp` le trousseau myMFA |
+| `SUPER + E` | Ouvre les fichiers (HyprFiles) |
+| `Espace` | Coup d'œil sur le fichier choisi (bureau, dialogue de fichiers, `:f`) |
+| `SUPER + CTRL + Espace` | Emoji et symboles |
 | `SUPER + Tab` | Change de fenêtre (`SUPER + SHIFT + Tab` recule) |
 | `CTRL + Up` | Vue des workspaces : glisser les fenêtres d'un workspace à l'autre |
+| `CTRL + Bas` | Exposé : les fenêtres du workspace en vignettes |
 | `Impr` / `SUPER + Impr` / `ALT + Impr` | Capture une zone, l'écran ou une fenêtre |
+| `CTRL + Impr` | Texte en direct : copie le texte d'une zone |
 | `SUPER + L` | Verrouille la session |
 | `SUPER + Échap` | Sortie de secours |
 

@@ -743,7 +743,7 @@ and lock image.
 
 ## File search
 
-The dock's loupe (or `:f` in the launcher, or `hyprdesk files`) searches an
+The dock's loupe (or `:f` in the launcher, or `hyprdesk find`) searches an
 index of all your files, home and mounted volumes (NTFS, FAT…) included, by
 name, path, or category: answers come back in a few milliseconds. Filter by
 kind (files, folders, links) and by category (documents, images, videos,

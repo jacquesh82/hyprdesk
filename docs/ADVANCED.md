@@ -444,7 +444,7 @@ served by a small daemon and kept fresh. In the launcher, `:f` (or
 the file with its default application. The dock's loupe opens it too (in the
 Graphite bar), and carries the index state as a small mark: accent when
 ready, amber while the first scan runs, nothing when the daemon is down
-(`hyprdesk files` does the same from a shortcut). A query with a `/`
+(`hyprdesk find` does the same from a shortcut). A query with a `/`
 searches paths (`docs/rapport`), a plain one searches names. Every result
 carries its name, type (file, folder, link), path and size.
 

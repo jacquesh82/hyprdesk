@@ -777,7 +777,7 @@ verrouillage.
 
 ## Recherche de fichiers
 
-La loupe du dock (ou `:f` dans le lanceur, ou `hyprdesk files`) cherche dans
+La loupe du dock (ou `:f` dans le lanceur, ou `hyprdesk find`) cherche dans
 un index de tous vos fichiers, home et volumes montés (NTFS, FAT…) compris,
 par nom, chemin ou catégorie : réponse en quelques millisecondes. Filtrez par
 nature (fichiers, dossiers, liens) et par catégorie (documents, images,

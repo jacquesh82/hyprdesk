@@ -96,10 +96,49 @@ offline. **SmartUI** redraws app icons in one consistent style.
 
 ### Every file, one keystroke away
 
-The dock's loupe, `:f` in the launcher, or `hyprdesk files` searches an
-index of your home and mounted volumes. Search by name, path, or category,
-and results come back in milliseconds. inotify keeps the index fresh in the
-background.
+`SUPER + E` opens [HyprFiles](docs/hyprfiles/README.md) (`hyprdesk files`).
+The dock's loupe, `:f` in the launcher, or `hyprdesk find` searches an index
+of your home and mounted volumes by name, path, or category, in
+milliseconds; inotify keeps it fresh. The launcher also finds apps by
+generic name, keywords, and command (“scout”, “files”…).
+
+Press **Space** on a file for **Quick Look**, a real window you move with
+`ALT + drag`. It shows images, PDFs, office documents (first pages through
+LibreOffice), web pages as rendered (Firefox headless, network and
+JavaScript off), and plays video and audio with a seek bar, volume, and
+`K` to pause. On a folder, it charts what takes the space, by category and
+subfolder. A loading indicator appears when a preview takes time.
+
+Every app's **Open** and **Save** dialog is hyprdesk's: a real window
+attached to the app, with type filters, a collapsible preview panel, Space
+for Quick Look, and `CTRL + F` to search the index.
+
+### Windows and menus, the macOS way
+
+**Exposé** (`CTRL + Down`) lays the workspace's windows out as thumbnails.
+**Hot corners** trigger an action, optionally only while a modifier is held.
+The bar shows the **active app's menu**, and a **global menu** for apps that
+export one (automatic when focus doesn't follow the mouse). **Emoji &
+Symbols** opens with `SUPER + CTRL + Space`, and **Live Text**
+(`CTRL + Print`) copies the text of any screen area (OCR).
+
+### freedesktop, served by hyprdesk
+
+Wherever hyprdesk can serve a freedesktop interface, it is the default, and
+`hyprdesk doctor` shows who holds each one. Portal dialogs are real windows
+attached to the app that asked, modal for it alone, and movable with
+`ALT + drag`: files, **Open with**, permissions (camera, location…),
+screenshots and color picker, **screen sharing** (pick a screen, window, or
+area; an indicator sits in the bar while you share), **global shortcuts**
+for apps, **printing** through CUPS, background apps, and wallpaper.
+Notifications, the system tray, and the polkit agent are hyprdesk's too.
+
+### Also on board
+
+**Backup** of your home with restic, to a disk or folder, with a bar module
+and restore from Settings. **Phone continuity** through KDE Connect:
+battery in the bar, ring, clipboard, send a file from Quick Look.
+**Permissions** granted to apps can be reviewed and revoked in Settings.
 
 ### Login, lock, and keyring
 
@@ -221,9 +260,14 @@ in the [user guide](docs/GUIDE.md#installation-in-detail).
 | `ALT + SUPER + Escape`                    | Open "Force Quit": one row per application, confirmed in two steps, then its windows are killed      |
 | `SUPER + SHIFT + L`                       | Open or close LYRA, the AI assistant                                                                 |
 | `SUPER + R`                               | `:f` searches files, `:r` settings, `:clip` the clipboard history, `:2fa`/`:mdp` the myMFA keyring   |
+| `SUPER + E`                               | Open files (HyprFiles)                                                                               |
+| `Space`                                   | Quick Look on the selected file (desktop, file dialog, `:f`)                                         |
+| `SUPER + CTRL + Space`                    | Emoji & Symbols                                                                                      |
 | `SUPER + Tab`                             | Switch windows (`SUPER + SHIFT + Tab` goes back)                                                     |
 | `CTRL + Up`                               | Workspaces overview: drag windows between workspaces                                                 |
+| `CTRL + Down`                             | Exposé: the workspace's windows as thumbnails                                                        |
 | `Print` / `SUPER + Print` / `ALT + Print` | Capture an area, the screen, or a window                                                             |
+| `CTRL + Print`                            | Live Text: copy the text of an area                                                                  |
 | `SUPER + L`                               | Lock the session                                                                                     |
 | `SUPER + Escape`                          | Emergency exit                                                                                       |
 

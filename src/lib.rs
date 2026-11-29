@@ -163,7 +163,7 @@ Commandes :
   a11y dump         imprime l'arbre d'accessibilité des surfaces, tel qu'un lecteur d'écran le lit
   assistant         ouvre ou referme l'assistant (tiroir LYRA), sans changer le mode
   search            ouvre ou referme le lanceur avec recherche (toutes les applications)
-  files             ouvre ou referme la recherche de fichiers (loupe du dock, :f)
+  find              ouvre ou referme la recherche de fichiers (loupe du dock, :f)
   quicklook <chemin>…
                     Coup d'œil : aperçu du premier fichier ; Espace ou Échap referme, les flèches passent au suivant, Entrée ouvre, Ctrl + Entrée affiche dans le dossier ; la même commande referme
   dirstats <dossier> [--refresh] [--json]

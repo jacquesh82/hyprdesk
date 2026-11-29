@@ -3264,7 +3264,7 @@
 "Recherche de fichiers — indexation en cours…" = "File search — indexing…"
 "Recherche de fichiers — index prêt ({n} fichiers)" = "File search — index ready ({n} files)"
 "Recherche de fichiers — index arrêté (démarre au premier « :f »)" = "File search — index down (starts on the first \":f\")"
-"  files             ouvre ou referme la recherche de fichiers (loupe du dock, :f)" = "  files             opens or closes the file search (the dock's loupe, :f)"
+"  find              ouvre ou referme la recherche de fichiers (loupe du dock, :f)" = "  find              opens or closes the file search (the dock's loupe, :f)"
 "Progression du premier scan de la recherche :f ; le reste est sur la loupe du dock." = "First :f scan progress; everything else lives on the dock's loupe."
 "Premier scan en cours ; l'index reste consultable via « :f »." = "First scan in progress; the index stays usable via \":f\"."
 # Index de fichiers : réglages riches, accès agents, filtres de nature

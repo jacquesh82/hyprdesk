@@ -123,7 +123,9 @@ impl Command {
             "tour" => Command::Tour,
             "wizard" => Command::Wizard,
             "search" => Command::Search,
-            "files" => Command::Files,
+            // `find` depuis la ligne de commande (`hyprdesk files` ouvre
+            // HyprFiles, MLG-441) ; `files` reste accepté sur le socket.
+            "find" | "files" => Command::Files,
             "clipboard" | "clip" => Command::Clipboard,
             "characters" | "chars" | "emoji" => Command::Characters,
             "apps" => Command::Apps,
@@ -227,7 +229,7 @@ impl Command {
             Command::Tour => "tour",
             Command::Wizard => "wizard",
             Command::Search => "search",
-            Command::Files => "files",
+            Command::Files => "find",
             Command::Clipboard => "clipboard",
             Command::Characters => "characters",
             Command::Apps => "apps",
@@ -508,6 +510,7 @@ mod tests {
             Command::Expose(false),
             Command::Expose(true),
             Command::Characters,
+            Command::Files,
         ] {
             assert_eq!(
                 Command::parse(&format!("{}\n", c.to_line())),
@@ -529,6 +532,10 @@ mod tests {
         assert_eq!(Command::parse(&q.to_line()), Some(q));
         assert_eq!(Command::parse("quicklook []"), None);
         assert_eq!(Command::parse("quicklook /a"), None);
+        // Recherche de fichiers : `find` à la ligne de commande, `files`
+        // gardé sur le socket (MLG-441 a pris `hyprdesk files`).
+        assert_eq!(Command::Files.to_line().trim(), "find");
+        assert_eq!(Command::parse("files\n"), Some(Command::Files));
         assert_eq!(
             Command::parse("menu network"),
             Some(Command::Menu("network".into()))
