@@ -9,6 +9,15 @@
 //! passent par le dialogue de liaison ([`crate::portal_raccourcis_carte`]) :
 //! « Lier » et « Ne pas lier » retiennent le choix, « Annuler » répond 1 sans
 //! rien retenir, l'abandon de la demande répond 2.
+//!
+//! Le socle pose lui-même dans Hyprland les liaisons des sessions vivantes
+//! ([`reposer`], table `__hyprdesk_gs`, à part de celle du démon) : à chaque
+//! liaison, à la fermeture d'une session (les siennes retirées), à la
+//! (re)connexion à Hyprland, après un `configreloaded`, et à l'événement
+//! `custom>>hyprdesk-gs-reposer` que le démon émet après avoir posé ses
+//! raccourcis et que Réglages émet après un changement — ce dernier annonce
+//! aussi `ShortcutsChanged` aux sessions dont une touche a changé. Une
+//! combinaison tenue par hyprdesk ou Hyprland n'est jamais posée.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -50,7 +59,13 @@ pub struct Raccourcis {
     pub fichier: PathBuf,
     /// `None` : le dialogue de liaison, en vraie fenêtre (le socle).
     pub sans_dialogue: Option<SansDialogue>,
+    /// Pose les liaisons des sessions vivantes dans Hyprland (le socle ;
+    /// jamais les tests).
+    pub poser: bool,
     sessions: Mutex<Vec<Session>>,
+    /// Le fichier tel qu'il était à la dernière pose : ce qui a changé depuis
+    /// (Réglages) est annoncé par `ShortcutsChanged`.
+    dernières: Mutex<Retenues>,
     n: AtomicU64,
 }
 
@@ -58,6 +73,7 @@ impl Default for Raccourcis {
     fn default() -> Self {
         let mut r = Raccourcis::avec(gs::chemin(&dossier_config()));
         r.sans_dialogue = None;
+        r.poser = true;
         r
     }
 }
@@ -71,19 +87,67 @@ enum Issue {
     Abandonné,
 }
 
-/// Les combinaisons occupées sur le poste : raccourcis de hyprdesk
-/// (settings.lua), de Hyprland (`hyprctl binds`), liaisons retenues.
-fn occupés_du_poste(retenues: &Retenues) -> Vec<gs::Occupé> {
+/// Les raccourcis du poste (bloquant, court) : ceux de hyprdesk
+/// (settings.lua) et ceux de Hyprland hors hyprdesk (`hyprctl binds`).
+pub fn touches_du_poste() -> (Vec<crate::keymap::Action>, Vec<crate::keymap::Foreign>) {
     let keys = crate::config::lua::load_settings_only(&crate::config::default_path())
         .map(|c| c.general.keys)
         .unwrap_or_default();
     let binds = hyprpanel_core::ipc::query_json("binds").unwrap_or(serde_json::Value::Null);
-    gs::occupés(
-        &crate::keymap::actions(&keys),
-        &crate::keymap::foreign(&binds),
-        retenues,
-        None,
+    (
+        crate::keymap::actions(&keys),
+        crate::keymap::foreign(&binds),
     )
+}
+
+/// Les combinaisons occupées sur le poste : raccourcis de hyprdesk, de
+/// Hyprland, liaisons retenues.
+fn occupés_du_poste(retenues: &Retenues) -> Vec<gs::Occupé> {
+    let (hd, hl) = touches_du_poste();
+    gs::occupés(&hd, &hl, retenues, None)
+}
+
+/// Une application et ses raccourcis, pour Réglages → Clavier et souris →
+/// Clavier : son identité, son nom, ses lignes.
+pub type AppRéglages = (String, String, Vec<gs::LigneRéglages>);
+
+/// Les raccourcis des applications retenus, avec leurs conflits (bloquant).
+pub fn lignes_réglages() -> Vec<AppRéglages> {
+    let retenues = Retenues::charger(&gs::chemin(&dossier_config()));
+    let (hd, hl) = touches_du_poste();
+    let apps = crate::launch::installed_apps();
+    gs::réglages(&retenues, &hd, &hl)
+        .into_iter()
+        .map(|(app, lignes)| {
+            let nom = if app.starts_with("programme:") {
+                gs::nom_montré(&app).to_string()
+            } else {
+                crate::portal_access::nom_de_l_application(&app, &apps)
+            };
+            (app, nom, lignes)
+        })
+        .collect()
+}
+
+/// Applique un réglage de Réglages → Clavier au fichier, puis demande au
+/// socle de reposer les liaisons et de prévenir les applications
+/// (`ShortcutsChanged`). Bloquant. Une touche déjà prise est refusée, le
+/// conflit dit en clair.
+pub fn appliquer_réglage(app: &str, id: &str, r: &gs::Réglage) -> Result<(), String> {
+    let fichier = gs::chemin(&dossier_config());
+    let mut retenues = Retenues::charger(&fichier);
+    let (hd, hl) = touches_du_poste();
+    match gs::régler(&mut retenues, app, id, r, &hd, &hl, maintenant_s()) {
+        Err(p) => Err(gs::texte_conflit(&p)),
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            retenues.enregistrer(&fichier).map_err(|e| e.to_string())?;
+            if let Err(e) = hyprpanel_core::ipc::dispatch(&gs::reposer_lua()) {
+                tracing::debug!("raccourcis des applications : socle non prévenu : {e}");
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Le nom à montrer d'une application : celui de son entrée `.desktop`,
@@ -135,7 +199,9 @@ impl Raccourcis {
         Raccourcis {
             fichier,
             sans_dialogue: Some(SansDialogue::Rien),
+            poser: false,
             sessions: Mutex::new(Vec::new()),
+            dernières: Mutex::new(Retenues::default()),
             n: AtomicU64::new(0),
         }
     }
@@ -181,6 +247,14 @@ impl Raccourcis {
         crate::portal_socle::fermer_session(conn, handle).await.ok();
         if parti {
             tracing::info!("portail raccourcis : session {handle} fermée");
+            // Ses liaisons retirées de Hyprland (celles d'une autre session
+            // de la même application restent).
+            if self.poser {
+                let conn = conn.clone();
+                tokio::spawn(async move {
+                    reposer(&conn, false).await;
+                });
+            }
         }
     }
 
@@ -268,6 +342,68 @@ impl Raccourcis {
     }
 }
 
+/// Repose dans Hyprland les liaisons des sessions vivantes (si le socle les
+/// pose) et, avec `prévenir`, annonce `ShortcutsChanged` aux sessions dont
+/// une touche a changé dans le fichier depuis la dernière pose (Réglages →
+/// Clavier). Rend le nombre de liaisons posées.
+pub async fn reposer(conn: &Connection, prévenir: bool) -> usize {
+    let Ok(réf) = conn
+        .object_server()
+        .interface::<_, Raccourcis>(OBJECT_PATH)
+        .await
+    else {
+        return 0;
+    };
+    let (après, poser, sessions, avant) = {
+        let r = réf.get().await;
+        let après = Retenues::charger(&r.fichier);
+        let avant = std::mem::replace(
+            &mut *r.dernières.lock().unwrap_or_else(|e| e.into_inner()),
+            après.clone(),
+        );
+        (après, r.poser, r.sessions(), avant)
+    };
+    if prévenir {
+        for (s, liste) in gs::changées(&avant, &après, &sessions) {
+            let Ok(chemin) = ObjectPath::try_from(s.handle.as_str()) else {
+                continue;
+            };
+            tracing::info!("portail raccourcis : touches changées pour {}", s.handle);
+            if let Err(e) =
+                Raccourcis::shortcuts_changed(réf.signal_emitter(), chemin, gs::liste_spec(&liste))
+                    .await
+            {
+                tracing::warn!("portail raccourcis : ShortcutsChanged à {} : {e}", s.handle);
+            }
+        }
+    }
+    if !poser {
+        return 0;
+    }
+    tokio::task::spawn_blocking(move || {
+        let (hd, hl) = touches_du_poste();
+        let p = gs::pose(&après, &sessions, &hd, &hl);
+        for (l, pris) in &p.écartées {
+            tracing::warn!(
+                "portail raccourcis : {} de {} non posé ({}) : {}",
+                l.id,
+                l.app,
+                l.combo,
+                gs::texte_conflit(pris)
+            );
+        }
+        match hyprpanel_core::ipc::eval(&gs::lua_pose(&p.posées)) {
+            Ok(_) => p.posées.len(),
+            Err(e) => {
+                tracing::warn!("portail raccourcis : pose dans Hyprland : {e}");
+                0
+            }
+        }
+    })
+    .await
+    .unwrap_or(0)
+}
+
 /// Émet `Activated` ou `Deactivated` aux sessions que vise un événement de
 /// la socket2 ; rend le nombre de sessions prévenues.
 pub async fn émettre(conn: &Connection, ligne: &str) -> usize {
@@ -311,9 +447,14 @@ pub async fn écouter_hyprland(conn: Connection) {
         match hyprpanel_core::ipc::event_socket_path() {
             Ok(chemin) => match tokio::net::UnixStream::connect(&chemin).await {
                 Ok(flux) => {
+                    // Hyprland (re)lancé : les liaisons des sessions vivantes
+                    // reposées.
+                    reposer(&conn, false).await;
                     let mut lignes = BufReader::new(flux).lines();
                     while let Ok(Some(l)) = lignes.next_line().await {
-                        if l.starts_with("custom>>") {
+                        if gs::demande_de_reposer(&l) {
+                            reposer(&conn, true).await;
+                        } else if l.starts_with("custom>>") {
                             émettre(&conn, &l).await;
                         }
                     }
@@ -467,6 +608,13 @@ impl Raccourcis {
         }
         let ids: Vec<String> = demandés.iter().map(|d| d.id.clone()).collect();
         self.lier_dans_la_session(session_handle.as_str(), ids.clone());
+        // Les liaisons de la session posées dans Hyprland.
+        if self.poser {
+            let conn = conn.clone();
+            tokio::spawn(async move {
+                reposer(&conn, false).await;
+            });
+        }
         let mut rendues = Raccourcis::liaisons_de(&retenues, &session.app, &ids);
         // Les nouveaux non retenus (sans dialogue) : rendus avec leur
         // description, sans touche.
@@ -494,8 +642,9 @@ impl Raccourcis {
         (gs::OK, gs::résultats(&liaisons))
     }
 
-    /// L'application demande à régler ses raccourcis (version 2) : la liste
-    /// de Réglages → Clavier, pour elle (étape 4 du plan) ; journalisé.
+    /// L'application demande à régler ses raccourcis (version 2) : Réglages
+    /// → Clavier et souris → Clavier s'ouvre, sur la section « Raccourcis des
+    /// applications » (le socle des tests n'ouvre rien).
     async fn configure_shortcuts(
         &self,
         session_handle: OwnedObjectPath,
@@ -505,6 +654,21 @@ impl Raccourcis {
         tracing::info!(
             "portail raccourcis : réglage demandé par {session_handle} ({parent_window})"
         );
+        if self.sans_dialogue.is_none() {
+            let r = std::process::Command::new(crate::portal_socle::binaire_hyprdesk())
+                .args(["settings", "input"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            match r {
+                // Attendu hors du fil du bus : pas de zombie.
+                Ok(mut enfant) => {
+                    std::thread::spawn(move || enfant.wait());
+                }
+                Err(e) => tracing::warn!("portail raccourcis : Réglages non ouverts : {e}"),
+            }
+        }
     }
 
     /// Un raccourci lié a été pressé.
@@ -900,6 +1064,112 @@ mod tests {
         let p = servir(SansDialogue::Annuler, "e").await;
         let (code, _) = lier(p.clone(), "e", "b5", nouveau).await;
         assert_eq!(code, gs::OK);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Étape 4 : une touche changée dans le fichier (Réglages → Clavier)
+    /// annoncée par `ShortcutsChanged` à la seule session concernée, avec sa
+    /// nouvelle liste ; rien sans changement ; le portail des tests ne pose
+    /// rien dans Hyprland.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn touches_changees_sur_le_bus() {
+        use iced::futures::StreamExt;
+        let base =
+            std::env::temp_dir().join(format!("hyprdesk-gs-changees-{}", std::process::id()));
+        let fichier = gs::chemin(&base);
+        let _ = std::fs::remove_dir_all(&base);
+        let mut r = Retenues::default();
+        for (app, id, c) in [
+            ("org.exemple.Lecteur", "lecture", "SUPER + F9"),
+            ("org.exemple.Autre", "x", "SUPER + F7"),
+        ] {
+            r.retenir(Liaison {
+                app: app.into(),
+                id: id.into(),
+                description: id.into(),
+                combo: c.into(),
+                quand: 1,
+            });
+        }
+        r.enregistrer(&fichier).unwrap();
+        let conn = zbus::Connection::session().await.unwrap();
+        conn.object_server()
+            .at(OBJECT_PATH, Raccourcis::avec(fichier.clone()))
+            .await
+            .unwrap();
+        let dest = conn.unique_name().unwrap().to_string();
+        let moi = dest.trim_start_matches(':').replace('.', "_");
+        let chemin = |k: &str, n: &str| {
+            OwnedObjectPath::try_from(format!("/org/freedesktop/portal/desktop/{k}/{moi}/{n}"))
+                .unwrap()
+        };
+        let proxy = zbus::Proxy::new(&conn, dest.clone(), OBJECT_PATH, gs::GLOBAL_SHORTCUTS)
+            .await
+            .unwrap();
+        for (s, app, id) in [
+            ("a", "org.exemple.Lecteur", "lecture"),
+            ("b", "org.exemple.Autre", "x"),
+        ] {
+            let (code, _): (u32, HashMap<String, OwnedValue>) = proxy
+                .call(
+                    "CreateSession",
+                    &(
+                        chemin("request", &format!("c{s}")),
+                        chemin("session", s),
+                        app,
+                        HashMap::<String, OwnedValue>::new(),
+                    ),
+                )
+                .await
+                .unwrap();
+            assert_eq!(code, gs::OK);
+            let l: ListeSpec = vec![(id.into(), opts(&[]))];
+            let (code, _): (u32, HashMap<String, OwnedValue>) = proxy
+                .call(
+                    "BindShortcuts",
+                    &(
+                        chemin("request", &format!("b{s}")),
+                        chemin("session", s),
+                        l,
+                        "",
+                        HashMap::<String, OwnedValue>::new(),
+                    ),
+                )
+                .await
+                .unwrap();
+            assert_eq!(code, gs::OK);
+        }
+        let mut changés = proxy.receive_signal("ShortcutsChanged").await.unwrap();
+        // Premier relevé : rien annoncé, rien posé (pas de pose en test).
+        assert_eq!(reposer(&conn, false).await, 0);
+        assert_eq!(reposer(&conn, true).await, 0);
+        // Réglages change la touche de « lecture ».
+        let mut r = Retenues::charger(&fichier);
+        assert!(r.changer("org.exemple.Lecteur", "lecture", "SUPER + F8", 2));
+        r.enregistrer(&fichier).unwrap();
+        reposer(&conn, true).await;
+        let m = tokio::time::timeout(std::time::Duration::from_secs(5), changés.next())
+            .await
+            .unwrap()
+            .unwrap();
+        let (h, liste): (OwnedObjectPath, ListeSpec) = m.body().deserialize().unwrap();
+        assert_eq!(h, chemin("session", "a"));
+        assert_eq!(liste.len(), 1);
+        assert_eq!(liste[0].0, "lecture");
+        let t: String = liste[0].1["trigger_description"]
+            .try_clone()
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(t, gs::description_de_touche("SUPER + F8"));
+        // Rien d'autre : ni la session « b », ni un second signal.
+        reposer(&conn, true).await;
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), changés.next())
+                .await
+                .is_err()
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

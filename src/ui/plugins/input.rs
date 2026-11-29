@@ -7,7 +7,9 @@
 
 use crate::i18n::text;
 use crate::inputs::Inputs;
-use iced::widget::{column, pick_list, radio, text_input};
+use crate::portal_raccourcis::{self as gs, Réglage};
+use crate::portal_raccourcis_bus::AppRéglages;
+use iced::widget::{button, column, pick_list, radio, row, text_input};
 use iced::{Alignment, Element, Length, Task};
 
 use super::super::panel::{PanelMsg, SliderLook, SliderSpec};
@@ -56,6 +58,11 @@ pub struct State {
     /// Zone d'essai du clavier (répétition, disposition).
     pub try_text: String,
     pub error: Option<String>,
+    /// Raccourcis globaux des applications (portail GlobalShortcuts,
+    /// MLG-431) : `global-shortcuts.json`, avec leurs conflits.
+    pub apps: Vec<AppRéglages>,
+    /// Le dernier réglage refusé (touche déjà prise) ou en échec.
+    pub apps_error: Option<String>,
 }
 
 /// Choix d'une liste : (code, libellé affiché).
@@ -85,6 +92,28 @@ pub enum Msg {
     Try(String),
     /// Accès clavier complet (`general.keyboard_access`, HIG ENT-01).
     KeyboardAccess(bool),
+    /// Raccourci d'une application retiré ou oublié (identité, identifiant).
+    App(String, String, Réglage),
+    /// Réglage appliqué : la liste relue, ou l'erreur.
+    AppDone(Result<Vec<AppRéglages>, String>, Vec<AppRéglages>),
+}
+
+/// Applique un réglage au raccourci global d'une application, hors du fil de
+/// l'interface : le fichier, puis le socle prévenu (pose et
+/// `ShortcutsChanged`) ; la liste relue dans tous les cas.
+pub(in crate::ui) fn régler_application(app: String, id: String, r: Réglage) -> Task<UiMsg> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let r = crate::portal_raccourcis_bus::appliquer_réglage(&app, &id, &r);
+                let apps = crate::portal_raccourcis_bus::lignes_réglages();
+                (r.map(|()| apps.clone()), apps)
+            })
+            .await
+            .unwrap_or_else(|e| (Err(e.to_string()), Vec::new()))
+        },
+        |(r, apps)| wrap(Msg::AppDone(r, apps)),
+    )
 }
 
 pub fn load() -> Task<UiMsg> {
@@ -99,6 +128,7 @@ pub fn load() -> Task<UiMsg> {
                     variants,
                     touchpad: crate::inputs::has_touchpad(),
                     devices: crate::inputs::devices(),
+                    apps: crate::portal_raccourcis_bus::lignes_réglages(),
                     ..Default::default()
                 }
             })
@@ -163,9 +193,18 @@ impl App {
                 .size(crate::ui::tokens::ts(13.0))
                 .color(dim);
             if self.on_subtab(INFO.id, "clavier") {
-                column![self.keyboard_access_field(), note]
-                    .spacing(12)
-                    .into()
+                let (apps, err) = self
+                    .panel
+                    .as_ref()
+                    .map(|p| (p.input.apps.as_slice(), p.input.apps_error.as_deref()))
+                    .unwrap_or((&[], None));
+                column![
+                    self.keyboard_access_field(),
+                    self.app_shortcuts(apps, err),
+                    note
+                ]
+                .spacing(12)
+                .into()
             } else {
                 note.into()
             }
@@ -365,8 +404,10 @@ impl App {
                 ),
             ));
         } else {
-            // Clavier.
+            // Clavier : d'abord ce que tient hyprdesk (accès clavier,
+            // raccourcis des applications), puis inputs.lua.
             col = col.push(self.keyboard_access_field());
+            col = col.push(self.app_shortcuts(&s.apps, s.apps_error.as_deref()));
             col = col.push(self.section("Disposition"));
             let first = cur
                 .kb_layout
@@ -517,6 +558,122 @@ impl App {
         col.into()
     }
 
+    /// Section « Raccourcis des applications » : les raccourcis globaux que
+    /// les applications ont demandés par le portail, leur touche (changée par
+    /// la capture des Réglages, retirée), le conflit éventuel ; « Oublier »
+    /// fait redemander l'application.
+    fn app_shortcuts<'a>(
+        &'a self,
+        apps: &'a [AppRéglages],
+        erreur: Option<&'a str>,
+    ) -> Element<'a, UiMsg> {
+        let dim = self.ink().dim;
+        let warn = crate::ui::tone::warning();
+        let mut col = column![self.section("Raccourcis des applications")].spacing(10);
+        let capture = self.panel.as_ref().and_then(|p| p.keys.capture.clone());
+        if apps.is_empty() {
+            col = col.push(
+                text(
+                    "Aucune application n'a demandé de raccourci global. Quand une \
+                     application en demande (OBS, Discord, un lecteur…), hyprdesk propose \
+                     une touche ; elle se règle ensuite ici.",
+                )
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
+            );
+        }
+        for (app, nom, lignes) in apps {
+            col = col.push(
+                text(nom.clone())
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0)),
+            );
+            for l in lignes {
+                let li = &l.liaison;
+                let cible = super::keys::Target::Application(app.clone(), li.id.clone());
+                if capture.as_ref() == Some(&cible) {
+                    col = col.push(self.capture_prompt());
+                    continue;
+                }
+                let quoi = if li.description.is_empty() {
+                    li.id.clone()
+                } else {
+                    li.description.clone()
+                };
+                let touche = if li.liée() {
+                    gs::description_de_touche(&li.combo)
+                } else {
+                    crate::i18n::tr("Sans touche").to_string()
+                };
+                let mut infos = column![
+                    text(quoi).font(self.font).size(crate::ui::tokens::ts(13.0)),
+                    text(touche)
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0))
+                        .color(dim),
+                ]
+                .spacing(2);
+                if let Some(p) = &l.conflit {
+                    infos = infos.push(
+                        text(crate::tr!("Non posé : {pris}", pris = gs::texte_conflit(p)))
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(12.0))
+                            .color(warn),
+                    );
+                }
+                let petit = |label: &'static str, m: Msg| {
+                    self.focusable(
+                        button(
+                            text(label)
+                                .font(self.font)
+                                .size(crate::ui::tokens::ts(12.0)),
+                        )
+                        .padding([4, 10])
+                        .style(button::text)
+                        .on_press(wrap(m)),
+                    )
+                };
+                let mut actions = row![self.capture_button(cible)]
+                    .spacing(6)
+                    .align_y(Alignment::Center);
+                if li.liée() {
+                    actions = actions.push(petit(
+                        "Retirer la touche",
+                        Msg::App(app.clone(), li.id.clone(), Réglage::SansTouche),
+                    ));
+                }
+                actions = actions.push(petit(
+                    "Oublier",
+                    Msg::App(app.clone(), li.id.clone(), Réglage::Oublier),
+                ));
+                col = col.push(
+                    row![infos.width(Length::Fill), actions]
+                        .spacing(10)
+                        .align_y(Alignment::Center),
+                );
+            }
+        }
+        if let Some(e) = erreur {
+            col = col.push(
+                text(e.to_string())
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(warn),
+            );
+        }
+        col = col.push(
+            text(
+                "Posés dans Hyprland tant que l'application est ouverte, bureau affiché \
+                 aussi ; une touche déjà prise par hyprdesk ou Hyprland n'est jamais posée.",
+            )
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
+        );
+        col.into()
+    }
+
     /// Accès clavier complet (HIG ENT-01) : un réglage de hyprdesk, pas de
     /// Hyprland ; `keys.keyboard_access` le bascule aussi.
     fn keyboard_access_field(&self) -> Element<'_, UiMsg> {
@@ -557,6 +714,9 @@ impl App {
         if let Msg::KeyboardAccess(v) = m {
             self.settings.keyboard_access = Some(v);
             return self.commit();
+        }
+        if let Msg::App(app, id, r) = m {
+            return régler_application(app, id, r);
         }
         // Menu global automatique : il suit le focus choisi ici (MLG-418),
         // posé à chaud sans relecture de Hyprland.
@@ -638,7 +798,12 @@ impl App {
                 s.try_text = v;
                 Task::none()
             }
-            Msg::KeyboardAccess(_) => Task::none(),
+            Msg::AppDone(r, apps) => {
+                s.apps = apps;
+                s.apps_error = r.err();
+                Task::none()
+            }
+            Msg::KeyboardAccess(_) | Msg::App(..) => Task::none(),
         }
     }
 }

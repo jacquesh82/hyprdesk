@@ -644,9 +644,10 @@ pub fn lire_événement(ligne: &str) -> Option<(Geste, String, String)> {
 }
 
 /// Les lignes Lua qui posent `liaisons` (celles qui ont une touche), dans le
-/// cadre de `hypr::build_keys_lua` (fonction `keep`) : pour chacune, une
-/// liaison à l'appui et une au relâchement. Description en « hyprdesk : … »
-/// pour que `keymap::foreign` ne les compte pas parmi celles de Hyprland.
+/// cadre de [`lua_pose`] (fonction `keep`) : pour chacune, une liaison à
+/// l'appui et une au relâchement, actives aussi bureau affiché
+/// (`submap_universal`). Description en « hyprdesk : … » pour que
+/// `keymap::foreign` ne les compte pas parmi celles de Hyprland.
 pub fn lua_liaisons(liaisons: &[&Liaison], indent: &str) -> String {
     let q = |s: &str| format!("\"{}\"", hyprpanel_core::ipc::lua_escape(s));
     let mut lua = String::new();
@@ -665,15 +666,192 @@ pub fn lua_liaisons(liaisons: &[&Liaison], indent: &str) -> String {
         ));
         let combo = q(&l.combo);
         lua += &format!(
-            "{indent}keep(hl.bind({combo}, hl.dsp.event({}), {{ description = {desc} }}))\n",
+            "{indent}keep(hl.bind({combo}, hl.dsp.event({}), {{ submap_universal = true, description = {desc} }}))\n",
             q(&charge(Geste::Appui, &l.app, &l.id))
         );
         lua += &format!(
-            "{indent}keep(hl.bind({combo}, hl.dsp.event({}), {{ release = true, description = {desc} }}))\n",
+            "{indent}keep(hl.bind({combo}, hl.dsp.event({}), {{ release = true, submap_universal = true, description = {desc} }}))\n",
             q(&charge(Geste::Relâche, &l.app, &l.id))
         );
     }
     lua
+}
+
+/// L'événement qui demande au socle de reposer les liaisons et de relire le
+/// fichier (`custom>>hyprdesk-gs-reposer`) : émis par le démon après avoir
+/// posé ses raccourcis, et par Réglages après un changement.
+pub const REPOSER: &str = "hyprdesk-gs-reposer";
+
+/// Le dispatcher qui émet [`REPOSER`] (`hyprpanel_core::ipc::dispatch`).
+pub fn reposer_lua() -> String {
+    format!("hl.dsp.event(\"{REPOSER}\")")
+}
+
+/// La ligne de la socket2 demande-t-elle de reposer les liaisons ? Oui pour
+/// [`REPOSER`], et après un rechargement de la configuration de Hyprland
+/// (`configreloaded`), qui efface toutes les liaisons posées par Lua.
+pub fn demande_de_reposer(ligne: &str) -> bool {
+    let l = ligne.trim_end();
+    l == format!("custom>>{REPOSER}") || l.starts_with("configreloaded>>")
+}
+
+/// Le bloc Lua qui remplace toutes les liaisons d'applications posées par
+/// le socle (table `__hyprdesk_gs`, à part de celle du démon) : les
+/// anciennes retirées, les nouvelles posées. Vide : tout est retiré.
+pub fn lua_pose(liaisons: &[&Liaison]) -> String {
+    let mut lua = String::from(
+        "if __hyprdesk_gs then for _, b in ipairs(__hyprdesk_gs) do pcall(function() b:remove() end) end end\n\
+         __hyprdesk_gs = {}\n\
+         local function keep(b) table.insert(__hyprdesk_gs, b) end\n",
+    );
+    lua += &lua_liaisons(liaisons, "");
+    lua
+}
+
+/// Ce que le socle pose : les liaisons des sessions vivantes, sauf celles
+/// dont la combinaison est déjà tenue par hyprdesk ou Hyprland (jamais
+/// déliés), ou par une liaison posée avant elle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pose<'a> {
+    pub posées: Vec<&'a Liaison>,
+    pub écartées: Vec<(&'a Liaison, Pris)>,
+}
+
+pub fn pose<'a>(
+    retenues: &'a Retenues,
+    sessions: &[Session],
+    hyprdesk: &[crate::keymap::Action],
+    hyprland: &[crate::keymap::Foreign],
+) -> Pose<'a> {
+    let occupés = occupés(hyprdesk, hyprland, &Retenues::default(), None);
+    let mut p = Pose {
+        posées: Vec::new(),
+        écartées: Vec::new(),
+    };
+    for l in à_poser(retenues, sessions) {
+        if let Some(pris) = conflits(&l.combo, &occupés).first() {
+            p.écartées.push((l, (*pris).clone()));
+            continue;
+        }
+        let déjà = p.posées.iter().find(|x| {
+            matches!((crate::keymap::norm(&x.combo), crate::keymap::norm(&l.combo)),
+                (Some(a), Some(b)) if crate::binds_file::same_combo(&a, &b))
+        });
+        match déjà {
+            Some(x) => p.écartées.push((
+                l,
+                Pris::Application {
+                    app: x.app.clone(),
+                    id: x.id.clone(),
+                    description: x.description.clone(),
+                },
+            )),
+            None => p.posées.push(l),
+        }
+    }
+    p
+}
+
+/// Les liaisons d'une session, dans l'ordre où elle les a liées (sans
+/// touche pour celles que le fichier ne tient plus).
+pub fn de_la_session(retenues: &Retenues, s: &Session) -> Vec<Liaison> {
+    s.liés
+        .iter()
+        .map(|id| {
+            retenues.trouve(&s.app, id).cloned().unwrap_or(Liaison {
+                app: s.app.clone(),
+                id: id.clone(),
+                description: String::new(),
+                combo: String::new(),
+                quand: 0,
+            })
+        })
+        .collect()
+}
+
+/// Les sessions dont une liaison a changé de touche ou de description entre
+/// `avant` et `après` (Réglages → Clavier) : à prévenir par
+/// `ShortcutsChanged`, avec leur nouvelle liste.
+pub fn changées<'a>(
+    avant: &Retenues,
+    après: &Retenues,
+    sessions: &'a [Session],
+) -> Vec<(&'a Session, Vec<Liaison>)> {
+    let clé = |l: &Liaison| (l.combo.clone(), l.description.clone());
+    sessions
+        .iter()
+        .filter_map(|s| {
+            let a = de_la_session(avant, s);
+            let b = de_la_session(après, s);
+            let diff = a.iter().zip(&b).any(|(x, y)| clé(x) != clé(y));
+            diff.then_some((s, b))
+        })
+        .collect()
+}
+
+/// Une ligne de Réglages → Clavier et souris → Clavier : une liaison
+/// retenue et ce qui gêne sa touche (rien : libre, ou sans touche).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LigneRéglages {
+    pub liaison: Liaison,
+    pub conflit: Option<Pris>,
+}
+
+/// Les applications et leurs raccourcis retenus, dans l'ordre du fichier.
+pub fn réglages(
+    retenues: &Retenues,
+    hyprdesk: &[crate::keymap::Action],
+    hyprland: &[crate::keymap::Foreign],
+) -> Vec<(String, Vec<LigneRéglages>)> {
+    let mut v: Vec<(String, Vec<LigneRéglages>)> = Vec::new();
+    for l in &retenues.liaisons {
+        let o = occupés(hyprdesk, hyprland, retenues, Some((&l.app, &l.id)));
+        let conflit = conflits(&l.combo, &o).first().map(|p| (*p).clone());
+        let ligne = LigneRéglages {
+            liaison: l.clone(),
+            conflit,
+        };
+        match v.iter_mut().find(|(a, _)| *a == l.app) {
+            Some((_, lignes)) => lignes.push(ligne),
+            None => v.push((l.app.clone(), vec![ligne])),
+        }
+    }
+    v
+}
+
+/// Ce que Réglages fait d'une liaison retenue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Réglage {
+    /// Une autre touche (capturée).
+    Touche(String),
+    /// Retirée : retenue sans touche.
+    SansTouche,
+    /// Oubliée : l'application la redemandera (dialogue).
+    Oublier,
+}
+
+/// Applique un réglage : jamais une touche déjà prise (le conflit est
+/// rendu) ; `Ok(vrai)` si le fichier a changé.
+pub fn régler(
+    retenues: &mut Retenues,
+    app: &str,
+    id: &str,
+    r: &Réglage,
+    hyprdesk: &[crate::keymap::Action],
+    hyprland: &[crate::keymap::Foreign],
+    quand: u64,
+) -> Result<bool, Pris> {
+    match r {
+        Réglage::Touche(c) => {
+            let o = occupés(hyprdesk, hyprland, retenues, Some((app, id)));
+            if let Some(p) = conflits(c, &o).first() {
+                return Err((*p).clone());
+            }
+            Ok(retenues.changer(app, id, c, quand))
+        }
+        Réglage::SansTouche => Ok(retenues.changer(app, id, "", quand)),
+        Réglage::Oublier => Ok(retenues.oublier(app, id)),
+    }
 }
 
 /// Une session GlobalShortcuts vivante, côté socle.
@@ -1140,7 +1318,7 @@ mod tests {
         assert_eq!(lignes.len(), 2, "{lua}");
         assert_eq!(
             lignes[0],
-            "  keep(hl.bind(\"SUPER + F9\", hl.dsp.event(\"hyprdesk-gs:p:programme%3Abrave:lecture\"), { description = \"hyprdesk : raccourci de brave — lecture de programme:brave\" }))"
+            "  keep(hl.bind(\"SUPER + F9\", hl.dsp.event(\"hyprdesk-gs:p:programme%3Abrave:lecture\"), { submap_universal = true, description = \"hyprdesk : raccourci de brave — lecture de programme:brave\" }))"
         );
         assert!(lignes[1].contains("hyprdesk-gs:r:programme%3Abrave:lecture"));
         assert!(lignes[1].contains("release = true"));
@@ -1179,6 +1357,190 @@ mod tests {
         let p: Vec<&str> = à_poser(&r, &s).iter().map(|l| l.id.as_str()).collect();
         // Sans touche ou sans session vivante : rien posé.
         assert_eq!(p, vec!["lecture"]);
+    }
+
+    fn touches_d_essai() -> (Vec<crate::keymap::Action>, Vec<crate::keymap::Foreign>) {
+        (
+            vec![crate::keymap::Action {
+                id: "expose",
+                key: "keys.expose",
+                label: crate::keymap::EXPOSE_LABEL,
+                combo: "CTRL + Down".into(),
+                scope: crate::keymap::Scope::Everywhere,
+            }],
+            vec![crate::keymap::Foreign {
+                combo: (64, "return".into()),
+                universal: false,
+                what: "exec_cmd".into(),
+            }],
+        )
+    }
+
+    /// Étape 4 : ce que le socle pose dans Hyprland — sessions vivantes
+    /// seulement, jamais sur une combinaison de hyprdesk ou de Hyprland, ni
+    /// deux fois la même ; le bloc Lua remplace l'ancien.
+    #[test]
+    fn pose_dans_hyprland() {
+        let s = vec![
+            Session {
+                handle: "/s/1".into(),
+                app: "org.a".into(),
+                liés: vec!["lecture".into(), "expo".into(), "ret".into()],
+            },
+            Session {
+                handle: "/s/2".into(),
+                app: "org.b".into(),
+                liés: vec!["x".into()],
+            },
+        ];
+        let mut r = Retenues::default();
+        r.retenir(liaison("org.a", "lecture", "SUPER + F9"));
+        r.retenir(liaison("org.a", "expo", "CTRL + Down"));
+        r.retenir(liaison("org.a", "ret", "SUPER + Return"));
+        r.retenir(liaison("org.b", "x", "super + f9"));
+        r.retenir(liaison("org.c", "y", "SUPER + F7"));
+        let (hd, hl) = touches_d_essai();
+        let p = pose(&r, &s, &hd, &hl);
+        let ids: Vec<&str> = p.posées.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, vec!["lecture"]);
+        let écartées: Vec<(&str, &Pris)> =
+            p.écartées.iter().map(|(l, p)| (l.id.as_str(), p)).collect();
+        assert_eq!(écartées.len(), 3);
+        assert!(matches!(écartées[0], ("expo", Pris::Hyprdesk(_))));
+        assert!(matches!(écartées[1], ("ret", Pris::Hyprland(_))));
+        assert!(matches!(écartées[2], ("x", Pris::Application { id, .. }) if id == "lecture"));
+        // Le bloc : l'ancien retiré d'abord, puis deux liaisons par raccourci.
+        let lua = lua_pose(&p.posées);
+        assert!(lua.find("b:remove()") < lua.find("__hyprdesk_gs = {}"));
+        assert_eq!(lua.matches("keep(hl.bind(").count(), 2);
+        assert_eq!(lua.matches("submap_universal = true").count(), 2);
+        // Rien à poser : tout retiré.
+        assert_eq!(lua_pose(&[]).matches("hl.bind(").count(), 0);
+        assert!(lua_pose(&[]).contains("b:remove()"));
+    }
+
+    #[test]
+    fn reposer_à_la_demande() {
+        assert!(demande_de_reposer(&format!("custom>>{REPOSER}\n")));
+        assert!(demande_de_reposer("configreloaded>>"));
+        assert!(!demande_de_reposer("custom>>hyprdesk-gs:p:a:b"));
+        assert!(!demande_de_reposer("workspace>>2"));
+        assert_eq!(reposer_lua(), "hl.dsp.event(\"hyprdesk-gs-reposer\")");
+    }
+
+    /// `ShortcutsChanged` : seules les sessions dont une liaison a changé,
+    /// avec leur nouvelle liste dans leur ordre.
+    #[test]
+    fn sessions_à_prévenir() {
+        let s = vec![
+            Session {
+                handle: "/s/1".into(),
+                app: "org.a".into(),
+                liés: vec!["micro".into(), "lecture".into()],
+            },
+            Session {
+                handle: "/s/2".into(),
+                app: "org.b".into(),
+                liés: vec!["x".into()],
+            },
+        ];
+        let mut avant = Retenues::default();
+        avant.retenir(liaison("org.a", "lecture", "SUPER + F9"));
+        avant.retenir(liaison("org.a", "micro", ""));
+        avant.retenir(liaison("org.b", "x", "SUPER + F7"));
+        assert!(changées(&avant, &avant, &s).is_empty());
+        let mut après = avant.clone();
+        après.changer("org.a", "lecture", "SUPER + F8", 2);
+        let c = changées(&avant, &après, &s);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].0.handle, "/s/1");
+        let ids: Vec<&str> = c[0].1.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, vec!["micro", "lecture"]);
+        assert_eq!(c[0].1[1].combo, "SUPER + F8");
+        // Oubliée : rendue sans touche.
+        après.oublier("org.b", "x");
+        let c = changées(&avant, &après, &s);
+        assert_eq!(c.len(), 2);
+        assert!(!c[1].1[0].liée());
+        assert_eq!(de_la_session(&après, &s[1])[0].combo, "");
+    }
+
+    /// Réglages → Clavier : les applications et leurs raccourcis, le conflit
+    /// de chacun ; une touche prise refusée, retirer, oublier.
+    #[test]
+    fn réglages_des_raccourcis() {
+        let mut r = Retenues::default();
+        r.retenir(liaison("org.a", "lecture", "SUPER + F9"));
+        r.retenir(liaison("programme:brave", "x", "SUPER + Return"));
+        r.retenir(liaison("org.a", "micro", ""));
+        let (hd, hl) = touches_d_essai();
+        let v = réglages(&r, &hd, &hl);
+        let apps: Vec<&str> = v.iter().map(|(a, _)| a.as_str()).collect();
+        assert_eq!(apps, vec!["org.a", "programme:brave"]);
+        assert_eq!(v[0].1.len(), 2);
+        assert_eq!(v[0].1[0].conflit, None);
+        assert_eq!(v[1].1[0].conflit, Some(Pris::Hyprland("exec_cmd".into())));
+        // Une touche de hyprdesk, ou d'une autre application : refusée.
+        assert!(matches!(
+            régler(
+                &mut r,
+                "org.a",
+                "micro",
+                &Réglage::Touche("CTRL + Down".into()),
+                &hd,
+                &hl,
+                3
+            ),
+            Err(Pris::Hyprdesk(_))
+        ));
+        assert!(matches!(
+            régler(
+                &mut r,
+                "org.a",
+                "micro",
+                &Réglage::Touche("SUPER + F9".into()),
+                &hd,
+                &hl,
+                3
+            ),
+            Err(Pris::Application { .. })
+        ));
+        // La sienne, ou une libre : posée.
+        assert_eq!(
+            régler(
+                &mut r,
+                "org.a",
+                "lecture",
+                &Réglage::Touche("SUPER + F9".into()),
+                &hd,
+                &hl,
+                3
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            régler(
+                &mut r,
+                "org.a",
+                "micro",
+                &Réglage::Touche("SUPER + M".into()),
+                &hd,
+                &hl,
+                3
+            ),
+            Ok(true)
+        );
+        assert_eq!(r.trouve("org.a", "micro").unwrap().combo, "SUPER + M");
+        assert_eq!(
+            régler(&mut r, "org.a", "micro", &Réglage::SansTouche, &hd, &hl, 4),
+            Ok(true)
+        );
+        assert!(!r.trouve("org.a", "micro").unwrap().liée());
+        assert_eq!(
+            régler(&mut r, "org.a", "micro", &Réglage::Oublier, &hd, &hl, 5),
+            Ok(true)
+        );
+        assert!(r.trouve("org.a", "micro").is_none());
     }
 
     #[test]

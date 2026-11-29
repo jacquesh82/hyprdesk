@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 222] = [
+const SCENES: [&str; 223] = [
     "desktop",
     "typography",
     "icons",
@@ -92,6 +92,7 @@ const SCENES: [&str; 222] = [
     "applications",
     "lanceur-central",
     "clavier-souris",
+    "raccourcis-applications",
     "ecran-connexion",
     "mots-de-passe",
     "coffre-creation",
@@ -1134,7 +1135,7 @@ impl Preview {
             "reseau" => Some("network"),
             "bluetooth" => Some("bt"),
             "plugin-config" => Some("plugins"),
-            "clavier-souris" | "acces-clavier" => Some("input"),
+            "clavier-souris" | "acces-clavier" | "raccourcis-applications" => Some("input"),
             "ecran-connexion" => Some("login"),
             "mots-de-passe" => Some("passwords"),
             "sauvegarde" | "sauvegarde-restaurer" => Some("backup"),
@@ -2070,11 +2071,59 @@ impl Preview {
         }
         // Clavier et souris : la configuration de l'utilisateur (l'aperçu ne
         // lit pas Hyprland) et les dispositions de xkeyboard-config.
-        if matches!(SCENES[self.scene], "clavier-souris" | "acces-clavier")
-            && let Some(p) = self.app.panel.as_mut()
+        if matches!(
+            SCENES[self.scene],
+            "clavier-souris" | "acces-clavier" | "raccourcis-applications"
+        ) && let Some(p) = self.app.panel.as_mut()
         {
             let (layouts, variants) = crate::inputs::layouts();
+            // Raccourcis des applications (MLG-431) : une liée, une sans
+            // touche, une dont la touche est prise par Hyprland.
+            let apps = if SCENES[self.scene] == "raccourcis-applications" {
+                use crate::portal_raccourcis::{Liaison, LigneRéglages, Pris};
+                let l =
+                    |app: &str, id: &str, d: &str, c: &str, conflit: Option<Pris>| LigneRéglages {
+                        liaison: Liaison {
+                            app: app.into(),
+                            id: id.into(),
+                            description: d.into(),
+                            combo: c.into(),
+                            quand: 0,
+                        },
+                        conflit,
+                    };
+                vec![
+                    (
+                        "com.obsproject.Studio".to_string(),
+                        "OBS Studio".to_string(),
+                        vec![
+                            l(
+                                "com.obsproject.Studio",
+                                "record",
+                                "Démarrer l'enregistrement",
+                                "SUPER + F9",
+                                None,
+                            ),
+                            l("com.obsproject.Studio", "pause", "Pause", "", None),
+                        ],
+                    ),
+                    (
+                        "programme:brave".to_string(),
+                        "brave".to_string(),
+                        vec![l(
+                            "programme:brave",
+                            "play",
+                            "Lecture/pause",
+                            "SUPER + Return",
+                            Some(Pris::Hyprland("exec_cmd".into())),
+                        )],
+                    ),
+                ]
+            } else {
+                Vec::new()
+            };
             p.input = super::plugins::input::State {
+                apps,
                 loaded: true,
                 cur: Some(crate::inputs::Inputs {
                     kb_layout: "fr".into(),

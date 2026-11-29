@@ -1076,6 +1076,12 @@ pub fn install_keys(
     if r.trim() != "ok" {
         tracing::warn!("{}", crate::tr!("installation des raccourcis : {r}", r = r));
     }
+    // Les raccourcis des applications (portail GlobalShortcuts, MLG-431)
+    // sont posés par le socle : il les repose, sans ceux qu'un raccourci de
+    // hyprdesk vient de prendre.
+    if let Err(e) = ipc::dispatch(&crate::portal_raccourcis::reposer_lua()) {
+        tracing::debug!("raccourcis des applications : socle non prévenu : {e}");
+    }
     let after = ipc::query_json("binds").unwrap_or(binds);
     report.universal = universal_binds(&after);
     report.essentials = std::mem::take(&mut plan.essentials);

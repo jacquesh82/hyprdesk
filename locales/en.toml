@@ -6065,3 +6065,8 @@
 "déjà pris par hyprdesk : {quoi}" = "already taken by hyprdesk: {quoi}"
 "déjà pris par Hyprland : {quoi}" = "already taken by Hyprland: {quoi}"
 "déjà pris par {app} : {quoi}" = "already taken by {app}: {quoi}"
+"Raccourcis des applications" = "Application shortcuts"
+"Aucune application n'a demandé de raccourci global. Quand une application en demande (OBS, Discord, un lecteur…), hyprdesk propose une touche ; elle se règle ensuite ici." = "No application has asked for a global shortcut. When one does (OBS, Discord, a player…), hyprdesk proposes a key; it can then be changed here."
+"Non posé : {pris}" = "Not bound: {pris}"
+"Retirer la touche" = "Remove the key"
+"Posés dans Hyprland tant que l'application est ouverte, bureau affiché aussi ; une touche déjà prise par hyprdesk ou Hyprland n'est jamais posée." = "Bound in Hyprland while the application is open, desktop shown too; a key already taken by hyprdesk or Hyprland is never bound."

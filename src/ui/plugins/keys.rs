@@ -37,12 +37,15 @@ pub fn wrap(m: Msg) -> UiMsg {
 }
 
 /// Raccourci réglable : un de hyprdesk (case de `State::keys`), un
-/// essentiel (`swap.left`), ou une ligne de binds.lua (ligne, combinaison lue).
+/// essentiel (`swap.left`), une ligne de binds.lua (ligne, combinaison lue),
+/// ou le raccourci global d'une application (identité, identifiant ; portail
+/// GlobalShortcuts, Réglages → Clavier et souris → Clavier).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Hyprdesk(usize),
     Essential(String),
     Bind(usize, (u32, String)),
+    Application(String, String),
 }
 
 /// Raccourci qu'on active, désactive ou supprime dans la vue d'ensemble
@@ -720,7 +723,7 @@ impl App {
     }
 
     /// Bouton « Capturer » : la prochaine combinaison pressée.
-    fn capture_button<'a>(&self, t: Target) -> Element<'a, UiMsg> {
+    pub(in crate::ui) fn capture_button<'a>(&self, t: Target) -> Element<'a, UiMsg> {
         // Pas pendant une capture (HIG ENT-01) : Entrée, qui peut en être la
         // touche, la relancerait.
         let capturing = self
@@ -760,7 +763,7 @@ impl App {
     }
 
     /// Capture en cours : la consigne, l'erreur éventuelle, « Annuler ».
-    fn capture_prompt<'a>(&self) -> Element<'a, UiMsg> {
+    pub(in crate::ui) fn capture_prompt<'a>(&self) -> Element<'a, UiMsg> {
         let g = &self.cfg.general;
         let accent = color(g.theme.accent, 1.0);
         let warn = crate::ui::tone::warning();
@@ -818,6 +821,11 @@ impl App {
     /// Combinaison capturée : enregistrée pour sa cible.
     fn keys_apply(&mut self, t: Target, combo: String) -> Task<UiMsg> {
         match t {
+            Target::Application(app, id) => super::input::régler_application(
+                app,
+                id,
+                crate::portal_raccourcis::Réglage::Touche(combo),
+            ),
             Target::Hyprdesk(i) => {
                 if let Some(p) = self.panel.as_mut()
                     && let Some(slot) = p.keys.keys.get_mut(i)
@@ -2079,8 +2087,9 @@ impl App {
                     self.settings.key_essential_keys = Some(map);
                     self.commit()
                 }
-                // Une ligne de binds.lua n'a pas de valeur par défaut.
-                Target::Bind(..) => Task::none(),
+                // Une ligne de binds.lua, un raccourci d'application : pas
+                // de valeur par défaut.
+                Target::Bind(..) | Target::Application(..) => Task::none(),
             },
             Msg::Filter(f) => {
                 panel.keys.filter = f;

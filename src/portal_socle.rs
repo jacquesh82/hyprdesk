@@ -486,7 +486,7 @@ pub fn dossier_fonds() -> std::path::PathBuf {
 
 /// Le binaire hyprdesk de la pose : à côté du socle (compagnons installés
 /// ensemble), sinon le PATH.
-fn binaire_hyprdesk() -> std::path::PathBuf {
+pub(crate) fn binaire_hyprdesk() -> std::path::PathBuf {
     crate::companion::path("hyprdesk").unwrap_or_else(|| std::path::PathBuf::from("hyprdesk"))
 }
 
