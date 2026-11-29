@@ -331,13 +331,18 @@ pub async fn service() -> ExitCode {
         .object_server()
         .at(OBJECT_PATH, Permissions::default())
         .await;
-    if r1.is_err() || r2.is_err() || r3.is_err() || r4.is_err() {
+    let r5 = conn
+        .object_server()
+        .at(OBJECT_PATH, ChoixApplication::default())
+        .await;
+    if r1.is_err() || r2.is_err() || r3.is_err() || r4.is_err() || r5.is_err() {
         tracing::error!(
-            "portail : service des interfaces : wallpaper {:?} / inhibit {:?} / background {:?} / access {:?}",
+            "portail : service des interfaces : wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?}",
             r1.err(),
             r2.err(),
             r3.err(),
-            r4.err()
+            r4.err(),
+            r5.err()
         );
         return ExitCode::FAILURE;
     }
@@ -350,7 +355,7 @@ pub async fn service() -> ExitCode {
     match prendre_le_nom(&conn).await {
         Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
             tracing::info!(
-                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access"
+                "portail : {BUS_NAME} tenu par hyprdesk-portal ; interfaces servies : wallpaper, filechooser, inhibit, background, access, appchooser"
             );
         }
         Ok(RequestNameReply::InQueue) => {
@@ -1208,6 +1213,158 @@ impl Permissions {
     }
 }
 
+// --- Portail AppChooser (FDO.8, MLG-388) -------------------------------------
+
+/// La réponse sans carte (les tests).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoixSansCarte {
+    /// La première application de `choices` choisie aussitôt.
+    Premier,
+    /// Annulée aussitôt.
+    Annuler,
+    /// Attend : la première des choix d'un `UpdateChoices` est choisie, ou
+    /// la demande est abandonnée (`Close`, départ de l'application).
+    Attendre,
+}
+
+/// L'implémentation du portail AppChooser servie par le socle : « Ouvrir
+/// avec » au thème, la liste suivie à chaud par `UpdateChoices`. La dernière
+/// application choisie est gardée par le frontend (`desktop-used-apps`) ;
+/// « Toujours ouvrir avec » écrit `hyprdesk-mimeapps.list`.
+pub struct ChoixApplication {
+    n: AtomicU64,
+    /// Les demandes en cours, par handle : la liste qu'`UpdateChoices` leur
+    /// passe.
+    ouvertes: Mutex<HashMap<String, tokio::sync::watch::Sender<Vec<String>>>>,
+    pub sans_carte: Option<ChoixSansCarte>,
+}
+
+impl Default for ChoixApplication {
+    fn default() -> Self {
+        ChoixApplication {
+            n: AtomicU64::new(0),
+            ouvertes: Mutex::new(HashMap::new()),
+            sans_carte: None,
+        }
+    }
+}
+
+/// La décision sans carte : `Some(Some(id))` choisie, `Some(None)` annulée,
+/// `None` abandonnée.
+async fn choix_sans_carte(
+    mode: ChoixSansCarte,
+    choices: &[String],
+    mut maj: tokio::sync::watch::Receiver<Vec<String>>,
+    fini: Fermeture,
+) -> Option<Option<(String, bool)>> {
+    use crate::portal_appchooser::sans_desktop;
+    let premier = |v: &[String]| v.first().map(|c| (sans_desktop(c).to_string(), false));
+    match mode {
+        ChoixSansCarte::Premier => Some(premier(choices)),
+        ChoixSansCarte::Annuler => Some(None),
+        ChoixSansCarte::Attendre => tokio::select! {
+            r = maj.changed() => match r {
+                Ok(()) => Some(premier(&maj.borrow_and_update())),
+                Err(_) => None,
+            },
+            () = fini => None,
+        },
+    }
+}
+
+#[zbus::interface(name = "org.freedesktop.impl.portal.AppChooser")]
+impl ChoixApplication {
+    /// « Ouvrir avec » : la carte au thème, réponse 0 (`choice`), 1
+    /// (annulée) ou 2 (abandonnée).
+    #[allow(clippy::too_many_arguments)]
+    async fn choose_application(
+        &self,
+        handle: zbus::zvariant::OwnedObjectPath,
+        app_id: String,
+        parent_window: String,
+        choices: Vec<String>,
+        options: HashMap<String, OwnedValue>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        #[zbus(object_server)] server: &ObjectServer,
+    ) -> (u32, HashMap<String, OwnedValue>) {
+        use crate::portal_appchooser as pa;
+        let n = self.n.fetch_add(1, Ordering::Relaxed) + 1;
+        let demande = pa::demande(&options);
+        tracing::info!(
+            "portail appchooser : demande {n} de {app_id} (parent {parent_window}) : {}",
+            pa::résumé(&demande, &choices)
+        );
+        let fermer = match publier_request(server, &handle.as_ref()).await {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!("portail appchooser : objet Request {handle} : {e}");
+                return (pa::AUTRE, HashMap::new());
+            }
+        };
+        let fini = fermeture(abandon(conn, &handle.as_ref(), fermer));
+        let (tx, maj) = tokio::sync::watch::channel(choices.clone());
+        self.ouvertes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(handle.as_str().to_string(), tx);
+        let décision = match self.sans_carte {
+            Some(mode) => choix_sans_carte(mode, &choices, maj, fini).await,
+            None => {
+                let qui = demandeur(conn, handle.as_str(), &app_id, &parent_window).await;
+                crate::portal_carte::ouvrir_avec(demande.clone(), choices, maj, qui, fini).await
+            }
+        };
+        self.ouvertes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(handle.as_str());
+        retirer_request(server, &handle.as_ref()).await;
+        match décision {
+            Some(Some((id, toujours))) => {
+                if toujours
+                    && pa::toujours_possible(&demande)
+                    && let Some(t) = demande.type_contenu.as_deref()
+                {
+                    match crate::apps::toujours_ouvrir_avec(t, &id) {
+                        Ok(_) => tracing::info!(
+                            "portail appchooser : {id} ouvre désormais {t} (hyprdesk-mimeapps.list)"
+                        ),
+                        Err(e) => tracing::warn!("portail appchooser : toujours ouvrir avec : {e}"),
+                    }
+                }
+                tracing::info!("portail appchooser : demande {n} : {id}");
+                (pa::CHOISI, pa::résultats(&id))
+            }
+            Some(None) => {
+                tracing::info!("portail appchooser : demande {n} annulée");
+                (pa::ANNULÉ, HashMap::new())
+            }
+            None => {
+                tracing::info!("portail appchooser : demande {n} abandonnée");
+                (pa::AUTRE, HashMap::new())
+            }
+        }
+    }
+
+    /// La liste des applications a changé (une application installée ou
+    /// retirée) : la carte de la demande `handle` la reprend.
+    async fn update_choices(&self, handle: zbus::zvariant::OwnedObjectPath, choices: Vec<String>) {
+        let ouvertes = self.ouvertes.lock().unwrap_or_else(|e| e.into_inner());
+        match ouvertes.get(handle.as_str()) {
+            Some(tx) => {
+                tracing::info!(
+                    "portail appchooser : {} choix mis à jour pour {handle}",
+                    choices.len()
+                );
+                let _ = tx.send(choices);
+            }
+            None => {
+                tracing::debug!("portail appchooser : mise à jour d'une demande close ({handle})")
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1823,5 +1980,189 @@ mod tests {
         let (réponse, résultats) = appel("a3", options).await;
         assert_eq!(réponse, crate::portal_access::REFUSÉ);
         assert!(résultats.is_empty());
+    }
+
+    /// Le portail AppChooser sur le bus (MLG-388), sans carte : la première
+    /// application rendue sans `.desktop` (`choice`), l'annulation (1), puis
+    /// une demande qui attend : `UpdateChoices` lui passe une autre liste
+    /// (la première choisie), puis `Request.Close` l'abandonne (2) ; l'objet
+    /// `Request` retiré après chaque réponse.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn appchooser_sur_le_bus() {
+        use crate::portal_appchooser as pa;
+        let conn = zbus::Connection::session().await.unwrap();
+        conn.object_server()
+            .at(
+                OBJECT_PATH,
+                ChoixApplication {
+                    sans_carte: Some(ChoixSansCarte::Premier),
+                    ..ChoixApplication::default()
+                },
+            )
+            .await
+            .unwrap();
+        let dest = conn.unique_name().unwrap().to_string();
+        let chemin = |jeton: &str| {
+            ObjectPath::try_from(format!(
+                "/org/freedesktop/portal/desktop/request/org_example/{jeton}"
+            ))
+            .unwrap()
+            .into_owned()
+        };
+        let mut options: HashMap<String, OwnedValue> = HashMap::new();
+        options.insert(
+            "content_type".into(),
+            OwnedValue::try_from(Value::from("image/png")).unwrap(),
+        );
+        options.insert(
+            "last_choice".into(),
+            OwnedValue::try_from(Value::from("org.exemple.Deux")).unwrap(),
+        );
+        let appel = |jeton: &'static str, choices: Vec<&'static str>| {
+            let conn = conn.clone();
+            let dest = dest.clone();
+            let options = options.clone();
+            let handle = chemin(jeton);
+            async move {
+                let r: (u32, HashMap<String, OwnedValue>) = conn
+                    .call_method(
+                        Some(dest.as_str()),
+                        OBJECT_PATH,
+                        Some(pa::APP_CHOOSER),
+                        "ChooseApplication",
+                        &(handle.clone(), "org.exemple.app", "", choices, options),
+                    )
+                    .await
+                    .unwrap()
+                    .body()
+                    .deserialize()
+                    .unwrap();
+                let close = conn
+                    .call_method(
+                        Some(dest.as_str()),
+                        handle,
+                        Some("org.freedesktop.impl.portal.Request"),
+                        "Close",
+                        &(),
+                    )
+                    .await;
+                assert!(close.is_err(), "objet Request encore servi");
+                r
+            }
+        };
+        let choix = |r: &HashMap<String, OwnedValue>| {
+            String::try_from(r.get("choice").unwrap().try_clone().unwrap()).unwrap()
+        };
+        let (réponse, résultats) =
+            appel("c1", vec!["org.exemple.Un.desktop", "org.exemple.Deux"]).await;
+        assert_eq!(réponse, pa::CHOISI);
+        assert_eq!(choix(&résultats), "org.exemple.Un");
+        let iface = conn
+            .object_server()
+            .interface::<_, ChoixApplication>(OBJECT_PATH)
+            .await
+            .unwrap();
+        iface.get_mut().await.sans_carte = Some(ChoixSansCarte::Annuler);
+        let (réponse, résultats) = appel("c2", vec!["org.exemple.Un"]).await;
+        assert_eq!(réponse, pa::ANNULÉ);
+        assert!(résultats.is_empty());
+        // Une demande qui attend : `UpdateChoices` lui passe la liste.
+        iface.get_mut().await.sans_carte = Some(ChoixSansCarte::Attendre);
+        let attente = tokio::spawn(appel("c3", vec!["org.exemple.Un"]));
+        let maj = |jeton: &'static str, choices: Vec<&'static str>| {
+            let conn = conn.clone();
+            let dest = dest.clone();
+            let handle = chemin(jeton);
+            async move {
+                // La demande est publiée dès son objet Request : réessayer
+                // jusqu'à ce qu'elle soit ouverte.
+                for _ in 0..100 {
+                    let ouverte = conn
+                        .object_server()
+                        .interface::<_, ChoixApplication>(OBJECT_PATH)
+                        .await
+                        .unwrap()
+                        .get()
+                        .await
+                        .ouvertes
+                        .lock()
+                        .unwrap()
+                        .contains_key(handle.as_str());
+                    if ouverte {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                conn.call_method(
+                    Some(dest.as_str()),
+                    OBJECT_PATH,
+                    Some(pa::APP_CHOOSER),
+                    "UpdateChoices",
+                    &(handle, choices),
+                )
+                .await
+                .unwrap();
+            }
+        };
+        maj("c3", vec!["org.exemple.Trois.desktop", "org.exemple.Un"]).await;
+        let (réponse, résultats) = attente.await.unwrap();
+        assert_eq!(réponse, pa::CHOISI);
+        assert_eq!(choix(&résultats), "org.exemple.Trois");
+        // `UpdateChoices` d'une demande close : sans effet ni erreur.
+        maj("c3", vec!["org.exemple.Un"]).await;
+        // `Request.Close` : la demande abandonnée (2).
+        let handle = chemin("c4");
+        let attente = {
+            let conn = conn.clone();
+            let dest = dest.clone();
+            let options = options.clone();
+            let handle = handle.clone();
+            tokio::spawn(async move {
+                let r: (u32, HashMap<String, OwnedValue>) = conn
+                    .call_method(
+                        Some(dest.as_str()),
+                        OBJECT_PATH,
+                        Some(pa::APP_CHOOSER),
+                        "ChooseApplication",
+                        &(
+                            handle,
+                            "org.exemple.app",
+                            "",
+                            vec!["org.exemple.Un"],
+                            options,
+                        ),
+                    )
+                    .await
+                    .unwrap()
+                    .body()
+                    .deserialize()
+                    .unwrap();
+                r
+            })
+        };
+        let mut fermée = false;
+        for _ in 0..100 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            if conn
+                .call_method(
+                    Some(dest.as_str()),
+                    handle.clone(),
+                    Some("org.freedesktop.impl.portal.Request"),
+                    "Close",
+                    &(),
+                )
+                .await
+                .is_ok()
+            {
+                fermée = true;
+                break;
+            }
+        }
+        assert!(fermée, "objet Request jamais publié");
+        let (réponse, résultats) = attente.await.unwrap();
+        assert_eq!(réponse, pa::AUTRE);
+        assert!(résultats.is_empty());
+        assert!(iface.get().await.ouvertes.lock().unwrap().is_empty());
     }
 }

@@ -54,6 +54,9 @@ fn titre_arrière_plan() -> String {
 enum Touche {
     Échap,
     Entrée,
+    /// Flèches haut et bas (la liste « Ouvrir avec »).
+    Haut,
+    Bas,
 }
 
 fn touche(e: iced::Event) -> Option<Touche> {
@@ -67,6 +70,14 @@ fn touche(e: iced::Event) -> Option<Touche> {
             key: Key::Named(Named::Enter),
             ..
         }) => Some(Touche::Entrée),
+        iced::Event::Keyboard(Event::KeyPressed {
+            key: Key::Named(Named::ArrowUp),
+            ..
+        }) => Some(Touche::Haut),
+        iced::Event::Keyboard(Event::KeyPressed {
+            key: Key::Named(Named::ArrowDown),
+            ..
+        }) => Some(Touche::Bas),
         _ => None,
     }
 }
@@ -940,6 +951,430 @@ pub async fn accès(
     let a = abandon.clone();
     std::thread::spawn(move || {
         let _ = tx.send(Some(accès_bloquant(demande, nom, icône, qui, a)));
+    });
+    attendre(rx, fini, abandon).await
+}
+
+// --- Carte du portail AppChooser (FDO.8, MLG-388) ----------------------------
+
+/// Titre de la fenêtre « Ouvrir avec ».
+fn titre_ouvrir_avec() -> String {
+    crate::i18n::tr("Ouvrir avec").to_string()
+}
+
+/// Identifiant de la liste (défilée pour garder la sélection en vue).
+const LISTE_OUVRIR_AVEC: &str = "hyprdesk-portail-ouvrir-avec";
+
+#[to_layer_message(multi)]
+#[derive(Debug, Clone)]
+enum MOuvrir {
+    /// Un clic : la ligne choisie.
+    Choisir(usize),
+    /// Un double clic : la ligne ouverte.
+    OuvrirLigne(usize),
+    Ouvrir,
+    Annulé,
+    Toujours(bool),
+    Touche(Touche),
+    Veille,
+    Closed(iced::window::Id),
+}
+
+/// Une application de la liste : son identifiant, son nom, son icône.
+struct Ligne {
+    id: String,
+    nom: String,
+    icône: Option<Icône>,
+}
+
+/// Les lignes de la carte, dans l'ordre de `portal_appchooser::liste`, et
+/// leurs icônes (lues du thème d'icônes : hors du fil de l'interface du
+/// socle, dans celui de la carte).
+fn lignes(
+    choices: &[String],
+    demande: &crate::portal_appchooser::Demande,
+    apps: &[crate::launch::AppInfo],
+    défaut: Option<&str>,
+) -> Vec<Ligne> {
+    crate::portal_appchooser::liste(choices, demande, apps, défaut)
+        .into_iter()
+        .map(|a| Ligne {
+            id: a.id.clone(),
+            nom: a.name.clone(),
+            icône: a
+                .icon
+                .as_deref()
+                .and_then(|i| crate::launch::lookup_icon(i, None, 32))
+                .as_deref()
+                .map(icône_de),
+        })
+        .collect()
+}
+
+/// La carte « Ouvrir avec » : ce qui est ouvert, la liste des applications
+/// (icône, nom ; la dernière choisie d'abord), « Toujours ouvrir avec » pour
+/// un type connu, « Annuler » et « Ouvrir ».
+struct OuvrirAvec {
+    look: Look,
+    demande: crate::portal_appchooser::Demande,
+    apps: Vec<crate::launch::AppInfo>,
+    défaut: Option<String>,
+    lignes: Vec<Ligne>,
+    sélection: Option<usize>,
+    toujours: bool,
+    maj: tokio::sync::watch::Receiver<Vec<String>>,
+    décision: Arc<Mutex<Option<(String, bool)>>>,
+    abandon: Arc<AtomicBool>,
+    win: Option<iced::window::Id>,
+}
+
+impl OuvrirAvec {
+    fn ouvrir(&mut self, i: Option<usize>) -> Task<MOuvrir> {
+        let Some(l) = i.and_then(|i| self.lignes.get(i)) else {
+            return Task::none();
+        };
+        *self.décision.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((l.id.clone(), self.toujours));
+        iced::exit()
+    }
+
+    fn sélectionner(&mut self, i: Option<usize>) -> Task<MOuvrir> {
+        self.sélection = i;
+        match i {
+            Some(i) => iced::widget::operation::snap_to(
+                LISTE_OUVRIR_AVEC,
+                iced::widget::operation::RelativeOffset {
+                    x: None,
+                    y: Some(crate::portal_appchooser::défilement(i, self.lignes.len())),
+                },
+            ),
+            None => Task::none(),
+        }
+    }
+
+    fn update(&mut self, msg: MOuvrir) -> Task<MOuvrir> {
+        use crate::portal_appchooser as pa;
+        match msg {
+            MOuvrir::Choisir(i) => {
+                self.sélection = Some(i);
+                Task::none()
+            }
+            MOuvrir::OuvrirLigne(i) => self.ouvrir(Some(i)),
+            // Entrée ouvre : la carte vient du geste « Ouvrir avec » de
+            // l'utilisateur, et ne lance que l'application choisie.
+            MOuvrir::Ouvrir | MOuvrir::Touche(Touche::Entrée) => self.ouvrir(self.sélection),
+            MOuvrir::Annulé | MOuvrir::Touche(Touche::Échap) => iced::exit(),
+            MOuvrir::Touche(Touche::Haut) => {
+                self.sélectionner(pa::déplacer(self.sélection, -1, self.lignes.len()))
+            }
+            MOuvrir::Touche(Touche::Bas) => {
+                self.sélectionner(pa::déplacer(self.sélection, 1, self.lignes.len()))
+            }
+            MOuvrir::Toujours(on) => {
+                self.toujours = on;
+                Task::none()
+            }
+            MOuvrir::Veille => {
+                if self.abandon.load(Ordering::SeqCst) {
+                    return iced::exit();
+                }
+                // `UpdateChoices` : la liste reprise, la sélection gardée.
+                if self.maj.has_changed().unwrap_or(false) {
+                    let choices = self.maj.borrow_and_update().clone();
+                    let avant = self
+                        .sélection
+                        .and_then(|i| self.lignes.get(i))
+                        .map(|l| l.id.clone());
+                    self.lignes =
+                        lignes(&choices, &self.demande, &self.apps, self.défaut.as_deref());
+                    let ids: Vec<&str> = self.lignes.iter().map(|l| l.id.as_str()).collect();
+                    self.sélection = pa::garder_sélection_parmi(avant.as_deref(), &ids);
+                }
+                Task::none()
+            }
+            MOuvrir::Closed(id) => {
+                if self.win == Some(id) {
+                    // Fermée par le compositeur : annulée.
+                    iced::exit()
+                } else {
+                    Task::none()
+                }
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn view(&self, id: iced::window::Id) -> Element<'_, MOuvrir> {
+        use crate::portal_appchooser as pa;
+        if self.win != Some(id) {
+            return iced::widget::Space::new().into();
+        }
+        let l = &self.look;
+        let r = crate::theme::readable(l.fg, l.bg, l.accent);
+        let c = |rgba: Rgba, a: f32| {
+            Color::from_rgba(
+                rgba.0 as f32 / 255.0,
+                rgba.1 as f32 / 255.0,
+                rgba.2 as f32 / 255.0,
+                a,
+            )
+        };
+        let (fond_b, texte_b) = (r.button, r.on_button);
+        let titre = match pa::sujet(&self.demande) {
+            Some(s) => crate::tr!("Ouvrir « {s} » avec", s = s).to_string(),
+            None => titre_ouvrir_avec(),
+        };
+        let mut tête = column![
+            text(titre)
+                .font(l.title_font)
+                .size(17)
+                .color(c(r.fg, 1.0))
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        ]
+        .spacing(4);
+        if let Some(t) = &self.demande.type_contenu {
+            tête = tête.push(text(t.clone()).font(l.font).size(12).color(c(r.dim, 1.0)));
+        }
+        const ICÔNE: f32 = 28.0;
+        let mut liste = column![].spacing(2);
+        for (i, ligne) in self.lignes.iter().enumerate() {
+            let choisie = self.sélection == Some(i);
+            let icône: Element<'_, MOuvrir> = match &ligne.icône {
+                Some(Icône::Svg(h)) => iced::widget::svg(h.clone())
+                    .width(ICÔNE)
+                    .height(ICÔNE)
+                    .into(),
+                Some(Icône::Image(h)) => image_widget(h.clone()).width(ICÔNE).height(ICÔNE).into(),
+                None => iced::widget::Space::new().width(ICÔNE).height(ICÔNE).into(),
+            };
+            let couleur = if choisie { texte_b } else { r.fg };
+            liste = liste.push(
+                iced::widget::mouse_area(
+                    container(
+                        row![
+                            icône,
+                            text(ligne.nom.clone())
+                                .font(l.font)
+                                .size(14)
+                                .color(c(couleur, 1.0))
+                        ]
+                        .spacing(12)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([0, 10])
+                    .height(pa::HAUTEUR_LIGNE as f32 - 2.0)
+                    .width(Length::Fill)
+                    .align_y(Alignment::Center)
+                    .style(move |_t| iced::widget::container::Style {
+                        background: choisie.then(|| c(fond_b, 1.0).into()),
+                        border: Border {
+                            radius: 8.0.into(),
+                            width: 0.0,
+                            color: Color::TRANSPARENT,
+                        },
+                        ..iced::widget::container::Style::default()
+                    }),
+                )
+                .on_press(MOuvrir::Choisir(i))
+                .on_double_click(MOuvrir::OuvrirLigne(i))
+                .interaction(iced::mouse::Interaction::Pointer),
+            );
+        }
+        let vues = self.lignes.len().clamp(1, pa::VISIBLES) as f32;
+        let zone: Element<'_, MOuvrir> = if self.lignes.is_empty() {
+            container(
+                text(crate::i18n::tr(
+                    "Aucune application installée n'ouvre ce contenu.",
+                ))
+                .font(l.font)
+                .size(13)
+                .color(c(r.dim, 1.0)),
+            )
+            .height(pa::HAUTEUR_LIGNE as f32)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            iced::widget::scrollable(liste)
+                .id(LISTE_OUVRIR_AVEC)
+                .height(vues * pa::HAUTEUR_LIGNE as f32)
+                .into()
+        };
+        let mut corps = column![tête, zone].spacing(12);
+        if pa::toujours_possible(&self.demande) {
+            corps = corps.push(
+                iced::widget::checkbox(self.toujours)
+                    .label(crate::i18n::tr(
+                        "Toujours ouvrir ce type avec cette application",
+                    ))
+                    .font(l.font)
+                    .text_size(13)
+                    .on_toggle(MOuvrir::Toujours),
+            );
+        }
+        corps = corps.push(iced::widget::Space::new().height(Length::Fill));
+        let ouvrir = button(
+            text(crate::i18n::tr("Ouvrir"))
+                .font(l.font)
+                .size(13)
+                .color(c(texte_b, 1.0)),
+        )
+        .padding([8, 18])
+        .style(move |_t, s| iced::widget::button::Style {
+            background: Some(
+                c(
+                    fond_b,
+                    if matches!(s, iced::widget::button::Status::Disabled) {
+                        0.4
+                    } else {
+                        1.0
+                    },
+                )
+                .into(),
+            ),
+            border: Border {
+                radius: 10.0.into(),
+                width: 0.0,
+                color: Color::TRANSPARENT,
+            },
+            ..iced::widget::button::Style::default()
+        })
+        .on_press_maybe(self.sélection.map(|_| MOuvrir::Ouvrir));
+        corps = corps.push(
+            row![
+                iced::widget::Space::new().width(Length::Fill),
+                button(
+                    text(crate::i18n::tr("Annuler"))
+                        .font(l.font)
+                        .size(13)
+                        .color(c(r.fg, 1.0)),
+                )
+                .padding([8, 18])
+                .style(move |_t, _s| iced::widget::button::Style {
+                    background: Some(Color::TRANSPARENT.into()),
+                    border: Border {
+                        radius: 10.0.into(),
+                        width: 1.0,
+                        color: c(r.edge, 1.0),
+                    },
+                    ..iced::widget::button::Style::default()
+                })
+                .on_press(MOuvrir::Annulé),
+                ouvrir,
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
+        container(corps)
+            .padding(MARGE)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_t| iced::widget::container::Style {
+                background: Some(c(l.bg, 1.0).into()),
+                ..iced::widget::container::Style::default()
+            })
+            .into()
+    }
+}
+
+/// La carte bloquante « Ouvrir avec » : `Some((id, toujours))` l'application
+/// choisie (et la case « Toujours ouvrir avec »), `None` annulée.
+fn ouvrir_avec_bloquant(
+    demande: crate::portal_appchooser::Demande,
+    choices: Vec<String>,
+    maj: tokio::sync::watch::Receiver<Vec<String>>,
+    qui: Demandeur,
+    abandon: Arc<AtomicBool>,
+) -> Option<(String, bool)> {
+    use crate::portal_appchooser as pa;
+    let décision: Arc<Mutex<Option<(String, bool)>>> = Default::default();
+    let d = décision.clone();
+    let apps = crate::launch::installed_apps();
+    let défaut = demande
+        .type_contenu
+        .as_deref()
+        .and_then(crate::launch::default_app);
+    let départ = lignes(&choices, &demande, &apps, défaut.as_deref());
+    let taille = pa::taille(départ.len(), pa::toujours_possible(&demande));
+    préparer(&titre_ouvrir_avec(), taille, &qui);
+    // `modal` de la spec : une demande non modale laisse l'application
+    // utilisable (la fenêtre reste rattachée).
+    let mut réglages = portal_fenetre::réglages(&titre_ouvrir_avec(), taille, &qui.parent);
+    réglages.modal &= demande.modal;
+    let départ = std::sync::Mutex::new(Some(départ));
+    let r = daemon(
+        move || {
+            let win = iced::window::Id::unique();
+            let lignes = départ
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .unwrap_or_default();
+            let o = OuvrirAvec {
+                look: look(),
+                sélection: None,
+                demande: demande.clone(),
+                apps: apps.clone(),
+                défaut: défaut.clone(),
+                lignes,
+                toujours: false,
+                maj: maj.clone(),
+                décision: décision.clone(),
+                abandon: abandon.clone(),
+                win: Some(win),
+            };
+            let sélection = o.lignes.first().map(|_| 0);
+            (
+                OuvrirAvec { sélection, ..o },
+                Task::done(MOuvrir::NewBaseWindow {
+                    settings: réglages.clone(),
+                    id: win,
+                }),
+            )
+        },
+        || NAMESPACE.to_string(),
+        OuvrirAvec::update,
+        OuvrirAvec::view,
+    )
+    .title(|o: &OuvrirAvec, id| (o.win == Some(id)).then(titre_ouvrir_avec))
+    .subscription(|_c| {
+        iced::Subscription::batch([
+            iced::window::close_events().map(MOuvrir::Closed),
+            iced::event::listen_with(|e, _, _| touche(e).map(MOuvrir::Touche)),
+            iced::time::every(VEILLE).map(|_| MOuvrir::Veille),
+        ])
+    })
+    .style(|_, _| iced::theme::Style {
+        background_color: Color::TRANSPARENT,
+        text_color: Color::WHITE,
+    })
+    .settings(Settings {
+        fonts: crate::fonts::bundled(),
+        default_font: crate::fonts::DEFAULT,
+        layer_settings: LayerShellSettings {
+            start_mode: StartMode::Background,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let _ = r.run();
+    d.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Ouvre la carte « Ouvrir avec » et attend : `Some(Some((id, toujours)))`
+/// choisie, `Some(None)` annulée (bouton, Échap, fenêtre fermée), `None` la
+/// demande abandonnée (`fini`). `maj` porte les listes d'`UpdateChoices`.
+pub async fn ouvrir_avec(
+    demande: crate::portal_appchooser::Demande,
+    choices: Vec<String>,
+    maj: tokio::sync::watch::Receiver<Vec<String>>,
+    qui: Demandeur,
+    fini: Fermeture,
+) -> Option<Option<(String, bool)>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let abandon = Arc::new(AtomicBool::new(false));
+    let a = abandon.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(Some(ouvrir_avec_bloquant(demande, choices, maj, qui, a)));
     });
     attendre(rx, fini, abandon).await
 }

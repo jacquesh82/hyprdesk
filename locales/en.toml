@@ -5967,3 +5967,8 @@
 "application inconnue : {id}" = "unknown application: {id}"
 "Permissions (caméra, position…)" = "Permissions (camera, location…)"
 "Autorisation" = "Permission"
+"Ouvrir avec (choix d'application)" = "Open with (application chooser)"
+"Ouvrir avec" = "Open With"
+"Ouvrir « {s} » avec" = "Open “{s}” With"
+"Aucune application installée n'ouvre ce contenu." = "No installed application opens this content."
+"Toujours ouvrir ce type avec cette application" = "Always open this type with this application"

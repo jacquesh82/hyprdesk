@@ -228,6 +228,10 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             "Permissions (caméra, position…)",
             crate::portal_access::ACCESS,
         ),
+        (
+            "Ouvrir avec (choix d'application)",
+            crate::portal_appchooser::APP_CHOOSER,
+        ),
     ] {
         let holder = match filedialog::implementation_du_portail(
             texte.as_deref(),

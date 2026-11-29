@@ -177,9 +177,15 @@ pub fn déplacer(sélection: Option<usize>, pas: i32, longueur: usize) -> Option
 /// La sélection gardée après `UpdateChoices` : la même application si elle
 /// reste dans la liste, sinon la première.
 pub fn garder_sélection(avant: Option<&str>, après: &[&AppInfo]) -> Option<usize> {
+    let ids: Vec<&str> = après.iter().map(|a| a.id.as_str()).collect();
+    garder_sélection_parmi(avant, &ids)
+}
+
+/// La même règle sur les seuls identifiants des lignes (la carte).
+pub fn garder_sélection_parmi(avant: Option<&str>, ids: &[&str]) -> Option<usize> {
     avant
-        .and_then(|id| après.iter().position(|a| a.id == id))
-        .or_else(|| sélection_de_départ(après))
+        .and_then(|id| ids.iter().position(|a| *a == id))
+        .or_else(|| (!ids.is_empty()).then_some(0))
 }
 
 /// « Toujours ouvrir avec » se propose seulement pour un type connu.
@@ -189,9 +195,103 @@ pub fn toujours_possible(d: &Demande) -> bool {
         .is_some_and(|t| t.contains('/') && t != "application/octet-stream")
 }
 
+/// La réponse d'une application choisie : `choice`, son identifiant sans
+/// `.desktop` (le frontend l'ajoute pour la lancer), seul résultat rendu.
+pub fn résultats(id: &str) -> HashMap<String, OwnedValue> {
+    let mut r = HashMap::new();
+    let id = sans_desktop(id);
+    if !id.is_empty()
+        && let Ok(v) = OwnedValue::try_from(Value::from(id))
+    {
+        r.insert("choice".to_string(), v);
+    }
+    r
+}
+
+/// Largeur de la carte, hauteur d'une ligne de la liste et nombre de lignes
+/// vues sans défiler.
+pub const LARGEUR: u32 = 440;
+pub const HAUTEUR_LIGNE: u32 = 40;
+pub const VISIBLES: usize = 7;
+
+/// La taille de la carte : l'en-tête, la liste (entre une et
+/// [`VISIBLES`] lignes, le reste défile), la case « Toujours ouvrir avec »
+/// quand elle se propose, les boutons.
+pub fn taille(lignes: usize, toujours: bool) -> (u32, u32) {
+    let vues = lignes.clamp(1, VISIBLES) as u32;
+    let mut h = 96 + 8 + vues * HAUTEUR_LIGNE + 8 + 52;
+    if toujours {
+        h += 32;
+    }
+    (LARGEUR, h)
+}
+
+/// Le défilement relatif (0 en haut, 1 en bas) qui garde la ligne `i` d'une
+/// liste de `n` lignes en vue : `i / (n − 1)` la laisse toujours dans la
+/// fenêtre de la liste, quelle que soit sa hauteur.
+pub fn défilement(i: usize, n: usize) -> f32 {
+    if n <= 1 {
+        0.0
+    } else {
+        (i.min(n - 1) as f32) / ((n - 1) as f32)
+    }
+}
+
+/// Ce que le journal du socle dit d'une demande : le type et le nombre de
+/// choix, jamais l'adresse ni le nom du fichier (ils peuvent être privés).
+pub fn résumé(d: &Demande, choices: &[String]) -> String {
+    format!(
+        "type {}, {} choix, dernier {}",
+        d.type_contenu.as_deref().unwrap_or("?"),
+        choices.len(),
+        d.dernier.as_deref().unwrap_or("aucun")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn réponse_choisie() {
+        let r = résultats("org.gnome.Loupe.desktop");
+        assert_eq!(
+            String::try_from(r.get("choice").unwrap().try_clone().unwrap()).unwrap(),
+            "org.gnome.Loupe"
+        );
+        assert_eq!(r.len(), 1);
+        assert!(résultats(" ").is_empty());
+    }
+
+    #[test]
+    fn taille_et_défilement() {
+        let (l, une) = taille(0, false);
+        assert_eq!(l, LARGEUR);
+        assert_eq!(taille(1, false).1, une);
+        assert_eq!(taille(3, false).1, une + 2 * HAUTEUR_LIGNE);
+        // Au-delà de VISIBLES, la liste défile : la carte ne grandit plus.
+        assert_eq!(taille(VISIBLES, false), taille(40, false));
+        assert_eq!(taille(3, true).1, taille(3, false).1 + 32);
+        assert_eq!(défilement(0, 0), 0.0);
+        assert_eq!(défilement(0, 1), 0.0);
+        assert_eq!(défilement(0, 9), 0.0);
+        assert_eq!(défilement(8, 9), 1.0);
+        assert_eq!(défilement(4, 9), 0.5);
+        assert_eq!(défilement(20, 9), 1.0);
+    }
+
+    #[test]
+    fn résumé_sans_adresse() {
+        let d = Demande {
+            type_contenu: Some("image/png".into()),
+            uri: Some("file:///home/moi/secret.png".into()),
+            fichier: Some("secret.png".into()),
+            ..Demande::default()
+        };
+        let r = résumé(&d, &["gimp".into()]);
+        assert!(r.contains("image/png") && r.contains("1 choix"), "{r}");
+        assert!(!r.contains("secret"), "{r}");
+    }
 
     fn ov<'a>(v: impl Into<Value<'a>>) -> OwnedValue {
         OwnedValue::try_from(v.into()).unwrap()
@@ -388,6 +488,9 @@ mod tests {
         assert_eq!(garder_sélection(Some("firefox"), &l), Some(2));
         assert_eq!(garder_sélection(Some("partie"), &l), Some(0));
         assert_eq!(garder_sélection(None, &[]), None);
+        assert_eq!(garder_sélection_parmi(Some("b"), &["a", "b"]), Some(1));
+        assert_eq!(garder_sélection_parmi(Some("z"), &["a", "b"]), Some(0));
+        assert_eq!(garder_sélection_parmi(Some("a"), &[]), None);
     }
 
     #[test]
