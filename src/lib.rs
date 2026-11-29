@@ -166,6 +166,8 @@ Commandes :
                     occupation d'un dossier : par catégorie de fichiers et par sous-dossier, gardée en cache (--refresh : recalculer)
   browse [chemin]   ouvre le gestionnaire de fichiers choisi
   reveal <chemin>   Afficher dans le dossier : le gestionnaire de fichiers choisi ouvre le dossier, le fichier sélectionné
+  files             ouvre les fichiers : HyprFiles (hyprdesk-scout), sinon le gestionnaire choisi
+                    dans Réglages → Applications (raccourci keys.files, SUPER + E)
   backup [status]   sauvegarde des données (restic) : état, destination, mot de passe au trousseau, minuteur
   backup init [--password-stdin] | run | schedule | snapshots
                     crée le dépôt ou s'y relie (mot de passe tiré au hasard, montré une fois), copie maintenant,
@@ -280,8 +282,9 @@ Commandes :
                     démarrage automatique (autostart.lua, hyprland.lua, XDG)
   hyprland-check [--json]
                     ménage de hyprland.lua : erreurs, doublons, conflits avec hyprdesk
-  hyprland-fix (--safe | <ligne>… | backups)
-                    applique les corrections du ménage (copie de hyprland.lua d'abord)
+  hyprland-fix (--safe | <ligne>… | <fichier>:<ligne>… | backups)
+                    applique les corrections du ménage (copie de hyprland.lua d'abord ;
+                    binds.lua:28 : une ligne d'un fichier que hyprland.lua charge)
   window-places [forget]
                     places des fenêtres choisies en plein bureau ; les oublier
   icons [list | add app|path|exec <valeur> | remove <id>]

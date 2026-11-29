@@ -119,6 +119,7 @@ const KEY_LABELS: &[(usize, &str)] = &[
     (8, "Vue d'ensemble des fenêtres"),
     (17, crate::keymap::EXPOSE_LABEL),
     (18, crate::keymap::CHARACTERS_LABEL),
+    (19, crate::keymap::FILES_LABEL),
     (10, "Ouvrir LYRA (assistant IA)"),
     (5, "Verrouiller la session"),
     (2, "Sortie de secours (bureau affiché)"),
@@ -155,6 +156,7 @@ pub(in crate::ui) fn key_index(key: &str) -> Option<usize> {
         "keys.keyboard_access" => 16,
         "keys.expose" => 17,
         "keys.characters" => 18,
+        "keys.files" => 19,
         _ => return None,
     })
 }
@@ -180,6 +182,7 @@ fn key_value(k: &crate::config::Keys, i: usize) -> &str {
         16 => &k.keyboard_access,
         17 => &k.expose,
         18 => &k.characters,
+        19 => &k.files,
         _ => &k.search_desktop,
     }
 }
@@ -209,7 +212,7 @@ pub struct State {
     pub capture: Option<Target>,
     /// Numéro de la capture : un délai écoulé d'une capture finie est ignoré.
     pub capture_seq: u64,
-    pub keys: [String; 19],
+    pub keys: [String; 20],
     pub key_error: Option<String>,
     /// Commande de vue d'ensemble en cours de saisie.
     pub overview_cmd: Option<String>,
@@ -292,6 +295,7 @@ pub fn default_key(i: usize) -> String {
         16 => k.keyboard_access,
         17 => k.expose,
         18 => k.characters,
+        19 => k.files,
         _ => k.search_desktop,
     }
 }
@@ -606,6 +610,7 @@ impl App {
             16 => &mut s.key_keyboard_access,
             17 => &mut s.key_expose,
             18 => &mut s.key_characters,
+            19 => &mut s.key_files,
             _ => &mut s.key_search_desktop,
         };
         *field = v;
@@ -1814,6 +1819,11 @@ impl App {
                 crate::i18n::tr(crate::keymap::CHARACTERS_LABEL),
                 "keys.characters",
             ),
+            key_field(
+                19,
+                crate::i18n::tr(crate::keymap::FILES_LABEL),
+                "keys.files",
+            ),
             key_field(10, crate::i18n::tr("Ouvrir LYRA (assistant IA)"), "keys.assistant"),
             self.adv("Vue d'ensemble par un plugin de Hyprland", || self.field(
                 "",
@@ -2077,6 +2087,7 @@ impl App {
                         16 => s.key_keyboard_access = None,
                         17 => s.key_expose = None,
                         18 => s.key_characters = None,
+                        19 => s.key_files = None,
                         _ => s.key_search_desktop = None,
                     }
                     self.commit()
@@ -2270,6 +2281,7 @@ impl App {
                     16 => ("keys.keyboard_access", &mut keys.keyboard_access),
                     17 => ("keys.expose", &mut keys.expose),
                     18 => ("keys.characters", &mut keys.characters),
+                    19 => ("keys.files", &mut keys.files),
                     _ => ("keys.leave", &mut keys.leave),
                 };
                 *target = v.clone();
@@ -2304,6 +2316,7 @@ impl App {
                     16 => self.settings.key_keyboard_access = Some(v),
                     17 => self.settings.key_expose = Some(v),
                     18 => self.settings.key_characters = Some(v),
+                    19 => self.settings.key_files = Some(v),
                     _ => self.settings.key_leave = Some(v),
                 }
                 self.commit()

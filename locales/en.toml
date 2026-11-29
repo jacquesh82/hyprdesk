@@ -2702,7 +2702,6 @@
 "Règle de workspace" = "Workspace rule"
 
 # Commandes : autostart, hyprland-check/fix, window-places, icons, app-theme.
-"                    applique les corrections du ménage (copie de hyprland.lua d'abord)" = "                    applies the tidy-up fixes (hyprland.lua copied first)"
 "                    démarrage automatique (autostart.lua, hyprland.lua, XDG)" = "                    autostart (autostart.lua, hyprland.lua, XDG)"
 "                    icônes du bureau" = "                    desktop icons"
 "                    ménage de hyprland.lua : erreurs, doublons, conflits avec hyprdesk" = "                    hyprland.lua tidy-up: errors, duplicates, conflicts with hyprdesk"
@@ -2711,7 +2710,9 @@
 "  app-theme [status | apply]" = "  app-theme [status | apply]"
 "  autostart [list | add | remove | on | off <commande>]" = "  autostart [list | add | remove | on | off <command>]"
 "  hyprland-check [--json]" = "  hyprland-check [--json]"
-"  hyprland-fix (--safe | <ligne>… | backups)" = "  hyprland-fix (--safe | <line>… | backups)"
+"  hyprland-fix (--safe | <ligne>… | <fichier>:<ligne>… | backups)" = "  hyprland-fix (--safe | <line>… | <file>:<line>… | backups)"
+"                    applique les corrections du ménage (copie de hyprland.lua d'abord ;" = "                    applies the tidy-up fixes (hyprland.lua copied first;"
+"                    binds.lua:28 : une ligne d'un fichier que hyprland.lua charge)" = "                    binds.lua:28: a line of a file that hyprland.lua loads)"
 "  icons [list | add app|path|exec <valeur> | remove <id>]" = "  icons [list | add app|path|exec <value> | remove <id>]"
 "  window-places [forget]" = "  window-places [forget]"
 "Applications XDG (~/.config/autostart) :" = "XDG applications (~/.config/autostart):"
@@ -2724,7 +2725,7 @@
 "autostart {o} : list | add <commande> | remove <commande> | on <commande> | off <commande>" = "autostart {o}: list | add <command> | remove <command> | on <command> | off <command>"
 "commande attendue" = "command expected"
 "déjà sur le bureau" = "already on the desktop"
-"hyprland-fix : --safe | <ligne>… | backups" = "hyprland-fix: --safe | <line>… | backups"
+"hyprland-fix : --safe | <ligne>… | <fichier>:<ligne>… | backups" = "hyprland-fix: --safe | <line>… | <file>:<line>… | backups"
 "icons add app <id> | path <chemin> | exec <commande>" = "icons add app <id> | path <path> | exec <command>"
 "icons {o} : list | add app|path|exec <valeur> | remove <id>" = "icons {o}: list | add app|path|exec <value> | remove <id>"
 "icône ajoutée : {id}" = "icon added: {id}"
@@ -6106,4 +6107,14 @@
 "{titre} sur {file}" = "{titre} on {file}"
 "{titre} sur {file} : {pourquoi}" = "{titre} on {file}: {pourquoi}"
 
+# Raccourci des fichiers (keys.files, MLG-441).
+"Ouvrir les fichiers (HyprFiles)" = "Open files (HyprFiles)"
+"  files             ouvre les fichiers : HyprFiles (hyprdesk-scout), sinon le gestionnaire choisi" = "  files             opens files: HyprFiles (hyprdesk-scout), otherwise the chosen file manager"
+"                    dans Réglages → Applications (raccourci keys.files, SUPER + E)" = "                    in Settings → Applications (shortcut keys.files, SUPER + E)"
+"{k} ouvre HyprFiles (hyprdesk-scout)" = "{k} opens HyprFiles (hyprdesk-scout)"
+"hyprdesk-scout absent : {k} ouvre {m}, le gestionnaire choisi (Réglages → Applications)" = "hyprdesk-scout missing: {k} opens {m}, the chosen file manager (Settings → Applications)"
+"hyprdesk-scout absent et aucun gestionnaire choisi : {k} ouvre le dossier personnel" = "hyprdesk-scout missing and no file manager chosen: {k} opens the home folder"
+"Doublon d'un raccourci de hyprdesk" = "Duplicate of a hyprdesk shortcut"
+"{k} est le raccourci de hyprdesk « {label} » ({key}) : tant que cette ligne reste, hyprdesk ne le pose que bureau affiché" = "{k} is the hyprdesk shortcut “{label}” ({key}): while this line stays, hyprdesk only binds it with the desktop shown"
+"raccourci | none — ouvrir les fichiers : HyprFiles (hyprdesk-scout), sinon le gestionnaire choisi dans Réglages → Applications (SUPER + E, hyprdesk files)" = "shortcut | none — open files: HyprFiles (hyprdesk-scout), otherwise the file manager chosen in Settings → Applications (SUPER + E, hyprdesk files)"
 "  browse [chemin]   ouvre le gestionnaire de fichiers choisi" = "  browse [path]     opens the chosen file manager"
