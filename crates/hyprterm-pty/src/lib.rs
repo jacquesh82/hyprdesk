@@ -9,13 +9,13 @@
 //! c'est le signe d'une saisie de mot de passe (`sudo`, `ssh`, `gpg`).
 
 use rustix::fd::{AsFd, OwnedFd};
-use std::os::unix::fs::OpenOptionsExt;
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{LocalModes, Winsize, tcgetattr, tcgetpgrp, tcsetwinsize};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -329,7 +329,10 @@ mod tests {
         drop(p);
         // Pas de terminal de contrôle pris au passage.
         let tty = File::options().read(true).open("/dev/tty");
-        assert!(tty.is_err(), "le pseudo-terminal est devenu celui de l'appelant");
+        assert!(
+            tty.is_err(),
+            "le pseudo-terminal est devenu celui de l'appelant"
+        );
     }
 
     #[test]
@@ -338,12 +341,21 @@ mod tests {
         // l'esclave pour terminal de contrôle : il recevrait SIGHUP.
         use std::os::unix::process::CommandExt;
         let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::aide_chef_de_session", "--ignored", "--quiet"])
-            .env("HYPRTERM_PTY_CHEF", "1")
-            .stdin(std::process::Stdio::null());
+        cmd.args([
+            "--exact",
+            "tests::aide_chef_de_session",
+            "--ignored",
+            "--quiet",
+        ])
+        .env("HYPRTERM_PTY_CHEF", "1")
+        .stdin(std::process::Stdio::null());
         // SAFETY : setsid est sûr entre fork et exec.
         unsafe {
-            cmd.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(io::Error::from));
+            cmd.pre_exec(|| {
+                rustix::process::setsid()
+                    .map(|_| ())
+                    .map_err(io::Error::from)
+            });
         }
         let out = cmd.output().unwrap();
         assert!(
