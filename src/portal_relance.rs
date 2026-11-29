@@ -235,11 +235,35 @@ fn propriété(dest: &str, iface: &str, nom: &str) -> Option<u32> {
         .and_then(crate::filedialog::parse_version)
 }
 
+/// Le nom `nom` a-t-il un propriétaire sur le bus ? (`NameHasOwner` : sans
+/// activation.)
+fn a_un_propriétaire(nom: &str) -> bool {
+    busctl(&[
+        "call",
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "NameHasOwner",
+        "s",
+        nom,
+    ])
+    .is_some_and(|s| s.trim() == "b true")
+}
+
+/// Les objets d'un nom tenu (`busctl tree --list`). `busctl tree` active un
+/// service qui ne tourne pas, même avec `--auto-start=no` (mesuré, MLG-428) :
+/// un nom sans propriétaire n'est donc pas interrogé.
+fn objets(nom: &str) -> Option<String> {
+    a_un_propriétaire(nom)
+        .then(|| busctl(&["tree", "--list", nom]))
+        .flatten()
+}
+
 /// Les demandes en cours au frontend et au socle.
 pub fn demandes_en_cours() -> usize {
     [FRONTEND, crate::portal_socle::BUS_NAME]
         .iter()
-        .filter_map(|n| busctl(&["tree", "--list", n]))
+        .filter_map(|n| objets(n))
         .map(|l| demandes(&l))
         .sum()
 }
@@ -376,6 +400,204 @@ fn passe(voulue: bool, attente: Duration) {
     }
 }
 
+// --- xdg-desktop-portal-hyprland (MLG-428) ------------------------------------
+
+/// L'unité systemd de xdph.
+pub const UNITÉ_XDPH: &str = "xdg-desktop-portal-hyprland.service";
+/// Le nom de xdph sur le bus de session.
+pub const XDPH: &str = "org.freedesktop.impl.portal.desktop.hyprland";
+/// Le programme de xdph.
+pub const PROGRAMME_XDPH: &str = "/usr/lib/xdg-desktop-portal-hyprland";
+/// Le `node.name` du flux que xdph publie dans PipeWire.
+const NŒUD_XDPH: &str = "xdg-desktop-portal-hyprland";
+/// Préfixe des objets `Session` (`session/<envoyeur>/<jeton>`).
+const PRÉFIXE_SESSION: &str = "/org/freedesktop/portal/desktop/session/";
+
+/// Sessions ouvertes chez une implémentation (sortie de `busctl tree
+/// --list`) : chez xdph, un partage d'écran, ou des raccourcis globaux
+/// qu'une application tient. Une relance les fermerait.
+pub fn sessions(liste: &str) -> usize {
+    liste
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix(PRÉFIXE_SESSION))
+        .filter(|suite| {
+            let mut parts = suite.split('/');
+            matches!(
+                (parts.next(), parts.next(), parts.next()),
+                (Some(a), Some(b), None) if !a.is_empty() && !b.is_empty()
+            )
+        })
+        .count()
+}
+
+/// Flux de xdph dans la sortie de `pw-cli ls Node` (un nœud par partage
+/// démarré, tant que la session vit).
+pub fn flux_xdph(pw: &str) -> usize {
+    pw.lines()
+        .filter_map(|l| l.trim().strip_prefix("node.name"))
+        .filter_map(|l| l.trim().strip_prefix('='))
+        .filter(|v| v.trim().trim_matches('"') == NŒUD_XDPH)
+        .count()
+}
+
+/// Un partage d'écran est-il en cours, ou xdph tient-il quelque chose
+/// qu'une relance couperait (dialogue ouvert, session ouverte, flux) ?
+/// xdph absent du bus : rien en cours.
+pub fn partage_en_cours() -> bool {
+    xdph_tient_quelque_chose() || flux_en_cours()
+}
+
+/// xdph tient-il une demande (sélecteur ouvert) ou une session sur le bus ?
+pub fn xdph_tient_quelque_chose() -> bool {
+    tient_quelque_chose(XDPH)
+}
+
+/// L'implémentation `nom` tient-elle une demande ou une session ? Sans
+/// propriétaire : rien, et personne n'est activé.
+pub fn tient_quelque_chose(nom: &str) -> bool {
+    objets(nom).is_some_and(|l| demandes(&l) + sessions(&l) > 0)
+}
+
+/// Un flux de xdph est-il publié dans PipeWire ?
+fn flux_en_cours() -> bool {
+    std::process::Command::new("pw-cli")
+        .args(["ls", "Node"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .is_some_and(|o| flux_xdph(&String::from_utf8_lossy(&o.stdout)) > 0)
+}
+
+/// Démarrage de xdph en cours (secondes depuis l'époque), s'il tourne.
+pub fn xdph_démarré() -> Option<u64> {
+    pid_de(UNITÉ_XDPH)?;
+    let out = std::process::Command::new("systemctl")
+        .args([
+            "--user",
+            "show",
+            "-p",
+            "ExecMainStartTimestamp",
+            "--timestamp=unix",
+            "--value",
+            UNITÉ_XDPH,
+        ])
+        .output()
+        .ok()?;
+    crate::portal_screencast::horodatage_systemd(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn écrit_à(p: &Path) -> Option<u64> {
+    let t = std::fs::metadata(p).ok()?.modified().ok()?;
+    t.duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
+}
+
+/// xdph tourne depuis avant la dernière écriture de `xdph.conf`.
+pub fn xdph_à_relire() -> bool {
+    crate::portal_screencast::à_relire(
+        xdph_démarré(),
+        écrit_à(&crate::portal_screencast::chemin_conf()),
+    )
+}
+
+/// Le relevé de la ligne « Partage d'écran » de doctor.
+pub fn état_du_partage() -> crate::portal_screencast::État {
+    use crate::portal_screencast as sc;
+    let conf = std::fs::read_to_string(sc::chemin_conf()).ok();
+    let sélecteur = sc::sélecteur(conf.as_deref());
+    let lanceur = match &sélecteur {
+        sc::Sélecteur::Hyprdesk(l) => {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(l).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        }
+        _ => false,
+    };
+    let xdph = std::process::Command::new(PROGRAMME_XDPH)
+        .arg("--version")
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .and_then(|o| sc::version_xdph(&String::from_utf8_lossy(&o.stdout)));
+    sc::État {
+        xdph,
+        sélecteur,
+        lanceur,
+        à_relire: xdph_à_relire(),
+        grim: crate::apptheme::in_path("grim"),
+        slurp: crate::apptheme::in_path("slurp"),
+    }
+}
+
+/// Une passe de xdph : relancé pour lire `xdph.conf`, seulement s'il l'a
+/// démarré avant la pose et qu'aucun partage n'est en cours (attendu
+/// `attente` au plus ; sinon remis : il lira le fichier à son prochain
+/// démarrage, et le démon réessaie au sien).
+fn passe_xdph(attente: Duration) {
+    let fin = Instant::now() + attente;
+    loop {
+        if !xdph_à_relire() {
+            return;
+        }
+        if !partage_en_cours() {
+            break;
+        }
+        if Instant::now() >= fin {
+            tracing::info!(
+                "partage d'écran : xdph relu plus tard (partage ou session en cours) ; il lira xdph.conf à son prochain démarrage"
+            );
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    tracing::info!("partage d'écran : xdph relancé pour lire le sélecteur de hyprdesk");
+    systemctl_try_restart(UNITÉ_XDPH);
+}
+
+/// Pose du sélecteur du partage d'écran (MLG-428), au démarrage du démon :
+/// lanceur et bloc de `xdph.conf` ([`crate::portal_screencast::poser`]),
+/// puis xdph relancé par le fil des relances s'il doit relire le fichier,
+/// sans partage en cours. `socle` : le binaire `hyprdesk-portal`.
+pub fn poser_le_sélecteur(socle: &Path) -> Option<String> {
+    use crate::portal_screencast as sc;
+    if cfg!(test) {
+        return None;
+    }
+    let conf = sc::chemin_conf();
+    let message = match sc::poser(&conf, &sc::chemin_lanceur(), socle) {
+        Ok(p) => {
+            if let Some(v) = &p.autre {
+                tracing::info!(
+                    "partage d'écran : xdph.conf nomme un autre sélecteur ({v}) : gardé"
+                );
+            }
+            if let Some(c) = &p.copie {
+                tracing::info!("partage d'écran : copie de xdph.conf : {}", c.display());
+            }
+            p.conf.then(|| {
+                crate::tr!(
+                    "partage d'écran au thème de hyprdesk : sélecteur posé dans {f}",
+                    f = conf.display()
+                )
+                .to_string()
+            })
+        }
+        Err(e) => {
+            tracing::warn!("partage d'écran : pose du sélecteur : {e}");
+            None
+        }
+    };
+    if xdph_à_relire() {
+        XDPH_VOULU.store(true, Ordering::SeqCst);
+        lancer_le_fil();
+    }
+    message
+}
+
+/// Une relance de xdph est voulue (sélecteur posé depuis son démarrage).
+static XDPH_VOULU: AtomicBool = AtomicBool::new(false);
+
 /// Le démon tient les relances : elles passent par son fil.
 static PAR_LE_DÉMON: AtomicBool = AtomicBool::new(false);
 /// Une relance du frontend est voulue (préférences changées).
@@ -431,8 +653,11 @@ fn lancer_le_fil() {
             loop {
                 let voulue = VOULUE.swap(false, Ordering::SeqCst);
                 passe(voulue, ATTENTE_DU_DÉMON);
+                if XDPH_VOULU.swap(false, Ordering::SeqCst) {
+                    passe_xdph(ATTENTE_DU_DÉMON);
+                }
                 let mut tourne = FIL.lock().unwrap_or_else(|e| e.into_inner());
-                if !VOULUE.load(Ordering::SeqCst) {
+                if !VOULUE.load(Ordering::SeqCst) && !XDPH_VOULU.load(Ordering::SeqCst) {
                     *tourne = false;
                     break;
                 }
@@ -620,5 +845,87 @@ mod tests {
         assert!(!l[3].0 && l[3].1.contains("version 4"), "{l:?}");
         assert!(!l[4].0 && l[4].1.contains("version 2"), "{l:?}");
         assert!(l[5].0 && l[5].1.contains("3 vue par le portail"), "{l:?}");
+    }
+
+    #[test]
+    fn sessions_et_flux_de_xdph() {
+        let liste = "/\n/org/freedesktop/portal/desktop\n\
+/org/freedesktop/portal/desktop/session\n\
+/org/freedesktop/portal/desktop/session/1_42\n\
+/org/freedesktop/portal/desktop/session/1_42/brave1\n\
+/org/freedesktop/portal/desktop/session/1_43/obs/x\n\
+/org/freedesktop/portal/desktop/request/1_42/t1\n";
+        // Une session complète ; ni ses parents ni un chemin trop long.
+        assert_eq!(sessions(liste), 1);
+        assert_eq!(demandes(liste), 1);
+        assert_eq!(sessions("/\n/org\n"), 0);
+        // Relevé de `pw-cli ls Node` : le nœud de xdph compté, les autres non.
+        let pw = "\tid 29, type PipeWire:Interface:Node/3\n \t\tnode.name = \"Dummy-Driver\"\n\
+\tid 97, type PipeWire:Interface:Node/3\n \t\tmedia.class = \"Video/Source\"\n \t\tnode.name = \"xdg-desktop-portal-hyprland\"\n";
+        assert_eq!(flux_xdph(pw), 1);
+        assert_eq!(flux_xdph(&pw.replace("hyprland\"", "hyprland-x\"")), 0);
+        assert_eq!(flux_xdph(""), 0);
+    }
+
+    /// Le relevé de xdph sur le bus (MLG-428) : rien tenu, puis une session
+    /// ouverte (un partage), puis une demande (le sélecteur ouvert) ; la
+    /// relance attend tant que l'une ou l'autre est là.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn xdph_sur_le_bus() {
+        struct Faux;
+        #[zbus::interface(name = "org.freedesktop.impl.portal.Session")]
+        impl Faux {
+            fn close(&self) {}
+        }
+        // Un nom d'essai : celui de xdph est activable sur le bus de
+        // dbus-run-session, et `busctl tree` l'activerait.
+        const NOM: &str = "org.exemple.XdphEssai";
+        let conn = zbus::Connection::session().await.unwrap();
+        // Personne ne tient le nom : rien en cours.
+        assert!(
+            !tokio::task::spawn_blocking(|| tient_quelque_chose(NOM))
+                .await
+                .unwrap()
+        );
+        conn.request_name(NOM).await.unwrap();
+        assert!(
+            !tokio::task::spawn_blocking(|| tient_quelque_chose(NOM))
+                .await
+                .unwrap()
+        );
+        let session = "/org/freedesktop/portal/desktop/session/1_42/brave1";
+        conn.object_server().at(session, Faux).await.unwrap();
+        assert!(
+            tokio::task::spawn_blocking(|| tient_quelque_chose(NOM))
+                .await
+                .unwrap()
+        );
+        conn.object_server()
+            .remove::<Faux, _>(session)
+            .await
+            .unwrap();
+        assert!(
+            !tokio::task::spawn_blocking(|| tient_quelque_chose(NOM))
+                .await
+                .unwrap()
+        );
+        let demande = "/org/freedesktop/portal/desktop/request/1_42/t1";
+        conn.object_server().at(demande, Faux).await.unwrap();
+        assert!(
+            tokio::task::spawn_blocking(|| tient_quelque_chose(NOM))
+                .await
+                .unwrap()
+        );
+        conn.object_server()
+            .remove::<Faux, _>(demande)
+            .await
+            .unwrap();
+        assert!(
+            !tokio::task::spawn_blocking(|| tient_quelque_chose(NOM))
+                .await
+                .unwrap()
+        );
+        conn.release_name(NOM).await.unwrap();
     }
 }

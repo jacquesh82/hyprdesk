@@ -367,6 +367,16 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
     // que ses préférences ont changé —, sans demande en cours, hors du fil
     // du démarrage.
     hyprdesk::portal_relance::au_démarrage();
+    // Partage d'écran au thème (MLG-428) : le lanceur du sélecteur de
+    // hyprdesk et son bloc dans xdph.conf (un sélecteur choisi par
+    // l'utilisateur est gardé), puis xdph relancé pour le lire, jamais
+    // pendant un partage.
+    if hyprdesk::portal_screencast::POSÉ_AU_DÉMARRAGE
+        && let Some(socle) = hyprdesk::companion::path(hyprdesk::companion::PORTAL)
+        && let Some(m) = hyprdesk::portal_relance::poser_le_sélecteur(&socle)
+    {
+        tracing::info!("{m}");
+    }
     // Réglages de Hyprland tenus par hyprdesk : repris de hyprland.lua (lignes
     // commentées), écrits dans les fichiers générés (MLG-139). Vérifié par
     // Hyprland : tout est rendu tel quel s'il signale une erreur nouvelle.

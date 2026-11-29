@@ -30,6 +30,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+/// L'interface servie par xdph, dont hyprdesk sert le dialogue.
+pub const SCREENCAST: &str = "org.freedesktop.impl.portal.ScreenCast";
 /// Option de `hyprdesk-portal` qui ouvre le sélecteur (le lanceur la passe).
 pub const OPTION_SÉLECTEUR: &str = "--selecteur-partage";
 /// Nom du lanceur posé par hyprdesk et nommé dans `xdph.conf`.
@@ -541,6 +543,129 @@ pub fn chemin_lanceur() -> PathBuf {
         .join(LANCEUR)
 }
 
+// --- Pose -----------------------------------------------------------------
+
+/// Suffixe de la copie de `xdph.conf` faite avant la première écriture.
+const BAK: &str = ".avant-hyprdesk.bak";
+
+/// La pose est-elle faite au démarrage du démon ? Pas avant la fin de
+/// MLG-428 : une installation de `main` faite par une autre session, ticket
+/// en cours, ne doit pas encore remplacer le sélecteur de xdph de la session
+/// (consigne de la boucle). L'étape 5 du plan la met en marche.
+pub const POSÉ_AU_DÉMARRAGE: bool = false;
+
+/// Ce que [`poser`] a fait.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pose {
+    /// Le lanceur a été écrit (neuf, ou le socle a changé de chemin).
+    pub lanceur: bool,
+    /// `xdph.conf` a été écrit : xdph doit le relire.
+    pub conf: bool,
+    /// Copie faite avant d'écrire un `xdph.conf` déjà là.
+    pub copie: Option<PathBuf>,
+    /// Un autre sélecteur, choisi par l'utilisateur, est posé : rien écrit.
+    pub autre: Option<String>,
+}
+
+/// La copie de sauvegarde d'un fichier (`<fichier>.avant-hyprdesk.bak`).
+pub fn copie_de(p: &Path) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(BAK);
+    PathBuf::from(s)
+}
+
+fn lire(p: &Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(p) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Pose le lanceur (`lanceur`, qui lance le socle `socle` en mode
+/// sélecteur) puis le bloc de hyprdesk dans `xdph.conf` (`conf`), sans rien
+/// écraser : un sélecteur choisi par l'utilisateur est gardé (rien n'est
+/// écrit, ni lanceur ni fichier), un `xdph.conf` déjà là est copié une fois
+/// en `.avant-hyprdesk.bak` avant d'être écrit, et seul le bloc de hyprdesk
+/// y change. Le lanceur passe d'abord : le fichier ne nomme jamais un
+/// lanceur absent. Écrit en place (un fichier en lien symbolique le reste).
+pub fn poser(conf: &Path, lanceur: &Path, socle: &Path) -> std::io::Result<Pose> {
+    use std::os::unix::fs::PermissionsExt;
+    let avant = lire(conf)?;
+    let mut pose = Pose::default();
+    if let Sélecteur::Autre(v) = sélecteur(avant.as_deref()) {
+        pose.autre = Some(v);
+        return Ok(pose);
+    }
+    let script = script_lanceur(socle);
+    let exécutable = std::fs::metadata(lanceur)
+        .map(|m| m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false);
+    if lire(lanceur)?.as_deref() != Some(script.as_str()) || !exécutable {
+        if let Some(d) = lanceur.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(lanceur, &script)?;
+        std::fs::set_permissions(lanceur, std::fs::Permissions::from_mode(0o755))?;
+        pose.lanceur = true;
+    }
+    if let Some(neuf) = conf_avec_hyprdesk(avant.as_deref(), lanceur) {
+        if avant.is_some() {
+            let copie = copie_de(conf);
+            if !copie.exists() {
+                std::fs::copy(conf, &copie)?;
+                pose.copie = Some(copie);
+            }
+        } else if let Some(d) = conf.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(conf, neuf)?;
+        pose.conf = true;
+    }
+    Ok(pose)
+}
+
+/// Un horodatage de `systemctl show --timestamp=unix` (`@1795891588`), en
+/// secondes ; vide ou `n/a` : `None`.
+pub fn horodatage_systemd(s: &str) -> Option<u64> {
+    s.trim().strip_prefix('@')?.parse().ok()
+}
+
+/// xdph doit-il être relancé pour lire `xdph.conf` ? Seulement s'il tourne
+/// et a démarré avant la dernière écriture du fichier (il ne le lit qu'à son
+/// démarrage). Les deux en secondes depuis l'époque.
+pub fn à_relire(xdph_démarré: Option<u64>, conf_écrite: Option<u64>) -> bool {
+    matches!((xdph_démarré, conf_écrite), (Some(d), Some(e)) if d < e)
+}
+
+/// Le relevé que la ligne « Partage d'écran » de doctor met en mots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct État {
+    /// La version de xdph (`xdg-desktop-portal-hyprland --version`), `None`
+    /// s'il n'est pas installé.
+    pub xdph: Option<String>,
+    /// Le sélecteur nommé par `xdph.conf`.
+    pub sélecteur: Sélecteur,
+    /// Le lanceur nommé existe et est exécutable.
+    pub lanceur: bool,
+    /// xdph tourne depuis avant la pose : il lira le fichier à son prochain
+    /// démarrage.
+    pub à_relire: bool,
+    /// grim (vignettes) et slurp (zone) installés.
+    pub grim: bool,
+    pub slurp: bool,
+}
+
+/// Version lue dans la sortie de `xdg-desktop-portal-hyprland --version`
+/// (« xdg-desktop-portal-hyprland v1.5.0 »).
+pub fn version_xdph(sortie: &str) -> Option<String> {
+    sortie
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("xdg-desktop-portal-hyprland "))
+        .map(|v| v.trim().trim_start_matches('v').to_string())
+        .filter(|v| !v.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -819,5 +944,76 @@ mod tests {
         assert!(s.contains("exec '/a'\\''b/hyprdesk-portal'"));
         assert!(chemin_conf().ends_with("hypr/xdph.conf"));
         assert!(chemin_lanceur().ends_with("hyprdesk/hyprdesk-share-picker"));
+    }
+
+    #[test]
+    fn pose_du_lanceur_et_de_xdph_conf() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("hyprdesk-xdph-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let conf = d.join("config/hypr/xdph.conf");
+        let lanceur = d.join("data/hyprdesk").join(LANCEUR);
+        let socle = Path::new("/home/u/.local/bin/hyprdesk-portal");
+        // Rien de posé : lanceur exécutable, fichier créé, pas de copie.
+        let p = poser(&conf, &lanceur, socle).unwrap();
+        assert!(
+            p.lanceur && p.conf && p.copie.is_none() && p.autre.is_none(),
+            "{p:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&lanceur).unwrap(),
+            script_lanceur(socle)
+        );
+        let mode = std::fs::metadata(&lanceur).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), bloc(&lanceur));
+        // Déjà posé : rien d'écrit, xdph n'a rien à relire.
+        assert_eq!(poser(&conf, &lanceur, socle).unwrap(), Pose::default());
+        // Le socle change de chemin : seul le lanceur est réécrit.
+        let p = poser(&conf, &lanceur, Path::new("/usr/bin/hyprdesk-portal")).unwrap();
+        assert!(p.lanceur && !p.conf, "{p:?}");
+        // Un xdph.conf de l'utilisateur : copié une fois, ses réglages gardés.
+        let sien = "screencopy {\n    max_fps = 30\n}\n";
+        std::fs::write(&conf, sien).unwrap();
+        let p = poser(&conf, &lanceur, socle).unwrap();
+        assert!(p.conf, "{p:?}");
+        assert_eq!(p.copie.as_deref(), Some(copie_de(&conf).as_path()));
+        assert_eq!(std::fs::read_to_string(copie_de(&conf)).unwrap(), sien);
+        let écrit = std::fs::read_to_string(&conf).unwrap();
+        assert!(écrit.starts_with(sien) && écrit.ends_with(&bloc(&lanceur)));
+        // Copie jamais refaite : la première version de l'utilisateur reste.
+        std::fs::write(&conf, "general {\n}\n").unwrap();
+        let p = poser(&conf, &lanceur, socle).unwrap();
+        assert!(p.conf && p.copie.is_none(), "{p:?}");
+        assert_eq!(std::fs::read_to_string(copie_de(&conf)).unwrap(), sien);
+        // Un autre sélecteur choisi : rien d'écrit, ni fichier ni lanceur.
+        let autre = "screencopy {\ncustom_picker_binary = /usr/bin/mien\n}\n";
+        std::fs::write(&conf, autre).unwrap();
+        std::fs::remove_file(&lanceur).unwrap();
+        let p = poser(&conf, &lanceur, socle).unwrap();
+        assert_eq!(p.autre.as_deref(), Some("/usr/bin/mien"));
+        assert!(!p.conf && !p.lanceur);
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), autre);
+        assert!(!lanceur.exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn relecture_par_xdph() {
+        assert_eq!(horodatage_systemd("@1795891588\n"), Some(1795891588));
+        assert_eq!(horodatage_systemd(""), None);
+        assert_eq!(horodatage_systemd("n/a"), None);
+        // xdph lancé avant l'écriture : à relancer ; après, ou absent, non.
+        assert!(à_relire(Some(100), Some(200)));
+        assert!(!à_relire(Some(200), Some(200)));
+        assert!(!à_relire(Some(300), Some(200)));
+        assert!(!à_relire(None, Some(200)));
+        assert!(!à_relire(Some(100), None));
+        assert_eq!(
+            version_xdph("xdg-desktop-portal-hyprland v1.5.0\n").as_deref(),
+            Some("1.5.0")
+        );
+        assert_eq!(version_xdph("autre chose\n"), None);
+        assert_eq!(version_xdph(""), None);
     }
 }

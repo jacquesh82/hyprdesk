@@ -278,6 +278,7 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
             note: note.clone(),
         });
     }
+    out.push(screencast_service(&crate::portal_relance::état_du_partage()));
     out.push(Service {
         off: !settings.global_menu,
         ..named(
@@ -337,6 +338,71 @@ pub fn mime_service(desktops: &[String]) -> Service {
             )
             .to_string()
         }),
+    }
+}
+
+/// Partage d'écran (MLG-428) : xdg-desktop-portal-hyprland sert ScreenCast
+/// et produit le flux ; hyprdesk en sert le dialogue, par le sélecteur que
+/// `xdph.conf` nomme. La ligne dit qui choisit l'écran ou la fenêtre, la
+/// version de xdph et les outils des vignettes et de la zone.
+pub fn screencast_service(e: &crate::portal_screencast::État) -> Service {
+    use crate::portal_screencast::{LANCEUR, POSÉ_AU_DÉMARRAGE, Sélecteur};
+    let tr = |s: &str| crate::i18n::tr(s).to_string();
+    let qt = || Holder::Other("hyprland-share-picker".into());
+    let mut notes = Vec::new();
+    let (ours, holder) = match (&e.xdph, &e.sélecteur) {
+        (None, _) => {
+            notes.push(tr(
+                "xdg-desktop-portal-hyprland absent : aucune application ne peut partager l'écran",
+            ));
+            (false, Holder::Free)
+        }
+        (Some(_), Sélecteur::Autre(v)) => {
+            notes.push(tr("choisi dans xdph.conf : gardé tel quel"));
+            (false, Holder::Other(v.clone()))
+        }
+        (Some(_), Sélecteur::Xdph) => {
+            notes.push(if POSÉ_AU_DÉMARRAGE {
+                tr("le sélecteur de hyprdesk est posé dans xdph.conf au démarrage du démon")
+            } else {
+                tr("le sélecteur de hyprdesk n'est pas encore posé dans xdph.conf")
+            });
+            (true, qt())
+        }
+        (Some(_), Sélecteur::Hyprdesk(l)) if !e.lanceur => {
+            notes.push(
+                crate::tr!(
+                    "lanceur absent : {l} (le démon le repose à son démarrage)",
+                    l = l.clone()
+                )
+                .to_string(),
+            );
+            (true, Holder::Free)
+        }
+        (Some(_), Sélecteur::Hyprdesk(_)) if e.à_relire => {
+            notes.push(tr(
+                "posé dans xdph.conf, lu au prochain démarrage de xdph (relancé seulement sans partage en cours)",
+            ));
+            (true, qt())
+        }
+        (Some(_), Sélecteur::Hyprdesk(_)) => (true, Holder::Hyprdesk(LANCEUR.into())),
+    };
+    if let Some(v) = &e.xdph {
+        notes.push(crate::tr!("flux : xdg-desktop-portal-hyprland {v}", v = v.clone()).to_string());
+    }
+    if !e.grim {
+        notes.push(tr("grim absent : fenêtres et écrans sans vignette"));
+    }
+    if !e.slurp {
+        notes.push(tr("slurp absent : pas de zone à partager"));
+    }
+    Service {
+        label: "Partage d'écran (choix de l'écran ou de la fenêtre)",
+        what: crate::portal_screencast::SCREENCAST.into(),
+        ours,
+        off: false,
+        holder,
+        note: Some(notes.join(crate::i18n::tr(" ; "))),
     }
 }
 
@@ -473,5 +539,59 @@ mod tests {
         assert!(hors.note.unwrap().contains("XDG_CURRENT_DESKTOP=Hyprland"));
         assert_eq!(verdict(&autostart_service(true)), Verdict::Ours);
         assert_eq!(verdict(&autostart_service(false)), Verdict::Off);
+    }
+
+    #[test]
+    fn partage_d_écran() {
+        use crate::portal_screencast::{Sélecteur, État};
+        let e = |sélecteur, lanceur, à_relire| État {
+            xdph: Some("1.5.0".into()),
+            sélecteur,
+            lanceur,
+            à_relire,
+            grim: true,
+            slurp: true,
+        };
+        let l = || Sélecteur::Hyprdesk("/d/hyprdesk-share-picker".into());
+        // Le sélecteur de hyprdesk posé et lu par xdph.
+        let s = screencast_service(&e(l(), true, false));
+        assert_eq!(verdict(&s), Verdict::Ours);
+        assert!(s.note.as_deref().unwrap().contains("1.5.0"), "{s:?}");
+        // Posé, xdph pas encore relancé : encore le sélecteur Qt, dit.
+        let s = screencast_service(&e(l(), true, true));
+        assert_eq!(verdict(&s), Verdict::Foreign);
+        assert!(
+            s.note.as_deref().unwrap().contains("prochain démarrage"),
+            "{s:?}"
+        );
+        // Lanceur disparu : libre, le démon le repose.
+        let s = screencast_service(&e(l(), false, false));
+        assert_eq!(verdict(&s), Verdict::Free);
+        assert!(
+            s.note.as_deref().unwrap().contains("lanceur absent"),
+            "{s:?}"
+        );
+        // Rien de posé : le sélecteur Qt de xdph tient le dialogue.
+        let s = screencast_service(&e(Sélecteur::Xdph, false, false));
+        assert_eq!(s.holder, Holder::Other("hyprland-share-picker".into()));
+        assert_eq!(verdict(&s), Verdict::Foreign);
+        // Un sélecteur choisi par l'utilisateur : hors de hyprdesk, gardé.
+        let s = screencast_service(&e(Sélecteur::Autre("/usr/bin/mien".into()), false, false));
+        assert_eq!(verdict(&s), Verdict::Outside);
+        assert!(s.note.as_deref().unwrap().contains("gardé"), "{s:?}");
+        // xdph absent, grim et slurp absents : dit dans la ligne.
+        let s = screencast_service(&État {
+            xdph: None,
+            grim: false,
+            slurp: false,
+            ..e(Sélecteur::Xdph, false, false)
+        });
+        let n = s.note.clone().unwrap();
+        assert!(n.contains("xdg-desktop-portal-hyprland absent"), "{n}");
+        assert!(
+            n.contains("grim absent") && n.contains("slurp absent"),
+            "{n}"
+        );
+        assert!(render(&[s]).contains("org.freedesktop.impl.portal.ScreenCast"));
     }
 }
