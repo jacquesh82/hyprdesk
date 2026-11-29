@@ -752,13 +752,19 @@ impl Accès {
         let (fond_b, texte_b) = (r.button, r.on_button);
         let d = &self.demande;
         const ICÔNE: f32 = 48.0;
-        let icône: Element<'_, MAccès> = match &self.icône {
-            Some(Icône::Svg(h)) => iced::widget::svg(h.clone())
-                .width(ICÔNE)
-                .height(ICÔNE)
-                .into(),
-            Some(Icône::Image(h)) => image_widget(h.clone()).width(ICÔNE).height(ICÔNE).into(),
-            None => iced::widget::Space::new().width(ICÔNE).height(ICÔNE).into(),
+        // Sans icône trouvée (ni celle de la demande, ni celle de
+        // l'application), pas de place vide : le titre part du bord.
+        let icône: Option<Element<'_, MAccès>> = match &self.icône {
+            Some(Icône::Svg(h)) => Some(
+                iced::widget::svg(h.clone())
+                    .width(ICÔNE)
+                    .height(ICÔNE)
+                    .into(),
+            ),
+            Some(Icône::Image(h)) => {
+                Some(image_widget(h.clone()).width(ICÔNE).height(ICÔNE).into())
+            }
+            None => None,
         };
         let mut tête = column![
             text(d.titre.clone())
@@ -773,12 +779,11 @@ impl Accès {
             d.sous_titre.clone()
         };
         tête = tête.push(text(sous_titre).font(l.font).size(13).color(c(r.fg, 0.9)));
-        let mut corps = column![
-            row![icône, tête.width(Length::Fill)]
-                .spacing(14)
-                .align_y(Alignment::Center),
-        ]
-        .spacing(12);
+        let mut en_tête = row![].spacing(14).align_y(Alignment::Center);
+        if let Some(icône) = icône {
+            en_tête = en_tête.push(icône);
+        }
+        let mut corps = column![en_tête.push(tête.width(Length::Fill))].spacing(12);
         if !d.corps.is_empty() {
             corps = corps.push(
                 text(d.corps.clone())
