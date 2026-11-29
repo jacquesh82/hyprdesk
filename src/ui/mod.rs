@@ -6236,6 +6236,9 @@ impl App {
                 self.sizes.insert(id, size);
                 // Coup d'œil : la vidéo suit la taille de la fenêtre (MLG-437).
                 self.quicklook_resized(id);
+                // Dialogue de fichiers élargi : le panneau d'aperçu replié par
+                // la fenêtre étroite reparaît, sur la ligne choisie (MLG-415).
+                let panel = self.filechooser_panel_follow();
                 // Panorama : les zones bougent, la vidéo et les trous suivent.
                 let pip = if self.panorama_owns(id) {
                     self.panorama.regions.remove(&id);
@@ -6243,7 +6246,12 @@ impl App {
                 } else {
                     Task::none()
                 };
-                Task::batch([self.convex_frame_input(id), self.convex_dock_input(id), pip])
+                Task::batch([
+                    self.convex_frame_input(id),
+                    self.convex_dock_input(id),
+                    pip,
+                    panel,
+                ])
             }
             Msg::Closed(id) => {
                 if self.panorama_closed(id) {
@@ -6990,6 +6998,14 @@ impl App {
             subs.push(
                 iced::time::every(quicklook::ANIM_TICK)
                     .map(|_| Msg::QuickLook(quicklook::QlMsg::Tick)),
+            );
+        }
+        // Panneau d'aperçu du dialogue de fichiers (MLG-415) : indicateur,
+        // délai du rendu, fondu du dépli.
+        if self.filechooser_panel_animating() {
+            subs.push(
+                iced::time::every(quicklook::ANIM_TICK)
+                    .map(|_| Msg::FileChooser(filechooser::FcMsg::PanelTick)),
             );
         }
         if self.toasts.list.iter().any(|t| t.lifetime().is_some()) {
@@ -9143,6 +9159,148 @@ mod regression_tests {
         let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Close { id: 6 })));
         assert!(app.filechooser.is_none());
         assert!(matches!(answer.try_recv(), Err(TryRecvError::Closed)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// MLG-415 : le panneau d'aperçu du dialogue suit la ligne choisie (au
+    /// clavier, au clic, à la frappe), avec un rendu numéroté (périmé
+    /// ignoré, fiche passé le délai) ; il se replie et se déplie par Ctrl +
+    /// Maj + P, état retenu ; la fenêtre trop étroite le replie sans changer
+    /// ce choix ; Espace ouvre toujours le Coup d'œil, la frappe reste au champ.
+    #[test]
+    fn dialogue_de_fichiers_panneau_d_apercu() {
+        use crate::filechooser::bus::{Event, Responder};
+        use crate::filechooser::{Method, Request};
+        use filechooser::{FcMsg, Location};
+        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-panel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "ligne un\nligne deux\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        let mut app = app();
+        let mut r = Request::parse(Method::Open, "app", "", "Titre", &HashMap::new());
+        r.current_folder = Some(dir.clone());
+        let (reply, _shown, _answer) = Responder::channel();
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Ask {
+            id: 1,
+            req: Box::new(r),
+            reply,
+        })));
+        let l = filechooser::list(&Location::Dir(dir.clone()));
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
+        let win = app.filechooser.as_ref().unwrap().win;
+        let panel = |app: &App| {
+            let f = app.filechooser.as_ref().unwrap();
+            (f.panel.wanted, f.panel.asked.clone())
+        };
+        // Déplié par défaut (visible sans réglage) ; aucune ligne : rien.
+        assert_eq!(panel(&app), (true, None));
+        assert!(app.filechooser_panel_shown());
+        assert!(!app.filechooser_panel_animating());
+
+        // Une flèche : le rendu de la ligne commence, l'horloge tourne.
+        use keyboard::key::Named;
+        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::ArrowDown)));
+        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
+        let n = app
+            .filechooser
+            .as_ref()
+            .and_then(|f| f.panel.rendus.en_cours)
+            .map(|r| r.numéro)
+            .unwrap();
+        assert!(app.filechooser_panel_animating());
+        // Un rendu périmé est ignoré ; le bon est montré.
+        let a = quicklook::load(&dir.join("a.txt"), None, true);
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelLoaded(
+            n + 7,
+            Box::new(a.clone()),
+        )));
+        assert!(app.filechooser.as_ref().unwrap().panel.content.is_none());
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelLoaded(n, Box::new(a))));
+        assert!(
+            app.filechooser
+                .as_ref()
+                .unwrap()
+                .panel
+                .content
+                .as_ref()
+                .is_some_and(|c| c.path == dir.join("a.txt"))
+        );
+        assert!(!app.filechooser_panel_animating());
+
+        // Le clic suit aussi ; un rendu trop long laisse la fiche, avec la raison.
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Click(1)));
+        assert_eq!(panel(&app).1, Some(dir.join("b.txt")));
+        if let Some(r) = app
+            .filechooser
+            .as_mut()
+            .and_then(|f| f.panel.rendus.en_cours.as_mut())
+        {
+            r.début = Instant::now() - Duration::from_secs(120);
+        }
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelTick));
+        let c = app.filechooser.as_ref().unwrap().panel.content.clone();
+        assert!(c.as_ref().is_some_and(
+            |c| c.path == dir.join("b.txt") && c.note.as_deref().is_some_and(|n| !n.is_empty())
+        ));
+        assert!(
+            app.filechooser
+                .as_ref()
+                .unwrap()
+                .panel
+                .rendus
+                .en_cours
+                .is_none()
+        );
+
+        // La frappe garde le champ et le panneau suit la ligne qu'elle choisit.
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("a".into())));
+        assert_eq!(app.filechooser.as_ref().unwrap().field, "a");
+        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field(String::new())));
+
+        // Espace : le Coup d'œil, sur la ligne choisie ; le panneau reste.
+        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::Space)));
+        assert!(app.quicklook.is_some());
+        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
+        let _ = app.close_quicklook();
+
+        // Ctrl + Maj + P replie (rendu abandonné, état retenu), puis déplie.
+        let ctrl_maj_p = |app: &mut App| {
+            let _ = app.update_inner(Msg::Modifiers(
+                keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT,
+            ));
+            let _ = app.update_inner(Msg::Key(win, keyboard::Key::Character("P".into())));
+            let _ = app.update_inner(Msg::Modifiers(keyboard::Modifiers::default()));
+        };
+        ctrl_maj_p(&mut app);
+        assert_eq!(panel(&app), (false, None));
+        assert!(!app.filechooser_panel_shown());
+        assert_eq!(
+            std::fs::read_to_string(filechooser::panel_state_path()).unwrap(),
+            "hidden\n"
+        );
+        // Replié, il ne suit plus rien.
+        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::ArrowDown)));
+        assert_eq!(panel(&app).1, None);
+        ctrl_maj_p(&mut app);
+        assert_eq!(panel(&app), (true, Some(dir.join("b.txt"))));
+        assert_eq!(
+            std::fs::read_to_string(filechooser::panel_state_path()).unwrap(),
+            "shown\n"
+        );
+
+        // Fenêtre trop étroite : replié par elle, le choix reste ; le
+        // raccourci n'y change rien ; élargie, il reparaît.
+        let _ = app.update_inner(Msg::Resized(win, iced::Size::new(900.0, 560.0)));
+        assert!(!app.filechooser_panel_shown());
+        ctrl_maj_p(&mut app);
+        assert!(app.filechooser.as_ref().unwrap().panel.wanted);
+        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::ArrowUp)));
+        assert_eq!(panel(&app).1, Some(dir.join("b.txt")));
+        let _ = app.update_inner(Msg::Resized(win, iced::Size::new(1200.0, 560.0)));
+        assert!(app.filechooser_panel_shown());
+        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

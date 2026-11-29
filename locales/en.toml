@@ -5541,6 +5541,10 @@
 "Index des fichiers : {m}" = "File index: {m}"
 "Recherche dans l'index : {q}" = "Searching the index: {q}"
 "Rechercher (Ctrl+F)" = "Search (Ctrl+F)"
+# Panneau d'aperçu du dialogue de fichiers (MLG-415).
+"Aucune sélection" = "No selection"
+"Afficher ou masquer l'aperçu (Ctrl+Maj+P)" = "Show or hide the preview (Ctrl+Shift+P)"
+"Fenêtre trop étroite pour l'aperçu : élargissez-la" = "Window too narrow for the preview: make it wider"
 
 # Sauvegarde des données (MLG-374).
 "Sauvegarde faite" = "Backup done"

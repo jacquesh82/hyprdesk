@@ -44,6 +44,17 @@ pub const ROW_H: f32 = 30.0;
 pub const INPUT_ID: &str = "hyprdesk-filechooser-input";
 const LIST_ID: &str = "hyprdesk-filechooser-list";
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
+/// Panneau d'aperçu (MLG-415) : sa largeur.
+const PANEL_W: f32 = 280.0;
+/// Fenêtre du dialogue plus étroite : le panneau se replie seul, la liste
+/// garde ses colonnes (nom, taille, date).
+pub const PANEL_MIN_WINDOW: f32 = 1020.0;
+/// Largeur de la fenêtre à l'ouverture, panneau déplié.
+const WIDTH_PANEL: f32 = WIDTH + PANEL_W + 12.0;
+// Ouvert déplié, la fenêtre le permet (vérifié à la compilation).
+const _: () = assert!(WIDTH_PANEL >= PANEL_MIN_WINDOW);
+/// Lignes d'un texte montrées au panneau (la suite au Coup d'œil).
+const PANEL_TEXT_LINES: usize = 40;
 
 /// Ce que la liste montre.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +126,104 @@ pub struct FileChooser {
     pub thumbs: HashMap<PathBuf, iced::widget::image::Handle>,
     /// Recherche en cours : l'emplacement d'avant, où Échap revient.
     pub before: Option<Location>,
+    /// Panneau d'aperçu de la ligne choisie (MLG-415).
+    pub panel: Panel,
+}
+
+/// Le panneau d'aperçu (MLG-415) : la vue compacte du Coup d'œil sur la
+/// ligne choisie. Ses rendus sont ceux du Coup d'œil (`quicklook::load_tant_que`,
+/// même cache), lus hors du fil de l'interface, numérotés (`ql::Rendus` :
+/// indicateur passé le seuil, périmés ignorés, fiche après le délai) ; une
+/// image animée y reste sur sa première image, une vidéo sur sa vignette,
+/// rien n'y joue.
+pub struct Panel {
+    /// Déplié par l'utilisateur (état retenu, `panel_state_path`) ; la
+    /// fenêtre trop étroite le replie sans changer ce choix.
+    pub wanted: bool,
+    /// Le chemin dont l'aperçu est demandé (la ligne choisie).
+    pub asked: Option<PathBuf>,
+    /// L'aperçu lu ; celui d'avant reste, estompé, jusqu'au suivant.
+    pub content: Option<super::quicklook::Content>,
+    pub rendus: crate::quicklook::Rendus,
+    /// Dépli : fondu (court en mouvement réduit).
+    pub fade: Fade,
+}
+
+/// Génération des rendus du panneau, à part de celle du Coup d'œil : l'un
+/// n'abandonne pas les conversions de l'autre. Chaque demande l'avance ; un
+/// outil lancé pour une autre génération est tué.
+static PANEL_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn panel_next_gen() -> u64 {
+    PANEL_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
+/// Le panneau se montre-t-il ? Voulu, et la fenêtre assez large (largeur
+/// encore inconnue : celle de l'ouverture, qui le permet).
+pub fn panel_shown(wanted: bool, window_w: Option<f32>) -> bool {
+    wanted && window_w.is_none_or(|w| w >= PANEL_MIN_WINDOW)
+}
+
+/// Où l'état du panneau est retenu : `$XDG_STATE_HOME/hyprdesk/file-dialog-preview`.
+pub fn panel_state_path() -> PathBuf {
+    crate::layout::state_dir().join("file-dialog-preview")
+}
+
+/// L'état retenu, lu : déplié sauf « hidden » (une fonction livrée se voit
+/// sans réglage).
+pub fn panel_wanted_of(s: &str) -> bool {
+    s.trim() != "hidden"
+}
+
+/// Ce qui s'écrit pour un état.
+pub fn panel_state_text(wanted: bool) -> &'static str {
+    if wanted { "shown\n" } else { "hidden\n" }
+}
+
+fn panel_load() -> bool {
+    panel_wanted_of(&std::fs::read_to_string(panel_state_path()).unwrap_or_default())
+}
+
+fn panel_save(wanted: bool) {
+    let p = panel_state_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    if let Err(e) = std::fs::write(&p, panel_state_text(wanted)) {
+        tracing::warn!("dialogue de fichiers : état du panneau non retenu : {e}");
+    }
+}
+
+/// Les lignes de la fiche du panneau : (libellé, valeur), dans l'ordre.
+pub fn panel_facts(c: &super::quicklook::Content) -> Vec<(&'static str, String)> {
+    use super::quicklook::Body;
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    match (&c.body, &c.mime) {
+        (Body::Dir(_), _) => out.push(("Type", crate::i18n::tr("Dossier").to_string())),
+        (_, Some(m)) => out.push(("Type", m.clone())),
+        _ => {}
+    }
+    if let Body::Dir(st) = &c.body {
+        out.push(("Contenu", super::quicklook::dir_line(st)));
+    }
+    if let Some(s) = c.size {
+        out.push(("Taille", short_size(s)));
+    }
+    if let Some(m) = &c.media {
+        if let Some(d) = m.duration {
+            out.push(("Durée", crate::quicklook::format_duration(d)));
+        }
+        if let Some((w, h)) = m.size {
+            out.push(("Dimensions", format!("{w} × {h}")));
+        }
+    }
+    if let Some(d) = &c.modified {
+        out.push(("Modifié", d.clone()));
+    }
+    if !c.location.is_empty() {
+        out.push(("Emplacement", c.location.clone()));
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +254,13 @@ pub enum FcMsg {
     QuickLook,
     /// Ctrl + F : chercher dans l'index, ou revenir.
     Search,
+    /// Bouton « Aperçu » ou Ctrl + Maj + P : le panneau d'aperçu se replie
+    /// ou se déplie (MLG-415).
+    TogglePanel,
+    /// L'aperçu du rendu numéroté du panneau est lu.
+    PanelLoaded(u64, Box<super::quicklook::Content>),
+    /// Horloge du panneau : indicateur, délai, fondu.
+    PanelTick,
 }
 
 /// Un filtre du menu (son indice et son nom).
@@ -485,6 +601,33 @@ impl FileChooser {
             last_click: None,
             thumbs: HashMap::new(),
             before: None,
+            panel: Panel {
+                wanted: panel_load(),
+                asked: None,
+                content: None,
+                rendus: Default::default(),
+                fade: Fade {
+                    from: 1.0,
+                    to: 1.0,
+                    start: now,
+                    dur: Duration::ZERO,
+                },
+            },
+        }
+    }
+
+    /// Le chemin que le panneau d'aperçu montre : la ligne choisie.
+    pub fn panel_target(&self) -> Option<PathBuf> {
+        self.cursor
+            .and_then(|i| self.shown().get(i).map(|e| e.path.clone()))
+    }
+
+    /// Largeur de la carte encadrée (aperçu) et de la fenêtre à l'ouverture.
+    fn card_width(&self) -> f32 {
+        if self.panel.wanted {
+            WIDTH_PANEL
+        } else {
+            WIDTH
         }
     }
 
@@ -807,7 +950,10 @@ impl App {
         // `portal_fenetre::centrer`, déplaçable par Hyprland.
         let parent = crate::portal_fenetre::Parent::parse(&req.parent_window);
         let titre = window_title(&req);
-        let taille = (WIDTH as u32, HEIGHT as u32);
+        // Panneau d'aperçu déplié (MLG-415) : la fenêtre s'ouvre plus large,
+        // la liste garde sa place.
+        let w = if panel_load() { WIDTH_PANEL } else { WIDTH };
+        let taille = (w as u32, HEIGHT as u32);
         let mut settings = crate::portal_fenetre::réglages(&titre, taille, &parent);
         settings.modal &= req.modal;
         let qui = crate::portal_fenetre::Demandeur {
@@ -1020,7 +1166,82 @@ impl App {
         }
     }
 
+    /// Un message de la carte ; le panneau d'aperçu suit ensuite la ligne
+    /// choisie, quel que soit le geste qui l'a changée (MLG-415).
     pub(super) fn filechooser_update(&mut self, m: FcMsg) -> Task<Msg> {
+        let t = self.filechooser_step(m);
+        Task::batch([t, self.filechooser_panel_follow()])
+    }
+
+    /// Largeur de la fenêtre du dialogue, si Hyprland l'a déjà dite.
+    fn filechooser_window_w(&self) -> Option<f32> {
+        let f = self.filechooser.as_ref()?;
+        self.sizes.get(&f.win).map(|s| s.width)
+    }
+
+    /// Le panneau d'aperçu est-il montré (voulu, fenêtre assez large) ?
+    pub(super) fn filechooser_panel_shown(&self) -> bool {
+        self.filechooser
+            .as_ref()
+            .is_some_and(|f| panel_shown(f.panel.wanted, self.filechooser_window_w()))
+    }
+
+    /// Le panneau suit la ligne choisie : un rendu nouveau si elle a changé
+    /// (le précédent devient périmé, son outil est tué), rien s'il est replié.
+    pub(super) fn filechooser_panel_follow(&mut self) -> Task<Msg> {
+        if !self.filechooser_panel_shown() {
+            return Task::none();
+        }
+        let theme = self.cfg.general.icon_theme.clone();
+        let Some(f) = self.filechooser.as_mut() else {
+            return Task::none();
+        };
+        let target = f.panel_target();
+        if target == f.panel.asked {
+            return Task::none();
+        }
+        f.panel.asked = target.clone();
+        let g = panel_next_gen();
+        let Some(path) = target else {
+            f.panel.rendus.en_cours = None;
+            return Task::none();
+        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let n = f
+            .panel
+            .rendus
+            .commence(crate::quicklook::Étape::de(&name), Instant::now());
+        let garder = move || PANEL_GEN.load(std::sync::atomic::Ordering::SeqCst) == g;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    // Image du moment seulement : une animation reste sur sa
+                    // première image, comme en mouvement réduit.
+                    super::quicklook::load_tant_que(&path, theme.as_deref(), true, &garder)
+                })
+                .await
+                .ok()
+            },
+            move |c| match c {
+                Some(c) => Msg::FileChooser(FcMsg::PanelLoaded(n, Box::new(c))),
+                None => Msg::Noop,
+            },
+        )
+    }
+
+    /// L'horloge du panneau tourne : un rendu en cours (seuil, animation de
+    /// l'indicateur, délai) ou le fondu du dépli.
+    pub(super) fn filechooser_panel_animating(&self) -> bool {
+        self.filechooser_panel_shown()
+            && self.filechooser.as_ref().is_some_and(|f| {
+                f.panel.rendus.en_cours.is_some() || !f.panel.fade.done(Instant::now())
+            })
+    }
+
+    fn filechooser_step(&mut self, m: FcMsg) -> Task<Msg> {
         if let FcMsg::Bus(ev) = m {
             return self.filechooser_bus(ev);
         }
@@ -1225,6 +1446,58 @@ impl App {
                 let ancre = crate::portal_fenetre::Ancre::Dialogue(window_title(&f.req));
                 self.quicklook_open(paths, at, ancre)
             }
+            FcMsg::TogglePanel => {
+                // Fenêtre trop étroite : le panneau est replié par elle, le
+                // bouton grisé le dit ; le choix retenu ne change pas.
+                let narrow = self
+                    .sizes
+                    .get(&f.win)
+                    .is_some_and(|s| s.width < PANEL_MIN_WINDOW);
+                if narrow {
+                    return Task::none();
+                }
+                f.panel.wanted = !f.panel.wanted;
+                // Retenu d'une ouverture à l'autre (en test, l'état est un
+                // dossier temporaire : `layout::state_dir`).
+                panel_save(f.panel.wanted);
+                if f.panel.wanted {
+                    f.panel.fade = Fade {
+                        from: 0.0,
+                        to: 1.0,
+                        start: Instant::now(),
+                        dur: crate::ui::tokens::duration(180),
+                    };
+                } else {
+                    // Replié : le rendu en cours est abandonné, son outil tué.
+                    panel_next_gen();
+                    f.panel.asked = None;
+                    f.panel.content = None;
+                    f.panel.rendus.en_cours = None;
+                }
+                Task::none()
+            }
+            FcMsg::PanelLoaded(n, c) => {
+                if f.panel.rendus.termine(n) && f.panel.asked.as_ref() == Some(&c.path) {
+                    f.panel.content = Some(*c);
+                }
+                Task::none()
+            }
+            // Un rendu trop long est abandonné pour la fiche, avec la raison
+            // (comme au Coup d'œil).
+            FcMsg::PanelTick => {
+                if let Some(gone) = f.panel.rendus.abandonne_si_dépassé(Instant::now())
+                    && let Some(path) = f.panel.asked.clone()
+                {
+                    panel_next_gen();
+                    let note = crate::tr!(
+                        "Aperçu abandonné : le rendu a dépassé {s} s.",
+                        s = gone.étape.délai().as_secs()
+                    );
+                    let theme = self.cfg.general.icon_theme.as_deref();
+                    f.panel.content = Some(super::quicklook::fiche(&path, theme, note));
+                }
+                Task::none()
+            }
             FcMsg::Search => {
                 if f.req.method != Method::Open {
                     return Task::none();
@@ -1254,7 +1527,14 @@ impl App {
     /// confirmation), flèches haut et bas changent de ligne, Alt + haut
     /// remonte, Tab complète le chemin saisi, Ctrl + H montre les cachés,
     /// Ctrl + L va au champ, Ctrl + A retient tout en choix multiple.
+    /// Ctrl + Maj + P replie ou déplie le panneau d'aperçu (MLG-415, comme
+    /// Maj + Cmd + P dans le Finder) ; le panneau suit ensuite la ligne.
     pub(super) fn filechooser_key(&mut self, key: &iced::keyboard::Key) -> Task<Msg> {
+        let t = self.filechooser_key_step(key);
+        Task::batch([t, self.filechooser_panel_follow()])
+    }
+
+    fn filechooser_key_step(&mut self, key: &iced::keyboard::Key) -> Task<Msg> {
         use iced::keyboard::{Key, key::Named};
         let Some(f) = self.filechooser.as_mut() else {
             return Task::none();
@@ -1366,6 +1646,11 @@ impl App {
                 }
                 let caret = iced::widget::operation::move_cursor_to_end(INPUT_ID);
                 Task::batch([self.filechooser_update(FcMsg::Field(out)), caret])
+            }
+            Key::Character(c)
+                if ctrl && self.mods.shift() && c.as_str().eq_ignore_ascii_case("p") =>
+            {
+                self.filechooser_update(FcMsg::TogglePanel)
             }
             Key::Character(c) if ctrl && c.as_str().eq_ignore_ascii_case("f") => {
                 self.filechooser_update(FcMsg::Search)
@@ -1548,6 +1833,61 @@ impl App {
                 Some(FcMsg::Search),
             ));
         }
+        // Panneau d'aperçu (MLG-415) : bouton à bascule, à l'accent quand il
+        // est déplié ; grisé quand la fenêtre est trop étroite, la bulle dit
+        // pourquoi et le raccourci.
+        let window_w = if framed {
+            None
+        } else {
+            self.filechooser_window_w()
+        };
+        let narrow = window_w.is_some_and(|w| w < PANEL_MIN_WINDOW);
+        let panel_on = panel_shown(f.panel.wanted, window_w);
+        let toggle = button(crate::i18n::text("Aperçu").font(self.font).size(ts(12.0)))
+            .padding([4, 10])
+            .style(move |t, st| {
+                if panel_on {
+                    button::Style {
+                        background: Some(
+                            Color {
+                                a: if matches!(st, button::Status::Hovered) {
+                                    0.30
+                                } else {
+                                    0.22
+                                },
+                                ..accent
+                            }
+                            .into(),
+                        ),
+                        border: Border::default().rounded(super::design::SMALL_RADIUS),
+                        text_color: fg,
+                        ..Default::default()
+                    }
+                } else {
+                    button::secondary(t, st)
+                }
+            })
+            .on_press_maybe((!narrow).then(|| wrap(FcMsg::TogglePanel)));
+        let tip = if narrow {
+            crate::i18n::tr("Fenêtre trop étroite pour l'aperçu : élargissez-la")
+        } else {
+            crate::i18n::tr("Afficher ou masquer l'aperçu (Ctrl+Maj+P)")
+        };
+        let tip = container(text(tip).font(self.font).size(ts(12.0)).color(fg))
+            .padding([4, 8])
+            .style(move |_| container::Style {
+                background: Some(bg.into()),
+                border: Border::default()
+                    .rounded(super::design::SMALL_RADIUS)
+                    .width(1)
+                    .color(edge),
+                ..Default::default()
+            });
+        crumb = crumb.push(iced::widget::tooltip(
+            toggle,
+            tip,
+            iced::widget::tooltip::Position::Bottom,
+        ));
         let crumb = crumb.push(
             checkbox(f.hidden)
                 .label(crate::i18n::tr("Cachés"))
@@ -1698,7 +2038,10 @@ impl App {
                     .color(faint),
                 ..Default::default()
             });
-        let middle = row![side, body].spacing(12).height(Length::Fill);
+        let mut middle = row![side, body].spacing(12).height(Length::Fill);
+        if panel_on {
+            middle = middle.push(self.filechooser_panel(f, fg, dim, faint, accent, a));
+        }
 
         // Pied : filtres et options de l'application, puis les commandes ; ou
         // la confirmation avant d'écraser.
@@ -1839,7 +2182,7 @@ impl App {
         }
         let card = container(inner.width(Length::Fill).height(Length::Fill))
             .padding(18)
-            .width(WIDTH)
+            .width(f.card_width())
             .height(HEIGHT)
             .style(move |_| container::Style {
                 background: Some(bg.into()),
@@ -1873,6 +2216,222 @@ impl App {
         .center_x(Length::Fill)
         .center_y(Length::Fill)
         .into()
+    }
+
+    /// Le panneau d'aperçu (MLG-415) : l'image (première page, vignette d'une
+    /// vidéo, pochette ou forme d'onde d'un son, début d'un texte, icône), puis
+    /// la fiche du fichier. L'indicateur du Coup d'œil pendant un rendu qui
+    /// dure ; l'aperçu précédent estompé en attendant le suivant.
+    fn filechooser_panel<'a>(
+        &'a self,
+        f: &'a FileChooser,
+        fg: Color,
+        dim: Color,
+        faint: Color,
+        accent: Color,
+        a: f32,
+    ) -> Element<'a, Msg> {
+        use super::quicklook::Body;
+        let ts = crate::ui::tokens::ts;
+        let now = Instant::now();
+        let a = a * f.panel.fade.value(now).clamp(0.0, 1.0);
+        let fg = Color { a: fg.a * a, ..fg };
+        let dim = Color {
+            a: dim.a * a,
+            ..dim
+        };
+        let accent = Color {
+            a: accent.a * a,
+            ..accent
+        };
+        let name = f
+            .panel
+            .asked
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let c = f
+            .panel
+            .content
+            .as_ref()
+            .map(|c| (c, f.panel.asked.as_ref() == Some(&c.path)));
+        let inside: Element<'a, Msg> = match (f.panel.rendus.indicateur(now), c) {
+            (Some(r), _) => self.quicklook_indicator(r, now, &name, fg, dim, accent),
+            (None, _) if f.panel.asked.is_none() => container(
+                crate::i18n::text("Aucune sélection")
+                    .font(self.font)
+                    .size(ts(13.0))
+                    .color(dim),
+            )
+            .center(Length::Fill)
+            .into(),
+            (None, None) => Space::new().width(Length::Fill).height(Length::Fill).into(),
+            (None, Some((c, fresh))) => {
+                // L'aperçu d'avant, en attendant le suivant : estompé.
+                let kept = if fresh { 1.0 } else { 0.5 };
+                let k = a * kept;
+                let ink = Color {
+                    a: fg.a * kept,
+                    ..fg
+                };
+                let picture = |h: iced::widget::image::Handle| -> Element<'a, Msg> {
+                    container(
+                        iced::widget::image(h)
+                            .content_fit(iced::ContentFit::ScaleDown)
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .opacity(k)
+                            .border_radius(super::design::SMALL_RADIUS),
+                    )
+                    .center(Length::Fill)
+                    .into()
+                };
+                let icon = || -> Element<'a, Msg> {
+                    container(self.file_icon(c, 96.0, ink, k))
+                        .center(Length::Fill)
+                        .into()
+                };
+                let visual: Element<'a, Msg> = if let Some(p) = &c.page {
+                    // Page HTML : le haut de sa capture, qui défile.
+                    scrollable(
+                        iced::widget::image(p.image.clone())
+                            .content_fit(iced::ContentFit::Contain)
+                            .width(Length::Fill)
+                            .opacity(k)
+                            .border_radius(super::design::SMALL_RADIUS),
+                    )
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+                } else {
+                    match &c.body {
+                        Body::Image(h) => picture(h.clone()),
+                        Body::Frames(fr) => match fr.first() {
+                            Some((h, _)) => picture(h.clone()),
+                            None => icon(),
+                        },
+                        // La première page d'un PDF ou d'un document.
+                        Body::Pages(p) => match p.first() {
+                            Some(h) => picture(h.clone()),
+                            None => icon(),
+                        },
+                        Body::Vector(h) => container(
+                            iced::widget::svg(h.clone())
+                                .content_fit(iced::ContentFit::Contain)
+                                .width(Length::Fill)
+                                .height(Length::Fill)
+                                .opacity(k),
+                        )
+                        .center(Length::Fill)
+                        .into(),
+                        // Le début d'un texte ; la suite au Coup d'œil.
+                        Body::Text { lines, .. } => {
+                            let mut col = column![].spacing(1);
+                            for l in lines.iter().take(PANEL_TEXT_LINES) {
+                                let s: String = l.iter().map(|(_, s)| s.as_str()).collect();
+                                col = col.push(
+                                    text(s)
+                                        .font(iced::Font::MONOSPACE)
+                                        .size(ts(12.0))
+                                        .color(ink)
+                                        .wrapping(iced::widget::text::Wrapping::None),
+                                );
+                            }
+                            container(col)
+                                .padding([4, 6])
+                                .width(Length::Fill)
+                                .height(Length::Fill)
+                                .clip(true)
+                                .into()
+                        }
+                        Body::Audio(Some(h)) => container(
+                            iced::widget::image(h.clone())
+                                .width(180)
+                                .height(180)
+                                .content_fit(iced::ContentFit::Cover)
+                                .opacity(k)
+                                .border_radius(super::design::SMALL_RADIUS),
+                        )
+                        .center(Length::Fill)
+                        .into(),
+                        Body::Audio(None) if c.onde.is_some() => {
+                            let crêtes = c.onde.clone().unwrap_or_default();
+                            container(super::quicklook::onde_vue(
+                                &crêtes, 0.0, None, ink, accent, k,
+                            ))
+                            .center(Length::Fill)
+                            .into()
+                        }
+                        Body::Audio(None) | Body::Dir(_) | Body::Facts | Body::Missing => icon(),
+                    }
+                };
+                // La fiche : nom, puis ce qu'on sait du fichier.
+                let mut sheet = column![
+                    text(c.name.clone())
+                        .font(self.title_font())
+                        .size(ts(13.0))
+                        .color(ink)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                ]
+                .spacing(4)
+                .width(Length::Fill);
+                if matches!(c.body, Body::Missing) {
+                    sheet = sheet.push(
+                        crate::i18n::text("Introuvable : déplacé ou supprimé ?")
+                            .font(self.font)
+                            .size(ts(12.0))
+                            .color(dim),
+                    );
+                }
+                for (label, value) in panel_facts(c) {
+                    sheet = sheet.push(
+                        row![
+                            crate::i18n::text(label)
+                                .font(self.font)
+                                .size(ts(12.0))
+                                .color(dim)
+                                .width(86),
+                            text(value)
+                                .font(self.font)
+                                .size(ts(12.0))
+                                .color(ink)
+                                .width(Length::Fill)
+                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                        ]
+                        .spacing(8),
+                    );
+                }
+                if let Some(note) = &c.note {
+                    sheet = sheet.push(
+                        text(note.clone())
+                            .font(self.font)
+                            .size(ts(12.0))
+                            .color(accent)
+                            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                    );
+                }
+                column![
+                    container(visual).width(Length::Fill).height(Length::Fill),
+                    sheet
+                ]
+                .spacing(10)
+                .into()
+            }
+        };
+        container(inside)
+            .padding(10)
+            .width(PANEL_W)
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Color { a: 0.04 * a, ..fg }.into()),
+                border: Border::default()
+                    .rounded(super::design::SMALL_RADIUS)
+                    .width(1)
+                    .color(faint),
+                ..Default::default()
+            })
+            .into()
     }
 
     /// Aperçu (`hyprdesk preview`) : la carte d'une demande, son dossier lu
@@ -1914,6 +2473,15 @@ impl App {
                 .cursor
                 .and_then(|i| f.shown().get(i).map(|e| vec![e.path.clone()]));
         }
+        // Le panneau d'aperçu (MLG-415), déplié, sur la ligne choisie, lu
+        // aussitôt.
+        f.panel.wanted = true;
+        f.panel.asked = f.panel_target();
+        f.panel.content = f
+            .panel
+            .asked
+            .as_deref()
+            .map(|p| super::quicklook::load(p, self.cfg.general.icon_theme.as_deref(), true));
         self.filechooser = Some(f);
     }
 }
@@ -2093,6 +2661,56 @@ mod tests {
         assert_eq!(window_title(&r), "Importer des photos");
         let r = Request::parse(Method::Save, "app", "", "", &vide);
         assert_eq!(window_title(&r), tr("Enregistrer"));
+    }
+
+    #[test]
+    fn panneau_d_apercu_montre_et_retenu() {
+        // Voulu et fenêtre assez large (ou encore inconnue) : montré.
+        assert!(panel_shown(true, None));
+        assert!(panel_shown(true, Some(PANEL_MIN_WINDOW)));
+        assert!(!panel_shown(true, Some(PANEL_MIN_WINDOW - 1.0)));
+        assert!(!panel_shown(false, Some(2000.0)));
+        // Déplié par défaut ; seul « hidden » le replie ; aller-retour.
+        assert!(panel_wanted_of(""));
+        assert!(panel_wanted_of("n'importe quoi"));
+        assert!(!panel_wanted_of("hidden\n"));
+        for on in [true, false] {
+            assert_eq!(panel_wanted_of(panel_state_text(on)), on);
+        }
+    }
+
+    #[test]
+    fn fiche_du_panneau() {
+        use super::super::quicklook::Body;
+        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-fiche-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("d")).unwrap();
+        std::fs::write(dir.join("d/x.txt"), "xyz").unwrap();
+        std::fs::write(dir.join("n.txt"), "bonjour").unwrap();
+        let labels = |c: &super::super::quicklook::Content| -> Vec<&'static str> {
+            panel_facts(c).into_iter().map(|(l, _)| l).collect()
+        };
+        // Un fichier : type, taille, date, emplacement.
+        let c = super::super::quicklook::load(&dir.join("n.txt"), None, true);
+        assert_eq!(labels(&c), ["Type", "Taille", "Modifié", "Emplacement"]);
+        // Un dossier : son contenu, pas de taille de fichier.
+        let c = super::super::quicklook::load(&dir.join("d"), None, true);
+        assert!(matches!(c.body, Body::Dir(_)));
+        assert_eq!(labels(&c), ["Type", "Contenu", "Modifié", "Emplacement"]);
+        // Un son ou une vidéo : durée et dimensions de ffprobe.
+        let mut c = super::super::quicklook::fiche(&dir.join("n.txt"), None, String::new());
+        c.media = Some(crate::quicklook::MediaInfo {
+            duration: Some(Duration::from_secs(75)),
+            size: Some((1920, 1080)),
+            ..Default::default()
+        });
+        let f = panel_facts(&c);
+        assert!(f.contains(&("Dimensions", "1920 × 1080".into())));
+        assert!(f.iter().any(|(l, _)| *l == "Durée"));
+        // Un chemin disparu : son nom et son emplacement seulement.
+        let c = super::super::quicklook::fiche(&dir.join("parti"), None, String::new());
+        assert_eq!(labels(&c), ["Emplacement"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

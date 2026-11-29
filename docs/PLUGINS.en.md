@@ -133,6 +133,15 @@ portal preferences it writes hand the wallpaper and sleep inhibition to
 tray, the polkit agent, the Secret Service, the portal interfaces, the
 global menu, AT-SPI, default applications and XDG autostart.
 
+**File dialog preview pane** (core, `src/ui/filechooser.rs`; MLG-415): to the
+right of the list, a compact Quick Look of the selected row: picture, first
+page of a PDF or document, video thumbnail (nothing plays), cover or waveform
+of a sound, start of a text, then the file's facts. Same renders and cache as
+Quick Look, read off the UI thread, with its indicator when they take time.
+The “Preview” button and Ctrl + Shift + P fold or unfold it; the state is
+remembered (`$XDG_STATE_HOME/hyprdesk/file-dialog-preview`); a window
+narrower than 1020 px folds it by itself without changing that choice.
+
 **Portal dialogs** (core, `src/portal_fenetre.rs`; not a plugin, MLG-434):
 every dialog hyprdesk serves for the portal (FileChooser in the daemon,
 Wallpaper and Background in the `hyprdesk-portal` host, and those to come)

@@ -1948,7 +1948,7 @@ impl App {
     /// L'indicateur d'un rendu en cours : trois points à l'accent du thème
     /// qui ondulent (fixes en mouvement réduit), le nom du fichier et ce qui
     /// se passe.
-    fn quicklook_indicator<'a>(
+    pub(super) fn quicklook_indicator<'a>(
         &'a self,
         r: ql::Rendu,
         now: Instant,
@@ -2242,15 +2242,27 @@ impl App {
 
     /// La grande icône d'un chemin (thème d'icônes, sinon pastille de repli).
     fn quicklook_icon<'a>(&'a self, c: &'a Content, fg: Color, a: f32) -> Element<'a, Msg> {
+        self.file_icon(c, f32::from(ICON), fg, a)
+    }
+
+    /// L'icône d'un chemin à ce côté (aussi le panneau d'aperçu du dialogue
+    /// de fichiers, MLG-415).
+    pub(super) fn file_icon<'a>(
+        &'a self,
+        c: &'a Content,
+        side: f32,
+        fg: Color,
+        a: f32,
+    ) -> Element<'a, Msg> {
         match &c.icon {
             Some(p) if p.extension().is_some_and(|e| e == "svg") => svg(svg::Handle::from_path(p))
-                .width(f32::from(ICON))
-                .height(f32::from(ICON))
+                .width(side)
+                .height(side)
                 .opacity(a)
                 .into(),
             Some(p) => image(image::Handle::from_path(p))
-                .width(f32::from(ICON))
-                .height(f32::from(ICON))
+                .width(side)
+                .height(side)
                 .opacity(a)
                 .into(),
             // Aucune image au thème : la pastille de repli, jamais un vide.
@@ -2259,7 +2271,7 @@ impl App {
                 let accent = color(th.accent, a);
                 crate::ui::icons::fallback_icon(
                     &c.name,
-                    f32::from(ICON),
+                    side,
                     accent,
                     super::design::on_accent(accent, fg, color(th.bg, 1.0)),
                     self.title_font(),
@@ -2271,7 +2283,7 @@ impl App {
 
 /// Forme d'onde d'un son (MLG-437) : une barre par crête, centrée ; les
 /// barres déjà jouées à l'accent du thème, les autres estompées.
-fn onde_vue<'a>(
+pub(super) fn onde_vue<'a>(
     crêtes: &[f32],
     position: f64,
     durée: Option<f64>,
@@ -2301,7 +2313,7 @@ fn onde_vue<'a>(
 }
 
 /// Pied de la carte : taille, date, emplacement.
-fn facts_line(c: &Content) -> String {
+pub(super) fn facts_line(c: &Content) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(m) = &c.media {
         if let Some(d) = m.duration {
@@ -2324,7 +2336,7 @@ fn facts_line(c: &Content) -> String {
 }
 
 /// Ce que la fiche dit d'un dossier.
-fn dir_line(st: &ql::DirStats) -> String {
+pub(super) fn dir_line(st: &ql::DirStats) -> String {
     let items = if st.items == 1 {
         crate::tr!("1 élément").to_string()
     } else {

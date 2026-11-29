@@ -10,6 +10,16 @@ and this project adheres to
 
 ### Added
 
+- **Preview pane in the file dialog** (MLG-415): hyprdesk's file dialog
+  shows the selected row in a pane to the right of the list — a compact
+  Quick Look (picture, first page of a PDF or document, video thumbnail,
+  cover or waveform of a sound, start of a text) above the file's facts
+  (type, size, duration, dimensions, date, location). It follows the
+  selection with Quick Look's renders and cache, off the UI thread, and its
+  indicator while they take time; nothing plays in it. The “Preview” button
+  and Ctrl + Shift + P fold and unfold it, and the choice is remembered; a
+  window narrower than 1020 px folds it by itself. Space still opens Quick
+  Look, typing stays in the field.
 - **Idle waits for a video to end**: every hypridle step hyprdesk writes
   (dim, lock, screens off, suspend) now carries a `condition_cmd` —
   `hyprdesk idle video-playing`, re-checked every 5 s (`condition_retry`).

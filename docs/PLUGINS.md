@@ -166,7 +166,16 @@ un clic sur une ligne), sauf pendant une saisie (nom à enregistrer, nom tapé,
 recherche) ; le Coup d'œil, fenêtre centrée sur le dialogue (MLG-435), se
 referme au second Espace et rend le clavier au dialogue
 (`space_shows_quicklook`, MLG-434) ; le dialogue repris en main, ses flèches
-font suivre le Coup d'œil, son Espace le referme. Ctrl + F cherche dans l'index des fichiers. Le
+font suivre le Coup d'œil, son Espace le referme. Ctrl + F cherche dans l'index des fichiers.
+Un panneau d'aperçu, à droite de la liste, montre la ligne choisie en vue
+compacte du Coup d'œil (MLG-415) : image, première page d'un PDF ou d'un
+document, vignette d'une vidéo (rien n'y joue), pochette ou forme d'onde d'un
+son, début d'un texte, puis la fiche du fichier ; mêmes rendus et même cache
+que le Coup d'œil, lus hors du fil de l'interface, avec son indicateur quand
+ils durent. Le bouton « Aperçu » et Ctrl + Maj + P le replient ou le
+déplient ; l'état est retenu (`$XDG_STATE_HOME/hyprdesk/file-dialog-preview`) ;
+une fenêtre plus étroite que 1020 px le replie d'elle-même, sans changer ce
+choix. Le
 menu des types offre toujours « Tous les fichiers », Images, Documents,
 Vidéos, Sons et Archives (extensions de l'index `:f`, types MIME), après les
 filtres de l'application, dont celui qu'elle demande reste choisi ; la
