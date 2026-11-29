@@ -39,7 +39,7 @@ pub async fn run(
     limit: usize,
     answers: Option<Answers>,
 ) -> Result<Output, String> {
-    run_with_stdin(command, seconds, limit, answers, None).await
+    run_with_stdin(command, Some(seconds), limit, answers, None).await
 }
 
 pub async fn run_with_secret(
@@ -49,7 +49,7 @@ pub async fn run_with_secret(
 ) -> Result<Output, String> {
     run_with_stdin(
         command,
-        seconds,
+        Some(seconds),
         4096,
         None,
         Some(password.get().as_bytes()),
@@ -59,7 +59,7 @@ pub async fn run_with_secret(
 
 pub async fn run_with_input(
     command: Command,
-    seconds: u64,
+    seconds: Option<u64>,
     limit: usize,
     input: &[u8],
 ) -> Result<Output, String> {
@@ -68,7 +68,7 @@ pub async fn run_with_input(
 
 async fn run_with_stdin(
     mut command: Command,
-    seconds: u64,
+    seconds: Option<u64>,
     limit: usize,
     answers: Option<Answers>,
     input: Option<&[u8]>,
@@ -155,10 +155,14 @@ async fn run_with_stdin(
             stderr,
         })
     };
-    tokio::time::timeout(Duration::from_secs(seconds), output)
-        .await
-        .map_err(|_| format!("{program} · Timeout / Délai dépassé"))?
-        .map_err(|e| format!("{program} · {e}"))
+    let output = if let Some(seconds) = seconds {
+        tokio::time::timeout(Duration::from_secs(seconds), output)
+            .await
+            .map_err(|_| format!("{program} · Timeout / Délai dépassé"))?
+    } else {
+        output.await
+    };
+    output.map_err(|e| format!("{program} · {e}"))
 }
 
 pub fn checked(output: Output) -> Result<Vec<u8>, String> {

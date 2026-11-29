@@ -96,6 +96,22 @@ impl Lang {
             "Settings" => "Réglages",
             "Plugins" => "Plugins",
             "Backup" => "Sauvegarde",
+            "Time Machine (Backup)" => "Time Machine (Sauvegarde)",
+            "Choose a backup date" => "Choisir une date de sauvegarde",
+            "No backup dates for this selection" => {
+                "Aucune date de sauvegarde pour cette sélection"
+            }
+            "Loading backup dates…" => "Chargement des dates de sauvegarde…",
+            "Checking this backup…" => "Vérification de cette sauvegarde…",
+            "Restoring from backup…" => "Restauration depuis la sauvegarde…",
+            "The selected items are absent from this backup" => {
+                "Les éléments sélectionnés sont absents de cette sauvegarde"
+            }
+            "Selected items available" => "Éléments sélectionnés disponibles",
+            "Dated copies will appear alongside the current items." => {
+                "Les copies datées seront créées à côté des éléments actuels."
+            }
+            "Restore available items" => "Restaurer les éléments disponibles",
             "Add to Hyprdesk backup" => "Ajouter à la sauvegarde Hyprdesk",
             "Hyprdesk backup sources" => "Éléments à sauvegarder avec Hyprdesk",
             "Requires Hyprdesk" => "Requiert Hyprdesk",
