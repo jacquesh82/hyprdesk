@@ -193,10 +193,11 @@ mod tests {
         assert_eq!(binaires.len(), workspace.len(), "binaire en double");
         // hyprdesk en dernier : il ne lance les autres que s'ils sont là.
         assert_eq!(binaires.last().map(String::as_str), Some("hyprdesk"));
-        // Les dédiés : tous sauf hyprdesk et HyprFiles (posé par son script).
+        // Les dédiés : tous sauf hyprdesk, HyprFiles et HyprTerm (posés par
+        // leur script).
         let attendus: Vec<String> = binaires
             .iter()
-            .filter(|b| *b != "hyprdesk" && *b != "hyprdesk-scout")
+            .filter(|b| !["hyprdesk", "hyprdesk-scout", "hyprdesk-term"].contains(&b.as_str()))
             .cloned()
             .collect();
         assert_eq!(compagnons, attendus, "HYPRDESK_COMPANIONS");
@@ -206,9 +207,11 @@ mod tests {
                 "{c} absent des compagnons"
             );
         }
-        assert_eq!(liens, ["hyprfiles:hyprdesk-scout"]);
+        assert_eq!(liens, ["hyprfiles:hyprdesk-scout", "hyprterm:hyprdesk-term"]);
         let hyprfiles = include_str!("../packaging/hyprfiles/install.sh");
         assert!(hyprfiles.contains(r#"ln -snf -- hyprdesk-scout "$bin_dir/hyprfiles""#));
+        let hyprterm = include_str!("../packaging/hyprterm/install.sh");
+        assert!(hyprterm.contains(r#"ln -snf -- hyprdesk-term "$bin_dir/hyprterm""#));
 
         // Les paquets posent les mêmes : PKGBUILD et scripts/package.sh par
         // leur boucle des dédiés et le script de HyprFiles, nfpm par ses
@@ -223,9 +226,13 @@ mod tests {
                 texte.contains("bash packaging/hyprfiles/install.sh --prefix"),
                 "{quoi} : HyprFiles"
             );
+            assert!(
+                texte.contains("bash packaging/hyprterm/install.sh --prefix"),
+                "{quoi} : HyprTerm"
+            );
         }
         let nfpm = include_str!("../packaging/nfpm.yaml.in");
-        for b in binaires.iter().map(String::as_str).chain(["hyprfiles"]) {
+        for b in binaires.iter().map(String::as_str).chain(["hyprfiles", "hyprterm"]) {
             assert!(
                 nfpm.contains(&format!("    dst: /usr/bin/{b}\n")),
                 "nfpm : /usr/bin/{b} absent"

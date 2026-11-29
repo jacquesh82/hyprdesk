@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=HyprTerm
+GenericName=Terminal
+GenericName[fr]=Terminal
+Comment=Terminal emulator with kitty's engine, integrated with hyprdesk
+Comment[fr]=Émulateur de terminal au moteur de kitty, intégré à hyprdesk
+Keywords=shell;console;command;prompt;cli;
+Keywords[fr]=shell;console;commande;invite;ligne de commande;
+Exec=hyprterm
+TryExec=hyprdesk-term
+Icon=io.github.jacquesh82.HyprTerm
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupNotify=true
+StartupWMClass=io.github.jacquesh82.HyprTerm
+X-TerminalArgExec=-e
+X-TerminalArgDir=--working-directory
+X-TerminalArgHold=--hold
+X-ExecArg=-e

@@ -93,6 +93,7 @@ optdepends=(
   'unzip: .zip themes'
   'git: plugins from a git repository'
   'kitty: application theme (terminal)'
+  'kitty-terminfo: HyprTerm kitty protocols (TERM=xterm-kitty)'
   'wayle: notifications through wayle (AUR; without it, hyprdesk shows them)'
 )
 # Sans LTO : le -flto=auto de makepkg fait de la Lua compilée par mlua (C)
@@ -150,6 +151,7 @@ package() {
   fi
 
   bash packaging/hyprfiles/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-scout
+  bash packaging/hyprterm/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-term
 
   # Unit systemd utilisateur : celle du dépôt vise ~/.local/bin (scripts/install.sh).
   sed -e 's#%h/\.local/bin/hyprdesk#/usr/bin/hyprdesk#' \

@@ -53,7 +53,7 @@ members = [
     "crates/hyprterm-view",
     "crates/hyprdesk-term",
 ]
-default-members = [".", "crates/hyprdesk-scout"]
+default-members = [".", "crates/hyprdesk-scout", "crates/hyprdesk-term"]
 exclude = ["vendor"]
 
 [dependencies]

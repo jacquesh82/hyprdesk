@@ -52,6 +52,22 @@ contents:
     dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprFiles.svg
   - src: "@STAGE@/usr/share/metainfo/io.github.jacquesh82.HyprFiles.metainfo.xml"
     dst: /usr/share/metainfo/io.github.jacquesh82.HyprFiles.metainfo.xml
+  # HyprTerm (MLG-454) : binaire, lien hyprterm, entrée .desktop, icône.
+  - src: "@STAGE@/usr/bin/hyprdesk-term"
+    dst: /usr/bin/hyprdesk-term
+    file_info:
+      mode: 0755
+  - src: hyprdesk-term
+    dst: /usr/bin/hyprterm
+    type: symlink
+  - src: "@STAGE@/usr/share/applications/io.github.jacquesh82.HyprTerm.desktop"
+    dst: /usr/share/applications/io.github.jacquesh82.HyprTerm.desktop
+  - src: "@STAGE@/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprTerm.svg"
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprTerm.svg
+  - src: "@STAGE@/usr/share/metainfo/io.github.jacquesh82.HyprTerm.metainfo.xml"
+    dst: /usr/share/metainfo/io.github.jacquesh82.HyprTerm.metainfo.xml
+  - src: "@STAGE@/usr/share/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt"
+    dst: /usr/share/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt
   # Backend de portail (MLG-384) : le socle tient le nom du backend sur le
   # bus de session, activé par D-Bus ou supervisé par systemd.
   - src: "@STAGE@/usr/bin/hyprdesk-portal"
@@ -267,6 +283,7 @@ overrides:
       - curl
       - libsecret-tools
       - kitty
+      - kitty-terminfo
       - gvfs-backends
       - sshfs
   rpm:
@@ -341,6 +358,7 @@ overrides:
       - curl
       - libsecret
       - kitty
+      - kitty-terminfo
       - gvfs-smb
       - gvfs-nfs
       - gvfs
@@ -421,6 +439,7 @@ overrides:
       - "git: plugins depuis un dépôt git"
       - "curl: widget météo d'exemple (hyprdesk.lua)"
       - "kitty: thème des applications (terminal)"
+      - "kitty-terminfo: protocoles de kitty pour HyprTerm (TERM=xterm-kitty)"
       - "gvfs-smb: greffon SMB de HyprFiles"
       - "gvfs-nfs: greffon NFS de HyprFiles"
       - "gvfs-dnssd: greffon WebDAV de HyprFiles"

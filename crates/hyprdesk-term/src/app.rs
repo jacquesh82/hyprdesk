@@ -28,29 +28,10 @@ const MAX_BATCH: usize = 4 << 20;
 /// Police par défaut de HyprTerm.
 pub const DEFAULT_FONT: &str = "Mindlog Terminal";
 
-/// La police `family` est installée (fontconfig).
-fn font_installed(family: &str) -> bool {
-    std::process::Command::new("fc-list")
-        .arg(family)
-        .arg("family")
-        .output()
-        .is_ok_and(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .any(|l| l.split(',').any(|f| f.trim() == family))
-        })
-}
-
-/// Apparence de départ : Mindlog Terminal si elle est installée, sinon la
-/// police à chasse fixe du système.
+/// Apparence de départ : Mindlog Terminal, embarquée dans le binaire.
 fn default_appearance() -> Appearance {
-    let font = if font_installed(DEFAULT_FONT) {
-        iced::Font::with_name(DEFAULT_FONT)
-    } else {
-        iced::Font::MONOSPACE
-    };
     Appearance {
-        font,
+        font: iced::Font::with_name(DEFAULT_FONT),
         ..Appearance::default()
     }
 }

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.jacquesh82.HyprTerm</id>
+  <name>HyprTerm</name>
+  <summary>Terminal emulator with kitty's engine</summary>
+  <summary xml:lang="fr">Émulateur de terminal au moteur de kitty</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <developer id="io.github.jacquesh82"><name>Hyprdesk</name></developer>
+  <description>
+    <p>A native iced terminal whose engine is ported from kitty: kitty keyboard protocol, wide characters and emoji, scrollback with reflow, hyperlinks, mouse selection. It follows the hyprdesk desktop theme live and works on its own on any Wayland desktop.</p>
+    <p xml:lang="fr">Un terminal iced natif dont le moteur est porté de kitty : protocole clavier de kitty, caractères larges et emoji, historique réagencé, liens, sélection à la souris. Il suit en direct le thème du bureau hyprdesk et fonctionne seul sur tout bureau Wayland.</p>
+  </description>
+  <launchable type="desktop-id">io.github.jacquesh82.HyprTerm.desktop</launchable>
+  <provides><binary>hyprdesk-term</binary><binary>hyprterm</binary></provides>
+  <url type="homepage">https://github.com/jacquesh82/hyprdesk</url>
+  <url type="bugtracker">https://github.com/jacquesh82/hyprdesk/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

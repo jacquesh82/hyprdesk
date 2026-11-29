@@ -28,11 +28,16 @@ fn main() -> std::process::ExitCode {
     .window(iced::window::Settings {
         size: iced::Size::new(900.0, 560.0),
         platform_specific: iced::window::settings::PlatformSpecific {
-            application_id: "hyprterm".into(),
+            application_id: "io.github.jacquesh82.HyprTerm".into(),
             ..Default::default()
         },
         ..Default::default()
     })
+    // Mindlog Terminal embarquée : HyprTerm l'a partout, installée ou non.
+    .font(include_bytes!("../../../assets/fonts/mindlog-terminal/MindlogTerminal-Regular.ttf").as_slice())
+    .font(include_bytes!("../../../assets/fonts/mindlog-terminal/MindlogTerminal-Bold.ttf").as_slice())
+    .font(include_bytes!("../../../assets/fonts/mindlog-terminal/MindlogTerminal-Italic.ttf").as_slice())
+    .font(include_bytes!("../../../assets/fonts/mindlog-terminal/MindlogTerminal-BoldItalic.ttf").as_slice())
     .run();
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

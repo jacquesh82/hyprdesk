@@ -8,7 +8,8 @@ description = "HyprTerm, terminal iced de hyprdesk : moteur porté de kitty, aut
 publish = false
 
 [[bin]]
-name = "hyprterm"
+# Lien hyprterm posé par packaging/hyprterm/install.sh.
+name = "hyprdesk-term"
 path = "src/main.rs"
 
 [dependencies]
