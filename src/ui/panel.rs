@@ -177,6 +177,7 @@ pub struct Panel {
     pub theme: plugins::theme::State,
     pub apptheme: plugins::apptheme::State,
     pub about: plugins::about::State,
+    pub storage: plugins::storage::State,
     /// Page dont la remise par défaut attend confirmation.
     pub defaults_ask: Option<Tab>,
     /// Résultat de la dernière remise par défaut d'une page.
@@ -527,6 +528,7 @@ impl Panel {
             theme: Default::default(),
             apptheme: Default::default(),
             about: Default::default(),
+            storage: Default::default(),
             defaults_ask: None,
             defaults_done: None,
             slider: None,

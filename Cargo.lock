@@ -1672,6 +1672,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "trash",
  "wayland-client",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",

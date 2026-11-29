@@ -337,7 +337,12 @@ pub(in crate::ui) fn vue<'a, M: Clone + 'a>(
 }
 
 /// La barre empilée : un segment par catégorie, à sa part.
-fn vue_barre<'a, M: 'a>(look: &dyn Apparence, st: &Stats, compact: bool, a: f32) -> Element<'a, M> {
+pub(in crate::ui) fn vue_barre<'a, M: 'a>(
+    look: &dyn Apparence,
+    st: &Stats,
+    compact: bool,
+    a: f32,
+) -> Element<'a, M> {
     let parts = portions(st);
     if parts.is_empty() {
         return vue_piste(look, compact, a);
@@ -390,7 +395,7 @@ fn vue_piste<'a, M: 'a>(look: &dyn Apparence, compact: bool, a: f32) -> Element<
 /// Légende : une ligne par catégorie non vide, sa pastille, son nom, sa
 /// taille, son nombre de fichiers et sa part ; en deux colonnes hors du
 /// panneau compact.
-fn vue_légende<'a, M: 'a>(
+pub(in crate::ui) fn vue_légende<'a, M: 'a>(
     look: &dyn Apparence,
     st: &Stats,
     compact: bool,

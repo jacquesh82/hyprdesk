@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 234] = [
+const SCENES: [&str; 237] = [
     "desktop",
     "typography",
     "icons",
@@ -131,6 +131,10 @@ const SCENES: [&str; 234] = [
     "ia-services",
     "smartui",
     "a-propos",
+    // Réglages → Stockage (MLG-467) : disques, occupation, ménage.
+    "stockage",
+    "stockage-occupation",
+    "stockage-menage",
     "chat-welcome",
     "chat-writing",
     "chat-waiting",
@@ -1185,6 +1189,7 @@ impl Preview {
             "sauvegarde" | "sauvegarde-restaurer" | "sauvegarde-en-cours" => Some("backup"),
             "ia-services" | "smartui" => Some("assistant"),
             "a-propos" => Some("about"),
+            "stockage" | "stockage-occupation" | "stockage-menage" => Some("storage"),
             "raccourcis"
             | "raccourcis-essentiels"
             | "raccourcis-ajout"
@@ -2401,6 +2406,22 @@ impl Preview {
                 row("marktext", "marktext", "MarkText", 2),
             ];
             s.busy = Some("marktext".into());
+        }
+        // Stockage : des disques, un dossier et un ménage d'exemple (l'aperçu
+        // ne lit ni les disques ni le dossier personnel).
+        if SCENES[self.scene].starts_with("stockage")
+            && let Some(p) = self.app.panel.as_mut()
+        {
+            super::plugins::storage::demo(&mut p.storage);
+            match SCENES[self.scene] {
+                "stockage-occupation" => {
+                    self.app.subtabs.insert("storage", "occupation");
+                }
+                "stockage-menage" => {
+                    self.app.subtabs.insert("storage", "menage");
+                }
+                _ => {}
+            }
         }
         // À propos : un poste de démonstration.
         if SCENES[self.scene] == "a-propos"

@@ -121,6 +121,8 @@ flate2 = "1.1.11"
 regex = "1.13.1"
 zeroize = "1.9.1"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+# Corbeille de Réglages → Stockage (MLG-467) : même crate que hyprdesk-scout.
+trash = "5.4"
 
 # Glisser-déposer vers le bureau : layershellev 0.19.1 ne gère pas le
 # « data device » de Wayland. Copies locales complétées (vendor/*/HYPRDESK.md) ;
