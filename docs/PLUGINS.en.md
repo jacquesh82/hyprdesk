@@ -571,8 +571,8 @@ The macOS System Settings panes hyprdesk does not have yet stand at their
 place in the navigation, announced as “to come” (common body
 `plugins::a_venir`: the banner “This pane arrives in a future release of
 hyprdesk” and the list of what the pane will cover): `focus` (Focus) and
-`screentime` (Screen Time) in Power & Notifications, `storage` (Storage) and
-`language` (Language & Region) in General, `accessibility` (Accessibility),
+`screentime` (Screen Time) in Power & Notifications, `language` (Language &
+Region) in General, `accessibility` (Accessibility),
 `privacy` (Privacy & Security), `screensaver` (Screen Saver) in Displays &
 wallpaper, `users` (Users & Groups) and `accounts` (Internet Accounts) in
 Lock & accounts, `printers` (Printers & Scanners). Each will be filled in a
@@ -659,6 +659,7 @@ each CLI key points to an existing package.
 | `share` | Sharing | export / import of a setup or of the theme alone (archive) | `share.rs` |
 | `plugins` | Plugins | state and activation of packages, Lua plugins: active, third-party, adding, removing | `widgets/plugins.rs` |
 | `about` | About | version, system, Hyprland, LYRA, configuration files, dependencies, SmartUI theme; copy for a bug report | `doctor.rs` |
+| `storage` | Storage | tabs Disks (every volume, mounted or not, read by `lsblk`; mount, unmount, eject through `udisksctl`; “Analyze” a mounted volume), Usage (a folder split by file type, its largest subfolders to drill into, breadcrumb, open or move to the trash) and Tidy-up (trash, thumbnails, application caches one by one — Git repositories left out —, package cache through `paccache` and journals through `journalctl --vacuum-size`, both through `pkexec`); every action that deletes asks for a second click | `volumes.rs`, `menage.rs`, `dirstats` |
 
 The **domain** (model, Lua, Hyprland rules, `monitors.lua`) does not depend on
 the UI. The package bridges the two. This is what will later make it

@@ -260,7 +260,6 @@ pub const GROUPS: &[Group] = &[
 pub const A_VENIR: &[&str] = &[
     "focus",
     "screentime",
-    "storage",
     "language",
     "accessibility",
     "privacy",
@@ -463,6 +462,7 @@ pub fn tabs(id: &str) -> &'static [SubTab] {
         "autostart" => autostart::TABS,
         "assistant" => assistant::TABS,
         "hyprconfig" => hyprconfig::TABS,
+        "storage" => storage::TABS,
         _ => &[],
     }
 }
@@ -759,6 +759,7 @@ pub enum PluginMsg {
     AppTheme(apptheme::Msg),
     About(about::Msg),
     Panorama(panorama::Msg),
+    Storage(storage::Msg),
 }
 
 pub(in crate::ui) fn update(app: &mut App, m: PluginMsg) -> Task<Msg> {
@@ -800,6 +801,7 @@ pub(in crate::ui) fn update(app: &mut App, m: PluginMsg) -> Task<Msg> {
         PluginMsg::AppTheme(m) => app.apptheme_update(m),
         PluginMsg::About(m) => app.about_update(m),
         PluginMsg::Panorama(m) => app.panorama_settings_update(m),
+        PluginMsg::Storage(m) => app.storage_update(m),
     }
 }
 
@@ -963,6 +965,7 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
         }
         "assistant" => assistant::on_show(app),
         "about" => about::load(app.config_path.clone()),
+        "storage" => storage::on_show(app),
         "theme" => Task::batch([
             theme::load_library(app.config_path.clone()),
             app.text_render_load(),
@@ -1267,7 +1270,7 @@ mod tests {
                 "{id} : un volet à venir n'a pas d'onglet"
             );
         }
-        assert_eq!(A_VENIR.len(), 10);
+        assert_eq!(A_VENIR.len(), 9);
     }
 
     /// Onglets : identifiants uniques, désignables sans casse ni accents.

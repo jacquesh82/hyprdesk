@@ -737,8 +737,8 @@ Les volets des Réglages Système de macOS sans contenu encore figurent dans la
 navigation à leur place, annoncés « à venir » (corps commun
 `plugins::a_venir` : bandeau « Ce volet arrive dans une version future de
 hyprdesk » et la liste de ce que le volet couvrira) : `focus` Concentration
-et `screentime` Temps d'écran (dans Énergie et notifications), `storage`
-Stockage et `language` Langue et région (dans Général), `accessibility`
+et `screentime` Temps d'écran (dans Énergie et notifications), `language`
+Langue et région (dans Général), `accessibility`
 Accessibilité, `privacy` Confidentialité et sécurité, `screensaver`
 Économiseur d'écran (dans Écrans et fond d'écran), `users` Utilisateurs et
 groupes et `accounts` Comptes Internet (dans Verrouillage et comptes),
@@ -830,6 +830,7 @@ chaque clé CLI pointe vers un paquet existant.
 | `plugins` | Plugins | état et activation des paquets, plugins Lua : actifs, tiers, ajout, retrait | `widgets/plugins.rs` |
 | `about` | À propos | version, système, Hyprland, LYRA, fichiers de configuration, dépendances, thème SmartUI ; copie pour un rapport de bogue | `doctor.rs` |
 | `notifications` | Notifications | par application : l'autorisation d'afficher (interrupteur « Autoriser », coupé = révoquée) et le style de remise (bannières, alertes, aucune) ; effacement de l'historique, à confirmation. La page relit l'état gardé à chaque ouverture et écrit dans le fichier des autorisations, celui que lit la réception | `notifications.rs` (`Authorizations`, `Delivery`) |
+| `storage` | Stockage | onglets Disques (tous les volumes, montés ou non, lus par `lsblk` ; monter, démonter, éjecter par `udisksctl` ; « Analyser » un volume monté), Occupation (répartition d'un dossier par type de fichiers, plus gros sous-dossiers où l'on descend, fil d'Ariane, ouvrir ou mettre à la corbeille) et Ménage (corbeille, vignettes, caches des applications un par un — dépôts Git écartés —, cache des paquets par `paccache` et journaux par `journalctl --vacuum-size`, ces deux-là par `pkexec`) ; chaque geste qui efface se confirme d'un second clic | `volumes.rs`, `menage.rs`, `dirstats` |
 
 Le **domaine** (modèle, Lua, règles Hyprland, `monitors.lua`) ne dépend pas de
 l'interface. Le paquet fait le lien entre les deux. C'est ce qui permettra plus
