@@ -134,7 +134,7 @@ pub fn label(lang: Lang, category: &str) -> &'static str {
         ("images", _) => "Images",
         ("videos", false) => "Videos",
         ("videos", true) => "Vidéos",
-        ("audio", false) => "Audio",
+        ("audio", false) => "Sounds",
         ("audio", true) => "Sons",
         ("documents", _) => "Documents",
         ("code", _) => "Code",
@@ -392,6 +392,8 @@ mod tests {
         assert_eq!(files(fr, 2), "2 fichiers");
         assert_eq!(label(en, "videos"), "Videos");
         assert_eq!(label(fr, "audio"), "Sons");
+        // Mêmes mots que `hyprdesk dirstats` en anglais.
+        assert_eq!(label(en, "audio"), "Sounds");
         assert_eq!(label(fr, "other"), "Autres");
     }
 

@@ -71,7 +71,7 @@ lives in its own folder, laid out the same way:
   the thumbnail, "Playback unavailable", and a line in `hyprdesk doctor`.
   **Folder usage** (MLG-417, core service `src/dirstats.rs`, shared view
   `src/ui/dirstats.rs`): Quick Look on a folder shows a stacked bar by
-  category (Images, Videos, Audio, Documents, Code, Archives, Other; colours
+  category (Images, Videos, Sounds, Documents, Code, Archives, Other; colours
   derived from the accent, 3:1 on the background), its legend (size, files,
   share: colour never carries the meaning alone), the largest subfolders as
   gauges, what the count misses ("at least"), the age ("computed 3 h ago")

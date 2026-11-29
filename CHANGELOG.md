@@ -12,7 +12,7 @@ and this project adheres to
 
 - **Folder usage, as a chart** (MLG-417): Quick Look on a folder, the file
   dialog's preview pane and HyprFiles show what a folder holds — a stacked
-  bar by category (images, videos, audio, documents, code, archives, other)
+  bar by category (images, videos, sounds, documents, code, archives, other)
   with its legend (size, number of files, share), the largest subfolders as
   gauges, and how old the figures are ("computed 3 h ago") with a "Refresh"
   button. A core service (`src/dirstats.rs`) walks the folder off the UI
