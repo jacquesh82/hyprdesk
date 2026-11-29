@@ -441,6 +441,7 @@ pub enum Action {
     ConnectDomain(String),
     ConnectGuest(bool),
     SubmitConnection,
+    ConnectShare(String),
     Disconnect(String),
     CancelConnection,
     Tour,

@@ -2132,12 +2132,16 @@ impl<'a> Ui<'a> {
 
     fn connection(self, browser: &'a Browser, form: &'a crate::network::NetworkForm) -> El<'a> {
         let protocol = form.protocol;
+        let busy = self.app.network_busy();
+        let browse = form.is_smb_root();
         let mut content = column![
             self.heading(protocol.title()),
             self.caption(self.tr_label("Server address")),
             text_input(protocol.example(), &form.address)
                 .id(input_id(self.id, "server"))
-                .on_input(move |value| self.act(Action::ConnectAddress(value)))
+                .on_input_maybe(
+                    (!busy).then_some(move |value| self.act(Action::ConnectAddress(value)))
+                )
                 .on_submit(self.act(Action::SubmitConnection))
                 .padding(8)
                 .size(self.size())
@@ -2149,13 +2153,17 @@ impl<'a> Ui<'a> {
             content = content.push(
                 toggler(form.credentials.anonymous)
                     .label(self.tr_label("Guest"))
-                    .on_toggle(move |value| self.act(Action::ConnectGuest(value)))
+                    .on_toggle_maybe(
+                        (!busy).then_some(move |value| self.act(Action::ConnectGuest(value))),
+                    )
                     .text_size(self.size()),
             );
             if !form.credentials.anonymous {
                 content = content.push(
                     text_input(self.tr_label("Domain (optional)"), &form.credentials.domain)
-                        .on_input(move |value| self.act(Action::ConnectDomain(value)))
+                        .on_input_maybe(
+                            (!busy).then_some(move |value| self.act(Action::ConnectDomain(value))),
+                        )
                         .padding(8)
                         .size(self.size())
                         .font(self.design.typography.body),
@@ -2168,11 +2176,11 @@ impl<'a> Ui<'a> {
                     self.tr_label("Password (if required)"),
                     form.credentials.password.get(),
                 )
-                .on_input(move |password| {
+                .on_input_maybe((!busy).then_some(move |password| {
                     self.act(Action::ConnectPassword(crate::backend::Password::new(
                         password,
                     )))
-                })
+                }))
                 .on_submit(self.act(Action::SubmitConnection))
                 .padding(8)
                 .size(self.size())
@@ -2188,18 +2196,44 @@ impl<'a> Ui<'a> {
             content = content
                 .push(self.caption(self.tr_label("Use davs:// for an encrypted connection.")));
         }
-        let busy = self.app.network_busy();
         content = content.push(if busy {
             self.control("Cancel connection", Action::CancelConnection)
         } else {
             self.button(
-                self.body(self.tr_label("Connect")),
+                self.body(self.tr_label(if browse { "List shares" } else { "Connect" })),
                 (!form.address.trim().is_empty()).then_some(Action::SubmitConnection),
                 true,
             )
         });
         if busy {
-            content = content.push(self.caption(self.tr_label("Connecting…")));
+            content = content.push(self.caption(self.tr_label(if browse {
+                "Looking for shares…"
+            } else {
+                "Connecting…"
+            })));
+        }
+        if let Some(shares) = &form.shares {
+            if shares.is_empty() {
+                content = content.push(self.caption(self.tr_label(
+                    "No shares listed. If you know the share name, add it to the address.",
+                )));
+            } else {
+                let names = column(shares.iter().map(|name| {
+                    self.button(
+                        self.body(display_name(std::path::Path::new(name)))
+                            .width(Fill),
+                        (!busy).then(|| Action::ConnectShare(name.clone())),
+                        false,
+                    )
+                    .width(Fill)
+                    .into()
+                }))
+                .spacing(3)
+                .width(Fill);
+                content = content
+                    .push(self.caption(self.tr_label("Available shares")))
+                    .push(container(scrollable(names)).max_height(150));
+            }
         }
         if let Some(status) = &browser.status {
             content = content.push(self.body(status));

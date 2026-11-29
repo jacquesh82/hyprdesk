@@ -108,6 +108,12 @@ impl Lang {
             "Disconnect" => "Déconnecter",
             "Cancel connection" => "Annuler la connexion",
             "Connecting…" => "Connexion…",
+            "List shares" => "Lister les partages",
+            "Looking for shares…" => "Recherche des partages…",
+            "Available shares" => "Partages disponibles",
+            "No shares listed. If you know the share name, add it to the address." => {
+                "Aucun partage listé. Si vous connaissez son nom, ajoutez-le à l’adresse."
+            }
             "Mounted, local path unavailable" => {
                 "Montage actif, chemin local indisponible. Vérifiez le pont FUSE de GVfs."
             }
