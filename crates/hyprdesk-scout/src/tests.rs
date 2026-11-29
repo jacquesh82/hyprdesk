@@ -264,6 +264,53 @@ fn restore_respects_a_new_file_with_the_same_name() {
 }
 
 #[test]
+fn empty_trash_only_deletes_unchanged_items_from_its_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let stored = temp.path().join("files");
+    let info = temp.path().join("info");
+    fs::create_dir(&stored).unwrap();
+    fs::create_dir(&info).unwrap();
+    let outside = temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep"), "unchanged").unwrap();
+    symlink(&outside, stored.join("link")).unwrap();
+    fs::write(stored.join("stale"), "old").unwrap();
+    let snapshot = ["link", "stale"]
+        .into_iter()
+        .map(|name| {
+            let metadata = info.join(format!("{name}.trashinfo"));
+            fs::write(&metadata, "[Trash Info]").unwrap();
+            operations::TrashSnapshotItem::capture(trash::TrashItem {
+                id: metadata.into_os_string(),
+                name: name.into(),
+                original_parent: temp.path().into(),
+                time_deleted: 0,
+            })
+            .unwrap()
+            .unwrap()
+        })
+        .collect();
+    fs::write(stored.join("new"), "untouched").unwrap();
+    fs::rename(stored.join("stale"), stored.join("previous")).unwrap();
+    fs::write(stored.join("stale"), "replacement").unwrap();
+
+    let outcome = operations::execute(Operation::EmptyTrash(snapshot), &Cancel::default(), |_| {});
+    assert_eq!(outcome.completed, 1);
+    assert_eq!(outcome.skipped, 1);
+    assert!(outcome.undo.is_empty());
+    assert!(outcome.errors.is_empty());
+    assert!(!info.join("link.trashinfo").exists());
+    assert!(stored.join("link").symlink_metadata().is_err());
+    assert!(info.join("stale.trashinfo").exists());
+    assert_eq!(
+        fs::read_to_string(stored.join("stale")).unwrap(),
+        "replacement"
+    );
+    assert_eq!(fs::read_to_string(stored.join("new")).unwrap(), "untouched");
+    assert!(outside.join("keep").exists());
+}
+
+#[test]
 fn preview_handles_corrupt_raster_and_never_reads_link_targets() {
     let temp = tempfile::tempdir().unwrap();
     let image = temp.path().join("broken.png");

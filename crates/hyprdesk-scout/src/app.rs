@@ -59,6 +59,11 @@ pub enum Message {
     RemovableVolumes(Vec<Volume>),
     VolumeReady(window::Id, VolumeId, Result<VolumeChange, String>),
     BackupReady(window::Id, Result<Vec<PathBuf>, String>),
+    TrashSnapshot(
+        window::Id,
+        u64,
+        Result<Vec<operations::TrashSnapshotItem>, String>,
+    ),
     Begin(Request),
     Opened(window::Id, Result<Entry, String>, OpenTarget),
     RequestReady(Vec<(Place, Option<PathBuf>)>, bool, Inspection),
@@ -1002,6 +1007,33 @@ impl App {
                         }
                     }
                 }
+            }
+            Message::TrashSnapshot(id, request, result) => {
+                return self.with_browser(id, |app, browser| {
+                    let Some(Dialog::EmptyTrash {
+                        request: current,
+                        items,
+                    }) = &mut browser.dialog
+                    else {
+                        return Task::none();
+                    };
+                    if *current != request {
+                        return Task::none();
+                    }
+                    match result {
+                        Ok(snapshot) if snapshot.is_empty() => {
+                            browser.dialog = None;
+                            browser.status = Some(app.lang.get("The Trash is empty").into());
+                            return app.refresh(id, browser);
+                        }
+                        Ok(snapshot) => *items = Some(snapshot),
+                        Err(error) => {
+                            browser.dialog = None;
+                            browser.status = Some(error);
+                        }
+                    }
+                    Task::none()
+                });
             }
             Message::JobDone(id, mut outcome) => {
                 let error = outcome.errors.first().cloned();
@@ -2442,6 +2474,25 @@ impl App {
                     browser.dialog = Some(Dialog::Purge(items));
                 }
             }
+            Action::EmptyTrash => {
+                if self.emptying_trash() {
+                    return Task::none();
+                }
+                let request = self.id();
+                browser.status = None;
+                browser.dialog = Some(Dialog::EmptyTrash {
+                    request,
+                    items: None,
+                });
+                return Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(operations::trash_snapshot)
+                            .await
+                            .map_err(|error| error.to_string())?
+                    },
+                    move |result| Message::TrashSnapshot(id, request, result),
+                );
+            }
             Action::Erase => {
                 let paths = selected_paths(browser);
                 if !paths.is_empty() {
@@ -2450,6 +2501,11 @@ impl App {
             }
             Action::ConfirmPurge => match browser.dialog.take() {
                 Some(Dialog::Purge(items)) => return self.enqueue(Operation::Purge(items)),
+                Some(Dialog::EmptyTrash {
+                    items: Some(items), ..
+                }) if !self.emptying_trash() => {
+                    return self.enqueue(Operation::EmptyTrash(items));
+                }
                 Some(Dialog::Erase(paths)) => return self.enqueue(Operation::Erase(paths)),
                 _ => {}
             },
@@ -2496,6 +2552,12 @@ impl App {
 
     pub fn network_busy(&self) -> bool {
         self.network_job.is_some()
+    }
+
+    pub fn emptying_trash(&self) -> bool {
+        self.jobs
+            .iter()
+            .any(|job| job.outcome.is_none() && matches!(job.operation, Operation::EmptyTrash(_)))
     }
 
     fn backup_selection(
