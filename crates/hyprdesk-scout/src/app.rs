@@ -88,6 +88,10 @@ pub enum Inspection {
 pub enum NetworkChange {
     Mounted(Mount),
     Unmounted(String),
+    SmbShares {
+        address: String,
+        shares: Vec<String>,
+    },
 }
 
 struct NetworkJob {
@@ -863,6 +867,15 @@ impl App {
                 }
                 self.network_job = None;
                 match result {
+                    Ok(NetworkChange::SmbShares { address, shares }) => {
+                        if let Some(browser) = self.browsers.get_mut(&id)
+                            && let Some(Dialog::Connect(form)) = &mut browser.dialog
+                            && form.protocol == Protocol::Smb
+                            && form.address == address
+                        {
+                            form.shares = Some(shares);
+                        }
+                    }
                     Ok(NetworkChange::Mounted(mount)) => {
                         let path = mount.path.clone();
                         self.mounts
@@ -1758,24 +1771,32 @@ impl App {
             Action::ConnectAddress(value) => {
                 if let Some(Dialog::Connect(form)) = &mut browser.dialog {
                     form.address = value;
+                    form.shares = None;
+                    browser.status = None;
                 }
             }
             Action::ConnectPassword(value) => {
                 if let Some(Dialog::Connect(form)) = &mut browser.dialog {
                     form.credentials.password = value;
+                    form.shares = None;
                 }
             }
             Action::ConnectDomain(value) => {
                 if let Some(Dialog::Connect(form)) = &mut browser.dialog {
                     form.credentials.domain = value;
+                    form.shares = None;
                 }
             }
             Action::ConnectGuest(value) => {
                 if let Some(Dialog::Connect(form)) = &mut browser.dialog {
                     form.credentials.anonymous = value;
+                    form.shares = None;
+                    if value {
+                        form.credentials.password = Default::default();
+                    }
                 }
             }
-            Action::SubmitConnection => {
+            action @ (Action::SubmitConnection | Action::ConnectShare(_)) => {
                 let Some(Dialog::Connect(form)) = &mut browser.dialog else {
                     return Task::none();
                 };
@@ -1784,10 +1805,37 @@ impl App {
                 {
                     return Task::none();
                 }
+                if let Action::ConnectShare(share) = action {
+                    let Some(uri) = form
+                        .shares
+                        .as_ref()
+                        .filter(|shares| shares.contains(&share))
+                        .and_then(|_| network::Server::parse(form.protocol, &form.address).ok())
+                        .and_then(|server| server.smb_share_uri(&share))
+                    else {
+                        return Task::none();
+                    };
+                    form.address = uri;
+                    form.shares = None;
+                }
                 match network::Server::parse(form.protocol, &form.address) {
+                    Ok(server) if server.is_smb_root() => {
+                        browser.status = None;
+                        form.shares = None;
+                        let credentials = form.credentials.clone();
+                        let address = form.address.clone();
+                        return self.network_task(id, async move {
+                            network::list_smb_shares(&server, credentials)
+                                .await
+                                .map(|shares| NetworkChange::SmbShares { address, shares })
+                        });
+                    }
                     Ok(server) => {
                         browser.status = None;
-                        let credentials = std::mem::take(&mut form.credentials);
+                        let credentials = network::Credentials {
+                            password: std::mem::take(&mut form.credentials.password),
+                            ..form.credentials.clone()
+                        };
                         return self.network_task(id, async move {
                             network::mount(server, credentials)
                                 .await

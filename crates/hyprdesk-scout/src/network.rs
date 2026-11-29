@@ -70,11 +70,11 @@ impl Server {
             })
             .transpose()?;
         let path = decode_path(path.as_bytes())?;
-        if matches!(protocol, Protocol::Smb | Protocol::Nfs) && path.is_empty() {
+        if protocol == Protocol::Nfs && path.is_empty() {
             return Err(invalid());
         }
         let mut uri = format!("{}://{authority}", scheme.to_ascii_lowercase());
-        if !path.is_empty() || tail.ends_with('/') {
+        if !path.is_empty() || tail.ends_with('/') || protocol == Protocol::Smb {
             uri.push('/');
             uri.push_str(&encode_path(&path));
         }
@@ -86,6 +86,15 @@ impl Server {
             port,
             path,
         })
+    }
+
+    pub fn is_smb_root(&self) -> bool {
+        self.protocol == Protocol::Smb && self.path.is_empty()
+    }
+
+    pub fn smb_share_uri(&self, share: &str) -> Option<String> {
+        (self.is_smb_root() && valid_share(share))
+            .then(|| format!("{}{}", self.uri, encode_path(share.as_bytes())))
     }
 
     fn ssh_source(&self) -> OsString {
@@ -192,18 +201,24 @@ pub async fn mount(server: Server, credentials: Credentials) -> Result<Mount, St
     if server.protocol == Protocol::Sshfs {
         return mount_sshfs(server).await;
     }
+    if let Some(path) = gvfs_path(&server.uri).await {
+        return Ok(Mount {
+            server,
+            path: Some(path),
+        });
+    }
+    mount_gvfs(&server, credentials).await?;
+    let path = gvfs_path(&server.uri).await;
+    Ok(Mount { server, path })
+}
+
+async fn mount_gvfs(server: &Server, credentials: Credentials) -> Result<(), String> {
     if credentials.password.get().len() > 240
         || credentials.domain.len() > 160
         || credentials.password.get().chars().any(char::is_control)
         || credentials.domain.chars().any(char::is_control)
     {
         return Err("Invalid credentials / Identifiants invalides".into());
-    }
-    if let Some(path) = gvfs_path(&server.uri).await {
-        return Ok(Mount {
-            server,
-            path: Some(path),
-        });
     }
     let mut command = Command::new("gio");
     command.env("LC_ALL", "C").arg("mount");
@@ -216,9 +231,56 @@ pub async fn mount(server: Server, credentials: Credentials) -> Result<Mount, St
         domain: credentials.domain,
         password: credentials.password,
     });
-    backend::checked(backend::run(command, 40, 32_768, answers).await?)?;
-    let path = gvfs_path(&server.uri).await;
-    Ok(Mount { server, path })
+    backend::checked(backend::run(command, 40, 32_768, answers).await?).map(|_| ())
+}
+
+pub async fn list_smb_shares(
+    server: &Server,
+    credentials: Credentials,
+) -> Result<Vec<String>, String> {
+    if !server.is_smb_root() {
+        return Err(invalid());
+    }
+    if let Ok(shares) = read_smb_shares(&server.uri).await {
+        return Ok(shares);
+    }
+    // If another client mounted the browse location meanwhile, enumeration can still succeed.
+    let mounted = mount_gvfs(server, credentials).await;
+    read_smb_shares(&server.uri)
+        .await
+        .map_err(|error| mounted.err().unwrap_or(error))
+}
+
+async fn read_smb_shares(uri: &str) -> Result<Vec<String>, String> {
+    let mut command = Command::new("gio");
+    command
+        .env("LC_ALL", "C.UTF-8")
+        .args(["list", "--long", "--", uri]);
+    let listing = backend::checked(backend::run(command, 12, 131_072, None).await?)?;
+    let listing = std::str::from_utf8(&listing).map_err(|e| e.to_string())?;
+    Ok(parse_smb_shares(listing))
+}
+
+fn valid_share(name: &str) -> bool {
+    !name.is_empty()
+        && !matches!(name, "." | "..")
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+}
+
+pub(crate) fn parse_smb_shares(listing: &str) -> Vec<String> {
+    let mut shares: Vec<_> = listing
+        .lines()
+        .filter_map(|line| {
+            let (name, details) = line.split_once('\t')?;
+            let (_, kind) = details.split_once('\t')?;
+            (kind == "(mountable)" && valid_share(name)).then(|| name.to_owned())
+        })
+        .collect();
+    shares.sort_unstable();
+    shares.dedup();
+    shares
 }
 
 async fn gvfs_path(uri: &str) -> Option<PathBuf> {
@@ -319,6 +381,7 @@ pub struct NetworkForm {
     pub protocol: Protocol,
     pub address: String,
     pub credentials: Credentials,
+    pub shares: Option<Vec<String>>,
 }
 
 impl NetworkForm {
@@ -327,6 +390,12 @@ impl NetworkForm {
             protocol,
             address: String::new(),
             credentials: Credentials::default(),
+            shares: None,
         }
+    }
+
+    pub fn is_smb_root(&self) -> bool {
+        self.protocol == Protocol::Smb
+            && Server::parse(self.protocol, &self.address).is_ok_and(|server| server.is_smb_root())
     }
 }

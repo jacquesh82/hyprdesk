@@ -509,6 +509,36 @@ fn network_validates_protocol_and_excludes_passwords_from_uris() {
     }
 }
 
+#[test]
+fn smb_server_lists_mountable_shares_and_keeps_the_original_authority() {
+    use crate::{
+        network::{Server, parse_smb_shares},
+        plugins::Protocol,
+    };
+
+    for address in ["smb://nas.local", "smb://nas.local/"] {
+        let server = Server::parse(Protocol::Smb, address).unwrap();
+        assert!(server.is_smb_root());
+        assert_eq!(server.uri, "smb://nas.local/");
+    }
+    let server = Server::parse(Protocol::Smb, "smb://guest@[::1]:1445/").unwrap();
+    let shares = parse_smb_shares(
+        "Public\t0\t(mountable)\nÉquipe A\t0\t(mountable)\nPublic\t0\t(mountable)\nPrinter\t0\t(special)\n../private\t0\t(mountable)\n",
+    );
+    assert_eq!(shares, ["Public", "Équipe A"]);
+    assert_eq!(
+        server.smb_share_uri(&shares[1]).as_deref(),
+        Some("smb://guest@[::1]:1445/%C3%89quipe%20A")
+    );
+    assert!(server.smb_share_uri("../private").is_none());
+    assert!(
+        !Server::parse(Protocol::Smb, "smb://nas.local/Public")
+            .unwrap()
+            .is_smb_root()
+    );
+    assert!(Server::parse(Protocol::Nfs, "nfs://nas.local/").is_err());
+}
+
 #[tokio::test]
 async fn gio_auth_answers_pipe_prompts_without_requiring_echo() {
     use crate::backend::{self, Answers, Password};

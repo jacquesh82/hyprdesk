@@ -60,6 +60,8 @@ Avec le démon fourni par cette version de Hyprdesk, le dossier courant est pris
 
 Les plugins réseau s’activent indépendamment. Cliquez sur **Connecter** dans le gestionnaire ou saisissez l’adresse dans la barre de chemin avec Ctrl+L. Les montages ouverts par Scout figurent dans le gestionnaire et les chemins exposés localement apparaissent dans la barre latérale.
 
+Pour SMB, une adresse de serveur seule comme `smb://nas.local/` permet de **Lister les partages** et de choisir lequel monter. Une adresse complète comme `smb://nas.local/documents` ouvre directement le partage.
+
 | Plugin | Adresse | Dépendances Arch |
 | --- | --- | --- |
 | SMB | `smb://utilisateur@nas.local/partage` | `gvfs`, `gvfs-smb` |
