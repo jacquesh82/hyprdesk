@@ -1935,6 +1935,7 @@ impl Preview {
                         }
                         o
                     }),
+                    taille: None,
                 }
             })
         };

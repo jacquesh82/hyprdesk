@@ -274,7 +274,7 @@ impl App {
     }
 
     /// Trait entre deux groupes.
-    pub(in crate::ui) fn menu_separator(&self, ink: Ink) -> Element<'_, Msg> {
+    pub(in crate::ui) fn menu_separator<'a, N: 'a>(&self, ink: Ink) -> Element<'a, N> {
         let line = ink.fg(0.10);
         container(rule::horizontal(1).style(move |_| rule::Style {
             color: line,
@@ -288,13 +288,13 @@ impl App {
     }
 
     /// Tête d'une ligne : coche, sinon icône ; la colonne reste alignée sans.
-    pub(in crate::ui) fn menu_lead<'a>(
+    pub(in crate::ui) fn menu_lead<'a, N: 'static>(
         &self,
         ink: Ink,
         st: RowState,
         icon: Option<&str>,
         checked: bool,
-    ) -> Element<'a, Msg> {
+    ) -> Element<'a, N> {
         let tint = row_text(ink, st);
         let name = if checked {
             Some("object-select-symbolic")
@@ -302,7 +302,7 @@ impl App {
             icon
         };
         name.and_then(|n| {
-            self.icon_named(
+            self.icon_named_as(
                 n,
                 crate::ui::tokens::glyph(if checked { 14.0 } else { 16.0 }),
                 tint,
@@ -323,15 +323,15 @@ impl App {
 
     /// Ligne de menu : tête (icône), libellé, détail à droite (ou dessous
     /// s'il est long). Sans action ou indisponible : pas de survol.
-    pub(in crate::ui) fn menu_row<'a>(
+    pub(in crate::ui) fn menu_row<'a, N: Clone + 'static>(
         &'a self,
         ink: Ink,
-        lead: Element<'a, Msg>,
+        lead: Element<'a, N>,
         label: String,
         detail: Option<String>,
         st: RowState,
-        msg: Option<Msg>,
-    ) -> Element<'a, Msg> {
+        msg: Option<N>,
+    ) -> Element<'a, N> {
         let dim = ink.fg(if st.enabled { 0.65 } else { 0.3 });
         let font = self.ui_font(iced::font::Weight::Normal);
         let long = stacked(&label, detail.as_deref());
@@ -345,7 +345,7 @@ impl App {
         if st.submenu {
             label_el = label_el.width(Length::Fill);
         }
-        let body: Element<'_, Msg> = match detail {
+        let body: Element<'a, N> = match detail {
             Some(d) if long => column![
                 label_el,
                 text(d)
@@ -369,7 +369,7 @@ impl App {
             .into(),
             None => label_el.into(),
         };
-        let body: Element<'_, Msg> = if st.submenu {
+        let body: Element<'a, N> = if st.submenu {
             row![body, self.menu_chevron(ink, st)]
                 .spacing(4)
                 .align_y(Alignment::Center)
@@ -403,9 +403,13 @@ impl App {
 
     /// Chevron d'une ligne de sous-menu, à la couleur du texte de la ligne
     /// (rouge si destructive, estompé si indisponible).
-    pub(in crate::ui) fn menu_chevron<'a>(&self, ink: Ink, st: RowState) -> Element<'a, Msg> {
+    pub(in crate::ui) fn menu_chevron<'a, N: 'static>(
+        &self,
+        ink: Ink,
+        st: RowState,
+    ) -> Element<'a, N> {
         let tint = row_text(ink, st);
-        self.icon_named(CHEVRON, crate::ui::tokens::glyph(12.0), tint)
+        self.icon_named_as(CHEVRON, crate::ui::tokens::glyph(12.0), tint)
             .unwrap_or_else(|| {
                 text("›")
                     .font(self.font)
@@ -417,13 +421,13 @@ impl App {
 
     /// Lignes d'un menu construit dans le code ; `selected` : entrée choisie
     /// au clavier.
-    pub(in crate::ui) fn menu_lines<'a, M: Clone>(
+    pub(in crate::ui) fn menu_lines<'a, M: Clone, N: Clone + 'static>(
         &'a self,
         ink: Ink,
         lines: &[Line<M>],
         selected: Option<usize>,
-        wrap: impl Fn(M) -> Msg,
-    ) -> iced::widget::Column<'a, Msg> {
+        wrap: impl Fn(M) -> N,
+    ) -> iced::widget::Column<'a, N> {
         let mut col = column![].spacing(0);
         for (i, l) in lines.iter().enumerate() {
             col = col.push(match l {

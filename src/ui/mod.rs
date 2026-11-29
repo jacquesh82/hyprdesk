@@ -53,6 +53,7 @@ pub mod polkit;
 pub mod preview;
 mod problem;
 mod quicklook;
+mod quicklook_demon;
 mod screens_off;
 mod search;
 mod selectable;
@@ -4080,6 +4081,17 @@ impl App {
         size: f32,
         tint: Color,
     ) -> Option<Element<'a, Msg>> {
+        self.icon_named_as(name, size, tint)
+    }
+
+    /// [`App::icon_named`], pour une vue d'autres messages (composants : Coup
+    /// d'œil, menus communs).
+    pub(super) fn icon_named_as<'a, M: 'a>(
+        &self,
+        name: &str,
+        size: f32,
+        tint: Color,
+    ) -> Option<Element<'a, M>> {
         match self.named_icons.get(name).copied()? {
             IconImg::Vector(i) => {
                 let bare = name.strip_prefix(APP_ICON_KEY).unwrap_or(name);
@@ -6299,7 +6311,7 @@ impl App {
             Msg::Resized(id, size) => {
                 self.sizes.insert(id, size);
                 // Coup d'œil : la vidéo suit la taille de la fenêtre (MLG-437).
-                self.quicklook_resized(id);
+                self.quicklook_resized(id, size);
                 // Dialogue de fichiers élargi : le panneau d'aperçu replié par
                 // la fenêtre étroite reparaît, sur la ligne choisie (MLG-415).
                 let panel = self.filechooser_panel_follow();
@@ -6576,65 +6588,9 @@ impl App {
                 }
                 // Coup d'œil (MLG-362) : Espace ou Échap referme, Entrée ouvre,
                 // les flèches passent au fichier voisin.
+                // (touches tenues par la carte, `QuickLook::touche`).
                 if self.quicklook.as_ref().is_some_and(|q| q.win == id) {
-                    use keyboard::key::Named;
-                    // Menu « Ouvrir avec… » ouvert : ses touches d'abord ;
-                    // Échap ne referme que lui.
-                    if self
-                        .quicklook
-                        .as_ref()
-                        .is_some_and(|q| q.open_with.is_some())
-                    {
-                        let m = match key {
-                            keyboard::Key::Named(Named::Escape) => {
-                                Some(quicklook::QlMsg::OpenWithMenu)
-                            }
-                            keyboard::Key::Named(Named::ArrowDown | Named::Tab) => {
-                                Some(quicklook::QlMsg::MenuStep(true))
-                            }
-                            keyboard::Key::Named(Named::ArrowUp) => {
-                                Some(quicklook::QlMsg::MenuStep(false))
-                            }
-                            keyboard::Key::Named(Named::Enter) => {
-                                Some(quicklook::QlMsg::MenuChoose)
-                            }
-                            _ => None,
-                        };
-                        if let Some(m) = m {
-                            return self.quicklook_update(m);
-                        }
-                    }
-                    return match key {
-                        keyboard::Key::Named(Named::Escape | Named::Space) => {
-                            self.quicklook_update(quicklook::QlMsg::Close)
-                        }
-                        // Ctrl + Entrée : afficher dans le dossier (MLG-369).
-                        keyboard::Key::Named(Named::Enter) if self.mods.control() => {
-                            self.quicklook_update(quicklook::QlMsg::Reveal)
-                        }
-                        keyboard::Key::Named(Named::Enter) => {
-                            self.quicklook_update(quicklook::QlMsg::Open)
-                        }
-                        keyboard::Key::Named(Named::ArrowRight | Named::ArrowDown) => {
-                            self.quicklook_update(quicklook::QlMsg::Move(1))
-                        }
-                        keyboard::Key::Named(Named::ArrowLeft | Named::ArrowUp) => {
-                            self.quicklook_update(quicklook::QlMsg::Move(-1))
-                        }
-                        // Son ou vidéo (MLG-437) : K lit ou met en pause, M
-                        // coupe ou rend le son ; Espace reste la fermeture.
-                        keyboard::Key::Character(c)
-                            if !self.mods.control() && c.eq_ignore_ascii_case("k") =>
-                        {
-                            self.quicklook_update(quicklook::QlMsg::Bascule)
-                        }
-                        keyboard::Key::Character(c)
-                            if !self.mods.control() && c.eq_ignore_ascii_case("m") =>
-                        {
-                            self.quicklook_update(quicklook::QlMsg::Muet)
-                        }
-                        _ => Task::none(),
-                    };
+                    return self.quicklook_key(&key);
                 }
                 // Réglages d'un module sur le Panorama : sa surface tient le
                 // clavier pour son champ, qui a déjà reçu la touche ; Échap
@@ -7054,15 +7010,10 @@ impl App {
         // persistante ne réveillait plus rien d'autre, deux fois par seconde
         // indéfiniment — MLG-136).
         // Lecteur du Coup d'œil (MLG-437) : il vit tant que sa demande est là.
-        if let Some(d) = self.quicklook_lecteur() {
-            subs.push(Subscription::run_with(d, quicklook::lecteur));
-        }
-        // Image animée du Coup d'œil (MLG-362), hors mouvement réduit.
-        if self.quicklook_animating() {
-            subs.push(
-                iced::time::every(quicklook::ANIM_TICK)
-                    .map(|_| Msg::QuickLook(quicklook::QlMsg::Tick)),
-            );
+        // Image animée du Coup d'œil (MLG-362), hors mouvement réduit : la
+        // carte tient ses abonnements.
+        if let Some(s) = self.quicklook_subscription() {
+            subs.push(s);
         }
         // Panneau d'aperçu du dialogue de fichiers (MLG-415) : indicateur,
         // délai du rendu, fondu du dépli.
@@ -9620,10 +9571,14 @@ mod regression_tests {
         let win = app.quicklook.as_ref().map(|q| q.win).unwrap();
         let rendu = |app: &App| app.quicklook.as_ref().unwrap().rendus.en_cours;
         let n = rendu(&app).map(|r| r.numéro).unwrap();
-        let d = app.quicklook_lecteur().expect("lecteur demandé");
+        let d = app
+            .quicklook
+            .as_ref()
+            .and_then(|q| q.demande_lecteur())
+            .expect("lecteur demandé");
         assert_eq!(d.chemin, std::path::PathBuf::from("/f.mp4"));
         assert_eq!(d.numéro, n);
-        assert_eq!(d.boîte, app.quicklook_boîte());
+        assert_eq!(Some(d.boîte), app.quicklook_boîte());
         assert_eq!((d.volume, d.muet), (100.0, false));
         // Il retient la veille d'après le réglage `idle_video` (défaut : on)
         // et la politique du poste.
@@ -9651,7 +9606,7 @@ mod regression_tests {
         assert!(matches!(app.damage_of(&m), Damage::Only(ids) if ids == vec![win]));
         let _ = app.update_inner(m);
         assert!(rendu(&app).is_none());
-        assert!(app.quicklook_vidéo().is_some());
+        assert!(app.quicklook.as_ref().and_then(|q| q.vidéo()).is_some());
         // La fiche lue ensuite est gardée (même rendu).
         let c = quicklook::load(std::path::Path::new("/f.mp4"), None, true);
         let _ = app.update_inner(Msg::QuickLook(QlMsg::Loaded(n, Box::new(c))));
@@ -9663,12 +9618,16 @@ mod regression_tests {
             win,
             keyboard::Key::Named(keyboard::key::Named::ArrowRight),
         ));
-        let d2 = app.quicklook_lecteur().expect("lecteur du son");
+        let d2 = app
+            .quicklook
+            .as_ref()
+            .and_then(|q| q.demande_lecteur())
+            .expect("lecteur du son");
         assert_eq!(d2.chemin, std::path::PathBuf::from("/s.mp3"));
         assert_ne!(d2.numéro, n);
         assert!(!d2.veille);
         let _ = app.update_inner(ev(n, LecteurÉv::Trame(trame)));
-        assert!(app.quicklook_vidéo().is_none());
+        assert!(app.quicklook.as_ref().and_then(|q| q.vidéo()).is_none());
         // libmpv absente : dite sous l'aperçu, l'ouverture finie.
         let _ = app.update_inner(ev(
             d2.numéro,
@@ -9678,10 +9637,19 @@ mod regression_tests {
             }),
         ));
         assert!(rendu(&app).is_none());
-        assert!(app.quicklook_lecture_note().unwrap().contains("libmpv"));
+        assert!(
+            app.quicklook
+                .as_ref()
+                .and_then(|q| q.lecture_note())
+                .unwrap()
+                .contains("libmpv")
+        );
         let _ = app.update_inner(ev(d2.numéro, LecteurÉv::Arrêté(None)));
         assert!(
-            app.quicklook_lecteur().is_none(),
+            app.quicklook
+                .as_ref()
+                .and_then(|q| q.demande_lecteur())
+                .is_none(),
             "lecteur arrêté : plus d'abonnement"
         );
         // Un texte : aucun lecteur ; fermer non plus.
@@ -9689,14 +9657,29 @@ mod regression_tests {
             win,
             keyboard::Key::Named(keyboard::key::Named::ArrowRight),
         ));
-        assert!(app.quicklook_lecteur().is_none());
+        assert!(
+            app.quicklook
+                .as_ref()
+                .and_then(|q| q.demande_lecteur())
+                .is_none()
+        );
         let _ = app.update_inner(Msg::Key(
             win,
             keyboard::Key::Named(keyboard::key::Named::ArrowLeft),
         ));
-        assert!(app.quicklook_lecteur().is_some());
+        assert!(
+            app.quicklook
+                .as_ref()
+                .and_then(|q| q.demande_lecteur())
+                .is_some()
+        );
         let _ = app.update_inner(Msg::QuickLook(QlMsg::Close));
-        assert!(app.quicklook_lecteur().is_none());
+        assert!(
+            app.quicklook
+                .as_ref()
+                .and_then(|q| q.demande_lecteur())
+                .is_none()
+        );
     }
 
     /// MLG-437 : les commandes d'un son ou d'une vidéo — K et le clic sur
@@ -9712,7 +9695,12 @@ mod regression_tests {
         let paths = vec!["/f.mp4".to_string(), "/g.mkv".to_string()];
         let _ = app.update_inner(Msg::Control(control::Command::QuickLook(paths)));
         let win = app.quicklook.as_ref().map(|q| q.win).unwrap();
-        let n = app.quicklook_lecteur().unwrap().numéro;
+        let n = app
+            .quicklook
+            .as_ref()
+            .and_then(|q| q.demande_lecteur())
+            .unwrap()
+            .numéro;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let ev = |n, e| Msg::QuickLook(QlMsg::Lecteur(n, e));
         let _ = app.update_inner(ev(n, LecteurÉv::Commandes(tx)));
@@ -9724,7 +9712,7 @@ mod regression_tests {
         // Pas encore prêt : ni commandes ni barre.
         let _ = app.update_inner(k());
         assert!(reçues(&mut rx).is_empty());
-        assert!(app.quicklook_jouable().is_none());
+        assert!(app.quicklook.as_ref().and_then(|q| q.jouable()).is_none());
         let prêt = État {
             prêt: true,
             durée: Some(12.0),
@@ -9734,7 +9722,7 @@ mod regression_tests {
             ..Default::default()
         };
         let _ = app.update_inner(ev(n, LecteurÉv::État(prêt.clone())));
-        assert!(app.quicklook_jouable().is_some());
+        assert!(app.quicklook.as_ref().and_then(|q| q.jouable()).is_some());
         // K, puis le clic sur l'image.
         let _ = app.update_inner(k());
         let _ = app.update_inner(Msg::QuickLook(QlMsg::Bascule));
@@ -9747,7 +9735,7 @@ mod regression_tests {
         assert!(reçues(&mut rx).is_empty());
         let _ = app.update_inner(Msg::QuickLook(QlMsg::Aller));
         assert_eq!(reçues(&mut rx), [Commande::Position(5.0)]);
-        let l = app.quicklook_jouable().unwrap();
+        let l = app.quicklook.as_ref().and_then(|q| q.jouable()).unwrap();
         assert_eq!(
             (l.glisse, l.état.as_ref().map(|é| é.position)),
             (None, Some(5.0))
@@ -9776,9 +9764,16 @@ mod regression_tests {
             win,
             keyboard::Key::Named(keyboard::key::Named::ArrowRight),
         ));
-        let d = app.quicklook_lecteur().unwrap();
+        let d = app
+            .quicklook
+            .as_ref()
+            .and_then(|q| q.demande_lecteur())
+            .unwrap();
         assert_eq!((d.volume, d.muet), (40.0, true));
-        assert!(app.quicklook_jouable().is_none(), "pas encore prêt");
+        assert!(
+            app.quicklook.as_ref().and_then(|q| q.jouable()).is_none(),
+            "pas encore prêt"
+        );
         // Un lecteur en erreur n'a pas de commandes.
         let _ = app.update_inner(ev(
             d.numéro,
@@ -9787,7 +9782,7 @@ mod regression_tests {
                 ..prêt
             }),
         ));
-        assert!(app.quicklook_jouable().is_none());
+        assert!(app.quicklook.as_ref().and_then(|q| q.jouable()).is_none());
         // Espace ferme toujours.
         let _ = app.update_inner(Msg::Key(
             win,
@@ -9818,7 +9813,7 @@ mod regression_tests {
         assert_eq!(app.quicklook_title(win), Some(quicklook::window_title()));
         let rendu = |app: &App| app.quicklook.as_ref().unwrap().rendus.en_cours;
         let n = rendu(&app).map(|r| r.numéro).unwrap();
-        assert!(app.quicklook_animating());
+        assert!(app.quicklook.as_ref().is_some_and(|q| q.animating()));
         // L'aperçu du premier chemin arrive trop tard : jeté (rendu périmé),
         // le rendu du second reste attendu.
         let late = quicklook::load(std::path::Path::new("/a.txt"), None, true);
@@ -9832,7 +9827,7 @@ mod regression_tests {
         let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Loaded(n, Box::new(now))));
         assert!(app.quicklook.as_ref().unwrap().content.is_some());
         assert!(rendu(&app).is_none());
-        assert!(!app.quicklook_animating());
+        assert!(!app.quicklook.as_ref().is_some_and(|q| q.animating()));
         // « Ouvrir avec… » : Échap ne referme que le menu ; sans application
         // connue pour le type, une ligne grisée, que Entrée ne lance pas.
         let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::OpenWithMenu));
@@ -9911,11 +9906,11 @@ mod regression_tests {
         let o = occ(&app).expect("occupation du dossier");
         assert_eq!(o.stats.as_deref(), Some(&st));
         assert_eq!(calcul(&app), None);
-        assert!(!app.quicklook_animating());
+        assert!(!app.quicklook.as_ref().is_some_and(|q| q.animating()));
         // Rafraîchir : un calcul, un seul ; l'ancien chiffre reste montré.
         let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Rafraîchir));
         let m = calcul(&app).expect("calcul lancé");
-        assert!(app.quicklook_animating());
+        assert!(app.quicklook.as_ref().is_some_and(|q| q.animating()));
         let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Rafraîchir));
         assert_eq!(calcul(&app), Some(m));
         assert!(occ(&app).unwrap().stats.is_some());

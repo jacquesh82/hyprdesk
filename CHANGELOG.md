@@ -340,7 +340,14 @@ and this project adheres to
   `media-player` process, file categories, the rendering indicator — moves
   to `crates/hyprdesk-preview`, which depends on neither iced, nor
   iced_layershell, nor the daemon. The daemon draws from it unchanged; the
-  portal's file dialog and HyprFiles are next.
+  portal's file dialog and HyprFiles are next. Second step: the Quick Look
+  card is now a self-contained iced component (`ui::quicklook::QuickLook`:
+  its state, messages, keys, view and subscriptions; the host lends it its
+  fonts, theme, icons and menu, and does what it hands back: close and give
+  the keyboard back, show in folder, launch an application), mounted by the
+  daemon (`ui/quicklook_demon.rs`) and ready for the portal. Nothing changes
+  on screen: the Quick Look and file dialog preview scenes render
+  pixel-identical.
 - **Install and update scripts: every binary and every optional dependency,
   from one list** (MLG-442): optional dependencies now come from a single
   table, `packaging/dependances.tsv` (the feature, the package on Arch,

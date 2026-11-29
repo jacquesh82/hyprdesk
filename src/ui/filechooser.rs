@@ -2326,7 +2326,7 @@ impl App {
             .as_ref()
             .map(|c| (c, f.panel.asked.as_ref() == Some(&c.path)));
         let inside: Element<'a, Msg> = match (f.panel.rendus.indicateur(now), c) {
-            (Some(r), _) => self.quicklook_indicator(r, now, &name, fg, dim, accent),
+            (Some(r), _) => super::quicklook::indicateur(self, r, now, &name, fg, dim, accent),
             (None, _) if f.panel.asked.is_none() => container(
                 crate::i18n::text("Aucune sélection")
                     .font(self.font)
@@ -2357,7 +2357,7 @@ impl App {
                     .into()
                 };
                 let icon = || -> Element<'a, Msg> {
-                    container(self.file_icon(c, 96.0, ink, k))
+                    container(super::quicklook::file_icon(self, c, 96.0, ink, k))
                         .center(Length::Fill)
                         .into()
                 };
@@ -2496,9 +2496,11 @@ impl App {
                     // qui défilent si le panneau est trop court.
                     (Body::Dir(_), Some(o)) => scrollable(
                         column![
-                            container(self.file_icon(c, 64.0, ink, k)).center_x(Length::Fill),
+                            container(super::quicklook::file_icon(self, c, 64.0, ink, k))
+                                .center_x(Length::Fill),
                             sheet,
-                            self.dirstats_view(
+                            super::dirstats::vue(
+                                self,
                                 c,
                                 Some(o),
                                 None,

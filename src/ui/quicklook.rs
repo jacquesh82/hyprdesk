@@ -10,6 +10,15 @@
 //! reste un calque overlay au clavier exclusif : le lanceur est un voile
 //! plein écran au-dessus de toutes les fenêtres, qui la cacherait.
 //!
+//! C'est un composant iced autonome (MLG-462) : `QuickLook` tient son état,
+//! ses messages (`update`), ses touches (`touche`), sa vue (`view`) et ses
+//! abonnements (`abonnement`) ; l'hôte qui le monte (le démon par
+//! `quicklook_demon.rs`, ensuite le socle du portail) lui prête son
+//! apparence (`Apparence` : polices, thème, icônes, menu commun) et son
+//! contexte (`Contexte`), ouvre sa surface (`surface`) et fait ce qu'il lui
+//! rend (`Sortie` : fermer en rendant le clavier, afficher dans le dossier,
+//! lancer une application, résoudre des icônes).
+//!
 //! Ce qu'elle montre d'un chemin se décide dans `crate::quicklook`, et se lit
 //! hors du fil de l'interface ; un rendu qui dépasse 150 ms montre un
 //! indicateur (« Chargement… », « Conversion… »), un rendu périmé est ignoré,
@@ -32,8 +41,10 @@ use iced_layershell::reexport::{
     Anchor as LsAnchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
 };
 
+use std::convert::Infallible;
+
 use super::menu::{Item, Line};
-use super::{App, Fade, Msg, color};
+use super::{Fade, color};
 
 pub const NAMESPACE: &str = "hyprdesk-quicklook";
 const WIDTH: f32 = 820.0;
@@ -76,6 +87,9 @@ pub struct QuickLook {
     pub média: Média,
     /// Un dossier : son occupation (MLG-417), du cache puis du calcul.
     pub occupation: Option<super::dirstats::Occupation>,
+    /// Taille de la fenêtre, dite par l'hôte à chaque changement
+    /// ([`QuickLook::redimensionner`]) ; inconnue : celle de l'ouverture.
+    pub taille: Option<(f32, f32)>,
 }
 
 /// Sons et vidéos du Coup d'œil (MLG-437) : le lecteur du fichier montré,
@@ -440,19 +454,19 @@ pub fn boîte_de(fenêtre: (f32, f32), échelle: f32) -> (u32, u32) {
 /// Le lecteur d'une demande (abonnement, MLG-437) : `hyprdesk media-player`
 /// lancé, ses trames et son état relayés, ses commandes transmises. Tué
 /// (`kill_on_drop`) quand l'abonnement tombe : fermeture, autre fichier.
-pub fn lecteur(d: &Demande) -> impl iced::futures::Stream<Item = Msg> + use<> {
+pub fn lecteur(d: &Demande) -> impl iced::futures::Stream<Item = QlMsg> + use<> {
     // Le binaire en cours, même remplacé depuis (mise à jour).
     lecteur_par(PathBuf::from("/proc/self/exe"), d.clone())
 }
 
 /// [`lecteur`], par le programme donné (essai : le binaire construit).
-fn lecteur_par(programme: PathBuf, d: Demande) -> impl iced::futures::Stream<Item = Msg> {
+fn lecteur_par(programme: PathBuf, d: Demande) -> impl iced::futures::Stream<Item = QlMsg> {
     iced::stream::channel(
         4,
-        async move |mut tx: iced::futures::channel::mpsc::Sender<Msg>| {
+        async move |mut tx: iced::futures::channel::mpsc::Sender<QlMsg>| {
             use iced::futures::SinkExt;
             let n = d.numéro;
-            let ev = move |e: LecteurÉv| Msg::QuickLook(QlMsg::Lecteur(n, e));
+            let ev = move |e: LecteurÉv| QlMsg::Lecteur(n, e);
             let args = mp::arguments(&mp::Options {
                 fichier: d.chemin.clone(),
                 boîte: d.boîte,
@@ -533,40 +547,93 @@ pub fn frame_at(delays: &[Duration], elapsed: Duration) -> usize {
     delays.len() - 1
 }
 
-impl App {
-    /// `hyprdesk quicklook <chemin>…` : ouvre la carte sur le premier chemin
-    /// (les autres sont ses voisins), ou la reprend s'il y en a une : la
-    /// fenêtre garde alors sa taille et sa place. Le commutateur et « Forcer
-    /// à quitter » se referment. `ancre` : sur quoi centrer la fenêtre.
-    pub(super) fn quicklook_open(
-        &mut self,
-        paths: Vec<PathBuf>,
-        index: usize,
-        ancre: crate::portal_fenetre::Ancre,
-    ) -> Task<Msg> {
-        if paths.is_empty() {
-            return Task::none();
-        }
-        let index = index.min(paths.len() - 1);
-        if let Some(q) = self.quicklook.as_mut() {
-            if q.paths == paths && q.index == index {
-                return Task::none();
-            }
-            q.paths = paths;
-            q.index = index;
-            q.open_with = None;
-            q.source = false;
-            return self.quicklook_load();
-        }
-        let win = Id::unique();
+/// Ce que l'hôte du Coup d'œil (démon, socle du portail) lui prête pour
+/// dessiner : polices, jetons du thème, icônes nommées et le menu commun.
+pub trait Apparence {
+    /// Police du texte courant.
+    fn police(&self) -> Font;
+    /// Police des titres.
+    fn police_titre(&self) -> Font;
+    /// Le thème en place : couleurs, matière.
+    fn thème(&self) -> &crate::config::Theme;
+    /// Une icône nommée que l'hôte a résolue (`Sortie::Icônes`), teintée si
+    /// elle est symbolique ; aucune si elle manque.
+    fn icône(&self, nom: &str, taille: f32, teinte: Color)
+    -> Option<Element<'static, Infallible>>;
+    /// Les lignes d'un menu (« Ouvrir avec… »), l'entrée `choisie` au
+    /// clavier, à l'opacité `alpha`.
+    fn menu<'a>(
+        &'a self,
+        lignes: &[Line<QlMsg>],
+        choisie: Option<usize>,
+        alpha: f32,
+    ) -> Element<'a, QlMsg>;
+}
+
+/// Une icône nommée de l'hôte, pour une vue de messages `M`.
+fn icône_de<'a, M: 'static>(
+    look: &dyn Apparence,
+    nom: &str,
+    taille: f32,
+    teinte: Color,
+) -> Option<Element<'a, M>> {
+    look.icône(nom, taille, teinte)
+        .map(|e| e.map(|n: Infallible| match n {}))
+}
+
+/// Ce que l'hôte dit au Coup d'œil pour décider : thème d'icônes, les
+/// applications installées (« Ouvrir avec… »), l'échelle des écrans et la
+/// politique de veille.
+pub struct Contexte<'a> {
+    pub icon_theme: Option<&'a str>,
+    pub apps: &'a [crate::launch::AppInfo],
+    /// La plus haute échelle des écrans : une vidéo reste nette sur un écran
+    /// HiDPI.
+    pub échelle: f32,
+    /// Une vidéo qui joue retient la veille
+    /// (`idle_video::coup_d_oeil_retient`).
+    pub veille: bool,
+}
+
+/// Ce que l'hôte fait pour le Coup d'œil après un message : ce qui touche à
+/// ses surfaces, à son clavier et à ses applications.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sortie {
+    /// Fermer la carte : sa surface, le clavier rendu à qui l'avait.
+    Fermer,
+    /// Fermer, puis montrer ce chemin dans le gestionnaire de fichiers.
+    Révéler(PathBuf),
+    /// Lancer cette commande (`Exec` d'une application, avec le fichier).
+    Lancer(String),
+    /// Résoudre ces icônes (menu « Ouvrir avec… »).
+    Icônes(Vec<String>),
+}
+
+/// La surface où le Coup d'œil se dessine.
+pub enum Surface {
+    /// Une vraie fenêtre de la classe des dialogues (MLG-435).
+    Fenêtre(iced_layershell::actions::IcedXdgWindowSettings),
+    /// Un calque overlay au clavier exclusif (depuis le lanceur).
+    Calque(NewLayerShellSettings),
+}
+
+/// La plus haute échelle d'une liste d'échelles d'écran (1 sans écran).
+pub fn plus_haute_échelle(échelles: impl Iterator<Item = f32>) -> f32 {
+    échelles
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .fold(1.0_f32, f32::max)
+}
+
+impl QuickLook {
+    /// Une carte sur `paths[index]` (les autres sont ses voisins) ;
+    /// `fenetre` : vraie fenêtre, sinon calque. Rien n'est lu : voir
+    /// [`QuickLook::charger`].
+    pub fn nouveau(paths: Vec<PathBuf>, index: usize, fenetre: bool) -> Self {
         let now = Instant::now();
-        // Depuis le lanceur, un calque : son voile plein écran, au-dessus de
-        // toutes les fenêtres et au clavier exclusif, cacherait une fenêtre.
-        let fenetre = self.search.is_none();
-        self.quicklook = Some(QuickLook {
-            win,
+        QuickLook {
+            win: Id::unique(),
+            index: index.min(paths.len().saturating_sub(1)),
             paths,
-            index,
             content: None,
             opening: Fade {
                 from: 0.0,
@@ -581,11 +648,15 @@ impl App {
             source: false,
             média: Média::default(),
             occupation: None,
-        });
-        if fenetre {
-            // Une vraie fenêtre (MLG-435) : la règle des dialogues la fait
-            // flotter, centrée sur l'écran actif ; `placer` la centre sur son
-            // ancre et lui donne le clavier. Hyprland la déplace.
+            taille: None,
+        }
+    }
+
+    /// La surface à ouvrir pour la carte. En fenêtre (MLG-435), la règle des
+    /// dialogues la fait flotter, centrée sur l'écran actif ; `placer` la
+    /// centre sur son `ancre` et lui donne le clavier. Hyprland la déplace.
+    pub fn surface(&self, ancre: crate::portal_fenetre::Ancre) -> Surface {
+        if self.fenetre {
             let titre = window_title();
             let taille = (WIDTH as u32, HEIGHT as u32);
             let settings = crate::portal_fenetre::réglages(
@@ -599,63 +670,70 @@ impl App {
                     crate::portal_fenetre::placer(&titre, taille, &ancre);
                 });
             }
-            return Task::batch([
-                self.close_switcher(),
-                self.close_force_quit(),
-                Task::done(Msg::NewBaseWindow { settings, id: win }),
-                self.sync_modes(),
-                self.quicklook_load(),
-            ]);
+            return Surface::Fenêtre(settings);
         }
         let _ = ancre;
-        Task::batch([
-            self.close_switcher(),
-            self.close_force_quit(),
-            Task::done(Msg::NewLayerShell {
-                settings: NewLayerShellSettings {
-                    size: Some((
-                        (WIDTH + 2.0 * SHADOW) as u32,
-                        (HEIGHT + 2.0 * SHADOW) as u32,
-                    )),
-                    layer: Layer::Overlay,
-                    anchor: LsAnchor::empty(),
-                    exclusive_zone: Some(-1),
-                    keyboard_interactivity: KeyboardInteractivity::Exclusive,
-                    output_option: OutputOption::Active,
-                    namespace: Some(NAMESPACE.into()),
-                    ..Default::default()
-                },
-                id: win,
-            }),
-            self.quicklook_load(),
-        ])
+        Surface::Calque(NewLayerShellSettings {
+            size: Some((
+                (WIDTH + 2.0 * SHADOW) as u32,
+                (HEIGHT + 2.0 * SHADOW) as u32,
+            )),
+            layer: Layer::Overlay,
+            anchor: LsAnchor::empty(),
+            exclusive_zone: Some(-1),
+            keyboard_interactivity: KeyboardInteractivity::Exclusive,
+            output_option: OutputOption::Active,
+            namespace: Some(NAMESPACE.into()),
+            ..Default::default()
+        })
+    }
+
+    /// La carte ouverte passe à d'autres chemins : la fenêtre garde sa taille
+    /// et sa place. Rien si ce sont les mêmes.
+    pub fn reprendre(&mut self, paths: Vec<PathBuf>, index: usize, ctx: &Contexte) -> Task<QlMsg> {
+        if paths.is_empty() {
+            return Task::none();
+        }
+        let index = index.min(paths.len() - 1);
+        if self.paths == paths && self.index == index {
+            return Task::none();
+        }
+        self.paths = paths;
+        self.index = index;
+        self.open_with = None;
+        self.source = false;
+        self.charger(ctx)
+    }
+
+    /// Fermeture : une conversion en cours est abandonnée, son outil tué.
+    /// Rend la surface, que l'hôte ferme (ou qui l'est déjà).
+    pub fn fermer(self) -> Id {
+        nouvelle_génération();
+        self.win
     }
 
     /// Lit l'aperçu du chemin choisi, hors du fil de l'interface. Un rendu
     /// numéroté commence (le précédent devient périmé) : l'indicateur paraît
     /// s'il dure.
-    fn quicklook_load(&mut self) -> Task<Msg> {
-        let Some(q) = self.quicklook.as_mut() else {
-            return Task::none();
-        };
-        let Some(path) = q.paths.get(q.index).cloned() else {
+    pub fn charger(&mut self, ctx: &Contexte) -> Task<QlMsg> {
+        let Some(path) = self.paths.get(self.index).cloned() else {
             return Task::none();
         };
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let n = q.rendus.commence(ql::Étape::de(&name), Instant::now());
+        let n = self.rendus.commence(ql::Étape::de(&name), Instant::now());
         // Un son ou une vidéo (d'après le nom) : son lecteur part tout de
         // suite, à côté de la vignette ; celui d'avant s'arrête (MLG-437).
-        q.média.lecture = None;
+        self.média.lecture = None;
         // L'occupation du dossier d'avant : son calcul est abandonné avec la
         // génération (MLG-417).
-        q.occupation = None;
+        self.occupation = None;
         if ql::se_lit(&name) {
-            self.quicklook_play(n, path.clone());
+            self.play(n, path.clone(), ctx);
         }
-        let theme = self.cfg.general.icon_theme.clone();
+        let theme = ctx.icon_theme.map(str::to_owned);
         let still = crate::ui::tokens::motion().reduced;
         let g = nouvelle_génération();
         let garder = move || GÉNÉRATION.load(std::sync::atomic::Ordering::SeqCst) == g;
@@ -667,18 +745,16 @@ impl App {
                 .await
                 .ok()
             },
-            move |c| match c {
-                Some(c) => Msg::QuickLook(QlMsg::Loaded(n, Box::new(c))),
-                None => Msg::Noop,
-            },
+            move |c| c.map(|c| QlMsg::Loaded(n, Box::new(c))),
         )
+        .and_then(Task::done)
     }
 
     /// Calcule l'occupation du dossier montré (MLG-417), hors du fil de
     /// l'interface, gardée ensuite en cache ; abandonnée avec la génération
     /// (autre fichier, fermeture). Rien s'il en court déjà un.
-    fn quicklook_occupation(&mut self) -> Task<Msg> {
-        let Some(o) = self.quicklook.as_mut().and_then(|q| q.occupation.as_mut()) else {
+    fn occupation(&mut self) -> Task<QlMsg> {
+        let Some(o) = self.occupation.as_mut() else {
             return Task::none();
         };
         let Some(n) = o.commence(Instant::now()) else {
@@ -689,102 +765,19 @@ impl App {
             o.root.clone(),
             n,
             move || GÉNÉRATION.load(std::sync::atomic::Ordering::SeqCst) == g,
-            |n, st| Msg::QuickLook(QlMsg::Occupation(n, st)),
+            QlMsg::Occupation,
         )
     }
 
-    /// Afficher dans le dossier (MLG-369) : le gestionnaire de fichiers
-    /// choisi ouvre le dossier de `path`, le fichier sélectionné ; l'échec
-    /// est montré.
-    pub(super) fn reveal_path(&self, path: PathBuf) -> Task<Msg> {
-        let apps = self.cfg.general.apps.clone();
-        Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || crate::filemanager::reveal(&apps, &path))
-                    .await
-                    .unwrap_or(Err("tâche interrompue".into()))
-            },
-            |r| {
-                if let Err(e) = r {
-                    tracing::warn!("{}", crate::tr!("afficher dans le dossier : {e}", e = e));
-                    crate::hypr::notify(
-                        0,
-                        8000,
-                        &crate::tr!("Affichage dans le dossier impossible : {e}", e = e),
-                    );
-                }
-                Msg::Noop
-            },
-        )
-    }
-
-    pub(super) fn close_quicklook(&mut self) -> Task<Msg> {
-        let was_window = self.quicklook.as_ref().is_some_and(|q| q.fenetre);
-        let close = self.close_quicklook_surface();
-        if was_window {
-            // Le bureau levé reprend son clavier exclusif, s'il l'avait.
-            Task::batch([close, self.sync_modes()])
-        } else {
-            close
-        }
-    }
-
-    /// La surface du Coup d'œil est fermée (par Hyprland pour la fenêtre) :
-    /// la suite de `close_quicklook`, sans fermer de nouveau la surface.
-    pub(super) fn quicklook_closed(&mut self) -> Task<Msg> {
-        let Some(q) = self.quicklook.take() else {
-            return Task::none();
-        };
-        nouvelle_génération();
-        if !q.fenetre {
-            return Task::none();
-        }
-        if let Some(titre) = self
-            .filechooser
-            .as_ref()
-            .map(|f| super::filechooser::window_title(&f.req))
-            .filter(|_| !cfg!(test))
-        {
-            std::thread::spawn(move || crate::portal_fenetre::focaliser(&titre));
-        }
-        self.sync_modes()
-    }
-
-    fn close_quicklook_surface(&mut self) -> Task<Msg> {
-        // Une conversion en cours est abandonnée, son outil tué.
-        nouvelle_génération();
-        match self.quicklook.take() {
-            // La recherche de `:f` reprend la saisie là où elle était.
-            Some(q) if self.search.is_some() => Task::batch([
-                iced::window::close(q.win),
-                iced::widget::operation::focus(super::search::INPUT_ID),
-            ]),
-            // Ouvert depuis le dialogue de fichiers (MLG-380) : sa fenêtre
-            // reprend le clavier de Hyprland (MLG-434 : sinon il va à la
-            // fenêtre sous la souris), son champ celui de la carte.
-            Some(q) if self.filechooser.is_some() => {
-                if let Some(titre) = self
-                    .filechooser
-                    .as_ref()
-                    .map(|f| super::filechooser::window_title(&f.req))
-                    .filter(|_| !cfg!(test))
-                {
-                    std::thread::spawn(move || crate::portal_fenetre::focaliser(&titre));
-                }
-                Task::batch([
-                    iced::window::close(q.win),
-                    iced::widget::operation::focus(super::filechooser::INPUT_ID),
-                ])
-            }
-            Some(q) => iced::window::close(q.win),
-            None => Task::none(),
-        }
+    /// Le chemin montré.
+    pub fn chemin(&self) -> Option<&PathBuf> {
+        self.paths.get(self.index)
     }
 
     /// Lignes du menu « Ouvrir avec… » : les applications du type,
     /// l'application par défaut en tête ; aucune : une ligne grisée.
-    pub(super) fn quicklook_open_with_lines(&self) -> Vec<Line<QlMsg>> {
-        let Some(c) = self.quicklook.as_ref().and_then(|q| q.content.as_ref()) else {
+    pub fn open_with_lines(&self, apps: &[crate::launch::AppInfo]) -> Vec<Line<QlMsg>> {
+        let Some(c) = self.content.as_ref() else {
             return Vec::new();
         };
         let mime = match (&c.mime, c.kind) {
@@ -792,7 +785,7 @@ impl App {
             (None, Kind::Dir) => "inode/directory",
             (None, _) => "application/octet-stream",
         };
-        let apps = ql::apps_for(mime, &self.apps, c.default_app.as_deref());
+        let apps = ql::apps_for(mime, apps, c.default_app.as_deref());
         if apps.is_empty() {
             return vec![
                 Item::new(
@@ -820,35 +813,30 @@ impl App {
 
     /// Une image animée est montrée, mouvement non réduit, ou un rendu est
     /// en cours (seuil et animation de l'indicateur, délai) : l'horloge tourne.
-    pub(super) fn quicklook_animating(&self) -> bool {
-        let Some(q) = self.quicklook.as_ref() else {
-            return false;
-        };
-        q.rendus.en_cours.is_some()
-            || q.occupation
+    pub fn animating(&self) -> bool {
+        self.rendus.en_cours.is_some()
+            || self
+                .occupation
                 .as_ref()
                 .is_some_and(|o| o.calcul.en_cours.is_some())
-            || (matches!(q.content.as_ref().map(|c| &c.body), Some(Body::Frames(_)))
-                && !crate::ui::tokens::motion().reduced)
+            || (matches!(
+                self.content.as_ref().map(|c| &c.body),
+                Some(Body::Frames(_))
+            ) && !crate::ui::tokens::motion().reduced)
     }
 
     /// Le lecteur du rendu `numéro` pour `chemin` (MLG-437) : sa demande
     /// entre dans les abonnements, qui le lancent.
-    fn quicklook_play(&mut self, numéro: u64, chemin: PathBuf) {
-        let boîte = self.quicklook_boîte();
-        let veille =
-            crate::idle_video::coup_d_oeil_retient(&self.cfg.general.idle, crate::policy::get());
-        let Some(q) = self.quicklook.as_mut() else {
-            return;
-        };
-        q.média.lecture = Some(Lecture {
+    fn play(&mut self, numéro: u64, chemin: PathBuf, ctx: &Contexte) {
+        let boîte = self.boîte(ctx.échelle);
+        self.média.lecture = Some(Lecture {
             demande: Demande {
                 chemin,
                 numéro,
                 boîte,
-                volume: q.média.volume,
-                muet: q.média.muet,
-                veille,
+                volume: self.média.volume,
+                muet: self.média.muet,
+                veille: ctx.veille,
             },
             commandes: None,
             état: None,
@@ -860,11 +848,10 @@ impl App {
 
     /// Le lecteur du fichier montré, s'il lit (prêt, sans erreur) : ses
     /// commandes se montrent et répondent (MLG-437).
-    pub(super) fn quicklook_jouable(&self) -> Option<&Lecture> {
-        let q = self.quicklook.as_ref()?;
-        let l = q.média.lecture.as_ref()?;
+    pub fn jouable(&self) -> Option<&Lecture> {
+        let l = self.média.lecture.as_ref()?;
         let é = l.état.as_ref()?;
-        (q.paths.get(q.index) == Some(&l.demande.chemin)
+        (self.paths.get(self.index) == Some(&l.demande.chemin)
             && !l.arrêté
             && é.prêt
             && é.erreur.is_none()
@@ -874,14 +861,11 @@ impl App {
 
     /// Commandes de lecture (MLG-437) : vers le lecteur du fichier montré,
     /// s'il lit ; volume et muet gardés pour le fichier suivant.
-    fn quicklook_commande(&mut self, m: QlMsg) {
-        if self.quicklook_jouable().is_none() {
+    fn commande(&mut self, m: QlMsg) {
+        if self.jouable().is_none() {
             return;
         }
-        let Some(q) = self.quicklook.as_mut() else {
-            return;
-        };
-        let média = &mut q.média;
+        let média = &mut self.média;
         let Some(l) = média.lecture.as_mut() else {
             return;
         };
@@ -919,36 +903,21 @@ impl App {
         }
     }
 
-    /// Place laissée à l'image, en pixels de l'écran (la plus haute échelle
-    /// des écrans : une vidéo reste nette sur un écran HiDPI).
-    pub(super) fn quicklook_boîte(&self) -> (u32, u32) {
+    /// Place laissée à l'image, en pixels de l'écran, à l'échelle `échelle`
+    /// (la plus haute des écrans : une vidéo reste nette sur un écran HiDPI).
+    pub fn boîte(&self, échelle: f32) -> (u32, u32) {
         let fenêtre = self
-            .quicklook
-            .as_ref()
-            .filter(|q| q.fenetre)
-            .and_then(|q| self.sizes.get(&q.win))
-            .map(|s| (s.width, s.height))
+            .taille
+            .filter(|_| self.fenetre)
             .unwrap_or((WIDTH, HEIGHT));
-        let échelle = self
-            .monitors
-            .iter()
-            .map(|m| m.scale)
-            .filter(|s| s.is_finite() && *s > 0.0)
-            .fold(1.0_f32, f32::max);
         boîte_de(fenêtre, échelle)
     }
 
     /// La fenêtre du Coup d'œil a changé de taille : la trame suit.
-    pub(super) fn quicklook_resized(&mut self, id: Id) {
-        if self.quicklook.as_ref().is_none_or(|q| q.win != id) {
-            return;
-        }
-        let boîte = self.quicklook_boîte();
-        if let Some(l) = self
-            .quicklook
-            .as_mut()
-            .and_then(|q| q.média.lecture.as_mut())
-        {
+    pub fn redimensionner(&mut self, taille: (f32, f32), échelle: f32) {
+        self.taille = Some(taille);
+        let boîte = self.boîte(échelle);
+        if let Some(l) = self.média.lecture.as_mut() {
             l.demande.boîte = boîte;
             l.envoie(mp::Commande::Boîte(boîte.0, boîte.1));
         }
@@ -956,10 +925,8 @@ impl App {
 
     /// La demande du lecteur en cours, pour les abonnements : il vit tant
     /// qu'elle y est.
-    pub(super) fn quicklook_lecteur(&self) -> Option<Demande> {
-        self.quicklook
-            .as_ref()?
-            .média
+    pub fn demande_lecteur(&self) -> Option<Demande> {
+        self.média
             .lecture
             .as_ref()
             .filter(|l| !l.arrêté)
@@ -968,12 +935,14 @@ impl App {
 
     /// Ce que dit le lecteur du rendu `n` ; celui d'un autre rendu est
     /// périmé (son abonnement est déjà tombé).
-    fn quicklook_lecteur_év(&mut self, n: u64, év: LecteurÉv) {
-        let boîte = self.quicklook_boîte();
-        let Some(q) = self.quicklook.as_mut() else {
-            return;
-        };
-        let Some(l) = q.média.lecture.as_mut().filter(|l| l.demande.numéro == n) else {
+    fn lecteur_év(&mut self, n: u64, év: LecteurÉv, ctx: &Contexte) {
+        let boîte = self.boîte(ctx.échelle);
+        let Some(l) = self
+            .média
+            .lecture
+            .as_mut()
+            .filter(|l| l.demande.numéro == n)
+        else {
             return;
         };
         match év {
@@ -988,13 +957,13 @@ impl App {
             LecteurÉv::Trame(t) => {
                 // La première image finit l'ouverture (l'indicateur).
                 l.trame = Some(t);
-                q.rendus.termine(n);
+                self.rendus.termine(n);
             }
             LecteurÉv::État(é) => {
                 // Un son sans image est ouvert dès qu'il est prêt ; un échec
                 // finit l'ouverture aussi.
                 if (é.prêt && é.image.is_none()) || é.erreur.is_some() || é.sans_libmpv {
-                    q.rendus.termine(n);
+                    self.rendus.termine(n);
                 }
                 l.état = Some(é);
             }
@@ -1004,35 +973,28 @@ impl App {
                     l.état.get_or_insert_with(Default::default).erreur = Some(r);
                 }
                 l.arrêté = true;
-                q.rendus.termine(n);
+                self.rendus.termine(n);
             }
         }
     }
 
     /// L'image de la vidéo qui joue, pour le chemin montré (pas une
     /// pochette : un son garde sa présentation).
-    pub(super) fn quicklook_vidéo(&self) -> Option<&crate::video::Tiles> {
-        let q = self.quicklook.as_ref()?;
-        let l = q.média.lecture.as_ref()?;
+    pub fn vidéo(&self) -> Option<&crate::video::Tiles> {
+        let l = self.média.lecture.as_ref()?;
         let son = l.état.as_ref().is_some_and(|é| é.pochette)
-            || q.content
+            || self
+                .content
                 .as_ref()
                 .is_some_and(|c| c.path == l.demande.chemin && c.kind == Kind::Audio);
-        (q.paths.get(q.index) == Some(&l.demande.chemin) && !son)
+        (self.paths.get(self.index) == Some(&l.demande.chemin) && !son)
             .then_some(l.trame.as_ref())
             .flatten()
     }
 
     /// Ce qui manque à la lecture, dit sous l'aperçu.
-    pub(super) fn quicklook_lecture_note(&self) -> Option<String> {
-        let é = self
-            .quicklook
-            .as_ref()?
-            .média
-            .lecture
-            .as_ref()?
-            .état
-            .as_ref()?;
+    pub fn lecture_note(&self) -> Option<String> {
+        let é = self.média.lecture.as_ref()?.état.as_ref()?;
         if é.sans_libmpv {
             return Some(
                 crate::i18n::tr("Lecture indisponible : installer mpv (libmpv).").to_string(),
@@ -1043,190 +1005,193 @@ impl App {
             .map(|e| crate::tr!("Lecture impossible : {e}", e = e))
     }
 
-    /// Titre de la fenêtre du Coup d'œil (aucun pour les autres surfaces).
-    pub(in crate::ui) fn quicklook_title(&self, id: Id) -> Option<String> {
-        self.quicklook
-            .as_ref()
-            .filter(|q| q.win == id && q.fenetre)
-            .map(|_| window_title())
+    /// Les touches de la carte (MLG-362) : Espace ou Échap referme, Entrée
+    /// ouvre (Ctrl + Entrée : afficher dans le dossier, MLG-369), les
+    /// flèches passent au fichier voisin ; K lit ou met en pause, M coupe ou
+    /// rend le son (MLG-437). Menu « Ouvrir avec… » ouvert : ses touches
+    /// d'abord, Échap ne referme que lui.
+    pub fn touche(&self, key: &iced::keyboard::Key, ctrl: bool) -> Option<QlMsg> {
+        use iced::keyboard::Key;
+        use iced::keyboard::key::Named;
+        if self.open_with.is_some() {
+            let m = match key {
+                Key::Named(Named::Escape) => Some(QlMsg::OpenWithMenu),
+                Key::Named(Named::ArrowDown | Named::Tab) => Some(QlMsg::MenuStep(true)),
+                Key::Named(Named::ArrowUp) => Some(QlMsg::MenuStep(false)),
+                Key::Named(Named::Enter) => Some(QlMsg::MenuChoose),
+                _ => None,
+            };
+            if m.is_some() {
+                return m;
+            }
+        }
+        match key {
+            Key::Named(Named::Escape | Named::Space) => Some(QlMsg::Close),
+            Key::Named(Named::Enter) if ctrl => Some(QlMsg::Reveal),
+            Key::Named(Named::Enter) => Some(QlMsg::Open),
+            Key::Named(Named::ArrowRight | Named::ArrowDown) => Some(QlMsg::Move(1)),
+            Key::Named(Named::ArrowLeft | Named::ArrowUp) => Some(QlMsg::Move(-1)),
+            // Espace reste la fermeture.
+            Key::Character(c) if !ctrl && c.eq_ignore_ascii_case("k") => Some(QlMsg::Bascule),
+            Key::Character(c) if !ctrl && c.eq_ignore_ascii_case("m") => Some(QlMsg::Muet),
+            _ => None,
+        }
     }
 
-    pub(super) fn quicklook_update(&mut self, m: QlMsg) -> Task<Msg> {
+    /// Abonnements de la carte : le lecteur (MLG-437), qui vit tant que sa
+    /// demande est là ; l'horloge d'une image animée (MLG-362) et de
+    /// l'indicateur, hors mouvement réduit.
+    pub fn abonnement(&self) -> iced::Subscription<QlMsg> {
+        let mut subs = Vec::new();
+        if let Some(d) = self.demande_lecteur() {
+            subs.push(iced::Subscription::run_with(d, lecteur));
+        }
+        if self.animating() {
+            subs.push(iced::time::every(ANIM_TICK).map(|_| QlMsg::Tick));
+        }
+        iced::Subscription::batch(subs)
+    }
+
+    /// Un message de la carte : ce qu'elle fait elle-même (tâche), et ce que
+    /// l'hôte doit faire pour elle ([`Sortie`]).
+    pub fn update(&mut self, m: QlMsg, ctx: &Contexte) -> (Task<QlMsg>, Option<Sortie>) {
+        let rien = (Task::none(), None);
         match m {
             QlMsg::Loaded(n, c) => {
                 // Un rendu périmé (autre fichier, abandonné) est ignoré ; celui
                 // dont le lecteur a déjà montré une image reste attendu.
-                if let Some(q) = self.quicklook.as_mut()
-                    && (q.rendus.termine(n)
-                        || q.média
-                            .lecture
-                            .as_ref()
-                            .is_some_and(|l| l.demande.numéro == n))
-                    && q.paths.get(q.index) == Some(&c.path)
+                if (self.rendus.termine(n)
+                    || self
+                        .média
+                        .lecture
+                        .as_ref()
+                        .is_some_and(|l| l.demande.numéro == n))
+                    && self.paths.get(self.index) == Some(&c.path)
                 {
                     // Un son ou une vidéo que le nom ne disait pas : le type
                     // lu le dit.
                     let lire =
-                        matches!(c.kind, Kind::Video | Kind::Audio) && q.média.lecture.is_none();
+                        matches!(c.kind, Kind::Video | Kind::Audio) && self.média.lecture.is_none();
                     let path = c.path.clone();
                     let mut c = *c;
                     // Un dossier : son occupation gardée, montrée tout de
                     // suite ; calculée si elle manque ou est périmée (MLG-417).
                     let dossier = matches!(c.body, Body::Dir(_));
                     if dossier {
-                        q.occupation = Some(super::dirstats::Occupation::de(
+                        self.occupation = Some(super::dirstats::Occupation::de(
                             path.clone(),
                             c.gardé.take(),
                         ));
                     }
-                    q.content = Some(c);
-                    q.anim_start = Instant::now();
+                    self.content = Some(c);
+                    self.anim_start = Instant::now();
                     if lire {
-                        self.quicklook_play(n, path);
+                        self.play(n, path, ctx);
                     }
-                    if dossier
-                        && self
-                            .quicklook
-                            .as_ref()
-                            .and_then(|q| q.occupation.as_ref())
-                            .is_some_and(|o| o.à_calculer())
-                    {
-                        return self.quicklook_occupation();
+                    if dossier && self.occupation.as_ref().is_some_and(|o| o.à_calculer()) {
+                        return (self.occupation(), None);
                     }
                 }
-                Task::none()
+                rien
             }
             QlMsg::Occupation(n, st) => {
-                if let Some(o) = self.quicklook.as_mut().and_then(|q| q.occupation.as_mut()) {
+                if let Some(o) = self.occupation.as_mut() {
                     o.reçoit(n, st);
                 }
-                Task::none()
+                rien
             }
-            QlMsg::Rafraîchir => self.quicklook_occupation(),
+            QlMsg::Rafraîchir => (self.occupation(), None),
             QlMsg::Lecteur(n, év) => {
-                self.quicklook_lecteur_év(n, év);
-                Task::none()
+                self.lecteur_év(n, év, ctx);
+                rien
             }
             m @ (QlMsg::Bascule
             | QlMsg::Glisse(_)
             | QlMsg::Aller
             | QlMsg::Volume(_)
             | QlMsg::Muet) => {
-                self.quicklook_commande(m);
-                Task::none()
+                self.commande(m);
+                rien
             }
             QlMsg::Move(d) => {
-                let Some(q) = self.quicklook.as_mut() else {
-                    return Task::none();
-                };
-                let to = ql::neighbor(q.paths.len(), q.index, d);
-                if to == q.index {
-                    return Task::none();
+                let to = ql::neighbor(self.paths.len(), self.index, d);
+                if to == self.index {
+                    return rien;
                 }
-                q.index = to;
-                q.open_with = None;
-                q.source = false;
-                self.quicklook_load()
+                self.index = to;
+                self.open_with = None;
+                self.source = false;
+                (self.charger(ctx), None)
             }
             QlMsg::Source => {
-                if let Some(q) = self.quicklook.as_mut() {
-                    q.source = !q.source;
-                }
-                Task::none()
+                self.source = !self.source;
+                rien
             }
             QlMsg::SendToPhone(id, name) => {
-                if let Some(p) = self
-                    .quicklook
-                    .as_ref()
-                    .and_then(|q| q.paths.get(q.index))
-                    .filter(|p| p.is_file())
-                {
+                if let Some(p) = self.chemin().filter(|p| p.is_file()) {
                     crate::kdeconnect::share_in_background(id, name, p.clone());
                 }
-                Task::none()
+                rien
             }
             QlMsg::Open => {
-                let path = self
-                    .quicklook
-                    .as_ref()
-                    .and_then(|q| q.paths.get(q.index))
-                    .cloned();
-                let close = self.close_quicklook();
-                match path {
-                    Some(p) => Task::batch([
-                        close,
-                        Task::perform(
-                            async move {
-                                tokio::task::spawn_blocking(move || {
-                                    crate::launch::open_path_checked(&p)
-                                })
-                                .await
-                                .unwrap_or(Err("tâche interrompue".into()))
-                            },
-                            |r| {
-                                if let Err(e) = r {
-                                    // L'échec est montré, pas seulement
-                                    // journalisé (HIG PAT-11).
-                                    tracing::warn!("{}", crate::tr!("ouverture : {e}", e = e));
-                                    crate::hypr::notify(
-                                        0,
-                                        8000,
-                                        &crate::tr!("Ouverture impossible : {e}", e = e),
-                                    );
-                                }
-                                Msg::Noop
-                            },
-                        ),
-                    ]),
-                    None => close,
-                }
-            }
-            QlMsg::Close => self.close_quicklook(),
-            QlMsg::OpenWithMenu => {
-                let Some(q) = self.quicklook.as_mut() else {
-                    return Task::none();
+                let Some(p) = self.chemin().cloned() else {
+                    return (Task::none(), Some(Sortie::Fermer));
                 };
-                if q.open_with.take().is_some() {
-                    return Task::none();
+                let open = Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || crate::launch::open_path_checked(&p))
+                            .await
+                            .unwrap_or(Err("tâche interrompue".into()))
+                    },
+                    |r| {
+                        if let Err(e) = r {
+                            // L'échec est montré, pas seulement journalisé
+                            // (HIG PAT-11).
+                            tracing::warn!("{}", crate::tr!("ouverture : {e}", e = e));
+                            crate::hypr::notify(
+                                0,
+                                8000,
+                                &crate::tr!("Ouverture impossible : {e}", e = e),
+                            );
+                        }
+                    },
+                )
+                .discard();
+                (open, Some(Sortie::Fermer))
+            }
+            QlMsg::Close => (Task::none(), Some(Sortie::Fermer)),
+            QlMsg::OpenWithMenu => {
+                if self.open_with.take().is_some() {
+                    return rien;
                 }
-                q.open_with = Some(None);
-                let lines = self.quicklook_open_with_lines();
-                let icons = super::menu::icons(&lines);
-                Task::batch(icons.iter().map(|n| self.want_icon(n)).collect::<Vec<_>>())
+                self.open_with = Some(None);
+                let lines = self.open_with_lines(ctx.apps);
+                (
+                    Task::none(),
+                    Some(Sortie::Icônes(super::menu::icons(&lines))),
+                )
             }
             QlMsg::MenuStep(down) => {
-                let lines = self.quicklook_open_with_lines();
-                if let Some(q) = self.quicklook.as_mut()
-                    && let Some(sel) = q.open_with.as_mut()
-                {
+                let lines = self.open_with_lines(ctx.apps);
+                if let Some(sel) = self.open_with.as_mut() {
                     *sel = super::menu::step(&lines, *sel, down);
                 }
-                Task::none()
+                rien
             }
             QlMsg::MenuChoose => {
-                let lines = self.quicklook_open_with_lines();
-                let chosen = self
-                    .quicklook
-                    .as_ref()
-                    .and_then(|q| q.open_with.flatten())
-                    .and_then(|i| match lines.get(i) {
-                        Some(Line::Item(it)) if it.enabled => Some(it.msg.clone()),
-                        _ => None,
-                    });
+                let lines = self.open_with_lines(ctx.apps);
+                let chosen = self.open_with.flatten().and_then(|i| match lines.get(i) {
+                    Some(Line::Item(it)) if it.enabled => Some(it.msg.clone()),
+                    _ => None,
+                });
                 match chosen {
-                    Some(m) => self.quicklook_update(m),
-                    None => Task::none(),
+                    Some(m) => self.update(m, ctx),
+                    None => rien,
                 }
             }
             QlMsg::OpenWith(id) => {
-                let path = self
-                    .quicklook
-                    .as_ref()
-                    .and_then(|q| q.paths.get(q.index))
-                    .cloned();
-                let close = self.close_quicklook();
-                let Some(path) = path else {
-                    return close;
+                let Some(path) = self.chemin().cloned() else {
+                    return (Task::none(), Some(Sortie::Fermer));
                 };
                 let open = Task::perform(
                     async move {
@@ -1242,33 +1207,21 @@ impl App {
                         .ok()
                         .flatten()
                     },
-                    |cmd| match cmd {
-                        Some(cmd) => Msg::QuickLook(QlMsg::Run(cmd)),
-                        None => Msg::Noop,
-                    },
-                );
-                Task::batch([close, open])
+                    |cmd| cmd.map(QlMsg::Run),
+                )
+                .and_then(Task::done);
+                (open, Some(Sortie::Fermer))
             }
-            QlMsg::Run(cmd) => self.run_from_desktop(cmd, false),
-            QlMsg::Reveal => {
-                let path = self
-                    .quicklook
-                    .as_ref()
-                    .and_then(|q| q.paths.get(q.index))
-                    .cloned();
-                let close = self.close_quicklook();
-                match path {
-                    Some(p) => Task::batch([close, self.reveal_path(p)]),
-                    None => close,
-                }
-            }
+            QlMsg::Run(cmd) => (Task::none(), Some(Sortie::Lancer(cmd))),
+            QlMsg::Reveal => match self.chemin().cloned() {
+                Some(p) => (Task::none(), Some(Sortie::Révéler(p))),
+                None => (Task::none(), Some(Sortie::Fermer)),
+            },
             // Le rendu suivant choisit l'image du moment ; un rendu trop long
             // est abandonné pour la fiche, avec la raison.
             QlMsg::Tick => {
-                let theme = self.cfg.general.icon_theme.clone();
-                if let Some(q) = self.quicklook.as_mut()
-                    && let Some(gone) = q.rendus.abandonne_si_dépassé(Instant::now())
-                    && let Some(path) = q.paths.get(q.index)
+                if let Some(gone) = self.rendus.abandonne_si_dépassé(Instant::now())
+                    && let Some(path) = self.paths.get(self.index)
                 {
                     // L'outil qui tournait encore est tué.
                     nouvelle_génération();
@@ -1276,25 +1229,28 @@ impl App {
                         "Aperçu abandonné : le rendu a dépassé {s} s.",
                         s = gone.étape.délai().as_secs()
                     );
-                    q.content = Some(fiche(path, theme.as_deref(), note));
+                    self.content = Some(fiche(path, ctx.icon_theme, note));
                 }
-                Task::none()
+                rien
             }
         }
     }
 
-    pub(in crate::ui) fn view_quicklook(&self) -> Element<'_, Msg> {
-        let Some(q) = &self.quicklook else {
-            return iced::widget::Space::new().into();
-        };
+    /// La carte : tête (nom, rang, boutons), aperçu ou indicateur, commandes
+    /// de lecture, pied (faits, note) ; le menu « Ouvrir avec… » par-dessus.
+    pub fn view<'a>(
+        &'a self,
+        look: &'a dyn Apparence,
+        apps: &[crate::launch::AppInfo],
+    ) -> Element<'a, QlMsg> {
         let now = Instant::now();
         // En fenêtre, l'entrée est celle de Hyprland : pas de fondu ici.
-        let a = if q.fenetre {
+        let a = if self.fenetre {
             1.0
         } else {
-            q.opening.value(now).clamp(0.0, 1.0)
+            self.opening.value(now).clamp(0.0, 1.0)
         };
-        let th = &self.cfg.general.theme;
+        let th = look.thème();
         let fg = color(th.fg, a);
         let dim = Color { a: 0.6 * a, ..fg };
         let accent = color(th.accent, a);
@@ -1303,8 +1259,8 @@ impl App {
             th.shown(crate::config::Place::Menus).opacity.max(0.97) * a,
         );
         let ts = crate::ui::tokens::ts;
-        let path = q.paths.get(q.index);
-        let c = q
+        let path = self.paths.get(self.index);
+        let c = self
             .content
             .as_ref()
             // Le chemin a changé : l'ancien aperçu reste, estompé, jusqu'au nouveau.
@@ -1319,7 +1275,7 @@ impl App {
         );
         let mut head = row![
             text(name.clone())
-                .font(self.title_font())
+                .font(look.police_titre())
                 .size(ts(15.0))
                 .color(fg)
                 .width(Length::Fill)
@@ -1327,10 +1283,10 @@ impl App {
         ]
         .spacing(12)
         .align_y(Alignment::Center);
-        if q.paths.len() > 1 {
+        if self.paths.len() > 1 {
             head = head.push(
-                text(format!("{} / {}", q.index + 1, q.paths.len()))
-                    .font(self.font)
+                text(format!("{} / {}", self.index + 1, self.paths.len()))
+                    .font(look.police())
                     .size(ts(12.0))
                     .color(dim),
             );
@@ -1340,12 +1296,12 @@ impl App {
         if let Some((c, true)) = c
             && c.page.is_some()
         {
-            let label = if q.source { "Page" } else { "Source" };
+            let label = if self.source { "Page" } else { "Source" };
             head = head.push(
-                button(crate::i18n::text(label).font(self.font).size(ts(13.0)))
+                button(crate::i18n::text(label).font(look.police()).size(ts(13.0)))
                     .padding([6, 14])
                     .style(button::secondary)
-                    .on_press(Msg::QuickLook(QlMsg::Source)),
+                    .on_press(QlMsg::Source),
             );
         }
         // Un fichier, un téléphone joignable qui reçoit les fichiers
@@ -1360,79 +1316,83 @@ impl App {
                 head = head.push(
                     button(
                         text(crate::tr!("Envoyer à {n}", n = d.name))
-                            .font(self.font)
+                            .font(look.police())
                             .size(ts(13.0)),
                     )
                     .padding([6, 14])
                     .style(button::secondary)
-                    .on_press(Msg::QuickLook(QlMsg::SendToPhone(d.id, d.name))),
+                    .on_press(QlMsg::SendToPhone(d.id, d.name)),
                 );
             }
         }
         head = head.push(
             button(
                 crate::i18n::text("Afficher dans le dossier")
-                    .font(self.font)
+                    .font(look.police())
                     .size(ts(13.0)),
             )
             .padding([6, 14])
             .style(button::secondary)
-            .on_press(Msg::QuickLook(QlMsg::Reveal)),
+            .on_press(QlMsg::Reveal),
         );
         head = head.push(
             button(
                 crate::i18n::text("Ouvrir avec…")
-                    .font(self.font)
+                    .font(look.police())
                     .size(ts(13.0)),
             )
             .padding([6, 14])
             .style(button::secondary)
-            .on_press(Msg::QuickLook(QlMsg::OpenWithMenu)),
+            .on_press(QlMsg::OpenWithMenu),
         );
         head = head.push(
-            button(crate::i18n::text("Ouvrir").font(self.font).size(ts(13.0)))
-                .padding([6, 14])
-                .style(button::primary)
-                .on_press(Msg::QuickLook(QlMsg::Open)),
+            button(
+                crate::i18n::text("Ouvrir")
+                    .font(look.police())
+                    .size(ts(13.0)),
+            )
+            .padding([6, 14])
+            .style(button::primary)
+            .on_press(QlMsg::Open),
         );
         let fresh = c.is_none_or(|(_, f)| f);
         // Un rendu qui dure (MLG-435) : l'indicateur, passé le seuil ; avant
         // lui, l'aperçu précédent estompé, ou rien (pas de clignotement).
-        let body: Element<'_, Msg> = match (q.rendus.indicateur(now), c) {
-            (Some(r), _) => self.quicklook_indicator(r, now, &name, fg, dim, accent),
+        let body: Element<'a, QlMsg> = match (self.rendus.indicateur(now), c) {
+            (Some(r), _) => indicateur(look, r, now, &name, fg, dim, accent),
             // La vidéo qui joue (MLG-437), à la taille de la fenêtre.
-            (None, _) if let Some(t) = self.quicklook_vidéo() => t.view_contain(a),
+            (None, _) if let Some(t) = self.vidéo() => t.view_contain(a),
             (None, None) => iced::widget::Space::new()
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into(),
             (None, Some((c, _))) => {
-                self.quicklook_body(q, c, fg, dim, accent, if fresh { a } else { 0.5 * a })
+                self.body(look, c, fg, dim, accent, if fresh { a } else { 0.5 * a })
             }
         };
         // Un son ou une vidéo qui lit (MLG-437) : un clic sur l'image met en
         // pause ou reprend, la barre des commandes est sous l'image.
-        let commandes = self.quicklook_jouable().map(|l| self.quicklook_barre(l, a));
-        let body: Element<'_, Msg> = match commandes {
+        let commandes = self.jouable().map(|l| self.barre(look, l, a));
+        let body: Element<'a, QlMsg> = match commandes {
             Some(_) => iced::widget::mouse_area(body)
-                .on_press(Msg::QuickLook(QlMsg::Bascule))
+                .on_press(QlMsg::Bascule)
                 .into(),
             None => body,
         };
         let facts = c.map(|(c, _)| facts_line(c)).unwrap_or_default();
         let mut foot = column![
             text(facts)
-                .font(self.font)
+                .font(look.police())
                 .size(ts(12.0))
                 .color(dim)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
         ]
         .spacing(4);
         if let Some(note) = self
-            .quicklook_lecture_note()
+            .lecture_note()
             .or_else(|| c.and_then(|(c, _)| c.note.clone()))
         {
-            foot = foot.push(text(note).font(self.font).size(ts(12.0)).color(accent));
+            foot = foot.push(text(note).font(look.police()).size(ts(12.0)).color(accent));
         }
         let mut inner = column![head, container(body).height(Length::Fill)]
             .spacing(12)
@@ -1443,13 +1403,12 @@ impl App {
         }
         let inner = inner.push(foot);
         // « Ouvrir avec… » : le menu commun, posé sous les boutons de la tête.
-        let inner: Element<'_, Msg> = match q.open_with {
+        let inner: Element<'a, QlMsg> = match self.open_with {
             Some(sel) => {
-                let lines = self.quicklook_open_with_lines();
-                let ink = self.menu_ink(a);
+                let lines = self.open_with_lines(apps);
                 let h = super::menu::height(&lines).min(MENU_MAX_H);
                 let menu = container(
-                    scrollable(self.menu_lines(ink, &lines, sel, Msg::QuickLook))
+                    scrollable(look.menu(&lines, sel, a))
                         .height(h)
                         .width(Length::Fill),
                 )
@@ -1482,7 +1441,7 @@ impl App {
             }
             None => inner.into(),
         };
-        if q.fenetre {
+        if self.fenetre {
             // La fenêtre (MLG-435) : la carte la remplit, et suit sa taille ;
             // bordure, coins, ombre et entrée sont ceux de Hyprland, comme
             // pour le dialogue de fichiers.
@@ -1540,18 +1499,18 @@ impl App {
     /// Barre des commandes d'un son ou d'une vidéo (MLG-437) : lecture ou
     /// pause, temps écoulé, position (cliquable, glissable), durée, muet,
     /// volume.
-    fn quicklook_barre<'a>(&'a self, l: &'a Lecture, a: f32) -> Element<'a, Msg> {
+    fn barre<'a>(&'a self, look: &'a dyn Apparence, l: &'a Lecture, a: f32) -> Element<'a, QlMsg> {
         use iced::widget::slider;
         let ts = crate::ui::tokens::ts;
-        let th = &self.cfg.general.theme;
+        let th = look.thème();
         let fg = color(th.fg, a);
         let dim = Color { a: 0.6 * a, ..fg };
         let é = l.état.clone().unwrap_or_default();
         let joue = !é.pause && !é.fin;
-        let bouton = |icône: &str, repli: &str, msg: QlMsg| -> Element<'a, Msg> {
-            let glyphe = self.icon_named(icône, 17.0, fg).unwrap_or_else(|| {
+        let bouton = |icône: &str, repli: &str, msg: QlMsg| -> Element<'a, QlMsg> {
+            let glyphe = icône_de(look, icône, 17.0, fg).unwrap_or_else(|| {
                 text(repli.to_string())
-                    .font(self.font)
+                    .font(look.police())
                     .size(ts(15.0))
                     .color(fg)
                     .into()
@@ -1565,7 +1524,7 @@ impl App {
                     border: Border::default().rounded(super::design::SMALL_RADIUS),
                     ..Default::default()
                 })
-                .on_press(Msg::QuickLook(msg))
+                .on_press(msg)
                 .into()
         };
         // Rail fin, à l'accent du thème (comme les curseurs de la barre).
@@ -1578,7 +1537,7 @@ impl App {
         };
         let temps = |s: f64| {
             text(ql::temps_de_lecture(s))
-                .font(self.font)
+                .font(look.police())
                 .size(ts(12.0))
                 .color(dim)
         };
@@ -1594,20 +1553,18 @@ impl App {
         barre = match é.durée.filter(|d| d.is_finite() && *d > 0.0) {
             Some(d) => barre
                 .push(
-                    slider(0.0..=d, position.clamp(0.0, d), |s| {
-                        Msg::QuickLook(QlMsg::Glisse(s))
-                    })
-                    .on_release(Msg::QuickLook(QlMsg::Aller))
-                    .step(0.05)
-                    .width(Length::Fill)
-                    .style(style),
+                    slider(0.0..=d, position.clamp(0.0, d), QlMsg::Glisse)
+                        .on_release(QlMsg::Aller)
+                        .step(0.05)
+                        .width(Length::Fill)
+                        .style(style),
                 )
                 .push(temps(d)),
             // Durée inconnue (flux) : pas de barre de position.
             None => barre.push(iced::widget::Space::new().width(Length::Fill)),
         };
-        let muet = self.quicklook.as_ref().is_some_and(|q| q.média.muet);
-        let volume = self.quicklook.as_ref().map_or(100.0, |q| q.média.volume);
+        let muet = self.média.muet;
+        let volume = self.média.volume;
         let icône_son = crate::ui::plugins::bar::surface::volume_icon(Some((
             (volume / 100.0) as f32,
             muet || volume <= 0.0,
@@ -1615,87 +1572,25 @@ impl App {
         barre
             .push(bouton(icône_son, if muet { "×" } else { "♪" }, QlMsg::Muet))
             .push(
-                slider(0.0..=100.0, if muet { 0.0 } else { volume }, |v| {
-                    Msg::QuickLook(QlMsg::Volume(v))
-                })
-                .step(1.0)
-                .width(90)
-                .style(style),
+                slider(0.0..=100.0, if muet { 0.0 } else { volume }, QlMsg::Volume)
+                    .step(1.0)
+                    .width(90)
+                    .style(style),
             )
             .into()
     }
 
-    /// L'indicateur d'un rendu en cours : trois points à l'accent du thème
-    /// qui ondulent (fixes en mouvement réduit), le nom du fichier et ce qui
-    /// se passe.
-    pub(super) fn quicklook_indicator<'a>(
+    fn body<'a>(
         &'a self,
-        r: ql::Rendu,
-        now: Instant,
-        name: &str,
-        fg: Color,
-        dim: Color,
-        accent: Color,
-    ) -> Element<'a, Msg> {
-        let ts = crate::ui::tokens::ts;
-        let t = now.saturating_duration_since(r.début).as_secs_f32();
-        let still = crate::ui::tokens::motion().reduced;
-        let mut dots = row![].spacing(8);
-        for i in 0..3 {
-            let k = if still {
-                0.7
-            } else {
-                0.3 + 0.7 * (0.5 + 0.5 * (t * 7.0 - i as f32 * 0.9).sin())
-            };
-            let c = Color {
-                a: accent.a * k,
-                ..accent
-            };
-            dots = dots.push(
-                container(iced::widget::Space::new().width(10).height(10)).style(move |_| {
-                    container::Style {
-                        background: Some(c.into()),
-                        border: Border::default().rounded(5),
-                        ..Default::default()
-                    }
-                }),
-            );
-        }
-        let what = match r.étape {
-            ql::Étape::Chargement => crate::i18n::tr("Chargement…"),
-            ql::Étape::Conversion | ql::Étape::Bureautique => crate::i18n::tr("Conversion…"),
-        };
-        container(
-            column![
-                dots,
-                text(name.to_string())
-                    .font(self.font)
-                    .size(ts(13.0))
-                    .color(fg)
-                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                text(what.to_string())
-                    .font(self.font)
-                    .size(ts(12.0))
-                    .color(dim),
-            ]
-            .spacing(10)
-            .align_x(Alignment::Center),
-        )
-        .center(Length::Fill)
-        .into()
-    }
-
-    fn quicklook_body<'a>(
-        &'a self,
-        q: &'a QuickLook,
+        look: &'a dyn Apparence,
         c: &'a Content,
         fg: Color,
         dim: Color,
         accent: Color,
         a: f32,
-    ) -> Element<'a, Msg> {
+    ) -> Element<'a, QlMsg> {
         let ts = crate::ui::tokens::ts;
-        let picture = |h: image::Handle| -> Element<'a, Msg> {
+        let picture = |h: image::Handle| -> Element<'a, QlMsg> {
             container(
                 image(h)
                     .content_fit(iced::ContentFit::ScaleDown)
@@ -1709,7 +1604,7 @@ impl App {
         };
         // Page HTML rendue (MLG-436) : la capture à la largeur de la carte,
         // qui défile ; la source au bouton « Source ».
-        if let Some(p) = c.page.as_ref().filter(|_| !q.source) {
+        if let Some(p) = c.page.as_ref().filter(|_| !self.source) {
             return scrollable(
                 image(p.image.clone())
                     .content_fit(iced::ContentFit::Contain)
@@ -1746,7 +1641,7 @@ impl App {
                 let i = if crate::ui::tokens::motion().reduced {
                     0
                 } else {
-                    frame_at(&delays, q.anim_start.elapsed())
+                    frame_at(&delays, self.anim_start.elapsed())
                 };
                 picture(f[i].0.clone())
             }
@@ -1795,7 +1690,7 @@ impl App {
                 if *more {
                     col = col.push(
                         crate::i18n::text("… la suite dans l'application.")
-                            .font(self.font)
+                            .font(look.police())
                             .size(ts(12.0))
                             .color(dim),
                     );
@@ -1811,19 +1706,20 @@ impl App {
             }
             // L'occupation (MLG-417) : du cache, puis du calcul ; la ligne
             // rapide en attendant le premier chiffre.
-            Body::Dir(st) => self.dirstats_view(
+            Body::Dir(st) => super::dirstats::vue(
+                look,
                 c,
-                q.occupation.as_ref().filter(|o| o.root == c.path),
+                self.occupation.as_ref().filter(|o| o.root == c.path),
                 Some(dir_line(st)),
                 false,
-                Msg::QuickLook(QlMsg::Rafraîchir),
+                QlMsg::Rafraîchir,
                 Instant::now(),
                 a,
             ),
             Body::Audio(cover) => {
                 // Ce que le lecteur en dit (MLG-437) complète ffprobe : titre
                 // et artiste, pochette trouvée par mpv, position.
-                let lecture = q
+                let lecture = self
                     .média
                     .lecture
                     .as_ref()
@@ -1843,7 +1739,7 @@ impl App {
                 let trame = lecture
                     .filter(|l| l.état.as_ref().is_some_and(|é| é.pochette))
                     .and_then(|l| l.trame.as_ref());
-                let art: Element<'a, Msg> = match (
+                let art: Element<'a, QlMsg> = match (
                     ql::art_du_son(cover.is_some(), trame.is_some(), c.onde.is_some()),
                     cover,
                     trame,
@@ -1869,12 +1765,12 @@ impl App {
                             .or(info.duration.map(|d| d.as_secs_f64()));
                         onde_vue(&crêtes, position, durée, fg, accent, a)
                     }
-                    _ => self.quicklook_icon(c, fg, a),
+                    _ => file_icon(look, c, f32::from(ICON), fg, a),
                 };
                 let mut col = column![
                     art,
                     text(title)
-                        .font(self.title_font())
+                        .font(look.police_titre())
                         .size(ts(17.0))
                         .color(fg)
                         .align_x(Alignment::Center)
@@ -1885,15 +1781,16 @@ impl App {
                 if !by.is_empty() {
                     col = col.push(
                         text(by.join(" — "))
-                            .font(self.font)
+                            .font(look.police())
                             .size(ts(13.0))
                             .color(dim),
                     );
                 }
                 container(col).center(Length::Fill).into()
             }
-            Body::Facts => self.quicklook_sheet(c, None, fg, dim, a),
-            Body::Missing => self.quicklook_sheet(
+            Body::Facts => sheet(look, c, None, fg, dim, a),
+            Body::Missing => sheet(
+                look,
                 c,
                 Some(crate::i18n::tr("Introuvable : déplacé ou supprimé ?").to_string()),
                 fg,
@@ -1902,85 +1799,140 @@ impl App {
             ),
         }
     }
+}
 
-    /// La fiche : grande icône, nom, ce qu'on sait du chemin.
-    fn quicklook_sheet<'a>(
-        &'a self,
-        c: &'a Content,
-        line: Option<String>,
-        fg: Color,
-        dim: Color,
-        a: f32,
-    ) -> Element<'a, Msg> {
-        let ts = crate::ui::tokens::ts;
-        let mut col = column![
-            self.quicklook_icon(c, fg, a),
-            text(c.name.clone())
-                .font(self.title_font())
-                .size(ts(17.0))
+/// L'indicateur d'un rendu en cours : trois points à l'accent du thème qui
+/// ondulent (fixes en mouvement réduit), le nom du fichier et ce qui se
+/// passe (aussi le panneau d'aperçu du dialogue de fichiers, MLG-415).
+pub fn indicateur<'a, M: 'a>(
+    look: &dyn Apparence,
+    r: ql::Rendu,
+    now: Instant,
+    name: &str,
+    fg: Color,
+    dim: Color,
+    accent: Color,
+) -> Element<'a, M> {
+    let ts = crate::ui::tokens::ts;
+    let t = now.saturating_duration_since(r.début).as_secs_f32();
+    let still = crate::ui::tokens::motion().reduced;
+    let mut dots = row![].spacing(8);
+    for i in 0..3 {
+        let k = if still {
+            0.7
+        } else {
+            0.3 + 0.7 * (0.5 + 0.5 * (t * 7.0 - i as f32 * 0.9).sin())
+        };
+        let c = Color {
+            a: accent.a * k,
+            ..accent
+        };
+        dots = dots.push(
+            container(iced::widget::Space::new().width(10).height(10)).style(move |_| {
+                container::Style {
+                    background: Some(c.into()),
+                    border: Border::default().rounded(5),
+                    ..Default::default()
+                }
+            }),
+        );
+    }
+    let what = match r.étape {
+        ql::Étape::Chargement => crate::i18n::tr("Chargement…"),
+        ql::Étape::Conversion | ql::Étape::Bureautique => crate::i18n::tr("Conversion…"),
+    };
+    container(
+        column![
+            dots,
+            text(name.to_string())
+                .font(look.police())
+                .size(ts(13.0))
                 .color(fg)
-                .align_x(Alignment::Center)
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            text(what.to_string())
+                .font(look.police())
+                .size(ts(12.0))
+                .color(dim),
         ]
         .spacing(10)
-        .align_x(Alignment::Center);
-        if let Some(l) = line {
-            col = col.push(text(l).font(self.font).size(ts(13.0)).color(dim));
-        }
-        container(col).center(Length::Fill).into()
-    }
+        .align_x(Alignment::Center),
+    )
+    .center(Length::Fill)
+    .into()
+}
 
-    /// La grande icône d'un chemin (thème d'icônes, sinon pastille de repli).
-    fn quicklook_icon<'a>(&'a self, c: &'a Content, fg: Color, a: f32) -> Element<'a, Msg> {
-        self.file_icon(c, f32::from(ICON), fg, a)
+/// La fiche : grande icône, nom, ce qu'on sait du chemin.
+fn sheet<'a, M: 'a>(
+    look: &dyn Apparence,
+    c: &Content,
+    line: Option<String>,
+    fg: Color,
+    dim: Color,
+    a: f32,
+) -> Element<'a, M> {
+    let ts = crate::ui::tokens::ts;
+    let mut col = column![
+        file_icon(look, c, f32::from(ICON), fg, a),
+        text(c.name.clone())
+            .font(look.police_titre())
+            .size(ts(17.0))
+            .color(fg)
+            .align_x(Alignment::Center)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+    ]
+    .spacing(10)
+    .align_x(Alignment::Center);
+    if let Some(l) = line {
+        col = col.push(text(l).font(look.police()).size(ts(13.0)).color(dim));
     }
+    container(col).center(Length::Fill).into()
+}
 
-    /// L'icône d'un chemin à ce côté (aussi le panneau d'aperçu du dialogue
-    /// de fichiers, MLG-415).
-    pub(super) fn file_icon<'a>(
-        &'a self,
-        c: &'a Content,
-        side: f32,
-        fg: Color,
-        a: f32,
-    ) -> Element<'a, Msg> {
-        match &c.icon {
-            Some(p) if p.extension().is_some_and(|e| e == "svg") => svg(svg::Handle::from_path(p))
-                .width(side)
-                .height(side)
-                .opacity(a)
-                .into(),
-            Some(p) => image(image::Handle::from_path(p))
-                .width(side)
-                .height(side)
-                .opacity(a)
-                .into(),
-            // Aucune image au thème : la pastille de repli, jamais un vide.
-            None => {
-                let th = &self.cfg.general.theme;
-                let accent = color(th.accent, a);
-                crate::ui::icons::fallback_icon(
-                    &c.name,
-                    side,
-                    accent,
-                    super::design::on_accent(accent, fg, color(th.bg, 1.0)),
-                    self.title_font(),
-                )
-            }
+/// L'icône d'un chemin à ce côté (thème d'icônes, sinon pastille de repli ;
+/// aussi le panneau d'aperçu du dialogue de fichiers, MLG-415).
+pub fn file_icon<'a, M: 'a>(
+    look: &dyn Apparence,
+    c: &Content,
+    side: f32,
+    fg: Color,
+    a: f32,
+) -> Element<'a, M> {
+    match &c.icon {
+        Some(p) if p.extension().is_some_and(|e| e == "svg") => svg(svg::Handle::from_path(p))
+            .width(side)
+            .height(side)
+            .opacity(a)
+            .into(),
+        Some(p) => image(image::Handle::from_path(p))
+            .width(side)
+            .height(side)
+            .opacity(a)
+            .into(),
+        // Aucune image au thème : la pastille de repli, jamais un vide.
+        None => {
+            let th = look.thème();
+            let accent = color(th.accent, a);
+            crate::ui::icons::fallback_icon(
+                &c.name,
+                side,
+                accent,
+                super::design::on_accent(accent, fg, color(th.bg, 1.0)),
+                look.police_titre(),
+            )
         }
     }
 }
 
 /// Forme d'onde d'un son (MLG-437) : une barre par crête, centrée ; les
 /// barres déjà jouées à l'accent du thème, les autres estompées.
-pub(super) fn onde_vue<'a>(
+pub(super) fn onde_vue<'a, M: 'a>(
     crêtes: &[f32],
     position: f64,
     durée: Option<f64>,
     fg: Color,
     accent: Color,
     a: f32,
-) -> Element<'a, Msg> {
+) -> Element<'a, M> {
     const HAUT: f32 = 120.0;
     let jouées = ql::barres_jouées(crêtes.len(), position, durée);
     let reste = Color { a: 0.32 * a, ..fg };
@@ -2071,12 +2023,12 @@ mod tests {
             let fin = tokio::time::Instant::now() + Duration::from_secs(3);
             while let Ok(Some(m)) = tokio::time::timeout_at(fin, flux.next()).await {
                 match m {
-                    Msg::QuickLook(QlMsg::Lecteur(7, LecteurÉv::Commandes(t))) => tx = Some(t),
-                    Msg::QuickLook(QlMsg::Lecteur(7, LecteurÉv::Trame(t))) => {
+                    QlMsg::Lecteur(7, LecteurÉv::Commandes(t)) => tx = Some(t),
+                    QlMsg::Lecteur(7, LecteurÉv::Trame(t)) => {
                         assert_eq!(t.size(), (640, 360));
                         trames += 1;
                     }
-                    Msg::QuickLook(QlMsg::Lecteur(7, LecteurÉv::État(é))) => prêt |= é.prêt,
+                    QlMsg::Lecteur(7, LecteurÉv::État(é)) => prêt |= é.prêt,
                     m => panic!("message inattendu : {m:?}"),
                 }
             }
@@ -2135,5 +2087,123 @@ mod tests {
         assert!(matches!(&c.body, Body::Text { lines, more: false } if lines.len() == 1));
         assert_eq!(c.size, Some(13));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn ctx() -> Contexte<'static> {
+        Contexte {
+            icon_theme: None,
+            apps: &[],
+            échelle: 1.0,
+            veille: false,
+        }
+    }
+
+    /// MLG-462 : les touches de la carte se décident dans le composant, sans
+    /// hôte — Espace et Échap ferment, flèches, Entrée, Ctrl + Entrée, K et
+    /// M ; menu « Ouvrir avec… » ouvert, ses touches d'abord.
+    #[test]
+    fn touches_du_composant() {
+        use iced::keyboard::Key;
+        use iced::keyboard::key::Named;
+        let mut q = QuickLook::nouveau(vec!["/a.txt".into(), "/b.txt".into()], 0, true);
+        let t = |q: &QuickLook, k: Key, ctrl| q.touche(&k, ctrl);
+        assert!(matches!(
+            t(&q, Key::Named(Named::Space), false),
+            Some(QlMsg::Close)
+        ));
+        assert!(matches!(
+            t(&q, Key::Named(Named::Escape), false),
+            Some(QlMsg::Close)
+        ));
+        assert!(matches!(
+            t(&q, Key::Named(Named::ArrowRight), false),
+            Some(QlMsg::Move(1))
+        ));
+        assert!(matches!(
+            t(&q, Key::Named(Named::ArrowUp), false),
+            Some(QlMsg::Move(-1))
+        ));
+        assert!(matches!(
+            t(&q, Key::Named(Named::Enter), false),
+            Some(QlMsg::Open)
+        ));
+        assert!(matches!(
+            t(&q, Key::Named(Named::Enter), true),
+            Some(QlMsg::Reveal)
+        ));
+        assert!(matches!(
+            t(&q, Key::Character("K".into()), false),
+            Some(QlMsg::Bascule)
+        ));
+        assert!(matches!(
+            t(&q, Key::Character("m".into()), false),
+            Some(QlMsg::Muet)
+        ));
+        assert!(t(&q, Key::Character("k".into()), true).is_none());
+        assert!(t(&q, Key::Character("x".into()), false).is_none());
+        q.open_with = Some(None);
+        assert!(matches!(
+            t(&q, Key::Named(Named::Escape), false),
+            Some(QlMsg::OpenWithMenu)
+        ));
+        assert!(matches!(
+            t(&q, Key::Named(Named::Enter), false),
+            Some(QlMsg::MenuChoose)
+        ));
+        assert!(matches!(
+            t(&q, Key::Named(Named::Tab), false),
+            Some(QlMsg::MenuStep(true))
+        ));
+        // Ce que le menu ne prend pas reste à la carte.
+        assert!(matches!(
+            t(&q, Key::Named(Named::Space), false),
+            Some(QlMsg::Close)
+        ));
+    }
+
+    /// MLG-462 : ce que la carte rend à son hôte — fermer, afficher dans le
+    /// dossier, lancer, résoudre les icônes du menu — sans `App`.
+    #[test]
+    fn sorties_vers_l_hôte() {
+        let mut q = QuickLook::nouveau(vec!["/a.txt".into(), "/b.txt".into()], 5, true);
+        assert_eq!(q.index, 1, "rang borné à la liste");
+        let ctx = ctx();
+        assert_eq!(q.update(QlMsg::Close, &ctx).1, Some(Sortie::Fermer));
+        assert_eq!(
+            q.update(QlMsg::Reveal, &ctx).1,
+            Some(Sortie::Révéler("/b.txt".into()))
+        );
+        assert_eq!(
+            q.update(QlMsg::Run("x".into()), &ctx).1,
+            Some(Sortie::Lancer("x".into()))
+        );
+        q.content = Some(load(Path::new("/nonexistent/hyprdesk-ql.txt"), None, true));
+        let (_, s) = q.update(QlMsg::OpenWithMenu, &ctx);
+        assert!(matches!(s, Some(Sortie::Icônes(_))));
+        assert_eq!(q.open_with, Some(None));
+        // Le menu refermé par le même message ; rien pour l'hôte.
+        assert_eq!(q.update(QlMsg::OpenWithMenu, &ctx).1, None);
+        assert_eq!(q.open_with, None);
+        // Voisins : la carte passe au précédent, rien pour l'hôte.
+        assert_eq!(q.update(QlMsg::Move(-1), &ctx).1, None);
+        assert_eq!(q.index, 0);
+        assert!(q.rendus.en_cours.is_some(), "un rendu commence");
+        assert!(q.animating());
+        let _ = q.fermer();
+    }
+
+    /// MLG-462 : la place de l'image suit la taille que l'hôte dit à la
+    /// fenêtre ; un calque garde celle de la carte. L'échelle des écrans :
+    /// la plus haute, 1 sans écran.
+    #[test]
+    fn boîte_selon_la_fenêtre_et_les_écrans() {
+        let mut q = QuickLook::nouveau(vec!["/a.txt".into()], 0, true);
+        assert_eq!(q.boîte(1.0), boîte_de((WIDTH, HEIGHT), 1.0));
+        q.redimensionner((1200.0, 900.0), 2.0);
+        assert_eq!(q.boîte(2.0), boîte_de((1200.0, 900.0), 2.0));
+        q.fenetre = false;
+        assert_eq!(q.boîte(1.0), boîte_de((WIDTH, HEIGHT), 1.0));
+        assert_eq!(plus_haute_échelle([1.0, 1.6, f32::NAN].into_iter()), 1.6);
+        assert_eq!(plus_haute_échelle(std::iter::empty()), 1.0);
     }
 }

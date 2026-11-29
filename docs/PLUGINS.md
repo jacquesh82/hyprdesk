@@ -61,9 +61,11 @@ Chacun tient dans son dossier, rangé de la même façon :
   cœur (`CORE_PLUGINS`) : couper le dock ne le coupe pas.
   **Coup d'œil** (mode `:f`, loupe du dock comprise) : Espace sur un résultat
   choisi aux flèches, ou Maj+Espace à tout moment, ouvre l'aperçu du fichier
-  (carte du cœur `src/ui/quicklook.rs` ; ses rendus, sans interface, dans la
-  crate commune `crates/hyprdesk-preview`, partagée avec le portail et
-  HyprFiles, MLG-462) ; ←/→
+  (carte du cœur `src/ui/quicklook.rs`, composant iced autonome — état,
+  messages, touches, vue, abonnements — que le démon monte par
+  `src/ui/quicklook_demon.rs` en lui prêtant son apparence ; ses rendus, sans
+  interface, dans la crate commune `crates/hyprdesk-preview`, partagée avec
+  le portail et HyprFiles, MLG-462) ; ←/→
   passent au résultat voisin, Entrée ouvre, « Ouvrir avec… » liste les
   applications du type. Image, texte et code, PDF (`pdftoppm`), vidéo
   (`ffmpegthumbnailer` ou `ffmpeg`), son (`ffprobe`), dossier ; un outil absent

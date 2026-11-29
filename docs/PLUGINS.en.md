@@ -57,9 +57,11 @@ lives in its own folder, laid out the same way:
   dock button, `keys.search`); the search engine (`ui/search.rs`) stays
   shared. Its page: Applications, Shape, Shortcut. It is part of the core
   (`CORE_PLUGINS`): turning the dock off does not turn it off.
-  **Quick Look** (core card `src/ui/quicklook.rs`, its renderers without any UI in the
-  shared `crates/hyprdesk-preview` crate, used by the portal and HyprFiles
-  too, MLG-462;
+  **Quick Look** (core card `src/ui/quicklook.rs`, a self-contained iced
+  component — state, messages, keys, view, subscriptions — that the daemon
+  mounts through `src/ui/quicklook_demon.rs`, lending it its look; its
+  renderers without any UI in the shared `crates/hyprdesk-preview` crate,
+  used by the portal and HyprFiles too, MLG-462;
   Space in `:f`, on a desktop icon or in the file dialog, `hyprdesk quicklook
   <path>`): a video or a sound plays (MLG-437) in a separate process
   (`hyprdesk media-player`, `crates/hyprdesk-preview/src/media_player.rs`: libmpv loaded at run time,
