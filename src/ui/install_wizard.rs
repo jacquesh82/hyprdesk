@@ -9,8 +9,11 @@
 //! lancé avec `--no-gui` ; l'avancement suit ses évènements
 //! (`HYPRDESK_INSTALL_EVENTS`) et la queue de son journal. Les gestes root
 //! passent par pkexec quand un agent polkit tient la session
-//! (`HYPRDESK_ROOT_VIA=pkexec`), sinon par sudo au terminal d'où
-//! l'installation est partie, la raison dite au récapitulatif.
+//! (`HYPRDESK_ROOT_VIA=pkexec`), sinon par sudo, la raison dite au
+//! récapitulatif. install.sh tourne dans un pseudo-terminal montré à droite
+//! de la fenêtre (moteur et widget de HyprTerm) : sudo y demande le mot de
+//! passe, on l'y tape, et le bilan final s'y lit. Avant le lancement, ce
+//! panneau montre la commande que les réponses donnent.
 //!
 //! `--dry-run` : les mêmes pages, puis une installation simulée (les étapes
 //! des réponses, relues par `install.sh --plan <options>`), sans rien lancer.
@@ -44,8 +47,22 @@ pub const PROBE: &str = "install-wizard 1";
 /// lancer : install.sh se replie sur l'assistant texte.
 pub const FALLBACK: u8 = 75;
 
-const WIDTH: f32 = 880.0;
-const HEIGHT: f32 = 640.0;
+const WIDTH: f32 = 1240.0;
+const HEIGHT: f32 = 720.0;
+
+/// Largeur de la colonne des questions et des étapes ; le terminal prend le
+/// reste.
+const LEFT: f32 = 600.0;
+
+/// Lecteur du pseudo-terminal d'install.sh, repris une fois par l'abonnement.
+static PTY_READER: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+/// install.sh dans son pseudo-terminal, et ce qu'il affiche.
+struct Term {
+    screen: hyprterm_vt::Screen,
+    parser: hyprterm_vt::Parser,
+    pty: hyprterm_pty::Pty,
+}
 
 /// Page de questions : son titre, sa phrase d'introduction, ses choix (ids
 /// du modèle). Un choix du modèle qu'aucune page ne nomme va sur la
@@ -217,6 +234,15 @@ pub enum WMsg {
     Install,
     Tick,
     Exited(i32),
+    /// Sortie d'install.sh dans le pseudo-terminal.
+    Output(Vec<u8>),
+    /// Frappe dans le terminal (mot de passe de sudo, réponses).
+    TermInput(Vec<u8>),
+    TermResize(hyprterm_view::GridSize),
+    TermScroll(i32),
+    /// Entrée, quand aucun champ ne la prend : « Continuer », puis
+    /// « Installer » au récapitulatif.
+    Enter,
     Close,
     CloseRequested,
 }
@@ -252,6 +278,10 @@ pub struct Wizard {
     title_font: Font,
     /// Gestes root : pkexec (agent polkit en place) ou sudo au terminal.
     root: ip::Root,
+    /// install.sh lancé dans son pseudo-terminal.
+    term: Option<Term>,
+    /// Taille du terminal à droite, connue avant le lancement.
+    grid: Option<(u16, u16, f32, f32)>,
 }
 
 impl Wizard {
@@ -263,7 +293,7 @@ impl Wizard {
                 a = agent.clone()
             ),
             ip::Root::Sudo(why) => crate::tr!(
-                "sudo demande votre mot de passe dans le terminal d'où l'installation est partie (paquets, clavier du système, écran de connexion) : {r}.",
+                "sudo demande votre mot de passe dans le terminal à droite de cette fenêtre (paquets, clavier du système, écran de connexion) : {r}.",
                 r = why.clone()
             ),
         }
@@ -302,6 +332,8 @@ impl Wizard {
                 ..font
             },
             root: ip::Root::Sudo(String::new()),
+            term: None,
+            grid: None,
         }
     }
 
@@ -382,6 +414,58 @@ impl Wizard {
             WMsg::Install => self.install(),
             WMsg::Tick => {
                 self.tick();
+                match self.term_exit() {
+                    Some(code) if self.running => self.update(WMsg::Exited(code)),
+                    _ => Task::none(),
+                }
+            }
+            WMsg::Output(bytes) => {
+                if let Some(t) = &mut self.term {
+                    t.parser.feed(&bytes, &mut t.screen);
+                    let reply = t.screen.take_response();
+                    if !reply.is_empty() {
+                        let _ = t.pty.write_all(&reply);
+                    }
+                    let _ = t.screen.take_events();
+                }
+                Task::none()
+            }
+            WMsg::TermInput(bytes) => {
+                if let Some(t) = &mut self.term {
+                    t.screen.scrolled_by = 0;
+                    let _ = t.pty.write_all(&bytes);
+                }
+                Task::none()
+            }
+            WMsg::TermResize(g) => {
+                let (cw, ch) = (g.metrics.cell_width, g.metrics.cell_height);
+                self.grid = Some((g.lines, g.columns, cw, ch));
+                if let Some(t) = &mut self.term {
+                    t.screen.cell_width = cw.round() as usize;
+                    t.screen.cell_height = ch.round() as usize;
+                    t.screen.resize(g.lines as usize, g.columns as usize);
+                    let _ = t.pty.resize(hyprterm_pty::Size {
+                        rows: g.lines,
+                        cols: g.columns,
+                        pixel_width: (g.columns as f32 * cw) as u16,
+                        pixel_height: (g.lines as f32 * ch) as u16,
+                    });
+                }
+                Task::none()
+            }
+            WMsg::Enter => match self.stage {
+                Stage::Page(_) => self.update(WMsg::Next),
+                Stage::Summary if matches!(self.steps, Some(Ok(_))) && !self.running => {
+                    self.update(WMsg::Install)
+                }
+                _ => Task::none(),
+            },
+            WMsg::TermScroll(n) => {
+                if let Some(t) = &mut self.term {
+                    let max = t.screen.history.count() as i64;
+                    t.screen.scrolled_by =
+                        (t.screen.scrolled_by as i64 + n as i64).clamp(0, max) as usize;
+                }
                 Task::none()
             }
             WMsg::Exited(code) => {
@@ -445,38 +529,78 @@ impl Wizard {
             self.notice = Some(crate::tr!("{p} : {e}", p = events.display(), e = e));
             return Task::none();
         }
-        let child = std::process::Command::new(&self.script)
-            .arg("--no-gui")
-            .args(&args)
-            .env("HYPRDESK_INSTALL_EVENTS", &events)
-            .env("HYPRDESK_WIZARD", "0")
-            .env("HYPRDESK_ROOT_VIA", self.root.via())
-            .spawn();
-        let mut child = match child {
-            Ok(c) => c,
+        let (rows, cols, cw, ch) = self.grid.unwrap_or((24, 90, 8.0, 17.0));
+        let mut args_all = vec![std::ffi::OsString::from("--no-gui")];
+        args_all.extend(args.iter().map(std::ffi::OsString::from));
+        let spec = hyprterm_pty::Spawn {
+            program: Some(self.script.clone()),
+            args: args_all,
+            login: false,
+            cwd: None,
+            env: vec![
+                (
+                    "HYPRDESK_INSTALL_EVENTS".into(),
+                    events.clone().into_os_string(),
+                ),
+                ("HYPRDESK_WIZARD".into(), "0".into()),
+                ("HYPRDESK_ROOT_VIA".into(), self.root.via().into()),
+                ("TERM".into(), "xterm-256color".into()),
+                ("COLORTERM".into(), "truecolor".into()),
+            ],
+            env_remove: Vec::new(),
+            size: hyprterm_pty::Size {
+                rows,
+                cols,
+                pixel_width: (cols as f32 * cw) as u16,
+                pixel_height: (rows as f32 * ch) as u16,
+            },
+        };
+        let pty = match hyprterm_pty::Pty::spawn(&spec) {
+            Ok(p) => p,
             Err(e) => {
                 self.running = false;
                 self.notice = Some(crate::tr!("install.sh ne démarre pas : {e}", e = e));
                 return Task::none();
             }
         };
+        if let Ok(r) = pty.reader() {
+            *PTY_READER.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+        }
+        let mut screen = hyprterm_vt::Screen::new(rows as usize, cols as usize, 5_000);
+        // Aux couleurs de la fenêtre (thème de hyprdesk), pas en noir.
+        let rgb = |c: Color| {
+            let [r, g, b, _] = c.into_rgba8();
+            (r as u32) << 16 | (g as u32) << 8 | b as u32
+        };
+        screen.colors.set_configured(
+            hyprterm_vt::colors::default_color_table(),
+            &[
+                (hyprterm_vt::colors::Dynamic::Foreground, Some(rgb(self.fg))),
+                (
+                    hyprterm_vt::colors::Dynamic::Background,
+                    Some(rgb(self.card_bg())),
+                ),
+                (hyprterm_vt::colors::Dynamic::Cursor, Some(rgb(self.accent))),
+            ],
+        );
+        screen.cell_width = cw.round() as usize;
+        screen.cell_height = ch.round() as usize;
+        self.term = Some(Term {
+            screen,
+            parser: hyprterm_vt::Parser::new(),
+            pty,
+        });
         LAUNCHED.store(true, Ordering::Relaxed);
         self.events = Some(events);
         self.journal = vec![command_line(&args)];
-        Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || {
-                    child
-                        .wait()
-                        .ok()
-                        .and_then(|s| s.code().or_else(|| s.success().then_some(0)))
-                        .unwrap_or(1)
-                })
-                .await
-                .unwrap_or(1)
-            },
-            WMsg::Exited,
-        )
+        Task::none()
+    }
+
+    /// install.sh a-t-il fini ? Son code de sortie, sans attendre.
+    fn term_exit(&mut self) -> Option<i32> {
+        let t = self.term.as_mut()?;
+        let status = t.pty.try_wait().ok()??;
+        Some(status.code().unwrap_or(1))
     }
 
     /// Avance l'installation montrée : un évènement simulé, ou ce que
@@ -527,6 +651,19 @@ impl Wizard {
 
     fn subscription(&self) -> Subscription<WMsg> {
         let close = iced::window::close_requests().map(|_| WMsg::CloseRequested);
+        let keys = iced::event::listen_with(|e, status, _| match e {
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+                ..
+            }) if status == iced::event::Status::Ignored => Some(WMsg::Enter),
+            _ => None,
+        });
+        let close = Subscription::batch([close, keys]);
+        let close = if self.term.is_some() {
+            Subscription::batch([close, Subscription::run(pty_output)])
+        } else {
+            close
+        };
         if self.running {
             let every = if self.dry_run { 450 } else { 250 };
             Subscription::batch([
@@ -558,13 +695,14 @@ impl Wizard {
             Stage::Summary => self.view_summary(),
             Stage::Run => self.view_run(),
         };
-        let content = column![
+        let left = column![
             self.view_header(),
             scrollable(container(body).padding([4, 2]).width(Length::Fill)).height(Length::Fill),
             self.view_footer(),
         ]
         .spacing(18)
-        .padding(28);
+        .width(LEFT);
+        let content = row![left, self.view_terminal()].spacing(24).padding(28);
         let (fg, bg) = (self.fg, self.bg);
         container(content)
             .width(Length::Fill)
@@ -574,6 +712,96 @@ impl Wizard {
                 text_color: Some(fg),
                 ..Default::default()
             })
+            .into()
+    }
+
+    /// Colonne de droite : le terminal d'install.sh une fois lancé ; avant,
+    /// la commande que les réponses donnent et ce qui s'affichera là.
+    fn view_terminal(&self) -> Element<'_, WMsg> {
+        let (bg, line, dim) = (self.card_bg(), self.line(), self.dim());
+        let title = |t: String| text(t).size(13).font(self.title_font).color(dim);
+        let body: Element<'_, WMsg> = match &self.term {
+            Some(t) => {
+                let view = hyprterm_view::TerminalView::new(&t.screen)
+                    .appearance(hyprterm_view::Appearance {
+                        font: Font::MONOSPACE,
+                        size: 14.0,
+                        padding: 8.0,
+                        ..Default::default()
+                    })
+                    .on_input(WMsg::TermInput)
+                    .on_resize(WMsg::TermResize)
+                    .on_scroll(WMsg::TermScroll);
+                column![
+                    title(crate::tr!("Terminal de l'installation").to_string()),
+                    container(view)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .clip(true)
+                        .style(move |_| container::Style {
+                            border: Border {
+                                color: line,
+                                width: 1.0,
+                                radius: 10.0.into(),
+                            },
+                            ..Default::default()
+                        }),
+                ]
+                .spacing(8)
+                .into()
+            }
+            None => {
+                let cmd = match self.args() {
+                    Ok(a) => command_line(&a),
+                    Err(e) => e,
+                };
+                let root = match self.root {
+                    ip::Root::Pkexec(_) => {
+                        crate::tr!("Les autorisations root s'ouvriront dans une fenêtre (pkexec).")
+                    }
+                    ip::Root::Sudo(_) => crate::tr!(
+                        "sudo demandera votre mot de passe ici, dans le terminal de l'installation."
+                    ),
+                };
+                column![
+                    title(crate::tr!("Ce qui sera lancé").to_string()),
+                    container(
+                        column![
+                            text(format!("$ {cmd}"))
+                                .size(13)
+                                .font(Font::MONOSPACE)
+                                .color(self.fg),
+                            Space::new().height(Length::Fill),
+                            text(crate::tr!(
+                                "Le terminal de l'installation s'affichera ici : chaque étape, puis le bilan."
+                            ))
+                            .size(12)
+                            .font(self.font)
+                            .color(dim),
+                            text(root).size(12).font(self.font).color(dim),
+                        ]
+                        .spacing(6),
+                    )
+                    .padding(16)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(bg.into()),
+                        border: Border {
+                            color: line,
+                            width: 1.0,
+                            radius: 10.0.into(),
+                        },
+                        ..Default::default()
+                    }),
+                ]
+                .spacing(8)
+                .into()
+            }
+        };
+        container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
             .into()
     }
 
@@ -1083,8 +1311,12 @@ impl Wizard {
                     .color(dim),
             );
         }
-        for l in &self.journal {
-            journal = journal.push(text(l.as_str()).size(12).font(Font::MONOSPACE).color(dim));
+        // La sortie d'install.sh est dans le terminal à droite ; la
+        // simulation n'en a pas : ses lignes restent ici.
+        if self.dry_run {
+            for l in &self.journal {
+                journal = journal.push(text(l.as_str()).size(12).font(Font::MONOSPACE).color(dim));
+            }
         }
         if !self.dry_run && self.running {
             journal = journal.push(
@@ -1092,17 +1324,58 @@ impl Wizard {
                     ip::Root::Pkexec(_) => {
                         crate::tr!("Les autorisations root s'ouvrent dans une fenêtre (pkexec).")
                     }
-                    ip::Root::Sudo(_) => {
-                        crate::tr!("Les gestes root demandent votre mot de passe dans le terminal.")
-                    }
+                    ip::Root::Sudo(_) => crate::tr!(
+                        "Les gestes root demandent votre mot de passe dans le terminal à droite : cliquez-y et tapez-le."
+                    ),
                 })
                 .size(12)
                 .font(self.font)
                 .color(crate::ui::tone::warning()),
             );
         }
+        // Rien à dire (installation finie, sans journal) : pas de carte vide.
+        let said = p.log.is_some()
+            || (self.dry_run && !self.journal.is_empty())
+            || (!self.dry_run && self.running);
+        if !said {
+            return col.into();
+        }
         col.push(self.card(journal.into(), false)).into()
     }
+}
+
+/// Sortie d'install.sh, lue dans un fil à part et regroupée sur quelques
+/// millisecondes (un écran redessiné au plus ~60 fois par seconde).
+fn pty_output() -> impl iced::futures::Stream<Item = WMsg> {
+    use iced::futures::SinkExt;
+    iced::stream::channel(32, async |mut out| {
+        let Some(mut file) = PTY_READER.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+            return;
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 32 * 1024];
+            loop {
+                match file.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if tx.blocking_send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        while let Some(mut chunk) = rx.recv().await {
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(16);
+            while let Ok(Some(more)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+                chunk.extend_from_slice(&more);
+            }
+            if out.send(WMsg::Output(chunk)).await.is_err() {
+                return;
+            }
+        }
+    })
 }
 
 // -- Aperçu --------------------------------------------------------------------------

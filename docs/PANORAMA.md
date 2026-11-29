@@ -22,6 +22,7 @@ ajoute ou retire un module) :
 | Module | Widget | Rôle |
 | --- | --- | --- |
 | Notes | `notes` | Lance l'éditeur réglé sur le workspace actif de l'écran choisi |
+| Terminal | `terminal` | Ouvre une fenêtre HyprTerm dans la zone d'accueil du côte à côte |
 | Lumières | `hue` | Pont Philips Hue local : pièces, lampes, curseurs, « Tout éteindre » |
 | LYRA vocale | `voice` | Micro de LYRA : ouvrir, couper, dernière phrase entendue |
 | Météo | `meteo` | Le temps qu'il fait, les heures à venir et les jours suivants (wttr.in) |
@@ -35,6 +36,10 @@ Plugins → Modules (bouton du pont, puis « Appairer ») ; sa clé reste dans
 `$XDG_STATE_HOME/hyprdesk/hue.json` (0600). Options des modules :
 `plugin_options.panorama`, clés `hue.hidden` (pièces masquées),
 `notes.command`, `notes.monitor`, `meteo.city`.
+
+La tuile **Terminal** ouvre le côte à côte au besoin, puis place une nouvelle
+fenêtre HyprTerm dans la zone d'accueil. **Rendre la fenêtre** la remet sur le
+bureau avec la session en cours.
 
 La tuile Météo montre le temps qu'il fait (glyphe du jour ou de la nuit,
 température, lieu), la ligne ressentie · vent · humidité, puis les heures à

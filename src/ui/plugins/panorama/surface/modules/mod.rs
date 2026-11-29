@@ -6,6 +6,7 @@ mod hue;
 mod meteo;
 mod notes;
 mod settings;
+mod terminal;
 mod voice;
 
 use std::time::Instant;
@@ -50,11 +51,17 @@ impl App {
 
     /// Tuile d'un module du catalogue, à la taille donnée (bande des
     /// modules, zone d'accueil du côte à côte).
-    pub(super) fn panorama_module_body<'a>(&'a self, id: &str, inner: Size) -> Element<'a, Msg> {
+    pub(super) fn panorama_module_body<'a>(
+        &'a self,
+        screen: &str,
+        id: &str,
+        inner: Size,
+    ) -> Element<'a, Msg> {
         let (_, fg, accent) = self.panorama_palette();
         let d = &self.cfg.general.panorama.design;
         match id {
             "notes" => self.panorama_notes(inner),
+            "terminal" => self.panorama_terminal(screen, inner),
             "hue" => self.panorama_hue(inner),
             "voice" => self.panorama_voice_module(inner),
             "meteo" => self.panorama_meteo(inner),
@@ -228,7 +235,7 @@ impl App {
                     "meteo" => h.min((size.width - gap - plus).max(120.0)),
                     _ => h,
                 };
-                let body = self.panorama_module_body(&m, Size::new(w, h));
+                let body = self.panorama_module_body(screen, &m, Size::new(w, h));
                 // L'appui long sur la tuile ouvre les réglages du module.
                 let tile: Element<'a, Msg> = super::hold::hold(
                     card(body, w),

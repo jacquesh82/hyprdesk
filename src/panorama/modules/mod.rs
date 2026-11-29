@@ -11,6 +11,7 @@ pub mod hue;
 pub mod meteo;
 pub mod notes;
 pub mod settings;
+pub mod terminal;
 
 use crate::config::Config;
 use crate::tiling::OptValue;
@@ -20,6 +21,7 @@ use crate::tiling::OptValue;
 /// (`playlist` : plateformes, `media` : lecture en cours).
 pub const CATALOGUE: &[(&str, &str, &str)] = &[
     ("notes", "Notes", "accessories-text-editor"),
+    ("terminal", "Terminal", "utilities-terminal"),
     ("hue", "Lumières", "lightbulb"),
     ("voice", "LYRA vocale", "audio-input-microphone"),
     ("meteo", "Météo", "weather-clear"),

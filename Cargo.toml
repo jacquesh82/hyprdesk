@@ -62,6 +62,11 @@ exclude = ["vendor"]
 hyprdesk-i18n = { path = "crates/hyprdesk-i18n" }
 hyprdesk-auth = { path = "crates/hyprdesk-auth" }
 hyprdesk-theme-client = { path = "crates/hyprdesk-theme-client" }
+# Terminal de l'assistant d'installation : install.sh y tourne, sudo y
+# demande le mot de passe (moteur et widget de HyprTerm).
+hyprterm-pty = { path = "crates/hyprterm-pty" }
+hyprterm-view = { path = "crates/hyprterm-view" }
+hyprterm-vt = { path = "crates/hyprterm-vt" }
 # Aperçus du Coup d'œil sans interface (MLG-462), partagés avec le portail
 # et HyprFiles.
 hyprdesk-preview = { path = "crates/hyprdesk-preview" }

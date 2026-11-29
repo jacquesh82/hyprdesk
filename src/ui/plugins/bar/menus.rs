@@ -28,6 +28,7 @@ const TRASH: i64 = 9;
 const EXPOSE: i64 = 14;
 /// Emoji et symboles : le visualiseur de caractères (MLG-365).
 const CHARACTERS: i64 = 15;
+const LOGOUT: i64 = 16;
 // Menu « Aide » (HIG MENU-05), à la suite de celles de « hyprdesk ».
 pub(in crate::ui) const HELP_SEARCH: i64 = 10;
 const HELP_TOUR: i64 = 11;
@@ -206,6 +207,7 @@ pub(in crate::ui) fn entries(selected: Option<&IconDef>) -> Vec<MenuEntry> {
         item("Emoji et symboles", "face-smile-symbolic", None, CHARACTERS),
         MenuEntry::Separator,
         item("Mise en veille…", "", None, SUSPEND),
+        item("Se déconnecter…", "", Some("Fermer la session ?"), LOGOUT),
         item(
             "Redémarrer…",
             "",
@@ -232,6 +234,23 @@ pub(in crate::ui) fn act(app: &App, action: i64) -> Task<Msg> {
         EXPOSE => Task::done(Msg::Control(Command::Expose(false))),
         CHARACTERS => Task::done(Msg::Control(Command::Characters)),
         ORGANIZE => Task::done(Msg::BarOrganize),
+        LOGOUT => Task::perform(
+            async {
+                tokio::task::spawn_blocking(crate::hypr::exit_session)
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            |result| {
+                if let Err(e) = result {
+                    crate::hypr::notify(
+                        0,
+                        8000,
+                        &crate::tr!("hyprdesk : fermeture de session impossible ({e})", e = e),
+                    );
+                }
+                Msg::Noop
+            },
+        ),
         SUSPEND | REBOOT | POWER_OFF => Task::perform(power(action), |_| Msg::Noop),
         // Le fichier ou le dossier de l'icône sélectionnée, lu à l'action :
         // celui que la confirmation a nommé.
@@ -604,7 +623,7 @@ mod tests {
             actions(&e),
             [
                 ABOUT, SETTINGS, LOCK, TRASH, OVERVIEW, EXPOSE, ORGANIZE, CHARACTERS, SUSPEND,
-                REBOOT, POWER_OFF
+                LOGOUT, REBOOT, POWER_OFF
             ]
         );
         assert_eq!(
@@ -626,10 +645,13 @@ mod tests {
             // Sans icône sélectionnée, seule la corbeille est inactive.
             assert_eq!(enabled, action != TRASH);
             // Seules les commandes qui perdent la session demandent confirmation.
-            assert_eq!(confirm, matches!(action, REBOOT | POWER_OFF));
+            assert_eq!(confirm, matches!(action, LOGOUT | REBOOT | POWER_OFF));
             // Un groupe porte des icônes à toutes ses lignes ou à aucune : le
             // groupe de puissance n'en a pas.
-            assert_eq!(icon, !matches!(action, SUSPEND | REBOOT | POWER_OFF));
+            assert_eq!(
+                icon,
+                !matches!(action, SUSPEND | LOGOUT | REBOOT | POWER_OFF)
+            );
         }
     }
 

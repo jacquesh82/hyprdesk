@@ -15,6 +15,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -90,9 +91,14 @@ impl Pty {
         grantpt(&master)?;
         unlockpt(&master)?;
         let name = ptsname(&master, Vec::new())?;
+        // O_NOCTTY : un appelant chef de session sans terminal (lancé par
+        // setsid, ou détaché) ferait de cet esclave son terminal de
+        // contrôle, et recevrait SIGHUP à sa fermeture. Le programme le
+        // prend lui-même (setsid + TIOCSCTTY, plus bas).
         let slave: OwnedFd = File::options()
             .read(true)
             .write(true)
+            .custom_flags((rustix::fs::OFlags::NOCTTY | rustix::fs::OFlags::CLOEXEC).bits() as i32)
             .open(std::ffi::OsStr::from_bytes(name.as_bytes()))?
             .into();
         tcsetwinsize(&slave, spec.size.winsize())?;
@@ -309,5 +315,54 @@ mod tests {
         })
         .unwrap();
         assert!(read_all(&p).contains("-sh"));
+    }
+
+    /// Partie du test suivant, lancée dans un processus chef de session.
+    #[test]
+    #[ignore]
+    fn aide_chef_de_session() {
+        if std::env::var_os("HYPRTERM_PTY_CHEF").is_none() {
+            return;
+        }
+        let mut p = sh("exit 0", Size::default());
+        let _ = p.wait();
+        drop(p);
+        // Pas de terminal de contrôle pris au passage.
+        let tty = File::options().read(true).open("/dev/tty");
+        assert!(
+            tty.is_err(),
+            "le pseudo-terminal est devenu celui de l'appelant"
+        );
+    }
+
+    #[test]
+    fn chef_de_session_sans_terminal_garde_ce_statut() {
+        // Lancé par setsid (ou détaché), l'appelant ne doit pas prendre
+        // l'esclave pour terminal de contrôle : il recevrait SIGHUP.
+        use std::os::unix::process::CommandExt;
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        cmd.args([
+            "--exact",
+            "tests::aide_chef_de_session",
+            "--ignored",
+            "--quiet",
+        ])
+        .env("HYPRTERM_PTY_CHEF", "1")
+        .stdin(std::process::Stdio::null());
+        // SAFETY : setsid est sûr entre fork et exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                rustix::process::setsid()
+                    .map(|_| ())
+                    .map_err(io::Error::from)
+            });
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }

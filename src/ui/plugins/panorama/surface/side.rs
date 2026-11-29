@@ -16,7 +16,7 @@ use iced::{Alignment, Border, Color, Element, Length, Size, Task};
 
 use super::panes::{Geo, Pane, Surf};
 use super::swipe::{Axis, swipe};
-use super::{App, Msg, PMsg, fx, wrap};
+use super::{App, Msg, PMsg, PREVIEW, fx, wrap};
 use crate::panorama::guest::Guest;
 use crate::panorama::layout::Rect;
 
@@ -82,12 +82,17 @@ pub struct SideBySide {
     pub modules: Vec<String>,
     /// Fenêtre ramenée dans la zone d'accueil.
     pub guest: Option<Guest>,
+    /// Un terminal lancé par son module ne devient pas une classe à rappeler.
+    terminal_guest: Option<Instant>,
+    /// Le module peut ouvrir le côte à côte depuis une autre disposition,
+    /// le temps de la session et sur l'écran où il a été touché.
+    pub(super) terminal_screen: Option<String>,
     /// Rectangle global où elle a été posée en dernier.
     pub placed: Option<(i32, i32, i32, i32)>,
     /// Choix « + » ouvert (modules, fenêtres).
     pub picking: bool,
-    /// Fenêtre en cours de transfert.
-    pub busy: bool,
+    /// Identifie le transfert en cours, même si la zone a été refermée depuis.
+    transfer: Option<Instant>,
     pub error: Option<String>,
     /// Préréglage tenu : (rang, appui) ; l'appui long l'enregistre.
     pub hold: Option<(usize, u64)>,
@@ -171,25 +176,41 @@ impl App {
     }
 
     /// Rectangle global de la zone d'accueil (première surface qui en montre une).
-    pub(super) fn panorama_aside_target(&self) -> Option<(i32, i32, i32, i32)> {
+    pub(super) fn panorama_aside_location(
+        &self,
+    ) -> Option<(iced::window::Id, (i32, i32, i32, i32))> {
         self.panorama_surfs().into_iter().find_map(|s| {
             let geo = self.panorama_geo(&s);
             let p = geo.panes.iter().find(|p| p.widget == "aside")?;
-            self.panorama_global(&s, geo.content(p))
+            Some((s.id, self.panorama_global(&s, geo.content(p))?))
         })
+    }
+
+    fn panorama_aside_target(&self) -> Option<(i32, i32, i32, i32)> {
+        self.panorama_aside_location().map(|(_, rect)| rect)
     }
 
     /// Pose (ou rend) la fenêtre invitée selon la zone d'accueil affichée.
     pub(super) fn panorama_side_sync(&mut self, no_surface: bool) -> Task<Msg> {
+        let target = self.panorama_aside_target();
+        let terminal_screen_gone = target.is_none()
+            && self
+                .panorama
+                .split
+                .as_ref()
+                .is_some_and(|sp| sp.terminal_screen.is_some());
+        if terminal_screen_gone {
+            return restore(self.panorama.split.take().and_then(|sp| sp.guest));
+        }
         if no_surface {
             // Plus aucun Panorama : la fenêtre retrouve sa place.
             let guest = self.panorama.split.as_mut().and_then(|sp| {
                 sp.placed = None;
+                sp.transfer = None;
                 sp.guest.take()
             });
             return restore(guest);
         }
-        let target = self.panorama_aside_target();
         let Some(sp) = self.panorama.split.as_mut() else {
             return Task::none();
         };
@@ -217,12 +238,15 @@ impl App {
     pub(super) fn panorama_side_gone(&mut self) {
         let clients = &self.clients;
         if let Some(sp) = self.panorama.split.as_mut()
+            // Le suivi des clients peut recevoir l'ouverture après le transfert.
+            && sp.terminal_guest.is_none_or(|at| at.elapsed() >= 2 * super::TICK)
             && sp
                 .guest
                 .as_ref()
                 .is_some_and(|g| !clients.iter().any(|c| c.address == g.address))
         {
             sp.guest = None;
+            sp.terminal_guest = None;
             sp.placed = None;
         }
     }
@@ -274,11 +298,22 @@ impl App {
                         Task::none()
                     }
                     "release" => {
+                        let terminal = self
+                            .panorama
+                            .split
+                            .as_ref()
+                            .is_some_and(|sp| sp.terminal_guest.is_some());
                         let guest = self.panorama.split.as_mut().and_then(|sp| {
                             sp.placed = None;
+                            sp.terminal_guest = None;
                             sp.guest.take()
                         });
-                        Task::batch([restore(guest), self.sync_pip(), self.side_changed()])
+                        let remember = if terminal {
+                            Task::none()
+                        } else {
+                            self.side_changed()
+                        };
+                        Task::batch([restore(guest), self.sync_pip(), remember])
                     }
                     _ => Task::none(),
                 }
@@ -396,42 +431,61 @@ impl App {
                 self.side_changed()
             }
             PMsg::SideWindow(addr) => {
-                let Some(rect) = self.panorama_aside_target() else {
+                if self
+                    .panorama
+                    .split
+                    .as_ref()
+                    .is_none_or(|sp| sp.transfer.is_some())
+                {
                     return Task::none();
-                };
-                let Some(sp) = self.panorama.split.as_mut() else {
-                    return Task::none();
-                };
-                // Une seule fenêtre : la précédente est d'abord rendue.
-                let old = sp.guest.take();
-                sp.placed = None;
-                sp.picking = false;
-                sp.busy = true;
-                sp.error = None;
-                Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            if let Some(o) = old {
-                                let _ = o.restore();
-                            }
-                            Guest::take(&addr, rect)
-                        })
-                        .await
-                        .unwrap_or_else(|e| Err(e.to_string()))
-                    },
-                    |r| wrap(PMsg::SideTaken(r)),
-                )
+                }
+                self.side_take(addr, Instant::now(), false)
             }
-            PMsg::SideTaken(r) => match (r, self.panorama.split.as_mut()) {
+            PMsg::TerminalOpen(screen) => self.side_terminal_open(screen),
+            PMsg::TerminalReady(stamp, result) => {
+                let Some(sp) = self
+                    .panorama
+                    .split
+                    .as_mut()
+                    .filter(|sp| sp.transfer == Some(stamp))
+                else {
+                    return Task::none();
+                };
+                sp.transfer = None;
+                match result {
+                    Ok(addr) => self.side_take(addr, stamp, true),
+                    Err(e) => {
+                        sp.error = Some(e);
+                        Task::none()
+                    }
+                }
+            }
+            PMsg::SideTaken(stamp, terminal, r) => match (
+                r,
+                self.panorama
+                    .split
+                    .as_mut()
+                    .filter(|sp| sp.transfer == Some(stamp)),
+            ) {
                 (Ok(g), Some(sp)) => {
-                    sp.busy = false;
+                    sp.transfer = None;
+                    sp.terminal_guest = terminal.then(Instant::now);
+                    let address = g.address.clone();
                     sp.guest = Some(g);
-                    Task::batch([self.sync_pip(), self.side_changed()])
+                    let sync = self.sync_pip();
+                    let next = if terminal {
+                        blocking(move || {
+                            crate::hypr::focus_window(&address).map_err(|e| e.to_string())
+                        })
+                    } else {
+                        self.side_changed()
+                    };
+                    Task::batch([sync, next])
                 }
                 // Côte à côte quitté pendant le transfert : la fenêtre repart.
                 (Ok(g), None) => restore(Some(g)),
                 (Err(e), Some(sp)) => {
-                    sp.busy = false;
+                    sp.transfer = None;
                     sp.error = Some(crate::tr!("Fenêtre non ramenée : {e}", e = e));
                     Task::none()
                 }
@@ -447,12 +501,80 @@ impl App {
         }
     }
 
+    fn side_terminal_open(&mut self, screen: String) -> Task<Msg> {
+        if self
+            .panorama
+            .split
+            .as_ref()
+            .is_some_and(|sp| sp.transfer.is_some())
+        {
+            return Task::none();
+        }
+        let available = self.panorama_surfs().into_iter().any(|s| {
+            s.key == screen
+                && self.panorama.capture_host != Some(s.id)
+                && (s.key != PREVIEW || self.panorama.preview_at.is_some())
+        });
+        if !available {
+            self.panorama.terminal_error =
+                Some(crate::i18n::tr("La zone d'accueil est indisponible.").to_string());
+            return Task::none();
+        }
+        self.panorama.terminal_error = None;
+        let sp = self.panorama.split.get_or_insert_with(|| SideBySide {
+            modules: vec!["terminal".into()],
+            ..SideBySide::default()
+        });
+        let stamp = Instant::now();
+        sp.terminal_screen = Some(screen);
+        sp.transfer = Some(stamp);
+        sp.picking = false;
+        sp.editing = None;
+        sp.error = None;
+        Task::perform(crate::panorama::modules::terminal::open(), move |result| {
+            wrap(PMsg::TerminalReady(stamp, result))
+        })
+    }
+
+    fn side_take(&mut self, addr: String, stamp: Instant, terminal: bool) -> Task<Msg> {
+        let Some(rect) = self.panorama_aside_target() else {
+            return Task::none();
+        };
+        let Some(sp) = self.panorama.split.as_mut() else {
+            return Task::none();
+        };
+        // Une seule fenêtre : la précédente est d'abord rendue.
+        let old = sp.guest.take();
+        sp.terminal_guest = None;
+        sp.placed = None;
+        sp.picking = false;
+        sp.transfer = Some(stamp);
+        sp.error = None;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    if let Some(o) = old {
+                        let _ = o.restore();
+                    }
+                    Guest::take(&addr, rect)
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            move |r| wrap(PMsg::SideTaken(stamp, terminal, r)),
+        )
+    }
+
     /// Contenu affiché de la zone d'accueil.
     fn side_content(&self) -> Content {
         let sp = self.panorama.split.clone().unwrap_or_default();
         Content {
             modules: sp.modules,
-            window: sp.guest.map(|g| g.class).filter(|c| !c.is_empty()),
+            window: sp
+                .guest
+                .filter(|_| sp.terminal_guest.is_none())
+                .map(|g| g.class)
+                .filter(|c| !c.is_empty()),
         }
     }
 
@@ -660,10 +782,11 @@ impl App {
         let sp = self.panorama.split.clone().unwrap_or_default();
         let lbl = |l: &'static str| if compact { "" } else { l };
         let mut r = row![].spacing(8).align_y(Alignment::Center);
-        let title = match (&sp.notice, &sp.guest) {
-            (Some((n, at)), _) if at.elapsed() < NOTICE => n.clone(),
-            (_, Some(g)) if !g.title.is_empty() => g.title.clone(),
-            (_, Some(g)) => g.class.clone(),
+        let title = match (&sp.error, &sp.notice, &sp.guest) {
+            (Some(e), _, _) => e.clone(),
+            (_, Some((n, at)), _) if at.elapsed() < NOTICE => n.clone(),
+            (_, _, Some(g)) if !g.title.is_empty() => g.title.clone(),
+            (_, _, Some(g)) => g.class.clone(),
             _ => crate::i18n::tr("Zone d'accueil").to_string(),
         };
         let accent = self.panorama_palette().2;
@@ -671,7 +794,11 @@ impl App {
             container(
                 text(title)
                     .size(t * 0.34)
-                    .color(fg)
+                    .color(if sp.error.is_some() {
+                        crate::ui::tone::warning()
+                    } else {
+                        fg
+                    })
                     .font(self.panorama_font())
                     .wrapping(text::Wrapping::None),
             )
@@ -838,7 +965,7 @@ impl App {
         let (bg, fg, accent) = self.panorama_palette();
         let d = &self.cfg.general.panorama.design;
         let dim = fx::alpha(fg, 0.65);
-        if sp.busy {
+        if sp.transfer.is_some() {
             return container(
                 text(crate::i18n::tr("Fenêtre en route…"))
                     .size(crate::ui::tokens::ts(15.0))
@@ -913,7 +1040,7 @@ impl App {
             for (k, m) in chunk.iter().enumerate() {
                 let i = r * cols + k;
                 let editing = sp.editing == Some(i);
-                let card = container(self.panorama_module_body(m, Size::new(w, h)))
+                let card = container(self.panorama_module_body(screen, m, Size::new(w, h)))
                     .width(w)
                     .height(h)
                     .clip(true)
@@ -1294,6 +1421,33 @@ fn restore(guest: Option<Guest>) -> Task<Msg> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_ouvre_la_zone_sans_modifier_la_disposition() {
+        let mut app = App::boot_with("/tmp/hyprdesk-terminal-test.lua".into(), true).0;
+        std::sync::Arc::make_mut(&mut app.cfg)
+            .general
+            .panorama
+            .layout = crate::panorama::config::Layout::Single;
+        let before = app.cfg.general.panorama.clone();
+        let win = iced::window::Id::unique();
+        app.panorama.preview = Some(super::super::Preview {
+            win,
+            virtual_size: (1600, 450),
+            scale: 1.0,
+        });
+        app.panorama.preview_at = Some((100, 100));
+
+        let _ = app.panorama_update(PMsg::TerminalOpen(PREVIEW.into()));
+        let stamp = app.panorama.split.as_ref().unwrap().transfer.unwrap();
+        assert_eq!(app.panorama_aside_location().map(|(id, _)| id), Some(win));
+        let _ = app.panorama_update(PMsg::TerminalOpen(PREVIEW.into()));
+        assert_eq!(app.panorama.split.as_ref().unwrap().transfer, Some(stamp));
+        let _ = app.panorama_update(PMsg::Side("off"));
+        let _ = app.panorama_update(PMsg::TerminalReady(stamp, Ok("0x42".into())));
+        assert!(app.panorama_aside_target().is_none());
+        assert_eq!(app.cfg.general.panorama, before);
+    }
 
     #[test]
     fn contenu_retenu() {

@@ -492,6 +492,15 @@ and this project adheres to
 
 ### Fixed
 
+- **The install assistant shows its terminal**: `install.sh` now runs in a
+  terminal on the right of the assistant window (HyprTerm's engine), so
+  `sudo` asks for the password where you can see and type it, and the final
+  report stays readable there. Before the install starts, that panel shows
+  the command the answers give and how root steps will be asked. Enter
+  moves to the next page, then starts the install.
+- **HyprTerm no longer dies when started detached**: opened by `setsid` (or
+  as a session leader without a terminal), the program's pseudo-terminal
+  became the caller's controlling terminal and the caller got `SIGHUP`.
 - **The nightly install opens the assistant again**:
   `install_nightly_build.sh` passes `--from-source` to `install.sh`, which
   took it for a choice made in advance and skipped the assistant (mode,
