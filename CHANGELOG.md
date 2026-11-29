@@ -492,6 +492,11 @@ and this project adheres to
 
 ### Fixed
 
+- **The nightly install opens the assistant again**:
+  `install_nightly_build.sh` passes `--from-source` to `install.sh`, which
+  took it for a choice made in advance and skipped the assistant (mode,
+  login screen, LYRA…) without a word. It now opens, and the install it
+  runs still builds the repository instead of the published release.
 - **No more “Hyprland was started without start-hyprland” warning**
   (MLG-459): the “hyprdesk” session now starts Hyprland through
   `start-hyprland`, Hyprland's watchdog (`Exec=start-hyprland`, as in
