@@ -448,6 +448,9 @@ impl<'a> Ui<'a> {
         }
         groups = groups.push(self.group("Locations", 1, browser.sidebar_sections[1]));
         if browser.sidebar_sections[1] {
+            for volume in &self.app.removable_volumes {
+                groups = groups.push(self.removable_volume(volume, tab));
+            }
             groups = groups
                 .push(self.location(
                     self.tr_label("File system").into(),
@@ -464,6 +467,14 @@ impl<'a> Ui<'a> {
                     None,
                 ));
             for path in &self.app.volumes {
+                if self
+                    .app
+                    .removable_volumes
+                    .iter()
+                    .any(|volume| volume.mount_points.contains(path))
+                {
+                    continue;
+                }
                 groups = groups.push(self.location(
                     display_name(path),
                     "disk",
@@ -600,6 +611,46 @@ impl<'a> Ui<'a> {
         .into()
     }
 
+    fn removable_volume(self, volume: &'a crate::udisks::Volume, tab: &Tab) -> El<'a> {
+        let busy = self.app.volume_jobs.contains(&volume.id);
+        let mounted = !volume.mount_points.is_empty();
+        let active = tab.place().root().is_some_and(|path| {
+            volume
+                .mount_points
+                .iter()
+                .any(|mount| path.starts_with(mount))
+        });
+        let open = (!busy).then(|| Action::OpenVolume(volume.id.clone()));
+        let label = self.ellipsized(
+            volume.label.as_str(),
+            volume.device.to_str().unwrap_or(&volume.label),
+        );
+        let item = self
+            .button(
+                row![self.location_icon("usb"), label]
+                    .spacing(9)
+                    .align_y(Alignment::Center),
+                open.clone(),
+                active,
+            )
+            .width(Fill);
+        let action = if mounted {
+            self.glyph(
+                "eject",
+                (!busy).then(|| Action::UnmountVolume(volume.id.clone())),
+                "Unmount",
+                false,
+            )
+        } else {
+            self.button(self.caption(self.tr_label("Mount")), open, false)
+                .into()
+        };
+        row![item, action]
+            .spacing(3)
+            .align_y(Alignment::Center)
+            .into()
+    }
+
     fn location_icon(self, glyph_name: &'static str) -> El<'a> {
         let name = match glyph_name {
             "home" => "user-home",
@@ -607,6 +658,7 @@ impl<'a> Ui<'a> {
             "trash" => "user-trash",
             "disk" => "drive-harddisk",
             "remote" => "folder-remote",
+            "usb" => "drive-removable-media-usb",
             _ => "",
         };
         if let Some(handle) = self.app.desktop.icon(name) {
@@ -617,7 +669,7 @@ impl<'a> Ui<'a> {
                 .into();
         }
         glyph(
-            if glyph_name == "remote" {
+            if matches!(glyph_name, "remote" | "usb") {
                 "disk"
             } else {
                 glyph_name
@@ -2530,6 +2582,7 @@ fn glyph<'a>(name: &'static str, edge: f32, color: Color) -> El<'a> {
         "dots" => "M5 12h.1m6.9 0h.1m6.9 0h.1",
         "star" => "m12 3 3 6 7 1-5 5 1 6-6-3-6 3 1-6-5-5 7-1z",
         "disk" => "M4 6h16l1 11H3zm-1 11v3h18v-3m-5 1h2",
+        "eject" => "M5 15 12 5l7 10zM5 19h14",
         "trash" => "M4 6h16m-13 0 1 15h8l1-15M9 6V3h6v3m-5 4v7m4-7v7",
         "path" => "M5 4h14v16H5zm4 4 3 3-3 3m5 0h3",
         "music" => {
