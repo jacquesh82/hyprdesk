@@ -159,6 +159,12 @@ package() {
   grep -q '^ExecStart=/usr/bin/hyprdesk ' hyprdesk.service
   install -Dm0644 -t "$pkgdir/usr/lib/systemd/user/" hyprdesk.service
 
+  # Session « hyprdesk » (MLG-381), comme le paquet de nfpm : Hyprland par
+  # son veilleur start-hyprland (Exec=start-hyprland, MLG-459).
+  if [[ -f assets/hyprdesk.desktop ]]; then
+    install -Dm0644 assets/hyprdesk.desktop "$pkgdir/usr/share/wayland-sessions/hyprdesk.desktop"
+  fi
+
   # Pile PAM du verrouillage : authentification et phase account du système
   # (archives à partir de la 0.1.5 ; celle de la 0.1.4 ne la contient pas).
   if [[ -f packaging/pam/hyprdesk-lock.system-auth ]]; then

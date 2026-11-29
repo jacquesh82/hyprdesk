@@ -267,6 +267,25 @@ on Arch, or `bash packaging/hyprfiles/install.sh` after
 `cargo build --release --locked -p hyprdesk-scout` for `~/.local/bin`. The
 hyprdesk package already includes it, so the two never install side by side.
 
+**Other components alone** (MLG-461). Four more binaries run without the
+hyprdesk daemon, each with its own `install.sh` and `uninstall.sh` in
+`packaging/<component>/`, built from this repository or given with
+`--binary`, with `--bin-dir`, `--dry-run`, and their dependencies from the
+table below (offered like the installer does; root steps through `pkexec`
+or `sudo`):
+
+| Component | Folder | Runs without the daemon | What the script sets up |
+| --- | --- | --- | --- |
+| Lock screen, `hyprdesk-lock` | [`packaging/lock/`](packaging/lock/) | yes: default colors and wallpaper (the daemon's `lock.json` is absent) | the binary, `/etc/pam.d/hyprdesk-lock` (never overwritten); prints the `hl.bind` and `hypridle` lines; PKGBUILD |
+| Login screen, `hyprdesk-greeter` | [`packaging/greeter/`](packaging/greeter/) | yes: greetd starts it before any session, and it opens any session | root copies in `/usr/local/bin` of `hyprdesk-greeter` and of `hyprdesk`, used only as the `greeter setup` tool (the daemon is never started); greetd, `/etc/greetd`, PAM, the switch at next boot (`--no-enable` skips it) |
+| Polkit agent, `hyprdesk-polkit` | [`packaging/polkit/`](packaging/polkit/) | yes, with its own user service (the daemon supervises it otherwise) | the binary, `hyprdesk-polkit.service`, enabled and started; it steps aside when `hyprdesk.service` is enabled; PKGBUILD |
+| Theme engine, `hyprdesk-theme-engine` | [`packaging/theme-engine/`](packaging/theme-engine/) | yes: a command line, no Lua, no iced | the binary only; PKGBUILD |
+| Portal, `hyprdesk-portal` | — | not yet: its file dialog and wallpaper go through the daemon | none: standalone after MLG-462, the script comes with it |
+
+When the hyprdesk package is installed, the scripts stop: it already
+provides these binaries. `scripts/install.sh` installs everything as
+before, and takes over a standalone polkit agent installed earlier.
+
 **Optional dependencies** come from one table,
 [`packaging/dependances.tsv`](packaging/dependances.tsv): one line per
 program, with the feature it serves and its package on each distribution.

@@ -7,15 +7,18 @@ cargo fmt --all -- --check
 # La table des dépendances et la liste des binaires sont comparées aux
 # paquets, à doctor et au workspace par cargo test (src/doctor.rs,
 # src/companion.rs).
-for f in scripts/*.sh packaging/*.sh packaging/arch/*.sh packaging/hyprfiles/*.sh packaging/arch/PKGBUILD; do
+# Les composants autonomes (MLG-461) : packaging/<composant>/, et leur
+# essai à sec après la compilation (scripts/verifier-composants.sh).
+for f in scripts/*.sh packaging/*.sh packaging/*/*.sh packaging/*/PKGBUILD; do
     bash -n "$f"
 done
 if command -v shellcheck >/dev/null; then
-    shellcheck scripts/*.sh packaging/arch/*.sh packaging/*.sh packaging/hyprfiles/*.sh
+    shellcheck scripts/*.sh packaging/*.sh packaging/*/*.sh
 fi
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --workspace
+bash scripts/verifier-composants.sh target/debug
 if command -v dbus-run-session >/dev/null && [[ "${HYPRDESK_SKIP_DBUS:-0}" != "1" ]]; then
     dbus-run-session -- cargo test --locked tray::tests::native_watcher_lifecycle -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked notifications::tests::serveur_sur_le_bus -- --ignored --test-threads=1

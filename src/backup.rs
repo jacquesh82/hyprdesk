@@ -43,6 +43,7 @@ pub const UNIT: &str = "hyprdesk-backup";
 /// Marque d'un dossier à ne pas sauvegarder.
 pub const NOBACKUP: &str = ".nobackup";
 pub mod selections;
+pub mod time_machine;
 
 /// Racines des disques amovibles.
 const REMOVABLE_ROOTS: &[&str] = &["/run/media/", "/media/", "/mnt/"];
@@ -427,6 +428,16 @@ pub fn ls_args(snapshot: &str, dir: &Path) -> Vec<String> {
 
 /// Restaure `path` de l'instantané sous `target` (chemin complet recréé).
 pub fn restore_args(snapshot: &str, path: &Path, target: &Path) -> Vec<String> {
+    let literal = path
+        .to_string_lossy()
+        .chars()
+        .flat_map(|c| {
+            matches!(c, '\\' | '[' | ']' | '?' | '*')
+                .then_some('\\')
+                .into_iter()
+                .chain([c])
+        })
+        .collect();
     vec![
         "restore".into(),
         "--json".into(),
@@ -434,7 +445,7 @@ pub fn restore_args(snapshot: &str, path: &Path, target: &Path) -> Vec<String> {
         "--target".into(),
         target.to_string_lossy().into_owned(),
         "--include".into(),
-        path.to_string_lossy().into_owned(),
+        literal,
     ]
 }
 
@@ -1504,7 +1515,19 @@ pub fn list(o: &Options, snapshot: &str, dir: &Path) -> Result<Vec<Node>, String
 /// Restaure `path` de l'instantané à côté de l'original, jamais par-dessus ;
 /// rend le chemin restauré.
 pub fn restore(o: &Options, snapshot: &Snapshot, path: &Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
     let d = ready(o)?;
+    if !path.is_absolute()
+        || path.file_name().is_none()
+        || path
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+    {
+        return Err(crate::tr!(
+            "chemin absolu attendu : {p}",
+            p = path.display()
+        ));
+    }
     let parent = path
         .parent()
         .filter(|p| p.is_absolute())
@@ -1512,8 +1535,14 @@ pub fn restore(o: &Options, snapshot: &Snapshot, path: &Path) -> Result<PathBuf,
     std::fs::create_dir_all(parent).map_err(|e| format!("{} : {e}", parent.display()))?;
     // Dossier de passage sur le même système de fichiers : un simple
     // renommage pose ensuite l'élément à sa place.
-    let staging = parent.join(format!(".hyprdesk-restauration-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&staging);
+    let staging = parent.join(format!(
+        ".hyprdesk-restauration-{:016x}",
+        rand::random::<u64>()
+    ));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&staging)
+        .map_err(|e| format!("{} : {e}", parent.display()))?;
     let out = restic(&d.repository(), &restore_args(&snapshot.id, path, &staging))
         .output()
         .map_err(|e| e.to_string());
@@ -1531,14 +1560,44 @@ pub fn restore(o: &Options, snapshot: &Snapshot, path: &Path) -> Result<PathBuf,
                 d = snapshot.time.format("%Y-%m-%d %H:%M")
             )
         })?;
-        let dest = restore_name(path, meta.is_dir(), &snapshot.time, |p| {
-            std::fs::symlink_metadata(p).is_ok()
-        });
-        std::fs::rename(&got, &dest).map_err(|e| format!("{} : {e}", dest.display()))?;
-        Ok(dest)
+        for _ in 0..8 {
+            let dest = restore_name(
+                path,
+                meta.is_dir(),
+                &snapshot.time.with_timezone(&chrono::Local),
+                |p| std::fs::symlink_metadata(p).is_ok(),
+            );
+            match rename_restored(&got, &dest) {
+                Ok(()) => return Ok(dest),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("{} : {e}", dest.display())),
+            }
+        }
+        Err(crate::i18n::tr("La destination de restauration a changé").into())
     })();
     let _ = std::fs::remove_dir_all(&staging);
     result
+}
+
+fn rename_restored(source: &Path, dest: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let source = std::ffi::CString::new(source.as_os_str().as_bytes())?;
+    let dest = std::ffi::CString::new(dest.as_os_str().as_bytes())?;
+    // Both arguments are NUL-terminated paths. Never replace an existing destination.
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            source.as_ptr(),
+            libc::AT_FDCWD,
+            dest.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 /// Dossier des unités systemd de l'utilisateur.
@@ -2053,6 +2112,37 @@ mod tests {
         );
         assert_eq!(snapshots_args()[0], "snapshots");
         assert_eq!(init_args(), ["init", "--json"]);
+        assert_eq!(
+            restore_args(
+                "abcd",
+                Path::new(r"/home/u/rapport [1]*?\.txt"),
+                Path::new("/t")
+            )
+            .last()
+            .unwrap(),
+            r"/home/u/rapport \[1\]\*\?\\.txt"
+        );
+    }
+
+    #[test]
+    fn restoration_ne_remplace_pas_un_fichier_existant() {
+        let dir =
+            std::env::temp_dir().join(format!("hyprdesk-restore-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let source = dir.join("incoming");
+        let destination = dir.join("existing");
+        std::fs::write(&source, "backup").unwrap();
+        std::fs::write(&destination, "current").unwrap();
+        let result = rename_restored(&source, &destination);
+        let original = std::fs::read_to_string(&destination);
+        let incoming = std::fs::read_to_string(&source);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(
+            result.unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(original.unwrap(), "current");
+        assert_eq!(incoming.unwrap(), "backup");
     }
 
     #[test]

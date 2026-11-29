@@ -1,0 +1,34 @@
+# Build this file from a Hyprdesk source checkout or pass HYPRDESK_SOURCE to
+# makepkg (MLG-461 : agent polkit, sans le démon hyprdesk).
+pkgname=hyprdesk-polkit
+pkgver=0.2.1
+pkgrel=1
+pkgdesc='hyprdesk polkit authentication agent without the desktop'
+arch=('x86_64' 'aarch64')
+url='https://github.com/jacquesh82/hyprdesk'
+license=('GPL-3.0-or-later')
+depends=('glibc' 'gcc-libs' 'polkit' 'wayland' 'libxkbcommon' 'vulkan-icd-loader' 'fontconfig')
+makedepends=('cargo' 'git' 'pkgconf')
+optdepends=('vulkan-driver: WGPU Vulkan renderer' 'libglvnd: EGL fallback')
+# Le paquet hyprdesk le contient déjà : jamais les deux côte à côte.
+conflicts=('hyprdesk')
+# Sans LTO, comme packaging/arch/PKGBUILD (Lua compilée par mlua).
+options=('!lto')
+# Service utilisateur posé dans /usr/lib/systemd/user, à activer par
+# l'utilisateur : systemctl --user enable --now hyprdesk-polkit.service
+_source="${HYPRDESK_SOURCE:-$startdir/../..}"
+
+prepare() {
+    cd "$_source"
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+    cd "$_source"
+    cargo build --frozen --release --bin hyprdesk-polkit --target-dir "$srcdir/target"
+}
+
+package() {
+    cd "$_source"
+    bash packaging/polkit/install.sh --prefix "$pkgdir/usr" --binary "$srcdir/target/release/hyprdesk-polkit" --no-deps
+}

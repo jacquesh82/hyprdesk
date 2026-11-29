@@ -1728,6 +1728,10 @@ impl<'a> Ui<'a> {
                 content = content.push(self.backup(browser));
                 "Backup"
             }
+            Dialog::TimeMachine(timeline) => {
+                content = content.push(self.time_machine(timeline));
+                "Time Machine (Backup)"
+            }
             Dialog::Connect(form) => {
                 content = content.push(self.connection(browser, form));
                 "Connect to server"
@@ -1946,7 +1950,13 @@ impl<'a> Ui<'a> {
         let heading = row![
             self.heading(self.tr_label(title)),
             Space::new().width(Fill),
-            self.glyph("close", Some(Action::Dismiss), "Close", false),
+            self.glyph(
+                "close",
+                (!matches!(dialog, Dialog::TimeMachine(timeline) if timeline.busy == Some(crate::backup::Work::Restore)))
+                    .then_some(Action::Dismiss),
+                "Close",
+                false,
+            ),
         ]
         .align_y(Alignment::Center);
         let body = column![
@@ -1983,6 +1993,7 @@ impl<'a> Ui<'a> {
                 ]);
             } else {
                 if self.app.settings.plugins.backup && self.app.backup_available {
+                    actions.push(("Time Machine (Backup)", Action::TimeMachine));
                     actions.push(("Add to Hyprdesk backup", Action::AddToBackup));
                 }
                 if slot.current().is_some_and(|entry| entry.is_dir()) {
@@ -2186,6 +2197,91 @@ impl<'a> Ui<'a> {
             jobs = jobs.push(self.control("Cancel", Action::CancelJob));
         }
         jobs.into()
+    }
+
+    fn time_machine(self, timeline: &'a crate::backup::Timeline) -> El<'a> {
+        use crate::backup::Work;
+
+        let mut content = column![].spacing(9).width(Fill);
+        if !timeline.versions.is_empty() {
+            let mut dates = column![].spacing(3).width(Fill);
+            for (index, version) in timeline.versions.iter().enumerate() {
+                let label = row![
+                    self.body(&version.date),
+                    Space::new().width(Fill),
+                    self.caption(&version.short_id),
+                ]
+                .align_y(Alignment::Center);
+                dates = dates.push(
+                    self.button(
+                        label,
+                        timeline
+                            .busy
+                            .is_none()
+                            .then_some(Action::ChooseBackupDate(index)),
+                        timeline.selected == Some(index),
+                    )
+                    .width(Fill),
+                );
+            }
+            content = content
+                .push(self.caption(self.tr_label("Choose a backup date")))
+                .push(container(scrollable(dates).width(Fill)).max_height(220));
+        } else if timeline.busy.is_none() && timeline.error.is_none() {
+            content = content.push(self.body(self.tr_label("No backup dates for this selection")));
+        }
+        if let Some(work) = timeline.busy {
+            let label = match work {
+                Work::History => "Loading backup dates…",
+                Work::Check => "Checking this backup…",
+                Work::Restore => "Restoring from backup…",
+            };
+            content = content.push(self.caption(self.tr_label(label)));
+        }
+        if let Some(error) = &timeline.error {
+            content = content.push(self.body(error).color(self.design.danger));
+        }
+        if let Some(results) = &timeline.results {
+            for result in results {
+                if let Some(destination) = &result.destination {
+                    content = content.push(self.body(destination.display().to_string()));
+                } else if let Some(error) = &result.error {
+                    content = content.push(
+                        self.body(format!("{} · {error}", result.source.display()))
+                            .color(self.design.danger),
+                    );
+                }
+            }
+        } else if let Some(found) = &timeline.found {
+            if found.is_empty() {
+                content = content.push(
+                    self.body(self.tr_label("The selected items are absent from this backup")),
+                );
+            } else {
+                content = content
+                    .push(self.body(format!(
+                        "{} / {} · {}",
+                        found.len(),
+                        timeline.paths.len(),
+                        self.tr_label("Selected items available")
+                    )))
+                    .push(self.caption(
+                        self.tr_label("Dated copies will appear alongside the current items."),
+                    ));
+            }
+        }
+        if !timeline.versions.is_empty() && timeline.results.is_none() {
+            content = content.push(
+                self.button(
+                    self.body(self.tr_label("Restore available items")),
+                    timeline
+                        .can_restore()
+                        .then_some(Action::RestoreBackupVersion),
+                    true,
+                ),
+            );
+        }
+        content.into()
     }
 
     fn plugins(self, browser: &'a Browser) -> El<'a> {

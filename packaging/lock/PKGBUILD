@@ -1,0 +1,35 @@
+# Build this file from a Hyprdesk source checkout or pass HYPRDESK_SOURCE to
+# makepkg (MLG-461 : écran de verrouillage, sans le démon hyprdesk).
+pkgname=hyprdesk-lock
+pkgver=0.2.1
+pkgrel=1
+pkgdesc='hyprdesk lock screen (ext-session-lock, PAM) without the desktop'
+arch=('x86_64' 'aarch64')
+url='https://github.com/jacquesh82/hyprdesk'
+license=('GPL-3.0-or-later')
+depends=('glibc' 'gcc-libs' 'pam' 'wayland' 'libxkbcommon' 'vulkan-icd-loader' 'fontconfig')
+makedepends=('cargo' 'git' 'pkgconf')
+optdepends=('fprintd: fingerprint unlock' 'hypridle: lock when idle' 'vulkan-driver: WGPU Vulkan renderer' 'libglvnd: EGL fallback')
+# Le paquet hyprdesk le contient déjà : jamais les deux côte à côte.
+conflicts=('hyprdesk')
+# Sans LTO, comme packaging/arch/PKGBUILD (Lua compilée par mlua).
+options=('!lto')
+# Pile PAM du verrouillage, gardée à la mise à jour si modifiée.
+backup=('etc/pam.d/hyprdesk-lock')
+_source="${HYPRDESK_SOURCE:-$startdir/../..}"
+
+prepare() {
+    cd "$_source"
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+    cd "$_source"
+    cargo build --frozen --release --bin hyprdesk-lock --target-dir "$srcdir/target"
+}
+
+package() {
+    cd "$_source"
+    bash packaging/lock/install.sh --prefix "$pkgdir/usr" --binary "$srcdir/target/release/hyprdesk-lock" --no-deps
+    install -Dm0644 packaging/pam/hyprdesk-lock.system-auth "$pkgdir/etc/pam.d/hyprdesk-lock"
+}
