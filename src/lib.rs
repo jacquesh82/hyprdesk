@@ -85,6 +85,7 @@ pub mod polkit;
 pub mod portal;
 pub mod portal_access;
 pub mod portal_appchooser;
+pub mod portal_bureau_distant;
 pub mod portal_carte;
 pub mod portal_compte;
 pub mod portal_compte_bus;
