@@ -132,9 +132,10 @@ package() {
   cd "$pkgname-$pkgver"
   install -Dm0755 -t "$pkgdir/usr/bin/" "target/release/$pkgname"
   # Binaires dédiés (à partir de la 0.1.9) : verrouillage, connexion, polkit ;
-  # backend de portail (MLG-384) ; moteur de thème (MLG-230). La liste suit
+  # backend de portail (MLG-384) ; moteur de thème (MLG-230) ; démon d'index
+  # (MLG-465). La liste suit
   # HYPRDESK_COMPANIONS de scripts/deps.sh (test de src/companion.rs).
-  for b in hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine; do
+  for b in hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index; do
     [[ ! -x "target/release/$b" ]] || install -Dm0755 -t "$pkgdir/usr/bin/" "target/release/$b"
   done
   # Backend de portail : sa déclaration, son activation D-Bus et son unité

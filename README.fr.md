@@ -276,8 +276,8 @@ release par `makepkg -si`. Il n'est pas encore sur l'AUR.
 **Ce qui est posé.** Le paquet pose ses binaires dans `/usr/bin`, une
 compilation du dépôt dans `~/.local/bin` : `hyprdesk` (le démon et ses
 commandes), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
-`hyprdesk-theme-engine`, `hyprdesk-portal` (les portails freedesktop) et
-`hyprdesk-scout`, le gestionnaire de fichiers HyprFiles, avec son lien
+`hyprdesk-theme-engine`, `hyprdesk-portal` (les portails freedesktop),
+`hyprdesk-index` (l'index de fichiers de `:f`, MLG-465) et `hyprdesk-scout`, le gestionnaire de fichiers HyprFiles, avec son lien
 `hyprfiles`. Le paquet 0.2.1 porte les cinq premiers ; le portail et
 HyprFiles viennent avec la prochaine release, ou dès maintenant avec
 `install_nightly_build.sh`. `install.sh`, `update.sh` et `uninstall.sh` les

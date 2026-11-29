@@ -467,6 +467,10 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.index_max_watches.to_string(),
         |s, v, c| { s.index_max_watches = Some(v.trim().parse().map_err(|_| crate::tr!("« {v} » : nombre attendu", v = v))?); Ok(()) },
         |s| s.index_max_watches = None;
+    "index.resources", "index", "minimal | low | normal — consommation du démon d'index : minimal (1 fil, priorité la plus basse, disque quand il est libre, ¼ de cœur au plus), low (défaut : moitié des cœurs, 4 au plus, priorité basse), normal (tous les fils, priorité normale)",
+        |c| c.general.index_resources.as_str().to_string(),
+        |s, v, c| { s.index_resources = Some(crate::fileindex::Ressources::parse(v).ok_or_else(|| crate::i18n::tr("minimal, low ou normal attendu").to_string())?); Ok(()) },
+        |s| s.index_resources = None;
     "index.autostart", "index", "on | off — démon d'index lancé avec hyprdesk (off : au premier « :f »)",
         |c| on_off(c.general.index_autostart),
         |s, v, c| { s.index_autostart = Some(parse_bool(v)?); Ok(()) },

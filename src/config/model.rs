@@ -1911,6 +1911,10 @@ pub struct General {
     /// Index de fichiers : plafond de surveillances inotify (0 : la moitié
     /// de `fs.inotify.max_user_watches`) ; au-delà, rescan périodique.
     pub index_max_watches: u64,
+    /// Index de fichiers : consommation du démon (`minimal`, `low` par
+    /// défaut, `normal`) — fils du parcours, priorité processeur et disque
+    /// (MLG-465).
+    pub index_resources: crate::fileindex::Ressources,
     /// Index de fichiers : démon lancé avec hyprdesk (sinon : au premier
     /// `:f`). Il charge son snapshot ou fait son premier scan en arrière-plan.
     pub index_autostart: bool,
@@ -2082,6 +2086,7 @@ impl Default for General {
             index_max_size: 0,
             index_interval: crate::fileindex::DEFAULT_INTERVAL_SECS,
             index_max_watches: 0,
+            index_resources: crate::fileindex::Ressources::Low,
             index_autostart: true,
             // Actif par défaut (MLG-422) : hyprdesk sert le démarrage XDG,
             // sans doublon avec hyprland.lua ni systemd (`crate::autostart`).

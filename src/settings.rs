@@ -264,6 +264,7 @@ pub struct Settings {
     pub index_max_size: Option<u64>,
     pub index_interval: Option<u64>,
     pub index_max_watches: Option<u64>,
+    pub index_resources: Option<crate::fileindex::Ressources>,
     pub index_autostart: Option<bool>,
     pub autostart: Option<bool>,
     pub desktop_files: Option<bool>,
@@ -550,6 +551,7 @@ impl Settings {
             index_max_size: has("index_max_size").then_some(g.index_max_size),
             index_interval: has("index_interval").then_some(g.index_interval),
             index_max_watches: has("index_max_watches").then_some(g.index_max_watches),
+            index_resources: has("index_resources").then_some(g.index_resources),
             index_autostart: has("index_autostart").then_some(g.index_autostart),
             autostart: has("autostart").then_some(g.autostart),
             desktop_files: has("desktop_files").then_some(g.desktop_files),
@@ -896,6 +898,7 @@ impl Settings {
         set!(index_max_size, "index_max_size", g.index_max_size);
         set!(index_interval, "index_interval", g.index_interval);
         set!(index_max_watches, "index_max_watches", g.index_max_watches);
+        set!(index_resources, "index_resources", g.index_resources);
         set!(index_autostart, "index_autostart", g.index_autostart);
         set!(autostart, "autostart", g.autostart);
         set!(desktop_files, "desktop_files", g.desktop_files);
@@ -1425,6 +1428,9 @@ impl Settings {
         }
         if let Some(v) = self.index_max_watches {
             cfg.push(format!("index_max_watches = {v}"));
+        }
+        if let Some(v) = self.index_resources {
+            cfg.push(format!("index_resources = {}", q(v.as_str())));
         }
         if let Some(v) = self.index_autostart {
             cfg.push(format!("index_autostart = {v}"));

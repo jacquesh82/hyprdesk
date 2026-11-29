@@ -28,15 +28,18 @@ const PLAFOND_SANS_LIMITE: usize = 65_536;
 const PLAFOND_MIN: usize = 8_192;
 
 /// La ligne de commande (`/proc/<pid>/cmdline`, arguments séparés par des
-/// zéros) est-elle celle d'un démon d'index hyprdesk ? Programme
-/// `hyprdesk…`, puis (options globales `--config <f>` et `--replace`
-/// mises à part) `index daemon`.
+/// zéros) est-elle celle d'un démon d'index hyprdesk ? Le binaire dédié
+/// `hyprdesk-index` (MLG-465), ou un programme `hyprdesk…` suivi (options
+/// globales `--config <f>` et `--replace` mises à part) de `index daemon`.
 pub fn est_demon_index(cmdline: &[u8]) -> bool {
     let mut args = cmdline.split(|b| *b == 0).filter(|a| !a.is_empty());
     let Some(prog) = args.next() else {
         return false;
     };
     let nom = prog.rsplit(|b| *b == b'/').next().unwrap_or(prog);
+    if nom == crate::companion::INDEX.as_bytes() {
+        return true;
+    }
     if !nom.starts_with(b"hyprdesk") {
         return false;
     }
@@ -632,6 +635,13 @@ mod tests {
         assert!(!est_demon_index(b"vim\0index\0daemon\0"));
         assert!(!est_demon_index(b"bash\0-c\0hyprdesk index daemon\0"));
         assert!(!est_demon_index(b""));
+        // le binaire dédié, avec ou sans réglages
+        assert!(est_demon_index(
+            b"/home/j/.local/bin/hyprdesk-index\0--paths\0/home/j\0--resources\0low\0"
+        ));
+        assert!(est_demon_index(b"hyprdesk-index\0"));
+        assert!(!est_demon_index(b"/usr/bin/hyprdesk-indexer\0"));
+        assert!(est_hyprdesk(b"/usr/bin/hyprdesk-index\0"));
         assert!(est_hyprdesk(b"/usr/bin/hyprdesk-polkit\0"));
         assert!(!est_hyprdesk(b"/usr/bin/hypridle\0-c\0"));
     }
@@ -654,6 +664,16 @@ mod tests {
                 "60"
             ])),
             Some(348650)
+        );
+        assert_eq!(
+            proprietaire_de(&cmd(&[
+                "hyprdesk-index",
+                "--owner",
+                "7",
+                "--resources",
+                "minimal"
+            ])),
+            Some(7)
         );
         assert_eq!(proprietaire_de(b"hyprdesk\0index\0daemon\0"), None);
         assert_eq!(proprietaire_de(b"hyprdesk\0index\0daemon\0--owner\0"), None);
