@@ -23,9 +23,12 @@ struct Preview {
     scene: usize,
     remaining_scenes: std::collections::VecDeque<usize>,
     size: Size,
+    /// La boîte d'impression du portail Print (MLG-425), une vraie fenêtre
+    /// hors de l'`App` : montrée au centre dans ses scènes.
+    impression: Option<crate::portal_impression_carte::Boîte>,
 }
 
-const SCENES: [&str; 223] = [
+const SCENES: [&str; 225] = [
     "desktop",
     "typography",
     "icons",
@@ -66,6 +69,8 @@ const SCENES: [&str; 223] = [
     "animations",
     "animations-effets",
     "polkit",
+    "impression",
+    "impression-sans-cups",
     "notifications",
     // Résumé du Silence (HIG PAT-20).
     "notifications-resume",
@@ -767,6 +772,7 @@ impl Preview {
             scene,
             remaining_scenes: scenes,
             size,
+            impression: None,
         };
         if scene != 0 {
             preview.set_scene();
@@ -1626,6 +1632,24 @@ impl Preview {
         if SCENES[self.scene] != "polkit" {
             self.app.polkit = None;
         }
+        // La boîte d'impression (MLG-425) : une file au salon, ou CUPS absent.
+        self.impression = match SCENES[self.scene] {
+            "impression" | "impression-sans-cups" => {
+                let th = &self.app.cfg.general.theme;
+                let look = crate::portal_carte::Look {
+                    fg: th.fg,
+                    bg: th.bg,
+                    accent: th.accent,
+                    font: self.app.font,
+                    title_font: self.app.title_font(),
+                };
+                Some(crate::portal_impression_carte::exemple(
+                    look,
+                    SCENES[self.scene] == "impression-sans-cups",
+                ))
+            }
+            _ => None,
+        };
         // La boîte « Forcer à quitter » n'appartient qu'à ses scènes (HIG ENT-10) :
         // quatre applications, l'active en tête ; armée dans la seconde.
         let scene = SCENES[self.scene];
@@ -5056,6 +5080,27 @@ impl Preview {
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
                     .into(),
+            );
+        }
+        if let Some(b) = &self.impression {
+            let (w, h) = crate::portal_impression_carte::TAILLE;
+            let edge = self.app.cfg.general.theme.fg;
+            layers.push(
+                container(
+                    container(b.view(std::time::Instant::now()).map(|_| Msg::Noop))
+                        .width(w as f32)
+                        .height(h as f32)
+                        .style(move |_| container::Style {
+                            border: iced::Border::default()
+                                .rounded(12)
+                                .width(1)
+                                .color(iced::Color::from_rgba8(edge.0, edge.1, edge.2, 0.25)),
+                            ..Default::default()
+                        })
+                        .clip(true),
+                )
+                .center(Length::Fill)
+                .into(),
             );
         }
         if self.app.osd.is_some() {

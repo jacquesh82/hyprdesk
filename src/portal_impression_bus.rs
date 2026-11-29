@@ -31,6 +31,8 @@ use crate::portal_impression::{self as pi, Choix, Jetons, Options};
 pub enum SansBoîte {
     /// « Imprimer » avec le choix de départ.
     Imprimer,
+    /// « Imprimer » avec la plage de pages `a` à `b` (à partir de 1) saisie.
+    ImprimerPages(u32, u32),
     /// « Annuler ».
     Annuler,
 }
@@ -224,6 +226,12 @@ impl Impression {
         match (self.sans_boîte, départ.as_ref()) {
             (Some(SansBoîte::Annuler), _) | (Some(_), None) => return Issue::Annulé,
             (Some(SansBoîte::Imprimer), Some(c)) => return Issue::Imprimer(c.clone()),
+            (Some(SansBoîte::ImprimerPages(a, b)), Some(c)) => {
+                return Issue::Imprimer(Choix {
+                    pages: pi::Pages::Plages(vec![(a, b)]),
+                    ..c.clone()
+                });
+            }
             (None, _) => {}
         }
         let fermer = match crate::portal_socle::publier_request(server, handle).await {
@@ -245,7 +253,7 @@ impl Impression {
             fichier,
             qui,
         };
-        let r = montrer(entrée, fini).await;
+        let r = crate::portal_impression_carte::montrer(entrée, fini).await;
         crate::portal_socle::retirer_request(server, handle).await;
         match r {
             Some(Some(c)) => Issue::Imprimer(c),
@@ -288,16 +296,6 @@ impl Impression {
             .await
             .map_err(|e| e.to_string())?
     }
-}
-
-/// La boîte d'impression en vraie fenêtre : `Some(Some(choix))` imprimer,
-/// `Some(None)` annulée, `None` abandonnée par l'application.
-async fn montrer(entrée: Entrée, fini: crate::portal_socle::Fermeture) -> Option<Option<Choix>> {
-    // La boîte arrive à l'étape 3 (MLG-425) ; l'interface n'est pas encore
-    // déclarée au frontend, qui n'y route rien d'ici là.
-    let _ = (entrée, fini);
-    tracing::warn!("portail print : boîte d'impression pas encore servie");
-    None
 }
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Print")]
@@ -723,6 +721,50 @@ mod tests {
             .unwrap();
         assert_eq!(code, pi::OK);
         assert_eq!(envois.lock().unwrap()[1].2, 1);
+        let _ = conn
+            .object_server()
+            .remove::<Impression, _>(OBJECT_PATH)
+            .await;
+        // Print sans jeton, la plage 2-3 choisie dans la boîte : le fichier
+        // est entier, CUPS applique la plage (étape 4).
+        let e = essai(cups::État::Prêt, vec![salon()]);
+        let envois = e.envois.clone();
+        conn.object_server()
+            .at(
+                OBJECT_PATH,
+                Impression {
+                    sans_boîte: Some(SansBoîte::ImprimerPages(2, 3)),
+                    essai: Some(e),
+                    dossier: base.join("envoi"),
+                    ..Impression::default()
+                },
+            )
+            .await
+            .unwrap();
+        let f = std::fs::File::open(&fichier).unwrap();
+        let (code, _): (u32, HashMap<String, OwnedValue>) = proxy
+            .call(
+                "Print",
+                &(
+                    req("p"),
+                    "org.exemple.Lecteur",
+                    "",
+                    "Facture",
+                    zbus::zvariant::Fd::from(f.as_fd()),
+                    HashMap::<String, OwnedValue>::new(),
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(code, pi::OK);
+        {
+            let v = envois.lock().unwrap();
+            assert_eq!(v.len(), 1);
+            let o: Vec<String> = v[0].3.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            assert!(o.contains(&"page-ranges=2-3".to_string()), "{o:?}");
+            assert_eq!(v[0].4, b"%PDF-1.4 essai");
+        }
+        assert_eq!(std::fs::read_dir(base.join("envoi")).unwrap().count(), 0);
         let _ = conn
             .object_server()
             .remove::<Impression, _>(OBJECT_PATH)

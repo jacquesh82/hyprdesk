@@ -85,6 +85,7 @@ pub mod portal_carte;
 pub mod portal_fenetre;
 pub mod portal_impression;
 pub mod portal_impression_bus;
+pub mod portal_impression_carte;
 pub mod portal_partage;
 pub mod portal_raccourcis;
 pub mod portal_raccourcis_bus;
