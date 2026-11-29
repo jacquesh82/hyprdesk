@@ -165,7 +165,42 @@ impl App {
         if let Some(s) = self.settings_a11y() {
             out.push(s);
         }
+        if let Some(q) = self.quicklook_a11y() {
+            out.push(q);
+        }
         out
+    }
+
+    /// Coup d'œil ouvert : le nom du fichier ; pour un dossier, son
+    /// occupation en lignes (l'équivalent texte du graphique, MLG-417) et
+    /// « Rafraîchir », qui s'active comme son clic hors d'un calcul.
+    fn quicklook_a11y(&self) -> Option<Node> {
+        let q = self.quicklook.as_ref()?;
+        let c = q.content.as_ref()?;
+        let mut frame =
+            Node::new(Role::Frame, crate::ui::quicklook::window_title()).key("quicklook");
+        frame = frame.child(Node::new(Role::Heading, c.name.clone()).key("title"));
+        if let Some(o) = q.occupation.as_ref().filter(|o| o.root == c.path) {
+            let mut panel = Node::new(Role::Panel, tr("Occupation")).key("occupation");
+            if o.calcul.en_cours.is_some() {
+                panel = panel
+                    .child(Node::new(Role::Label, tr("Calcul de l'occupation…")).key("calcul"));
+            }
+            if let Some(st) = &o.stats {
+                let lignes = crate::dirstats::text_lines(st, crate::dirstats::now());
+                for (i, l) in lignes.into_iter().enumerate() {
+                    panel = panel.child(Node::new(Role::Label, l).key(format!("l{i}")));
+                }
+            }
+            let b = button(tr("Rafraîchir")).key("refresh");
+            panel = panel.child(if o.calcul.en_cours.is_none() {
+                b.action()
+            } else {
+                b
+            });
+            frame = frame.child(panel);
+        }
+        Some(frame)
     }
 
     /// Tiroir des Réglages ouvert : son champ de recherche, ses pages (la
@@ -655,6 +690,10 @@ impl App {
         }
         if let Some(monitor) = head.strip_prefix("dock:") {
             return self.a11y_dock_action(monitor, rest);
+        }
+        // Coup d'œil d'un dossier : « Rafraîchir » son occupation (MLG-417).
+        if head == "quicklook" && rest == "occupation/refresh" {
+            return self.update_inner(Msg::QuickLook(crate::ui::quicklook::QlMsg::Rafraîchir));
         }
         if let Some(monitor) = head.strip_prefix("bar:") {
             // Graphite : le dock logé dans la barre.

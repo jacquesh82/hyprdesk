@@ -38,6 +38,7 @@ pub(crate) mod tokens;
 pub(crate) mod tone;
 pub use mymfa_fenetre::run as run_mymfa_fenetre;
 mod controls;
+mod dirstats;
 mod expose;
 mod filechooser;
 mod focus;
@@ -9691,6 +9692,105 @@ mod regression_tests {
         );
         let _ = app.update_inner(cmd(&["/c.txt"]));
         assert!(app.quicklook.is_none());
+    }
+
+    /// MLG-417 : le Coup d'œil d'un dossier montre son occupation gardée
+    /// sans la recalculer ; « Rafraîchir » la recalcule (un calcul à la fois,
+    /// l'ancien chiffre montré en attendant, un résultat périmé ignoré) ;
+    /// gardée mais périmée (racine modifiée), elle se recalcule d'elle-même ;
+    /// passer à un autre fichier abandonne le calcul.
+    #[test]
+    fn coup_d_oeil_occupation() {
+        use std::sync::Arc;
+        let d = std::env::temp_dir().join(format!("hyprdesk-ql-occ-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("photos")).unwrap();
+        std::fs::write(d.join("photos/a.png"), vec![0u8; 4000]).unwrap();
+        std::fs::write(d.join("notes.md"), "abc").unwrap();
+        let autre = d.join("notes.md");
+        let (st, _) = crate::dirstats::get(
+            &dirstats::dossier_cache(),
+            &d,
+            true,
+            &Default::default(),
+            &|| true,
+        )
+        .unwrap();
+        let mut app = app();
+        let _ = app.update_inner(Msg::Control(control::Command::QuickLook(vec![
+            d.display().to_string(),
+            autre.display().to_string(),
+        ])));
+        let win = app.quicklook.as_ref().map(|q| q.win).unwrap();
+        let rendu = |app: &App| {
+            app.quicklook
+                .as_ref()
+                .and_then(|q| q.rendus.en_cours)
+                .map(|r| r.numéro)
+                .unwrap()
+        };
+        let occ = |app: &App| app.quicklook.as_ref().unwrap().occupation.clone();
+        let calcul = |app: &App| occ(app).and_then(|o| o.calcul.en_cours).map(|r| r.numéro);
+        // Le cache est lu avec l'aperçu, montré tel quel, sans parcours.
+        let c = quicklook::load(&d, None, true);
+        assert!(c.gardé.as_ref().is_some_and(|g| g.périmé.is_none()));
+        let n = rendu(&app);
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Loaded(n, Box::new(c))));
+        let o = occ(&app).expect("occupation du dossier");
+        assert_eq!(o.stats.as_deref(), Some(&st));
+        assert_eq!(calcul(&app), None);
+        assert!(!app.quicklook_animating());
+        // Rafraîchir : un calcul, un seul ; l'ancien chiffre reste montré.
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Rafraîchir));
+        let m = calcul(&app).expect("calcul lancé");
+        assert!(app.quicklook_animating());
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Rafraîchir));
+        assert_eq!(calcul(&app), Some(m));
+        assert!(occ(&app).unwrap().stats.is_some());
+        // L'arbre d'accessibilité dit l'occupation en lignes ; son
+        // « Rafraîchir » n'agit pas pendant un calcul.
+        let nœuds = app.a11y_surfaces();
+        let ql = nœuds.iter().find(|n| n.key == "quicklook").unwrap();
+        let dump = format!("{ql:?}");
+        assert!(dump.contains("Images : 3,9 Ko, 1 fichier"), "{dump}");
+        // Un résultat d'un autre numéro est ignoré ; le bon remplace.
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Occupation(m + 5, None)));
+        assert_eq!(calcul(&app), Some(m));
+        let mut neuf = st.clone();
+        neuf.files = 99;
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Occupation(
+            m,
+            Some(Arc::new(neuf)),
+        )));
+        let o = occ(&app).unwrap();
+        assert_eq!((o.stats.unwrap().files, o.calcul.en_cours), (99, None));
+        // Un autre fichier : l'occupation tombe, son résultat tardif aussi.
+        let _ = app.update_inner(Msg::Key(
+            win,
+            keyboard::Key::Named(keyboard::key::Named::ArrowRight),
+        ));
+        assert!(occ(&app).is_none());
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Occupation(m, None)));
+        assert!(occ(&app).is_none());
+        // Retour au dossier, modifié depuis : le cache est périmé, un calcul
+        // part de lui-même, le chiffre gardé montré en attendant.
+        let t = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::open(&d).unwrap().set_modified(t).unwrap();
+        let _ = app.update_inner(Msg::Key(
+            win,
+            keyboard::Key::Named(keyboard::key::Named::ArrowLeft),
+        ));
+        let n = rendu(&app);
+        let c = quicklook::load(&d, None, true);
+        let _ = app.update_inner(Msg::QuickLook(quicklook::QlMsg::Loaded(n, Box::new(c))));
+        assert!(calcul(&app).is_some());
+        assert!(occ(&app).unwrap().stats.is_some());
+        let _ = app.update_inner(Msg::Key(
+            win,
+            keyboard::Key::Named(keyboard::key::Named::Space),
+        ));
+        assert!(app.quicklook.is_none());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// HIG ENT-10 : la boîte « Forcer à quitter » choisit l'application active,

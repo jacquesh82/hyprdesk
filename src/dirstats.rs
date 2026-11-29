@@ -586,11 +586,10 @@ pub fn percent(part: u64, total: u64) -> String {
     }
 }
 
-/// Ce que le graphique montre, en lignes de texte : ce que lit le lecteur
-/// d'écran, et ce qu'imprime `hyprdesk dirstats`.
-pub fn text_lines(st: &Stats, now: i64) -> Vec<String> {
-    let mut out = Vec::new();
-    let total = if st.complete() {
+/// Le total : « 1 234 fichiers · 5,6 Go », « au moins … » s'il manque
+/// quelque chose au compte.
+pub fn total_line(st: &Stats) -> String {
+    if st.complete() {
         crate::tr!(
             "{files} · {size}",
             files = files_label(st.files),
@@ -602,8 +601,13 @@ pub fn text_lines(st: &Stats, now: i64) -> Vec<String> {
             files = files_label(st.files),
             size = short_size(st.size)
         )
-    };
-    out.push(total);
+    }
+}
+
+/// Ce que le graphique montre, en lignes de texte : ce que lit le lecteur
+/// d'écran, et ce qu'imprime `hyprdesk dirstats`.
+pub fn text_lines(st: &Stats, now: i64) -> Vec<String> {
+    let mut out = vec![total_line(st)];
     for c in CATEGORIES {
         let t = st.share(c);
         if t.files == 0 {
@@ -628,6 +632,15 @@ pub fn text_lines(st: &Stats, now: i64) -> Vec<String> {
             ));
         }
     }
+    out.extend(notes(st));
+    out.push(age(now, st.computed));
+    out
+}
+
+/// Ce qui manque au compte : parcours arrêté, dossiers d'un autre disque,
+/// illisibles ou trop profonds (le graphique les dit sous lui).
+pub fn notes(st: &Stats) -> Vec<String> {
+    let mut out = Vec::new();
     match st.stop {
         Some(Stop::Time) => out.push(crate::tr!("Calcul arrêté : trop long.").to_string()),
         Some(Stop::Entries) => out.push(crate::tr!("Calcul arrêté : trop d'éléments.").to_string()),
@@ -639,7 +652,18 @@ pub fn text_lines(st: &Stats, now: i64) -> Vec<String> {
             n = st.other_fs
         ));
     }
-    out.push(age(now, st.computed));
+    if st.unreadable > 0 {
+        out.push(crate::tr!(
+            "{n} élément(s) illisible(s) non comptés",
+            n = st.unreadable
+        ));
+    }
+    if st.too_deep > 0 {
+        out.push(crate::tr!(
+            "{n} dossier(s) trop profond(s) non comptés",
+            n = st.too_deep
+        ));
+    }
     out
 }
 

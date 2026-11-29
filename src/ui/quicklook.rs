@@ -82,6 +82,8 @@ pub struct QuickLook {
     /// Lecture d'un son ou d'une vidéo (MLG-437), volume et muet gardés
     /// d'un fichier à l'autre.
     pub média: Média,
+    /// Un dossier : son occupation (MLG-417), du cache puis du calcul.
+    pub occupation: Option<super::dirstats::Occupation>,
 }
 
 /// Sons et vidéos du Coup d'œil (MLG-437) : le lecteur du fichier montré,
@@ -195,6 +197,8 @@ pub struct Content {
     pub page: Option<Page>,
     /// Son sans pochette : ses crêtes, de 0 à 1 (MLG-437).
     pub onde: Option<Arc<Vec<f32>>>,
+    /// Un dossier : son occupation gardée en cache (MLG-417).
+    pub gardé: Option<super::dirstats::Gardé>,
 }
 
 #[derive(Debug, Clone)]
@@ -259,6 +263,11 @@ pub enum QlMsg {
     Volume(f64),
     /// Muet ↔ son : bouton, touche M.
     Muet,
+    /// L'occupation du dossier montré, calculée par le calcul numéroté
+    /// (MLG-417) ; `None` : dossier illisible.
+    Occupation(u64, Option<Arc<crate::dirstats::Stats>>),
+    /// « Rafraîchir » l'occupation du dossier montré.
+    Rafraîchir,
 }
 
 pub(super) fn tilde(p: &Path) -> String {
@@ -324,6 +333,7 @@ pub fn load_tant_que(
         media: None,
         page: None,
         onde: None,
+        gardé: None,
     };
     let Ok(meta) = std::fs::metadata(path) else {
         c.body = Body::Missing;
@@ -375,11 +385,14 @@ pub fn load_tant_que(
             }
             None => Body::Facts,
         },
-        Kind::Dir => Body::Dir(ql::dir_stats(
-            path,
-            200_000,
-            Instant::now() + Duration::from_millis(1500),
-        )),
+        Kind::Dir => {
+            c.gardé = super::dirstats::lire_gardé(path);
+            Body::Dir(ql::dir_stats(
+                path,
+                200_000,
+                Instant::now() + Duration::from_millis(1500),
+            ))
+        }
         // Les premières pages, qui défilent (MLG-416).
         Kind::Pdf => {
             c.note = ql::missing_note(c.kind, crate::launch::executable);
@@ -525,6 +538,7 @@ pub fn fiche(path: &Path, icon_theme: Option<&str>, note: String) -> Content {
         media: None,
         page: None,
         onde: None,
+        gardé: None,
     }
 }
 
@@ -984,6 +998,7 @@ impl App {
             rendus: ql::Rendus::default(),
             source: false,
             média: Média::default(),
+            occupation: None,
         });
         if fenetre {
             // Une vraie fenêtre (MLG-435) : la règle des dialogues la fait
@@ -1052,6 +1067,9 @@ impl App {
         // Un son ou une vidéo (d'après le nom) : son lecteur part tout de
         // suite, à côté de la vignette ; celui d'avant s'arrête (MLG-437).
         q.média.lecture = None;
+        // L'occupation du dossier d'avant : son calcul est abandonné avec la
+        // génération (MLG-417).
+        q.occupation = None;
         if ql::se_lit(&name) {
             self.quicklook_play(n, path.clone());
         }
@@ -1071,6 +1089,25 @@ impl App {
                 Some(c) => Msg::QuickLook(QlMsg::Loaded(n, Box::new(c))),
                 None => Msg::Noop,
             },
+        )
+    }
+
+    /// Calcule l'occupation du dossier montré (MLG-417), hors du fil de
+    /// l'interface, gardée ensuite en cache ; abandonnée avec la génération
+    /// (autre fichier, fermeture). Rien s'il en court déjà un.
+    fn quicklook_occupation(&mut self) -> Task<Msg> {
+        let Some(o) = self.quicklook.as_mut().and_then(|q| q.occupation.as_mut()) else {
+            return Task::none();
+        };
+        let Some(n) = o.commence(Instant::now()) else {
+            return Task::none();
+        };
+        let g = GÉNÉRATION.load(std::sync::atomic::Ordering::SeqCst);
+        super::dirstats::calcul(
+            o.root.clone(),
+            n,
+            move || GÉNÉRATION.load(std::sync::atomic::Ordering::SeqCst) == g,
+            |n, st| Msg::QuickLook(QlMsg::Occupation(n, st)),
         )
     }
 
@@ -1206,6 +1243,9 @@ impl App {
             return false;
         };
         q.rendus.en_cours.is_some()
+            || q.occupation
+                .as_ref()
+                .is_some_and(|o| o.calcul.en_cours.is_some())
             || (matches!(q.content.as_ref().map(|c| &c.body), Some(Body::Frames(_)))
                 && !crate::ui::tokens::motion().reduced)
     }
@@ -1447,14 +1487,40 @@ impl App {
                     let lire =
                         matches!(c.kind, Kind::Video | Kind::Audio) && q.média.lecture.is_none();
                     let path = c.path.clone();
-                    q.content = Some(*c);
+                    let mut c = *c;
+                    // Un dossier : son occupation gardée, montrée tout de
+                    // suite ; calculée si elle manque ou est périmée (MLG-417).
+                    let dossier = matches!(c.body, Body::Dir(_));
+                    if dossier {
+                        q.occupation = Some(super::dirstats::Occupation::de(
+                            path.clone(),
+                            c.gardé.take(),
+                        ));
+                    }
+                    q.content = Some(c);
                     q.anim_start = Instant::now();
                     if lire {
                         self.quicklook_play(n, path);
                     }
+                    if dossier
+                        && self
+                            .quicklook
+                            .as_ref()
+                            .and_then(|q| q.occupation.as_ref())
+                            .is_some_and(|o| o.à_calculer())
+                    {
+                        return self.quicklook_occupation();
+                    }
                 }
                 Task::none()
             }
+            QlMsg::Occupation(n, st) => {
+                if let Some(o) = self.quicklook.as_mut().and_then(|q| q.occupation.as_mut()) {
+                    o.reçoit(n, st);
+                }
+                Task::none()
+            }
+            QlMsg::Rafraîchir => self.quicklook_occupation(),
             QlMsg::Lecteur(n, év) => {
                 self.quicklook_lecteur_év(n, év);
                 Task::none()
@@ -2129,7 +2195,17 @@ impl App {
                     .height(Length::Fill)
                     .into()
             }
-            Body::Dir(st) => self.quicklook_sheet(c, Some(dir_line(st)), fg, dim, a),
+            // L'occupation (MLG-417) : du cache, puis du calcul ; la ligne
+            // rapide en attendant le premier chiffre.
+            Body::Dir(st) => self.dirstats_view(
+                c,
+                q.occupation.as_ref().filter(|o| o.root == c.path),
+                Some(dir_line(st)),
+                false,
+                Msg::QuickLook(QlMsg::Rafraîchir),
+                Instant::now(),
+                a,
+            ),
             Body::Audio(cover) => {
                 // Ce que le lecteur en dit (MLG-437) complète ffprobe : titre
                 // et artiste, pochette trouvée par mpv, position.

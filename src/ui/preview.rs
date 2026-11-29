@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 216] = [
+const SCENES: [&str; 217] = [
     "desktop",
     "typography",
     "icons",
@@ -249,7 +249,9 @@ const SCENES: [&str; 216] = [
     "expose-filtre",
     "coup-doeil-texte",
     "coup-doeil-image",
+    // L'occupation d'un dossier (MLG-417), puis pendant son calcul.
     "coup-doeil-dossier",
+    "coup-doeil-dossier-calcul",
     // Coup d'œil : la première page d'un PDF, la vignette d'une vidéo, un son
     // et sa pochette (fiches, avec l'outil manquant, sans poppler ou ffmpeg).
     "coup-doeil-pdf",
@@ -1655,7 +1657,7 @@ impl Preview {
             let path = match scene {
                 "coup-doeil-texte" | "coup-doeil-ouvrir-avec" => Some(root.join("src/control.rs")),
                 "coup-doeil-image" => Some(root.join("assets/wizard/bar-island.jpg")),
-                "coup-doeil-dossier" => Some(root.join("assets/wizard")),
+                "coup-doeil-dossier" | "coup-doeil-dossier-calcul" => Some(root.join("assets")),
                 "coup-doeil-pdf" => quicklook_sample("pdf"),
                 "coup-doeil-video" => Some(root.join("assets/greeter/fond.mp4")),
                 "coup-doeil-son" => quicklook_sample("mp3"),
@@ -1725,6 +1727,28 @@ impl Preview {
                         volume: 60.0,
                         muet: false,
                     },
+                    // Un dossier (MLG-417) : son occupation calculée sur
+                    // place, hors du cache ; en calcul, l'ancien chiffre et
+                    // l'indicateur passé le seuil.
+                    occupation: scene.starts_with("coup-doeil-dossier").then(|| {
+                        let st =
+                            crate::dirstats::scan(&p, &crate::dirstats::Limits::default(), &|| {
+                                true
+                            })
+                            .map(|mut st| {
+                                st.computed -= 3 * 3600;
+                                std::sync::Arc::new(st)
+                            });
+                        let mut o = super::dirstats::Occupation::de(p.clone(), None);
+                        o.stats = st;
+                        if scene == "coup-doeil-dossier-calcul" {
+                            o.calcul.commence(
+                                crate::quicklook::Étape::Chargement,
+                                now - std::time::Duration::from_secs(1),
+                            );
+                        }
+                        o
+                    }),
                 }
             })
         };
