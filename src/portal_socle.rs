@@ -81,6 +81,10 @@ pub const VERSIONS: &[(&str, u32)] = &[
     ),
     (crate::portal_compte::ACCOUNT, crate::portal_compte::VERSION),
     (crate::portal_usb::USB, crate::portal_usb::VERSION),
+    (
+        crate::portal_bureau_distant::REMOTE_DESKTOP,
+        crate::portal_bureau_distant::VERSION,
+    ),
     (SESSION, 1),
 ];
 
@@ -411,6 +415,15 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
     let r11 = serveur
         .at(OBJECT_PATH, crate::portal_usb_bus::Usb::default())
         .await;
+    // RemoteDesktop (FDO.32, MLG-429) : servi, pas encore déclaré dans
+    // `hyprdesk.portal` (étape 6, avec le relais ScreenCast sur le même
+    // registre).
+    let r12 = serveur
+        .at(
+            OBJECT_PATH,
+            crate::portal_bureau_distant_bus::BureauDistant::default(),
+        )
+        .await;
     if r1.is_err()
         || r2.is_err()
         || r3.is_err()
@@ -422,9 +435,10 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
         || r9.is_err()
         || r10.is_err()
         || r11.is_err()
+        || r12.is_err()
     {
         return Err(format!(
-            "wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?} / globalshortcuts {:?} / print {:?} / dynamiclauncher {:?} / account {:?} / usb {:?}",
+            "wallpaper {:?} / inhibit {:?} / background {:?} / access {:?} / appchooser {:?} / screenshot {:?} / globalshortcuts {:?} / print {:?} / dynamiclauncher {:?} / account {:?} / usb {:?} / remotedesktop {:?}",
             r1.err(),
             r2.err(),
             r3.err(),
@@ -435,7 +449,8 @@ pub async fn servir(conn: &Connection) -> Result<(), String> {
             r8.err(),
             r9.err(),
             r10.err(),
-            r11.err()
+            r11.err(),
+            r12.err()
         ));
     }
     crate::portal_fichiers::servir(conn)
@@ -2764,6 +2779,7 @@ mod tests {
         assert_eq!(version_de(crate::portal_lanceur::DYNAMIC_LAUNCHER), 1);
         assert_eq!(version_de(crate::portal_compte::ACCOUNT), 1);
         assert_eq!(version_de(crate::portal_usb::USB), 1);
+        assert_eq!(version_de(crate::portal_bureau_distant::REMOTE_DESKTOP), 1);
         // Une session : Session et Inhibit à son chemin.
         let handle = ObjectPath::try_from("/org/freedesktop/portal/desktop/request/1_2/t").unwrap();
         let chemin = chemin_session(&handle, 7).unwrap();

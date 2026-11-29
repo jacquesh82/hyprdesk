@@ -37,12 +37,15 @@ struct Preview {
     /// La carte « Accès à un périphérique USB » du portail Usb (MLG-433),
     /// pour deux périphériques factices.
     usb: Option<crate::portal_usb_carte::Carte>,
+    /// La carte « Contrôle à distance » du portail RemoteDesktop (MLG-429),
+    /// pour une application d'assistance factice.
+    bureau_distant: Option<crate::portal_bureau_distant_carte::Carte>,
     /// Le dialogue de fichiers du portail (MLG-462 : montré par le socle,
     /// hors de l'`App`), dessiné ici à l'apparence du démon.
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 233] = [
+const SCENES: [&str; 234] = [
     "desktop",
     "typography",
     "icons",
@@ -88,6 +91,7 @@ const SCENES: [&str; 233] = [
     "lanceur",
     "compte",
     "usb",
+    "bureau-distant",
     "notifications",
     // Résumé du Silence (HIG PAT-20).
     "notifications-resume",
@@ -805,6 +809,7 @@ impl Preview {
             lanceur: None,
             compte: None,
             usb: None,
+            bureau_distant: None,
             dialogue: Default::default(),
         };
         if scene != 0 {
@@ -1807,6 +1812,18 @@ impl Preview {
         self.usb = (SCENES[self.scene] == "usb").then(|| {
             let th = &self.app.cfg.general.theme;
             crate::portal_usb_carte::exemple(crate::portal_carte::Look {
+                fg: th.fg,
+                bg: th.bg,
+                accent: th.accent,
+                font: self.app.font,
+                title_font: self.app.title_font(),
+            })
+        });
+        // La carte « Contrôle à distance » (MLG-429) : une application
+        // factice, clavier et pointeur, l'écran DP-1.
+        self.bureau_distant = (SCENES[self.scene] == "bureau-distant").then(|| {
+            let th = &self.app.cfg.general.theme;
+            crate::portal_bureau_distant_carte::exemple(crate::portal_carte::Look {
                 fg: th.fg,
                 bg: th.bg,
                 accent: th.accent,
@@ -5390,6 +5407,27 @@ impl Preview {
                 crate::portal_usb_carte::périphériques_d_exemple().len(),
                 true,
             );
+            let edge = self.app.cfg.general.theme.fg;
+            layers.push(
+                container(
+                    container(c.vue().map(|_| Msg::Noop))
+                        .width(w as f32)
+                        .height(h as f32)
+                        .style(move |_| container::Style {
+                            border: iced::Border::default()
+                                .rounded(12)
+                                .width(1)
+                                .color(iced::Color::from_rgba8(edge.0, edge.1, edge.2, 0.25)),
+                            ..Default::default()
+                        })
+                        .clip(true),
+                )
+                .center(Length::Fill)
+                .into(),
+            );
+        }
+        if let Some(c) = &self.bureau_distant {
+            let (w, h) = crate::portal_bureau_distant_carte::taille_d_exemple();
             let edge = self.app.cfg.general.theme.fg;
             layers.push(
                 container(

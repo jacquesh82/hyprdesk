@@ -151,6 +151,14 @@ impl Session {
         Ok(())
     }
 
+    /// `ScreenCast.SelectSources` encore possible (sans rien changer) : le
+    /// relais le demande avant de passer l'appel à xdph, et ne marque les
+    /// sources choisies ([`Session::choisir_sources`]) qu'une fois le choix
+    /// fait au sélecteur.
+    pub fn sources_possibles(&self) -> bool {
+        self.étape == Étape::Choix && !self.sources
+    }
+
     /// Ce que la carte propose : les types demandés (tous les disponibles si
     /// l'application n'a pas appelé `SelectDevices`).
     pub fn proposés(&self) -> u32 {
@@ -474,6 +482,44 @@ pub fn lire_reprise(options: &HashMap<String, OwnedValue>) -> Option<Reprise> {
     Some(Reprise { types, écran })
 }
 
+/// Un accord retenu couvre-t-il ce qui est demandé ? Tous les types
+/// proposés doivent y être : un type de plus repose la question.
+pub fn reprise_couvre(r: &Reprise, proposés: u32) -> bool {
+    proposés != 0 && proposés & !r.types == 0
+}
+
+/// Les options de `ScreenCast.SelectSources` d'une session RemoteDesktop,
+/// telles que le relais les passe à xdph : la reprise de l'écran se règle
+/// à `SelectDevices` (le frontend refuse `persist_mode` à SelectSources sur
+/// une telle session), donc `persist_mode` est celui de la session et
+/// `restore_data` celui de xdph, imbriqué dans la reprise de hyprdesk.
+pub fn options_sources(
+    options: &HashMap<String, OwnedValue>,
+    persistance: u32,
+    écran: Option<&OwnedValue>,
+) -> HashMap<String, OwnedValue> {
+    let mut o: HashMap<String, OwnedValue> = options
+        .iter()
+        .filter(|(k, _)| k.as_str() != "persist_mode" && k.as_str() != "restore_data")
+        .filter_map(|(k, v)| Some((k.clone(), v.try_clone().ok()?)))
+        .collect();
+    if persistance != SANS_REPRISE {
+        o.insert("persist_mode".to_string(), OwnedValue::from(persistance));
+        if let Some(é) = écran.and_then(|é| é.try_clone().ok()) {
+            o.insert("restore_data".to_string(), é);
+        }
+    }
+    o
+}
+
+/// L'écran que montre la session, pour la carte : celui du premier flux
+/// d'écran (`mapping_id`).
+pub fn nom_écran(flux: &[Flux]) -> Option<String> {
+    flux.iter()
+        .find(|f| f.source == 1)
+        .and_then(|f| f.écran.clone())
+}
+
 /// Les résultats de `Start` : `devices`, `streams` (ceux de xdph, s'il y a
 /// un écran), `restore_data` si la session est retenue.
 pub fn résultats(
@@ -506,7 +552,7 @@ pub const LARGEUR: u32 = 480;
 /// la ligne de l'écran partagé, le choix de retenir, les boutons.
 pub fn taille(types: u32, écran: bool, retenable: bool) -> (u32, u32) {
     let n = liste(types).len().max(1) as u32;
-    let mut h = 216 + 44 * n;
+    let mut h = 176 + 44 * n;
     if écran {
         h += 44;
     }
@@ -853,6 +899,73 @@ mod tests {
         let r2 = résultats(POINTEUR, None, d);
         assert_eq!(r2.len(), 2);
         assert_eq!(r2["restore_data"].value_signature().to_string(), "(suv)");
+    }
+
+    #[test]
+    fn sources_possibles_sans_rien_changer() {
+        let mut s = Session::nouvelle("x");
+        assert!(s.sources_possibles());
+        assert!(s.sources_possibles());
+        s.choisir_sources().unwrap();
+        assert!(!s.sources_possibles());
+        let mut s2 = Session::nouvelle("x");
+        s2.démarrer(POINTEUR);
+        assert!(!s2.sources_possibles());
+    }
+
+    #[test]
+    fn reprise_couvre_ce_qui_est_demandé() {
+        let r = Reprise {
+            types: CLAVIER | POINTEUR,
+            écran: None,
+        };
+        assert!(reprise_couvre(&r, CLAVIER));
+        assert!(reprise_couvre(&r, CLAVIER | POINTEUR));
+        assert!(!reprise_couvre(&r, 0));
+        let p = Reprise {
+            types: POINTEUR,
+            écran: None,
+        };
+        assert!(!reprise_couvre(&p, CLAVIER | POINTEUR));
+    }
+
+    #[test]
+    fn options_de_l_écran_relayées() {
+        let xdph = ov(Value::Structure(
+            StructureBuilder::new()
+                .add_field("hyprland")
+                .add_field(3u32)
+                .append_field(Value::Value(Box::new(Value::from("d"))))
+                .build()
+                .unwrap(),
+        ));
+        let app = opts(&[
+            ("types", Value::U32(1)),
+            ("persist_mode", Value::U32(2)),
+            ("restore_data", Value::from("étranger")),
+        ]);
+        // Sans reprise : ni persist_mode ni restore_data de l'application.
+        let o = options_sources(&app, SANS_REPRISE, Some(&xdph));
+        assert_eq!(o.len(), 1);
+        assert_eq!(u32::try_from(&o["types"]).unwrap(), 1);
+        // Avec : ceux de la session et de xdph.
+        let o = options_sources(&app, REPRISE_PASSAGÈRE, Some(&xdph));
+        assert_eq!(u32::try_from(&o["persist_mode"]).unwrap(), 1);
+        assert_eq!(o["restore_data"].value_signature().to_string(), "(suv)");
+        let o = options_sources(&HashMap::new(), REPRISE_DURABLE, None);
+        assert_eq!(o.len(), 1);
+        assert_eq!(u32::try_from(&o["persist_mode"]).unwrap(), 2);
+    }
+
+    #[test]
+    fn écran_nommé_pour_la_carte() {
+        let f = flux_de(&streams(&[
+            (61, 2, (800, 600), None),
+            (57, 1, (1920, 1080), Some("DP-2")),
+        ]));
+        assert_eq!(nom_écran(&f).as_deref(), Some("DP-2"));
+        assert_eq!(nom_écran(&f[..1]), None);
+        assert_eq!(nom_écran(&[]), None);
     }
 
     #[test]

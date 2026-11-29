@@ -18,6 +18,13 @@
 //! - les propriétés (`AvailableSourceTypes`, `AvailableCursorModes`,
 //!   `version`) sont lues chez xdph à chaque lecture.
 //!
+//! - un `SelectSources` sur une session RemoteDesktop du socle
+//!   ([`crate::portal_bureau_distant_bus::Registre`]) va à sa session miroir
+//!   chez xdph, créée au même chemin par `RemoteDesktop.CreateSession` : une
+//!   seule fois avant `Start`, la reprise de l'écran celle de la session ;
+//!   `ScreenCast.Start` sur une telle session est refusé (c'est
+//!   `RemoteDesktop.Start` qui démarre l'écran).
+//!
 //! L'interface n'est servie qu'une fois `ScreenCast=hyprdesk` posé dans
 //! `hyprdesk-portals.conf` (étape 6) : jusque-là, le frontend parle à xdph
 //! en direct et ce relais n'est appelé de personne.
@@ -50,6 +57,8 @@ pub struct Relais {
     /// unique : jamais un nom activable sur un bus d'essai).
     pub cible: String,
     conn: zbus::Connection,
+    /// Les sessions RemoteDesktop du socle (`None` : pas de RemoteDesktop).
+    bureau: Option<crate::portal_bureau_distant_bus::Registre>,
 }
 
 impl Relais {
@@ -61,7 +70,19 @@ impl Relais {
         Relais {
             cible: cible.to_string(),
             conn: conn.clone(),
+            bureau: None,
         }
+    }
+
+    /// Le relais qui connaît les sessions RemoteDesktop du socle.
+    pub fn avec_bureau(mut self, registre: crate::portal_bureau_distant_bus::Registre) -> Self {
+        self.bureau = Some(registre);
+        self
+    }
+
+    /// La session est-elle une session RemoteDesktop du socle ?
+    fn de_bureau(&self, session: &str) -> bool {
+        self.bureau.as_ref().is_some_and(|b| b.contient(session))
     }
 }
 
@@ -279,14 +300,37 @@ impl Relais {
         #[zbus(connection)] conn: &zbus::Connection,
         #[zbus(object_server)] server: &ObjectServer,
     ) -> Réponse {
-        self.relayer_avec_request(
-            conn,
-            server,
-            &handle,
-            "SelectSources",
-            &(&handle, &session_handle, &app_id, &options),
-        )
-        .await
+        // Une session RemoteDesktop : une seule fois, avant Start ; sa
+        // reprise d'écran à elle.
+        let options = match self
+            .bureau
+            .as_ref()
+            .and_then(|b| b.avant_sources(session_handle.as_str(), &options))
+        {
+            None => options,
+            Some(Ok(o)) => o,
+            Some(Err(_)) => {
+                tracing::info!(
+                    "portail screencast : SelectSources hors de son temps sur {session_handle}"
+                );
+                return (AUTRE, HashMap::new());
+            }
+        };
+        let r = self
+            .relayer_avec_request(
+                conn,
+                server,
+                &handle,
+                "SelectSources",
+                &(&handle, &session_handle, &app_id, &options),
+            )
+            .await;
+        if r.0 == 0
+            && let Some(b) = &self.bureau
+        {
+            b.sources_choisies(session_handle.as_str());
+        }
+        r
     }
 
     /// Le démarrage : les flux de xdph (`streams`), `restore_data`.
@@ -301,6 +345,12 @@ impl Relais {
         #[zbus(connection)] conn: &zbus::Connection,
         #[zbus(object_server)] server: &ObjectServer,
     ) -> Réponse {
+        if self.de_bureau(session_handle.as_str()) {
+            tracing::info!(
+                "portail screencast : Start sur la session RemoteDesktop {session_handle} refusé"
+            );
+            return (AUTRE, HashMap::new());
+        }
         self.relayer_avec_request(
             conn,
             server,
@@ -340,7 +390,7 @@ impl Relais {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     use zbus::zvariant::Value;
@@ -357,10 +407,12 @@ mod tests {
     /// `SelectSources` attend `Request.Close` quand l'option `attendre` est
     /// posée, `Start` rend un flux.
     #[derive(Default, Clone)]
-    struct FauxXdph {
-        appels: Arc<Mutex<Vec<(String, String, String)>>>,
-        fermés: Arc<Mutex<Vec<String>>>,
-        attente: Arc<tokio::sync::Notify>,
+    pub(crate) struct FauxXdph {
+        pub(crate) appels: Arc<Mutex<Vec<(String, String, String)>>>,
+        pub(crate) fermés: Arc<Mutex<Vec<String>>>,
+        pub(crate) attente: Arc<tokio::sync::Notify>,
+        /// Les options reçues par `SelectSources`, dans l'ordre.
+        pub(crate) options: Arc<Mutex<Vec<HashMap<String, OwnedValue>>>>,
     }
 
     impl FauxXdph {
@@ -416,6 +468,11 @@ mod tests {
             #[zbus(object_server)] server: &ObjectServer,
         ) -> Réponse {
             self.noter("SelectSources", &h, &s);
+            self.options.lock().unwrap().push(
+                o.iter()
+                    .map(|(k, v)| (k.clone(), v.try_clone().unwrap()))
+                    .collect(),
+            );
             if o.contains_key("attendre") {
                 server
                     .at(
@@ -444,14 +501,31 @@ mod tests {
             self.noter("Start", &h, &s);
             let flux: Vec<(u32, HashMap<String, Value>)> = vec![(
                 57,
-                HashMap::from([("source_type".to_string(), Value::U32(1))]),
+                HashMap::from([
+                    ("source_type".to_string(), Value::U32(1)),
+                    ("size".to_string(), Value::from((1920i32, 1080i32))),
+                    ("mapping_id".to_string(), Value::from("DP-1")),
+                ]),
             )];
+            // Une reprise à la façon de xdph : `(suv)`.
+            let reprise = zbus::zvariant::StructureBuilder::new()
+                .add_field("hyprland")
+                .add_field(3u32)
+                .append_field(Value::Value(Box::new(Value::from("faux"))))
+                .build()
+                .unwrap();
             (
                 0,
-                HashMap::from([(
-                    "streams".to_string(),
-                    OwnedValue::try_from(Value::from(flux)).unwrap(),
-                )]),
+                HashMap::from([
+                    (
+                        "streams".to_string(),
+                        OwnedValue::try_from(Value::from(flux)).unwrap(),
+                    ),
+                    (
+                        "restore_data".to_string(),
+                        OwnedValue::try_from(Value::Structure(reprise)).unwrap(),
+                    ),
+                ]),
             )
         }
     }

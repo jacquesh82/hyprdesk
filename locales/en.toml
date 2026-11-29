@@ -6357,6 +6357,14 @@
 "USB, {nom} (lecture seule)" = "USB, {nom} (read only)"
 "Accès des applications aux périphériques USB" = "App access to USB devices"
 
+# Portail RemoteDesktop : la carte qui autorise le contrôle à distance (MLG-429).
+"Contrôle à distance" = "Remote control"
+"{app} veut contrôler ce bureau" = "{app} wants to control this desktop"
+"{app} pourra taper et cliquer à votre place tant que la session dure. N'autorisez qu'une application en qui vous avez confiance." = "{app} will be able to type and click for you while the session lasts. Only allow an app you trust."
+"Taper du texte et des raccourcis" = "Type text and shortcuts"
+"Déplacer le pointeur, cliquer et faire défiler" = "Move the pointer, click and scroll"
+"Écran montré : {ecran}" = "Screen shown: {ecran}"
+
 # HyprTerm (MLG-452) : onglets, panneaux, menus, ligne de commande
 "hyprterm : impossible de lancer le programme : {e}" = "hyprterm: cannot start the program: {e}"
 "{t} — terminé" = "{t} — finished"
