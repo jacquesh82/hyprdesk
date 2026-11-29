@@ -58,7 +58,7 @@ pub enum Message {
     Palette(Palette),
     Desktop(crate::desktop::Desktop),
     NetworkReady(window::Id, u64, Result<NetworkChange, String>),
-    RemovableVolumes(Vec<Volume>),
+    Volumes(Vec<Volume>),
     VolumeReady(window::Id, VolumeId, Result<VolumeChange, String>),
     BackupReady(window::Id, Result<Vec<PathBuf>, String>),
     BackupHistory(window::Id, u64, Result<Vec<backup::Version>, String>),
@@ -124,7 +124,7 @@ pub struct App {
     pub looks: HashMap<window::Id, Look>,
     pub user_dirs: Vec<(String, PathBuf)>,
     pub volumes: Vec<PathBuf>,
-    pub removable_volumes: Vec<Volume>,
+    pub disks: Vec<Volume>,
     pub volume_jobs: HashSet<VolumeId>,
     pub backup_available: bool,
     pub backup_busy: bool,
@@ -183,7 +183,7 @@ impl App {
             theme,
             user_dirs: roots.user_dirs(),
             volumes: fs::mounts(),
-            removable_volumes: Vec::new(),
+            disks: Vec::new(),
             volume_jobs: HashSet::new(),
             backup_available: crate::backup::available(),
             backup_busy: false,
@@ -1017,18 +1017,15 @@ impl App {
                     }
                 }
             }
-            Message::RemovableVolumes(volumes) => {
-                self.removable_volumes = volumes;
+            Message::Volumes(volumes) => {
+                self.disks = volumes;
                 self.volumes = fs::mounts();
             }
             Message::VolumeReady(id, volume, result) => {
                 self.volume_jobs.remove(&volume);
                 self.volumes = fs::mounts();
                 if let Ok(change) = &result
-                    && let Some(entry) = self
-                        .removable_volumes
-                        .iter_mut()
-                        .find(|entry| entry.id == volume)
+                    && let Some(entry) = self.disks.iter_mut().find(|entry| entry.id == volume)
                 {
                     match change {
                         VolumeChange::Open(path) if !entry.mount_points.contains(path) => {

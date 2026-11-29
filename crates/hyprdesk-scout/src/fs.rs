@@ -460,7 +460,7 @@ pub fn mounts() -> Vec<PathBuf> {
             continue;
         };
         let mount = PathBuf::from(OsString::from_vec(unescape_mount(raw)));
-        if mount != Path::new("/")
+        if !system_mount(&mount)
             && (source.starts_with(b"/dev/")
                 || matches!(
                     kind,
@@ -474,6 +474,28 @@ pub fn mounts() -> Vec<PathBuf> {
         }
     }
     result.into_iter().collect()
+}
+
+/// Mount points that belong to the system (root, its subvolumes, /home, /boot…),
+/// which a file manager lists under « File system », never as volumes of their own.
+fn system_mount(path: &Path) -> bool {
+    const SYSTEM: [&str; 12] = [
+        "/boot",
+        "/efi",
+        "/usr",
+        "/var",
+        "/opt",
+        "/srv",
+        "/root",
+        "/tmp",
+        "/nix",
+        "/gnu",
+        "/swap",
+        "/.snapshots",
+    ];
+    path == Path::new("/")
+        || path == Path::new("/home")
+        || SYSTEM.iter().any(|root| path.starts_with(root))
 }
 
 fn unescape_mount(raw: &[u8]) -> Vec<u8> {
@@ -493,4 +515,32 @@ fn unescape_mount(raw: &[u8]) -> Vec<u8> {
         }
     }
     decoded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_mount_points_are_not_volumes() {
+        for path in [
+            "/",
+            "/home",
+            "/boot",
+            "/var/log",
+            "/var/cache/pacman/pkg",
+            "/.snapshots",
+        ] {
+            assert!(system_mount(Path::new(path)), "{path}");
+        }
+        for path in [
+            "/run/media/jacques/EXTERN16T",
+            "/mnt/data",
+            "/data",
+            "/home/jacques/disque",
+            "/variable",
+        ] {
+            assert!(!system_mount(Path::new(path)), "{path}");
+        }
+    }
 }

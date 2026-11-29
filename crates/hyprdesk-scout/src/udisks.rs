@@ -36,6 +36,8 @@ pub struct Volume {
     pub label: String,
     pub device: PathBuf,
     pub mount_points: Vec<PathBuf>,
+    /// USB or removable media; otherwise an internal disk the system does not use.
+    pub removable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -75,17 +77,21 @@ fn byte_path(mut bytes: Vec<u8>) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
-fn removable_volumes(objects: &ManagedObjects) -> Vec<Volume> {
+/// Where a user mounts a data disk, as opposed to the system's own mount points.
+fn user_mount(path: &Path) -> bool {
+    ["/media", "/run/media", "/mnt"]
+        .iter()
+        .any(|root| path.starts_with(root) && path != Path::new(root))
+}
+
+fn volumes(objects: &ManagedObjects) -> Vec<Volume> {
     let mut volumes = Vec::new();
     for (path, interfaces) in objects {
         let (Some(block), Some(filesystem)) = (interfaces.get(BLOCK), interfaces.get(FILESYSTEM))
         else {
             continue;
         };
-        if boolean(block, "HintIgnore")
-            || boolean(block, "HintSystem")
-            || text(block, "IdUsage") != "filesystem"
-        {
+        if boolean(block, "HintIgnore") || text(block, "IdUsage") != "filesystem" {
             continue;
         }
         // Unlocked LUKS filesystems may only identify the drive on their backing block.
@@ -97,12 +103,9 @@ fn removable_volumes(objects: &ManagedObjects) -> Vec<Volume> {
         let Some(drive) = drive.and_then(|drive| objects.get(drive)?.get(DRIVE)) else {
             continue;
         };
-        if text(drive, "ConnectionBus") != "usb"
-            && !boolean(drive, "Removable")
-            && !boolean(drive, "MediaRemovable")
-        {
-            continue;
-        }
+        let removable = text(drive, "ConnectionBus") == "usb"
+            || boolean(drive, "Removable")
+            || boolean(drive, "MediaRemovable");
         let Some(device) = block
             .get("Device")
             .and_then(|value| value.try_clone().ok())
@@ -120,6 +123,10 @@ fn removable_volumes(objects: &ManagedObjects) -> Vec<Volume> {
             .filter_map(byte_path)
             .collect::<Vec<_>>();
         if mount_points.iter().any(|mount| mount == Path::new("/")) {
+            continue;
+        }
+        // An internal disk is offered unless the system holds it (root, /home, /boot…).
+        if !removable && !mount_points.iter().all(|mount| user_mount(mount)) {
             continue;
         }
         mount_points.sort();
@@ -144,6 +151,7 @@ fn removable_volumes(objects: &ManagedObjects) -> Vec<Volume> {
             label,
             device,
             mount_points,
+            removable,
         });
     }
     volumes.sort_by(|a, b| (&a.label, &a.device).cmp(&(&b.label, &b.device)));
@@ -160,7 +168,7 @@ async fn list(connection: &Connection) -> Result<Vec<Volume>, String> {
         manager
             .get_managed_objects()
             .await
-            .map(|objects| removable_volumes(&objects))
+            .map(|objects| volumes(&objects))
             .map_err(zbus::Error::from)
     })
     .await
@@ -209,11 +217,7 @@ pub fn subscription() -> impl Stream<Item = Message> {
             let volumes = list(&connection).await.unwrap_or_default();
             if previous.as_ref() != Some(&volumes) {
                 previous = Some(volumes.clone());
-                if output
-                    .send(Message::RemovableVolumes(volumes))
-                    .await
-                    .is_err()
-                {
+                if output.send(Message::Volumes(volumes)).await.is_err() {
                     return;
                 }
             }
@@ -331,7 +335,7 @@ mod tests {
                 ]),
             ),
         ]);
-        let entries = removable_volumes(&objects);
+        let entries = volumes(&objects);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].label, "sdz1");
         assert_eq!(
@@ -340,5 +344,70 @@ mod tests {
                 b"/media/TEST-\xff".to_vec()
             ))]
         );
+    }
+
+    #[test]
+    fn offers_internal_disks_the_system_does_not_hold() {
+        let drive = ObjectPath::try_from("/org/freedesktop/UDisks2/drives/nvme").unwrap();
+        let nvme = HashMap::from([(
+            "ConnectionBus".into(),
+            OwnedValue::try_from(Value::from("")).unwrap(),
+        )]);
+        let mut objects = HashMap::from([(
+            drive.clone().into(),
+            HashMap::from([(OwnedInterfaceName::try_from(DRIVE).unwrap(), nvme)]),
+        )]);
+        for (name, label, mounts) in [
+            ("nvme2n1p1", "Files", vec![]),
+            (
+                "nvme3n1p1",
+                "Data",
+                vec![b"/run/media/user/Data\0".to_vec()],
+            ),
+            ("nvme1n1p2", "", vec![b"/\0".to_vec(), b"/home\0".to_vec()]),
+            ("nvme4n1p1", "Home", vec![b"/home\0".to_vec()]),
+        ] {
+            let block = HashMap::from([
+                (
+                    "Drive".into(),
+                    OwnedValue::try_from(Value::from(drive.clone())).unwrap(),
+                ),
+                ("HintSystem".into(), OwnedValue::from(true)),
+                (
+                    "IdUsage".into(),
+                    OwnedValue::try_from(Value::from("filesystem")).unwrap(),
+                ),
+                (
+                    "IdLabel".into(),
+                    OwnedValue::try_from(Value::from(label)).unwrap(),
+                ),
+                (
+                    "Device".into(),
+                    OwnedValue::try_from(Value::from(format!("/dev/{name}\0").into_bytes()))
+                        .unwrap(),
+                ),
+            ]);
+            let filesystem = HashMap::from([(
+                "MountPoints".into(),
+                OwnedValue::try_from(Value::from(mounts)).unwrap(),
+            )]);
+            objects.insert(
+                OwnedObjectPath::try_from(format!("/org/freedesktop/UDisks2/block_devices/{name}"))
+                    .unwrap(),
+                HashMap::from([
+                    (OwnedInterfaceName::try_from(BLOCK).unwrap(), block),
+                    (
+                        OwnedInterfaceName::try_from(FILESYSTEM).unwrap(),
+                        filesystem,
+                    ),
+                ]),
+            );
+        }
+        let entries = volumes(&objects);
+        let labels = entries
+            .iter()
+            .map(|volume| (volume.label.as_str(), volume.removable))
+            .collect::<Vec<_>>();
+        assert_eq!(labels, [("Data", false), ("Files", false)]);
     }
 }

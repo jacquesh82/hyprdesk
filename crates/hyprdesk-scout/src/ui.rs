@@ -446,11 +446,11 @@ impl<'a> Ui<'a> {
                 groups = groups.push(self.control("Manage connections", Action::Plugins));
             }
         }
-        if !self.app.removable_volumes.is_empty() {
+        if self.app.disks.iter().any(|volume| volume.removable) {
             groups = groups.push(self.group("Removable devices", 5, browser.sidebar_sections[5]));
             if browser.sidebar_sections[5] {
-                for volume in &self.app.removable_volumes {
-                    groups = groups.push(self.removable_volume(volume, tab));
+                for volume in self.app.disks.iter().filter(|volume| volume.removable) {
+                    groups = groups.push(self.volume(volume, tab));
                 }
             }
         }
@@ -471,10 +471,13 @@ impl<'a> Ui<'a> {
                     tab,
                     None,
                 ));
+            for volume in self.app.disks.iter().filter(|volume| !volume.removable) {
+                groups = groups.push(self.volume(volume, tab));
+            }
             for path in &self.app.volumes {
                 if self
                     .app
-                    .removable_volumes
+                    .disks
                     .iter()
                     .any(|volume| volume.mount_points.contains(path))
                 {
@@ -616,7 +619,7 @@ impl<'a> Ui<'a> {
         .into()
     }
 
-    fn removable_volume(self, volume: &'a crate::udisks::Volume, tab: &Tab) -> El<'a> {
+    fn volume(self, volume: &'a crate::udisks::Volume, tab: &Tab) -> El<'a> {
         let busy = self.app.volume_jobs.contains(&volume.id);
         let mounted = !volume.mount_points.is_empty();
         let active = tab.place().root().is_some_and(|path| {
@@ -632,9 +635,12 @@ impl<'a> Ui<'a> {
         );
         let item = self
             .button(
-                row![self.location_icon("usb"), label]
-                    .spacing(9)
-                    .align_y(Alignment::Center),
+                row![
+                    self.location_icon(if volume.removable { "usb" } else { "disk" }),
+                    label
+                ]
+                .spacing(9)
+                .align_y(Alignment::Center),
                 open.clone(),
                 active,
             )
