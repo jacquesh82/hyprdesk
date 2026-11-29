@@ -67,6 +67,8 @@ pub struct Tenue {
     pub flux: Vec<Flux>,
     /// Une session miroir existe chez xdph, au même chemin.
     pub miroir: bool,
+    /// Le serveur EIS de la session (`ConnectToEIS`), arrêté à la fin.
+    pub eis: Option<crate::portal_eis::Lien>,
     /// Réveille une carte ouverte quand la session se ferme.
     fermée: Arc<tokio::sync::Notify>,
 }
@@ -78,6 +80,8 @@ pub struct Tenue {
 pub struct Registre {
     sessions: Arc<Mutex<HashMap<String, Tenue>>>,
     puits: Option<tokio::sync::mpsc::UnboundedSender<Évènement>>,
+    /// Réveillé quand une session démarre ou se ferme (l'indicateur).
+    changé: Arc<tokio::sync::Notify>,
 }
 
 impl Registre {
@@ -105,6 +109,49 @@ impl Registre {
     /// Le chemin est-il celui d'une session RemoteDesktop ?
     pub fn contient(&self, chemin: &str) -> bool {
         self.avec(|m| m.contains_key(chemin))
+    }
+
+    /// Une session a démarré ou s'est fermée : l'indicateur se met à jour.
+    pub fn signaler(&self) {
+        self.changé.notify_one();
+    }
+
+    /// Attend le prochain changement ([`Registre::signaler`]).
+    pub async fn changement(&self) {
+        self.changé.notified().await;
+    }
+
+    /// Les sessions démarrées : chemin et application, triées par chemin.
+    pub fn en_cours(&self) -> Vec<(String, String)> {
+        self.sessions()
+            .into_iter()
+            .filter(|(_, t)| t.session.étape == bd::Étape::Démarrée)
+            .map(|(c, t)| (c, t.session.app_id))
+            .collect()
+    }
+
+    /// Un geste reçu par le serveur EIS de la session : passé au puits s'il
+    /// est permis (EIS pris, type accordé, position dans un flux).
+    pub fn geste_eis(&self, chemin: &str, g: Geste) {
+        let permis = self.avec(|m| {
+            m.get(chemin).is_some_and(|t| {
+                t.session.permet_par_eis(&g).is_ok()
+                    && match &g {
+                        Geste::Absolu { flux, x, y } => {
+                            bd::placer(&t.flux, *flux, *x, *y).is_some()
+                        }
+                        _ => true,
+                    }
+            })
+        });
+        if permis {
+            self.envoyer(Évènement::Geste {
+                session: chemin.to_string(),
+                geste: g,
+            });
+        } else {
+            tracing::debug!("portail EIS : {chemin} : geste refusé : {g:?}");
+        }
     }
 
     /// Une copie de la session.
@@ -162,10 +209,14 @@ pub async fn fermer(conn: &zbus::Connection, registre: &Registre, xdph: &str, ch
     let démarrée = t.session.étape == bd::Étape::Démarrée;
     t.session.fermer();
     t.fermée.notify_one();
+    if let Some(l) = &t.eis {
+        l.arrêter();
+    }
     if démarrée {
         registre.envoyer(Évènement::Fermée {
             session: chemin.to_string(),
         });
+        registre.signaler();
     }
     if let Ok(p) = ObjectPath::try_from(chemin) {
         if t.miroir {
@@ -326,7 +377,8 @@ impl BureauDistant {
         bd::DISPONIBLES
     }
 
-    /// La version de l'interface ([`crate::portal_socle::VERSIONS`]).
+    /// La version de l'interface ([`crate::portal_socle::VERSIONS`]) : 2
+    /// avec libeis (`ConnectToEIS`), 1 sans.
     #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
         crate::portal_socle::version_de(bd::REMOTE_DESKTOP)
@@ -381,6 +433,7 @@ impl BureauDistant {
                     reprise: None,
                     flux: Vec::new(),
                     miroir,
+                    eis: None,
                     fermée: Default::default(),
                 },
             )
@@ -562,6 +615,60 @@ impl BureauDistant {
         self.geste(&session_handle.as_ref(), bd::symbole(keysym, state))
     }
 
+    /// Le serveur EIS de la session démarrée (version 2) : un descripteur
+    /// pour l'application, une seule fois ; ensuite les Notify* sont
+    /// refusés. Seuls les types accordés passent.
+    #[zbus(name = "ConnectToEIS")]
+    async fn connect_to_eis(
+        &self,
+        session_handle: OwnedObjectPath,
+        app_id: String,
+        _options: HashMap<String, OwnedValue>,
+    ) -> zbus::fdo::Result<zbus::zvariant::OwnedFd> {
+        let chemin = session_handle.to_string();
+        let pris = self.registre.avec(|m| {
+            m.get_mut(&chemin).ok_or(Refus::État).and_then(|t| {
+                t.session
+                    .prendre_eis()
+                    .map(|()| (t.session.accordés, t.flux.clone()))
+            })
+        });
+        let (types, flux) = pris.map_err(|_| {
+            zbus::fdo::Error::Failed("session non démarrée, ou EIS déjà pris".into())
+        })?;
+        let registre = self.registre.clone();
+        let c = chemin.clone();
+        match crate::portal_eis::ouvrir(&chemin, types, &flux, move |g| registre.geste_eis(&c, g)) {
+            Ok((fd, lien)) => {
+                let fermée = self.registre.avec(|m| match m.get_mut(&chemin) {
+                    Some(t) => {
+                        t.eis = Some(lien.clone());
+                        false
+                    }
+                    None => true,
+                });
+                if fermée {
+                    lien.arrêter();
+                    return Err(zbus::fdo::Error::Failed("session fermée".into()));
+                }
+                tracing::info!(
+                    "portail bureau distant : {chemin} : EIS pour {app_id} ({types:#x}, {} flux)",
+                    flux.len()
+                );
+                Ok(fd.into())
+            }
+            Err(e) => {
+                tracing::warn!("portail bureau distant : {chemin} : EIS impossible : {e}");
+                self.registre.avec(|m| {
+                    if let Some(t) = m.get_mut(&chemin) {
+                        t.session.eis = false;
+                    }
+                });
+                Err(zbus::fdo::Error::NotSupported(format!("EIS : {e}")))
+            }
+        }
+    }
+
     /// Le tactile n'est jamais accordé (aucun protocole d'écran tactile
     /// virtuel chez Hyprland) : refusé.
     async fn notify_touch_down(
@@ -724,6 +831,7 @@ impl BureauDistant {
                     types: accordés,
                     flux: flux.clone(),
                 });
+                self.registre.signaler();
                 let reprise = if c.retenir && persistance != bd::SANS_REPRISE {
                     bd::reprise(&Reprise {
                         types: accordés,
@@ -832,7 +940,11 @@ mod tests {
                 .unwrap()
             }
         };
-        assert_eq!(prop("version").await, 1);
+        // 2 avec le serveur EIS (libeis), 1 sans.
+        assert_eq!(
+            prop("version").await,
+            crate::portal_eis::version(crate::portal_eis::disponible())
+        );
         assert_eq!(
             prop("AvailableDeviceTypes").await,
             bd::CLAVIER | bd::POINTEUR
@@ -1092,6 +1204,65 @@ mod tests {
                 appuyé: true
             })
         );
+        // L'indicateur voit la session en cours.
+        assert_eq!(
+            registre.en_cours(),
+            vec![(s1.to_string(), "org.exemple.Distant".to_string())]
+        );
+
+        // ConnectToEIS (étape 5) : un descripteur une seule fois, avec
+        // libeis ; ensuite les Notify* sont refusés. Sans libeis : refusé.
+        let eis = app
+            .call_method(
+                Some(dest.as_str()),
+                OBJECT_PATH,
+                Some(RD),
+                "ConnectToEIS",
+                &(&s1, "org.exemple.Distant", &o),
+            )
+            .await;
+        if crate::portal_eis::disponible() {
+            let fd: zbus::zvariant::OwnedFd = eis.unwrap().body().deserialize().unwrap();
+            use std::os::fd::AsRawFd;
+            assert!(fd.as_raw_fd() >= 0);
+            assert!(registre.tenue(s1.as_str()).unwrap().eis.is_some());
+            assert!(!ok(app
+                .call_method(
+                    Some(dest.as_str()),
+                    OBJECT_PATH,
+                    Some(RD),
+                    "ConnectToEIS",
+                    &(&s1, "org.exemple.Distant", &o),
+                )
+                .await));
+            assert!(!ok(app
+                .call_method(
+                    Some(dest.as_str()),
+                    OBJECT_PATH,
+                    Some(RD),
+                    "NotifyPointerMotion",
+                    &(&s1, &o, 1.0f64, 1.0f64)
+                )
+                .await));
+            // Un geste reçu par EIS passe au puits, pas un type non accordé
+            // (aucun ici : clavier et pointeur accordés), ni hors flux.
+            registre.geste_eis(s1.as_str(), Geste::Mouvement { dx: 2.0, dy: 2.0 });
+            registre.geste_eis(
+                s1.as_str(),
+                Geste::Absolu {
+                    flux: 99,
+                    x: 1.0,
+                    y: 1.0,
+                },
+            );
+            assert_eq!(
+                gestes.try_recv().unwrap(),
+                geste(Geste::Mouvement { dx: 2.0, dy: 2.0 })
+            );
+            assert!(gestes.try_recv().is_err());
+        } else {
+            assert!(eis.is_err());
+        }
 
         // Session.Close : miroir fermée chez xdph, objet retiré, registre vidé.
         app.call_method(Some(dest.as_str()), &s1, Some(SESSION), "Close", &())

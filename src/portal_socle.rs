@@ -91,6 +91,10 @@ pub const VERSIONS: &[(&str, u32)] = &[
 /// La version publiée pour l'interface `iface` ([`VERSIONS`]) ; 1 pour une
 /// interface absente de la table.
 pub fn version_de(iface: &str) -> u32 {
+    if iface == crate::portal_bureau_distant::REMOTE_DESKTOP {
+        // 2 avec le serveur EIS (libeis présente), 1 sans (MLG-429).
+        return crate::portal_eis::version(crate::portal_eis::disponible());
+    }
     VERSIONS
         .iter()
         .find(|(i, _)| *i == iface)
@@ -2783,7 +2787,14 @@ mod tests {
         assert_eq!(version_de(crate::portal_lanceur::DYNAMIC_LAUNCHER), 1);
         assert_eq!(version_de(crate::portal_compte::ACCOUNT), 1);
         assert_eq!(version_de(crate::portal_usb::USB), 1);
-        assert_eq!(version_de(crate::portal_bureau_distant::REMOTE_DESKTOP), 1);
+        assert_eq!(
+            version_de(crate::portal_bureau_distant::REMOTE_DESKTOP),
+            if crate::portal_eis::disponible() {
+                2
+            } else {
+                1
+            }
+        );
         // Une session : Session et Inhibit à son chemin.
         let handle = ObjectPath::try_from("/org/freedesktop/portal/desktop/request/1_2/t").unwrap();
         let chemin = chemin_session(&handle, 7).unwrap();

@@ -31,9 +31,9 @@ use zbus::zvariant::{OwnedValue, StructureBuilder, Value};
 
 /// Interface du portail servie par le socle.
 pub const REMOTE_DESKTOP: &str = "org.freedesktop.impl.portal.RemoteDesktop";
-/// Version publiée : 1 tant que le socle n'est pas serveur EIS
-/// (`ConnectToEIS` et le presse-papiers ne sont permis par le frontend qu'à
-/// partir de 2).
+/// Version publiée sans serveur EIS : 1 (`ConnectToEIS` et le
+/// presse-papiers ne sont permis par le frontend qu'à partir de 2). Avec
+/// libeis, le socle publie 2 ([`crate::portal_eis::version`]).
 pub const VERSION: u32 = 1;
 
 /// Types de périphériques (`types`, `devices`, `AvailableDeviceTypes`).
@@ -190,6 +190,18 @@ impl Session {
             return Err(Refus::État);
         }
         self.eis = true;
+        Ok(())
+    }
+
+    /// Un geste reçu par EIS peut-il passer (session démarrée, EIS pris,
+    /// type accordé) ?
+    pub fn permet_par_eis(&self, g: &Geste) -> Result<(), Refus> {
+        if self.étape != Étape::Démarrée || !self.eis {
+            return Err(Refus::État);
+        }
+        if self.accordés & g.type_requis() == 0 {
+            return Err(Refus::NonAccordé);
+        }
         Ok(())
     }
 
@@ -675,12 +687,18 @@ mod tests {
         assert_eq!(s.permet(&m), Ok(()));
         assert_eq!(s.permet(&t), Err(Refus::NonAccordé));
         assert_eq!(s.permet(&symbole(0x61, 1).unwrap()), Err(Refus::NonAccordé));
+        // Sans EIS pris, rien ne passe par EIS.
+        assert_eq!(s.permet_par_eis(&m), Err(Refus::État));
         // EIS pris : plus de Notify*.
         assert_eq!(s.prendre_eis(), Ok(()));
         assert_eq!(s.prendre_eis(), Err(Refus::État));
         assert_eq!(s.permet(&m), Err(Refus::NonAccordé));
+        // Par EIS : ce qui est accordé seulement.
+        assert_eq!(s.permet_par_eis(&m), Ok(()));
+        assert_eq!(s.permet_par_eis(&t), Err(Refus::NonAccordé));
         s.fermer();
         assert_eq!(s.permet(&m), Err(Refus::État));
+        assert_eq!(s.permet_par_eis(&m), Err(Refus::État));
         assert_eq!(Session::nouvelle("y").prendre_eis(), Err(Refus::État));
     }
 
