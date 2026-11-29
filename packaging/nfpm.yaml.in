@@ -68,6 +68,8 @@ contents:
     dst: /usr/share/metainfo/io.github.jacquesh82.HyprTerm.metainfo.xml
   - src: "@STAGE@/usr/share/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt"
     dst: /usr/share/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt
+  - src: "@STAGE@/usr/share/licenses/hyprdesk-term/OFL-Mindlog.txt"
+    dst: /usr/share/licenses/hyprdesk-term/OFL-Mindlog.txt
   # Backend de portail (MLG-384) : le socle tient le nom du backend sur le
   # bus de session, activé par D-Bus ou supervisé par systemd.
   - src: "@STAGE@/usr/bin/hyprdesk-portal"

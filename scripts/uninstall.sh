@@ -493,7 +493,8 @@ rm_path "$DATA/applications/$scout_id.desktop" "$DATA/icons/hicolor/scalable/app
     "$DATA/metainfo/$scout_id.metainfo.xml" "$DATA/licenses/hyprdesk-scout/OFL-Mindlog.txt"
 term_id=io.github.jacquesh82.HyprTerm
 rm_path "$DATA/applications/$term_id.desktop" "$DATA/icons/hicolor/scalable/apps/$term_id.svg" \
-    "$DATA/metainfo/$term_id.metainfo.xml" "$DATA/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt"
+    "$DATA/metainfo/$term_id.metainfo.xml" "$DATA/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt" \
+    "$DATA/licenses/hyprdesk-term/OFL-Mindlog.txt"
 # Copies root de la compilation (/usr/local/bin : écran de connexion,
 # gestes root), rendues inutiles une fois l'écran de connexion rétabli.
 rm_system /usr/local/bin/hyprdesk "$(t "copie root de hyprdesk" "root copy of hyprdesk")"

@@ -10,6 +10,10 @@ pub struct Args {
     pub working_directory: Option<PathBuf>,
     /// Garder la fenêtre ouverte quand le programme se termine.
     pub hold: bool,
+    /// Nouvel onglet dans la dernière fenêtre plutôt qu'une fenêtre.
+    pub tab: bool,
+    /// Processus à part, sans passer par le serveur.
+    pub standalone: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -24,6 +28,8 @@ Usage : hyprterm [options] [-e programme [arguments…]]
   -e, --                       lance ce programme au lieu du shell
   -d, --working-directory DIR  dossier de départ
       --hold                   garde la fenêtre ouverte à la fin du programme
+      --tab                    ouvre un onglet dans la dernière fenêtre
+      --standalone             processus à part (sans le serveur commun)
   -h, --help                   cette aide
   -V, --version                version";
 
@@ -35,17 +41,19 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             Some("-e" | "--" | "--execute") => {
                 a.command = it.by_ref().collect();
                 if a.command.is_empty() {
-                    return Err("-e attend un programme".into());
+                    return Err(hyprdesk_i18n::tr("-e attend un programme").into());
                 }
             }
             Some("-d" | "--working-directory" | "--directory") => {
                 a.working_directory = Some(
                     it.next()
-                        .ok_or("--working-directory attend un dossier")?
+                        .ok_or(hyprdesk_i18n::tr("--working-directory attend un dossier"))?
                         .into(),
                 );
             }
             Some("--hold") => a.hold = true,
+            Some("--tab") => a.tab = true,
+            Some("--standalone") => a.standalone = true,
             Some("-h" | "--help") => return Ok(Cli::Print(USAGE.into())),
             Some("-V" | "--version") => {
                 return Ok(Cli::Print(format!(
@@ -58,8 +66,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             }
             _ => {
                 return Err(format!(
-                    "argument inconnu : {}\n\n{USAGE}",
-                    arg.to_string_lossy()
+                    "{}\n\n{USAGE}",
+                    hyprdesk_i18n::tr!("argument inconnu : {a}", a = arg.to_string_lossy())
                 ));
             }
         }
@@ -78,6 +86,10 @@ mod tests {
     #[test]
     fn parsing() {
         assert_eq!(p(&[]), Ok(Cli::Run(Args::default())));
+        let Ok(Cli::Run(a)) = p(&["--tab", "--standalone"]) else {
+            panic!()
+        };
+        assert!(a.tab && a.standalone);
         let Ok(Cli::Run(a)) = p(&["-d", "/tmp", "--hold", "-e", "htop", "-d"]) else {
             panic!()
         };

@@ -72,11 +72,35 @@ impl Default for Appearance {
 
 type Callback<'a, T, Message> = Box<dyn Fn(T) -> Message + 'a>;
 
+/// Raccourci de l'application : vu avant que la touche parte au programme.
+/// Reçoit la touche sans modificateurs, sa position physique (chiffres et
+/// crochets, quelle que soit la disposition) et les modificateurs.
+type KeyHook<'a, Message> = Box<
+    dyn Fn(&keyboard::Key, keyboard::key::Physical, keyboard::Modifiers) -> Option<Message> + 'a,
+>;
+
+/// Ce que le menu contextuel (clic droit) doit savoir.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Context {
+    /// Position du clic dans la fenêtre.
+    pub position: Point,
+    /// Lien sous le clic (OSC 8 ou adresse reconnue).
+    pub link: Option<String>,
+    /// Texte sélectionné.
+    pub selection: Option<String>,
+}
+
 /// Le widget.
 pub struct TerminalView<'a, Message> {
     screen: &'a Screen,
     appearance: Appearance,
     focused: bool,
+    active: bool,
+    /// Terminal montré : l'état du widget (taille annoncée, sélection) lui
+    /// est propre.
+    id: u64,
+    on_key: Option<KeyHook<'a, Message>>,
+    on_context: Option<Callback<'a, Context, Message>>,
     on_input: Option<Callback<'a, Vec<u8>, Message>>,
     on_resize: Option<Callback<'a, GridSize, Message>>,
     on_scroll: Option<Callback<'a, i32, Message>>,
@@ -89,6 +113,10 @@ impl<'a, Message> TerminalView<'a, Message> {
             screen,
             appearance: Appearance::default(),
             focused: true,
+            active: true,
+            id: 0,
+            on_key: None,
+            on_context: None,
             on_input: None,
             on_resize: None,
             on_scroll: None,
@@ -104,6 +132,37 @@ impl<'a, Message> TerminalView<'a, Message> {
     /// La fenêtre a le focus (curseur plein, sinon creux).
     pub fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
+        self
+    }
+
+    /// Identité du terminal montré. Des onglets passent d'un terminal à
+    /// l'autre à la même place de l'arbre : sans elle, le nouveau hériterait
+    /// de la taille annoncée (et ne recevrait jamais la sienne) et de la
+    /// sélection de l'ancien.
+    pub fn id(mut self, id: u64) -> Self {
+        self.id = id;
+        self
+    }
+
+    /// Le panneau a le clavier (un seul par onglet) : les autres ignorent
+    /// les touches et montrent un curseur creux.
+    pub fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+
+    /// Raccourcis de l'application, essayés avant d'encoder la touche.
+    pub fn on_key(
+        mut self,
+        f: impl Fn(&keyboard::Key, keyboard::key::Physical, keyboard::Modifiers) -> Option<Message> + 'a,
+    ) -> Self {
+        self.on_key = Some(Box::new(f));
+        self
+    }
+
+    /// Clic droit (quand le programme ne prend pas la souris) : menu.
+    pub fn on_context(mut self, f: impl Fn(Context) -> Message + 'a) -> Self {
+        self.on_context = Some(Box::new(f));
         self
     }
 
@@ -134,6 +193,8 @@ impl<'a, Message> TerminalView<'a, Message> {
 
 #[derive(Default)]
 struct State {
+    /// Terminal à qui cet état appartient (`TerminalView::id`).
+    owner: u64,
     metrics: Option<(u32, Metrics)>,
     reported: Option<(u16, u16)>,
     wheel: f32,
@@ -260,7 +321,20 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State::default())
+        tree::State::new(State {
+            owner: self.id,
+            ..State::default()
+        })
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        let state = tree.state.downcast_mut::<State>();
+        if state.owner != self.id {
+            *state = State {
+                owner: self.id,
+                ..State::default()
+            };
+        }
     }
 
     fn size(&self) -> Size<Length> {
@@ -312,6 +386,24 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
         if let Event::Mouse(e) = event
             && self.handle_mouse(state, e, cursor, layout.bounds(), m, clipboard, shell)
         {
+            shell.capture_event();
+            return;
+        }
+        if matches!(event, Event::Keyboard(_)) && !self.active {
+            return;
+        }
+        if let Event::Keyboard(keyboard::Event::KeyPressed {
+            key,
+            physical_key,
+            modifiers,
+            ..
+        }) = event
+            && let Some(m) = self
+                .on_key
+                .as_ref()
+                .and_then(|f| f(key, *physical_key, *modifiers))
+        {
+            shell.publish(m);
             shell.capture_event();
             return;
         }
@@ -680,7 +772,7 @@ impl<'a, Message> TerminalView<'a, Message> {
             other => other,
         };
         let thick = (ch / 12.0).round().max(1.0);
-        match (shape, self.focused) {
+        match (shape, self.focused && self.active) {
             (CursorShape::Beam, _) => {
                 quad(renderer, Rectangle::new(pos, Size::new(thick.max(2.0), ch)))
             }

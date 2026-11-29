@@ -1,0 +1,546 @@
+//! Ce qu'on voit d'une fenêtre (MLG-452) : la barre des onglets, qui tient
+//! lieu de barre de titre (comme gnome-terminal), les panneaux, les menus et
+//! la carte « Fermer quand même ? ».
+
+use crate::app::{App, BAR_HEIGHT, Chrome, Closing, Menu, Message, PANE_SPACING, Win};
+use crate::shortcuts::{self, Action};
+use hyprdesk_i18n::tr;
+use hyprterm_view::TerminalView;
+use iced::widget::pane_grid::{self, Axis, PaneGrid};
+use iced::widget::text::Wrapping;
+use iced::widget::{Space, button, column, container, mouse_area, opaque, pin, row, stack, text};
+use iced::{
+    Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Vector, window,
+};
+
+/// Largeur d'un menu.
+pub const MENU_WIDTH: f32 = 270.0;
+
+/// Largeur d'un bouton de la barre (+, menu, fermer).
+const BUTTON: f32 = 36.0;
+
+const ITEM_HEIGHT: f32 = 30.0;
+
+/// Largeur d'un onglet : la place se partage, entre 72 et 220 pixels.
+pub fn tab_width(win: &Win) -> f32 {
+    let free = win.size.width - BUTTON * 3.0 - 64.0;
+    (free / win.tabs.len().max(1) as f32).clamp(72.0, 220.0)
+}
+
+/// Bord gauche de l'onglet `i` (son menu s'ouvre dessous).
+pub fn tab_x(win: &Win, i: usize) -> f32 {
+    (i as f32 * tab_width(win)).min((win.size.width - MENU_WIDTH - 4.0).max(0.0))
+}
+
+pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
+    let Some(win) = app.windows.get(&id) else {
+        return Space::new().into();
+    };
+    let c = app.chrome;
+    let body: Element<'_, Message> = match win.tab() {
+        Some(tab) => panes(app, id, win, tab),
+        None => Space::new().width(Length::Fill).height(Length::Fill).into(),
+    };
+    let mut layers = vec![body];
+    if let Some(m) = &win.menu {
+        layers.push(
+            mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                .on_press(Message::CloseMenu(id))
+                .on_right_press(Message::CloseMenu(id))
+                .into(),
+        );
+        layers.push(menu(app, id, win, m));
+    }
+    if let Some(conf) = &win.confirm {
+        layers.push(confirm(c, id, conf));
+    }
+    let content = column![tab_bar(app, id, win), stack(layers)];
+    container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(c.bar.into()),
+            text_color: Some(c.fg),
+            ..Default::default()
+        })
+        .into()
+}
+
+fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Message> {
+    let c = app.chrome;
+    let w = tab_width(win);
+    let mut bar = row![].height(BAR_HEIGHT).align_y(Alignment::Center);
+    for (i, tab) in win.tabs.iter().enumerate() {
+        let active = i == win.active;
+        let label = tab
+            .focused_term()
+            .and_then(|t| app.terms.get(&t))
+            .map(|t| {
+                let l = t.label();
+                if t.exited {
+                    tr!("{t} — terminé", t = l)
+                } else {
+                    l
+                }
+            })
+            .unwrap_or_default();
+        let panes = tab.panes.len();
+        let mark: Element<'_, Message> = if tab.bell {
+            text("●").size(10).color(c.danger).into()
+        } else if tab.activity {
+            text("●").size(10).color(c.accent).into()
+        } else {
+            Space::new().width(0).into()
+        };
+        let count: Element<'_, Message> = if panes > 1 {
+            text(format!("{panes}")).size(11).color(c.muted).into()
+        } else {
+            Space::new().width(0).into()
+        };
+        let close = button(text("×").size(15).line_height(1.0))
+            .padding(Padding::from([2, 6]))
+            .on_press(Message::CloseTabAt(id, i))
+            .style(move |_, s| ghost(c, s));
+        let inner = row![
+            mark,
+            container(
+                text(label)
+                    .size(13)
+                    .wrapping(Wrapping::None)
+                    .color(if active { c.fg } else { c.muted })
+            )
+            .width(Length::Fill)
+            .clip(true),
+            count,
+            close
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .padding(Padding::from([0, 8]).left(12));
+        let cell = container(inner)
+            .width(w)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .style(move |_| container::Style {
+                background: active.then(|| Background::from(c.tab_active)),
+                border: Border {
+                    color: if active { c.border } else { Color::TRANSPARENT },
+                    width: if active { 1.0 } else { 0.0 },
+                    radius: iced::border::Radius::new(0).top(8),
+                },
+                ..Default::default()
+            });
+        bar = bar.push(
+            mouse_area(cell)
+                .on_press(Message::TabPress(id, i))
+                .on_enter(Message::TabEnter(id, i))
+                .on_middle_press(Message::CloseTabAt(id, i))
+                .on_right_press(Message::TabMenu(id, i)),
+        );
+    }
+    let icon = |s: &'static str, m: Message| {
+        button(
+            container(text(s).size(17).line_height(1.0))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+        )
+        .width(BUTTON)
+        .height(BAR_HEIGHT - 6.0)
+        .padding(0)
+        .on_press(m)
+        .style(move |_, st| ghost(c, st))
+    };
+    bar = bar
+        .push(icon("+", Message::Do(id, Action::NewTab)))
+        .push(
+            mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                .on_press(Message::Drag(id))
+                .on_double_click(Message::ToggleMaximize(id)),
+        )
+        .push(icon("≡", Message::AppMenu(id)))
+        .push(icon("×", Message::CloseRequested(id)))
+        .push(Space::new().width(4));
+    mouse_area(bar).on_exit(Message::BarExit(id)).into()
+}
+
+fn panes<'a>(
+    app: &'a App,
+    id: window::Id,
+    win: &'a Win,
+    tab: &'a crate::app::Tab,
+) -> Element<'a, Message> {
+    let c = app.chrome;
+    let overlay = win.menu.is_some() || win.confirm.is_some();
+    let several = tab.panes.len() > 1 && tab.panes.maximized().is_none();
+    let grid = PaneGrid::new(&tab.panes, move |pane, tid, _| {
+        let tid = *tid;
+        let Some(t) = app.terms.get(&tid) else {
+            return pane_grid::Content::new(Space::new());
+        };
+        let active = pane == tab.focus;
+        let view = TerminalView::new(&t.screen)
+            .id(tid)
+            .appearance(app.appearance)
+            .focused(win.focused)
+            .active(active && !overlay)
+            .on_input(move |b| Message::Input(tid, b))
+            .on_resize(move |g| Message::Resize(tid, g))
+            .on_scroll(move |n| Message::Scroll(tid, n))
+            .on_open(Message::OpenUrl)
+            .on_key(move |k, p, m| shortcuts::action(k, p, m).map(|a| Message::Do(id, a)))
+            .on_context(move |ctx| Message::Context(id, tid, ctx));
+        // Plusieurs panneaux : un liseré d'accent sur celui qui a le clavier.
+        let ring = if several && active {
+            c.accent
+        } else {
+            Color::TRANSPARENT
+        };
+        pane_grid::Content::new(container(view).padding(1).style(move |_| container::Style {
+            border: Border {
+                color: ring,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        }))
+    })
+    .spacing(PANE_SPACING)
+    .on_click(move |p| Message::PaneClicked(id, p))
+    .on_resize(6, move |e| Message::PaneResized(id, e))
+    .style(move |_| pane_grid::Style {
+        hovered_region: pane_grid::Highlight {
+            background: Background::Color(Color {
+                a: 0.15,
+                ..c.accent
+            }),
+            border: Border::default(),
+        },
+        picked_split: pane_grid::Line {
+            color: c.accent,
+            width: 2.0,
+        },
+        hovered_split: pane_grid::Line {
+            color: c.accent,
+            width: 2.0,
+        },
+    });
+    container(grid)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(c.border.into()),
+            ..Default::default()
+        })
+        .into()
+}
+
+enum Item {
+    Entry(&'static str, Option<&'static str>, Option<Message>),
+    /// Texte libre (nom d'une autre fenêtre).
+    Owned(String, Option<Message>),
+    Sep,
+}
+
+fn entry(label: &'static str, a: Action, id: window::Id) -> Item {
+    Item::Entry(label, shortcuts::label(a), Some(Message::Do(id, a)))
+}
+
+fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a, Message> {
+    use Action::*;
+    let c = app.chrome;
+    let focused = win.tab().and_then(|t| t.focused_term());
+    let several = win.tab().is_some_and(|t| t.panes.len() > 1);
+    let zoomed = win.tab().is_some_and(|t| t.panes.maximized().is_some());
+    let (at, items) = match m {
+        Menu::Term {
+            at,
+            link,
+            selection,
+        } => {
+            let mut v = Vec::new();
+            v.push(Item::Entry(
+                "Copier",
+                Some("Ctrl+Maj+C"),
+                selection.clone().map(Message::Copy),
+            ));
+            v.push(Item::Entry(
+                "Coller",
+                Some("Ctrl+Maj+V"),
+                focused.map(Message::Paste),
+            ));
+            if let Some(url) = link {
+                v.push(Item::Sep);
+                v.push(Item::Entry(
+                    "Ouvrir le lien",
+                    Some("Ctrl+clic"),
+                    Some(Message::OpenUrl(url.clone())),
+                ));
+                v.push(Item::Entry(
+                    "Copier l'adresse du lien",
+                    None,
+                    Some(Message::Copy(url.clone())),
+                ));
+            }
+            v.push(Item::Sep);
+            v.push(entry("Partager à droite", Split(Axis::Vertical), id));
+            v.push(entry("Partager en bas", Split(Axis::Horizontal), id));
+            if several {
+                v.push(entry(
+                    if zoomed {
+                        "Rétablir les panneaux"
+                    } else {
+                        "Agrandir le panneau"
+                    },
+                    Zoom,
+                    id,
+                ));
+            }
+            v.push(entry("Fermer le panneau", ClosePane, id));
+            v.push(Item::Sep);
+            v.push(entry("Nouvel onglet", NewTab, id));
+            v.push(entry("Nouvelle fenêtre", NewWindow, id));
+            (*at, v)
+        }
+        Menu::Tab { index, at } => {
+            let i = *index;
+            let n = win.tabs.len();
+            let mut v = vec![
+                entry("Nouvel onglet", NewTab, id),
+                Item::Sep,
+                Item::Entry(
+                    "Déplacer à gauche",
+                    None,
+                    (i > 0).then_some(Message::Do(id, MoveTab(-1))),
+                ),
+                Item::Entry(
+                    "Déplacer à droite",
+                    None,
+                    (i + 1 < n).then_some(Message::Do(id, MoveTab(1))),
+                ),
+                Item::Entry(
+                    "Détacher dans une nouvelle fenêtre",
+                    None,
+                    (n > 1).then_some(Message::DetachTab(id, i)),
+                ),
+            ];
+            for other in app.windows.keys().filter(|w| **w != id) {
+                let title = tr!("Déplacer vers « {t} »", t = app.title(*other));
+                v.push(Item::Owned(title, Some(Message::MoveTabTo(id, i, *other))));
+            }
+            v.push(Item::Sep);
+            v.push(Item::Entry(
+                "Fermer l'onglet",
+                shortcuts::label(CloseTab),
+                Some(Message::CloseTabAt(id, i)),
+            ));
+            (*at, v)
+        }
+        Menu::App { at } => {
+            let v = vec![
+                entry("Nouvel onglet", NewTab, id),
+                entry("Nouvelle fenêtre", NewWindow, id),
+                Item::Sep,
+                entry("Partager à droite", Split(Axis::Vertical), id),
+                entry("Partager en bas", Split(Axis::Horizontal), id),
+                Item::Sep,
+                entry("Agrandir le texte", FontBigger, id),
+                entry("Réduire le texte", FontSmaller, id),
+                entry("Taille normale", FontReset, id),
+                Item::Sep,
+                entry(
+                    if win.fullscreen {
+                        "Quitter le plein écran"
+                    } else {
+                        "Plein écran"
+                    },
+                    Fullscreen,
+                    id,
+                ),
+                Item::Sep,
+                Item::Entry("Fermer la fenêtre", None, Some(Message::CloseRequested(id))),
+            ];
+            (*at, v)
+        }
+    };
+    let height: f32 = items
+        .iter()
+        .map(|i| match i {
+            Item::Sep => 9.0,
+            _ => ITEM_HEIGHT,
+        })
+        .sum::<f32>()
+        + 10.0;
+    let mut col = column![].width(Length::Fill);
+    for it in items {
+        col = col.push(match it {
+            Item::Sep => container(container(Space::new().width(Length::Fill).height(1)).style(
+                move |_| container::Style {
+                    background: Some(c.border.into()),
+                    ..Default::default()
+                },
+            ))
+            .padding(Padding::from([4, 6]))
+            .into(),
+            Item::Entry(label, short, msg) => item(c, id, tr(label).to_owned(), short.map(tr), msg),
+            Item::Owned(label, msg) => item(c, id, label, None, msg),
+        });
+    }
+    let card = container(col)
+        .width(MENU_WIDTH)
+        .padding(5)
+        .style(move |_| container::Style {
+            background: Some(c.menu.into()),
+            text_color: Some(c.fg),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+                offset: Vector::new(0.0, 4.0),
+                blur_radius: 16.0,
+            },
+            ..Default::default()
+        });
+    // Position dans la zone des panneaux, gardée dans la fenêtre.
+    let body_h = win.size.height - BAR_HEIGHT;
+    let x =
+        at.x.clamp(0.0, (win.size.width - MENU_WIDTH - 4.0).max(0.0));
+    let y = (at.y - BAR_HEIGHT).clamp(0.0, (body_h - height - 4.0).max(0.0));
+    pin(card).x(x).y(y).into()
+}
+
+fn item<'a>(
+    c: Chrome,
+    id: window::Id,
+    label: String,
+    short: Option<&'static str>,
+    msg: Option<Message>,
+) -> Element<'a, Message> {
+    let enabled = msg.is_some();
+    let content = row![
+        text(label).size(13).width(Length::Fill).color(if enabled {
+            c.fg
+        } else {
+            Color { a: 0.4, ..c.fg }
+        }),
+        text(short.unwrap_or("")).size(12).color(c.muted),
+    ]
+    .align_y(Alignment::Center);
+    button(content)
+        .width(Length::Fill)
+        .height(ITEM_HEIGHT)
+        .padding(Padding::from([0, 10]))
+        .on_press_maybe(msg.map(|m| Message::Pick(id, Box::new(m))))
+        .style(move |_, s| match s {
+            button::Status::Hovered | button::Status::Pressed => button::Style {
+                background: Some(c.accent.into()),
+                text_color: c.accent_fg,
+                border: Border {
+                    radius: 5.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            _ => button::Style {
+                text_color: c.fg,
+                ..Default::default()
+            },
+        })
+        .into()
+}
+
+fn confirm<'a>(c: Chrome, id: window::Id, conf: &crate::app::Confirm) -> Element<'a, Message> {
+    let title = match conf.what {
+        Closing::Pane => tr("Fermer ce terminal ?"),
+        Closing::Tab(_) => tr("Fermer cet onglet ?"),
+        Closing::Window => tr("Fermer cette fenêtre ?"),
+    };
+    let body = tr!(
+        "Un programme tourne encore : {p}. Fermer l'arrêtera.",
+        p = conf.programs.join(", ")
+    );
+    let btn = |label: &'static str, yes: bool| {
+        button(text(tr(label)).size(13))
+            .padding(Padding::from([7, 16]))
+            .on_press(Message::Confirm(id, yes))
+            .style(move |_, s| {
+                let hover = matches!(s, button::Status::Hovered | button::Status::Pressed);
+                let (bg, fg) = if yes {
+                    (c.danger, Color::WHITE)
+                } else if hover {
+                    (c.hover, c.fg)
+                } else {
+                    (c.bar, c.fg)
+                };
+                button::Style {
+                    background: Some(
+                        Color {
+                            a: if hover || yes { 1.0 } else { 0.9 },
+                            ..bg
+                        }
+                        .into(),
+                    ),
+                    text_color: fg,
+                    border: Border {
+                        color: c.border,
+                        width: if yes { 0.0 } else { 1.0 },
+                        radius: 6.0.into(),
+                    },
+                    ..Default::default()
+                }
+            })
+    };
+    let card = container(
+        column![
+            text(title).size(16),
+            text(body).size(13).color(c.muted),
+            row![
+                Space::new().width(Length::Fill),
+                btn("Annuler", false),
+                btn("Fermer", true)
+            ]
+            .spacing(8)
+        ]
+        .spacing(12),
+    )
+    .width(400)
+    .padding(20)
+    .style(move |_| container::Style {
+        background: Some(c.menu.into()),
+        text_color: Some(c.fg),
+        border: Border {
+            color: c.border,
+            width: 1.0,
+            radius: 10.0.into(),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.4),
+            offset: Vector::new(0.0, 6.0),
+            blur_radius: 24.0,
+        },
+        ..Default::default()
+    });
+    opaque(
+        container(card)
+            .center(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.45).into()),
+                ..Default::default()
+            }),
+    )
+}
+
+fn ghost(c: Chrome, s: button::Status) -> button::Style {
+    let hover = matches!(s, button::Status::Hovered | button::Status::Pressed);
+    button::Style {
+        background: hover.then(|| c.hover.into()),
+        text_color: if hover { c.fg } else { c.muted },
+        border: Border {
+            radius: 6.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}

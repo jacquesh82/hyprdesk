@@ -38,7 +38,14 @@ and this project adheres to
   lets programs use the mouse and OSC 52. Its throughput matches kitty's.
   Installed as `hyprdesk-term` with a `hyprterm` link, it works without
   hyprdesk on any Wayland desktop, and appears in Settings → Applications →
-  Terminal.
+  Terminal. One server holds every window (MLG-452): a second `hyprterm`
+  hands its command, folder and environment over and exits, the window
+  opening in a few tens of milliseconds. Tabs make the title bar (drag to
+  reorder, drag out to detach, move to another window from their menu),
+  tabs split into panes like kitty, a new tab or pane opens in the current
+  folder, closing a terminal with a running program asks first, and a
+  right-click menu copies, pastes, opens links and splits. Shortcuts are
+  kitty's and gnome-terminal's (`docs/hyprterm/README.md`).
 - **Open a terminal** (MLG-454): `SUPER + Return` (`keys.terminal`) runs the
   new `hyprdesk term`, the terminal chosen in Settings → Applications.
 - **Your own shortcuts** (MLG-445): Settings → Shortcuts gets an **Add a

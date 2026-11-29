@@ -1724,11 +1724,15 @@ name = "hyprdesk-term"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "hyprdesk-i18n",
  "hyprdesk-theme-client",
  "hyprterm-pty",
  "hyprterm-view",
  "hyprterm-vt",
  "iced",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

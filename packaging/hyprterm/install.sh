@@ -40,6 +40,8 @@ install -Dm644 -- "$here/$id.desktop" "$data_dir/applications/$id.desktop"
 install -Dm644 -- "$here/$id.svg" "$data_dir/icons/hicolor/scalable/apps/$id.svg"
 install -Dm644 -- "$here/$id.metainfo.xml" "$data_dir/metainfo/$id.metainfo.xml"
 install -Dm644 -- "$root/assets/fonts/mindlog-terminal/OFL.txt" "$data_dir/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt"
+# Mindlog, police de l'interface (onglets, menus), embarquée elle aussi.
+install -Dm644 -- "$root/assets/fonts/mindlog/OFL.txt" "$data_dir/licenses/hyprdesk-term/OFL-Mindlog.txt"
 if ((make_default)); then
     list="$config_dir/xdg-terminals.list"
     mkdir -p -- "$config_dir"

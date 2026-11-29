@@ -19,7 +19,8 @@ if [[ -L "$bin_dir/hyprterm" && $(readlink -- "$bin_dir/hyprterm") == hyprdesk-t
 fi
 rm -f -- "$bin_dir/hyprdesk-term" "$data_dir/applications/$id.desktop" \
     "$data_dir/icons/hicolor/scalable/apps/$id.svg" "$data_dir/metainfo/$id.metainfo.xml" \
-    "$data_dir/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt"
+    "$data_dir/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt" \
+    "$data_dir/licenses/hyprdesk-term/OFL-Mindlog.txt"
 list="$config_dir/xdg-terminals.list"
 if [[ -f "$list" ]] && grep -qxF "$id.desktop" -- "$list"; then
     grep -vxF "$id.desktop" -- "$list" > "$list.tmp" || true

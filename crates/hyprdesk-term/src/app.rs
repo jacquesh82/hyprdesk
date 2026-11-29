@@ -1,161 +1,395 @@
-//! L'application : un écran, son pseudo-terminal, le thème du bureau.
+//! L'application (MLG-452) : un serveur, ses fenêtres, leurs onglets, leurs
+//! panneaux. Les terminaux sont rangés à part (`terms`) ; un onglet ne tient
+//! que leurs numéros, ce qui permet de le déplacer d'une fenêtre à l'autre.
 
-use crate::cli::Args;
+use crate::ipc::{self, Request, Server};
+use crate::shortcuts::Action;
+use crate::term::{self, Effect, Term, TermId};
 use hyprdesk_theme_client::{Palette, ThemeClient};
-use hyprterm_pty::{Pty, Size, Spawn};
-use hyprterm_view::{Appearance, GridSize, TerminalView};
+use hyprterm_view::{Appearance, Context, GridSize};
+use hyprterm_vt::Screen;
 use hyprterm_vt::colors::{Dynamic, default_color_table};
-use hyprterm_vt::screen::ScreenEvent;
-use hyprterm_vt::{Parser, Screen};
 use iced::futures::{SinkExt, Stream};
-use iced::{Element, Subscription, Task, Theme, event, stream, window};
-use std::fs::File;
-use std::io::Read;
-use std::sync::Mutex;
+use iced::widget::pane_grid::{self, Axis, Pane};
+use iced::{Color, Element, Point, Size, Subscription, Task, Theme, event, stream, window};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
 
-/// Lecteur du pseudo-terminal, repris une fois par l'abonnement.
-static READER: Mutex<Option<File>> = Mutex::new(None);
+pub const APP_ID: &str = "io.github.jacquesh82.HyprTerm";
 
-const SCROLLBACK: usize = 10_000;
-
-/// Attente maximale avant de transmettre la sortie du programme (un écran
-/// rafraîchi au plus ~120 fois par seconde pendant un flux).
-const REPAINT_DELAY: std::time::Duration = std::time::Duration::from_millis(8);
-
-/// Taille maximale d'un lot de sortie.
-const MAX_BATCH: usize = 4 << 20;
-
-/// Police par défaut de HyprTerm.
+/// Police par défaut de HyprTerm, embarquée dans le binaire.
 pub const DEFAULT_FONT: &str = "Mindlog Terminal";
 
-/// Apparence de départ : Mindlog Terminal, embarquée dans le binaire.
+/// Taille du texte de départ (12 pt à 96 ppp, comme kitty).
+const DEFAULT_SIZE: f32 = 16.0;
+
+/// Hauteur de la barre des onglets (barre de titre).
+pub const BAR_HEIGHT: f32 = 36.0;
+
+/// Espace entre deux panneaux.
+pub const PANE_SPACING: f32 = 2.0;
+
 fn default_appearance() -> Appearance {
     Appearance {
         font: iced::Font::with_name(DEFAULT_FONT),
+        size: DEFAULT_SIZE,
         ..Appearance::default()
+    }
+}
+
+/// Couleurs de l'interface autour des terminaux (barre, menus), tirées du
+/// thème du bureau.
+#[derive(Debug, Clone, Copy)]
+pub struct Chrome {
+    pub bar: Color,
+    pub tab_active: Color,
+    pub hover: Color,
+    pub fg: Color,
+    pub muted: Color,
+    pub accent: Color,
+    pub accent_fg: Color,
+    pub border: Color,
+    pub menu: Color,
+    pub danger: Color,
+}
+
+impl Default for Chrome {
+    fn default() -> Self {
+        let c = Color::from_rgb8;
+        Chrome {
+            bar: c(0x1b, 0x1b, 0x1f),
+            tab_active: c(0x0f, 0x0f, 0x12),
+            hover: c(0x2a, 0x2a, 0x30),
+            fg: c(0xe6, 0xe6, 0xea),
+            muted: c(0x8c, 0x8c, 0x96),
+            accent: c(0x5b, 0x9b, 0xff),
+            accent_fg: c(0x0b, 0x0b, 0x0e),
+            border: c(0x33, 0x33, 0x3a),
+            menu: c(0x24, 0x24, 0x29),
+            danger: c(0xe0, 0x5a, 0x5a),
+        }
     }
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    Output(Vec<u8>),
-    Exited,
-    Input(Vec<u8>),
-    Resize(GridSize),
-    Scroll(i32),
+    /// Demande d'un autre lancement (serveur unique).
+    Request(Box<Request>),
+    Output(TermId, Vec<u8>),
+    Exited(TermId),
+    Input(TermId, Vec<u8>),
+    Resize(TermId, GridSize),
+    Scroll(TermId, i32),
     Palette(Box<Palette>),
-    Focus(bool),
+    WindowFocus(window::Id, bool),
+    WindowSize(window::Id, Size),
+    CloseRequested(window::Id),
+    WindowClosed(window::Id),
+    Do(window::Id, Action),
+    PaneClicked(window::Id, Pane),
+    PaneResized(window::Id, pane_grid::ResizeEvent),
+    CloseTabAt(window::Id, usize),
+    /// Bouton pressé sur un onglet : choisi, et peut-être glissé.
+    TabPress(window::Id, usize),
+    /// Le pointeur passe sur un onglet (en glissant : il prend sa place).
+    TabEnter(window::Id, usize),
+    /// Le pointeur quitte la barre (en glissant : l'onglet sera détaché).
+    BarExit(window::Id),
+    /// Bouton gauche relâché n'importe où dans la fenêtre.
+    Release(window::Id),
+    Context(window::Id, TermId, Context),
+    TabMenu(window::Id, usize),
+    AppMenu(window::Id),
+    CloseMenu(window::Id),
+    /// Choix dans un menu : le menu se ferme, puis le message passe.
+    Pick(window::Id, Box<Message>),
+    Copy(String),
+    Paste(TermId),
+    Pasted(TermId, Option<String>),
     OpenUrl(String),
+    DetachTab(window::Id, usize),
+    MoveTabTo(window::Id, usize, window::Id),
+    /// Réponse à « Fermer quand même ? ».
+    Confirm(window::Id, bool),
+    Drag(window::Id),
+    ToggleMaximize(window::Id),
+    Escape(window::Id),
+    Enter(window::Id),
+    Ignore,
+}
+
+pub struct Tab {
+    pub panes: pane_grid::State<TermId>,
+    pub focus: Pane,
+    /// Sortie arrivée pendant que l'onglet était caché.
+    pub activity: bool,
+    pub bell: bool,
+}
+
+impl Tab {
+    fn new(term: TermId) -> Tab {
+        let (panes, focus) = pane_grid::State::new(term);
+        Tab {
+            panes,
+            focus,
+            activity: false,
+            bell: false,
+        }
+    }
+
+    pub fn focused_term(&self) -> Option<TermId> {
+        self.panes.get(self.focus).copied()
+    }
+
+    fn pane_of(&self, id: TermId) -> Option<Pane> {
+        self.panes
+            .iter()
+            .find_map(|(p, t)| (*t == id).then_some(*p))
+    }
+
+    /// Panneaux dans l'ordre de lecture (haut en bas, gauche à droite).
+    fn ordered(&self, size: Size) -> Vec<Pane> {
+        let regions = self.panes.layout().pane_regions(PANE_SPACING, 50.0, size);
+        let mut v: Vec<_> = regions.into_iter().collect();
+        v.sort_by(|a, b| {
+            (a.1.y, a.1.x)
+                .partial_cmp(&(b.1.y, b.1.x))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        v.into_iter().map(|(p, _)| p).collect()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Menu {
+    Term {
+        at: Point,
+        link: Option<String>,
+        selection: Option<String>,
+    },
+    Tab {
+        index: usize,
+        at: Point,
+    },
+    App {
+        at: Point,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Closing {
+    Pane,
+    Tab(usize),
+    Window,
+}
+
+#[derive(Debug, Clone)]
+pub struct Confirm {
+    pub what: Closing,
+    pub programs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TabDrag {
+    pub index: usize,
+    /// Le pointeur a quitté la barre : relâché, l'onglet part dans une
+    /// nouvelle fenêtre.
+    pub out: bool,
+}
+
+pub struct Win {
+    pub tabs: Vec<Tab>,
+    pub active: usize,
+    pub focused: bool,
+    pub size: Size,
+    pub menu: Option<Menu>,
+    pub confirm: Option<Confirm>,
+    pub drag: Option<TabDrag>,
+    pub fullscreen: bool,
+}
+
+impl Win {
+    fn new(tab: Tab) -> Win {
+        Win {
+            tabs: vec![tab],
+            active: 0,
+            focused: true,
+            size: Size::new(900.0, 560.0),
+            menu: None,
+            confirm: None,
+            drag: None,
+            fullscreen: false,
+        }
+    }
+
+    pub fn tab(&self) -> Option<&Tab> {
+        self.tabs.get(self.active)
+    }
+
+    fn tab_mut(&mut self) -> Option<&mut Tab> {
+        self.tabs.get_mut(self.active)
+    }
+
+    /// Taille de la zone des panneaux.
+    fn body(&self) -> Size {
+        Size::new(self.size.width, (self.size.height - BAR_HEIGHT).max(1.0))
+    }
+
+    fn select(&mut self, i: usize) {
+        if i < self.tabs.len() {
+            self.active = i;
+            let t = &mut self.tabs[i];
+            t.activity = false;
+            t.bell = false;
+        }
+    }
+
+    /// Retire un onglet ; l'onglet courant reste le même s'il est ailleurs.
+    fn take_tab(&mut self, i: usize) -> Option<Tab> {
+        if i >= self.tabs.len() {
+            return None;
+        }
+        let t = self.tabs.remove(i);
+        if i < self.active || self.active >= self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        Some(t)
+    }
+
+    fn terms(&self) -> impl Iterator<Item = TermId> + '_ {
+        self.tabs
+            .iter()
+            .flat_map(|t| t.panes.iter().map(|(_, id)| *id))
+    }
 }
 
 pub struct App {
-    screen: Screen,
-    parser: Parser,
-    pty: Option<Pty>,
-    /// Programme à lancer dès que la grille est mesurée (première taille).
-    pending: Option<Spawn>,
-    title: String,
-    appearance: Appearance,
-    focused: bool,
-    hold: bool,
-    exited: bool,
-    /// Morceaux d'un OSC 52 trop long, en attente de la fin.
-    osc52_pending: String,
+    server: Option<Arc<Server>>,
+    pub terms: HashMap<TermId, Term>,
+    pub windows: BTreeMap<window::Id, Win>,
+    next_term: TermId,
+    pub appearance: Appearance,
+    pub chrome: Chrome,
+    palette: Option<Palette>,
+    /// Dernière fenêtre active (`--tab` y ouvre l'onglet).
+    last: Option<window::Id>,
+}
+
+pub fn window_settings() -> window::Settings {
+    window::Settings {
+        size: Size::new(900.0, 560.0),
+        min_size: Some(Size::new(360.0, 200.0)),
+        // Les onglets tiennent lieu de barre de titre.
+        decorations: false,
+        exit_on_close_request: false,
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: APP_ID.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
 }
 
 impl App {
-    pub fn boot(args: Args) -> (App, Task<Message>) {
-        let screen = Screen::new(24, 80, SCROLLBACK);
-        let title = "HyprTerm".to_owned();
-        let (program, rest) = match args.command.split_first() {
-            Some((p, r)) => (Some(p.into()), r.to_vec()),
-            None => (None, Vec::new()),
-        };
-        let spec = Spawn {
-            login: program.is_none(),
-            program,
-            args: rest,
-            cwd: args.working_directory.clone(),
-            env: crate::env::vars(),
-            env_remove: crate::env::removed(),
-            size: Size {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
-        };
+    pub fn boot(request: Request, server: Option<Arc<Server>>) -> (App, Task<Message>) {
         let mut app = App {
-            screen,
-            parser: Parser::new(),
-            pty: None,
-            pending: Some(spec),
-            title,
+            server,
+            terms: HashMap::new(),
+            windows: BTreeMap::new(),
+            next_term: 1,
             appearance: default_appearance(),
-            focused: true,
-            hold: args.hold,
-            exited: false,
-            osc52_pending: String::new(),
+            chrome: Chrome::default(),
+            palette: None,
+            last: None,
         };
         if let Ok(p) = ThemeClient::new().palette() {
             app.apply_palette(&p);
         }
-        (app, Task::none())
+        let task = app.open(&request);
+        (app, task)
     }
 
-    pub fn title(&self) -> String {
-        self.title.clone()
+    pub fn title(&self, id: window::Id) -> String {
+        let Some(t) = self
+            .windows
+            .get(&id)
+            .and_then(Win::tab)
+            .and_then(Tab::focused_term)
+            .and_then(|t| self.terms.get(&t))
+        else {
+            return "HyprTerm".into();
+        };
+        if t.exited {
+            hyprdesk_i18n::tr!("{t} — terminé", t = t.label())
+        } else {
+            t.label()
+        }
     }
 
-    pub fn theme(&self) -> Theme {
+    pub fn theme(&self, _id: window::Id) -> Theme {
         Theme::Dark
     }
 
-    /// Lance le programme à la taille de la grille.
-    fn spawn(&mut self, mut spec: Spawn, size: Size) {
-        spec.size = size;
-        match Pty::spawn(&spec) {
-            Ok(p) => {
-                if let Ok(r) = p.reader() {
-                    *READER.lock().unwrap() = Some(r);
-                }
-                self.pty = Some(p);
-            }
-            Err(e) => {
-                let msg = format!("hyprterm : impossible de lancer le programme : {e}\r\n");
-                self.parser.feed(msg.as_bytes(), &mut self.screen);
-                self.title = "HyprTerm — erreur".into();
-            }
+    fn new_term(&mut self, req: &Request, cwd: Option<PathBuf>) -> TermId {
+        let id = self.next_term;
+        self.next_term += 1;
+        let mut t = Term::new(id, term::spawn_spec(req, cwd), req.args.hold);
+        if let Some(p) = &self.palette {
+            configure_colors(&mut t.screen, p);
         }
+        self.terms.insert(id, t);
+        id
     }
 
-    fn write(&mut self, data: &[u8]) {
-        if let Some(p) = &mut self.pty
-            && !data.is_empty()
+    /// Dossier du terminal qui a la main dans une fenêtre (un voisin s'y
+    /// ouvre, comme dans gnome-terminal).
+    fn focused_cwd(&self, win: window::Id) -> Option<PathBuf> {
+        let t = self.windows.get(&win)?.tab()?.focused_term()?;
+        self.terms.get(&t)?.cwd()
+    }
+
+    /// Une demande : nouvelle fenêtre, ou onglet de la dernière (`--tab`).
+    fn open(&mut self, req: &Request) -> Task<Message> {
+        if req.args.tab
+            && let Some(w) = self.last.filter(|w| self.windows.contains_key(w))
         {
-            let _ = p.write_all(data);
+            let id = self.new_term(req, None);
+            let win = self.windows.get_mut(&w).expect("fenêtre");
+            win.tabs.push(Tab::new(id));
+            let last = win.tabs.len() - 1;
+            win.select(last);
+            return window::gain_focus(w);
         }
+        let id = self.new_term(req, None);
+        self.open_window(Tab::new(id))
+    }
+
+    fn open_window(&mut self, tab: Tab) -> Task<Message> {
+        let (id, task) = window::open(window_settings());
+        self.windows.insert(id, Win::new(tab));
+        self.last = Some(id);
+        task.map(|_| Message::Ignore)
     }
 
     fn apply_palette(&mut self, p: &Palette) {
-        let mut table = default_color_table();
-        for (i, t) in table.iter_mut().enumerate().take(16) {
-            if let Some(c) = p.ansi(i as u8) {
-                *t = rgb(c);
-            }
+        for t in self.terms.values_mut() {
+            configure_colors(&mut t.screen, p);
         }
-        let slot = |name: &str| p.slot(name).map(rgb);
-        self.screen.colors.set_configured(
-            table,
-            &[
-                (Dynamic::Foreground, slot("fg")),
-                (Dynamic::Background, slot("bg")),
-                (Dynamic::Cursor, slot("accent")),
-                (Dynamic::CursorText, slot("accent_fg")),
-                (Dynamic::SelectionBackground, slot("selection")),
-                (Dynamic::SelectionForeground, slot("selection_fg")),
-            ],
-        );
+        let slot = |n: &str| p.slot(n).map(color);
+        let d = Chrome::default();
+        self.chrome = Chrome {
+            bar: slot("surface").unwrap_or(d.bar),
+            tab_active: slot("bg").unwrap_or(d.tab_active),
+            hover: slot("surface_raised").unwrap_or(d.hover),
+            fg: slot("fg").unwrap_or(d.fg),
+            muted: slot("fg_muted").unwrap_or(d.muted),
+            accent: slot("accent").unwrap_or(d.accent),
+            accent_fg: slot("accent_fg").unwrap_or(d.accent_fg),
+            border: slot("border").unwrap_or(d.border),
+            menu: slot("surface_raised").unwrap_or(d.menu),
+            danger: slot("danger").unwrap_or(d.danger),
+        };
         let mono = p
             .fonts
             .as_ref()
@@ -175,136 +409,611 @@ impl App {
         if let Some(size) = p.fonts.as_ref().and_then(|f| f.size) {
             self.appearance.size = size as f32;
         }
+        self.palette = Some(p.clone());
     }
 
-    pub fn update(&mut self, message: Message) -> Task<Message> {
-        match message {
-            Message::Output(bytes) => {
-                self.parser.feed(&bytes, &mut self.screen);
-                let reply = self.screen.take_response();
-                self.write(&reply);
-                let mut tasks = Vec::new();
-                for ev in self.screen.take_events() {
-                    match ev {
-                        ScreenEvent::Title(t) => {
-                            self.title = if t.is_empty() { "HyprTerm".into() } else { t };
-                        }
-                        ScreenEvent::Clipboard { code: -52, payload } => {
-                            // Morceau d'un long OSC 52 : la suite arrive.
-                            let p = String::from_utf8_lossy(&payload);
-                            self.osc52_pending
-                                .push_str(p.split_once(';').map_or(&*p, |(_, d)| d));
-                        }
-                        ScreenEvent::Clipboard { code: 52, payload } => {
-                            if let Some(t) = self.osc52(&payload) {
-                                tasks.push(t);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                return Task::batch(tasks);
+    /// Fenêtre, onglet et panneau d'un terminal.
+    fn locate(&self, id: TermId) -> Option<(window::Id, usize, Pane)> {
+        self.windows.iter().find_map(|(w, win)| {
+            win.tabs
+                .iter()
+                .enumerate()
+                .find_map(|(i, t)| t.pane_of(id).map(|p| (*w, i, p)))
+        })
+    }
+
+    /// Retire un panneau ; l'onglet vide s'en va, la fenêtre vide se ferme.
+    fn remove_pane(&mut self, w: window::Id, tab: usize, pane: Pane) -> Task<Message> {
+        let Some(win) = self.windows.get_mut(&w) else {
+            return Task::none();
+        };
+        let Some(t) = win.tabs.get_mut(tab) else {
+            return Task::none();
+        };
+        let id = t.panes.get(pane).copied();
+        if t.panes.len() > 1 {
+            if let Some((_, sibling)) = t.panes.close(pane)
+                && t.focus == pane
+            {
+                t.focus = sibling;
             }
-            Message::Exited => {
-                self.exited = true;
-                if !self.hold {
-                    return iced::exit();
-                }
-                self.title = format!("{} — terminé", self.title);
-            }
-            Message::Input(bytes) => {
-                if self.exited {
-                    return iced::exit();
-                }
-                self.screen.scrolled_by = 0;
-                self.write(&bytes);
-            }
-            Message::Resize(g) => {
-                self.screen.cell_width = g.metrics.cell_width.round() as usize;
-                self.screen.cell_height = g.metrics.cell_height.round() as usize;
-                self.screen.resize(g.lines as usize, g.columns as usize);
-                let size = Size {
-                    rows: g.lines,
-                    cols: g.columns,
-                    pixel_width: (g.columns as f32 * g.metrics.cell_width) as u16,
-                    pixel_height: (g.lines as f32 * g.metrics.cell_height) as u16,
-                };
-                if let Some(spec) = self.pending.take() {
-                    self.spawn(spec, size);
-                } else if let Some(p) = &self.pty {
-                    let _ = p.resize(size);
-                }
-            }
-            Message::Scroll(n) => {
-                let max = self.screen.history.count() as i64;
-                self.screen.scrolled_by =
-                    (self.screen.scrolled_by as i64 + n as i64).clamp(0, max) as usize;
-            }
-            Message::Palette(p) => self.apply_palette(&p),
-            Message::Focus(f) => self.focused = f,
-            Message::OpenUrl(url) => open_url(&url),
+        } else {
+            win.take_tab(tab);
+        }
+        let empty = win.tabs.is_empty();
+        if let Some(id) = id {
+            self.terms.remove(&id);
+        }
+        if empty {
+            return window::close(w);
         }
         Task::none()
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
-        TerminalView::new(&self.screen)
-            .appearance(self.appearance)
-            .focused(self.focused)
-            .on_input(Message::Input)
-            .on_resize(Message::Resize)
-            .on_scroll(Message::Scroll)
-            .on_open(Message::OpenUrl)
-            .into()
+    fn remove_tab(&mut self, w: window::Id, i: usize) -> Task<Message> {
+        let Some(win) = self.windows.get_mut(&w) else {
+            return Task::none();
+        };
+        let Some(tab) = win.take_tab(i) else {
+            return Task::none();
+        };
+        let empty = win.tabs.is_empty();
+        for (_, id) in tab.panes.iter() {
+            self.terms.remove(id);
+        }
+        if empty {
+            return window::close(w);
+        }
+        Task::none()
+    }
+
+    /// Programmes qui tournent encore dans ce qu'on ferme.
+    fn running(&self, ids: impl Iterator<Item = TermId>) -> Vec<String> {
+        let mut v: Vec<String> = ids
+            .filter_map(|id| self.terms.get(&id)?.running())
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// Fermer, après confirmation si un programme tourne encore.
+    fn close(&mut self, w: window::Id, what: Closing, confirmed: bool) -> Task<Message> {
+        let Some(win) = self.windows.get(&w) else {
+            return Task::none();
+        };
+        if !confirmed {
+            let ids: Vec<TermId> = match what {
+                Closing::Pane => win.tab().and_then(Tab::focused_term).into_iter().collect(),
+                Closing::Tab(i) => win
+                    .tabs
+                    .get(i)
+                    .map(|t| t.panes.iter().map(|(_, id)| *id).collect())
+                    .unwrap_or_default(),
+                Closing::Window => win.terms().collect(),
+            };
+            let programs = self.running(ids.into_iter());
+            if !programs.is_empty() {
+                let win = self.windows.get_mut(&w).expect("fenêtre");
+                win.menu = None;
+                win.confirm = Some(Confirm { what, programs });
+                return Task::none();
+            }
+        }
+        match what {
+            Closing::Pane => {
+                let Some(t) = win.tab() else {
+                    return Task::none();
+                };
+                let (tab, pane) = (win.active, t.focus);
+                self.remove_pane(w, tab, pane)
+            }
+            Closing::Tab(i) => self.remove_tab(w, i),
+            Closing::Window => {
+                let ids: Vec<_> = win.terms().collect();
+                for id in ids {
+                    self.terms.remove(&id);
+                }
+                window::close(w)
+            }
+        }
+    }
+
+    fn split(&mut self, w: window::Id, axis: Option<Axis>) -> Task<Message> {
+        let cwd = self.focused_cwd(w);
+        let id = self.new_term(&Request::default(), cwd);
+        let Some(win) = self.windows.get_mut(&w) else {
+            self.terms.remove(&id);
+            return Task::none();
+        };
+        let body = win.body();
+        let Some(t) = win.tab_mut() else {
+            self.terms.remove(&id);
+            return Task::none();
+        };
+        t.panes.restore();
+        let axis = axis.unwrap_or_else(|| {
+            // Côte à côte si le panneau est nettement plus large que haut
+            // (une cellule est deux fois plus haute que large).
+            let r = t
+                .panes
+                .layout()
+                .pane_regions(PANE_SPACING, 50.0, body)
+                .get(&t.focus)
+                .copied();
+            match r {
+                Some(r) if r.width < r.height * 1.6 => Axis::Horizontal,
+                _ => Axis::Vertical,
+            }
+        });
+        match t.panes.split(axis, t.focus, id) {
+            Some((p, _)) => t.focus = p,
+            None => {
+                self.terms.remove(&id);
+            }
+        }
+        Task::none()
+    }
+
+    fn act(&mut self, w: window::Id, a: Action) -> Task<Message> {
+        use Action::*;
+        let Some(win) = self.windows.get_mut(&w) else {
+            return Task::none();
+        };
+        win.menu = None;
+        let n = win.tabs.len();
+        let focused = win.tab().and_then(Tab::focused_term);
+        match a {
+            NewTab => {
+                let cwd = self.focused_cwd(w);
+                let id = self.new_term(&Request::default(), cwd);
+                let win = self.windows.get_mut(&w).expect("fenêtre");
+                // Juste après l'onglet courant, comme gnome-terminal.
+                let at = (win.active + 1).min(win.tabs.len());
+                win.tabs.insert(at, Tab::new(id));
+                win.select(at);
+            }
+            NewWindow => {
+                let cwd = self.focused_cwd(w);
+                let id = self.new_term(&Request::default(), cwd);
+                return self.open_window(Tab::new(id));
+            }
+            Split(axis) => return self.split(w, Some(axis)),
+            SplitAuto => return self.split(w, None),
+            ClosePane => return self.close(w, Closing::Pane, false),
+            CloseTab => {
+                let i = win.active;
+                return self.close(w, Closing::Tab(i), false);
+            }
+            NextTab if n > 0 => win.select((win.active + 1) % n),
+            PrevTab if n > 0 => win.select((win.active + n - 1) % n),
+            GotoTab(i) => win.select(i),
+            MoveTab(d) if n > 1 => {
+                let to = (win.active as isize + d).rem_euclid(n as isize) as usize;
+                let t = win.tabs.remove(win.active);
+                win.tabs.insert(to, t);
+                win.active = to;
+            }
+            NextPane | PrevPane | GotoPane(_) => {
+                let body = win.body();
+                if let Some(t) = win.tab_mut() {
+                    let order = t.ordered(body);
+                    let at = order.iter().position(|p| *p == t.focus).unwrap_or(0);
+                    let len = order.len();
+                    let next = match a {
+                        NextPane if len > 0 => Some((at + 1) % len),
+                        PrevPane if len > 0 => Some((at + len - 1) % len),
+                        GotoPane(i) => (i < len).then_some(i),
+                        _ => None,
+                    };
+                    if let Some(i) = next {
+                        if t.panes.maximized().is_some() {
+                            t.panes.maximize(order[i]);
+                        }
+                        t.focus = order[i];
+                    }
+                }
+            }
+            Zoom => {
+                if let Some(t) = win.tab_mut() {
+                    if t.panes.maximized().is_some() {
+                        t.panes.restore();
+                    } else if t.panes.len() > 1 {
+                        t.panes.maximize(t.focus);
+                    }
+                }
+            }
+            Fullscreen => {
+                win.fullscreen = !win.fullscreen;
+                let mode = if win.fullscreen {
+                    window::Mode::Fullscreen
+                } else {
+                    window::Mode::Windowed
+                };
+                return window::set_mode(w, mode);
+            }
+            Maximize => return window::toggle_maximize(w),
+            ScrollLines(k) | ScrollPages(k) => {
+                if let Some(t) = focused.and_then(|id| self.terms.get_mut(&id)) {
+                    let k = if matches!(a, ScrollPages(_)) {
+                        k * t.screen.lines().saturating_sub(1).max(1) as i32
+                    } else {
+                        k
+                    };
+                    t.scroll(k);
+                }
+            }
+            ScrollTop | ScrollBottom => {
+                if let Some(t) = focused.and_then(|id| self.terms.get_mut(&id)) {
+                    t.screen.scrolled_by = if a == ScrollTop {
+                        t.screen.history.count()
+                    } else {
+                        0
+                    };
+                }
+            }
+            FontBigger => self.appearance.size = (self.appearance.size + 1.0).min(72.0),
+            FontSmaller => self.appearance.size = (self.appearance.size - 1.0).max(6.0),
+            FontReset => self.appearance.size = DEFAULT_SIZE,
+            ContextMenu => {
+                let at = Point::new(
+                    (win.size.width - crate::ui::MENU_WIDTH) / 2.0,
+                    win.size.height / 4.0,
+                );
+                win.menu = Some(Menu::Term {
+                    at,
+                    link: None,
+                    selection: None,
+                });
+            }
+            NextTab | PrevTab | MoveTab(_) => {}
+        }
+        Task::none()
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Request(r) => return self.open(&r),
+            Message::Output(id, bytes) => {
+                let Some(t) = self.terms.get_mut(&id) else {
+                    return Task::none();
+                };
+                let effects = t.output(&bytes);
+                let mut tasks = Vec::new();
+                let place = self.locate(id);
+                for e in effects {
+                    match e {
+                        Effect::Copy(text, false) => tasks.push(iced::clipboard::write(text)),
+                        Effect::Copy(text, true) => {
+                            tasks.push(iced::clipboard::write_primary(text))
+                        }
+                        Effect::Bell => {
+                            if let Some((w, i, _)) = place
+                                && let Some(win) = self.windows.get_mut(&w)
+                                && (i != win.active || !win.focused)
+                            {
+                                win.tabs[i].bell = true;
+                            }
+                        }
+                        Effect::Title => {}
+                    }
+                }
+                if let Some((w, i, _)) = place
+                    && let Some(win) = self.windows.get_mut(&w)
+                    && i != win.active
+                {
+                    win.tabs[i].activity = true;
+                }
+                return Task::batch(tasks);
+            }
+            Message::Exited(id) => {
+                let Some(t) = self.terms.get_mut(&id) else {
+                    return Task::none();
+                };
+                if t.hold {
+                    t.exited = true;
+                    return Task::none();
+                }
+                if let Some((w, tab, pane)) = self.locate(id) {
+                    return self.remove_pane(w, tab, pane);
+                }
+                self.terms.remove(&id);
+            }
+            Message::Input(id, bytes) => {
+                if self.terms.get(&id).is_some_and(|t| t.exited) {
+                    // Programme fini (--hold) : une touche ferme le panneau.
+                    if let Some((w, tab, pane)) = self.locate(id) {
+                        return self.remove_pane(w, tab, pane);
+                    }
+                }
+                if let Some(t) = self.terms.get_mut(&id) {
+                    t.input(&bytes);
+                }
+            }
+            Message::Resize(id, g) => {
+                if let Some(t) = self.terms.get_mut(&id) {
+                    t.resize(g);
+                }
+            }
+            Message::Scroll(id, n) => {
+                if let Some(t) = self.terms.get_mut(&id) {
+                    t.scroll(n);
+                }
+            }
+            Message::Palette(p) => self.apply_palette(&p),
+            Message::WindowFocus(w, f) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    win.focused = f;
+                    if f {
+                        self.last = Some(w);
+                        let i = win.active;
+                        if let Some(t) = win.tabs.get_mut(i) {
+                            t.bell = false;
+                        }
+                    }
+                }
+            }
+            Message::WindowSize(w, s) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    win.size = s;
+                }
+            }
+            Message::CloseRequested(w) => return self.close(w, Closing::Window, false),
+            Message::WindowClosed(w) => {
+                if let Some(win) = self.windows.remove(&w) {
+                    for id in win.terms() {
+                        self.terms.remove(&id);
+                    }
+                }
+                if self.windows.is_empty() {
+                    return iced::exit();
+                }
+            }
+            Message::Do(w, a) => return self.act(w, a),
+            Message::PaneClicked(w, p) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    win.menu = None;
+                    if let Some(t) = win.tab_mut() {
+                        t.focus = p;
+                    }
+                }
+            }
+            Message::PaneResized(w, e) => {
+                if let Some(t) = self.windows.get_mut(&w).and_then(Win::tab_mut) {
+                    t.panes.resize(e.split, e.ratio);
+                }
+            }
+            Message::CloseTabAt(w, i) => return self.close(w, Closing::Tab(i), false),
+            Message::TabPress(w, i) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    win.menu = None;
+                    win.select(i);
+                    win.drag = Some(TabDrag {
+                        index: i,
+                        out: false,
+                    });
+                }
+            }
+            Message::TabEnter(w, i) => {
+                if let Some(win) = self.windows.get_mut(&w)
+                    && let Some(d) = &mut win.drag
+                {
+                    d.out = false;
+                    if d.index != i && i < win.tabs.len() && d.index < win.tabs.len() {
+                        let t = win.tabs.remove(d.index);
+                        win.tabs.insert(i, t);
+                        d.index = i;
+                        win.active = i;
+                    }
+                }
+            }
+            Message::BarExit(w) => {
+                if let Some(d) = self.windows.get_mut(&w).and_then(|w| w.drag.as_mut()) {
+                    d.out = true;
+                }
+            }
+            Message::Release(w) => {
+                let drag = self.windows.get_mut(&w).and_then(|w| w.drag.take());
+                if let Some(d) = drag
+                    && d.out
+                {
+                    return self.update(Message::DetachTab(w, d.index));
+                }
+            }
+            Message::Context(w, id, c) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    if let Some(t) = win.tab_mut()
+                        && let Some(p) = t.pane_of(id)
+                    {
+                        t.focus = p;
+                    }
+                    win.menu = Some(Menu::Term {
+                        at: c.position,
+                        link: c.link,
+                        selection: c.selection,
+                    });
+                }
+            }
+            Message::TabMenu(w, i) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    // Le menu porte sur cet onglet : il devient le courant.
+                    win.select(i);
+                    let x = crate::ui::tab_x(win, i);
+                    win.menu = Some(Menu::Tab {
+                        index: i,
+                        at: Point::new(x, BAR_HEIGHT),
+                    });
+                }
+            }
+            Message::AppMenu(w) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    let x = (win.size.width - crate::ui::MENU_WIDTH - 4.0).max(0.0);
+                    win.menu = match win.menu {
+                        Some(Menu::App { .. }) => None,
+                        _ => Some(Menu::App {
+                            at: Point::new(x, BAR_HEIGHT),
+                        }),
+                    };
+                }
+            }
+            Message::CloseMenu(w) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    win.menu = None;
+                }
+            }
+            Message::Pick(w, m) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    win.menu = None;
+                }
+                return self.update(*m);
+            }
+            Message::Copy(t) => return iced::clipboard::write(t),
+            Message::Paste(id) => {
+                return iced::clipboard::read().map(move |t| Message::Pasted(id, t));
+            }
+            Message::Pasted(id, Some(text)) => {
+                if let Some(t) = self.terms.get_mut(&id) {
+                    let b = hyprterm_view::paste_bytes(&text, t.screen.modes.bracketed_paste);
+                    t.input(&b);
+                }
+            }
+            Message::Pasted(_, None) => {}
+            Message::OpenUrl(url) => open_url(&url),
+            Message::DetachTab(w, i) => {
+                let Some(win) = self.windows.get_mut(&w) else {
+                    return Task::none();
+                };
+                // Seul onglet : la fenêtre reste telle quelle.
+                if win.tabs.len() < 2 {
+                    return Task::none();
+                }
+                let Some(tab) = win.take_tab(i) else {
+                    return Task::none();
+                };
+                return self.open_window(tab);
+            }
+            Message::MoveTabTo(w, i, to) => {
+                if w == to || !self.windows.contains_key(&to) {
+                    return Task::none();
+                }
+                let Some(win) = self.windows.get_mut(&w) else {
+                    return Task::none();
+                };
+                let Some(tab) = win.take_tab(i) else {
+                    return Task::none();
+                };
+                let empty = win.tabs.is_empty();
+                let target = self.windows.get_mut(&to).expect("fenêtre");
+                target.tabs.push(tab);
+                let last = target.tabs.len() - 1;
+                target.select(last);
+                let focus = window::gain_focus(to);
+                return if empty {
+                    Task::batch([window::close(w), focus])
+                } else {
+                    focus
+                };
+            }
+            Message::Confirm(w, yes) => {
+                let c = self.windows.get_mut(&w).and_then(|win| win.confirm.take());
+                if let Some(c) = c
+                    && yes
+                {
+                    return self.close(w, c.what, true);
+                }
+            }
+            Message::Drag(w) => return window::drag(w),
+            Message::ToggleMaximize(w) => return window::toggle_maximize(w),
+            Message::Escape(w) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    win.menu = None;
+                    win.confirm = None;
+                }
+            }
+            Message::Enter(w) => {
+                if self.windows.get(&w).is_some_and(|w| w.confirm.is_some()) {
+                    return self.update(Message::Confirm(w, true));
+                }
+            }
+            Message::Ignore => {}
+        }
+        Task::none()
+    }
+
+    pub fn view(&self, id: window::Id) -> Element<'_, Message> {
+        crate::ui::window(self, id)
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        // La lecture du programme ne démarre qu'une fois celui-ci lancé
-        // (première taille connue).
-        let output = if self.pty.is_some() {
-            Subscription::run(pty_output)
-        } else {
-            Subscription::none()
-        };
-        Subscription::batch([
-            output,
+        let mut subs = vec![
             Subscription::run(palette),
-            event::listen_with(|e, _, _| match e {
-                iced::Event::Window(window::Event::Focused) => Some(Message::Focus(true)),
-                iced::Event::Window(window::Event::Unfocused) => Some(Message::Focus(false)),
-                _ => None,
-            }),
-        ])
+            window::close_events().map(Message::WindowClosed),
+            window::close_requests().map(Message::CloseRequested),
+            event::listen_with(events),
+        ];
+        if let Some(s) = &self.server {
+            subs.push(
+                Subscription::run_with(s.clone(), ipc::subscription)
+                    .map(|r| Message::Request(Box::new(r))),
+            );
+        }
+        // La lecture d'un programme ne démarre qu'une fois celui-ci lancé
+        // (première taille connue).
+        subs.extend(
+            self.terms
+                .values()
+                .filter(|t| t.started())
+                .map(|t| Subscription::run_with(t.id, term::output)),
+        );
+        Subscription::batch(subs)
     }
 }
 
-impl App {
-    /// OSC 52 : écriture dans le presse-papiers ou la sélection primaire.
-    /// Les lectures (`?`) sont refusées : un programme ne lit pas ce que
-    /// l'utilisateur a copié.
-    fn osc52(&mut self, payload: &[u8]) -> Option<Task<Message>> {
-        use base64::Engine as _;
-        let p = String::from_utf8_lossy(payload);
-        let (targets, data) = p.split_once(';')?;
-        let data = std::mem::take(&mut self.osc52_pending) + data;
-        if data == "?" {
-            return None;
+fn events(e: iced::Event, status: event::Status, id: window::Id) -> Option<Message> {
+    use iced::keyboard::{self, key::Named};
+    use iced::{Event, mouse};
+    match e {
+        Event::Window(window::Event::Focused) => Some(Message::WindowFocus(id, true)),
+        Event::Window(window::Event::Unfocused) => Some(Message::WindowFocus(id, false)),
+        Event::Window(window::Event::Opened { size, .. } | window::Event::Resized(size)) => {
+            Some(Message::WindowSize(id, size))
         }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(data.trim())
-            .ok()?;
-        let text = String::from_utf8(bytes).ok()?;
-        let primary = targets.contains('p');
-        let standard = targets.is_empty() || targets.contains('c') || targets.contains('s');
-        let mut tasks = Vec::new();
-        if standard {
-            tasks.push(iced::clipboard::write(text.clone()));
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            Some(Message::Release(id))
         }
-        if primary {
-            tasks.push(iced::clipboard::write_primary(text));
-        }
-        Some(Task::batch(tasks))
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(n),
+            ..
+        }) if status == event::Status::Ignored => match n {
+            Named::Escape => Some(Message::Escape(id)),
+            Named::Enter => Some(Message::Enter(id)),
+            _ => None,
+        },
+        _ => None,
     }
+}
+
+/// Couleurs du thème du bureau dans un écran : 16 couleurs ANSI, texte,
+/// fond, curseur, sélection.
+fn configure_colors(screen: &mut Screen, p: &Palette) {
+    let mut table = default_color_table();
+    for (i, t) in table.iter_mut().enumerate().take(16) {
+        if let Some(c) = p.ansi(i as u8) {
+            *t = rgb(c);
+        }
+    }
+    let slot = |name: &str| p.slot(name).map(rgb);
+    screen.colors.set_configured(
+        table,
+        &[
+            (Dynamic::Foreground, slot("fg")),
+            (Dynamic::Background, slot("bg")),
+            (Dynamic::Cursor, slot("accent")),
+            (Dynamic::CursorText, slot("accent_fg")),
+            (Dynamic::SelectionBackground, slot("selection")),
+            (Dynamic::SelectionForeground, slot("selection_fg")),
+        ],
+    );
 }
 
 /// Ouvre un lien avec l'application par défaut (`xdg-open`), détachée.
@@ -326,47 +1035,8 @@ fn rgb(c: hyprdesk_theme_client::Color) -> u32 {
     (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32
 }
 
-/// Sortie du programme, lue dans un fil à part.
-fn pty_output() -> impl Stream<Item = Message> {
-    stream::channel(64, async |mut out| {
-        let Some(mut file) = READER.lock().unwrap().take() else {
-            return;
-        };
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
-        std::thread::spawn(move || {
-            let mut buf = vec![0u8; 64 * 1024];
-            loop {
-                match file.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        if tx.blocking_send(buf[..n].to_vec()).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        while let Some(mut chunk) = rx.recv().await {
-            // Regrouper ce qui arrive pendant quelques millisecondes : un
-            // flux continu ne redessine pas à chaque lecture (repaint_delay
-            // de kitty), une frappe isolée part aussitôt.
-            let deadline = tokio::time::Instant::now() + REPAINT_DELAY;
-            while chunk.len() < MAX_BATCH {
-                match tokio::time::timeout_at(deadline, rx.recv()).await {
-                    Ok(Some(more)) => chunk.extend_from_slice(&more),
-                    Ok(None) | Err(_) => break,
-                }
-                if rx.is_empty() && chunk.len() < 4096 {
-                    // Petite sortie (écho d'une frappe) : pas d'attente.
-                    break;
-                }
-            }
-            if out.send(Message::Output(chunk)).await.is_err() {
-                return;
-            }
-        }
-        let _ = out.send(Message::Exited).await;
-    })
+fn color(c: hyprdesk_theme_client::Color) -> Color {
+    Color::from_rgba8(c.r, c.g, c.b, c.a as f32 / 255.0)
 }
 
 /// Thème du bureau, suivi en direct (hyprdesk-theme-client).

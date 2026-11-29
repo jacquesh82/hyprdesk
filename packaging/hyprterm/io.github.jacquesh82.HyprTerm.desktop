@@ -18,3 +18,14 @@ X-TerminalArgExec=-e
 X-TerminalArgDir=--working-directory
 X-TerminalArgHold=--hold
 X-ExecArg=-e
+Actions=new-window;new-tab;
+
+[Desktop Action new-window]
+Name=New Window
+Name[fr]=Nouvelle fenêtre
+Exec=hyprterm
+
+[Desktop Action new-tab]
+Name=New Tab
+Name[fr]=Nouvel onglet
+Exec=hyprterm --tab

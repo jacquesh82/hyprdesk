@@ -165,6 +165,22 @@ impl<'a, Message> TerminalView<'a, Message> {
                         }
                         true
                     }
+                    vtmouse::RIGHT => {
+                        let Some(f) = &self.on_context else {
+                            return false;
+                        };
+                        let selection = state
+                            .selection
+                            .filter(|sel| sel.is_valid(s) && !sel.is_empty())
+                            .map(|sel| sel.text(s))
+                            .filter(|t| !t.is_empty());
+                        shell.publish(f(crate::Context {
+                            position: pos,
+                            link: hyprterm_vt::links::link_at(s, abs, cell.0),
+                            selection,
+                        }));
+                        true
+                    }
                     _ => false,
                 }
             }
