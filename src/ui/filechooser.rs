@@ -147,6 +147,17 @@ pub struct Panel {
     pub rendus: crate::quicklook::Rendus,
     /// Dépli : fondu (court en mouvement réduit).
     pub fade: Fade,
+    /// Un dossier choisi : son occupation (MLG-417), du cache puis du
+    /// calcul, en vue compacte.
+    pub occupation: Option<super::dirstats::Occupation>,
+}
+
+/// Le dialogue fermé, quelle que soit la façon : ses rendus et le calcul
+/// d'occupation en cours sont abandonnés (outil tué, rien de gardé).
+impl Drop for Panel {
+    fn drop(&mut self) {
+        panel_next_gen();
+    }
 }
 
 /// Génération des rendus du panneau, à part de celle du Coup d'œil : l'un
@@ -261,6 +272,11 @@ pub enum FcMsg {
     PanelLoaded(u64, Box<super::quicklook::Content>),
     /// Horloge du panneau : indicateur, délai, fondu.
     PanelTick,
+    /// L'occupation du dossier choisi, du calcul numéroté (MLG-417) ;
+    /// `None` : dossier illisible.
+    PanelOccupation(u64, Option<std::sync::Arc<crate::dirstats::Stats>>),
+    /// « Rafraîchir » l'occupation du dossier choisi.
+    PanelRafraîchir,
 }
 
 /// Un filtre du menu (son indice et son nom).
@@ -612,6 +628,7 @@ impl FileChooser {
                     start: now,
                     dur: Duration::ZERO,
                 },
+                occupation: None,
             },
         }
     }
@@ -1201,6 +1218,9 @@ impl App {
             return Task::none();
         }
         f.panel.asked = target.clone();
+        // L'occupation du dossier d'avant : son calcul est abandonné avec la
+        // génération (MLG-417).
+        f.panel.occupation = None;
         let g = panel_next_gen();
         let Some(path) = target else {
             f.panel.rendus.en_cours = None;
@@ -1232,12 +1252,40 @@ impl App {
         )
     }
 
+    /// Calcule l'occupation du dossier choisi (MLG-417), hors du fil de
+    /// l'interface, gardée ensuite en cache ; abandonnée avec la génération
+    /// du panneau (autre ligne, repli, fermeture). Rien s'il en court déjà un.
+    fn filechooser_occupation(&mut self) -> Task<Msg> {
+        let Some(o) = self
+            .filechooser
+            .as_mut()
+            .and_then(|f| f.panel.occupation.as_mut())
+        else {
+            return Task::none();
+        };
+        let Some(n) = o.commence(Instant::now()) else {
+            return Task::none();
+        };
+        let g = PANEL_GEN.load(std::sync::atomic::Ordering::SeqCst);
+        super::dirstats::calcul(
+            o.root.clone(),
+            n,
+            move || PANEL_GEN.load(std::sync::atomic::Ordering::SeqCst) == g,
+            |n, st| Msg::FileChooser(FcMsg::PanelOccupation(n, st)),
+        )
+    }
+
     /// L'horloge du panneau tourne : un rendu en cours (seuil, animation de
     /// l'indicateur, délai) ou le fondu du dépli.
     pub(super) fn filechooser_panel_animating(&self) -> bool {
         self.filechooser_panel_shown()
             && self.filechooser.as_ref().is_some_and(|f| {
-                f.panel.rendus.en_cours.is_some() || !f.panel.fade.done(Instant::now())
+                f.panel.rendus.en_cours.is_some()
+                    || f.panel
+                        .occupation
+                        .as_ref()
+                        .is_some_and(|o| o.calcul.en_cours.is_some())
+                    || !f.panel.fade.done(Instant::now())
             })
     }
 
@@ -1473,15 +1521,35 @@ impl App {
                     f.panel.asked = None;
                     f.panel.content = None;
                     f.panel.rendus.en_cours = None;
+                    f.panel.occupation = None;
                 }
                 Task::none()
             }
             FcMsg::PanelLoaded(n, c) => {
                 if f.panel.rendus.termine(n) && f.panel.asked.as_ref() == Some(&c.path) {
-                    f.panel.content = Some(*c);
+                    let mut c = *c;
+                    // Un dossier : son occupation gardée, montrée tout de
+                    // suite, calculée si elle manque ou est périmée (MLG-417).
+                    let mut calcul = false;
+                    if matches!(c.body, super::quicklook::Body::Dir(_)) {
+                        let o = super::dirstats::Occupation::de(c.path.clone(), c.gardé.take());
+                        calcul = o.à_calculer();
+                        f.panel.occupation = Some(o);
+                    }
+                    f.panel.content = Some(c);
+                    if calcul {
+                        return self.filechooser_occupation();
+                    }
                 }
                 Task::none()
             }
+            FcMsg::PanelOccupation(n, st) => {
+                if let Some(o) = f.panel.occupation.as_mut() {
+                    o.reçoit(n, st);
+                }
+                Task::none()
+            }
+            FcMsg::PanelRafraîchir => self.filechooser_occupation(),
             // Un rendu trop long est abandonné pour la fiche, avec la raison
             // (comme au Coup d'œil).
             FcMsg::PanelTick => {
@@ -2384,7 +2452,18 @@ impl App {
                             .color(dim),
                     );
                 }
+                // Un dossier (MLG-417) : son occupation, en compact, sous la
+                // fiche ; son total y remplace la ligne « Contenu ».
+                let occupation = f
+                    .panel
+                    .occupation
+                    .as_ref()
+                    .filter(|o| fresh && o.root == c.path);
+                let chiffré = occupation.is_some_and(|o| o.stats.is_some());
                 for (label, value) in panel_facts(c) {
+                    if chiffré && label == "Contenu" {
+                        continue;
+                    }
                     sheet = sheet.push(
                         row![
                             crate::i18n::text(label)
@@ -2411,12 +2490,39 @@ impl App {
                             .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                     );
                 }
-                column![
-                    container(visual).width(Length::Fill).height(Length::Fill),
-                    sheet
-                ]
-                .spacing(10)
-                .into()
+                match (&c.body, occupation) {
+                    // Un dossier : l'icône en petit, la fiche et le graphique,
+                    // qui défilent si le panneau est trop court.
+                    (Body::Dir(_), Some(o)) => scrollable(
+                        column![
+                            container(self.file_icon(c, 64.0, ink, k)).center_x(Length::Fill),
+                            sheet,
+                            self.dirstats_view(
+                                c,
+                                Some(o),
+                                None,
+                                true,
+                                Msg::FileChooser(FcMsg::PanelRafraîchir),
+                                now,
+                                k,
+                            ),
+                        ]
+                        .spacing(10)
+                        .padding(iced::Padding {
+                            right: 10.0,
+                            ..iced::Padding::ZERO
+                        }),
+                    )
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into(),
+                    _ => column![
+                        container(visual).width(Length::Fill).height(Length::Fill),
+                        sheet
+                    ]
+                    .spacing(10)
+                    .into(),
+                }
             }
         };
         container(inside)
@@ -2436,7 +2542,13 @@ impl App {
 
     /// Aperçu (`hyprdesk preview`) : la carte d'une demande, son dossier lu
     /// aussitôt (les scènes n'exécutent pas les tâches).
-    pub(in crate::ui) fn filechooser_preview(&mut self, req: Request, at: PathBuf, confirm: bool) {
+    pub(in crate::ui) fn filechooser_preview(
+        &mut self,
+        req: Request,
+        at: PathBuf,
+        confirm: bool,
+        choisi: Option<PathBuf>,
+    ) {
         let home = home();
         let roots = crate::filedialog::Roots::from_env();
         let places = places(
@@ -2459,6 +2571,9 @@ impl App {
         f.error = l.error;
         f.loading = false;
         f.reset_cursor();
+        if let Some(i) = choisi.and_then(|c| f.shown().iter().position(|e| e.path == c)) {
+            f.cursor = Some(i);
+        }
         if f.cursor.is_none() && !f.shown().is_empty() {
             f.cursor = Some(1.min(f.shown().len() - 1));
         }
@@ -2482,6 +2597,25 @@ impl App {
             .asked
             .as_deref()
             .map(|p| super::quicklook::load(p, self.cfg.general.icon_theme.as_deref(), true));
+        // Un dossier (MLG-417) : son occupation calculée sur place, hors du
+        // cache, datée de trois heures.
+        if let Some(p) = f
+            .panel
+            .content
+            .as_ref()
+            .filter(|c| matches!(c.body, super::quicklook::Body::Dir(_)))
+            .map(|c| c.path.clone())
+        {
+            let st = crate::dirstats::scan(&p, &crate::dirstats::Limits::default(), &|| true).map(
+                |mut st| {
+                    st.computed -= 3 * 3600;
+                    std::sync::Arc::new(st)
+                },
+            );
+            let mut o = super::dirstats::Occupation::de(p, None);
+            o.stats = st;
+            f.panel.occupation = Some(o);
+        }
         self.filechooser = Some(f);
     }
 }

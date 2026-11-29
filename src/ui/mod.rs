@@ -9163,6 +9163,90 @@ mod regression_tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// MLG-417 : un dossier choisi dans le dialogue de fichiers montre son
+    /// occupation dans le panneau : calculée faute de cache (un calcul à la
+    /// fois, résultat périmé ignoré), « Rafraîchir » la recalcule ; une autre
+    /// ligne l'abandonne, son résultat tardif est ignoré.
+    #[test]
+    fn dialogue_de_fichiers_panneau_occupation() {
+        use crate::filechooser::bus::{Event, Responder};
+        use crate::filechooser::{Method, Request};
+        use filechooser::{FcMsg, Location};
+        use std::sync::Arc;
+        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-occ-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sous")).unwrap();
+        std::fs::write(dir.join("sous/photo.png"), vec![0u8; 2048]).unwrap();
+        std::fs::write(dir.join("z.txt"), "z").unwrap();
+        let sous = dir.join("sous");
+        let mut app = app();
+        let mut r = Request::parse(Method::Open, "app", "", "Titre", &HashMap::new());
+        r.current_folder = Some(dir.clone());
+        let (reply, _shown, _answer) = Responder::channel();
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Ask {
+            id: 1,
+            req: Box::new(r),
+            reply,
+        })));
+        let l = filechooser::list(&Location::Dir(dir.clone()));
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
+        let rang = |app: &App, p: &std::path::Path| {
+            app.filechooser
+                .as_ref()
+                .unwrap()
+                .shown()
+                .iter()
+                .position(|e| e.path == p)
+                .unwrap()
+        };
+        let i = rang(&app, &sous);
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Click(i)));
+        let f = |app: &App| app.filechooser.as_ref().unwrap().panel.occupation.clone();
+        let calcul = |app: &App| f(app).and_then(|o| o.calcul.en_cours).map(|r| r.numéro);
+        let n = app
+            .filechooser
+            .as_ref()
+            .and_then(|f| f.panel.rendus.en_cours)
+            .map(|r| r.numéro)
+            .unwrap();
+        // Rien de gardé : le calcul part dès l'aperçu lu ; un seul à la fois.
+        let c = quicklook::load(&sous, None, true);
+        assert!(c.gardé.is_none());
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelLoaded(n, Box::new(c))));
+        let m = calcul(&app).expect("calcul lancé");
+        assert!(f(&app).unwrap().stats.is_none());
+        assert!(app.filechooser_panel_animating());
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelRafraîchir));
+        assert_eq!(calcul(&app), Some(m));
+        // Périmé ignoré ; le bon montré, l'horloge s'arrête.
+        let st = crate::dirstats::scan(&sous, &Default::default(), &|| true).unwrap();
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelOccupation(
+            m + 3,
+            Some(Arc::new(st.clone())),
+        )));
+        assert!(f(&app).unwrap().stats.is_none());
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelOccupation(
+            m,
+            Some(Arc::new(st.clone())),
+        )));
+        assert_eq!(f(&app).unwrap().stats.as_deref(), Some(&st));
+        assert!(!app.filechooser_panel_animating());
+        // Rafraîchir : un nouveau calcul, le chiffre gardé montré en attendant.
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelRafraîchir));
+        let m2 = calcul(&app).expect("recalcul");
+        assert!(m2 > m && f(&app).unwrap().stats.is_some());
+        // Une autre ligne : l'occupation tombe, son résultat tardif aussi.
+        let j = rang(&app, &dir.join("z.txt"));
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::Click(j)));
+        assert!(f(&app).is_none());
+        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelOccupation(
+            m2,
+            Some(Arc::new(st)),
+        )));
+        assert!(f(&app).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// MLG-415 : le panneau d'aperçu du dialogue suit la ligne choisie (au
     /// clavier, au clic, à la frappe), avec un rendu numéroté (périmé
     /// ignoré, fiche passé le délai) ; il se replie et se déplie par Ctrl +

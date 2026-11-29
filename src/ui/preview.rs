@@ -25,7 +25,7 @@ struct Preview {
     size: Size,
 }
 
-const SCENES: [&str; 217] = [
+const SCENES: [&str; 218] = [
     "desktop",
     "typography",
     "icons",
@@ -273,6 +273,8 @@ const SCENES: [&str; 217] = [
     // de l'application ; enregistrer, la confirmation avant d'écraser.
     "dialogue-fichiers-ouvrir",
     "dialogue-fichiers-enregistrer",
+    // Un dossier choisi : son occupation dans le panneau (MLG-417).
+    "dialogue-fichiers-dossier",
     // Réglages → Sauvegarde (MLG-374) : disque externe choisi, copie d'il y
     // a 12 min, un second disque branché.
     "sauvegarde",
@@ -1772,11 +1774,15 @@ impl Preview {
         self.app.filechooser = None;
         if matches!(
             scene,
-            "dialogue-fichiers-ouvrir" | "dialogue-fichiers-enregistrer"
+            "dialogue-fichiers-ouvrir"
+                | "dialogue-fichiers-enregistrer"
+                | "dialogue-fichiers-dossier"
         ) {
             use crate::filechooser::{Choice, Filter, Method, Request, Rule};
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
             let save = scene == "dialogue-fichiers-enregistrer";
+            // Un dossier choisi : son occupation dans le panneau (MLG-417).
+            let dossier = scene == "dialogue-fichiers-dossier";
             let req = Request {
                 method: if save { Method::Save } else { Method::Open },
                 app_id: "org.mozilla.firefox".into(),
@@ -1800,7 +1806,7 @@ impl Preview {
                         rules: vec![Rule::Glob("*".into())],
                     },
                 ],
-                current_filter: Some(if save { 1 } else { 0 }),
+                current_filter: Some(if save || dossier { 1 } else { 0 }),
                 choices: if save {
                     Vec::new()
                 } else {
@@ -1817,12 +1823,13 @@ impl Preview {
                 files: Vec::new(),
                 caller: None,
             };
-            let at = if save {
+            let at = if save || dossier {
                 root.to_path_buf()
             } else {
                 root.join("assets/wizard")
             };
-            self.app.filechooser_preview(req, at, save);
+            self.app
+                .filechooser_preview(req, at, save, dossier.then(|| root.join("assets")));
             for name in [
                 "user-home",
                 "document-open-recent",
