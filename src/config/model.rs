@@ -1791,6 +1791,9 @@ pub struct Keys {
     /// (hyprdesk-scout), sinon le gestionnaire choisi dans Réglages →
     /// Applications.
     pub files: String,
+    /// Ouvrir un terminal (`hyprdesk term`, MLG-454) : le terminal choisi
+    /// dans Réglages → Applications (HyprTerm, kitty…).
+    pub terminal: String,
     /// Ouvrir ou refermer LYRA, l'assistant IA (`hyprdesk assistant`).
     pub assistant: String,
     /// Le clavier va à la barre de l'écran actif (`hyprdesk focus bar`).
@@ -1852,6 +1855,9 @@ impl Default for Keys {
             // Les fichiers (MLG-441) : SUPER + E, la touche des gestionnaires
             // de fichiers sous Linux et Windows.
             files: "SUPER + E".into(),
+            // Le terminal (MLG-454) : SUPER + Entrée, la touche des terminaux
+            // des bureaux en tuiles.
+            terminal: "SUPER + Return".into(),
             assistant: "SUPER + SHIFT + L".into(),
             // Un raccourci par surface du shell (HIG ENT-02), sur le modèle
             // de macOS : Control-F2, F3, F6 ; F8, libre, pour le centre.

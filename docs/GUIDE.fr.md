@@ -484,6 +484,13 @@ ou un fichier qu'il charge (`binds.lua`) lie déjà `SUPER + E`, `hyprdesk
 hyprland-check` le signale comme doublon, et `hyprdesk hyprland-fix
 binds.lua:<ligne>` met la ligne en commentaire.
 
+**Ouvrir un terminal.** `SUPER + Return` ouvre le terminal choisi dans
+**Réglages → Applications** (`hyprdesk term` en ligne de commande) : HyprTerm,
+le terminal de hyprdesk, y figure dès qu'il est installé, à côté de kitty ou
+foot. Le raccourci se règle dans **Réglages → Raccourcis** (`keys.terminal`,
+`none` le coupe) ; une ligne de `hyprland.lua` déjà sur `SUPER + Return` est
+signalée par `hyprdesk hyprland-check` comme pour `SUPER + E`.
+
 **Ajouter ses propres raccourcis.** En tête de **Réglages → Raccourcis**, le
 bouton **Ajouter un raccourci** (la recherche des Réglages le trouve aussi)
 capture d'abord la combinaison, puis demande ce qu'elle fait : ouvrir une

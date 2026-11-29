@@ -76,6 +76,7 @@ pkgbase = hyprdesk
 	optdepends = unzip: .zip themes
 	optdepends = git: plugins from a git repository
 	optdepends = kitty: application theme (terminal)
+	optdepends = kitty-terminfo: HyprTerm kitty protocols (TERM=xterm-kitty)
 	optdepends = wayle: notifications through wayle (AUR; without it, hyprdesk shows them)
 	options = !lto
 	backup = etc/pam.d/hyprdesk-lock

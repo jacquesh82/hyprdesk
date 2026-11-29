@@ -11,8 +11,8 @@ use std::{
 
 const MAX_BYTES: u64 = 1024 * 1024;
 
-fn registry() -> PathBuf {
-    super::state_dir().join("selected-sources.json")
+fn registry(o: &super::Options) -> PathBuf {
+    o.repository_state_dir().join("selected-sources.json")
 }
 
 fn decode(path: Vec<u8>) -> Result<PathBuf, String> {
@@ -49,8 +49,8 @@ pub fn decode_input(input: impl Read) -> Result<Vec<PathBuf>, String> {
     paths.into_iter().map(decode).collect()
 }
 
-pub fn list() -> Result<Vec<PathBuf>, String> {
-    read(&registry())
+pub fn list(o: &super::Options) -> Result<Vec<PathBuf>, String> {
+    read(&registry(o))
 }
 
 fn read(path: &Path) -> Result<Vec<PathBuf>, String> {
@@ -61,8 +61,8 @@ fn read(path: &Path) -> Result<Vec<PathBuf>, String> {
     }
 }
 
-pub fn edit(add: bool, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
-    edit_registry(&registry(), add, paths)
+pub fn edit(o: &super::Options, add: bool, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    edit_registry(&registry(o), add, paths)
 }
 
 fn edit_registry(registry: &Path, add: bool, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {

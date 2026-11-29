@@ -31,7 +31,7 @@ annulé.
 
 ![bureau hyprdesk : barre en haut, raccourcis d'applications, horloge, calendrier, widgets système, et un dock](assets/screenshots/desktop.png)
 
-Hyprdesk inclut [HyprFiles](docs/hyprfiles/README.md), son gestionnaire de fichiers natif en Rust et Iced. Le binaire `hyprdesk-scout` s’installe aussi seul.
+Hyprdesk inclut [HyprFiles](docs/hyprfiles/README.md), son gestionnaire de fichiers natif en Rust et Iced, et [HyprTerm](docs/hyprterm/README.md), son terminal au moteur de kitty. Tous deux s’installent aussi seuls, et chacun a son miroir public : [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) et [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm).
 
 ## Points forts
 
@@ -288,6 +288,20 @@ traitent tous de la même façon, et le bilan d'installation vérifie chacun.
 `bash packaging/hyprfiles/install.sh` après
 `cargo build --release --locked -p hyprdesk-scout` pour `~/.local/bin`. Le
 paquet hyprdesk l'inclut déjà : les deux ne s'installent jamais côte à côte.
+
+**HyprTerm seul.** [`packaging/hyprterm/`](packaging/hyprterm/) fait de même
+pour `hyprdesk-term` et son lien `hyprterm` (`makepkg -si`, ou
+`bash packaging/hyprterm/install.sh` après
+`cargo build --release --locked -p hyprdesk-term`).
+
+**Miroirs publics.** HyprFiles et HyprTerm ont chacun leur dépôt,
+[jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) et
+[jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm), avec leur
+paquet, leur CI et leurs releases. Ce dépôt-ci fait foi : chaque push sur
+`main` qui les touche est synchronisé par `scripts/miroir.sh`
+(`.github/workflows/miroirs.yml`, manifestes dans `packaging/miroirs/`), un
+commit par synchronisation qui cite celui de hyprdesk. Les tickets et les
+pull requests se font ici.
 
 **Les autres composants seuls** (MLG-461). Quatre autres binaires tournent
 sans le démon hyprdesk, chacun avec son `install.sh` et son `uninstall.sh`

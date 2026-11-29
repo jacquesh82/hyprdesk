@@ -1,0 +1,438 @@
+//! Un terminal : l'écran, son analyseur et son pseudo-terminal. Un panneau
+//! en montre un ; un onglet en tient un ou plusieurs (MLG-452).
+
+use crate::ipc::Request;
+use hyprterm_pty::{Pty, Size, Spawn};
+use hyprterm_view::GridSize;
+use hyprterm_vt::screen::ScreenEvent;
+use hyprterm_vt::{Parser, Screen};
+use iced::futures::{SinkExt, Stream};
+use iced::stream;
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+pub type TermId = u64;
+
+const SCROLLBACK: usize = 10_000;
+
+/// Attente maximale avant de transmettre la sortie du programme (un écran
+/// rafraîchi au plus ~120 fois par seconde pendant un flux, comme le
+/// `repaint_delay` de kitty).
+const REPAINT_DELAY: std::time::Duration = std::time::Duration::from_millis(8);
+
+/// Taille maximale d'un lot de sortie.
+const MAX_BATCH: usize = 4 << 20;
+
+/// Lecteurs des pseudo-terminaux, repris chacun une fois par son abonnement.
+static READERS: Mutex<Option<HashMap<TermId, File>>> = Mutex::new(None);
+
+/// Ce que la sortie du programme demande à l'application.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    Title,
+    Bell,
+    /// OSC 52 : texte à copier (`true` : sélection primaire).
+    Copy(String, bool),
+}
+
+pub struct Term {
+    pub id: TermId,
+    pub screen: Screen,
+    parser: Parser,
+    pty: Option<Pty>,
+    /// Programme à lancer dès que la grille est mesurée (première taille).
+    pending: Option<Spawn>,
+    /// Frappe arrivée avant le lancement du programme, transmise ensuite
+    /// (comme le tampon d'un terminal : rien de perdu).
+    queued: Vec<u8>,
+    /// Titre posé par le programme (vide : aucun).
+    pub title: String,
+    pub hold: bool,
+    pub exited: bool,
+    /// Dossier annoncé par le shell (OSC 7).
+    osc7: Option<PathBuf>,
+    /// Morceaux d'un OSC 52 trop long, en attente de la fin.
+    osc52_pending: String,
+}
+
+/// Programme d'une demande : la commande, le dossier, l'environnement du
+/// lanceur quand il est transmis (serveur unique).
+pub fn spawn_spec(req: &Request, cwd: Option<PathBuf>) -> Spawn {
+    let (program, rest) = match req.args.command.split_first() {
+        Some((p, r)) => (Some(p.into()), r.to_vec()),
+        None => (None, Vec::new()),
+    };
+    let ours = crate::env::vars();
+    let stale = |k: &OsString| {
+        k.to_str()
+            .is_some_and(|k| k.starts_with("KITTY_") || k == "WINDOWID" || k == "VTE_VERSION")
+            || ours.iter().any(|(o, _)| o == k)
+    };
+    let (env, env_remove) = if req.env.is_empty() {
+        (ours.clone(), crate::env::removed())
+    } else {
+        // L'environnement du lanceur remplace celui du serveur.
+        let mut env: Vec<_> = req.env.iter().filter(|(k, _)| !stale(k)).cloned().collect();
+        let keep: std::collections::HashSet<&OsString> = env.iter().map(|(k, _)| k).collect();
+        let remove = std::env::vars_os()
+            .map(|(k, _)| k)
+            .filter(|k| !keep.contains(k))
+            .collect();
+        env.extend(ours.iter().cloned());
+        (env, remove)
+    };
+    Spawn {
+        login: program.is_none(),
+        program,
+        args: rest,
+        cwd: req
+            .args
+            .working_directory
+            .clone()
+            .or(cwd)
+            .or_else(|| req.cwd.clone()),
+        env,
+        env_remove,
+        size: Size {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+    }
+}
+
+impl Term {
+    pub fn new(id: TermId, spec: Spawn, hold: bool) -> Term {
+        Term {
+            id,
+            screen: Screen::new(24, 80, SCROLLBACK),
+            parser: Parser::new(),
+            pty: None,
+            pending: Some(spec),
+            queued: Vec::new(),
+            title: String::new(),
+            hold,
+            exited: false,
+            osc7: None,
+            osc52_pending: String::new(),
+        }
+    }
+
+    /// Le programme tourne (sa sortie est à lire).
+    pub fn started(&self) -> bool {
+        self.pty.is_some()
+    }
+
+    /// Titre à montrer : celui du programme, sinon le nom de ce qui a la
+    /// main, sinon « Terminal ».
+    pub fn label(&self) -> String {
+        let t = self.title.trim();
+        if !t.is_empty() {
+            return t.to_owned();
+        }
+        self.pty
+            .as_ref()
+            .and_then(|p| p.foreground().ok())
+            .and_then(|f| f.name)
+            .unwrap_or_else(|| hyprdesk_i18n::tr("Terminal").to_owned())
+    }
+
+    fn spawn(&mut self, mut spec: Spawn, size: Size) {
+        spec.size = size;
+        match Pty::spawn(&spec) {
+            Ok(p) => {
+                if let Ok(r) = p.reader() {
+                    READERS
+                        .lock()
+                        .unwrap()
+                        .get_or_insert_with(HashMap::new)
+                        .insert(self.id, r);
+                }
+                self.pty = Some(p);
+                let queued = std::mem::take(&mut self.queued);
+                self.write(&queued);
+            }
+            Err(e) => {
+                let msg =
+                    hyprdesk_i18n::tr!("hyprterm : impossible de lancer le programme : {e}", e = e);
+                self.parser
+                    .feed(format!("{msg}\r\n").as_bytes(), &mut self.screen);
+                self.exited = true;
+                self.hold = true;
+            }
+        }
+    }
+
+    pub fn write(&mut self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        match &mut self.pty {
+            Some(p) => {
+                let _ = p.write_all(data);
+            }
+            None if self.pending.is_some() && self.queued.len() < 64 * 1024 => {
+                self.queued.extend_from_slice(data);
+            }
+            None => {}
+        }
+    }
+
+    /// Frappe ou collage : la vue revient en bas de l'historique.
+    pub fn input(&mut self, data: &[u8]) {
+        self.screen.scrolled_by = 0;
+        self.write(data);
+    }
+
+    pub fn scroll(&mut self, n: i32) {
+        let max = self.screen.history.count() as i64;
+        self.screen.scrolled_by =
+            (self.screen.scrolled_by as i64 + n as i64).clamp(0, max) as usize;
+    }
+
+    pub fn resize(&mut self, g: GridSize) {
+        self.screen.cell_width = g.metrics.cell_width.round() as usize;
+        self.screen.cell_height = g.metrics.cell_height.round() as usize;
+        self.screen.resize(g.lines as usize, g.columns as usize);
+        let size = Size {
+            rows: g.lines,
+            cols: g.columns,
+            pixel_width: (g.columns as f32 * g.metrics.cell_width) as u16,
+            pixel_height: (g.lines as f32 * g.metrics.cell_height) as u16,
+        };
+        if let Some(spec) = self.pending.take() {
+            self.spawn(spec, size);
+        } else if let Some(p) = &self.pty {
+            let _ = p.resize(size);
+        }
+    }
+
+    /// Sortie du programme : analysée, réponses renvoyées, effets rendus.
+    pub fn output(&mut self, bytes: &[u8]) -> Vec<Effect> {
+        self.parser.feed(bytes, &mut self.screen);
+        let reply = self.screen.take_response();
+        self.write(&reply);
+        let mut out = Vec::new();
+        for ev in self.screen.take_events() {
+            match ev {
+                ScreenEvent::Title(t) => {
+                    self.title = t;
+                    out.push(Effect::Title);
+                }
+                ScreenEvent::Bell => out.push(Effect::Bell),
+                ScreenEvent::Cwd(url) => self.osc7 = cwd_of_url(&url),
+                ScreenEvent::Clipboard { code: -52, payload } => {
+                    // Morceau d'un long OSC 52 : la suite arrive.
+                    let p = String::from_utf8_lossy(&payload);
+                    self.osc52_pending
+                        .push_str(p.split_once(';').map_or(&*p, |(_, d)| d));
+                }
+                ScreenEvent::Clipboard { code: 52, payload } => {
+                    out.extend(self.osc52(&payload));
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// OSC 52 : écriture dans le presse-papiers ou la sélection primaire.
+    /// Les lectures (`?`) sont refusées : un programme ne lit pas ce que
+    /// l'utilisateur a copié.
+    fn osc52(&mut self, payload: &[u8]) -> Vec<Effect> {
+        use base64::Engine as _;
+        let p = String::from_utf8_lossy(payload);
+        let Some((targets, data)) = p.split_once(';') else {
+            return Vec::new();
+        };
+        let data = std::mem::take(&mut self.osc52_pending) + data;
+        if data == "?" {
+            return Vec::new();
+        }
+        let Some(text) = base64::engine::general_purpose::STANDARD
+            .decode(data.trim())
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+        else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if targets.is_empty() || targets.contains('c') || targets.contains('s') {
+            out.push(Effect::Copy(text.clone(), false));
+        }
+        if targets.contains('p') {
+            out.push(Effect::Copy(text, true));
+        }
+        out
+    }
+
+    /// Dossier où ouvrir un terminal voisin : celui de ce qui a la main
+    /// (`/proc`), sinon celui annoncé par le shell.
+    pub fn cwd(&self) -> Option<PathBuf> {
+        self.pty
+            .as_ref()
+            .and_then(|p| p.foreground().ok())
+            .and_then(|f| f.cwd)
+            .or_else(|| self.osc7.clone())
+    }
+
+    /// Programme lancé depuis le shell et qui tourne encore (fermer le
+    /// terminal l'arrêterait) : son nom.
+    pub fn running(&self) -> Option<String> {
+        let p = self.pty.as_ref()?;
+        if self.exited {
+            return None;
+        }
+        let f = p.foreground().ok()?;
+        (f.pgid as u32 != p.pid()).then(|| f.name.unwrap_or_else(|| "?".into()))
+    }
+
+    /// Fermeture : SIGHUP au programme, comme un terminal qu'on ferme.
+    pub fn hangup(&mut self) {
+        if let Some(p) = self.pty.take() {
+            let _ = p.hangup();
+        }
+        if let Some(map) = READERS.lock().unwrap().as_mut() {
+            map.remove(&self.id);
+        }
+    }
+}
+
+impl Drop for Term {
+    fn drop(&mut self) {
+        self.hangup();
+    }
+}
+
+/// `file://hôte/chemin` (OSC 7) → chemin, s'il est local.
+fn cwd_of_url(url: &str) -> Option<PathBuf> {
+    let rest = url
+        .strip_prefix("file://")
+        .or_else(|| url.strip_prefix("kitty-shell-cwd://"))?;
+    let path = &rest[rest.find('/')?..];
+    let mut out = Vec::with_capacity(path.len());
+    let b = path.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            let v = (h * 16 + l) as u8;
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    use std::os::unix::ffi::OsStringExt;
+    Some(PathBuf::from(OsString::from_vec(out)))
+}
+
+/// Sortie d'un terminal, lue dans un fil à part.
+pub fn output(id: &TermId) -> impl Stream<Item = crate::app::Message> + use<> {
+    let id = *id;
+    stream::channel(64, async move |mut out| {
+        use crate::app::Message;
+        let Some(mut file) = READERS.lock().unwrap().as_mut().and_then(|m| m.remove(&id)) else {
+            return;
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                match file.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if tx.blocking_send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        while let Some(mut chunk) = rx.recv().await {
+            // Regrouper ce qui arrive pendant quelques millisecondes : un
+            // flux continu ne redessine pas à chaque lecture, une frappe
+            // isolée part aussitôt.
+            let deadline = tokio::time::Instant::now() + REPAINT_DELAY;
+            while chunk.len() < MAX_BATCH {
+                match tokio::time::timeout_at(deadline, rx.recv()).await {
+                    Ok(Some(more)) => chunk.extend_from_slice(&more),
+                    Ok(None) | Err(_) => break,
+                }
+                if rx.is_empty() && chunk.len() < 4096 {
+                    break;
+                }
+            }
+            if out.send(Message::Output(id, chunk)).await.is_err() {
+                return;
+            }
+        }
+        let _ = out.send(Message::Exited(id)).await;
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::Args;
+
+    #[test]
+    fn dossier_osc7() {
+        assert_eq!(
+            cwd_of_url("file://machine/home/moi/Mes%20documents"),
+            Some(PathBuf::from("/home/moi/Mes documents"))
+        );
+        assert_eq!(cwd_of_url("file:///tmp"), Some(PathBuf::from("/tmp")));
+        assert_eq!(cwd_of_url("http://x/y"), None);
+        assert_eq!(cwd_of_url("file://%"), None);
+    }
+
+    #[test]
+    fn programme_d_une_demande() {
+        let req = Request {
+            args: Args {
+                command: vec!["htop".into(), "-d".into()],
+                ..Args::default()
+            },
+            cwd: Some("/home/moi".into()),
+            env: vec![
+                ("SSH_AUTH_SOCK".into(), "/run/agent".into()),
+                ("KITTY_PID".into(), "12".into()),
+                ("TERM".into(), "dumb".into()),
+            ],
+        };
+        let s = spawn_spec(&req, None);
+        assert_eq!(s.program.as_deref(), Some(std::path::Path::new("htop")));
+        assert!(!s.login);
+        assert_eq!(s.cwd.as_deref(), Some(std::path::Path::new("/home/moi")));
+        // L'environnement du lanceur, sans les traces de kitty, avec le TERM
+        // de HyprTerm.
+        assert!(
+            s.env
+                .iter()
+                .any(|(k, v)| k == "SSH_AUTH_SOCK" && v == "/run/agent")
+        );
+        assert!(!s.env.iter().any(|(k, _)| k == "KITTY_PID"));
+        assert_eq!(s.env.iter().filter(|(k, _)| k == "TERM").count(), 1);
+        assert!(s.env.iter().any(|(k, v)| k == "TERM" && v != "dumb"));
+        // Le dossier d'un voisin l'emporte sur celui du lanceur, pas sur -d.
+        let s = spawn_spec(&req, Some("/srv".into()));
+        assert_eq!(s.cwd.as_deref(), Some(std::path::Path::new("/srv")));
+        let mut req = req;
+        req.args.working_directory = Some("/opt".into());
+        let s = spawn_spec(&req, Some("/srv".into()));
+        assert_eq!(s.cwd.as_deref(), Some(std::path::Path::new("/opt")));
+        // Sans commande : shell de connexion.
+        req.args.command.clear();
+        assert!(spawn_spec(&req, None).login);
+    }
+}

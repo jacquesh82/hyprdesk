@@ -171,16 +171,18 @@ HYPRDESK_COMPANIONS=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-por
 
 # Tous les binaires du dépôt (MLG-442), dans l'ordre de la pose : les dédiés,
 # HyprFiles (hyprdesk-scout, crates/hyprdesk-scout, avec son lien hyprfiles,
-# son entrée .desktop et son icône : packaging/hyprfiles/install.sh), puis
+# son entrée .desktop et son icône : packaging/hyprfiles/install.sh), HyprTerm
+# (hyprdesk-term, crates/hyprdesk-term, avec son lien hyprterm :
+# packaging/hyprterm/install.sh), puis
 # hyprdesk en dernier (il ne lance les autres que s'ils sont là). Posés,
 # mis à jour et retirés de la même façon par install.sh, update.sh et
 # uninstall.sh ; un test (src/companion.rs) compare la liste aux [[bin]] de
 # Cargo.toml et aux crates du workspace. Les sous-commandes qui tournent en
 # processus à part (hyprdesk media-player, hyprdesk-portal
 # --selecteur-partage) sont dans ces binaires : rien d'autre à poser.
-HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-scout hyprdesk)
+HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-scout hyprdesk-term hyprdesk)
 # Liens posés avec eux : <lien>:<binaire visé>.
-HYPRDESK_BIN_LINKS=(hyprfiles:hyprdesk-scout)
+HYPRDESK_BIN_LINKS=(hyprfiles:hyprdesk-scout hyprterm:hyprdesk-term)
 
 # hyprdesk_bins_place <dossier construit> <dossier cible> : compilation, pose
 # de tous les binaires. Chaque copie remplace l'ancienne d'un coup (mv),
@@ -193,6 +195,11 @@ hyprdesk_bins_place() {
         [[ -x "$src/$b" ]] || { hd_ko "$b : $(hyprdesk_t "absent de" "missing from") $src"; return 1; }
         if [[ "$b" == hyprdesk-scout ]]; then
             bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprfiles/install.sh" \
+                --bin-dir "$dst" --binary "$src/$b" || return 1
+            continue
+        fi
+        if [[ "$b" == hyprdesk-term ]]; then
+            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprterm/install.sh" \
                 --bin-dir "$dst" --binary "$src/$b" || return 1
             continue
         fi
@@ -239,6 +246,8 @@ hyprdesk_bins_clear_user() {
         [[ -x "/usr/bin/$b" ]] || continue
         if [[ "$b" == hyprdesk-scout ]]; then
             bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprfiles/uninstall.sh" --bin-dir "$dir" || continue
+        elif [[ "$b" == hyprdesk-term ]]; then
+            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprterm/uninstall.sh" --bin-dir "$dir" || continue
         else
             rm -f -- "${dir:?}/$b" || continue
         fi

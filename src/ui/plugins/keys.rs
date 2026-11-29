@@ -185,6 +185,7 @@ const KEY_LABELS: &[(usize, &str)] = &[
     (17, crate::keymap::EXPOSE_LABEL),
     (18, crate::keymap::CHARACTERS_LABEL),
     (19, crate::keymap::FILES_LABEL),
+    (20, crate::keymap::TERMINAL_LABEL),
     (10, "Ouvrir LYRA (assistant IA)"),
     (5, "Verrouiller la session"),
     (2, "Sortie de secours (bureau affiché)"),
@@ -222,6 +223,7 @@ pub(in crate::ui) fn key_index(key: &str) -> Option<usize> {
         "keys.expose" => 17,
         "keys.characters" => 18,
         "keys.files" => 19,
+        "keys.terminal" => 20,
         _ => return None,
     })
 }
@@ -248,6 +250,7 @@ fn key_value(k: &crate::config::Keys, i: usize) -> &str {
         17 => &k.expose,
         18 => &k.characters,
         19 => &k.files,
+        20 => &k.terminal,
         _ => &k.search_desktop,
     }
 }
@@ -277,7 +280,7 @@ pub struct State {
     pub capture: Option<Target>,
     /// Numéro de la capture : un délai écoulé d'une capture finie est ignoré.
     pub capture_seq: u64,
-    pub keys: [String; 20],
+    pub keys: [String; 21],
     pub key_error: Option<String>,
     /// Commande de vue d'ensemble en cours de saisie.
     pub overview_cmd: Option<String>,
@@ -374,6 +377,7 @@ pub fn default_key(i: usize) -> String {
         17 => k.expose,
         18 => k.characters,
         19 => k.files,
+        20 => k.terminal,
         _ => k.search_desktop,
     }
 }
@@ -689,6 +693,7 @@ impl App {
             17 => &mut s.key_expose,
             18 => &mut s.key_characters,
             19 => &mut s.key_files,
+            20 => &mut s.key_terminal,
             _ => &mut s.key_search_desktop,
         };
         *field = v;
@@ -2566,6 +2571,11 @@ impl App {
                 crate::i18n::tr(crate::keymap::FILES_LABEL),
                 "keys.files",
             ),
+            key_field(
+                20,
+                crate::i18n::tr(crate::keymap::TERMINAL_LABEL),
+                "keys.terminal",
+            ),
             key_field(10, crate::i18n::tr("Ouvrir LYRA (assistant IA)"), "keys.assistant"),
             self.adv("Vue d'ensemble par un plugin de Hyprland", || self.field(
                 "",
@@ -2830,6 +2840,7 @@ impl App {
                         17 => s.key_expose = None,
                         18 => s.key_characters = None,
                         19 => s.key_files = None,
+                        20 => s.key_terminal = None,
                         _ => s.key_search_desktop = None,
                     }
                     self.commit()
@@ -3104,6 +3115,7 @@ impl App {
                     17 => ("keys.expose", &mut keys.expose),
                     18 => ("keys.characters", &mut keys.characters),
                     19 => ("keys.files", &mut keys.files),
+                    20 => ("keys.terminal", &mut keys.terminal),
                     _ => ("keys.leave", &mut keys.leave),
                 };
                 *target = v.clone();
@@ -3139,6 +3151,7 @@ impl App {
                     17 => self.settings.key_expose = Some(v),
                     18 => self.settings.key_characters = Some(v),
                     19 => self.settings.key_files = Some(v),
+                    20 => self.settings.key_terminal = Some(v),
                     _ => self.settings.key_leave = Some(v),
                 }
                 self.commit()

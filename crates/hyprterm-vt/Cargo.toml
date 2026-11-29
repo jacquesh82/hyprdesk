@@ -1,0 +1,15 @@
+[package]
+name = "hyprterm-vt"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+# Portage du cœur de kitty (GPLv3, sans clause « ou ultérieure ») : la crate
+# reste en GPL-3.0-only, mentions de copyright conservées dans chaque fichier.
+license = "GPL-3.0-only"
+description = "Moteur de terminal de HyprTerm : analyseur VT, jeux de caractères et encodage clavier portés de kitty"
+publish = false
+
+[dependencies]
+memchr = "2"
+unicode-segmentation = "1.13"
+unicode-width = "0.2"

@@ -148,6 +148,13 @@ impl Palette {
         self.colors.get(name).copied()
     }
 
+    /// Couleur ANSI `i` (0 à 15) pour un terminal : `ansi_0` … `ansi_15`,
+    /// dérivées par le moteur si le pack ne les donne pas (MLG-446). `None`
+    /// avec un moteur plus ancien qui ne les publie pas.
+    pub fn ansi(&self, i: u8) -> Option<Color> {
+        (i < 16).then(|| self.slot(&format!("ansi_{i}"))).flatten()
+    }
+
     /// Variante sombre ?
     pub fn is_dark(&self) -> bool {
         self.variant != "light"

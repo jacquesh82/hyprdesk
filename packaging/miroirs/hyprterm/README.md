@@ -1,0 +1,60 @@
+# HyprTerm
+
+A terminal emulator for Wayland, written in Rust with [iced](https://iced.rs).
+Its engine is a port of [kitty](https://sw.kovidgoyal.net/kitty/)'s core:
+escape codes, the kitty keyboard protocol, wide characters and emoji,
+scrollback reflowed on resize, hyperlinks, shell integration marks. The
+application around it follows gnome-terminal: one server for every window,
+tabs in the title bar, panes like kitty, a right-click menu.
+
+HyprTerm is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
+desktop for Hyprland. It also runs on its own, on any Wayland desktop. When
+hyprdesk is there, HyprTerm follows its theme live (16 ANSI colors, accent,
+font) and its `SUPER + Return` shortcut opens it.
+
+> **This repository is a mirror.** HyprTerm is developed in the hyprdesk
+> repository (`crates/hyprdesk-term`, `crates/hyprterm-*`), which is the
+> source of truth. Every push to hyprdesk's `main` that touches HyprTerm is
+> synced here by `scripts/miroir.sh`; the synced commit is in
+> [`HYPRDESK_SYNC`](HYPRDESK_SYNC). Please open issues and pull requests on
+> [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).
+
+## Install
+
+From a release: download `hyprterm-<version>-x86_64-linux.tar.gz` and copy
+its `usr/` tree under `/usr` or `~/.local`.
+
+From source, with Rust 1.99 or later:
+
+```sh
+cargo build --release --locked -p hyprdesk-term
+bash packaging/hyprterm/install.sh            # ~/.local/bin/hyprterm
+bash packaging/hyprterm/install.sh --default  # also the default terminal (xdg-terminals.list)
+```
+
+Arch Linux:
+
+```sh
+cd packaging/hyprterm && makepkg -si
+```
+
+`kitty-terminfo` is recommended: with it, programs see `TERM=xterm-kitty` and
+use kitty's protocols.
+
+## Use
+
+```
+hyprterm                  a window with your shell
+hyprterm -d ~/project     in this folder
+hyprterm -e htop          this program instead of the shell (--hold keeps the window)
+hyprterm --tab            a tab in the last window
+```
+
+Shortcuts are kitty's and gnome-terminal's; see
+[docs/hyprterm/README.md](docs/hyprterm/README.md) (in French).
+
+## License
+
+GPL-3.0. The engine (`crates/hyprterm-vt`) is ported from kitty, GPL-3.0
+only, and keeps Kovid Goyal's copyright notices. The Mindlog and Mindlog
+Terminal fonts are under the SIL Open Font License 1.1.

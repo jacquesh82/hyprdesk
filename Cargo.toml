@@ -49,8 +49,12 @@ members = [
     "crates/hyprdesk-theme-client",
     "crates/hyprdesk-preview",
     "crates/hyprdesk-scout",
+    "crates/hyprterm-vt",
+    "crates/hyprterm-pty",
+    "crates/hyprterm-view",
+    "crates/hyprdesk-term",
 ]
-default-members = [".", "crates/hyprdesk-scout"]
+default-members = [".", "crates/hyprdesk-scout", "crates/hyprdesk-term"]
 exclude = ["vendor"]
 
 [dependencies]

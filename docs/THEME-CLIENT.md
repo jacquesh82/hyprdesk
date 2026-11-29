@@ -97,6 +97,10 @@ API : `pal.slot("accent") -> Option<Color{r,g,b,a}>`, `pal.is_dark()`,
 `pal.pack`, `pal.variant`. Pour les essais ou une démo :
 `ThemeClient::from_path(chemin)`.
 
+Un terminal prend ses 16 couleurs ANSI de `Palette::ansi(i)` (slots
+`ansi_0` … `ansi_15`, dérivés par le moteur si le pack ne les pose pas) ;
+`None` signale un moteur trop ancien : garder alors sa propre palette.
+
 ## 4. Ligne de commande (scripts)
 
 ```sh

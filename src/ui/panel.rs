@@ -866,6 +866,7 @@ impl App {
             k.expose.clone(),
             k.characters.clone(),
             k.files.clone(),
+            k.terminal.clone(),
         ];
         self.panel = Some(p);
         let from = self

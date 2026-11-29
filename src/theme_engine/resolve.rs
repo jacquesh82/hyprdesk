@@ -344,6 +344,7 @@ fn fill_derived(p: &mut BTreeMap<String, Rgba>, c: &design::Contrast) {
         p.entry(slot.to_string())
             .or_insert_with(|| color::ensure_contrast(color::from_oklch(o), bg, f64::from(c.text)));
     }
+    fill_ansi(p, f64::from(c.text));
     p.entry("background".to_string())
         .or_insert(color::darken(bg, 4.0));
     // Focus clavier (MLG-282) : l'accent, distinct de la sélection quand le
@@ -354,6 +355,73 @@ fn fill_derived(p: &mut BTreeMap<String, Rgba>, c: &design::Contrast) {
             p.entry(alias.to_string()).or_insert(c);
         }
     }
+}
+
+/// Les 16 couleurs ANSI des terminaux (`ansi_0` … `ansi_15`, MLG-446),
+/// dérivées si le pack ne les donne pas : rouge, vert et jaune sont les
+/// états (`danger`, `success`, `warning`), bleu, magenta et cyan des teintes
+/// fixes à la luminosité et à la saturation des états, les gris pris entre
+/// le texte et le fond. Les versions claires (8 à 15) gagnent 8 % de
+/// luminosité OKLCH sur un thème sombre et en perdent 6 % sur un thème
+/// clair ; les couleurs vives restent lisibles en texte sur le fond.
+fn fill_ansi(p: &mut BTreeMap<String, Rgba>, min_contrast: f64) {
+    let (bg, fg) = (p["bg"], p["fg"]);
+    let dark = color::luminance(bg) < color::luminance(fg);
+    let (lo, hi) = if dark { (bg, fg) } else { (fg, bg) };
+    let (lo, hi) = (color::to_oklch(lo), color::to_oklch(hi));
+    let gray = |o: color::Oklch, l: f64| {
+        color::from_oklch(color::Oklch {
+            l: l.clamp(0.0, 1.0),
+            ..o
+        })
+    };
+    let states: Vec<color::Oklch> = ["danger", "success", "warning"]
+        .iter()
+        .map(|s| color::to_oklch(p[*s]))
+        .collect();
+    let (l, ch) = (
+        states.iter().map(|o| o.l).sum::<f64>() / 3.0,
+        states.iter().map(|o| o.c).sum::<f64>() / 3.0,
+    );
+    let hue = |h: f64| {
+        color::ensure_contrast(
+            color::from_oklch(color::Oklch { l, c: ch, h }),
+            bg,
+            min_contrast,
+        )
+    };
+    let normal: [Rgba; 8] = [
+        gray(lo, lo.l + 0.10),
+        p["danger"],
+        p["success"],
+        p["warning"],
+        hue(255.0),
+        hue(330.0),
+        hue(200.0),
+        gray(hi, hi.l - 0.12),
+    ];
+    let bright = |c: Rgba| {
+        let o = color::to_oklch(c);
+        let l = if dark { o.l + 0.08 } else { o.l - 0.06 };
+        color::ensure_contrast(
+            color::from_oklch(color::Oklch {
+                l: l.clamp(0.0, 1.0),
+                ..o
+            }),
+            bg,
+            min_contrast,
+        )
+    };
+    for (i, c) in normal.iter().enumerate() {
+        p.entry(format!("ansi_{i}")).or_insert(*c);
+    }
+    let muted = p["fg_muted"];
+    p.entry("ansi_8".to_string()).or_insert(muted);
+    for i in 1..7 {
+        let c = p[&format!("ansi_{i}")];
+        p.entry(format!("ansi_{}", i + 8)).or_insert(bright(c));
+    }
+    p.entry("ansi_15".to_string()).or_insert(gray(hi, hi.l));
 }
 
 /// Palette implicite « thème réglé » : fg, bg, accent et fond du bureau
@@ -627,6 +695,55 @@ mod tests {
                 assert!(o.l > 0.35, "{slot} sur {bg:?} : presque noir ({c:?})");
             }
         }
+    }
+
+    #[test]
+    fn couleurs_ansi_dérivées_et_lisibles() {
+        // MLG-446 : 16 couleurs ANSI pour les terminaux, en clair comme en
+        // sombre ; une couleur posée par le pack l'emporte.
+        use crate::config::Rgba;
+        for (fg, bg) in [
+            (Rgba(0x1f, 0x23, 0x30, 0xff), Rgba(0xf3, 0xf4, 0xf8, 0xff)),
+            (Rgba(0xf2, 0xf4, 0xfc, 0xff), Rgba(0x17, 0x1b, 0x27, 0xff)),
+            (Rgba(0xff, 0xff, 0xff, 0xff), Rgba(0, 0, 0, 0xff)),
+        ] {
+            let r = from_adjusted(fg, bg, Rgba(0x5b, 0x5b, 0xd6, 0xff), bg);
+            let a = |i: u8| r.palette[&format!("ansi_{i}")];
+            assert_eq!(a(1), r.palette["danger"]);
+            assert_eq!(a(2), r.palette["success"]);
+            assert_eq!(a(3), r.palette["warning"]);
+            assert_eq!(a(8), r.palette["fg_muted"]);
+            for i in (1..7).chain(9..15) {
+                let ratio = color::contrast(a(i), bg);
+                assert!(ratio >= 4.5, "ansi_{i} sur {bg:?} : {ratio:.2}");
+                assert!(color::to_oklch(a(i)).c > 0.05, "ansi_{i} sans couleur");
+            }
+            for (i, teinte) in [(4, 255.0), (5, 330.0), (6, 200.0)] {
+                let o = color::to_oklch(a(i));
+                let écart = ((o.h - teinte + 180.0).rem_euclid(360.0) - 180.0).abs();
+                assert!(écart < 30.0, "ansi_{i} : teinte {:.0}", o.h);
+            }
+            // Noir le plus sombre, blanc le plus clair, gris entre les deux.
+            let l = |i: u8| color::luminance(a(i));
+            assert!(l(0) < l(8) && l(8) < l(7) && l(7) < l(15), "gris de {bg:?}");
+        }
+        let mut p = BTreeMap::new();
+        for (k, c) in [
+            ("fg", Rgba(255, 255, 255, 255)),
+            ("bg", Rgba(0, 0, 0, 255)),
+            ("accent", Rgba(0, 0, 255, 255)),
+        ] {
+            p.insert(k.to_string(), c);
+        }
+        p.insert("ansi_4".to_string(), Rgba(1, 2, 3, 255));
+        fill_derived(&mut p, &design::Contrast::default());
+        assert_eq!(p["ansi_4"], Rgba(1, 2, 3, 255));
+        assert_eq!(
+            (0..16)
+                .filter(|i| p.contains_key(&format!("ansi_{i}")))
+                .count(),
+            16
+        );
     }
 
     #[test]

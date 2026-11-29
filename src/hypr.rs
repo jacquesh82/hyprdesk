@@ -824,6 +824,8 @@ pub fn build_keys_lua(
         ),
         // Les fichiers (MLG-441) : HyprFiles, sinon le gestionnaire choisi.
         ("files", &keys.files, "files", "fichiers"),
+        // Le terminal (MLG-454) : celui choisi dans Réglages → Applications.
+        ("terminal", &keys.terminal, "term", "terminal"),
         ("assistant", &keys.assistant, "assistant", "LYRA"),
         // Un raccourci par surface du shell (HIG ENT-02) : barre, dock,
         // centre de notifications, volet des Réglages.
@@ -986,6 +988,8 @@ pub fn build_keys_lua(
         ),
         // Les fichiers (MLG-441) : HyprFiles, sinon le gestionnaire choisi.
         ("files", &keys.files, "files", "fichiers"),
+        // Le terminal (MLG-454) : celui choisi dans Réglages → Applications.
+        ("terminal", &keys.terminal, "term", "terminal"),
         ("assistant", &keys.assistant, "assistant", "LYRA"),
         // Le clavier va à chaque surface, bureau affiché aussi (HIG ENT-02).
         (
@@ -3295,6 +3299,16 @@ mod tests {
         k.custom[0].off = true;
         let lua = build_keys_lua(&k, &[], "/bin/hyprdesk", &Default::default(), "SUPER");
         assert!(!lua.contains("launch 'org.mozilla.firefox'"), "{lua}");
+    }
+
+    #[test]
+    fn raccourci_du_terminal() {
+        // MLG-454 : SUPER + Return lance `hyprdesk term`, hors submap et dedans.
+        let k = crate::config::Keys::default();
+        let lua = build_keys_lua(&k, &[], "/bin/hyprdesk", &Default::default(), "SUPER");
+        let (main, submap) = lua.split_once("hl.define_submap").unwrap();
+        let bind = r#"hl.bind("SUPER + Return", hl.dsp.exec_cmd("'/bin/hyprdesk' term"), { description = "hyprdesk : terminal" })"#;
+        assert!(main.contains(bind) && submap.contains(bind), "{lua}");
     }
 
     #[test]

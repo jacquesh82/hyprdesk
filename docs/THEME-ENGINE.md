@@ -264,6 +264,7 @@ Slots internes OKLCH ; entrées manifestes acceptées en `#rrggbb`, `#rrggbbaa`,
 | `background` | `bg` assombri de 4 % | fond du bureau sans image |
 | `action` / `action_fg` | `accent` / encre de contraste maximal | commandes (bouton principal, thème iced `primary`) |
 | `selection` / `selection_fg` | `accent` / encre de contraste maximal | résultat, tuile ou entrée choisis |
+| `ansi_0` … `ansi_15` | rouge, vert, jaune = `danger`, `success`, `warning` ; bleu, magenta, cyan : teintes OKLCH 255°, 330°, 200° à la luminosité et la saturation des états ; `ansi_0`/`ansi_7`/`ansi_15` pris entre texte et fond, `ansi_8` = `fg_muted` ; clairs (9–14) +8 % de luminosité en sombre, −6 % en clair ; couleurs vives lisibles sur `bg` | 16 couleurs des terminaux (MLG-446) |
 
 Règle de résolution d'un slot : surcharge de variante > palette du pack > chaîne d'héritage (le plus proche d'abord) > défaut dérivé. Un slot requis absent partout : erreur de résolution explicite (`resolve` échoue, jamais de valeur inventée).
 

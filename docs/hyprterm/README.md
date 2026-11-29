@@ -1,0 +1,76 @@
+# HyprTerm
+
+Terminal de hyprdesk : moteur porté de [kitty](https://sw.kovidgoyal.net/kitty/)
+(`crates/hyprterm-vt`), application à la manière de gnome-terminal
+(`crates/hyprdesk-term`). Il marche seul, sur n'importe quel bureau Wayland, et
+suit le thème de hyprdesk quand celui-ci est là.
+
+```
+hyprterm                         une fenêtre, le shell de l'utilisateur
+hyprterm -d ~/projet             dans ce dossier
+hyprterm -e htop                 ce programme au lieu du shell (--hold : garder la fenêtre)
+hyprterm --tab                   un onglet dans la dernière fenêtre
+hyprterm --standalone            un processus à part
+```
+
+## Un serveur pour toutes les fenêtres
+
+Le premier HyprTerm devient le serveur (`$XDG_RUNTIME_DIR/hyprterm/control.sock`,
+dossier privé, pair vérifié). Les lancements suivants lui passent leur ligne de
+commande, leur dossier et leur environnement, puis s'arrêtent : la fenêtre
+s'ouvre en quelques dizaines de millisecondes, sans recharger les polices.
+`--standalone` lance un processus à part.
+
+## Onglets et panneaux
+
+Les onglets tiennent lieu de barre de titre : glisser un onglet le déplace,
+le tirer hors de la barre le détache dans une nouvelle fenêtre, clic du milieu
+le ferme, clic droit ouvre son menu (déplacer, détacher, envoyer dans une autre
+fenêtre). Un point signale une activité dans un onglet caché ; un point rouge,
+une sonnerie. Le vide de la barre déplace la fenêtre, un double clic l'agrandit.
+
+Un onglet se partage en panneaux (à la kitty) : séparations déplaçables à la
+souris, liseré d'accent sur le panneau qui a le clavier. Un nouveau panneau
+ou un nouvel onglet s'ouvre dans le dossier du panneau courant.
+
+Fermer un terminal où tourne encore un programme lancé depuis le shell (`vim`,
+`make`…) demande confirmation : Entrée ferme, Échap annule.
+
+Clic droit dans un terminal (quand le programme ne prend pas la souris) ou
+Maj+F10 : copier, coller, ouvrir ou copier un lien, partager, fermer.
+
+## Raccourcis
+
+Ceux de kitty (`kitty_mod` = Ctrl+Maj) et de gnome-terminal. Quand ils
+divergent, kitty l'emporte pour les panneaux et les onglets, gnome-terminal
+pour ce que kitty n'a pas. Les chiffres et les crochets se lisent à leur place
+sur le clavier : Alt+1 est la touche « & » d'un clavier AZERTY.
+
+| Raccourci | Action | Origine |
+|---|---|---|
+| Ctrl+Maj+T | Nouvel onglet | les deux |
+| Ctrl+Maj+N | Nouvelle fenêtre | les deux |
+| Ctrl+Maj+Entrée | Nouveau panneau (côte à côte ou dessous, selon la place) | kitty |
+| Ctrl+Maj+W | Fermer le panneau (l'onglet s'il est seul) | kitty |
+| Ctrl+Maj+Q | Fermer l'onglet | kitty |
+| Ctrl+PgSuiv, Ctrl+Tab, Ctrl+Maj+→ | Onglet suivant | gnome-terminal, kitty |
+| Ctrl+PgPréc, Ctrl+Maj+Tab, Ctrl+Maj+← | Onglet précédent | gnome-terminal, kitty |
+| Alt+1 … Alt+9 | Onglet 1 à 9 | gnome-terminal |
+| Ctrl+Maj+PgSuiv, Ctrl+Maj+. | Déplacer l'onglet à droite | gnome-terminal, kitty |
+| Ctrl+Maj+PgPréc, Ctrl+Maj+, | Déplacer l'onglet à gauche | gnome-terminal, kitty |
+| Ctrl+Maj+] / Ctrl+Maj+[ | Panneau suivant / précédent | kitty |
+| Ctrl+Maj+1 … 9 | Panneau 1 à 9 | kitty |
+| Ctrl+Maj+L | Agrandir le panneau à tout l'onglet, ou rétablir | kitty (disposition « stack ») |
+| Ctrl+Maj+C / Ctrl+Maj+V | Copier / coller | les deux |
+| Maj+Inser, clic du milieu | Coller la sélection primaire | xterm |
+| Ctrl+Maj+↑ / ↓ | Défiler d'une ligne | kitty |
+| Maj+PgPréc / PgSuiv | Défiler d'une page | les deux |
+| Maj+Début / Fin, Ctrl+Maj+Début / Fin | Haut / bas de l'historique | kitty |
+| Ctrl++ / Ctrl+- / Ctrl+0 | Texte plus grand, plus petit, normal | gnome-terminal |
+| Ctrl+Maj+= / Ctrl+Maj+- / Ctrl+Maj+Retour arrière | Idem | kitty |
+| F11, Ctrl+Maj+F11 | Plein écran | gnome-terminal, kitty |
+| Ctrl+Maj+F10 | Agrandir la fenêtre | kitty |
+| Maj+F10, touche Menu | Menu contextuel | gnome-terminal |
+| Ctrl+clic | Ouvrir le lien | les deux |
+
+Les profils (MLG-453) les rendront réglables.

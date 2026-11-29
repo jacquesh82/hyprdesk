@@ -133,6 +133,14 @@ pub fn owned_keys(keys: &crate::config::Keys) -> Vec<Owned> {
             does: "ouvre hyprdesk-scout",
         });
     }
+    if !keys.terminal.trim().is_empty() {
+        v.push(Owned {
+            key: "keys.terminal",
+            label: crate::keymap::TERMINAL_LABEL,
+            combo: keys.terminal.trim().to_string(),
+            does: "ouvre le terminal choisi (hyprdesk term)",
+        });
+    }
     v
 }
 
@@ -961,7 +969,20 @@ end)
             b.file = "binds.lua".into();
             b
         }));
-        let owned = owned_keys(&crate::config::Keys::default());
+        // Avec le terminal (MLG-454), la ligne SUPER + Return double aussi.
+        let all = owned_keys(&crate::config::Keys::default());
+        assert_eq!(all.len(), 2);
+        let both = hyprdesk_doubles(&source, &all, |f: &str| {
+            (f == "binds.lua").then(|| binds.to_string())
+        });
+        let mut lines: Vec<_> = both.iter().filter_map(|f| f.line).collect();
+        lines.sort();
+        assert_eq!(lines, [2, 3]);
+        let keys = crate::config::Keys {
+            terminal: String::new(),
+            ..Default::default()
+        };
+        let owned = owned_keys(&keys);
         assert_eq!(owned.len(), 1);
         let read = |f: &str| (f == "binds.lua").then(|| binds.to_string());
         let f = hyprdesk_doubles(&source, &owned, read);
@@ -998,6 +1019,7 @@ end)
         // Raccourci coupé : rien à défendre.
         let mut k = crate::config::Keys::default();
         k.files.clear();
+        k.terminal.clear();
         assert!(owned_keys(&k).is_empty());
     }
 

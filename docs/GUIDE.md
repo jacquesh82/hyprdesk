@@ -471,6 +471,13 @@ file manager chosen in **Settings → Applications** opens instead, and
 as a duplicate, and `hyprdesk hyprland-fix binds.lua:<line>` comments the
 line out.
 
+**Open a terminal.** `SUPER + Return` opens the terminal chosen in
+**Settings → Applications** (`hyprdesk term` on the command line): HyprTerm,
+hyprdesk's terminal, is listed there once installed, next to kitty or foot.
+The shortcut is set in **Settings → Shortcuts** (`keys.terminal`, `none`
+turns it off); a line of `hyprland.lua` already on `SUPER + Return` is
+reported by `hyprdesk hyprland-check`, as for `SUPER + E`.
+
 **Adding your own shortcuts.** At the top of **Settings → Shortcuts**, the
 **Add a shortcut** button (the Settings search finds it too) first captures
 the key combination, then asks what it does: open an application (searched by
