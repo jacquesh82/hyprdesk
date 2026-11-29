@@ -265,6 +265,8 @@ overrides:
       - curl
       - libsecret-tools
       - kitty
+      - gvfs-backends
+      - sshfs
   rpm:
     depends:
       - "glibc >= @GLIBC@"
@@ -337,6 +339,10 @@ overrides:
       - curl
       - libsecret
       - kitty
+      - gvfs-smb
+      - gvfs-nfs
+      - gvfs
+      - fuse-sshfs
   archlinux:
     # Sous Arch, fc-cache est lancé par le hook de fontconfig : pas de
     # postinstall qui le refasse (Arch package guidelines).
@@ -413,4 +419,8 @@ overrides:
       - "git: plugins depuis un dépôt git"
       - "curl: widget météo d'exemple (hyprdesk.lua)"
       - "kitty: thème des applications (terminal)"
+      - "gvfs-smb: greffon SMB de HyprFiles"
+      - "gvfs-nfs: greffon NFS de HyprFiles"
+      - "gvfs-dnssd: greffon WebDAV de HyprFiles"
+      - "sshfs: greffon SSHFS de HyprFiles"
       - "wayle: notifications par wayle (sans lui, hyprdesk les affiche)"

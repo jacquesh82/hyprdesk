@@ -87,4 +87,8 @@ xdg-desktop-portal-kde	suggéré	-	xdg-desktop-portal-kde	xdg-desktop-portal-kde
 unzip	suggéré	-	unzip	unzip	unzip	unzip	Thèmes au format .zip	.zip themes
 git	suggéré	-	git	git	git	git	Plugins depuis un dépôt git	Plugins from a git repository
 kitty	suggéré	-	kitty	kitty	kitty	kitty	Thème des applications (terminal)	Application theme (terminal)
+gvfs-smb	suggéré	-	gvfs-smb	gvfs-backends	gvfs-smb	gvfs-backends	HyprFiles : greffon SMB (partages Windows)	HyprFiles SMB plugin (Windows shares)
+gvfs-nfs	suggéré	-	gvfs-nfs	gvfs-backends	gvfs-nfs	gvfs-backends	HyprFiles : greffon NFS	HyprFiles NFS plugin
+gvfs-dnssd	suggéré	-	gvfs-dnssd	gvfs-backends	gvfs	gvfs-backends	HyprFiles : greffon WebDAV (découverte DNS-SD)	HyprFiles WebDAV plugin (DNS-SD discovery)
+sshfs	suggéré	-	sshfs	sshfs	fuse-sshfs	sshfs	HyprFiles : greffon SSHFS	HyprFiles SSHFS plugin
 mesa-vulkan-drivers	suggéré	-	-	mesa-vulkan-drivers	mesa-vulkan-drivers	-	Pilote Vulkan de Mesa (rendu de l'interface)	Mesa Vulkan driver (interface rendering)
