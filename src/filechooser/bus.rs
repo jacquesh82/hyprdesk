@@ -233,10 +233,6 @@ fn reply_of(a: Answer, asked_choices: &[Choice], asked_filters: &[Filter]) -> Re
 /// L'implémentation servie.
 pub struct Chooser {
     broker: Broker,
-    /// Le socle : chaque appel passe tel quel à ce nom (la carte du démon,
-    /// [`UI_BUS_NAME`](super::UI_BUS_NAME)), à gtk s'il ne répond pas.
-    /// `None` : le démon, qui montre la carte.
-    via: Option<&'static str>,
 }
 
 impl Chooser {
@@ -266,36 +262,20 @@ impl Chooser {
         // `Close`, ou le départ de l'application du bus : la demande finit.
         let close_rx = abandon(conn, &handle.as_ref(), close_rx);
         let args = (app_id.as_str(), parent_window.as_str(), title.as_str());
-        let reply = match self.via {
-            Some(via) => {
-                forward(
+        let mut req = Request::parse(method, &app_id, &parent_window, &title, &options);
+        req.caller = crate::portal_socle::appelant(handle.as_str());
+        let reply = match self.broker.ask(req, close_rx).await {
+            Outcome::Done(r) => r,
+            Outcome::Relay(close) => {
+                relay(
                     conn,
-                    via,
                     method,
                     handle.as_ref(),
                     args,
                     &options,
-                    fermeture(close_rx),
+                    fermeture(close),
                 )
                 .await
-            }
-            None => {
-                let mut req = Request::parse(method, &app_id, &parent_window, &title, &options);
-                req.caller = crate::portal_socle::appelant(handle.as_str());
-                match self.broker.ask(req, close_rx).await {
-                    Outcome::Done(r) => r,
-                    Outcome::Relay(close) => {
-                        relay(
-                            conn,
-                            method,
-                            handle.as_ref(),
-                            args,
-                            &options,
-                            fermeture(close),
-                        )
-                        .await
-                    }
-                }
             }
         };
         crate::portal_socle::retirer_request(server, &handle.as_ref()).await;
@@ -446,72 +426,6 @@ async fn relay(
     }
 }
 
-/// Le socle passe l'appel à la carte du démon (`via`), qui répond, ou
-/// relaie elle-même à gtk si elle ne s'ouvre pas ; démon absent (arrêté,
-/// en redémarrage) : l'appel part à gtk — le dialogue de GTK plutôt
-/// qu'aucun.
-async fn forward(
-    conn: &zbus::Connection,
-    via: &str,
-    method: Method,
-    handle: ObjectPath<'_>,
-    args: (&str, &str, &str),
-    options: &HashMap<String, OwnedValue>,
-    mut close: Fermeture,
-) -> Reply {
-    match call_impl(conn, via, method, &handle, args, options, &mut close).await {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::info!("dialogue de fichiers : carte du démon absente ({e}) : relais à gtk");
-            relay(conn, method, handle, args, options, close).await
-        }
-    }
-}
-
-/// Prend `name` sans drapeau : primaire, ou en file derrière son teneur
-/// actuel (repris quand il le rend), jamais pris de force — la même prise
-/// que celle du socle (`portal_socle::prendre_le_nom`), pour un autre nom.
-async fn request_name(
-    conn: &zbus::Connection,
-    name: &str,
-) -> zbus::Result<zbus::fdo::RequestNameReply> {
-    conn.call_method(
-        Some("org.freedesktop.DBus"),
-        "/org/freedesktop/DBus",
-        Some("org.freedesktop.DBus"),
-        "RequestName",
-        &(name, 0u32),
-    )
-    .await?
-    .body()
-    .deserialize::<zbus::fdo::RequestNameReply>()
-}
-
-/// Publie l'implémentation sur `conn` et prend `name` ([`BUS_NAME`](super::BUS_NAME) pour le
-/// socle, [`UI_BUS_NAME`](super::UI_BUS_NAME) pour la carte du démon), ou se met en file ;
-/// `Ok(false)` si le nom est refusé.
-pub async fn start(
-    conn: &zbus::Connection,
-    ui: Option<mpsc::UnboundedSender<Event>>,
-    name: &str,
-) -> zbus::Result<bool> {
-    let chooser = Chooser {
-        broker: Broker::new(ui),
-        via: None,
-    };
-    conn.object_server().at(OBJECT_PATH, chooser).await?;
-    use zbus::fdo::RequestNameReply;
-    match request_name(conn, name).await? {
-        RequestNameReply::PrimaryOwner
-        | RequestNameReply::AlreadyOwner
-        | RequestNameReply::InQueue => Ok(true),
-        _ => {
-            let _ = conn.object_server().remove::<Chooser, _>(OBJECT_PATH).await;
-            Ok(false)
-        }
-    }
-}
-
 /// Le socle `hyprdesk-portal` sert le dialogue sous le nom du backend
 /// (qu'il prend lui-même) : chaque demande va à `ui`, l'hôte du dialogue du
 /// socle (`portal_fichiers`, MLG-462), et à gtk si la carte ne s'ouvre pas.
@@ -521,7 +435,6 @@ pub async fn servir_au_socle(
 ) -> zbus::Result<()> {
     let chooser = Chooser {
         broker: Broker::new(Some(ui)),
-        via: None,
     };
     conn.object_server().at(OBJECT_PATH, chooser).await?;
     Ok(())
@@ -709,7 +622,11 @@ mod tests {
         // Le service, sur sa connexion ; une carte qui choisit `/x`.
         let svc = zbus::Connection::session().await.unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel();
-        assert!(start(&svc, Some(tx), BUS_NAME).await.unwrap());
+        servir_au_socle(&svc, tx).await.unwrap();
+        assert_eq!(
+            crate::portal_socle::prendre_le_nom(&svc).await.unwrap(),
+            zbus::fdo::RequestNameReply::PrimaryOwner
+        );
         tokio::spawn(async move {
             while let Some(ev) = rx.recv().await {
                 if let Event::Ask { reply, req, .. } = ev {

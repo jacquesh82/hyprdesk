@@ -18,8 +18,8 @@
 //! [`dbus_service`]).
 //!
 //! Le service D-Bus est dans [`bus`] (tenu par le socle `hyprdesk-portal`,
-//! MLG-384) ; la carte, dans `ui/filechooser.rs`, servie par le démon
-//! sous [`UI_BUS_NAME`].
+//! MLG-384) ; la carte, dans `ui/filechooser.rs`, montrée par le socle
+//! lui-même (`portal_fichiers`, MLG-462).
 
 pub mod bus;
 
@@ -31,10 +31,6 @@ use zbus::zvariant::{OwnedValue, Value};
 
 /// Nom de l'implémentation de hyprdesk sur le bus de session.
 pub const BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.hyprdesk";
-/// Nom privé du démon de hyprdesk, qui montre la carte : le socle lui
-/// confie les demandes, qu'il relaie à gtk s'il ne répond pas. Même objet
-/// et même interface que [`BUS_NAME`] (l'appel passe tel quel).
-pub const UI_BUS_NAME: &str = "today.mindlog.hyprdesk.FileChooser";
 /// Chemin de l'objet servi (celui que le portail appelle).
 pub const OBJECT_PATH: &str = "/org/freedesktop/portal/desktop";
 /// Valeur de `file_dialog` et nom du fichier `<id>.portal`.

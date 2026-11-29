@@ -310,7 +310,9 @@ impl Hôte {
             return Task::none();
         };
         let titre = fc::window_title(&f.req);
-        std::thread::spawn(move || crate::portal_fenetre::focaliser(&titre));
+        if !cfg!(test) {
+            std::thread::spawn(move || crate::portal_fenetre::focaliser(&titre));
+        }
         iced::widget::operation::focus(fc::INPUT_ID)
     }
 
@@ -366,7 +368,10 @@ impl Hôte {
             return t;
         }
         self.repos_prévu = true;
-        Task::batch([t, Task::perform(tokio::time::sleep(REPOS), |_| MF::Repos)])
+        Task::batch([
+            t,
+            Task::perform(async { tokio::time::sleep(REPOS).await }, |()| MF::Repos),
+        ])
     }
 
     fn étape(&mut self, m: MF) -> Task<MF> {
@@ -553,4 +558,704 @@ fn lancer() -> Result<(), iced_layershell::Error> {
         ..Default::default()
     })
     .run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// Un hôte sans fenêtre ni bus : la configuration par défaut, le thème
+    /// iced sombre, une échelle de 1.
+    fn hôte() -> Hôte {
+        Hôte {
+            dialogue: Dialogue::default(),
+            ql: None,
+            look: ApparenceSocle::de_config(crate::config::Config::default()),
+            thème: iced::Theme::Dark,
+            apps: Arc::default(),
+            tailles: HashMap::new(),
+            mods: Modifiers::default(),
+            échelle: 1.0,
+            rendu: false,
+            repos_prévu: false,
+            flux_fini: false,
+        }
+    }
+
+    /// Le panneau d'aperçu est-il montré (voulu, fenêtre assez large) ?
+    fn panneau_montré(h: &Hôte) -> bool {
+        h.dialogue
+            .carte
+            .as_ref()
+            .is_some_and(|f| fc::panel_shown(f.panel.wanted, h.largeur()))
+    }
+
+    /// MLG-380 : une demande du portail ouvre la carte (et le dit au
+    /// service) ; une seconde, d'une autre application, passe à la suite
+    /// (MLG-424) ; Entrée entre dans un dossier puis choisit un fichier, la frappe
+    /// choisit la ligne ; l'enregistrement demande avant d'écraser, Échap
+    /// revient puis annule ; `Close` du service ferme sans réponse.
+    #[test]
+    fn dialogue_de_fichiers() {
+        use crate::filechooser::bus::{Answer, Event, Responder};
+        use crate::filechooser::{Method, Request};
+        use crate::ui::filechooser::{FcMsg, Location};
+        use tokio::sync::oneshot::error::TryRecvError;
+        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sous")).unwrap();
+        std::fs::write(dir.join("sous/b.txt"), "b").unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        let req = |method, name: Option<&str>| {
+            let mut r = Request::parse(method, "app", "", "Titre", &HashMap::new());
+            r.current_folder = Some(dir.clone());
+            r.current_name = name.map(String::from);
+            Box::new(r)
+        };
+        let mut app = hôte();
+        let named = |n| iced::keyboard::Key::Named(n);
+        use iced::keyboard::key::Named;
+        let listed = |app: &mut Hôte, d: &std::path::Path| {
+            let l = fc::list(&Location::Dir(d.to_path_buf()));
+            let _ = app.update(MF::Fc(FcMsg::Listed(Box::new(l))));
+        };
+        let ask = |app: &mut Hôte, id, r| {
+            let (reply, shown, answer) = Responder::channel();
+            let _ = app.update(MF::Fc(FcMsg::Bus(Event::Ask { id, req: r, reply })));
+            (shown, answer)
+        };
+
+        // Ouvrir.
+        let (mut shown, mut answer) = ask(&mut app, 1, req(Method::Open, None));
+        assert!(shown.try_recv().is_ok(), "la carte se dit ouverte");
+        let win = app.dialogue.carte.as_ref().unwrap().win;
+        // Une autre application pendant la carte : à la suite, gardée par
+        // hyprdesk (dite ouverte au service, pas relayée à gtk ; MLG-424).
+        let mut autre = req(Method::Open, None);
+        autre.app_id = "autre".into();
+        let (mut shown2, mut answer2) = ask(&mut app, 2, autre);
+        assert!(shown2.try_recv().is_ok(), "gardée par hyprdesk");
+        assert_eq!(app.dialogue.carte.as_ref().unwrap().id, 1);
+        assert_eq!(app.dialogue.file.len(), 1);
+        listed(&mut app, &dir);
+        let names = |app: &Hôte| -> Vec<String> {
+            let f = app.dialogue.carte.as_ref().unwrap();
+            f.shown().iter().map(|e| e.name.clone()).collect()
+        };
+        assert_eq!(names(&app), ["sous", "a.txt"]);
+        let _ = app.update(MF::Fc(FcMsg::Field("a".into())));
+        assert_eq!(app.dialogue.carte.as_ref().unwrap().cursor, Some(1));
+        let _ = app.update(MF::Touche(win, named(Named::ArrowUp)));
+        assert_eq!(app.dialogue.carte.as_ref().unwrap().cursor, Some(0));
+        let _ = app.update(MF::Touche(win, named(Named::Enter)));
+        assert_eq!(
+            app.dialogue.carte.as_ref().unwrap().at,
+            Location::Dir(dir.join("sous"))
+        );
+        listed(&mut app, &dir.join("sous"));
+        let _ = app.update(MF::Touche(win, named(Named::ArrowDown)));
+        let _ = app.update(MF::Touche(win, named(Named::Enter)));
+        match answer.try_recv() {
+            Ok(Answer::Chosen { paths, .. }) => assert_eq!(paths, vec![dir.join("sous/b.txt")]),
+            other => panic!("{other:?}"),
+        }
+        // La demande en attente s'ouvre alors ; Échap l'annule.
+        assert_eq!(app.dialogue.carte.as_ref().map(|f| f.id), Some(2));
+        assert!(app.dialogue.file.is_empty());
+        let win = app.dialogue.carte.as_ref().unwrap().win;
+        let _ = app.update(MF::Touche(win, named(Named::Escape)));
+        assert!(app.dialogue.carte.is_none());
+        assert!(matches!(answer2.try_recv(), Ok(Answer::Cancelled)));
+
+        // Enregistrer sur un fichier qui existe : confirmation d'abord.
+        let (_s, mut answer) = ask(&mut app, 3, req(Method::Save, Some("a.txt")));
+        let win = app.dialogue.carte.as_ref().unwrap().win;
+        listed(&mut app, &dir);
+        assert_eq!(app.dialogue.carte.as_ref().unwrap().cursor, Some(1));
+        let _ = app.update(MF::Touche(win, named(Named::Enter)));
+        assert!(app.dialogue.carte.as_ref().unwrap().confirm.is_some());
+        let _ = app.update(MF::Touche(win, named(Named::Escape)));
+        assert!(
+            app.dialogue
+                .carte
+                .as_ref()
+                .is_some_and(|f| f.confirm.is_none())
+        );
+        // Un nom vide est refusé, la carte le dit.
+        let _ = app.update(MF::Fc(FcMsg::Field(" ".into())));
+        let _ = app.update(MF::Touche(win, named(Named::Enter)));
+        assert!(app.dialogue.carte.as_ref().unwrap().notice.is_some());
+        let _ = app.update(MF::Fc(FcMsg::Field("a.txt".into())));
+        let _ = app.update(MF::Touche(win, named(Named::Enter)));
+        let _ = app.update(MF::Touche(win, named(Named::Enter)));
+        match answer.try_recv() {
+            Ok(Answer::Chosen { paths, .. }) => assert_eq!(paths, vec![dir.join("a.txt")]),
+            other => panic!("{other:?}"),
+        }
+
+        // Un nom neuf part aussitôt ; Échap annule.
+        let (_s, mut answer) = ask(&mut app, 4, req(Method::Save, Some("neuf.txt")));
+        listed(&mut app, &dir);
+        let _ = app.update(MF::Fc(FcMsg::Accept));
+        match answer.try_recv() {
+            Ok(Answer::Chosen { paths, .. }) => assert_eq!(paths, vec![dir.join("neuf.txt")]),
+            other => panic!("{other:?}"),
+        }
+        let (_s, mut answer) = ask(&mut app, 5, req(Method::Open, None));
+        let win = app.dialogue.carte.as_ref().unwrap().win;
+        let _ = app.update(MF::Touche(win, named(Named::Escape)));
+        assert!(matches!(answer.try_recv(), Ok(Answer::Cancelled)));
+
+        // Espace dans le champ vide : le Coup d'œil, sur la ligne choisie ;
+        // le champ reprend le clavier à sa fermeture. Ctrl + F cherche dans
+        // l'index, Échap en revient.
+        let (_s, mut answer) = ask(&mut app, 8, req(Method::Open, None));
+        let win = app.dialogue.carte.as_ref().unwrap().win;
+        listed(&mut app, &dir);
+        let _ = app.update(MF::Touche(win, named(Named::ArrowDown)));
+        let _ = app.update(MF::Touche(win, named(Named::ArrowDown)));
+        // Le champ focalisé reçoit l'espace et la fenêtre la touche : il ne
+        // la garde pas, la touche ouvre le Coup d'œil (MLG-434).
+        let _ = app.update(MF::Fc(FcMsg::Field(" ".into())));
+        assert_eq!(app.dialogue.carte.as_ref().unwrap().field, "");
+        let _ = app.update(MF::Touche(win, named(Named::Space)));
+        assert_eq!(
+            app.ql.as_ref().map(|q| (q.paths.len(), q.index)),
+            Some((2, 1))
+        );
+        let _ = app.ql_fermer();
+        assert!(app.dialogue.carte.is_some());
+        // Après un clic sur une ligne, le champ n'a plus le focus : la
+        // touche seule suffit (signalé par Jacques, MLG-434).
+        let _ = app.update(MF::Touche(win, named(Named::Space)));
+        assert_eq!(
+            app.ql.as_ref().map(|q| (q.paths.len(), q.index)),
+            Some((2, 1))
+        );
+        // Le Coup d'œil est une fenêtre (MLG-435) : le dialogue peut
+        // reprendre le clavier ; ses flèches font suivre la même fenêtre,
+        // son Espace la referme.
+        let ql = app.ql.as_ref().map(|q| (q.win, q.fenetre)).unwrap();
+        assert!(ql.1);
+        let _ = app.update(MF::Touche(win, named(Named::ArrowUp)));
+        assert_eq!(app.ql.as_ref().map(|q| (q.win, q.index)), Some((ql.0, 0)));
+        let _ = app.update(MF::Touche(win, named(Named::Space)));
+        assert!(app.ql.is_none());
+        let _ = app.update(MF::Touche(win, named(Named::ArrowDown)));
+        let _ = app.update(MF::Touche(win, named(Named::Space)));
+        assert_eq!(app.ql.as_ref().map(|q| q.index), Some(1));
+        // Fermée par Hyprland : l'état suit.
+        let ql = app.ql.as_ref().map(|q| q.win).unwrap();
+        let _ = app.update(MF::Fermée(ql));
+        assert!(app.ql.is_none());
+        let _ = app.update(MF::Touche(win, named(Named::Space)));
+        let _ = app.ql_fermer();
+        // Un nom tapé : Espace s'écrit, pas de Coup d'œil.
+        let _ = app.update(MF::Fc(FcMsg::Field("zz".into())));
+        let _ = app.update(MF::Touche(win, named(Named::Space)));
+        assert!(app.ql.is_none());
+        let _ = app.update(MF::Fc(FcMsg::Field(String::new())));
+        let _ = app.update(MF::Mods(iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(MF::Touche(win, iced::keyboard::Key::Character("f".into())));
+        let _ = app.update(MF::Mods(iced::keyboard::Modifiers::default()));
+        assert_eq!(
+            app.dialogue.carte.as_ref().unwrap().at,
+            Location::Search(String::new())
+        );
+        let _ = app.update(MF::Fc(FcMsg::Field("b.t".into())));
+        let at = Location::Search("b.t".into());
+        assert_eq!(app.dialogue.carte.as_ref().unwrap().at, at);
+        let hit = crate::fileindex::index::Hit {
+            path: dir.join("sous/b.txt").display().to_string(),
+            name: "b.txt".into(),
+            kind: crate::fileindex::index::KIND_FILE,
+            size: 1,
+            mtime: 0,
+            fs: "ext4".into(),
+        };
+        let l = fc::Listing {
+            at,
+            entries: fc::entries_of_hits("b.t", &[hit]),
+            error: None,
+        };
+        let _ = app.update(MF::Fc(FcMsg::Listed(Box::new(l))));
+        assert_eq!(app.dialogue.carte.as_ref().unwrap().cursor, Some(0));
+        let _ = app.update(MF::Touche(win, named(Named::Escape)));
+        assert_eq!(
+            app.dialogue.carte.as_ref().unwrap().at,
+            Location::Dir(dir.clone())
+        );
+        let _ = app.update(MF::Touche(win, named(Named::Escape)));
+        assert!(matches!(answer.try_recv(), Ok(Answer::Cancelled)));
+
+        // L'application renonce : fermée sans réponse.
+        let (_s, mut answer) = ask(&mut app, 6, req(Method::Open, None));
+        let _ = app.update(MF::Fc(FcMsg::Bus(Event::Close { id: 7 })));
+        assert!(app.dialogue.carte.is_some());
+        let _ = app.update(MF::Fc(FcMsg::Bus(Event::Close { id: 6 })));
+        assert!(app.dialogue.carte.is_none());
+        assert!(matches!(answer.try_recv(), Err(TryRecvError::Closed)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// MLG-417 : un dossier choisi dans le dialogue de fichiers montre son
+    /// occupation dans le panneau : calculée faute de cache (un calcul à la
+    /// fois, résultat périmé ignoré), « Rafraîchir » la recalcule ; une autre
+    /// ligne l'abandonne, son résultat tardif est ignoré.
+    #[test]
+    fn dialogue_de_fichiers_panneau_occupation() {
+        use crate::filechooser::bus::{Event, Responder};
+        use crate::filechooser::{Method, Request};
+        use crate::ui::filechooser::{FcMsg, Location};
+        use std::sync::Arc;
+        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-occ-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sous")).unwrap();
+        std::fs::write(dir.join("sous/photo.png"), vec![0u8; 2048]).unwrap();
+        std::fs::write(dir.join("z.txt"), "z").unwrap();
+        let sous = dir.join("sous");
+        let mut app = hôte();
+        let mut r = Request::parse(Method::Open, "app", "", "Titre", &HashMap::new());
+        r.current_folder = Some(dir.clone());
+        let (reply, _shown, _answer) = Responder::channel();
+        let _ = app.update(MF::Fc(FcMsg::Bus(Event::Ask {
+            id: 1,
+            req: Box::new(r),
+            reply,
+        })));
+        let l = fc::list(&Location::Dir(dir.clone()));
+        let _ = app.update(MF::Fc(FcMsg::Listed(Box::new(l))));
+        let rang = |app: &Hôte, p: &std::path::Path| {
+            app.dialogue
+                .carte
+                .as_ref()
+                .unwrap()
+                .shown()
+                .iter()
+                .position(|e| e.path == p)
+                .unwrap()
+        };
+        let i = rang(&app, &sous);
+        let _ = app.update(MF::Fc(FcMsg::Click(i)));
+        let f = |app: &Hôte| {
+            app.dialogue
+                .carte
+                .as_ref()
+                .unwrap()
+                .panel
+                .occupation
+                .clone()
+        };
+        let calcul = |app: &Hôte| f(app).and_then(|o| o.calcul.en_cours).map(|r| r.numéro);
+        let n = app
+            .dialogue
+            .carte
+            .as_ref()
+            .and_then(|f| f.panel.rendus.en_cours)
+            .map(|r| r.numéro)
+            .unwrap();
+        // Rien de gardé : le calcul part dès l'aperçu lu ; un seul à la fois.
+        let c = ql::load(&sous, None, true);
+        assert!(c.gardé.is_none());
+        let _ = app.update(MF::Fc(FcMsg::PanelLoaded(n, Box::new(c))));
+        let m = calcul(&app).expect("calcul lancé");
+        assert!(f(&app).unwrap().stats.is_none());
+        assert!(app.dialogue.animé(app.largeur()));
+        let _ = app.update(MF::Fc(FcMsg::PanelRafraîchir));
+        assert_eq!(calcul(&app), Some(m));
+        // Périmé ignoré ; le bon montré, l'horloge s'arrête.
+        let st = crate::dirstats::scan(&sous, &Default::default(), &|| true).unwrap();
+        let _ = app.update(MF::Fc(FcMsg::PanelOccupation(
+            m + 3,
+            Some(Arc::new(st.clone())),
+        )));
+        assert!(f(&app).unwrap().stats.is_none());
+        let _ = app.update(MF::Fc(FcMsg::PanelOccupation(
+            m,
+            Some(Arc::new(st.clone())),
+        )));
+        assert_eq!(f(&app).unwrap().stats.as_deref(), Some(&st));
+        assert!(!app.dialogue.animé(app.largeur()));
+        // Rafraîchir : un nouveau calcul, le chiffre gardé montré en attendant.
+        let _ = app.update(MF::Fc(FcMsg::PanelRafraîchir));
+        let m2 = calcul(&app).expect("recalcul");
+        assert!(m2 > m && f(&app).unwrap().stats.is_some());
+        // Une autre ligne : l'occupation tombe, son résultat tardif aussi.
+        let j = rang(&app, &dir.join("z.txt"));
+        let _ = app.update(MF::Fc(FcMsg::Click(j)));
+        assert!(f(&app).is_none());
+        let _ = app.update(MF::Fc(FcMsg::PanelOccupation(m2, Some(Arc::new(st)))));
+        assert!(f(&app).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// MLG-415 : le panneau d'aperçu du dialogue suit la ligne choisie (au
+    /// clavier, au clic, à la frappe), avec un rendu numéroté (périmé
+    /// ignoré, fiche passé le délai) ; il se replie et se déplie par Ctrl +
+    /// Maj + P, état retenu ; la fenêtre trop étroite le replie sans changer
+    /// ce choix ; Espace ouvre toujours le Coup d'œil, la frappe reste au champ.
+    #[test]
+    fn dialogue_de_fichiers_panneau_d_apercu() {
+        use crate::filechooser::bus::{Event, Responder};
+        use crate::filechooser::{Method, Request};
+        use crate::ui::filechooser::{FcMsg, Location};
+        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-panel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "ligne un\nligne deux\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        let mut app = hôte();
+        let mut r = Request::parse(Method::Open, "app", "", "Titre", &HashMap::new());
+        r.current_folder = Some(dir.clone());
+        let (reply, _shown, _answer) = Responder::channel();
+        let _ = app.update(MF::Fc(FcMsg::Bus(Event::Ask {
+            id: 1,
+            req: Box::new(r),
+            reply,
+        })));
+        let l = fc::list(&Location::Dir(dir.clone()));
+        let _ = app.update(MF::Fc(FcMsg::Listed(Box::new(l))));
+        let win = app.dialogue.carte.as_ref().unwrap().win;
+        let panel = |app: &Hôte| {
+            let f = app.dialogue.carte.as_ref().unwrap();
+            (f.panel.wanted, f.panel.asked.clone())
+        };
+        // Déplié par défaut (visible sans réglage) ; aucune ligne : rien.
+        assert_eq!(panel(&app), (true, None));
+        assert!(panneau_montré(&app));
+        assert!(!app.dialogue.animé(app.largeur()));
+
+        // Une flèche : le rendu de la ligne commence, l'horloge tourne.
+        use iced::keyboard::key::Named;
+        let _ = app.update(MF::Touche(
+            win,
+            iced::keyboard::Key::Named(Named::ArrowDown),
+        ));
+        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
+        let n = app
+            .dialogue
+            .carte
+            .as_ref()
+            .and_then(|f| f.panel.rendus.en_cours)
+            .map(|r| r.numéro)
+            .unwrap();
+        assert!(app.dialogue.animé(app.largeur()));
+        // Un rendu périmé est ignoré ; le bon est montré.
+        let a = ql::load(&dir.join("a.txt"), None, true);
+        let _ = app.update(MF::Fc(FcMsg::PanelLoaded(n + 7, Box::new(a.clone()))));
+        assert!(app.dialogue.carte.as_ref().unwrap().panel.content.is_none());
+        let _ = app.update(MF::Fc(FcMsg::PanelLoaded(n, Box::new(a))));
+        assert!(
+            app.dialogue
+                .carte
+                .as_ref()
+                .unwrap()
+                .panel
+                .content
+                .as_ref()
+                .is_some_and(|c| c.path == dir.join("a.txt"))
+        );
+        assert!(!app.dialogue.animé(app.largeur()));
+
+        // Le clic suit aussi ; un rendu trop long laisse la fiche, avec la raison.
+        let _ = app.update(MF::Fc(FcMsg::Click(1)));
+        assert_eq!(panel(&app).1, Some(dir.join("b.txt")));
+        if let Some(r) = app
+            .dialogue
+            .carte
+            .as_mut()
+            .and_then(|f| f.panel.rendus.en_cours.as_mut())
+        {
+            r.début = Instant::now() - Duration::from_secs(120);
+        }
+        let _ = app.update(MF::Fc(FcMsg::PanelTick));
+        let c = app.dialogue.carte.as_ref().unwrap().panel.content.clone();
+        assert!(c.as_ref().is_some_and(
+            |c| c.path == dir.join("b.txt") && c.note.as_deref().is_some_and(|n| !n.is_empty())
+        ));
+        assert!(
+            app.dialogue
+                .carte
+                .as_ref()
+                .unwrap()
+                .panel
+                .rendus
+                .en_cours
+                .is_none()
+        );
+
+        // La frappe garde le champ et le panneau suit la ligne qu'elle choisit.
+        let _ = app.update(MF::Fc(FcMsg::Field("a".into())));
+        assert_eq!(app.dialogue.carte.as_ref().unwrap().field, "a");
+        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
+        let _ = app.update(MF::Fc(FcMsg::Field(String::new())));
+
+        // Espace : le Coup d'œil, sur la ligne choisie ; le panneau reste.
+        let _ = app.update(MF::Touche(win, iced::keyboard::Key::Named(Named::Space)));
+        assert!(app.ql.is_some());
+        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
+        let _ = app.ql_fermer();
+
+        // Ctrl + Maj + P replie (rendu abandonné, état retenu), puis déplie.
+        let ctrl_maj_p = |app: &mut Hôte| {
+            let _ = app.update(MF::Mods(
+                iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT,
+            ));
+            let _ = app.update(MF::Touche(win, iced::keyboard::Key::Character("P".into())));
+            let _ = app.update(MF::Mods(iced::keyboard::Modifiers::default()));
+        };
+        ctrl_maj_p(&mut app);
+        assert_eq!(panel(&app), (false, None));
+        assert!(!panneau_montré(&app));
+        assert_eq!(
+            std::fs::read_to_string(fc::panel_state_path()).unwrap(),
+            "hidden\n"
+        );
+        // Replié, il ne suit plus rien.
+        let _ = app.update(MF::Touche(
+            win,
+            iced::keyboard::Key::Named(Named::ArrowDown),
+        ));
+        assert_eq!(panel(&app).1, None);
+        ctrl_maj_p(&mut app);
+        assert_eq!(panel(&app), (true, Some(dir.join("b.txt"))));
+        assert_eq!(
+            std::fs::read_to_string(fc::panel_state_path()).unwrap(),
+            "shown\n"
+        );
+
+        // Fenêtre trop étroite : replié par elle, le choix reste ; le
+        // raccourci n'y change rien ; élargie, il reparaît.
+        let _ = app.update(MF::Taille(win, iced::Size::new(900.0, 560.0)));
+        assert!(!panneau_montré(&app));
+        ctrl_maj_p(&mut app);
+        assert!(app.dialogue.carte.as_ref().unwrap().panel.wanted);
+        let _ = app.update(MF::Touche(win, iced::keyboard::Key::Named(Named::ArrowUp)));
+        assert_eq!(panel(&app).1, Some(dir.join("b.txt")));
+        let _ = app.update(MF::Taille(win, iced::Size::new(1200.0, 560.0)));
+        assert!(panneau_montré(&app));
+        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// MLG-424 : deux demandes à la suite. Celle d'une autre application
+    /// attend (dite ouverte au service : pas de relais à gtk) ; celle de la
+    /// même application remplace la sienne (l'ancienne finit sans réponse,
+    /// « autre ») ; une demande abandonnée en attente est retirée ; la
+    /// carte abandonnée se ferme et la suivante s'ouvre, comme à la
+    /// fermeture de sa surface.
+    #[test]
+    fn dialogue_de_fichiers_a_la_suite() {
+        use crate::filechooser::bus::{Answer, Event, Responder};
+        use crate::filechooser::{Method, Request};
+        use crate::ui::filechooser::FcMsg;
+        use tokio::sync::oneshot::error::TryRecvError;
+        let req = |app: &str, caller: &str| {
+            let mut r = Request::parse(Method::Open, app, "", "Titre", &HashMap::new());
+            r.caller = Some(caller.into());
+            Box::new(r)
+        };
+        let mut app = hôte();
+        let ask = |app: &mut Hôte, id, r| {
+            let (reply, shown, answer) = Responder::channel();
+            let _ = app.update(MF::Fc(FcMsg::Bus(Event::Ask { id, req: r, reply })));
+            (shown, answer)
+        };
+        let open_id = |app: &Hôte| app.dialogue.carte.as_ref().map(|f| f.id);
+        let queued = |app: &Hôte| -> Vec<u64> { app.dialogue.file.iter().map(|p| p.id).collect() };
+
+        let (mut s1, mut a1) = ask(&mut app, 1, req("", ":1.10"));
+        assert!(s1.try_recv().is_ok());
+        // Deux autres applications : à la suite, dans l'ordre.
+        let (mut s2, mut a2) = ask(&mut app, 2, req("", ":1.20"));
+        let (mut s3, mut a3) = ask(&mut app, 3, req("", ":1.30"));
+        assert!(s2.try_recv().is_ok() && s3.try_recv().is_ok());
+        assert_eq!((open_id(&app), queued(&app)), (Some(1), vec![2, 3]));
+        // La même application que la carte : elle la remplace.
+        let win1 = app.dialogue.carte.as_ref().unwrap().win;
+        let (mut s4, mut a4) = ask(&mut app, 4, req("", ":1.10"));
+        assert!(s4.try_recv().is_ok());
+        assert_eq!((open_id(&app), queued(&app)), (Some(4), vec![2, 3]));
+        assert!(matches!(a1.try_recv(), Err(TryRecvError::Closed)));
+        assert_ne!(app.dialogue.carte.as_ref().unwrap().win, win1);
+        // La surface remplacée se ferme : rien ne change.
+        let _ = app.update(MF::Fermée(win1));
+        assert_eq!(open_id(&app), Some(4));
+        // La même application qu'une demande en attente : elle la remplace,
+        // à sa place.
+        let (_s5, mut a5) = ask(&mut app, 5, req("", ":1.20"));
+        assert_eq!(queued(&app), vec![5, 3]);
+        assert!(matches!(a2.try_recv(), Err(TryRecvError::Closed)));
+        // Une demande en attente abandonnée : retirée.
+        let _ = app.update(MF::Fc(FcMsg::Bus(Event::Close { id: 3 })));
+        assert_eq!(queued(&app), vec![5]);
+        assert!(matches!(a3.try_recv(), Err(TryRecvError::Closed)));
+        // La carte abandonnée : fermée sans réponse, la suivante s'ouvre.
+        let _ = app.update(MF::Fc(FcMsg::Bus(Event::Close { id: 4 })));
+        assert!(matches!(a4.try_recv(), Err(TryRecvError::Closed)));
+        assert_eq!((open_id(&app), queued(&app)), (Some(5), vec![]));
+        // Sa surface fermée sans réponse : annulée, plus rien n'attend.
+        let win5 = app.dialogue.carte.as_ref().unwrap().win;
+        let _ = app.update(MF::Fermée(win5));
+        assert!(matches!(a5.try_recv(), Ok(Answer::Cancelled)));
+        assert!(app.dialogue.carte.is_none());
+    }
+
+    /// MLG-414 : sans filtre de l'application, la carte offre « Tous les
+    /// fichiers » (choisi d'office) et les types ; « Images » ne montre plus
+    /// que les images (dossiers gardés), et la réponse porte ce filtre.
+    #[test]
+    fn dialogue_de_fichiers_filtre_par_type() {
+        use crate::filechooser::bus::{Answer, Event, Responder};
+        use crate::filechooser::{Method, Request};
+        use crate::ui::filechooser::{FcMsg, FilterItem, Location};
+        use iced::keyboard::key::Named;
+        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-filtre-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sous")).unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::write(dir.join("b.png"), "b").unwrap();
+        let mut r = Request::parse(Method::Open, "app", "", "Titre", &HashMap::new());
+        r.current_folder = Some(dir.clone());
+        let mut app = hôte();
+        let (reply, _shown, mut answer) = Responder::channel();
+        let _ = app.update(MF::Fc(FcMsg::Bus(Event::Ask {
+            id: 1,
+            req: Box::new(r),
+            reply,
+        })));
+        let l = fc::list(&Location::Dir(dir.clone()));
+        let _ = app.update(MF::Fc(FcMsg::Listed(Box::new(l))));
+        let names = |app: &Hôte| -> Vec<String> {
+            let f = app.dialogue.carte.as_ref().unwrap();
+            f.shown().iter().map(|e| e.name.clone()).collect()
+        };
+        let f = app.dialogue.carte.as_ref().unwrap();
+        let offered: Vec<&str> = f.filters.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(offered.len(), 6, "{offered:?}");
+        assert_eq!(offered[0], crate::i18n::tr("Tous les fichiers"));
+        assert_eq!(f.filter, Some(0));
+        let win = f.win;
+        let images = crate::i18n::tr("Images").to_string();
+        let i = offered.iter().position(|n| *n == images).unwrap();
+        assert_eq!(names(&app), ["sous", "a.txt", "b.png"]);
+        let _ = app.update(MF::Fc(FcMsg::Filter(FilterItem(i, images.clone()))));
+        assert_eq!(names(&app), ["sous", "b.png"]);
+        let down = iced::keyboard::Key::Named(Named::ArrowDown);
+        let _ = app.update(MF::Touche(win, down.clone()));
+        let _ = app.update(MF::Touche(win, down));
+        let _ = app.update(MF::Touche(win, iced::keyboard::Key::Named(Named::Enter)));
+        assert!(app.dialogue.carte.is_none());
+        match answer.try_recv() {
+            Ok(Answer::Chosen { paths, filter, .. }) => {
+                assert_eq!(paths, vec![dir.join("b.png")]);
+                assert_eq!(filter.map(|f| f.name), Some(images));
+            }
+            other => panic!("{other:?}"),
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// MLG-462 : sur un bus où aucun démon ne tourne (l'ancien nom privé de
+    /// la carte n'est tenu par personne), le FileChooser du socle répond
+    /// lui-même : la demande va à la carte du socle (`Dialogue`, dite
+    /// ouverte au service, sa fenêtre demandée), `Request.Close` la ferme et
+    /// l'application reçoit 2. Rien ne part à gtk.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn filechooser_sans_le_demon() {
+        use crate::filechooser::{BUS_NAME, OBJECT_PATH, RESPONSE_OTHER, bus::Reply};
+        use zbus::zvariant::OwnedObjectPath;
+        let socle = zbus::Connection::session().await.unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        crate::filechooser::bus::servir_au_socle(&socle, tx)
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::portal_socle::prendre_le_nom(&socle).await.unwrap(),
+            zbus::fdo::RequestNameReply::PrimaryOwner
+        );
+        let tenu: bool = socle
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "NameHasOwner",
+                &(crate::filedialog::ANCIEN_NOM_DE_LA_CARTE,),
+            )
+            .await
+            .unwrap()
+            .body()
+            .deserialize()
+            .unwrap();
+        assert!(!tenu, "aucun démon sur ce bus");
+        // L'hôte : la carte du socle, en composant, dans son fil.
+        let (ouverte_tx, mut ouverte) = mpsc::unbounded_channel();
+        let (fermée_tx, mut fermée) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            let mut d = Dialogue::default();
+            while let Some(ev) = rx.blocking_recv() {
+                let _ = d.update(FcMsg::Bus(ev), fc::Contexte::default());
+                for s in d.sorties() {
+                    if let Sortie::Ouvrir { .. } = s {
+                        let _ = ouverte_tx.send(());
+                    }
+                }
+                if d.carte.is_none() {
+                    let _ = fermée_tx.send(());
+                }
+            }
+        });
+        let portal = zbus::Connection::session().await.unwrap();
+        // Le handle nomme une application présente (le portail lui-même).
+        let nom = portal
+            .unique_name()
+            .unwrap()
+            .trim_start_matches(':')
+            .replace('.', "_");
+        let handle =
+            OwnedObjectPath::try_from(format!("/org/freedesktop/portal/desktop/request/{nom}/t"))
+                .unwrap();
+        let appel = {
+            let (portal, handle) = (portal.clone(), handle.clone());
+            tokio::spawn(async move {
+                let opts: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+                portal
+                    .call_method(
+                        Some(BUS_NAME),
+                        OBJECT_PATH,
+                        Some(crate::filedialog::FILECHOOSER),
+                        "OpenFile",
+                        &(&handle, "org.essai.App", "", "Ouvrir", opts),
+                    )
+                    .await
+                    .unwrap()
+                    .body()
+                    .deserialize::<Reply>()
+                    .unwrap()
+            })
+        };
+        let dans = Duration::from_secs(5);
+        tokio::time::timeout(dans, ouverte.recv())
+            .await
+            .expect("la carte du socle s'ouvre")
+            .unwrap();
+        portal
+            .call_method(
+                Some(BUS_NAME),
+                &handle,
+                Some("org.freedesktop.impl.portal.Request"),
+                "Close",
+                &(),
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(dans, fermée.recv())
+            .await
+            .expect("la carte se ferme")
+            .unwrap();
+        let r = tokio::time::timeout(dans, appel).await.unwrap().unwrap();
+        assert_eq!(r.0, RESPONSE_OTHER);
+    }
 }

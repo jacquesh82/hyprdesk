@@ -1480,12 +1480,16 @@ pub fn socle_responds() -> bool {
     .is_some()
 }
 
-/// La carte du dialogue de hyprdesk répond : le démon tient son nom privé
-/// (MLG-380) ; sinon le socle passe les demandes à gtk.
-pub fn carte_responds() -> bool {
+/// Le nom privé que tenait la carte du démon avant MLG-462 (le socle lui
+/// passait chaque appel). Plus rien ne le sert ; `doctor` le cherche
+/// seulement pour dire qu'un démon d'avant tourne encore.
+pub const ANCIEN_NOM_DE_LA_CARTE: &str = "today.mindlog.hyprdesk.FileChooser";
+
+/// Un démon d'avant MLG-462 tient-il encore l'ancien nom de la carte ?
+pub fn ancienne_carte_tenue() -> bool {
     busctl(&[
         "call",
-        crate::filechooser::UI_BUS_NAME,
+        ANCIEN_NOM_DE_LA_CARTE,
         "/org/freedesktop/portal/desktop",
         "org.freedesktop.DBus.Peer",
         "Ping",
@@ -1722,24 +1726,24 @@ pub fn rapport(value: &str) -> String {
             )
         )
     };
-    // La carte de hyprdesk choisie : le démon la sert-il (MLG-380) ?
+    // La carte de hyprdesk choisie : le socle la montre lui-même, sans le
+    // démon (MLG-462) ; un démon d'avant qui tient encore l'ancien nom
+    // privé est signalé (il ne sert plus rien, à redémarrer).
     if b == Some(Backend::Hyprdesk) {
-        s += &if carte_responds() {
-            format!(
-                "\n  ✓ {}",
-                crate::tr!(
-                    "carte du dialogue : le démon tient {n}",
-                    n = crate::filechooser::UI_BUS_NAME
-                )
-            )
-        } else {
-            format!(
+        s += &format!(
+            "\n  {} {}",
+            if socle_responds() { "✓" } else { "✗" },
+            crate::i18n::tr("carte du dialogue : montrée par hyprdesk-portal, sans le démon")
+        );
+        if ancienne_carte_tenue() {
+            s += &format!(
                 "\n  ✗ {}",
-                crate::i18n::tr(
-                    "carte du dialogue : le démon ne répond pas, les demandes partent à gtk"
+                crate::tr!(
+                    "carte du dialogue : un démon d'avant tient encore {n} (redémarrer hyprdesk)",
+                    n = ANCIEN_NOM_DE_LA_CARTE
                 )
-            )
-        };
+            );
+        }
     }
     s
 }

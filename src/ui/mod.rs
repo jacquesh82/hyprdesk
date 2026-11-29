@@ -41,7 +41,6 @@ mod controls;
 mod dirstats;
 mod expose;
 pub(crate) mod filechooser;
-mod filechooser_demon;
 mod focus;
 mod force_quit;
 pub mod install_wizard;
@@ -327,8 +326,6 @@ pub enum Msg {
     ForceQuit(force_quit::FqMsg),
     /// Coup d'œil sur un fichier (MLG-362).
     QuickLook(quicklook::QlMsg),
-    /// Dialogue de fichiers hyprdesk : demandes du portail et carte (MLG-380).
-    FileChooser(filechooser::FcMsg),
     /// Répétition d'Entrée maintenue : sans effet dans la boîte « Forcer à
     /// quitter », un appui ordinaire partout ailleurs.
     EnterRepeat(Id),
@@ -362,8 +359,6 @@ pub enum Msg {
     Key(Id, keyboard::Key),
     /// Une surface a perdu le clavier (le dock ouvert au clavier le rend).
     KeyboardLeft(Id),
-    /// Une surface a reçu le clavier (le dialogue de fichiers focalise son champ).
-    KeyboardEntered(Id),
     IconPress(Id, usize),
     /// Clic sur un widget, réglages ouverts : sélection et début de glissé.
     WidgetPress(Id, String),
@@ -645,9 +640,6 @@ pub struct App {
     force_quit: Option<force_quit::ForceQuit>,
     /// Coup d'œil ouvert (MLG-362).
     quicklook: Option<quicklook::QuickLook>,
-    /// Dialogue de fichiers hyprdesk : la carte ouverte (MLG-380) et les
-    /// demandes en attente derrière elle (MLG-424).
-    filechooser: filechooser::Dialogue,
     /// Écran « Espaces de travail » ouvert (organisation des fenêtres).
     overview: Option<overview::Overview>,
     /// Exposé ouvert (MLG-363).
@@ -833,11 +825,7 @@ pub fn run(config_path: PathBuf) -> Result<(), iced_layershell::Error> {
     })
     .theme(|app: &App, _| Some(app.theme.clone()))
     // Titre des fenêtres ordinaires (xdg) ; les surfaces layer-shell n'en ont pas.
-    .title(|app: &App, id| {
-        app.panorama_title(id)
-            .or_else(|| app.filechooser_title(id))
-            .or_else(|| app.quicklook_title(id))
-    })
+    .title(|app: &App, id| app.panorama_title(id).or_else(|| app.quicklook_title(id)))
     .settings(Settings {
         fonts: crate::fonts::bundled(),
         default_font: crate::fonts::DEFAULT,
@@ -1145,7 +1133,6 @@ fn listen(event: Event, _status: iced::event::Status, id: Id) -> Option<Msg> {
         Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) => Some(Msg::Key(id, key)),
         Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Msg::Modifiers(m)),
         Event::Window(iced::window::Event::Unfocused) => Some(Msg::KeyboardLeft(id)),
-        Event::Window(iced::window::Event::Focused) => Some(Msg::KeyboardEntered(id)),
         _ => None,
     }
 }
@@ -1250,7 +1237,6 @@ impl App {
             switcher: None,
             force_quit: None,
             quicklook: None,
-            filechooser: Default::default(),
             overview: None,
             expose: None,
             corners: Default::default(),
@@ -2239,7 +2225,6 @@ impl App {
             || self.switcher.is_some()
             || self.force_quit.is_some()
             || self.quicklook.is_some()
-            || self.filechooser.carte.is_some()
             || self.overview.is_some()
             || self.expose.is_some()
             || self.wizard.is_some()
@@ -2313,11 +2298,12 @@ impl App {
             && self.clients.iter().any(|c| c.workspace == m.workspace)
     }
 
-    /// Une fenêtre de hyprdesk est ouverte (dialogue de fichiers, Coup d'œil
-    /// en fenêtre, MLG-435) : un bureau levé n'y garde pas le clavier
-    /// exclusif, qui l'empêcherait d'avoir le clavier.
+    /// Une fenêtre de hyprdesk est ouverte (Coup d'œil en fenêtre, MLG-435 ;
+    /// le dialogue de fichiers est celui du socle du portail, MLG-462) : un
+    /// bureau levé n'y garde pas le clavier exclusif, qui l'empêcherait
+    /// d'avoir le clavier.
     fn own_window_open(&self) -> bool {
-        self.quicklook.as_ref().is_some_and(|q| q.fenetre) || self.filechooser.carte.is_some()
+        self.quicklook.as_ref().is_some_and(|q| q.fenetre)
     }
 
     /// Mode mémorisé d'un workspace (no-desktop par défaut).
@@ -3074,11 +3060,6 @@ impl App {
                 .quicklook
                 .as_ref()
                 .is_some_and(|q| !q.opening.done(Instant::now()))
-            // Entrée du dialogue de fichiers (MLG-380).
-            || self
-                .filechooser
-                .carte.as_ref()
-                .is_some_and(|f| !f.opening.done(Instant::now()))
             // Entrée et sortie de l'Exposé (MLG-363).
             || self.expose_animating()
     }
@@ -5581,11 +5562,9 @@ impl App {
             Msg::Switcher(m) => self.switcher_update(m),
             Msg::ForceQuit(m) => self.force_quit_update(m),
             Msg::QuickLook(m) => self.quicklook_update(m),
-            Msg::FileChooser(m) => self.filechooser_update(m),
             Msg::EnterRepeat(id) => {
                 if self.force_quit.as_ref().is_some_and(|f| f.win == id)
                     || self.quicklook.as_ref().is_some_and(|q| q.win == id)
-                    || self.filechooser.carte.as_ref().is_some_and(|f| f.win == id)
                 {
                     Task::none()
                 } else {
@@ -6312,9 +6291,6 @@ impl App {
                 self.sizes.insert(id, size);
                 // Coup d'œil : la vidéo suit la taille de la fenêtre (MLG-437).
                 self.quicklook_resized(id, size);
-                // Dialogue de fichiers élargi : le panneau d'aperçu replié par
-                // la fenêtre étroite reparaît, sur la ligne choisie (MLG-415).
-                let panel = self.filechooser_panel_follow();
                 // Panorama : les zones bougent, la vidéo et les trous suivent.
                 let pip = if self.panorama_owns(id) {
                     self.panorama.regions.remove(&id);
@@ -6322,12 +6298,7 @@ impl App {
                 } else {
                     Task::none()
                 };
-                Task::batch([
-                    self.convex_frame_input(id),
-                    self.convex_dock_input(id),
-                    pip,
-                    panel,
-                ])
+                Task::batch([self.convex_frame_input(id), self.convex_dock_input(id), pip])
             }
             Msg::Closed(id) => {
                 if self.panorama_closed(id) {
@@ -6374,9 +6345,6 @@ impl App {
                 // Échap (clavier rendu au dialogue, bureau levé resynchronisé).
                 if self.quicklook.as_ref().is_some_and(|q| q.win == id) {
                     return self.quicklook_closed();
-                }
-                if let Some(t) = self.filechooser_closed(id) {
-                    return t;
                 }
                 if self.expose.as_ref().is_some_and(|e| e.win == id) {
                     self.expose = None;
@@ -6485,24 +6453,6 @@ impl App {
                     Task::none()
                 }
             }
-            Msg::KeyboardEntered(id) => {
-                // La fenêtre du dialogue de fichiers reçoit le clavier pour
-                // la première fois (MLG-434) : son champ le prend (la demande
-                // faite à l'ouverture arrive avant que la fenêtre existe).
-                // Une fois seulement : un clic qui la reprend plus tard
-                // garde le curseur là où il l'a posé.
-                if let Some(f) = self
-                    .filechooser
-                    .carte
-                    .as_mut()
-                    .filter(|f| f.win == id && !f.field_ready)
-                {
-                    f.field_ready = true;
-                    iced::widget::operation::focus(filechooser::INPUT_ID)
-                } else {
-                    Task::none()
-                }
-            }
             Msg::KeyboardLeft(id) => {
                 // Le volet des Réglages ne tient plus le clavier : une fenêtre
                 // l'a repris ; son raccourci le lui rendra (HIG ENT-02).
@@ -6578,10 +6528,6 @@ impl App {
                         }
                         _ => Task::none(),
                     };
-                }
-                // Dialogue de fichiers (MLG-380) : Entrée, Échap, flèches, Tab.
-                if self.filechooser.carte.as_ref().is_some_and(|f| f.win == id) {
-                    return self.filechooser_key(&key);
                 }
                 // Exposé (MLG-363) : flèches, Entrée, frappe, Échap.
                 if self.expose.as_ref().is_some_and(|e| e.win == id) {
@@ -6922,9 +6868,6 @@ impl App {
             Subscription::run(mymfa::stream).map(|e| Msg::Mymfa(mymfa::MMsg::Event(e))),
             // Démon de notifications (bulles) ; inactif si un autre tient le nom.
             Subscription::run(toasts::stream).map(|e| Msg::Toasts(toasts::TMsg::Event(e))),
-            // Dialogue de fichiers hyprdesk : la carte, sous son nom privé (MLG-380).
-            Subscription::run(filechooser::stream)
-                .map(|e| Msg::FileChooser(filechooser::FcMsg::Bus(e))),
             // Pont d'accessibilité (AT-SPI) : servi seulement si un lecteur
             // d'écran le demande (HIG ACC-01).
             Subscription::run(crate::a11y::daemon::stream).map(|()| Msg::Noop),
@@ -7015,14 +6958,6 @@ impl App {
         // carte tient ses abonnements.
         if let Some(s) = self.quicklook_subscription() {
             subs.push(s);
-        }
-        // Panneau d'aperçu du dialogue de fichiers (MLG-415) : indicateur,
-        // délai du rendu, fondu du dépli.
-        if self.filechooser_panel_animating() {
-            subs.push(
-                iced::time::every(quicklook::ANIM_TICK)
-                    .map(|_| Msg::FileChooser(filechooser::FcMsg::PanelTick)),
-            );
         }
         if self.toasts.list.iter().any(|t| t.lifetime().is_some()) {
             subs.push(
@@ -7307,9 +7242,6 @@ impl App {
         }
         if self.quicklook.as_ref().is_some_and(|q| q.win == id) {
             return self.view_quicklook();
-        }
-        if self.filechooser.carte.as_ref().is_some_and(|f| f.win == id) {
-            return self.view_filechooser();
         }
         if self.overview.as_ref().is_some_and(|o| o.win == id) {
             return kinetic::probe(self.view_overview(), id);
@@ -7661,7 +7593,6 @@ fn msg_name(m: &Msg) -> &'static str {
         Msg::Switcher(..) => "Switcher",
         Msg::ForceQuit(..) => "ForceQuit",
         Msg::QuickLook(..) => "QuickLook",
-        Msg::FileChooser(..) => "FileChooser",
         Msg::EnterRepeat(..) => "EnterRepeat",
         Msg::CalendarMonth(..) => "CalendarMonth",
         Msg::MenuRefreshed(..) => "MenuRefreshed",
@@ -8986,603 +8917,6 @@ mod regression_tests {
         assert!(app.cfg.general.keyboard_access);
         assert_eq!(app.settings.keyboard_access, Some(true));
         assert!(app.osd.as_ref().is_some_and(|o| o.note.is_some()));
-    }
-
-    /// MLG-380 : une demande du portail ouvre la carte (et le dit au
-    /// service) ; une seconde, d'une autre application, passe à la suite
-    /// (MLG-424) ; Entrée entre dans un dossier puis choisit un fichier, la frappe
-    /// choisit la ligne ; l'enregistrement demande avant d'écraser, Échap
-    /// revient puis annule ; `Close` du service ferme sans réponse.
-    #[test]
-    fn dialogue_de_fichiers() {
-        use crate::filechooser::bus::{Answer, Event, Responder};
-        use crate::filechooser::{Method, Request};
-        use filechooser::{FcMsg, Location};
-        use tokio::sync::oneshot::error::TryRecvError;
-        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-ui-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("sous")).unwrap();
-        std::fs::write(dir.join("sous/b.txt"), "b").unwrap();
-        std::fs::write(dir.join("a.txt"), "a").unwrap();
-        let req = |method, name: Option<&str>| {
-            let mut r = Request::parse(method, "app", "", "Titre", &HashMap::new());
-            r.current_folder = Some(dir.clone());
-            r.current_name = name.map(String::from);
-            Box::new(r)
-        };
-        let mut app = app();
-        let named = |n| keyboard::Key::Named(n);
-        use keyboard::key::Named;
-        let listed = |app: &mut App, d: &std::path::Path| {
-            let l = filechooser::list(&Location::Dir(d.to_path_buf()));
-            let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
-        };
-        let ask = |app: &mut App, id, r| {
-            let (reply, shown, answer) = Responder::channel();
-            let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Ask {
-                id,
-                req: r,
-                reply,
-            })));
-            (shown, answer)
-        };
-
-        // Ouvrir.
-        let (mut shown, mut answer) = ask(&mut app, 1, req(Method::Open, None));
-        assert!(shown.try_recv().is_ok(), "la carte se dit ouverte");
-        let win = app.filechooser.carte.as_ref().unwrap().win;
-        assert!(app.listens_to_events());
-        // Une autre application pendant la carte : à la suite, gardée par
-        // hyprdesk (dite ouverte au service, pas relayée à gtk ; MLG-424).
-        let mut autre = req(Method::Open, None);
-        autre.app_id = "autre".into();
-        let (mut shown2, mut answer2) = ask(&mut app, 2, autre);
-        assert!(shown2.try_recv().is_ok(), "gardée par hyprdesk");
-        assert_eq!(app.filechooser.carte.as_ref().unwrap().id, 1);
-        assert_eq!(app.filechooser.file.len(), 1);
-        listed(&mut app, &dir);
-        let names = |app: &App| -> Vec<String> {
-            let f = app.filechooser.carte.as_ref().unwrap();
-            f.shown().iter().map(|e| e.name.clone()).collect()
-        };
-        assert_eq!(names(&app), ["sous", "a.txt"]);
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("a".into())));
-        assert_eq!(app.filechooser.carte.as_ref().unwrap().cursor, Some(1));
-        let _ = app.update_inner(Msg::Key(win, named(Named::ArrowUp)));
-        assert_eq!(app.filechooser.carte.as_ref().unwrap().cursor, Some(0));
-        let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
-        assert_eq!(
-            app.filechooser.carte.as_ref().unwrap().at,
-            Location::Dir(dir.join("sous"))
-        );
-        listed(&mut app, &dir.join("sous"));
-        let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
-        let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
-        match answer.try_recv() {
-            Ok(Answer::Chosen { paths, .. }) => assert_eq!(paths, vec![dir.join("sous/b.txt")]),
-            other => panic!("{other:?}"),
-        }
-        // La demande en attente s'ouvre alors ; Échap l'annule.
-        assert_eq!(app.filechooser.carte.as_ref().map(|f| f.id), Some(2));
-        assert!(app.filechooser.file.is_empty());
-        let win = app.filechooser.carte.as_ref().unwrap().win;
-        let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
-        assert!(app.filechooser.carte.is_none());
-        assert!(matches!(answer2.try_recv(), Ok(Answer::Cancelled)));
-
-        // Enregistrer sur un fichier qui existe : confirmation d'abord.
-        let (_s, mut answer) = ask(&mut app, 3, req(Method::Save, Some("a.txt")));
-        let win = app.filechooser.carte.as_ref().unwrap().win;
-        listed(&mut app, &dir);
-        assert_eq!(app.filechooser.carte.as_ref().unwrap().cursor, Some(1));
-        let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
-        assert!(app.filechooser.carte.as_ref().unwrap().confirm.is_some());
-        let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
-        assert!(
-            app.filechooser
-                .carte
-                .as_ref()
-                .is_some_and(|f| f.confirm.is_none())
-        );
-        // Un nom vide est refusé, la carte le dit.
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field(" ".into())));
-        let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
-        assert!(app.filechooser.carte.as_ref().unwrap().notice.is_some());
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("a.txt".into())));
-        let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
-        let _ = app.update_inner(Msg::Key(win, named(Named::Enter)));
-        match answer.try_recv() {
-            Ok(Answer::Chosen { paths, .. }) => assert_eq!(paths, vec![dir.join("a.txt")]),
-            other => panic!("{other:?}"),
-        }
-
-        // Un nom neuf part aussitôt ; Échap annule.
-        let (_s, mut answer) = ask(&mut app, 4, req(Method::Save, Some("neuf.txt")));
-        listed(&mut app, &dir);
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Accept));
-        match answer.try_recv() {
-            Ok(Answer::Chosen { paths, .. }) => assert_eq!(paths, vec![dir.join("neuf.txt")]),
-            other => panic!("{other:?}"),
-        }
-        let (_s, mut answer) = ask(&mut app, 5, req(Method::Open, None));
-        let win = app.filechooser.carte.as_ref().unwrap().win;
-        let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
-        assert!(matches!(answer.try_recv(), Ok(Answer::Cancelled)));
-
-        // Espace dans le champ vide : le Coup d'œil, sur la ligne choisie ;
-        // le champ reprend le clavier à sa fermeture. Ctrl + F cherche dans
-        // l'index, Échap en revient.
-        let (_s, mut answer) = ask(&mut app, 8, req(Method::Open, None));
-        let win = app.filechooser.carte.as_ref().unwrap().win;
-        listed(&mut app, &dir);
-        let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
-        let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
-        // Le champ focalisé reçoit l'espace et la fenêtre la touche : il ne
-        // la garde pas, la touche ouvre le Coup d'œil (MLG-434).
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field(" ".into())));
-        assert_eq!(app.filechooser.carte.as_ref().unwrap().field, "");
-        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
-        assert_eq!(
-            app.quicklook.as_ref().map(|q| (q.paths.len(), q.index)),
-            Some((2, 1))
-        );
-        let _ = app.close_quicklook();
-        assert!(app.filechooser.carte.is_some());
-        // Après un clic sur une ligne, le champ n'a plus le focus : la
-        // touche seule suffit (signalé par Jacques, MLG-434).
-        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
-        assert_eq!(
-            app.quicklook.as_ref().map(|q| (q.paths.len(), q.index)),
-            Some((2, 1))
-        );
-        // Le Coup d'œil est une fenêtre (MLG-435) : le dialogue peut
-        // reprendre le clavier ; ses flèches font suivre la même fenêtre,
-        // son Espace la referme.
-        let ql = app.quicklook.as_ref().map(|q| (q.win, q.fenetre)).unwrap();
-        assert!(ql.1);
-        let _ = app.update_inner(Msg::Key(win, named(Named::ArrowUp)));
-        assert_eq!(
-            app.quicklook.as_ref().map(|q| (q.win, q.index)),
-            Some((ql.0, 0))
-        );
-        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
-        assert!(app.quicklook.is_none());
-        let _ = app.update_inner(Msg::Key(win, named(Named::ArrowDown)));
-        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
-        assert_eq!(app.quicklook.as_ref().map(|q| q.index), Some(1));
-        // Fermée par Hyprland : l'état suit.
-        let ql = app.quicklook.as_ref().map(|q| q.win).unwrap();
-        let _ = app.update_inner(Msg::Closed(ql));
-        assert!(app.quicklook.is_none());
-        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
-        let _ = app.close_quicklook();
-        // Un nom tapé : Espace s'écrit, pas de Coup d'œil.
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("zz".into())));
-        let _ = app.update_inner(Msg::Key(win, named(Named::Space)));
-        assert!(app.quicklook.is_none());
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field(String::new())));
-        let _ = app.update_inner(Msg::Modifiers(keyboard::Modifiers::CTRL));
-        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Character("f".into())));
-        let _ = app.update_inner(Msg::Modifiers(keyboard::Modifiers::default()));
-        assert_eq!(
-            app.filechooser.carte.as_ref().unwrap().at,
-            Location::Search(String::new())
-        );
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("b.t".into())));
-        let at = Location::Search("b.t".into());
-        assert_eq!(app.filechooser.carte.as_ref().unwrap().at, at);
-        let hit = crate::fileindex::index::Hit {
-            path: dir.join("sous/b.txt").display().to_string(),
-            name: "b.txt".into(),
-            kind: crate::fileindex::index::KIND_FILE,
-            size: 1,
-            mtime: 0,
-            fs: "ext4".into(),
-        };
-        let l = filechooser::Listing {
-            at,
-            entries: filechooser::entries_of_hits("b.t", &[hit]),
-            error: None,
-        };
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
-        assert_eq!(app.filechooser.carte.as_ref().unwrap().cursor, Some(0));
-        let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
-        assert_eq!(
-            app.filechooser.carte.as_ref().unwrap().at,
-            Location::Dir(dir.clone())
-        );
-        let _ = app.update_inner(Msg::Key(win, named(Named::Escape)));
-        assert!(matches!(answer.try_recv(), Ok(Answer::Cancelled)));
-
-        // L'application renonce : fermée sans réponse.
-        let (_s, mut answer) = ask(&mut app, 6, req(Method::Open, None));
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Close { id: 7 })));
-        assert!(app.filechooser.carte.is_some());
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Close { id: 6 })));
-        assert!(app.filechooser.carte.is_none());
-        assert!(matches!(answer.try_recv(), Err(TryRecvError::Closed)));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// MLG-417 : un dossier choisi dans le dialogue de fichiers montre son
-    /// occupation dans le panneau : calculée faute de cache (un calcul à la
-    /// fois, résultat périmé ignoré), « Rafraîchir » la recalcule ; une autre
-    /// ligne l'abandonne, son résultat tardif est ignoré.
-    #[test]
-    fn dialogue_de_fichiers_panneau_occupation() {
-        use crate::filechooser::bus::{Event, Responder};
-        use crate::filechooser::{Method, Request};
-        use filechooser::{FcMsg, Location};
-        use std::sync::Arc;
-        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-occ-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("sous")).unwrap();
-        std::fs::write(dir.join("sous/photo.png"), vec![0u8; 2048]).unwrap();
-        std::fs::write(dir.join("z.txt"), "z").unwrap();
-        let sous = dir.join("sous");
-        let mut app = app();
-        let mut r = Request::parse(Method::Open, "app", "", "Titre", &HashMap::new());
-        r.current_folder = Some(dir.clone());
-        let (reply, _shown, _answer) = Responder::channel();
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Ask {
-            id: 1,
-            req: Box::new(r),
-            reply,
-        })));
-        let l = filechooser::list(&Location::Dir(dir.clone()));
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
-        let rang = |app: &App, p: &std::path::Path| {
-            app.filechooser
-                .carte
-                .as_ref()
-                .unwrap()
-                .shown()
-                .iter()
-                .position(|e| e.path == p)
-                .unwrap()
-        };
-        let i = rang(&app, &sous);
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Click(i)));
-        let f = |app: &App| {
-            app.filechooser
-                .carte
-                .as_ref()
-                .unwrap()
-                .panel
-                .occupation
-                .clone()
-        };
-        let calcul = |app: &App| f(app).and_then(|o| o.calcul.en_cours).map(|r| r.numéro);
-        let n = app
-            .filechooser
-            .carte
-            .as_ref()
-            .and_then(|f| f.panel.rendus.en_cours)
-            .map(|r| r.numéro)
-            .unwrap();
-        // Rien de gardé : le calcul part dès l'aperçu lu ; un seul à la fois.
-        let c = quicklook::load(&sous, None, true);
-        assert!(c.gardé.is_none());
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelLoaded(n, Box::new(c))));
-        let m = calcul(&app).expect("calcul lancé");
-        assert!(f(&app).unwrap().stats.is_none());
-        assert!(app.filechooser_panel_animating());
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelRafraîchir));
-        assert_eq!(calcul(&app), Some(m));
-        // Périmé ignoré ; le bon montré, l'horloge s'arrête.
-        let st = crate::dirstats::scan(&sous, &Default::default(), &|| true).unwrap();
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelOccupation(
-            m + 3,
-            Some(Arc::new(st.clone())),
-        )));
-        assert!(f(&app).unwrap().stats.is_none());
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelOccupation(
-            m,
-            Some(Arc::new(st.clone())),
-        )));
-        assert_eq!(f(&app).unwrap().stats.as_deref(), Some(&st));
-        assert!(!app.filechooser_panel_animating());
-        // Rafraîchir : un nouveau calcul, le chiffre gardé montré en attendant.
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelRafraîchir));
-        let m2 = calcul(&app).expect("recalcul");
-        assert!(m2 > m && f(&app).unwrap().stats.is_some());
-        // Une autre ligne : l'occupation tombe, son résultat tardif aussi.
-        let j = rang(&app, &dir.join("z.txt"));
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Click(j)));
-        assert!(f(&app).is_none());
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelOccupation(
-            m2,
-            Some(Arc::new(st)),
-        )));
-        assert!(f(&app).is_none());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// MLG-415 : le panneau d'aperçu du dialogue suit la ligne choisie (au
-    /// clavier, au clic, à la frappe), avec un rendu numéroté (périmé
-    /// ignoré, fiche passé le délai) ; il se replie et se déplie par Ctrl +
-    /// Maj + P, état retenu ; la fenêtre trop étroite le replie sans changer
-    /// ce choix ; Espace ouvre toujours le Coup d'œil, la frappe reste au champ.
-    #[test]
-    fn dialogue_de_fichiers_panneau_d_apercu() {
-        use crate::filechooser::bus::{Event, Responder};
-        use crate::filechooser::{Method, Request};
-        use filechooser::{FcMsg, Location};
-        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-panel-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("a.txt"), "ligne un\nligne deux\n").unwrap();
-        std::fs::write(dir.join("b.txt"), "b").unwrap();
-        let mut app = app();
-        let mut r = Request::parse(Method::Open, "app", "", "Titre", &HashMap::new());
-        r.current_folder = Some(dir.clone());
-        let (reply, _shown, _answer) = Responder::channel();
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Ask {
-            id: 1,
-            req: Box::new(r),
-            reply,
-        })));
-        let l = filechooser::list(&Location::Dir(dir.clone()));
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
-        let win = app.filechooser.carte.as_ref().unwrap().win;
-        let panel = |app: &App| {
-            let f = app.filechooser.carte.as_ref().unwrap();
-            (f.panel.wanted, f.panel.asked.clone())
-        };
-        // Déplié par défaut (visible sans réglage) ; aucune ligne : rien.
-        assert_eq!(panel(&app), (true, None));
-        assert!(app.filechooser_panel_shown());
-        assert!(!app.filechooser_panel_animating());
-
-        // Une flèche : le rendu de la ligne commence, l'horloge tourne.
-        use keyboard::key::Named;
-        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::ArrowDown)));
-        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
-        let n = app
-            .filechooser
-            .carte
-            .as_ref()
-            .and_then(|f| f.panel.rendus.en_cours)
-            .map(|r| r.numéro)
-            .unwrap();
-        assert!(app.filechooser_panel_animating());
-        // Un rendu périmé est ignoré ; le bon est montré.
-        let a = quicklook::load(&dir.join("a.txt"), None, true);
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelLoaded(
-            n + 7,
-            Box::new(a.clone()),
-        )));
-        assert!(
-            app.filechooser
-                .carte
-                .as_ref()
-                .unwrap()
-                .panel
-                .content
-                .is_none()
-        );
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelLoaded(n, Box::new(a))));
-        assert!(
-            app.filechooser
-                .carte
-                .as_ref()
-                .unwrap()
-                .panel
-                .content
-                .as_ref()
-                .is_some_and(|c| c.path == dir.join("a.txt"))
-        );
-        assert!(!app.filechooser_panel_animating());
-
-        // Le clic suit aussi ; un rendu trop long laisse la fiche, avec la raison.
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Click(1)));
-        assert_eq!(panel(&app).1, Some(dir.join("b.txt")));
-        if let Some(r) = app
-            .filechooser
-            .carte
-            .as_mut()
-            .and_then(|f| f.panel.rendus.en_cours.as_mut())
-        {
-            r.début = Instant::now() - Duration::from_secs(120);
-        }
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::PanelTick));
-        let c = app
-            .filechooser
-            .carte
-            .as_ref()
-            .unwrap()
-            .panel
-            .content
-            .clone();
-        assert!(c.as_ref().is_some_and(
-            |c| c.path == dir.join("b.txt") && c.note.as_deref().is_some_and(|n| !n.is_empty())
-        ));
-        assert!(
-            app.filechooser
-                .carte
-                .as_ref()
-                .unwrap()
-                .panel
-                .rendus
-                .en_cours
-                .is_none()
-        );
-
-        // La frappe garde le champ et le panneau suit la ligne qu'elle choisit.
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field("a".into())));
-        assert_eq!(app.filechooser.carte.as_ref().unwrap().field, "a");
-        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Field(String::new())));
-
-        // Espace : le Coup d'œil, sur la ligne choisie ; le panneau reste.
-        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::Space)));
-        assert!(app.quicklook.is_some());
-        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
-        let _ = app.close_quicklook();
-
-        // Ctrl + Maj + P replie (rendu abandonné, état retenu), puis déplie.
-        let ctrl_maj_p = |app: &mut App| {
-            let _ = app.update_inner(Msg::Modifiers(
-                keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT,
-            ));
-            let _ = app.update_inner(Msg::Key(win, keyboard::Key::Character("P".into())));
-            let _ = app.update_inner(Msg::Modifiers(keyboard::Modifiers::default()));
-        };
-        ctrl_maj_p(&mut app);
-        assert_eq!(panel(&app), (false, None));
-        assert!(!app.filechooser_panel_shown());
-        assert_eq!(
-            std::fs::read_to_string(filechooser::panel_state_path()).unwrap(),
-            "hidden\n"
-        );
-        // Replié, il ne suit plus rien.
-        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::ArrowDown)));
-        assert_eq!(panel(&app).1, None);
-        ctrl_maj_p(&mut app);
-        assert_eq!(panel(&app), (true, Some(dir.join("b.txt"))));
-        assert_eq!(
-            std::fs::read_to_string(filechooser::panel_state_path()).unwrap(),
-            "shown\n"
-        );
-
-        // Fenêtre trop étroite : replié par elle, le choix reste ; le
-        // raccourci n'y change rien ; élargie, il reparaît.
-        let _ = app.update_inner(Msg::Resized(win, iced::Size::new(900.0, 560.0)));
-        assert!(!app.filechooser_panel_shown());
-        ctrl_maj_p(&mut app);
-        assert!(app.filechooser.carte.as_ref().unwrap().panel.wanted);
-        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::ArrowUp)));
-        assert_eq!(panel(&app).1, Some(dir.join("b.txt")));
-        let _ = app.update_inner(Msg::Resized(win, iced::Size::new(1200.0, 560.0)));
-        assert!(app.filechooser_panel_shown());
-        assert_eq!(panel(&app).1, Some(dir.join("a.txt")));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// MLG-424 : deux demandes à la suite. Celle d'une autre application
-    /// attend (dite ouverte au service : pas de relais à gtk) ; celle de la
-    /// même application remplace la sienne (l'ancienne finit sans réponse,
-    /// « autre ») ; une demande abandonnée en attente est retirée ; la
-    /// carte abandonnée se ferme et la suivante s'ouvre, comme à la
-    /// fermeture de sa surface.
-    #[test]
-    fn dialogue_de_fichiers_a_la_suite() {
-        use crate::filechooser::bus::{Answer, Event, Responder};
-        use crate::filechooser::{Method, Request};
-        use filechooser::FcMsg;
-        use tokio::sync::oneshot::error::TryRecvError;
-        let req = |app: &str, caller: &str| {
-            let mut r = Request::parse(Method::Open, app, "", "Titre", &HashMap::new());
-            r.caller = Some(caller.into());
-            Box::new(r)
-        };
-        let mut app = app();
-        let ask = |app: &mut App, id, r| {
-            let (reply, shown, answer) = Responder::channel();
-            let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Ask {
-                id,
-                req: r,
-                reply,
-            })));
-            (shown, answer)
-        };
-        let open_id = |app: &App| app.filechooser.carte.as_ref().map(|f| f.id);
-        let queued =
-            |app: &App| -> Vec<u64> { app.filechooser.file.iter().map(|p| p.id).collect() };
-
-        let (mut s1, mut a1) = ask(&mut app, 1, req("", ":1.10"));
-        assert!(s1.try_recv().is_ok());
-        // Deux autres applications : à la suite, dans l'ordre.
-        let (mut s2, mut a2) = ask(&mut app, 2, req("", ":1.20"));
-        let (mut s3, mut a3) = ask(&mut app, 3, req("", ":1.30"));
-        assert!(s2.try_recv().is_ok() && s3.try_recv().is_ok());
-        assert_eq!((open_id(&app), queued(&app)), (Some(1), vec![2, 3]));
-        // La même application que la carte : elle la remplace.
-        let win1 = app.filechooser.carte.as_ref().unwrap().win;
-        let (mut s4, mut a4) = ask(&mut app, 4, req("", ":1.10"));
-        assert!(s4.try_recv().is_ok());
-        assert_eq!((open_id(&app), queued(&app)), (Some(4), vec![2, 3]));
-        assert!(matches!(a1.try_recv(), Err(TryRecvError::Closed)));
-        assert_ne!(app.filechooser.carte.as_ref().unwrap().win, win1);
-        // La surface remplacée se ferme : rien ne change.
-        let _ = app.update_inner(Msg::Closed(win1));
-        assert_eq!(open_id(&app), Some(4));
-        // La même application qu'une demande en attente : elle la remplace,
-        // à sa place.
-        let (_s5, mut a5) = ask(&mut app, 5, req("", ":1.20"));
-        assert_eq!(queued(&app), vec![5, 3]);
-        assert!(matches!(a2.try_recv(), Err(TryRecvError::Closed)));
-        // Une demande en attente abandonnée : retirée.
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Close { id: 3 })));
-        assert_eq!(queued(&app), vec![5]);
-        assert!(matches!(a3.try_recv(), Err(TryRecvError::Closed)));
-        // La carte abandonnée : fermée sans réponse, la suivante s'ouvre.
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Close { id: 4 })));
-        assert!(matches!(a4.try_recv(), Err(TryRecvError::Closed)));
-        assert_eq!((open_id(&app), queued(&app)), (Some(5), vec![]));
-        // Sa surface fermée sans réponse : annulée, plus rien n'attend.
-        let win5 = app.filechooser.carte.as_ref().unwrap().win;
-        let _ = app.update_inner(Msg::Closed(win5));
-        assert!(matches!(a5.try_recv(), Ok(Answer::Cancelled)));
-        assert!(app.filechooser.carte.is_none());
-    }
-
-    /// MLG-414 : sans filtre de l'application, la carte offre « Tous les
-    /// fichiers » (choisi d'office) et les types ; « Images » ne montre plus
-    /// que les images (dossiers gardés), et la réponse porte ce filtre.
-    #[test]
-    fn dialogue_de_fichiers_filtre_par_type() {
-        use crate::filechooser::bus::{Answer, Event, Responder};
-        use crate::filechooser::{Method, Request};
-        use filechooser::{FcMsg, FilterItem, Location};
-        use keyboard::key::Named;
-        let dir = std::env::temp_dir().join(format!("hyprdesk-fc-filtre-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("sous")).unwrap();
-        std::fs::write(dir.join("a.txt"), "a").unwrap();
-        std::fs::write(dir.join("b.png"), "b").unwrap();
-        let mut r = Request::parse(Method::Open, "app", "", "Titre", &HashMap::new());
-        r.current_folder = Some(dir.clone());
-        let mut app = app();
-        let (reply, _shown, mut answer) = Responder::channel();
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Bus(Event::Ask {
-            id: 1,
-            req: Box::new(r),
-            reply,
-        })));
-        let l = filechooser::list(&Location::Dir(dir.clone()));
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Listed(Box::new(l))));
-        let names = |app: &App| -> Vec<String> {
-            let f = app.filechooser.carte.as_ref().unwrap();
-            f.shown().iter().map(|e| e.name.clone()).collect()
-        };
-        let f = app.filechooser.carte.as_ref().unwrap();
-        let offered: Vec<&str> = f.filters.iter().map(|x| x.name.as_str()).collect();
-        assert_eq!(offered.len(), 6, "{offered:?}");
-        assert_eq!(offered[0], crate::i18n::tr("Tous les fichiers"));
-        assert_eq!(f.filter, Some(0));
-        let win = f.win;
-        let images = crate::i18n::tr("Images").to_string();
-        let i = offered.iter().position(|n| *n == images).unwrap();
-        assert_eq!(names(&app), ["sous", "a.txt", "b.png"]);
-        let _ = app.update_inner(Msg::FileChooser(FcMsg::Filter(FilterItem(
-            i,
-            images.clone(),
-        ))));
-        assert_eq!(names(&app), ["sous", "b.png"]);
-        let down = keyboard::Key::Named(Named::ArrowDown);
-        let _ = app.update_inner(Msg::Key(win, down.clone()));
-        let _ = app.update_inner(Msg::Key(win, down));
-        let _ = app.update_inner(Msg::Key(win, keyboard::Key::Named(Named::Enter)));
-        assert!(app.filechooser.carte.is_none());
-        match answer.try_recv() {
-            Ok(Answer::Chosen { paths, filter, .. }) => {
-                assert_eq!(paths, vec![dir.join("b.png")]);
-                assert_eq!(filter.map(|f| f.name), Some(images));
-            }
-            other => panic!("{other:?}"),
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// MLG-437 : un son ou une vidéo a son lecteur (sa demande dans les

@@ -224,7 +224,7 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         let a = root.join("A").to_str().unwrap().to_owned();
         let b = root.join("nested/B").to_str().unwrap().to_owned();
-        assert_eq!(direct, [a.clone()]);
+        assert_eq!(direct, std::slice::from_ref(&a));
         assert_eq!(repos, [a, b]);
     }
 }

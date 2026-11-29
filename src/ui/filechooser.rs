@@ -1,7 +1,7 @@
 //! Dialogue de fichiers hyprdesk (MLG-380) : la carte qui répond aux
 //! demandes `OpenFile`, `SaveFile` et `SaveFiles` du portail, en composant
 //! iced ([`Dialogue`], MLG-462) que le socle `hyprdesk-portal` monte
-//! (`portal_fichiers`) et que le démon garde pour ses aperçus.
+//! (`portal_fichiers`) ; `hyprdesk preview` la dessine à l'apparence du démon.
 //!
 //! Chaque demande ouvre une carte du calque overlay, centrée, clavier
 //! exclusif, matière des menus du thème : barre latérale (dossier
@@ -21,7 +21,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use iced::futures::{SinkExt, Stream};
 use iced::widget::{Space, text_input};
 use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text};
 use iced::window::Id;
@@ -29,7 +28,7 @@ use iced::{Alignment, Border, Color, Element, Length, Shadow, Task, Vector};
 
 use super::quicklook::{Apparence, icône_de};
 use super::{Fade, color};
-use crate::filechooser::bus::{self, Answer, Event, Responder};
+use crate::filechooser::bus::{Answer, Event, Responder};
 use crate::filechooser::{self as fc, Choice, Entry, Method, NameError, Request};
 use crate::ui::tokens::Shown as _;
 
@@ -530,48 +529,6 @@ pub fn entries_of_hits(q: &str, hits: &[crate::fileindex::index::Hit]) -> Vec<En
         .collect()
 }
 
-/// Abonnement : tient le nom privé de la carte et relaie ses demandes. Le
-/// nom tenu par un autre démon (redémarrage) : en file, repris quand il le
-/// rend.
-pub fn stream() -> impl Stream<Item = Event> {
-    iced::stream::channel(
-        8,
-        async move |mut out: iced::futures::channel::mpsc::Sender<Event>| {
-            let conn = match zbus::Connection::session().await {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::warn!("dialogue de fichiers : bus de session : {e}");
-                    return;
-                }
-            };
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-            match bus::start(&conn, Some(tx), crate::filechooser::UI_BUS_NAME).await {
-                Ok(true) => tracing::info!(
-                    "dialogue de fichiers : carte servie sous {}",
-                    crate::filechooser::UI_BUS_NAME
-                ),
-                Ok(false) => {
-                    tracing::info!(
-                        "dialogue de fichiers : {} tenu par un autre programme",
-                        crate::filechooser::UI_BUS_NAME
-                    );
-                    return;
-                }
-                Err(e) => {
-                    tracing::warn!("dialogue de fichiers : {e}");
-                    return;
-                }
-            }
-            while let Some(ev) = rx.recv().await {
-                if out.send(ev).await.is_err() {
-                    break;
-                }
-            }
-            drop(conn);
-        },
-    )
-}
-
 impl FileChooser {
     /// La carte d'une demande, sur son dossier de départ (rien n'est lu ici).
     pub fn new(win: Id, id: u64, req: Request, reply: Responder, places: Vec<Place>) -> Self {
@@ -1011,7 +968,7 @@ impl Dialogue {
     /// (MLG-424) : une demande de la même application remplace la sienne
     /// (l'ancienne finit « autre »), celle d'une autre passe à la suite. Le
     /// repli sur gtk ne vaut que sans interface.
-    pub(crate) fn filechooser_bus(&mut self, ev: Event) -> Task<FcMsg> {
+    fn filechooser_bus(&mut self, ev: Event) -> Task<FcMsg> {
         match ev {
             Event::Ask { id, req, reply } => {
                 // Dite ouverte tout de suite : le service ne la relaie pas.
@@ -1242,7 +1199,7 @@ impl Dialogue {
 
     /// La surface de la carte s'est fermée sans réponse : annulé, et la
     /// suivante s'ouvre. `None` : pas la surface de la carte.
-    pub(crate) fn filechooser_closed(&mut self, id: Id) -> Option<Task<FcMsg>> {
+    fn filechooser_closed(&mut self, id: Id) -> Option<Task<FcMsg>> {
         if self.carte.as_ref().is_some_and(|f| f.win == id) {
             if let Some(f) = self.carte.take() {
                 f.reply.send(Answer::Cancelled);
@@ -1300,7 +1257,7 @@ impl Dialogue {
 
     /// Un message de la carte ; le panneau d'aperçu suit ensuite la ligne
     /// choisie, quel que soit le geste qui l'a changée (MLG-415).
-    pub(crate) fn filechooser_update(&mut self, m: FcMsg) -> Task<FcMsg> {
+    fn filechooser_update(&mut self, m: FcMsg) -> Task<FcMsg> {
         let t = self.filechooser_step(m);
         Task::batch([t, self.filechooser_panel_follow()])
     }
@@ -1312,7 +1269,7 @@ impl Dialogue {
     }
 
     /// Le panneau d'aperçu est-il montré (voulu, fenêtre assez large) ?
-    pub(crate) fn filechooser_panel_shown(&self) -> bool {
+    fn filechooser_panel_shown(&self) -> bool {
         self.carte
             .as_ref()
             .is_some_and(|f| panel_shown(f.panel.wanted, self.filechooser_window_w()))
@@ -1320,7 +1277,7 @@ impl Dialogue {
 
     /// Le panneau suit la ligne choisie : un rendu nouveau si elle a changé
     /// (le précédent devient périmé, son outil est tué), rien s'il est replié.
-    pub(crate) fn filechooser_panel_follow(&mut self) -> Task<FcMsg> {
+    fn filechooser_panel_follow(&mut self) -> Task<FcMsg> {
         if !self.filechooser_panel_shown() {
             return Task::none();
         }
@@ -1695,7 +1652,7 @@ impl Dialogue {
     /// Ctrl + L va au champ, Ctrl + A retient tout en choix multiple.
     /// Ctrl + Maj + P replie ou déplie le panneau d'aperçu (MLG-415, comme
     /// Maj + Cmd + P dans le Finder) ; le panneau suit ensuite la ligne.
-    pub(crate) fn filechooser_key(&mut self, key: &iced::keyboard::Key) -> Task<FcMsg> {
+    fn filechooser_key(&mut self, key: &iced::keyboard::Key) -> Task<FcMsg> {
         let t = self.filechooser_key_step(key);
         Task::batch([t, self.filechooser_panel_follow()])
     }

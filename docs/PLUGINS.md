@@ -187,7 +187,9 @@ lancé à la première demande et arrêté au repos, qui monte aussi le Coup
 d'œil, au thème du démon (`src/ui/portail_apparence.rs` : configuration,
 thème actif du moteur, polices, icônes). Démon arrêté ou en redémarrage, le
 dialogue reste celui de hyprdesk ; carte non ouverte : la demande part à
-gtk.
+gtk. Le démon ne sert plus rien du dialogue : son ancien nom privé
+`today.mindlog.hyprdesk.FileChooser` a disparu, et `hyprdesk doctor` signale
+un démon d'avant qui le tiendrait encore.
 Une carte à la fois : la demande d'une autre application passe à la suite,
 celle de la même application remplace la sienne ; une demande abandonnée
 (`Request.Close`, ou l'application qui quitte le bus) ferme sa carte

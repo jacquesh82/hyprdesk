@@ -37,6 +37,9 @@ struct Preview {
     /// La carte « Accès à un périphérique USB » du portail Usb (MLG-433),
     /// pour deux périphériques factices.
     usb: Option<crate::portal_usb_carte::Carte>,
+    /// Le dialogue de fichiers du portail (MLG-462 : montré par le socle,
+    /// hors de l'`App`), dessiné ici à l'apparence du démon.
+    dialogue: super::filechooser::Dialogue,
 }
 
 const SCENES: [&str; 233] = [
@@ -802,6 +805,7 @@ impl Preview {
             lanceur: None,
             compte: None,
             usb: None,
+            dialogue: Default::default(),
         };
         if scene != 0 {
             preview.set_scene();
@@ -1957,7 +1961,7 @@ impl Preview {
         }
         // Dialogue de fichiers (MLG-380) : sur le dossier de démonstration,
         // ses signets factices.
-        self.app.filechooser = Default::default();
+        self.dialogue = Default::default();
         if let Some(demo::Chooser {
             at,
             chosen,
@@ -2008,8 +2012,9 @@ impl Preview {
                 files: Vec::new(),
                 caller: None,
             };
-            self.app
-                .filechooser_preview(req, at, &demo::bookmarks(), save, chosen);
+            let theme = self.app.cfg.general.icon_theme.clone();
+            self.dialogue
+                .exemple(theme.as_deref(), req, at, &demo::bookmarks(), save, chosen);
             for name in [
                 "user-home",
                 "document-open-recent",
@@ -5470,9 +5475,9 @@ impl Preview {
             );
         }
         // Dialogue de fichiers (MLG-380) : carte du calque overlay, au-dessus.
-        if self.app.filechooser.carte.is_some() {
+        if self.dialogue.carte.is_some() {
             layers.push(
-                container(self.app.view_filechooser_framed())
+                container(self.dialogue.vue(&self.app, None, true).map(|_| Msg::Noop))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .into(),

@@ -3,8 +3,9 @@
 //! abonnements ; le démon lui prête son apparence (polices, thème, icônes,
 //! menu commun) et son contexte (thème d'icônes, applications, échelle des
 //! écrans, veille), ouvre et ferme sa surface, et fait ce qu'il lui rend
-//! (`Sortie`) : fermer en rendant le clavier (recherche `:f`, dialogue de
-//! fichiers, bureau levé), afficher dans le dossier, lancer une application.
+//! (`Sortie`) : fermer en rendant le clavier (recherche `:f`, bureau levé ;
+//! le Coup d'œil du dialogue de fichiers est monté par le socle du portail,
+//! `portal_fichiers`), afficher dans le dossier, lancer une application.
 
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -194,23 +195,7 @@ impl App {
         if !fenetre {
             return Task::none();
         }
-        self.rendre_clavier_au_dialogue();
         self.sync_modes()
-    }
-
-    /// Ouvert depuis le dialogue de fichiers (MLG-380) : sa fenêtre reprend
-    /// le clavier de Hyprland (MLG-434 : sinon il va à la fenêtre sous la
-    /// souris).
-    fn rendre_clavier_au_dialogue(&self) {
-        if let Some(titre) = self
-            .filechooser
-            .carte
-            .as_ref()
-            .map(|f| super::filechooser::window_title(&f.req))
-            .filter(|_| !cfg!(test))
-        {
-            std::thread::spawn(move || crate::portal_fenetre::focaliser(&titre));
-        }
     }
 
     fn close_quicklook_surface(&mut self) -> Task<Msg> {
@@ -223,15 +208,6 @@ impl App {
             return Task::batch([
                 iced::window::close(win),
                 iced::widget::operation::focus(super::search::INPUT_ID),
-            ]);
-        }
-        if self.filechooser.carte.is_some() {
-            // Le dialogue de fichiers : sa fenêtre reprend le clavier de
-            // Hyprland, son champ celui de la carte.
-            self.rendre_clavier_au_dialogue();
-            return Task::batch([
-                iced::window::close(win),
-                iced::widget::operation::focus(super::filechooser::INPUT_ID),
             ]);
         }
         iced::window::close(win)

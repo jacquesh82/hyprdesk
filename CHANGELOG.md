@@ -387,7 +387,13 @@ and this project adheres to
   saving with overwrite confirmation, one card at a time, a request dropped
   by `Request.Close` or by the app leaving the bus closes its card. With the
   daemon stopped or restarting, Ctrl+O still opens hyprdesk's dialog instead
-  of GTK's.
+  of GTK's. Fourth step: the daemon no longer serves the dialog at all. Its
+  private name `today.mindlog.hyprdesk.FileChooser` and the portal's relay to
+  it are gone; `hyprdesk doctor` says the card is shown by `hyprdesk-portal`
+  without the daemon, and warns when an older daemon still holds that name
+  (restart hyprdesk). A bus test checks that FileChooser answers with no
+  daemon on the bus (`portal_fichiers::tests::filechooser_sans_le_demon`, in
+  `scripts/verify.sh`).
 - **Install and update scripts: every binary and every optional dependency,
   from one list** (MLG-442): optional dependencies now come from a single
   table, `packaging/dependances.tsv` (the feature, the package on Arch,
