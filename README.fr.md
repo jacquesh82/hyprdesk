@@ -7,8 +7,9 @@
 ![Hyprland 0.57+](https://img.shields.io/badge/Hyprland-0.57%2B-58e1ff)
 ![Rust 1.99+](https://img.shields.io/badge/Rust-1.99%2B-dea584)
 
-**Un bureau complet pour [Hyprland](https://hyprland.org), qui reste en
-retrait jusqu'à ce que vous l'appeliez.**
+**Un environnement de bureau complet pour [Hyprland](https://hyprland.org),
+bâti sur les standards freedesktop.org, qui reste en retrait jusqu'à ce que
+vous l'appeliez.**
 
 [![Connexion sur l'écran greetd de hyprdesk devant une vidéo en boucle, SUPER + D vers le dock puis le bureau complet, un fichier trouvé par la recherche :f, LYRA qui corrige un raccourci en double après accord, SmartUI qui propose de nouvelles icônes, un code myMFA saisi dans un formulaire, puis le carton final](assets/screenshots/hyprdesk-demo.gif)](assets/screenshots/hyprdesk-demo.mp4)
 
@@ -20,6 +21,18 @@ réunit barre, dock, lanceur, icônes et widgets du bureau, notifications,
 natif, en Rust : un démon dessine le bureau, et de petits binaires dédiés
 tiennent le verrouillage, l'écran de connexion, l'agent polkit et le moteur
 de thème. Le tout se règle depuis le tiroir ou en Lua.
+
+hyprdesk est désormais un vrai bureau, et non des widgets posés sur un
+compositeur : il suit les spécifications
+[freedesktop.org](https://www.freedesktop.org) et se déclare comme bureau
+de la session (`XDG_CURRENT_DESKTOP=hyprdesk`). Il sert les interfaces que
+les applications attendent de GNOME ou de KDE : les portails XDG (dialogue
+de fichiers, partage d'écran, captures, impression, raccourcis
+globaux…), les notifications, la zone de notification, l'agent polkit, le
+Secret Service, l'accessibilité par AT-SPI, les applications par défaut et
+le démarrage automatique. Les applications GTK, Qt, Electron et Flatpak
+trouvent leurs dialogues et leurs services en place, dessinés par hyprdesk.
+Voir [freedesktop, servi par hyprdesk](#freedesktop-servi-par-hyprdesk).
 
 Vos fenêtres restent en mosaïque. `SUPER + D` fait monter le bureau
 par-dessus ; quittez-le, elles reprennent leur place. hyprdesk écrit aussi
@@ -152,6 +165,18 @@ barre pendant le partage), **raccourcis globaux** des applications,
 **impression** par CUPS, applications en arrière-plan et fond d'écran. Les
 notifications, la zone de notification et l'agent polkit sont aussi ceux de
 hyprdesk.
+
+Au-delà des portails, hyprdesk suit les spécifications qu'on attend d'un
+bureau. Il se nomme dans `XDG_CURRENT_DESKTOP` (et répare la variable quand
+un gestionnaire de connexion en pose une autre), lit les entrées de bureau,
+les thèmes d'icônes et les répertoires XDG de base et de l'utilisateur,
+range les applications par défaut dans `hyprdesk-mimeapps.list` et lance ce
+que liste `~/.config/autostart`. Il sert la zone de notification
+StatusNotifierItem avec ses menus, le Secret Service (par myMFA),
+l'inhibition de veille et l'accessibilité par AT-SPI, et pilote les lecteurs
+multimédias par MPRIS. HyprFiles suit les spécifications de la corbeille et
+des fichiers récents et répond à `org.freedesktop.FileManager1` : **Afficher
+dans le dossier**, depuis n'importe quelle application, l'ouvre.
 
 | ![Dialogue d'impression d'un PDF : imprimante, pages, copies, recto verso, orientation, format du papier, couleur et pages par feuille, avec l'aperçu de la feuille](assets/screenshots/print-dialog.png) | ![Un navigateur demande d'ajouter le lanceur d'une application web : icône, nom modifiable, adresse, boutons Annuler et Ajouter](assets/screenshots/add-launcher.png) |
 | --- | --- |

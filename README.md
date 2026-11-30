@@ -7,8 +7,9 @@
 ![Hyprland 0.57+](https://img.shields.io/badge/Hyprland-0.57%2B-58e1ff)
 ![Rust 1.99+](https://img.shields.io/badge/Rust-1.99%2B-dea584)
 
-**A complete desktop for [Hyprland](https://hyprland.org) that stays out of
-your way until you call it.**
+**A complete desktop environment for [Hyprland](https://hyprland.org),
+built on the freedesktop.org standards, that stays out of your way until
+you call it.**
 
 [![Login on the hyprdesk greetd screen over a looping video, SUPER + D through dock and full desktop, a file found with the :f search, LYRA fixing a duplicate shortcut after approval, SmartUI proposing new icons, a myMFA code filled into a form, then the closing card](assets/screenshots/hyprdesk-demo.gif)](assets/screenshots/hyprdesk-demo.mp4)
 
@@ -20,6 +21,17 @@ login and lock screens, and a settings drawer. It is all native Rust: a
 daemon draws the desktop, and small dedicated binaries handle the lock
 screen, the login screen, the polkit agent and the theme engine. You
 configure it from the drawer or in Lua.
+
+hyprdesk is now a real desktop, not a set of widgets on top of a
+compositor: it follows the [freedesktop.org](https://www.freedesktop.org)
+specifications and names itself as the session's desktop
+(`XDG_CURRENT_DESKTOP=hyprdesk`). It serves the interfaces apps expect
+from GNOME or KDE: the XDG portals (file dialog, screen sharing,
+screenshots, printing, global shortcuts…), notifications, the system tray,
+the polkit agent, the Secret Service, accessibility through AT-SPI, default
+apps and autostart. GTK, Qt, Electron and Flatpak apps find their dialogs
+and services in place, drawn by hyprdesk. See
+[freedesktop, served by hyprdesk](#freedesktop-served-by-hyprdesk).
 
 Your windows stay tiled. Press `SUPER + D` and the desktop comes up over
 them; leave it and they go back where they were. hyprdesk also writes
@@ -139,6 +151,17 @@ screenshots and color picker, **screen sharing** (pick a screen, window, or
 area; an indicator sits in the bar while you share), **global shortcuts**
 for apps, **printing** through CUPS, background apps, and wallpaper.
 Notifications, the system tray, and the polkit agent are hyprdesk's too.
+
+Beyond the portals, hyprdesk follows the specifications a desktop is
+expected to follow. It names itself in `XDG_CURRENT_DESKTOP` (and repairs
+the variable when a login manager sets another one), reads desktop entries,
+icon themes, and the XDG base and user directories, keeps default apps in
+`hyprdesk-mimeapps.list`, and starts what `~/.config/autostart` lists. It
+serves the StatusNotifierItem tray with its menus, the Secret Service
+(through myMFA), idle inhibition, and accessibility through AT-SPI, and it
+drives media players through MPRIS. HyprFiles follows the Trash and recent
+files specifications and answers `org.freedesktop.FileManager1`, so
+**Show in folder** from any app opens it.
 
 | ![Print dialog for a PDF: printer, pages, copies, two-sided, orientation, paper size, color, and pages per sheet, with a preview of the sheet](assets/screenshots/print-dialog.png) | ![A browser asks to add a web app launcher: icon, editable name, address, and Cancel and Add buttons](assets/screenshots/add-launcher.png) |
 | --- | --- |
