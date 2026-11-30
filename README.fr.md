@@ -174,9 +174,10 @@ range les applications par défaut dans `hyprdesk-mimeapps.list` et lance ce
 que liste `~/.config/autostart`. Il sert la zone de notification
 StatusNotifierItem avec ses menus, le Secret Service (par myMFA),
 l'inhibition de veille et l'accessibilité par AT-SPI, et pilote les lecteurs
-multimédias par MPRIS. HyprFiles suit les spécifications de la corbeille et
-des fichiers récents et répond à `org.freedesktop.FileManager1` : **Afficher
-dans le dossier**, depuis n'importe quelle application, l'ouvre.
+multimédias par MPRIS. Le dialogue de fichiers liste les fichiers récents de
+`recently-used.xbel`, et HyprFiles suit la spécification de la corbeille et
+répond à `org.freedesktop.FileManager1` : **Afficher dans le dossier**,
+depuis n'importe quelle application, l'ouvre.
 
 | ![Dialogue d'impression d'un PDF : imprimante, pages, copies, recto verso, orientation, format du papier, couleur et pages par feuille, avec l'aperçu de la feuille](assets/screenshots/print-dialog.png) | ![Un navigateur demande d'ajouter le lanceur d'une application web : icône, nom modifiable, adresse, boutons Annuler et Ajouter](assets/screenshots/add-launcher.png) |
 | --- | --- |

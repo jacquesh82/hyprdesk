@@ -159,9 +159,10 @@ icon themes, and the XDG base and user directories, keeps default apps in
 `hyprdesk-mimeapps.list`, and starts what `~/.config/autostart` lists. It
 serves the StatusNotifierItem tray with its menus, the Secret Service
 (through myMFA), idle inhibition, and accessibility through AT-SPI, and it
-drives media players through MPRIS. HyprFiles follows the Trash and recent
-files specifications and answers `org.freedesktop.FileManager1`, so
-**Show in folder** from any app opens it.
+drives media players through MPRIS. The file dialog lists recent files from
+`recently-used.xbel`, and HyprFiles follows the Trash specification and
+answers `org.freedesktop.FileManager1`, so **Show in folder** from any app
+opens it.
 
 | ![Print dialog for a PDF: printer, pages, copies, two-sided, orientation, paper size, color, and pages per sheet, with a preview of the sheet](assets/screenshots/print-dialog.png) | ![A browser asks to add a web app launcher: icon, editable name, address, and Cancel and Add buttons](assets/screenshots/add-launcher.png) |
 | --- | --- |

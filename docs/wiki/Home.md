@@ -27,9 +27,10 @@ expect from GNOME or KDE, drawn in hyprdesk's theme:
   accessibility through **AT-SPI**;
 - **XDG files**: desktop entries, icon themes, base and user directories,
   default apps in `hyprdesk-mimeapps.list`, and `~/.config/autostart`;
-- media players driven through **MPRIS**; HyprFiles follows the **Trash**
-  and **recent files** specifications and answers
-  `org.freedesktop.FileManager1`, so *Show in folder* from any app opens it.
+- media players driven through **MPRIS**, recent files from
+  `recently-used.xbel` in the file dialog; HyprFiles follows the **Trash**
+  specification and answers `org.freedesktop.FileManager1`, so *Show in
+  folder* from any app opens it.
 
 GTK, Qt, Electron and Flatpak apps find their dialogs and services in place.
 `hyprdesk doctor` shows who holds each interface in your session; see

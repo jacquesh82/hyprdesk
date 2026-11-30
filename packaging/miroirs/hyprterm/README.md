@@ -10,7 +10,9 @@ tabs in the title bar, panes like kitty, a right-click menu.
 ![HyprTerm: three tabs in the title bar, a shell and vim side by side](screenshots/tabs-and-panes.png)
 
 HyprTerm is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
-desktop for Hyprland. It also runs on its own, on any Wayland desktop. When
+complete desktop environment for Hyprland built on the
+[freedesktop.org](https://www.freedesktop.org) standards. It also runs on
+its own, on any Wayland desktop. When
 hyprdesk is there, HyprTerm follows its theme live (16 ANSI colors, accent,
 font) and its `SUPER + Return` shortcut opens it.
 
@@ -20,6 +22,18 @@ font) and its `SUPER + Return` shortcut opens it.
 > synced here by `scripts/miroir.sh`; the synced commit is in
 > [`HYPRDESK_SYNC`](HYPRDESK_SYNC). Please open issues and pull requests on
 > [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).
+
+## freedesktop.org standards
+
+HyprTerm follows the freedesktop.org conventions, like the desktop around it:
+
+- a **desktop entry** and **AppStream** metainfo
+  (`io.github.jacquesh82.HyprTerm`);
+- the **XDG base directories** for its configuration and state;
+- `--default` adds it to `xdg-terminals.list`, so `xdg-terminal-exec` and
+  every *Open in terminal* start HyprTerm;
+- hyperlinks (OSC 8) open with your default app through `xdg-open`, and the
+  folder the shell announces (OSC 7) is where new tabs and panes start.
 
 ## Install
 
