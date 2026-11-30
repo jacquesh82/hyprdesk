@@ -1,4 +1,4 @@
-**A complete desktop for [Hyprland](https://hyprland.org) that stays out of your way until you call it.**
+**A complete desktop environment for [Hyprland](https://hyprland.org), built on the freedesktop.org standards, that stays out of your way until you call it.**
 
 ![hyprdesk desktop: HyprFiles showing a Pictures folder as thumbnails, HyprTerm with a colored git log, over the top bar, desktop icons, clock, calendar, and the dock](https://raw.githubusercontent.com/jacquesh82/hyprdesk/main/assets/screenshots/desktop.png)
 
@@ -9,6 +9,31 @@ tiled; press `SUPER + D` and the desktop comes up over them, leave it and
 they go back where they were. hyprdesk also writes Hyprland's configuration
 for you (shortcuts, keyboard, screens, layouts), and Hyprland checks every
 write.
+
+## A real freedesktop.org desktop
+
+hyprdesk is a desktop environment, not a set of widgets on top of a
+compositor. It follows the [freedesktop.org](https://www.freedesktop.org)
+specifications, names itself as the session's desktop
+(`XDG_CURRENT_DESKTOP=hyprdesk:Hyprland`), and serves the interfaces apps
+expect from GNOME or KDE, drawn in hyprdesk's theme:
+
+- **XDG portals**: its own backend, `hyprdesk-portal`, for the file dialog,
+  Open with, permissions, screenshots and color picker, screen sharing,
+  global shortcuts, printing, background apps, app launchers, USB devices,
+  name and avatar, remote control, and wallpaper;
+- **Notifications**, the **StatusNotifierItem** tray with its menus, the
+  **polkit** agent, the **Secret Service** (myMFA), idle inhibition, and
+  accessibility through **AT-SPI**;
+- **XDG files**: desktop entries, icon themes, base and user directories,
+  default apps in `hyprdesk-mimeapps.list`, and `~/.config/autostart`;
+- media players driven through **MPRIS**; HyprFiles follows the **Trash**
+  and **recent files** specifications and answers
+  `org.freedesktop.FileManager1`, so *Show in folder* from any app opens it.
+
+GTK, Qt, Electron and Flatpak apps find their dialogs and services in place.
+`hyprdesk doctor` shows who holds each interface in your session; see
+[Compatibility](Compatibility#freedesktoporg-standards).
 
 ## Current release: @VERSION@
 

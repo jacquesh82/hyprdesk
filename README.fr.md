@@ -25,7 +25,7 @@ de thème. Le tout se règle depuis le tiroir ou en Lua.
 hyprdesk est désormais un vrai bureau, et non des widgets posés sur un
 compositeur : il suit les spécifications
 [freedesktop.org](https://www.freedesktop.org) et se déclare comme bureau
-de la session (`XDG_CURRENT_DESKTOP=hyprdesk`). Il sert les interfaces que
+de la session (`XDG_CURRENT_DESKTOP=hyprdesk:Hyprland`). Il sert les interfaces que
 les applications attendent de GNOME ou de KDE : les portails XDG (dialogue
 de fichiers, partage d'écran, captures, impression, raccourcis
 globaux…), les notifications, la zone de notification, l'agent polkit, le

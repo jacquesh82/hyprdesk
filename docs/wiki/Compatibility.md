@@ -30,6 +30,18 @@ Ubuntu by the CI. hyprdesk is not on the AUR yet.
   declares a “hyprdesk” session that any login manager can offer. Going back
   to *inside Hyprland* restores your previous login manager.
 
+## freedesktop.org standards
+
+Wherever hyprdesk can serve a freedesktop interface, it is the default:
+notifications (`org.freedesktop.Notifications`), the tray
+(`org.kde.StatusNotifierWatcher`), the polkit agent, the Secret Service
+(`org.freedesktop.secrets`, through myMFA), accessibility (`org.a11y.Bus`),
+the portals, default apps (`hyprdesk-mimeapps.list`) and XDG autostart.
+HyprFiles answers `org.freedesktop.FileManager1`. A service another program
+already holds is left in place until you hand it over from Settings, and an
+explicit choice is never touched. `hyprdesk doctor`, in its *freedesktop
+services* section, lists who holds each one.
+
 ## Portals
 
 hyprdesk ships its own portal backend (`hyprdesk-portal`), written against

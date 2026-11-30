@@ -25,7 +25,7 @@ configure it from the drawer or in Lua.
 hyprdesk is now a real desktop, not a set of widgets on top of a
 compositor: it follows the [freedesktop.org](https://www.freedesktop.org)
 specifications and names itself as the session's desktop
-(`XDG_CURRENT_DESKTOP=hyprdesk`). It serves the interfaces apps expect
+(`XDG_CURRENT_DESKTOP=hyprdesk:Hyprland`). It serves the interfaces apps expect
 from GNOME or KDE: the XDG portals (file dialog, screen sharing,
 screenshots, printing, global shortcuts…), notifications, the system tray,
 the polkit agent, the Secret Service, accessibility through AT-SPI, default
