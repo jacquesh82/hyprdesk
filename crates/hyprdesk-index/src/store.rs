@@ -104,6 +104,40 @@ pub fn save_to(path: &std::path::Path, index: &Index) -> std::io::Result<()> {
     crate::systeme::write_private(path, &data)
 }
 
+/// Retire les snapshots à demi écrits (`snapshot.tmp<pid>`) laissés par un
+/// démon mort pendant son écriture (arrêté comme doublon, tué par une
+/// réinstallation) : plusieurs centaines de Mo que rien d'autre ne reprend
+/// (MLG-477). Celui d'un processus vivant reste. Renvoie le nombre retiré.
+pub fn nettoyer_temporaires() -> usize {
+    nettoyer_temporaires_dans(&snapshot_dir(), |pid| {
+        // SAFETY : signal 0, aucun effet ; ESRCH = processus absent
+        let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        r == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    })
+}
+
+fn nettoyer_temporaires_dans(dir: &std::path::Path, vivant: impl Fn(u32) -> bool) -> usize {
+    let Ok(lecture) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let moi = std::process::id();
+    let mut n = 0;
+    for e in lecture.flatten() {
+        let nom = e.file_name();
+        let Some(pid) = nom
+            .to_str()
+            .and_then(|n| n.strip_prefix("snapshot.tmp"))
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid != moi && !vivant(pid) && fs::remove_file(e.path()).is_ok() {
+            n += 1;
+        }
+    }
+    n
+}
+
 /// Charge le snapshot par défaut.
 pub fn load() -> Result<Index, StoreError> {
     load_from(&snapshot_path())
@@ -275,6 +309,35 @@ fn lire(brut: &[u8], p: &mut usize) -> Result<Index, String> {
 mod tests {
     use super::*;
     use crate::index::{EntryMeta, KIND_DIR, KIND_FILE};
+
+    #[test]
+    fn temporaires_des_demons_morts_retires() {
+        let dir = std::env::temp_dir().join(format!("hd-index-tmp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for nom in [
+            "snapshot.bin",
+            "snapshot.tmp111",
+            "snapshot.tmp222",
+            "snapshot.tmpx",
+        ] {
+            fs::write(dir.join(nom), b"x").unwrap();
+        }
+        let moi = format!("snapshot.tmp{}", std::process::id());
+        fs::write(dir.join(&moi), b"x").unwrap();
+        // 222 vit encore : son écriture est peut-être en cours
+        assert_eq!(nettoyer_temporaires_dans(&dir, |pid| pid == 222), 1);
+        assert!(!dir.join("snapshot.tmp111").exists());
+        for reste in [
+            "snapshot.bin",
+            "snapshot.tmp222",
+            "snapshot.tmpx",
+            moi.as_str(),
+        ] {
+            assert!(dir.join(reste).exists(), "{reste}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn index_exemple() -> Index {
         let mut idx = Index::new();

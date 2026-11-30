@@ -483,6 +483,11 @@ carries its name, type (file, folder, link), path and size.
   (shipped in `assets/`) to index at login. `hyprdesk index query <word>
   [--json]`, `index status` and `index rebuild` drive it from a terminal —
   and agents (LYRA, MCP clients) see those commands in `hyprdesk context`.
+  Idle for 10 minutes, the index is unloaded from memory (`status`: phase
+  `decharge`, last file count) and reloaded on the next query; `query` waits
+  for it and never answers "no results" for a search it could not run (index
+  still loading or first scan: a message on stderr, exit code 75). A
+  periodic rescan keeps serving the index in memory.
   Started by hyprdesk, the daemon exits with it (snapshot saved), is taken
   over by the next hyprdesk after a `daemon --replace`, and replaced when
   its binary was reinstalled; at startup it stops any other index daemon of

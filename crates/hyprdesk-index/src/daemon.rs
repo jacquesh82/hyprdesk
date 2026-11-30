@@ -7,9 +7,12 @@
 //! déchargement après 10 minutes d'inactivité — rechargé depuis le
 //! snapshot en moins de deux secondes à la requête suivante).
 //!
-//! Pendant le premier scan, les requêtes renvoient la progression au lieu
-//! de résultats ; le snapshot précédent reste servi s'il existe, le rescan
-//! ne le remplace qu'à la fin. SIGTERM/SIGINT sauvegardent avant de sortir
+//! Pendant un scan sans index en mémoire (premier parcours, snapshot
+//! périmé), les requêtes renvoient la progression au lieu de résultats ;
+//! un index chargé reste servi pendant le rescan, qui ne le remplace qu'à
+//! la fin (MLG-477). Un client ne lit jamais une réponse « chargement » ou
+//! « scan » sans index comme « aucun résultat » : voir
+//! [`crate::proto::Reply::pas_prete`]. SIGTERM/SIGINT sauvegardent avant de sortir
 //! (unité systemd, Ctrl+C).
 //!
 //! Lancé par hyprdesk, le démon suit son propriétaire (`--owner <pid>`) et
@@ -116,6 +119,10 @@ struct Etat {
     /// Dossiers sous watch inotify, et leur plafond.
     nb_veilles: AtomicUsize,
     plafond_veilles: AtomicUsize,
+    /// Fichiers et volumes du dernier index chargé ou construit : ce que
+    /// `status` annonce pendant le déchargement, plutôt qu'un index vide
+    /// (MLG-477).
+    connus: Mutex<(usize, Vec<Volume>)>,
 }
 
 impl Etat {
@@ -144,7 +151,14 @@ impl Etat {
             proprietaire: AtomicU32::new(0),
             nb_veilles: AtomicUsize::new(0),
             plafond_veilles: AtomicUsize::new(0),
+            connus: Mutex::new((0, Vec::new())),
         }
+    }
+
+    /// Retient la taille et les volumes de `idx` pour `status`.
+    fn retenir(&self, idx: &Index) {
+        *self.connus.lock().unwrap_or_else(|e| e.into_inner()) =
+            (idx.len(), idx.volumes().to_vec());
     }
 
     /// Réveille la maintenance (demande à traiter, échéance changée).
@@ -217,6 +231,14 @@ pub fn run(config: IndexConfig, proprietaire: Option<u32>) -> anyhow::Result<()>
         )
     );
     let (socket, _verrou) = lier_socket()?;
+    // seule instance désormais : les demi-snapshots des démons morts partent
+    let n = store::nettoyer_temporaires();
+    if n > 0 {
+        tracing::info!(
+            "{}",
+            crate::tr!("{n} snapshot(s) à demi écrit(s) retiré(s)", n = n)
+        );
+    }
     // nouvelle vie : un arrêt voulu d'avant ne compte plus
     let _ = std::fs::remove_file(crate::proto::marque_arret());
     let etat = Arc::new(Etat::new(config));
@@ -301,6 +323,7 @@ fn charger_snapshot(etat: &Arc<Etat>) -> bool {
         Ok(idx) => {
             if racines_compatibles(&idx, &etat.config.roots) {
                 let n = idx.len();
+                etat.retenir(&idx);
                 let attente = {
                     let mut file = etat.attente.lock().unwrap_or_else(|e| e.into_inner());
                     *etat.index.write().unwrap_or_else(|e| e.into_inner()) = Some(idx);
@@ -384,6 +407,7 @@ fn scan_complet(etat: &Arc<Etat>) {
     }
     let idx = Index::build(entries, vols);
     let n = idx.len();
+    etat.retenir(&idx);
     {
         // l'index neuf couvre tout ce qui attendait (même ordre de verrous
         // que la veille : file, puis index)
@@ -734,6 +758,8 @@ fn boucle_maintenance(etat: &Arc<Etat>) {
 fn decharger(etat: &Etat) {
     let mut g = etat.index.write().unwrap_or_else(|e| e.into_inner());
     let Some(idx) = g.as_ref() else { return };
+    // la veille a pu le faire grandir depuis le chargement
+    etat.retenir(idx);
     let a_jour = !etat.dirty.load(Ordering::SeqCst) || sauvegarder_index(etat, idx);
     *g = None;
     drop(g);
@@ -842,24 +868,29 @@ fn traiter(etat: &Arc<Etat>, req: Request) -> Reply {
             root,
         } => {
             etat.dernier_usage.store(epoque(), Ordering::SeqCst);
-            if etat.scanning.load(Ordering::Relaxed) {
-                return en_scan(etat);
-            }
-            if etat.chargement.load(Ordering::SeqCst) || etat.a_charger.load(Ordering::SeqCst) {
-                return en_chargement();
-            }
-            // index déchargé par l'inactivité : rechargé par la maintenance,
-            // hors du fil de la requête (snapshot illisible ou périmé :
-            // rescan complet)
-            if !etat.index_charge() {
-                etat.a_charger.store(true, Ordering::SeqCst);
-                etat.reveiller();
+            // Pendant un rescan, l'index en mémoire reste servi (le scan ne
+            // le remplace qu'à la fin) : répondre « scan » avec une liste
+            // vide le ferait passer pour vide (MLG-477). Seul un scan sans
+            // index (premier parcours, snapshot périmé) n'a rien à servir.
+            let scanning = etat.scanning.load(Ordering::SeqCst);
+            if !scanning
+                && (etat.chargement.load(Ordering::SeqCst) || etat.a_charger.load(Ordering::SeqCst))
+            {
                 return en_chargement();
             }
             let t0 = Instant::now();
             let g = etat.index.read().unwrap_or_else(|e| e.into_inner());
             let Some(idx) = g.as_ref() else {
-                return en_scan(etat);
+                drop(g);
+                if scanning {
+                    return en_scan(etat);
+                }
+                // index déchargé par l'inactivité : rechargé par la
+                // maintenance, hors du fil de la requête (snapshot illisible
+                // ou périmé : rescan complet)
+                etat.a_charger.store(true, Ordering::SeqCst);
+                etat.reveiller();
+                return en_chargement();
             };
             let limit = limit.clamp(1, MAX_HITS);
             let hits = if let Some(root) = &root {
@@ -874,7 +905,7 @@ fn traiter(etat: &Arc<Etat>, req: Request) -> Reply {
                 hits,
                 total: idx.len(),
                 elapsed_ms: t0.elapsed().as_millis() as u64,
-                scanning: None,
+                scanning: scanning.then(|| etat.progress.load(Ordering::Relaxed) as u64),
                 loading: false,
             }
         }
@@ -924,16 +955,26 @@ fn en_chargement() -> Reply {
 /// État du démon en JSON libre (CLI `hyprdesk index status`, widget Lua).
 fn statut_json(etat: &Arc<Etat>) -> String {
     let g = etat.index.read().unwrap_or_else(|e| e.into_inner());
-    let (fichiers, volumes): (usize, Vec<&Volume>) = g
-        .as_ref()
-        .map(|i| (i.len(), i.volumes().iter().collect()))
-        .unwrap_or_default();
+    let charge = g.is_some();
+    // index déchargé : ce qu'il contenait, pas un index vide (MLG-477)
+    let (fichiers, volumes): (usize, Vec<Volume>) = match g.as_ref() {
+        Some(i) => (i.len(), i.volumes().to_vec()),
+        None => etat
+            .connus
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone(),
+    };
+    drop(g);
     let phase = if etat.scanning.load(Ordering::Relaxed) {
         "scan"
     } else if etat.chargement.load(Ordering::Relaxed) || etat.a_charger.load(Ordering::Relaxed) {
         "chargement"
-    } else if fichiers > 0 {
+    } else if charge && fichiers > 0 {
         "pret"
+    } else if !charge && fichiers > 0 {
+        // en veille : rechargé depuis le snapshot à la prochaine requête
+        "decharge"
     } else {
         "attente"
     };
@@ -949,6 +990,7 @@ fn statut_json(etat: &Arc<Etat>) -> String {
         .unwrap_or(0);
     json!({
         "phase": phase,
+        "charge": charge,
         "progression": etat.progress.load(Ordering::Relaxed),
         "fichiers": fichiers,
         "volumes": volumes,
@@ -1066,6 +1108,99 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    fn index_video() -> Index {
+        Index::build(
+            vec![(
+                "/tmp/hyprdesk-demon-test/hyprdesk-not-a-shell-92s.mp4".into(),
+                crate::index::EntryMeta {
+                    kind: crate::index::KIND_FILE,
+                    size: 34_282_975,
+                    mtime: 0,
+                    vol: 0,
+                },
+            )],
+            vec![Volume {
+                root: "/tmp/hyprdesk-demon-test".into(),
+                fs: "ext4".into(),
+            }],
+        )
+    }
+
+    fn requete(q: &str) -> Request {
+        Request::Query {
+            q: q.into(),
+            limit: 10,
+            kinds: None,
+            cat: None,
+            root: None,
+        }
+    }
+
+    /// MLG-477 : un rescan ne fait pas passer l'index pour vide ; seul un
+    /// scan sans index à servir annonce sa progression sans résultats.
+    #[test]
+    fn index_servi_pendant_un_rescan() {
+        let etat = Arc::new(etat_test());
+        *etat.index.write().unwrap() = Some(index_video());
+        etat.scanning.store(true, Ordering::SeqCst);
+        etat.progress.store(42, Ordering::SeqCst);
+        let rep = traiter(&etat, requete("not-a-shell"));
+        assert!(rep.pas_prete().is_none());
+        match rep {
+            Reply::Hits {
+                hits,
+                total,
+                scanning,
+                loading,
+                ..
+            } => {
+                assert_eq!(hits.len(), 1);
+                assert_eq!(total, 1);
+                assert_eq!(scanning, Some(42));
+                assert!(!loading);
+            }
+            r => panic!("{r:?}"),
+        }
+        // une requête pendant le scan ne demande pas de rechargement
+        assert!(!etat.a_charger.load(Ordering::SeqCst));
+        // scan sans index : rien à servir, et la réponse le dit
+        *etat.index.write().unwrap() = None;
+        let rep = traiter(&etat, requete("not-a-shell"));
+        assert!(rep.pas_prete().is_some());
+        assert!(matches!(
+            rep,
+            Reply::Hits {
+                scanning: Some(42),
+                total: 0,
+                ..
+            }
+        ));
+    }
+
+    /// MLG-477 : déchargé, l'index n'est pas annoncé vide.
+    #[test]
+    fn statut_d_un_index_decharge() {
+        let etat = Arc::new(etat_test());
+        // jamais chargé : rien à annoncer
+        assert!(statut_json(&etat).contains("\"phase\":\"attente\""));
+        etat.retenir(&index_video());
+        *etat.index.write().unwrap() = Some(index_video());
+        let v: serde_json::Value = serde_json::from_str(&statut_json(&etat)).unwrap();
+        assert_eq!(v["phase"], "pret");
+        assert_eq!(v["charge"], true);
+        decharger(&etat);
+        assert!(!etat.index_charge());
+        let v: serde_json::Value = serde_json::from_str(&statut_json(&etat)).unwrap();
+        assert_eq!(v["phase"], "decharge");
+        assert_eq!(v["charge"], false);
+        assert_eq!(v["fichiers"], 1);
+        assert_eq!(v["volumes"][0]["root"], "/tmp/hyprdesk-demon-test");
+        // et la requête suivante annonce le rechargement, pas « aucun résultat »
+        let rep = traiter(&etat, requete("not-a-shell"));
+        assert!(rep.pas_prete().is_some());
+        assert!(etat.a_charger.load(Ordering::SeqCst));
     }
 
     #[test]

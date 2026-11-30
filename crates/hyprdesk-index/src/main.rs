@@ -169,7 +169,8 @@ fn client_query(args: &[String]) -> ExitCode {
         cat: None,
         root: None,
     };
-    match request(&req) {
+    // jamais « aucun résultat » pour une recherche non faite (MLG-477)
+    match fileindex::proto::request_prete(&req, fileindex::proto::ATTENTE_CLI) {
         Ok(Reply::Hits { hits, .. }) => {
             if json {
                 println!(
@@ -190,6 +191,10 @@ fn client_query(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
         Ok(_) => ExitCode::SUCCESS,
-        Err(e) => injoignable(&e),
+        Err(fileindex::proto::Echec::PasPrete(m)) => {
+            eprintln!("{m}");
+            ExitCode::from(fileindex::proto::SORTIE_PAS_PRETE)
+        }
+        Err(fileindex::proto::Echec::Injoignable(e)) => injoignable(&e),
     }
 }

@@ -43,6 +43,10 @@ pub const ROW_H: f32 = 30.0;
 pub const INPUT_ID: &str = "hyprdesk-filechooser-input";
 const LIST_ID: &str = "hyprdesk-filechooser-list";
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
+/// Attente d'un index des fichiers qui se charge (déchargé après
+/// inactivité, rechargé en quelques secondes) avant de dire la recherche
+/// impossible.
+const ATTENTE_INDEX: Duration = Duration::from_secs(30);
 /// Panneau d'aperçu (MLG-415) : sa largeur.
 const PANEL_W: f32 = 280.0;
 /// Fenêtre du dialogue plus étroite : le panneau se replie seul, la liste
@@ -1153,14 +1157,21 @@ impl Dialogue {
             async move {
                 tokio::task::spawn_blocking(move || {
                     use crate::fileindex::proto;
+                    // index en chargement : « Lecture… » le temps qu'il
+                    // soit prêt, jamais « Dossier vide » pour une recherche
+                    // non faite (MLG-477)
                     let rep = proto::ensure_daemon(&reglage).and_then(|_| {
-                        proto::request(&proto::Request::Query {
-                            q: q.trim().to_string(),
-                            limit: proto::LIMIT_DEFAULT,
-                            kinds,
-                            cat: None,
-                            root: None,
-                        })
+                        proto::request_prete(
+                            &proto::Request::Query {
+                                q: q.trim().to_string(),
+                                limit: proto::LIMIT_DEFAULT,
+                                kinds,
+                                cat: None,
+                                root: None,
+                            },
+                            ATTENTE_INDEX,
+                        )
+                        .map_err(|e| e.to_string())
                     });
                     let (entries, error) = match rep {
                         Ok(proto::Reply::Hits { hits, .. }) => (entries_of_hits(&q, &hits), None),

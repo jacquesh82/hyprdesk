@@ -777,13 +777,15 @@ fn index_cli(args: &[String]) -> ExitCode {
                 eprintln!("{}", hyprdesk::tr!("index query attend un mot à chercher"));
                 return ExitCode::from(2);
             }
-            match request(&Request::Query {
+            // jamais « aucun résultat » pour une recherche non faite (MLG-477)
+            let req = Request::Query {
                 q,
                 limit,
                 kinds: None,
                 cat: None,
                 root: None,
-            }) {
+            };
+            match fileindex::proto::request_prete(&req, fileindex::proto::ATTENTE_CLI) {
                 Ok(Reply::Hits { hits, .. }) => {
                     if json {
                         println!(
@@ -811,7 +813,11 @@ fn index_cli(args: &[String]) -> ExitCode {
                     ExitCode::FAILURE
                 }
                 Ok(_) => ExitCode::SUCCESS,
-                Err(e) => {
+                Err(fileindex::proto::Echec::PasPrete(m)) => {
+                    eprintln!("{m}");
+                    ExitCode::from(fileindex::proto::SORTIE_PAS_PRETE)
+                }
+                Err(fileindex::proto::Echec::Injoignable(e)) => {
                     eprintln!(
                         "{}",
                         hyprdesk::tr!(

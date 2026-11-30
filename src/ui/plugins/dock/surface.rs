@@ -1205,6 +1205,14 @@ impl App {
                     crate::tr!("Recherche de fichiers — chargement de l'index…").to_string(),
                     Some(crate::ui::plugins::index::IndexInk::Scan),
                 ),
+                Some(st) if st.phase == "decharge" => (
+                    crate::tr!(
+                        "Recherche de fichiers — index en veille ({n} fichiers, rechargé à la recherche)",
+                        n = st.files
+                    )
+                    .to_string(),
+                    Some(crate::ui::plugins::index::IndexInk::Ready),
+                ),
                 Some(st) => (
                     crate::tr!(
                         "Recherche de fichiers — index prêt ({n} fichiers)",

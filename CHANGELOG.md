@@ -25,6 +25,20 @@ and this project adheres to
 
 ### Fixed
 
+- **File index: no more false "no results"** — after 10 minutes without a
+  query the index daemon unloads the index from memory, and the next query
+  got an empty "loading" answer that `hyprdesk index query`, `hyprdesk-index
+  query` and the file dialog read as "no results" (or "Empty folder"), for a
+  file that was indexed. They now wait for the index (up to a minute in a
+  terminal, 30 s in the dialog, which shows "Reading…" meanwhile) and, if it
+  is still not ready, say the search was not run (exit code 75 in a
+  terminal) instead of reporting nothing found. A periodic rescan keeps
+  serving the index in memory rather than empty answers, and `index status`
+  reports an unloaded index as `decharge` with its last file count and
+  volumes instead of 0 files — shown in **Settings → File index** and the
+  dock's search button. At startup the daemon removes the half-written
+  snapshots (`snapshot.tmp<pid>`, hundreds of MB) left by a daemon killed
+  while saving, and a failed save no longer leaves one behind (MLG-477).
 - **Panorama: a page-titled PiP window was not taken in** — PiP detection
   required an exact title (“Picture-in-Picture”, “Picture in picture”…),
   but a Document Picture-in-Picture window carries the title its page

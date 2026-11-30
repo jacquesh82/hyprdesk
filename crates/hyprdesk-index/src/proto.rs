@@ -118,6 +118,83 @@ pub fn request(req: &Request) -> Result<Reply, String> {
     serde_json::from_str(rep.trim()).map_err(|e| format!("réponse illisible : {e}"))
 }
 
+impl Reply {
+    /// Réponse de recherche qui n'a pas cherché (MLG-477) : index en
+    /// chargement, ou en construction sans index servi (premier parcours,
+    /// rescan après un snapshot périmé). Sa liste vide ne dit rien des
+    /// fichiers : la lire comme « aucun résultat » serait faux. `None` pour
+    /// une recherche faite (même sans résultat) ou une autre réponse.
+    pub fn pas_prete(&self) -> Option<String> {
+        match self {
+            Reply::Hits { loading: true, .. } => Some(
+                crate::tr!(
+                    "l'index se charge en mémoire : recherche non faite, réessayer dans un instant"
+                )
+                .to_string(),
+            ),
+            // un démon qui sert son index pendant un rescan donne total > 0
+            Reply::Hits {
+                scanning: Some(n),
+                total: 0,
+                ..
+            } => Some(
+                crate::tr!(
+                    "l'index se construit ({n} entrées vues) : recherche non faite, réessayer plus tard",
+                    n = n
+                )
+                .to_string(),
+            ),
+            _ => None,
+        }
+    }
+}
+
+/// Échec de [`request_prete`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Echec {
+    /// Démon injoignable (socket absente, réponse illisible).
+    Injoignable(String),
+    /// Démon joint, mais son index n'était pas prêt dans le délai : la
+    /// recherche n'a pas été faite (raison lisible).
+    PasPrete(String),
+}
+
+impl std::fmt::Display for Echec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Echec::Injoignable(m) | Echec::PasPrete(m) => f.write_str(m),
+        }
+    }
+}
+
+/// Recherche qui ne renvoie jamais de faux « aucun résultat » (MLG-477) :
+/// tant que le démon répond qu'il charge ou construit son index, la
+/// requête est reposée (le démon se met au travail dès la première) ;
+/// passé `delai`, [`Echec::PasPrete`] dit pourquoi la recherche n'a pas
+/// été faite. Bloquant : hors d'un fil d'interface.
+pub fn request_prete(req: &Request, delai: Duration) -> Result<Reply, Echec> {
+    let fin = std::time::Instant::now() + delai;
+    loop {
+        let rep = request(req).map_err(Echec::Injoignable)?;
+        let Some(raison) = rep.pas_prete() else {
+            return Ok(rep);
+        };
+        if std::time::Instant::now() >= fin {
+            return Err(Echec::PasPrete(raison));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Délai d'attente d'un index pas prêt pour une recherche en ligne de
+/// commande : un rechargement prend quelques secondes ; un premier
+/// parcours peut prendre bien plus, la commande le dit alors.
+pub const ATTENTE_CLI: Duration = Duration::from_secs(60);
+
+/// Code de sortie d'une recherche en ligne de commande non faite, l'index
+/// n'étant pas prêt (EX_TEMPFAIL : réessayer plus tard).
+pub const SORTIE_PAS_PRETE: u8 = 75;
+
 /// Un seul lancement à la fois dans ce processus : des frappes rapprochées
 /// dans `:f` (et le démarrage avec hyprdesk) ne lancent pas chacune leur
 /// démon — le second appel trouve la socket du premier.
@@ -438,6 +515,25 @@ pub fn stop() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reponse_qui_n_a_pas_cherche() {
+        let hits = |total, scanning, loading| Reply::Hits {
+            hits: Vec::new(),
+            total,
+            elapsed_ms: 0,
+            scanning,
+            loading,
+        };
+        // recherche faite, sans résultat : une vraie réponse
+        assert!(hits(9_000_000, None, false).pas_prete().is_none());
+        // index servi pendant un rescan : une vraie réponse aussi
+        assert!(hits(9_000_000, Some(12), false).pas_prete().is_none());
+        // chargement, ou construction sans index servi : pas une réponse
+        assert!(hits(0, None, true).pas_prete().is_some());
+        assert!(hits(0, Some(12), false).pas_prete().is_some());
+        assert!(Reply::Ok.pas_prete().is_none());
+    }
 
     #[test]
     fn prefixes_du_mode_fichiers() {

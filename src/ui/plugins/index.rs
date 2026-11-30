@@ -29,7 +29,9 @@ pub fn wrap(m: Msg) -> UiMsg {
 /// L'état du démon, relu du JSON de `hyprdesk index status`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StatusView {
-    /// "scan" (premier parcours), "chargement" (snapshot), "pret", "attente".
+    /// "scan" (premier parcours ou rescan), "chargement" (snapshot), "pret",
+    /// "decharge" (en veille après inactivité, `files` = dernier compte),
+    /// "attente".
     pub phase: String,
     /// Fichiers indexés (index chargé).
     pub files: u64,
@@ -314,6 +316,16 @@ impl App {
                             .font(self.font)
                             .size(crate::ui::tokens::ts(13.0))
                             .color(fg),
+                    );
+                } else if st.phase == "decharge" {
+                    col = col.push(
+                        text(crate::tr!(
+                            "Index en veille : {n} fichiers, rechargé à la prochaine recherche",
+                            n = st.files
+                        ))
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(13.0))
+                        .color(fg),
                     );
                 }
                 for (racine, fs) in &st.volumes {

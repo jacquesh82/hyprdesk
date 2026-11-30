@@ -65,6 +65,14 @@ hyprdesk-index stop                             # save the snapshot and exit
 hyprdesk-index --help                           # every option
 ```
 
+After 10 minutes without a query the daemon unloads the index from memory
+(`status` then reports phase `decharge` with the last file count) and
+reloads it from its snapshot on the next query. `query` waits for the index
+to be ready, up to a minute, and never prints "no results" for a search it
+could not run: if the index is still loading or being built for the first
+time, it says so on stderr and exits with code 75 (`EX_TEMPFAIL`, try again
+later). During a periodic rescan, the index in memory keeps being served.
+
 Daemon options: `--paths a,b` (roots; default: home and mounted drives),
 `--exclude name,name`, `--exclude-regex re,re`, `--exclude-ext iso,vdi`,
 `--exclude-cat vidéos,archives` (categories by their French names: documents,
