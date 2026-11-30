@@ -12,6 +12,9 @@
 //!   sources  = { { name = "Free TV", url = "https://tv.free.fr", icon = "…" } },
 //!   browser  = "brave",               -- vide : le premier navigateur Chromium trouvé
 //!   declined = { "Acme M 1" },        -- écrans refusés (identifiant EDID)
+//!   pip_offer = true,                 -- proposer les incrustations non reconnues
+//!   pip_titles = { "Mode PIP" },      -- titres d'incrustation ajoutés
+//!   pip_ignored = { "Lecteur" },      -- titres écartés (jamais proposés)
 //!   sleep_minutes = 5,                -- 0 : jamais d'horloge de veille
 //!   video_dim = {                     -- voile autour de la vidéo qui joue
 //!     on = true, level = 55,          -- intensité en % (10..90)
@@ -270,6 +273,14 @@ pub struct Config {
     pub radios: Vec<Source>,
     /// Écrans dont la proposition a été refusée (identifiant EDID).
     pub declined: Vec<String>,
+    /// Proposer d'accueillir une fenêtre de navigateur qui ressemble à une
+    /// incrustation (PiP) sans être reconnue.
+    pub pip_offer: bool,
+    /// Titres d'incrustation ajoutés : la fenêtre de navigateur qui porte
+    /// l'un d'eux est accueillie comme une PiP.
+    pub pip_titles: Vec<String>,
+    /// Titres écartés : jamais proposés.
+    pub pip_ignored: Vec<String>,
     /// Minutes sans lecture ni toucher avant l'horloge de veille (0 : jamais).
     pub sleep_minutes: u32,
     /// LYRA vocale : écoute du mot « Lyra » (bouton micro du Panorama).
@@ -443,6 +454,9 @@ impl Default for Config {
             webradio: super::radio::DEFAULT_SERVICE.into(),
             radios: super::radio::default_radios(),
             declined: Vec::new(),
+            pip_offer: true,
+            pip_titles: Vec::new(),
+            pip_ignored: Vec::new(),
             sleep_minutes: 5,
             voice: false,
             zone: None,
@@ -471,6 +485,9 @@ const KEYS: &[&str] = &[
     "webradio",
     "radios",
     "declined",
+    "pip_offer",
+    "pip_titles",
+    "pip_ignored",
     "sleep_minutes",
     "voice",
     "zone",
@@ -666,6 +683,15 @@ pub fn from_lua(t: &Table) -> mlua::Result<Config> {
     if let Some(l) = list(t, "declined")? {
         c.declined = l;
     }
+    if let Some(b) = t.get::<Option<bool>>("pip_offer")? {
+        c.pip_offer = b;
+    }
+    if let Some(l) = list(t, "pip_titles")? {
+        c.pip_titles = l;
+    }
+    if let Some(l) = list(t, "pip_ignored")? {
+        c.pip_ignored = l;
+    }
     if let Some(v) = t.get::<Option<bool>>("voice")? {
         c.voice = v;
     }
@@ -824,6 +850,15 @@ impl Config {
         }
         if !self.declined.is_empty() {
             f.push(format!("declined = {}", lua_list(&self.declined)));
+        }
+        if !self.pip_offer {
+            f.push("pip_offer = false".into());
+        }
+        if !self.pip_titles.is_empty() {
+            f.push(format!("pip_titles = {}", lua_list(&self.pip_titles)));
+        }
+        if !self.pip_ignored.is_empty() {
+            f.push(format!("pip_ignored = {}", lua_list(&self.pip_ignored)));
         }
         f.push(format!("sleep_minutes = {}", self.sleep_minutes));
         if self.voice {
@@ -1027,6 +1062,9 @@ mod tests {
                 ..Default::default()
             }],
             declined: vec!["Acme \"M\" 1".into()],
+            pip_offer: false,
+            pip_titles: vec!["Mode PIP (Picture-in-Picture)".into()],
+            pip_ignored: vec!["Lecteur \"Ciné\"".into()],
             sleep_minutes: 0,
             voice: true,
             zone: Some(Zone {

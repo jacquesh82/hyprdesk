@@ -950,102 +950,17 @@ impl App {
                 self.panorama_frame(op)
             }
             PMsg::CaptureScan(snapshot) => {
-                self.panorama.capture_busy = false;
-                let Some((clients, media)) = snapshot else {
-                    return Task::none();
+                // Les incrustations non reconnues sont proposées sur le même
+                // relevé que la capture.
+                let offers = match &snapshot {
+                    Some((clients, _))
+                        if self.cfg.plugin_on("panorama") && !self.panorama_surfs().is_empty() =>
+                    {
+                        self.panorama_pip_offers(clients)
+                    }
+                    _ => Task::none(),
                 };
-                if self.panorama_surfs().is_empty() {
-                    return Task::none();
-                }
-                if !self.cfg.plugin_on("panorama")
-                    || self
-                        .panorama
-                        .video
-                        .as_ref()
-                        .is_some_and(|v| v.address.is_none())
-                {
-                    return Task::none();
-                }
-                if let Some(b) = self
-                    .panorama
-                    .video
-                    .as_mut()
-                    .and_then(|v| v.borrowed.as_mut())
-                    && self.cfg.general.panorama.restore_on_fullscreen_exit
-                    && b.exited_fullscreen(&clients)
-                {
-                    b.return_before_fullscreen();
-                    return self.panorama_close_video();
-                }
-                let current = self
-                    .panorama
-                    .video
-                    .as_ref()
-                    .and_then(|v| v.address.as_deref());
-                let Some(b) = self.panorama.capture_watch.next(&clients, &media, current) else {
-                    return Task::none();
-                };
-                let addr = b.address.clone();
-                // La vidéo est en cours avant de chercher sa place : le profil
-                // Raccourcis ne lui ouvre sa zone (sous le sélecteur) qu'à
-                // cette condition. Sans zone nulle part, le Panorama entier
-                // l'accueille (mode capture)…
-                let incoming = Video {
-                    name: b.title.clone(),
-                    url: String::new(),
-                    prefix: b.class.clone(),
-                    address: Some(addr.clone()),
-                    known: Vec::new(),
-                    error: None,
-                    placed: None,
-                    focus_back: None,
-                    borrowed: Some(b.clone()),
-                };
-                let before = self.panorama.video.replace(incoming);
-                // … sauf sur le tableau de bord : un profil sans lecteur
-                // (Système) ou la page Fenêtres du bloc laisse la fenêtre au
-                // navigateur, reprise en revenant sur une page qui l'accueille.
-                if self.pip_target().is_none()
-                    && self.panorama_surfs().iter().any(|s| {
-                        self.panorama_layout_at(&s.key)
-                            == crate::panorama::config::Layout::Dashboard
-                    })
-                {
-                    self.panorama.video = before;
-                    self.panorama.capture_watch.forget(&addr);
-                    return Task::none();
-                }
-                let incoming = std::mem::replace(&mut self.panorama.video, before);
-                let close = self.panorama_close_video();
-                if self.panorama.radio.take().is_some() {
-                    crate::panorama::radio_play::stop();
-                    crate::panorama::radio_play::remember(None);
-                }
-                self.panorama.video = incoming;
-                if self.pip_target().is_none() {
-                    self.panorama.capture_host = self.panorama_surfs().first().map(|s| s.id);
-                }
-                let Some(rect) = self.pip_target() else {
-                    self.panorama.capture_host = None;
-                    self.panorama.video = None;
-                    return close;
-                };
-                if let Some(v) = self.panorama.video.as_mut() {
-                    v.placed = Some(rect);
-                }
-                self.panorama.capture_busy = true;
-                self.panorama.last_press = Some(std::time::Instant::now());
-                Task::batch([
-                    close,
-                    Task::perform(
-                        async move {
-                            tokio::task::spawn_blocking(move || b.adopt(rect))
-                                .await
-                                .unwrap_or_else(|e| Err(e.to_string()))
-                        },
-                        move |r| wrap(PMsg::CapturePlaced(addr.clone(), r)),
-                    ),
-                ])
+                Task::batch([offers, self.panorama_capture_found(snapshot)])
             }
             PMsg::CapturePlaced(addr, result) => {
                 self.panorama.capture_busy = false;
@@ -1326,6 +1241,108 @@ impl App {
     }
 
     /// Un relevé global par seconde, sans filtrage sur l'écran actif.
+    /// Relevé de la capture : la fenêtre vidéo à accueillir, s'il y en a une.
+    fn panorama_capture_found(
+        &mut self,
+        snapshot: Option<(serde_json::Value, Vec<crate::widgets::media::Status>)>,
+    ) -> Task<Msg> {
+        self.panorama.capture_busy = false;
+        let Some((clients, media)) = snapshot else {
+            return Task::none();
+        };
+        if self.panorama_surfs().is_empty() {
+            return Task::none();
+        }
+        if !self.cfg.plugin_on("panorama")
+            || self
+                .panorama
+                .video
+                .as_ref()
+                .is_some_and(|v| v.address.is_none())
+        {
+            return Task::none();
+        }
+        if let Some(b) = self
+            .panorama
+            .video
+            .as_mut()
+            .and_then(|v| v.borrowed.as_mut())
+            && self.cfg.general.panorama.restore_on_fullscreen_exit
+            && b.exited_fullscreen(&clients)
+        {
+            b.return_before_fullscreen();
+            return self.panorama_close_video();
+        }
+        let current = self
+            .panorama
+            .video
+            .as_ref()
+            .and_then(|v| v.address.as_deref());
+        let Some(b) = self.panorama.capture_watch.next(&clients, &media, current) else {
+            return Task::none();
+        };
+        let addr = b.address.clone();
+        // La vidéo est en cours avant de chercher sa place : le profil
+        // Raccourcis ne lui ouvre sa zone (sous le sélecteur) qu'à
+        // cette condition. Sans zone nulle part, le Panorama entier
+        // l'accueille (mode capture)…
+        let incoming = Video {
+            name: b.title.clone(),
+            url: String::new(),
+            prefix: b.class.clone(),
+            address: Some(addr.clone()),
+            known: Vec::new(),
+            error: None,
+            placed: None,
+            focus_back: None,
+            borrowed: Some(b.clone()),
+        };
+        let before = self.panorama.video.replace(incoming);
+        // … sauf sur le tableau de bord : un profil sans lecteur
+        // (Système) ou la page Fenêtres du bloc laisse la fenêtre au
+        // navigateur, reprise en revenant sur une page qui l'accueille.
+        if self.pip_target().is_none()
+            && self.panorama_surfs().iter().any(|s| {
+                self.panorama_layout_at(&s.key) == crate::panorama::config::Layout::Dashboard
+            })
+        {
+            self.panorama.video = before;
+            self.panorama.capture_watch.forget(&addr);
+            return Task::none();
+        }
+        let incoming = std::mem::replace(&mut self.panorama.video, before);
+        let close = self.panorama_close_video();
+        if self.panorama.radio.take().is_some() {
+            crate::panorama::radio_play::stop();
+            crate::panorama::radio_play::remember(None);
+        }
+        self.panorama.video = incoming;
+        if self.pip_target().is_none() {
+            self.panorama.capture_host = self.panorama_surfs().first().map(|s| s.id);
+        }
+        let Some(rect) = self.pip_target() else {
+            self.panorama.capture_host = None;
+            self.panorama.video = None;
+            return close;
+        };
+        if let Some(v) = self.panorama.video.as_mut() {
+            v.placed = Some(rect);
+        }
+        self.panorama.capture_busy = true;
+        self.panorama.last_press = Some(std::time::Instant::now());
+        Task::batch([
+            close,
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || b.adopt(rect))
+                        .await
+                        .unwrap_or_else(|e| Err(e.to_string()))
+                },
+                move |r| wrap(PMsg::CapturePlaced(addr.clone(), r)),
+            ),
+        ])
+    }
+
     pub(super) fn panorama_capture_scan(&mut self) -> Task<Msg> {
         if self.panorama.capture_busy
             || !self.cfg.plugin_on("panorama")

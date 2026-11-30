@@ -882,6 +882,13 @@ keyboard from your windows. Tuck it away to use the screen for windows.
   Removing the video, or leaving fullscreen, gives the window back to its
   workspace with its previous place. Turn this off in **Settings → Panorama
   → Player → Video**.
+  A PiP window is recognised by its title (“Picture-in-Picture” and its
+  translations within the title). A page can choose its own (CANAL+: “Mode
+  PIP (Picture-in-Picture)”): when a browser window looks like a PiP
+  without being recognised, a card offers to take it in (its title is
+  remembered) or to ignore that title. Added and ignored titles are listed,
+  added and removed in the **Picture-in-picture (PiP)** section of the same
+  tab.
 - **Video veil.** While a video plays, a dark veil settles around it so it
   stands out and rests your eyes; it softens when the pointer moves over the
   Panorama. Strength, scope, pause behaviour, fade, and pointer softening

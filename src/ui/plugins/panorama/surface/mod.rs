@@ -18,6 +18,7 @@ mod hold;
 mod instruments;
 mod modules;
 mod panes;
+mod pip_offer;
 mod side;
 mod swipe;
 mod tap;
@@ -150,6 +151,13 @@ pub struct State {
     pub handles: HashMap<Id, String>,
     /// Carte de proposition → offre.
     pub offers: HashMap<Id, Offer>,
+    /// Carte « incrustation non reconnue » → fenêtre proposée.
+    pub pip_offers: HashMap<Id, pip_offer::PipOffer>,
+    /// Titres déjà proposés cette session (en minuscules) : « Plus tard »
+    /// ne revient pas avant le prochain démarrage.
+    pub pip_offered: HashSet<String>,
+    /// Réglages : titre d'incrustation en cours de saisie.
+    pub pip_draft: String,
     /// Écrans escamotés (cette session).
     pub hidden: HashSet<String>,
     /// Page affichée, par écran.
@@ -539,6 +547,11 @@ pub enum PMsg {
     Accept(Id),
     Decline(Id),
     Later(Id),
+    /// Incrustation non reconnue : l'accueillir (son titre est retenu),
+    /// ignorer son titre, ou y repenser plus tard.
+    PipAccept(Id),
+    PipIgnore(Id),
+    PipLater(Id),
     Tick,
     Media(Option<Status>),
     /// Mesures relevées : (identifiant, ligne).
@@ -1996,6 +2009,9 @@ impl App {
                 self.panorama.offers.remove(&id);
                 iced::window::close(id)
             }
+            m @ (PMsg::PipAccept(_) | PMsg::PipIgnore(_) | PMsg::PipLater(_)) => {
+                self.panorama_pip_offer_update(m)
+            }
             PMsg::Tick => {
                 if !self.panorama_ticking() {
                     return Task::none();
@@ -2558,6 +2574,7 @@ impl App {
         self.panorama.surfaces.remove(&id).is_some()
             || self.panorama.handles.remove(&id).is_some()
             || self.panorama.offers.remove(&id).is_some()
+            || self.panorama.pip_offers.remove(&id).is_some()
     }
 
     pub(in crate::ui) fn panorama_owns(&self, id: Id) -> bool {
@@ -2565,6 +2582,7 @@ impl App {
             || self.panorama.surfaces.contains_key(&id)
             || self.panorama.handles.contains_key(&id)
             || self.panorama.offers.contains_key(&id)
+            || self.panorama.pip_offers.contains_key(&id)
             || self.panorama.halo.contains_key(&id)
     }
 
@@ -2681,6 +2699,9 @@ impl App {
         }
         if let Some(o) = self.panorama.offers.get(&id) {
             return self.view_panorama_offer(id, o);
+        }
+        if let Some(o) = self.panorama.pip_offers.get(&id) {
+            return self.view_panorama_pip_offer(id, o);
         }
         if self.panorama.halo.contains_key(&id) {
             let c = &self.cfg.general.panorama;

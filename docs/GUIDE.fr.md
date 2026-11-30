@@ -922,6 +922,13 @@ fenêtres.
   une à la fois. Retirer la vidéo, ou quitter le plein écran, rend la
   fenêtre à son workspace avec sa place d'avant. Ce retour se coupe dans
   **Réglages → Panorama → Lecteur → Vidéo**.
+  Une PiP se reconnaît à son titre (« Picture-in-Picture », « Incrustation
+  vidéo »… dans le titre). Une page peut choisir le sien (CANAL+ : « Mode
+  PIP (Picture-in-Picture) ») : si une fenêtre de navigateur ressemble à
+  une PiP sans être reconnue, une carte propose de l'accueillir (son titre
+  est retenu) ou d'ignorer ce titre. Les titres ajoutés et ignorés se
+  suivent, s'ajoutent et se retirent dans la section **Incrustations (PiP)**
+  du même onglet.
 - **Voile vidéo.** Pendant la lecture, un voile sombre se pose autour de la
   vidéo pour la détacher et reposer les yeux ; il s'atténue quand la souris
   passe sur le Panorama. Intensité, portée, pause, durée du fondu et

@@ -8,6 +8,31 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Panorama: unrecognised picture-in-picture windows are offered** — when a
+  browser window looks like a PiP without being recognised (no browser name
+  at the end of its title, not a web app, and a video playing, the
+  compositor calling it video, or its title mentioning PiP), a card on its
+  screen offers to take it into the Panorama (its title is remembered, and
+  every window that bears it is taken in), to ignore that title for good, or
+  to think about it later (not offered again before hyprdesk restarts).
+  **Settings → Panorama → Player → Video** gains a *Picture-in-picture (PiP)*
+  section: the titles recognised out of the box, a switch for the offers,
+  the added titles (with a field to add one by hand) and the ignored titles,
+  each removable. Stored as `pip_offer`, `pip_titles` and `pip_ignored` in
+  the Panorama settings (MLG-476).
+
+### Fixed
+
+- **Panorama: a page-titled PiP window was not taken in** — PiP detection
+  required an exact title (“Picture-in-Picture”, “Picture in picture”…),
+  but a Document Picture-in-Picture window carries the title its page
+  chooses (CANAL+: “Mode PIP (Picture-in-Picture)”). A browser window whose
+  title contains one of the PiP names is now a PiP, unless the browser signs
+  it (“… – Brave”, “… — Mozilla Firefox”): an ordinary page about PiP stays
+  a browser window (MLG-476).
+
 ## [0.3.0] - 2026-11-29
 
 hyprdesk answers applications itself: its own portal backend now serves

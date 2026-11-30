@@ -140,6 +140,15 @@ pub enum Msg {
     Browser(String),
     BrowserCommit,
     RestoreOnFullscreenExit(bool),
+    /// Incrustations (PiP) : proposer celles qui ne sont pas reconnues.
+    PipOffer(bool),
+    /// Titre d'incrustation retiré des titres ajoutés (indice).
+    PipTitleRemove(usize),
+    /// Titre retiré des titres écartés (indice) : il peut être reproposé.
+    PipIgnoredRemove(usize),
+    /// Titre d'incrustation en cours de saisie, puis ajouté.
+    PipDraft(String),
+    PipAdd,
     /// Voile autour de la vidéo (MLG-191) : curseurs appliqués en direct,
     /// enregistrés au relâché (`DimCommit`).
     DimOn(bool),
@@ -666,6 +675,7 @@ impl App {
                 ]
                 .spacing(8),
             ));
+            col = col.push(self.panorama_pip_section());
             col = col.push(self.panorama_veil_section());
         }
         col.push(self.panorama_sources_section(view))
@@ -1362,6 +1372,101 @@ impl App {
     }
 
     /// Navigateur des sources Vidéo et Musique.
+    /// Incrustations (PiP) : titres reconnus d'office, ajoutés, écartés, et
+    /// la proposition des fenêtres qui en ont l'air sans être reconnues.
+    fn panorama_pip_section(&self) -> Element<'_, UiMsg> {
+        let dim = self.ink().dim;
+        let c = self.panorama_cfg();
+        let small = |s: String| {
+            text(s)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim)
+        };
+        let mut col = column![
+            self.section("Incrustations (PiP)"),
+            small(
+                crate::i18n::tr(
+                    "Une fenêtre Picture-in-Picture d'un navigateur est accueillie dans le Panorama. Reconnues d'office : les titres qui contiennent « Picture-in-Picture », « Picture in picture », « Incrustation vidéo » ou « Image dans l'image ».",
+                )
+                .to_string()
+            ),
+            self.toggle(c.pip_offer)
+                .label(crate::i18n::tr(
+                    "Proposer les fenêtres qui ressemblent à une incrustation sans être reconnues"
+                ))
+                .font(self.font)
+                .text_size(13)
+                .on_toggle(|v| wrap(Msg::PipOffer(v))),
+            small(
+                crate::i18n::tr(
+                    "Une fenêtre de navigateur sans le nom du navigateur dans son titre, qui lit une vidéo ou parle de PiP : une carte propose de l'accueillir ou d'ignorer son titre.",
+                )
+                .to_string()
+            ),
+        ]
+        .spacing(8);
+        let line = |t: &str, msg: UiMsg| -> Element<'_, UiMsg> {
+            row![
+                text(t.to_string())
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0))
+                    .width(Length::Fill),
+                self.delete_button(false, msg),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .into()
+        };
+        col = col.push(
+            text("Titres ajoutés")
+                .font(self.font)
+                .size(crate::ui::tokens::ts(13.0)),
+        );
+        if c.pip_titles.is_empty() {
+            col = col.push(small(crate::i18n::tr("Aucun titre ajouté.").to_string()));
+        }
+        for (i, t) in c.pip_titles.iter().enumerate() {
+            col = col.push(line(t, wrap(Msg::PipTitleRemove(i))));
+        }
+        let draft = self.panorama.pip_draft.clone();
+        col = col.push(
+            row![
+                iced::widget::text_input(crate::i18n::tr("Titre exact de la fenêtre"), &draft)
+                    .on_input(|v| wrap(Msg::PipDraft(v)))
+                    .on_submit(wrap(Msg::PipAdd))
+                    .size(crate::ui::tokens::ts(13.0))
+                    .width(320),
+                button(
+                    text("Ajouter")
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0))
+                )
+                .padding([4, 10])
+                .on_press_maybe((!draft.trim().is_empty()).then(|| wrap(Msg::PipAdd))),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+        col = col.push(
+            text("Titres ignorés")
+                .font(self.font)
+                .size(crate::ui::tokens::ts(13.0)),
+        );
+        if c.pip_ignored.is_empty() {
+            col = col.push(small(
+                crate::i18n::tr(
+                    "Aucun titre ignoré : retirer un titre le fait proposer à nouveau.",
+                )
+                .to_string(),
+            ));
+        }
+        for (i, t) in c.pip_ignored.iter().enumerate() {
+            col = col.push(line(t, wrap(Msg::PipIgnoredRemove(i))));
+        }
+        col.into()
+    }
+
     fn panorama_browser_section(&self) -> Element<'_, UiMsg> {
         let dim = self.ink().dim;
         let c = self.panorama_cfg();
@@ -1621,6 +1726,45 @@ impl App {
             Msg::RestoreOnFullscreenExit(v) => {
                 let mut c = self.panorama_cfg();
                 c.restore_on_fullscreen_exit = v;
+                self.settings.panorama = Some(c);
+                self.commit()
+            }
+            Msg::PipOffer(v) => {
+                let mut c = self.panorama_cfg();
+                c.pip_offer = v;
+                self.settings.panorama = Some(c);
+                self.commit()
+            }
+            Msg::PipTitleRemove(i) | Msg::PipIgnoredRemove(i) => {
+                let mut c = self.panorama_cfg();
+                let list = if matches!(m, Msg::PipTitleRemove(_)) {
+                    &mut c.pip_titles
+                } else {
+                    &mut c.pip_ignored
+                };
+                if i >= list.len() {
+                    return Task::none();
+                }
+                let t = list.remove(i);
+                // Un titre rendu peut être reproposé dès cette session.
+                self.panorama.pip_offered.remove(&t.to_lowercase());
+                self.settings.panorama = Some(c);
+                self.commit()
+            }
+            Msg::PipDraft(v) => {
+                self.panorama.pip_draft = v;
+                Task::none()
+            }
+            Msg::PipAdd => {
+                let t = std::mem::take(&mut self.panorama.pip_draft)
+                    .trim()
+                    .to_string();
+                let mut c = self.panorama_cfg();
+                if t.is_empty() || c.pip_titles.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
+                    return Task::none();
+                }
+                c.pip_ignored.retain(|x| !x.eq_ignore_ascii_case(&t));
+                c.pip_titles.push(t);
                 self.settings.panorama = Some(c);
                 self.commit()
             }

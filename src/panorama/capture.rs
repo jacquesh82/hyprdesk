@@ -18,6 +18,9 @@ pub struct Borrowed {
     fallback_rect: SharedRect,
     fullscreen_session: bool,
     exit_ready: bool,
+    /// Reconnue comme incrustation par un titre ajouté dans les Réglages :
+    /// la revalidation avant transfert la garde sans redemander la liste.
+    learned: bool,
     pub address: String,
     pub title: String,
     pub class: String,
@@ -76,17 +79,47 @@ fn browser(class: &str) -> bool {
     .any(|p| c == *p || c.starts_with(&format!("{p}-")) || c.starts_with(&format!("{p}.")))
 }
 
+/// Fenêtre d'incrustation d'un navigateur. La PiP d'une balise vidéo porte un
+/// titre fixe (« Picture-in-Picture », « Picture in picture »), mais celle de
+/// l'API Document Picture-in-Picture prend le titre choisi par la page
+/// (CANAL+ : « Mode PIP (Picture-in-Picture) ») : on cherche donc le mot-clé
+/// dans le titre, en écartant les fenêtres ordinaires, que le navigateur
+/// signe de son nom (« Article sur le Picture-in-Picture – Brave »).
 fn pip(c: &Value) -> bool {
     let title = c["title"].as_str().unwrap_or("").to_lowercase();
     browser(c["class"].as_str().unwrap_or(""))
-        && matches!(
-            title.as_str(),
-            "picture-in-picture"
-                | "picture in picture"
-                | "incrustation vidéo"
-                | "image dans l’image"
-                | "image dans l'image"
-        )
+        && [
+            "picture-in-picture",
+            "picture in picture",
+            "incrustation vidéo",
+            "image dans l’image",
+            "image dans l'image",
+        ]
+        .iter()
+        .any(|k| title.contains(k))
+        && !signed_by_browser(&title)
+}
+
+/// Titre d'une fenêtre ordinaire de navigateur : « page – Brave »,
+/// « page - Google Chrome », « page — Mozilla Firefox »…
+fn signed_by_browser(title: &str) -> bool {
+    [" – ", " - ", " — "].iter().any(|sep| {
+        title.rsplit_once(sep).is_some_and(|(_, name)| {
+            let name = name.replace('\u{200b}', "");
+            [
+                "brave",
+                "chromium",
+                "google chrome",
+                "chrome",
+                "mozilla firefox",
+                "firefox",
+                "vivaldi",
+                "microsoft edge",
+            ]
+            .iter()
+            .any(|n| name.trim() == *n)
+        })
+    })
 }
 
 fn full(c: &Value) -> bool {
@@ -126,6 +159,27 @@ pub fn release_stale() -> usize {
     stale.len()
 }
 
+fn shown(c: &Value) -> bool {
+    c["mapped"].as_bool().unwrap_or(true) && !c["hidden"].as_bool().unwrap_or(false)
+}
+
+/// Application web d'un navigateur Chromium (`brave-<id>-Default`,
+/// `chrome-youtube.com__-Default`) : une fenêtre d'application, pas une
+/// incrustation.
+fn web_app(class: &str) -> bool {
+    let c = class.to_lowercase();
+    c.contains("__") || c.ends_with("-default") || c.contains("-profile_")
+}
+
+/// Le titre parle d'incrustation (« PiP », « Picture », « mini-lecteur »).
+fn mentions_pip(title: &str) -> bool {
+    title
+        .split(|ch: char| !ch.is_alphanumeric())
+        .any(|w| matches!(w, "pip" | "picture" | "incrustation" | "miniplayer"))
+        || title.contains("mini-lecteur")
+        || title.contains("mini player")
+}
+
 fn tagged(c: &Value) -> bool {
     c["tags"].as_array().is_some_and(|tags| {
         tags.iter()
@@ -136,7 +190,7 @@ fn tagged(c: &Value) -> bool {
 /// Un navigateur plein écran est un candidat seulement si son titre correspond
 /// à un média MPRIS. F11 sur une page ordinaire ne suffit pas.
 pub fn eligible(c: &Value, media: &[crate::widgets::media::Status]) -> bool {
-    if !c["mapped"].as_bool().unwrap_or(true) || c["hidden"].as_bool().unwrap_or(false) {
+    if !shown(c) {
         return false;
     }
     if pip(c) {
@@ -193,8 +247,53 @@ pub struct Watch {
     /// Pas de reprise automatique après restitution, avant sortie du mode.
     seen: HashSet<String>,
     origins: HashMap<String, Origin>,
+    /// Titres d'incrustation ajoutés dans les Réglages (`pip_titles`), en
+    /// minuscules.
+    learned: Vec<String>,
 }
 impl Watch {
+    /// Titres d'incrustation ajoutés (Réglages → Panorama, ou la
+    /// proposition « Accueillir dans le Panorama »).
+    pub fn learn(&mut self, titles: &[String]) {
+        self.learned = titles.iter().map(|t| t.trim().to_lowercase()).collect();
+    }
+
+    /// Incrustation reconnue : titre connu d'office, ou ajouté.
+    pub fn is_pip(&self, c: &Value) -> bool {
+        pip(c) || self.learned_pip(c)
+    }
+
+    fn learned_pip(&self, c: &Value) -> bool {
+        browser(c["class"].as_str().unwrap_or(""))
+            && !self.learned.is_empty()
+            && self
+                .learned
+                .contains(&c["title"].as_str().unwrap_or("").trim().to_lowercase())
+    }
+
+    /// Fenêtre de navigateur qui a l'air d'une incrustation sans être
+    /// reconnue : titre que le navigateur ne signe pas (une page ordinaire
+    /// finit par « – Brave »), et un indice — elle retient la veille (une
+    /// vidéo joue), le compositeur la dit vidéo, ou son titre parle de PiP.
+    /// Les applications web (classe `brave-<appli>-Default`) n'en sont pas.
+    /// `ignored` : titres écartés dans les Réglages.
+    pub fn suspect(&self, c: &Value, ignored: &[String]) -> bool {
+        let class = c["class"].as_str().unwrap_or("");
+        let title = c["title"].as_str().unwrap_or("").trim().to_lowercase();
+        shown(c)
+            && browser(class)
+            && !web_app(class)
+            && !title.is_empty()
+            && !self.is_pip(c)
+            && !full(c)
+            && !tagged(c)
+            && !signed_by_browser(&title)
+            && !ignored.iter().any(|i| i.trim().to_lowercase() == title)
+            && (c["inhibitingIdle"].as_bool() == Some(true)
+                || c["contentType"].as_str() == Some("video")
+                || mentions_pip(&title))
+    }
+
     /// Candidat écarté pour l'instant (aucune page ne l'accueille) : repris
     /// au relevé suivant qui lui trouve une place.
     pub fn forget(&mut self, address: &str) {
@@ -216,7 +315,7 @@ impl Watch {
             };
             if Some(a) != current
                 && !full(c)
-                && !pip(c)
+                && !self.is_pip(c)
                 && !tagged(c)
                 && c["mapped"].as_bool().unwrap_or(true)
                 && !c["hidden"].as_bool().unwrap_or(false)
@@ -225,10 +324,12 @@ impl Watch {
                 self.origins.insert(a.into(), origin);
             }
         }
-        self.seen.retain(|a| {
-            list.iter()
-                .any(|c| c["address"].as_str() == Some(a) && (full(c) || pip(c)))
-        });
+        let active: HashSet<&str> = list
+            .iter()
+            .filter(|c| full(c) || self.is_pip(c))
+            .filter_map(|c| c["address"].as_str())
+            .collect();
+        self.seen.retain(|a| active.contains(a.as_str()));
         let c = list
             .iter()
             .filter(|c| {
@@ -237,10 +338,12 @@ impl Watch {
                     && Some(a) != current
                     && !self.seen.contains(a)
                     && !tagged(c)
-                    && eligible(c, media)
+                    && ((shown(c) && self.learned_pip(c)) || eligible(c, media))
             })
-            .max_by_key(|c| (pip(c), c["focusHistoryID"].as_i64() == Some(0)))?;
+            .max_by_key(|c| (self.is_pip(c), c["focusHistoryID"].as_i64() == Some(0)))?;
         let mut b = Borrowed::from_client(c)?;
+        b.learned = self.learned_pip(c);
+        b.fullscreen_session = b.fullscreen_session && !b.learned;
         b.origin = self
             .origins
             .get(&b.address)
@@ -300,6 +403,7 @@ impl Borrowed {
             fallback_rect: Default::default(),
             fullscreen_session: full(c) && !pip(c),
             exit_ready: false,
+            learned: false,
             touched: Default::default(),
             cancelled: Default::default(),
             mutation: Default::default(),
@@ -350,7 +454,8 @@ impl Borrowed {
                     .find(|c| c["address"].as_str() == Some(&self.address))
             })
             .ok_or("fenêtre vidéo disparue")?;
-        if !(pip(c) || full(c)) {
+        let learned = self.learned && c["title"].as_str() == Some(self.title.as_str());
+        if !(pip(c) || learned || full(c)) {
             return Err("mode vidéo quitté".into());
         }
         self.touched
@@ -539,6 +644,53 @@ mod tests {
         assert!(eligible(&client("mpv", "Film", 2), &[]));
         assert!(!eligible(&client("vlc", "Film", 1), &[]));
         assert!(!eligible(&client("kitty", "Picture-in-Picture", 2), &[]));
+    }
+    #[test]
+    fn unknown_pip_is_suspected_then_learned_or_ignored() {
+        let mut w = Watch::default();
+        let mut c = client("brave-browser", "Lecteur", 0);
+        // Sans indice : une fenêtre de navigateur non signée ne suffit pas.
+        assert!(!w.suspect(&c, &[]));
+        c["inhibitingIdle"] = true.into();
+        assert!(w.suspect(&c, &[]));
+        assert!(!w.suspect(&c, &["lecteur".into()]), "titre écarté");
+        // Une page ordinaire (signée) ou une application web n'en sont pas.
+        let mut page = client("brave-browser", "Lecteur – Brave", 0);
+        page["inhibitingIdle"] = true.into();
+        assert!(!w.suspect(&page, &[]));
+        let mut app = client(
+            "brave-cinhimbnkkaeohfgghhklpknlkffjgod-Default",
+            "YouTube",
+            0,
+        );
+        app["inhibitingIdle"] = true.into();
+        assert!(!w.suspect(&app, &[]));
+        // Le titre parle de PiP : suspect même sans vidéo qui joue.
+        assert!(w.suspect(&client("firefox", "Mini PiP", 0), &[]));
+        // Ajouté : reconnu, capturé, plus jamais suspect.
+        assert!(w.next(&serde_json::json!([c]), &[], None).is_none());
+        w.learn(&["Lecteur".into()]);
+        assert!(w.is_pip(&c) && !w.suspect(&c, &[]));
+        let b = w.next(&serde_json::json!([c]), &[], None).unwrap();
+        assert!(b.learned && !b.fullscreen_session);
+        // Un autre programme qui porte ce titre n'est pas une incrustation.
+        assert!(!w.is_pip(&client("kitty", "Lecteur", 0)));
+    }
+    #[test]
+    fn document_pip_titled_by_the_page_is_a_pip() {
+        // Document Picture-in-Picture (CANAL+) : titre choisi par la page.
+        let canal = client("brave-browser", "Mode PIP (Picture-in-Picture)", 0);
+        assert!(pip(&canal));
+        assert!(eligible(&canal, &[]));
+        // Une page ordinaire qui parle de PiP reste une fenêtre de navigateur.
+        for t in [
+            "Utiliser le Picture-in-Picture – Brave",
+            "Picture in picture - Google Chrome",
+            "Image dans l'image — Mozilla Firefox",
+            "Picture-in-Picture - Microsoft\u{200b} Edge",
+        ] {
+            assert!(!pip(&client("brave-browser", t, 0)), "{t}");
+        }
     }
     #[test]
     fn cancellation_before_adoption_never_touches_hyprland() {
