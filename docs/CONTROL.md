@@ -104,6 +104,8 @@ Les alias donnent la même commande.
 | `panorama page <n\|id>` | va à une page |
 | `panorama detect` | relit les écrans et refait les propositions |
 | `notifications dnd [on [1h\|soir] \| off]` | Ne pas déranger : jusqu'à désactivation, une heure (`1h`) ou jusqu'à ce soir, 18 h (`soir`, refusé le soir) |
+| `notifications focus <mode> [1h\|soir]` | allume un mode Concentration (identifiant ou nom), jusqu'à désactivation ou à la fin dite |
+| `notifications focus off` | éteint le mode Concentration (ou le Silence) |
 | `notifications clear` | efface les notifications |
 | `mymfa unlock` | carte de déverrouillage du trousseau myMFA (argument inconnu : même effet) |
 | `mymfa lock` | verrouille le trousseau |

@@ -328,6 +328,34 @@ désactivation. Il s'éteint seul à son échéance, et sa tuile dit jusqu'à qu
 (« Silence · jusqu'à 18:00 »). En ligne de commande :
 `hyprdesk notifications dnd on [1h|soir]`.
 
+Les modes Concentration (Réglages → Concentration, groupe Énergie et
+notifications) sont des Silences nommés. « Ne pas déranger » est le Silence
+ordinaire ; « Travail » et « Nuit » sont livrés, et « Ajouter un mode » en crée
+d'autres. Chaque mode laisse passer les notifications de ses applications
+autorisées : celles qui ont déjà notifié, celles dont l'entrée de bureau
+déclare en envoyer (`X-GNOME-UsesNotifications=true`) et toute application
+installée choisie au menu « Autoriser une autre application… » — la clé est
+l'identifiant de l'entrée de bureau, celui que l'application donne dans
+l'indice `desktop-entry` de ses notifications. Un mode s'allume à la demande
+(« Activer… » : une heure, jusqu'à ce soir ou jusqu'à désactivation), depuis
+la carte Silence du centre de contrôle, ou à heures fixes : « Activer à heures
+fixes », de… à… (la fin peut tomber le lendemain), les jours choisis. Il
+s'éteint à la fin de sa plage ; éteint à la main, il attend la plage suivante.
+Allumé, sa tuile prend son nom. La même page règle le passage des alertes
+critiques, application par application. En ligne de commande :
+`hyprdesk notifications focus` (la liste), `hyprdesk notifications focus
+<mode> [1h|soir]`, `hyprdesk notifications focus off`.
+
+Une application peut demander le silence elle-même, le temps d'une
+présentation ou d'un partage d'écran : hyprdesk sert sur
+`org.freedesktop.Notifications` les méthodes `Inhibit` et `UnInhibit` et la
+propriété `Inhibited` (extension de KDE, reprise par d'autres serveurs). Tant
+qu'une demande est tenue, les notifications sont retenues comme sous le
+Silence, critiques exceptées ; elle tombe à `UnInhibit` ou quand l'application
+quitte le bus, et le résumé des retenues s'affiche alors. La tuile Silence et
+Réglages → Concentration disent qui la tient. `Inhibited` vaut aussi pendant
+le Silence et les modes Concentration : une application peut s'y conformer.
+
 À la fin du Silence — à son échéance comme quand vous le coupez — une bulle de
 hyprdesk résume ce qu'il a retenu : « 3 notifications pendant le Silence », et
 « de 2 applications » quand elles viennent de plusieurs. Un clic sur cette bulle

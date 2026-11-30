@@ -85,6 +85,65 @@ pub enum Event {
     Closed(u32),
     /// hyprdesk tient le nom du service : c'est lui qui affiche.
     Active,
+    /// Les applications qui demandent le silence (`Inhibit`, MLG-479) :
+    /// (application, raison), dans l'ordre des demandes.
+    Inhibitors(Vec<(String, String)>),
+}
+
+/// Une demande de silence d'une application (`Inhibit`, extension de KDE au
+/// service `org.freedesktop.Notifications`) : tenue jusqu'à `UnInhibit` ou
+/// jusqu'au départ de son demandeur du bus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inhibitor {
+    pub cookie: u32,
+    /// Nom unique du demandeur sur le bus.
+    pub sender: String,
+    pub app: String,
+    pub reason: String,
+}
+
+/// Demandes de silence en cours, et le Silence de l'interface : ensemble, la
+/// propriété `Inhibited`.
+#[derive(Debug, Default)]
+pub struct Inhibitors {
+    next: u32,
+    pub list: Vec<Inhibitor>,
+    /// Le Silence (ou un mode Concentration) est allumé dans l'interface.
+    pub silence: bool,
+}
+
+impl Inhibitors {
+    /// Inscrit une demande : son jeton, jamais 0.
+    pub fn add(&mut self, sender: &str, app: &str, reason: &str) -> u32 {
+        self.next = self.next.wrapping_add(1).max(1);
+        let cookie = self.next;
+        self.list.push(Inhibitor {
+            cookie,
+            sender: sender.to_string(),
+            app: app.replace(['\n', '\r', '\t'], " "),
+            reason: reason.replace(['\n', '\r', '\t'], " "),
+        });
+        cookie
+    }
+
+    /// Retire les demandes qui répondent à `gone` : vrai si une est partie.
+    pub fn remove(&mut self, gone: impl Fn(&Inhibitor) -> bool) -> bool {
+        let before = self.list.len();
+        self.list.retain(|i| !gone(i));
+        self.list.len() != before
+    }
+
+    /// Ce que voit l'interface : (application, raison).
+    pub fn snapshot(&self) -> Vec<(String, String)> {
+        self.list
+            .iter()
+            .map(|i| (i.app.clone(), i.reason.clone()))
+            .collect()
+    }
+
+    pub fn inhibited(&self) -> bool {
+        self.silence || !self.list.is_empty()
+    }
 }
 
 /// État pour le module de barre et `hyprdesk notifications` :
@@ -141,10 +200,13 @@ impl SilenceEnd {
 }
 
 /// Le Silence gardé d'une session à l'autre et sa fin facultative : échéance
-/// en secondes depuis l'époque, à l'horloge murale (HIG PAT-04).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// en secondes depuis l'époque, à l'horloge murale (HIG PAT-04). `mode` : le
+/// mode Concentration en service (`focus::Modes`, MLG-479) ; `None`, le
+/// « Ne pas déranger » ordinaire.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Silence {
     pub until: Option<i64>,
+    pub mode: Option<String>,
 }
 
 /// L'heure courante, en secondes depuis l'époque.
@@ -179,22 +241,37 @@ impl Silence {
             .lines()
             .find_map(|l| l.strip_prefix("until="))
             .and_then(|u| u.trim().parse().ok());
+        let mode = text
+            .lines()
+            .find_map(|l| l.strip_prefix("mode="))
+            .map(str::trim)
+            .filter(|m| !m.is_empty() && *m != crate::focus::DND)
+            .map(str::to_string);
         match until {
             Some(t) if t <= now => (None, true),
-            _ => (Some(Self { until }), false),
+            _ => (Some(Self { until, mode }), false),
         }
     }
 
     /// Allume le Silence, jusqu'à son échéance ou jusqu'à désactivation.
-    pub fn save(self) {
+    pub fn save(&self) {
         let p = dnd_path();
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = match self.until {
-            Some(t) => std::fs::write(&p, format!("until={t}\n")),
-            None => std::fs::write(&p, "1\n"),
+        let _ = std::fs::write(&p, self.render());
+    }
+
+    /// Le contenu du fichier gardé.
+    fn render(&self) -> String {
+        let mut out = match self.until {
+            Some(t) => format!("until={t}\n"),
+            None => "1\n".to_string(),
         };
+        if let Some(m) = &self.mode {
+            out.push_str(&format!("mode={m}\n"));
+        }
+        out
     }
 
     /// Éteint le Silence.
@@ -602,6 +679,7 @@ impl Store {
 pub struct Server {
     next: AtomicU32,
     pub store: Arc<Mutex<Store>>,
+    pub inhibitors: Arc<Mutex<Inhibitors>>,
     tx: tokio::sync::mpsc::UnboundedSender<Event>,
 }
 
@@ -610,12 +688,17 @@ impl Server {
         Server {
             next: AtomicU32::new(1),
             store: Default::default(),
+            inhibitors: Default::default(),
             tx,
         }
     }
 
     fn store(&self) -> std::sync::MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn inhibitors(&self) -> std::sync::MutexGuard<'_, Inhibitors> {
+        self.inhibitors.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -678,6 +761,62 @@ impl Server {
         .to_vec()
     }
 
+    /// Demande de silence d'une application (extension de KDE, MLG-479) :
+    /// présentation, partage d'écran… Tenue jusqu'à `UnInhibit` ou jusqu'au
+    /// départ du demandeur du bus ; les alertes critiques passent comme sous
+    /// le Silence. Rend le jeton à rendre à `UnInhibit`.
+    async fn inhibit(
+        &self,
+        desktop_entry: String,
+        reason: String,
+        _hints: HashMap<String, OwnedValue>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        let sender = header.sender().map(|s| s.to_string()).unwrap_or_default();
+        let app = Some(desktop_entry.trim())
+            .filter(|s| !s.is_empty())
+            .map_or_else(
+                || sender.clone(),
+                |s| s.trim_end_matches(".desktop").to_string(),
+            );
+        let (cookie, list) = {
+            let mut i = self.inhibitors();
+            (i.add(&sender, &app, reason.trim()), i.snapshot())
+        };
+        let _ = self.tx.send(Event::Inhibitors(list));
+        let _ = self.inhibited_changed(&emitter).await;
+        cookie
+    }
+
+    /// Fin d'une demande de silence : seul son demandeur peut la rendre.
+    async fn un_inhibit(
+        &self,
+        cookie: u32,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) {
+        let sender = header.sender().map(|s| s.to_string()).unwrap_or_default();
+        let (gone, list) = {
+            let mut i = self.inhibitors();
+            (
+                i.remove(|x| x.cookie == cookie && x.sender == sender),
+                i.snapshot(),
+            )
+        };
+        if gone {
+            let _ = self.tx.send(Event::Inhibitors(list));
+            let _ = self.inhibited_changed(&emitter).await;
+        }
+    }
+
+    /// Les notifications sont retenues : Silence, mode Concentration ou
+    /// demande d'une application.
+    #[zbus(property)]
+    fn inhibited(&self) -> bool {
+        self.inhibitors().inhibited()
+    }
+
     fn get_server_information(&self) -> (String, String, String, String) {
         (
             "hyprdesk".into(),
@@ -706,6 +845,7 @@ impl Server {
 pub struct Handle {
     pub conn: zbus::Connection,
     pub store: Arc<Mutex<Store>>,
+    pub inhibitors: Arc<Mutex<Inhibitors>>,
     pub events: tokio::sync::mpsc::UnboundedReceiver<Event>,
 }
 
@@ -715,6 +855,7 @@ pub async fn start(conn: zbus::Connection) -> zbus::Result<Option<Handle>> {
     let (tx, events) = tokio::sync::mpsc::unbounded_channel();
     let server = Server::new(tx);
     let store = server.store.clone();
+    let inhibitors = server.inhibitors.clone();
     conn.object_server().at(PATH, server).await?;
     let r = conn
         .request_name_with_flags(NAME, zbus::fdo::RequestNameFlags::DoNotQueue.into())
@@ -724,6 +865,7 @@ pub async fn start(conn: zbus::Connection) -> zbus::Result<Option<Handle>> {
         | Ok(zbus::fdo::RequestNameReply::AlreadyOwner) => Ok(Some(Handle {
             conn,
             store,
+            inhibitors,
             events,
         })),
         Ok(_) | Err(zbus::Error::NameTaken) => {
@@ -737,6 +879,48 @@ pub async fn start(conn: zbus::Connection) -> zbus::Result<Option<Handle>> {
 impl Handle {
     fn emitter(&self) -> zbus::Result<SignalEmitter<'_>> {
         SignalEmitter::new(&self.conn, PATH)
+    }
+
+    /// Annonce un changement de la propriété `Inhibited`.
+    async fn inhibited_changed(&self) -> zbus::Result<()> {
+        let iface = self
+            .conn
+            .object_server()
+            .interface::<_, Server>(PATH)
+            .await?;
+        iface
+            .get()
+            .await
+            .inhibited_changed(iface.signal_emitter())
+            .await
+    }
+
+    /// Le Silence de l'interface s'allume ou s'éteint : `Inhibited` suit.
+    pub async fn set_silence(&self, on: bool) -> zbus::Result<()> {
+        let changed = {
+            let mut i = self.inhibitors.lock().unwrap_or_else(|e| e.into_inner());
+            let before = i.inhibited();
+            i.silence = on;
+            before != i.inhibited()
+        };
+        if changed {
+            self.inhibited_changed().await?;
+        }
+        Ok(())
+    }
+
+    /// Un nom quitte le bus : ses demandes de silence tombent. Rend la liste
+    /// restante quand une est partie.
+    pub async fn release(&self, name: &str) -> zbus::Result<Option<Vec<(String, String)>>> {
+        let list = {
+            let mut i = self.inhibitors.lock().unwrap_or_else(|e| e.into_inner());
+            if !i.remove(|x| x.sender == name) {
+                return Ok(None);
+            }
+            i.snapshot()
+        };
+        self.inhibited_changed().await?;
+        Ok(Some(list))
     }
 
     /// L'utilisateur choisit une action ; la notification se ferme sauf
@@ -1040,20 +1224,102 @@ mod tests {
         assert_eq!(SilenceEnd::parse("nuit"), None);
     }
 
+    /// Demande de silence d'une application (MLG-479) : `Inhibit` tient,
+    /// `Inhibited` suit ; seul le demandeur rend son jeton ; le Silence de
+    /// l'interface compte aussi ; un demandeur parti du bus perd sa demande.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "exécuter sous dbus-run-session, jamais sur le bus de la session utilisateur"]
+    async fn demande_de_silence_sur_le_bus() {
+        use iced::futures::StreamExt;
+        let mut h = start(zbus::Connection::session().await.unwrap())
+            .await
+            .unwrap()
+            .expect("nom libre sur un bus d'essai");
+        let client = zbus::Connection::session().await.unwrap();
+        let other = zbus::Connection::session().await.unwrap();
+        let proxy = |c: &zbus::Connection| zbus::Proxy::new_owned(c.clone(), NAME, PATH, NAME);
+        let (p, q) = (proxy(&client).await.unwrap(), proxy(&other).await.unwrap());
+        let inhibited = |p: &zbus::Proxy<'static>| {
+            let p = p.clone();
+            async move {
+                p.get_property::<bool>("Inhibited")
+                    .await
+                    .unwrap_or_else(|e| panic!("{e}"))
+            }
+        };
+        assert!(!inhibited(&p).await);
+        let hints: HashMap<String, zbus::zvariant::Value<'_>> = HashMap::new();
+        let cookie: u32 = p
+            .call(
+                "Inhibit",
+                &("org.kde.okular.desktop", "Présentation", &hints),
+            )
+            .await
+            .unwrap();
+        assert_ne!(cookie, 0);
+        match h.events.recv().await {
+            Some(Event::Inhibitors(l)) => {
+                assert_eq!(l, [("org.kde.okular".into(), "Présentation".into())])
+            }
+            e => panic!("{e:?}"),
+        }
+        // Lecture directe : le cache du proxy suivrait PropertiesChanged.
+        let direct = zbus::fdo::PropertiesProxy::builder(&other)
+            .destination(NAME)
+            .unwrap()
+            .path(PATH)
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+        let iface = zbus::names::InterfaceName::from_static_str(NAME).unwrap();
+        let read = || async {
+            bool::try_from(direct.get(iface.clone(), "Inhibited").await.unwrap()).unwrap()
+        };
+        assert!(read().await);
+        // Un autre que le demandeur ne rend pas le jeton.
+        let () = q.call("UnInhibit", &(cookie,)).await.unwrap();
+        assert!(read().await);
+        let () = p.call("UnInhibit", &(cookie,)).await.unwrap();
+        assert!(matches!(h.events.recv().await, Some(Event::Inhibitors(l)) if l.is_empty()));
+        assert!(!read().await);
+        // Le Silence de l'interface compte.
+        h.set_silence(true).await.unwrap();
+        assert!(read().await);
+        h.set_silence(false).await.unwrap();
+        // Le demandeur quitte le bus : sa demande tombe.
+        let name = client.unique_name().unwrap().to_string();
+        let _: u32 = p.call("Inhibit", &("", "", &hints)).await.unwrap();
+        assert!(
+            matches!(h.events.recv().await, Some(Event::Inhibitors(l)) if l == [(name.clone(), String::new())])
+        );
+        let dbus = zbus::fdo::DBusProxy::new(&h.conn).await.unwrap();
+        let mut gone = dbus.receive_name_owner_changed().await.unwrap();
+        drop(p);
+        drop(client);
+        loop {
+            let sig = gone.next().await.unwrap();
+            let a = sig.args().unwrap();
+            if a.name().as_str() == name && a.new_owner().is_none() {
+                break;
+            }
+        }
+        assert_eq!(h.release(&name).await.unwrap(), Some(vec![]));
+        assert!(!read().await);
+    }
+
     #[test]
     fn silence_garde_d_une_session_a_l_autre() {
         let now = 1_000_000;
         // Fichier d'avant les fins : allumé sans échéance.
-        assert_eq!(
-            Silence::read("1\n", now),
-            (Some(Silence { until: None }), false)
-        );
+        assert_eq!(Silence::read("1\n", now), (Some(Silence::default()), false));
         let t = (now + 600).to_string();
         assert_eq!(
             Silence::read(&format!("until={t}\n"), now),
             (
                 Some(Silence {
-                    until: Some(now + 600)
+                    until: Some(now + 600),
+                    mode: None,
                 }),
                 false
             )
@@ -1065,7 +1331,20 @@ mod tests {
         );
         assert_eq!(
             Silence::read("until=rien\n", now),
-            (Some(Silence { until: None }), false)
+            (Some(Silence::default()), false)
+        );
+        // Mode Concentration en service (MLG-479) ; `dnd`, le Silence ordinaire.
+        let travail = Silence {
+            until: Some(now + 600),
+            mode: Some("travail".into()),
+        };
+        assert_eq!(
+            Silence::read(&travail.render(), now),
+            (Some(travail), false)
+        );
+        assert_eq!(
+            Silence::read("1\nmode=dnd\n", now),
+            (Some(Silence::default()), false)
         );
     }
 

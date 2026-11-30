@@ -10,6 +10,29 @@ and this project adheres to
 
 ### Added
 
+- **Settings → Focus** — the pane announced as “to come” is filled. *Right
+  now* says which mode is on and until when, with *Turn off*. *Modes*:
+  “Do not disturb” (the plain Silence), “Work” and “Night”, and *Add a
+  mode* for more; each lets through the notifications of its allowed
+  applications — those that have notified, those whose desktop entry
+  declares `X-GNOME-UsesNotifications=true`, and any installed application
+  picked from a menu (keyed by desktop entry id, matched against the
+  `desktop-entry` hint) — and can turn on at set times (from… to…, the end
+  may fall the next day, on chosen days; turned off by hand, it waits for
+  the next range). *Critical alerts* sets the Silence bypass per
+  application. Modes also appear in the Silence card of the control centre,
+  whose tile takes the name of the mode on; `hyprdesk notifications focus
+  [<mode> [1h|soir] | off]` lists, turns on and off. Stored in
+  `~/.local/state/hyprdesk/concentration` (MLG-479).
+
+- **Notifications: applications can ask for silence** — the notification
+  server serves the `Inhibit` / `UnInhibit` methods and the `Inhibited`
+  property of `org.freedesktop.Notifications` (KDE extension): while a
+  request is held, notifications are held as under Silence (critical ones
+  excepted), until `UnInhibit` or until the application leaves the bus;
+  the summary of held notifications then shows. `Inhibited` is also true
+  during Silence and Focus modes (MLG-479).
+
 - **Settings → Storage → Clean-up: build areas and coding agents** — two new
   sections. *Build areas* lists the folders build tools recreate on demand,
   found under the home folder by their `CACHEDIR.TAG` (cargo `target`

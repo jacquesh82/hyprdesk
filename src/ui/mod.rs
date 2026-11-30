@@ -5939,7 +5939,7 @@ impl App {
                         bar_id,
                         key,
                         popover::Kind::Menu {
-                            entries: toasts::silence_menu(),
+                            entries: toasts::silence_menu(&crate::focus::Modes::load()),
                             source: popover::MenuSource::Silence,
                         },
                     )),
@@ -6976,6 +6976,14 @@ impl App {
             subs.push(
                 Subscription::run_with(until, |until: &i64| toasts::silence_ends(*until))
                     .map(Msg::Toasts),
+            );
+        }
+        // Modes Concentration programmés (MLG-479) : relevés toutes les 30 s
+        // tant que hyprdesk tient le service de notifications.
+        if self.toasts.active {
+            subs.push(
+                iced::time::every(Duration::from_secs(30))
+                    .map(|_| Msg::Toasts(toasts::TMsg::Schedule)),
             );
         }
         if self.osd.is_some() {

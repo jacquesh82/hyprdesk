@@ -323,6 +323,32 @@ turns itself off at its deadline, and its tile says until when ("Silence ·
 until 18:00"). From the command line: `hyprdesk notifications dnd on
 [1h|soir]`.
 
+Focus modes (Settings → Focus, Power & Notifications group) are named
+Silences. "Do not disturb" is the plain Silence; "Work" and "Night" ship with
+hyprdesk, and "Add a mode" creates more. Each mode lets through the
+notifications of its allowed applications: those that have already notified,
+those whose desktop entry declares they send some
+(`X-GNOME-UsesNotifications=true`) and any installed application picked from
+the "Allow another application…" menu — the key is the desktop entry id, the
+one the application gives in the `desktop-entry` hint of its notifications. A
+mode turns on on demand ("Turn on…": one hour, until this evening or until
+turned off), from the Silence card of the control centre, or at set times:
+"Turn on at set times", from… to… (the end may fall the next day), on the
+chosen days. It turns off at the end of its range; turned off by hand, it
+waits for the next range. While on, its tile takes its name. The same page
+sets the critical alerts bypass, application by application. From the
+command line: `hyprdesk notifications focus` (the list), `hyprdesk
+notifications focus <mode> [1h|soir]`, `hyprdesk notifications focus off`.
+
+An application can ask for silence itself, for a presentation or a screen
+share: hyprdesk serves on `org.freedesktop.Notifications` the `Inhibit` and
+`UnInhibit` methods and the `Inhibited` property (a KDE extension, also served
+by other daemons). While a request is held, notifications are held as under
+Silence, critical ones excepted; it ends with `UnInhibit` or when the
+application leaves the bus, and the summary of what was held then shows. The
+Silence tile and Settings → Focus say who holds it. `Inhibited` is also true
+during Silence and Focus modes: an application can follow it.
+
 When Silence ends — at its deadline or when you turn it off — a hyprdesk bubble
 sums up what it held: "3 notifications during Do Not Disturb", and "from 2
 apps" when they come from several. A click on that bubble opens the

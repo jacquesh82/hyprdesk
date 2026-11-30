@@ -80,7 +80,8 @@ pub enum Command {
     /// Exposé (MLG-363) : les fenêtres de l'espace en vignettes ; `true` :
     /// tous les espaces.
     Expose(bool),
-    /// Notifications de hyprdesk : `dnd [on [1h|soir] | off]`, `clear`.
+    /// Notifications de hyprdesk : `dnd [on [1h|soir] | off]`, `focus <mode>
+    /// [1h|soir]`, `focus off` (modes Concentration, MLG-479), `clear`.
     Notifications(String),
     /// Demande à LYRA (titre de la conversation, texte), affichée aussitôt.
     Ask(String, String),

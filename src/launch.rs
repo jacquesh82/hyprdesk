@@ -405,6 +405,55 @@ pub fn strip_field_codes(exec: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// L'entrée déclare envoyer des notifications : `X-GNOME-UsesNotifications=true`
+/// dans `[Desktop Entry]`, la clé que les réglages de notifications de GNOME
+/// lisent pour lister les applications (MLG-479).
+pub fn uses_notifications(src: &str) -> bool {
+    let mut entry = false;
+    for line in src.lines().map(str::trim) {
+        if line.starts_with('[') {
+            entry = line == "[Desktop Entry]";
+        } else if entry
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == "X-GNOME-UsesNotifications"
+        {
+            return v.trim() == "true";
+        }
+    }
+    false
+}
+
+/// Les applications installées (identifiants d'entrée, le dossier utilisateur
+/// masquant le système) qui déclarent envoyer des notifications
+/// ([`uses_notifications`]).
+pub fn notifying_app_ids() -> std::collections::HashSet<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = std::collections::HashSet::new();
+    for dir in data_dirs().into_iter().map(|d| d.join("applications")) {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let Some(id) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".desktop"))
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if std::fs::read_to_string(&path).is_ok_and(|s| uses_notifications(&s)) {
+                out.insert(id);
+            }
+        }
+    }
+    out
+}
+
 fn data_dirs() -> Vec<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let mut dirs = vec![
@@ -1150,6 +1199,21 @@ pub fn resolve(def: &IconDef, theme: Option<&str>, size: u16, terminal: &str) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn entree_qui_declare_des_notifications() {
+        use super::uses_notifications;
+        assert!(uses_notifications(
+            "[Desktop Entry]\nName=Agenda\nX-GNOME-UsesNotifications=true\n"
+        ));
+        assert!(!uses_notifications("[Desktop Entry]\nName=Agenda\n"));
+        assert!(
+            !uses_notifications(
+                "[Desktop Entry]\nName=A\n[Desktop Action x]\nX-GNOME-UsesNotifications=true\n"
+            ),
+            "hors de [Desktop Entry] : sans effet"
+        );
+    }
+
     use super::*;
 
     /// Un lanceur tel que l'écrit le portail DynamicLauncher (MLG-430) :

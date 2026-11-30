@@ -151,7 +151,7 @@ pub fn load(app: &App) -> Task<UiMsg> {
 impl App {
     /// La notification la plus récente de l'application `key` dans
     /// l'historique : son nom et son icône viennent de là.
-    fn notifications_app(&self, key: &str) -> Option<&Notification> {
+    pub(in crate::ui) fn notifications_app(&self, key: &str) -> Option<&Notification> {
         self.toasts.history.iter().find(|n| passage_key(n) == key)
     }
 

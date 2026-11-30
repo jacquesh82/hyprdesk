@@ -293,7 +293,7 @@ already holds it, so your existing setup stays in charge.
 | Service | How | If another one is running |
 |---|---|---|
 | Wallpaper | native (replaces hyprpaper) | — |
-| Notifications | native `org.freedesktop.Notifications` 1.2 daemon (bubbles, history, Do Not Disturb) | name taken with `DoNotQueue`: mako, dunst, swaync… keep it |
+| Notifications | native `org.freedesktop.Notifications` 1.2 daemon (bubbles, history, Do Not Disturb, Focus modes; `Inhibit`/`UnInhibit`/`Inhibited` KDE extension) | name taken with `DoNotQueue`: mako, dunst, swaync… keep it |
 | Tray | native StatusNotifierItem host, `dbusmenu` menus rendered natively | — |
 | polkit agent | native, speaks to `polkit-agent-helper-1`, in its own process without Lua (`hyprdesk-polkit`, supervised by the daemon) | the existing agent stays |
 | Lock screen | native (`ext-session-lock-v1`, PAM, optional fprintd) | — |

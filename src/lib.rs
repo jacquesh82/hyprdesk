@@ -43,6 +43,7 @@ pub mod filechooser;
 pub mod filedialog;
 pub mod fileindex;
 pub mod filemanager;
+pub mod focus;
 pub mod fonts;
 pub mod fx;
 pub mod genfiles;
@@ -210,8 +211,9 @@ Commandes :
   characters        emoji et symboles : le lanceur en mode :e (catégories, récents, teintes) ;
                     Entrée insère dans la fenêtre active, Maj + Entrée copie seulement
                     (raccourci keys.characters, SUPER + CTRL + Space) ; la même commande referme
-  notifications [list | dnd [on [1h|soir] | off] | clear]
-                    notifications de hyprdesk : historique, Ne pas déranger (une heure, jusqu'à ce soir)
+  notifications [list | dnd [on [1h|soir] | off] | focus [<mode> [1h|soir] | off] | clear]
+                    notifications de hyprdesk : historique, Ne pas déranger (une heure, jusqu'à ce soir),
+                    modes Concentration (focus seul : la liste)
   ask <titre> <texte>
                     demande à LYRA (nouvelle conversation, affichée)
   switch [prev]     sélecteur de fenêtres (Alt+Tab, keys.switch) : ouvre, ou passe

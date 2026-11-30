@@ -258,7 +258,6 @@ pub const GROUPS: &[Group] = &[
 /// module écrit sa vraie page (le test `paquets_a_venir` verrouille la
 /// liste).
 pub const A_VENIR: &[&str] = &[
-    "focus",
     "screentime",
     "accessibility",
     "privacy",
@@ -746,6 +745,7 @@ pub enum PluginMsg {
     Bluetooth(bluetooth::Msg),
     DateTime(datetime::Msg),
     Notifications(notifications::Msg),
+    Focus(focus::Msg),
     Input(input::Msg),
     Autostart(autostart::Msg),
     HyprConfig(hyprconfig::Msg),
@@ -789,6 +789,7 @@ pub(in crate::ui) fn update(app: &mut App, m: PluginMsg) -> Task<Msg> {
         PluginMsg::Bluetooth(m) => app.bluetooth_update(m),
         PluginMsg::DateTime(m) => app.datetime_update(m),
         PluginMsg::Notifications(m) => app.notifications_update(m),
+        PluginMsg::Focus(m) => app.focus_update(m),
         PluginMsg::Input(m) => app.input_update(m),
         PluginMsg::Autostart(m) => app.autostart_update(m),
         PluginMsg::HyprConfig(m) => app.hyprconfig_update(m),
@@ -952,6 +953,7 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
         "datetime" => datetime::load(),
         "language" => language::load(),
         "notifications" => notifications::load(app),
+        "focus" => focus::load(app),
         "input" => input::load(),
         "autostart" => autostart::load(app.config_path.clone()),
         "hyprconfig" => Task::batch([hyprconfig::load(app), hyprconfig::load_hyprpm(app)]),
@@ -1272,9 +1274,9 @@ mod tests {
                 "{id} : un volet à venir n'a pas d'onglet"
             );
         }
-        assert_eq!(A_VENIR.len(), 8);
+        assert_eq!(A_VENIR.len(), 7);
         // Volets remplis : sortis de la liste (gris sinon dans la navigation).
-        for id in ["storage", "language"] {
+        for id in ["storage", "language", "focus"] {
             assert!(!A_VENIR.contains(&id), "{id} : rempli, pas à venir");
         }
     }

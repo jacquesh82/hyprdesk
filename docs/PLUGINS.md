@@ -775,8 +775,8 @@ au-dessus de la page.
 Les volets des Réglages Système de macOS sans contenu encore figurent dans la
 navigation à leur place, annoncés « à venir » (corps commun
 `plugins::a_venir` : bandeau « Ce volet arrive dans une version future de
-hyprdesk » et la liste de ce que le volet couvrira) : `focus` Concentration
-et `screentime` Temps d'écran (dans Énergie et notifications), `accessibility`
+hyprdesk » et la liste de ce que le volet couvrira) : `screentime` Temps
+d'écran (dans Énergie et notifications), `accessibility`
 Accessibilité, `privacy` Confidentialité et sécurité, `screensaver`
 Économiseur d'écran (dans Écrans et fond d'écran), `users` Utilisateurs et
 groupes et `accounts` Comptes Internet (dans Verrouillage et comptes),

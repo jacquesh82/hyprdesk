@@ -2609,8 +2609,10 @@ impl App {
             MenuSource::Silence => {
                 // Fin choisie du Silence (HIG PAT-04) : le rang de
                 // l'entrée dit la fin.
-                self.toasts
-                    .command(&crate::ui::toasts::silence_command(action));
+                self.toasts.command(&crate::ui::toasts::silence_command(
+                    action,
+                    &crate::focus::Modes::load(),
+                ));
                 Task::none()
             }
             // Menu contextuel d'un module de barre (HIG ENT-07).

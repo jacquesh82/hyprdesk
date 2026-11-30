@@ -109,6 +109,8 @@ const GROUP_BOX: f32 = 0.06;
 pub enum Cmd {
     Invoke(u32, String),
     Dismiss(u32, Reason),
+    /// Le Silence s'allume ou s'éteint : la propriété `Inhibited` suit.
+    Silence(bool),
 }
 
 static CMDS: OnceLock<tokio::sync::mpsc::UnboundedSender<Cmd>> = OnceLock::new();
@@ -156,8 +158,33 @@ pub fn stream() -> impl Stream<Item = Event> {
             let _ = out.send(Event::Active).await;
             let (tx, mut cmds) = tokio::sync::mpsc::unbounded_channel();
             let _ = CMDS.set(tx);
+            // `Inhibited` part du Silence gardé ; l'interface le tient ensuite.
+            let _ = h
+                .set_silence(crate::notifications::Silence::load().is_some())
+                .await;
+            // Un demandeur de silence quitte le bus : sa demande tombe.
+            let mut gone = match zbus::fdo::DBusProxy::new(&h.conn).await {
+                Ok(p) => p.receive_name_owner_changed().await.ok(),
+                Err(_) => None,
+            };
             loop {
                 tokio::select! {
+                    Some(sig) = async {
+                        match gone.as_mut() {
+                            Some(s) => iced::futures::StreamExt::next(s).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        let Ok(a) = sig.args() else { continue };
+                        if a.new_owner().is_some() {
+                            continue;
+                        }
+                        if let Ok(Some(list)) = h.release(a.name()).await
+                            && out.send(Event::Inhibitors(list)).await.is_err()
+                        {
+                            break;
+                        }
+                    }
                     ev = h.events.recv() => {
                         let Some(ev) = ev else { break };
                         if out.send(ev).await.is_err() {
@@ -169,6 +196,7 @@ pub fn stream() -> impl Stream<Item = Event> {
                         let r = match c {
                             Cmd::Invoke(id, key) => h.invoke(id, &key).await,
                             Cmd::Dismiss(id, reason) => h.dismiss(id, reason).await,
+                            Cmd::Silence(on) => h.set_silence(on).await,
                         };
                         if let Err(e) = r {
                             tracing::warn!("{}", crate::tr!("notifications : {e}", e = e));
@@ -392,6 +420,9 @@ pub enum TMsg {
     Shown(Id),
     /// La fin programmée du Silence est atteinte (HIG PAT-04).
     Expire,
+    /// Relevé des modes Concentration programmés (MLG-479) : une plage qui
+    /// commence allume son mode.
+    Schedule,
     /// Clic sur le résumé du Silence : ouvrir les notifications retenues (HIG
     /// PAT-20).
     Summary,
@@ -417,6 +448,18 @@ pub struct Toasts {
     /// Fin du Silence (HIG PAT-04) : échéance à l'horloge murale, en secondes
     /// depuis l'époque ; `None`, jusqu'à désactivation.
     pub dnd_until: Option<i64>,
+    /// Mode Concentration en service (MLG-479) : ses applications autorisées
+    /// passent le Silence ; `None`, le « Ne pas déranger » ordinaire.
+    pub dnd_mode: Option<String>,
+    /// Nom affiché du mode en service (tuile Silence, état publié).
+    pub dnd_label: Option<String>,
+    /// Applications qui demandent le silence (`Inhibit`, MLG-479) :
+    /// (application, raison). Tant qu'il y en a, les notifications sont
+    /// retenues comme sous le Silence.
+    pub inhibitors: Vec<(String, String)>,
+    /// Plages programmées déjà appliquées (mode, début) : coupée à la main,
+    /// une plage ne se rallume pas avant la suivante. Mémoire seule.
+    pub focus_applied: Vec<(String, i64)>,
     /// Explications du passage du Silence (HIG PAT-05) portées par les bulles
     /// ouvertes : chacune, celle de la première notification critique de son
     /// application.
@@ -431,9 +474,24 @@ pub struct Toasts {
     shown: bool,
 }
 
-/// Carte de choix de la fin du Silence (HIG PAT-04). L'action d'une entrée
-/// est son rang, qui ne dépend pas des entrées proposées.
-pub(in crate::ui) fn silence_menu() -> Vec<crate::config::MenuEntry> {
+/// Nom affiché du mode Concentration `id` (MLG-479) ; `None` sans mode.
+fn mode_label(id: Option<&str>) -> Option<String> {
+    let id = id?;
+    Some(
+        crate::focus::Modes::load()
+            .get(id)
+            .map_or_else(|| id.to_string(), crate::focus::Mode::label),
+    )
+}
+
+/// Rang de la première entrée des modes Concentration dans `silence_menu` :
+/// l'entrée d'un mode a pour action ce rang plus sa place parmi les modes.
+const MODE_RANK: i64 = 10;
+
+/// Carte de choix de la fin du Silence (HIG PAT-04), puis des modes
+/// Concentration (MLG-479), jusqu'à désactivation. L'action d'une entrée est
+/// son rang, qui ne dépend pas des entrées proposées.
+pub(in crate::ui) fn silence_menu(modes: &crate::focus::Modes) -> Vec<crate::config::MenuEntry> {
     use crate::config::MenuEntry;
     let end = |rank: i64, label: &str| MenuEntry::Item {
         label: crate::i18n::tr(label).to_string(),
@@ -454,11 +512,41 @@ pub(in crate::ui) fn silence_menu() -> Vec<crate::config::MenuEntry> {
         entries.push(end(1, "Jusqu'à ce soir"));
     }
     entries.push(end(2, "Jusqu'à désactivation"));
+    let others: Vec<(i64, String)> = modes
+        .list
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.id != crate::focus::DND)
+        .map(|(i, m)| (MODE_RANK + i as i64, m.label()))
+        .collect();
+    if !others.is_empty() {
+        entries.push(MenuEntry::Header(
+            crate::i18n::tr("Concentration").to_string(),
+        ));
+        for (rank, label) in others {
+            entries.push(MenuEntry::Item {
+                label,
+                detail: None,
+                icon: None,
+                checked: None,
+                enabled: true,
+                action: Some(rank),
+                confirm: None,
+            });
+        }
+    }
     entries
 }
 
 /// Commande de l'entrée `rank` de `silence_menu`.
-pub(in crate::ui) fn silence_command(rank: i64) -> String {
+pub(in crate::ui) fn silence_command(rank: i64, modes: &crate::focus::Modes) -> String {
+    if rank >= MODE_RANK
+        && let Some(m) = usize::try_from(rank - MODE_RANK)
+            .ok()
+            .and_then(|i| modes.list.get(i))
+    {
+        return format!("focus {}", m.id);
+    }
     match rank {
         0 => "dnd on 1h",
         1 => "dnd on soir",
@@ -501,11 +589,91 @@ impl Toasts {
     /// Écrit l'état lu par le module de barre et `hyprdesk notifications`.
     fn publish(&self) {
         if self.active {
-            let _ = std::fs::write(
-                crate::notifications::state_path(),
-                crate::notifications::render_state(self.dnd, self.dnd_until, &self.history),
-            );
+            let mut state =
+                crate::notifications::render_state(self.dnd, self.dnd_until, &self.history);
+            // Les demandes de silence des applications (MLG-479).
+            for (app, reason) in &self.inhibitors {
+                state.push_str(&format!("inhibit={app}\t{reason}\n"));
+            }
+            // Le mode Concentration en service (MLG-479) : identifiant et nom.
+            if self.dnd
+                && let Some(id) = &self.dnd_mode
+            {
+                let label = self.dnd_label.clone().unwrap_or_else(|| id.clone());
+                state.push_str(&format!(
+                    "focus={id}\t{}\n",
+                    label.replace(['\n', '\t'], " ")
+                ));
+            }
+            let _ = std::fs::write(crate::notifications::state_path(), state);
         }
+    }
+
+    /// Relit le nom du mode en service (renommé dans les Réglages) et le
+    /// republie.
+    pub fn refresh_mode_label(&mut self) {
+        self.dnd_label = mode_label(self.dnd_mode.as_deref());
+        self.publish();
+    }
+
+    /// Les notifications sont retenues : Silence, mode Concentration ou
+    /// demande de silence d'une application (MLG-479).
+    pub fn silenced(&self) -> bool {
+        self.dnd || !self.inhibitors.is_empty()
+    }
+
+    /// Les demandes de silence des applications changent (MLG-479). Le
+    /// silence qui commence oublie les retenues d'avant ; celui qui finit
+    /// pose son résumé (HIG PAT-20), comme le Silence.
+    fn set_inhibitors(&mut self, list: Vec<(String, String)>) {
+        let before = self.silenced();
+        self.inhibitors = list;
+        match (before, self.silenced()) {
+            (false, true) => {
+                self.held.clear();
+                self.list.retain(|t| !t.summary);
+            }
+            (true, false) => self.summary(),
+            _ => {}
+        }
+        self.publish();
+    }
+
+    /// Le mode Concentration en service laisse passer l'application `key`
+    /// (MLG-479) ; une demande de silence d'une application n'en laisse
+    /// passer aucune.
+    pub fn mode_allows(&self, key: &str) -> bool {
+        self.dnd
+            && self.inhibitors.is_empty()
+            && self
+                .dnd_mode
+                .as_deref()
+                .is_some_and(|m| crate::focus::Modes::load().allows(m, key))
+    }
+
+    /// Une plage programmée commence (MLG-479) : son mode s'allume jusqu'à
+    /// la fin de la plage, sauf Silence déjà allumé — la plage compte alors
+    /// comme appliquée. Vrai quand le Silence s'est allumé.
+    fn schedule_tick(&mut self, now: chrono::DateTime<chrono::Local>) -> bool {
+        if !self.active {
+            return false;
+        }
+        let t = now.timestamp();
+        // Plages passées : rien à retenir.
+        self.focus_applied
+            .retain(|(_, start)| t - start < 2 * 86_400);
+        let Some((id, start, end)) = crate::focus::Modes::load().due(now, &self.focus_applied)
+        else {
+            return false;
+        };
+        self.focus_applied.push((id.clone(), start));
+        if self.dnd {
+            return false;
+        }
+        let mode = (id != crate::focus::DND).then_some(id);
+        self.set_silence(true, Some(end), mode);
+        self.publish();
+        true
     }
 
     /// Notifications non lues de l'historique (HIG SYS-02).
@@ -517,16 +685,23 @@ impl Toasts {
     /// de passage de l'allumage et de l'extinction : à l'allumage, plus rien
     /// n'est retenu et un résumé vivant s'efface ; à l'extinction, le résumé
     /// des retenues se pose (HIG PAT-20).
-    fn set_silence(&mut self, on: bool, until: Option<i64>) {
+    fn set_silence(&mut self, on: bool, until: Option<i64>, mode: Option<String>) {
         self.dnd = on;
         self.dnd_until = on.then_some(until).flatten();
+        self.dnd_mode = if on { mode.clone() } else { None };
+        self.dnd_label = mode_label(self.dnd_mode.as_deref());
+        send(Cmd::Silence(on));
         if on {
             self.held.clear();
             self.list.retain(|t| !t.summary);
-            crate::notifications::Silence { until }.save();
+            crate::notifications::Silence { until, mode }.save();
         } else {
             crate::notifications::Silence::off();
-            self.summary();
+            // Une application tient encore le silence : le résumé attend sa
+            // fin.
+            if self.inhibitors.is_empty() {
+                self.summary();
+            }
         }
     }
 
@@ -567,7 +742,7 @@ impl Toasts {
         {
             return false;
         }
-        self.set_silence(false, None);
+        self.set_silence(false, None, None);
         self.publish();
         true
     }
@@ -655,25 +830,35 @@ impl Toasts {
     }
 
     /// Applique une commande `hyprdesk notifications …` : `dnd [on [1h|soir]
-    /// | off]`, `clear`. Sans mot de fin, le Silence dure jusqu'à
-    /// désactivation (HIG PAT-04).
+    /// | off]`, `focus <mode> [1h|soir]`, `focus off`, `clear`. Sans mot de
+    /// fin, le Silence dure jusqu'à désactivation (HIG PAT-04). Un mode
+    /// Concentration (MLG-479) se désigne par son identifiant ou son nom.
     pub fn command(&mut self, cmd: &str) {
+        // La fin du Silence d'après son mot ; `Err` : mot inconnu, ou « ce
+        // soir » déjà passé.
+        let end = |word: Option<&str>| match word {
+            None => Ok(None),
+            Some(w) => SilenceEnd::parse(w)
+                .and_then(|e| e.deadline(chrono::Local::now()))
+                .map(Some)
+                .ok_or(()),
+        };
         let mut it = cmd.split_whitespace();
         match (it.next(), it.next(), it.next()) {
-            (Some("dnd"), Some("off"), _) => self.set_silence(false, None),
+            (Some("dnd" | "focus"), Some("off"), _) => self.set_silence(false, None, None),
             (Some("dnd"), Some("on"), word) => {
-                let until = match word {
-                    None => None,
-                    Some(w) => {
-                        match SilenceEnd::parse(w).and_then(|e| e.deadline(chrono::Local::now())) {
-                            Some(t) => Some(t),
-                            None => return,
-                        }
-                    }
-                };
-                self.set_silence(true, until);
+                let Ok(until) = end(word) else { return };
+                self.set_silence(true, until, None);
             }
-            (Some("dnd"), None, _) => self.set_silence(!self.dnd, None),
+            (Some("dnd"), None, _) => self.set_silence(!self.dnd, None, None),
+            (Some("focus"), Some(name), word) => {
+                let Some(id) = crate::focus::Modes::load().find(name).map(|m| m.id.clone()) else {
+                    return;
+                };
+                let Ok(until) = end(word) else { return };
+                let mode = (id != crate::focus::DND).then_some(id);
+                self.set_silence(true, until, mode);
+            }
             // Un historique effacé n'a plus rien à proposer (HIG PAT-20).
             (Some("clear"), None, _) => {
                 self.history.clear();
@@ -898,9 +1083,26 @@ impl App {
                 // Une échéance passée n'est pas relayée (HIG PAT-04).
                 let silence = crate::notifications::Silence::load();
                 self.toasts.dnd = silence.is_some();
-                self.toasts.dnd_until = silence.and_then(|s| s.until);
+                self.toasts.dnd_until = silence.as_ref().and_then(|s| s.until);
+                self.toasts.dnd_mode = silence.and_then(|s| s.mode);
+                self.toasts.dnd_label = mode_label(self.toasts.dnd_mode.as_deref());
                 self.toasts.publish();
                 Task::none()
+            }
+            // Une application demande le silence, ou le rend (MLG-479) : la
+            // couche des bulles suit (résumé posé ou effacé).
+            TMsg::Event(Event::Inhibitors(list)) => {
+                self.toasts.set_inhibitors(list);
+                self.sync_toasts()
+            }
+            // Une plage programmée commence (MLG-479) : la couche des bulles
+            // suit (un résumé vivant s'efface).
+            TMsg::Schedule => {
+                if self.toasts.schedule_tick(chrono::Local::now()) {
+                    self.sync_toasts()
+                } else {
+                    Task::none()
+                }
             }
             // Le Silence qui expire pose peut-être son résumé (HIG PAT-20) :
             // la couche des bulles suit.
@@ -939,6 +1141,9 @@ impl App {
                 // n'entre pas dans l'historique ; refusée, elle n'est pas
                 // remise — fermée pour l'application aussitôt.
                 let key = passage_key(&n);
+                // Application autorisée par le mode Concentration en service
+                // (MLG-479) : le Silence ne la retient pas.
+                let allowed = self.toasts.mode_allows(&key);
                 let mut request = None;
                 // Style de remise de l'application accordée (HIG SYS-03).
                 let mut stays = false;
@@ -984,12 +1189,13 @@ impl App {
                     // critique.
                     n.urgency == Urgency::Critical
                 };
+                let passes = passes || allowed;
                 // Retenue du Silence (HIG PAT-20) : allée à l'historique sans
                 // bulle parce qu'il est allumé — une de plus à proposer quand
                 // il s'éteint. Ni la basse urgence ni le style « Aucune », qui
                 // sont un choix ; ni une critique qu'on lui a refusée ; ni une
                 // `transient`, qui ne laisse rien à rouvrir.
-                if self.toasts.dnd
+                if self.toasts.silenced()
                     && !passes
                     && request.is_none()
                     && !n.transient
@@ -1003,7 +1209,7 @@ impl App {
                 // (HIG SYS-03) ou ne pas déranger : dans l'historique
                 // seulement, sauf critique dont l'application passe le
                 // Silence.
-                if n.urgency == Urgency::Low || silent || (self.toasts.dnd && !passes) {
+                if n.urgency == Urgency::Low || silent || (self.toasts.silenced() && !passes) {
                     // Sans bulle, une demande ne se pose pas : la notification,
                     // non remise, se ferme pour l'application — la suivante
                     // redemandera.
@@ -3661,7 +3867,8 @@ mod silence_tests {
     /// d'une entrée est son rang, quand bien même « ce soir » manque.
     #[test]
     fn la_fin_du_silence_se_choisit_a_l_activation() {
-        let items: Vec<(String, i64)> = silence_menu()
+        let modes = crate::focus::Modes::default();
+        let items: Vec<(String, i64)> = silence_menu(&modes)
             .iter()
             .filter_map(|e| match e {
                 crate::config::MenuEntry::Item {
@@ -3679,14 +3886,19 @@ mod silence_tests {
             attendu.push(("Jusqu'à ce soir", 1));
         }
         attendu.push(("Jusqu'à désactivation", 2));
+        // Les modes Concentration (MLG-479), hors « Ne pas déranger ».
+        attendu.push(("Travail", 11));
+        attendu.push(("Nuit", 12));
         let attendu: Vec<(String, i64)> = attendu
             .into_iter()
             .map(|(l, a)| (crate::i18n::tr(l).to_string(), a))
             .collect();
         assert_eq!(items, attendu, "soir : {soir}");
-        assert_eq!(silence_command(0), "dnd on 1h");
-        assert_eq!(silence_command(1), "dnd on soir");
-        assert_eq!(silence_command(2), "dnd on");
+        assert_eq!(silence_command(0, &modes), "dnd on 1h");
+        assert_eq!(silence_command(1, &modes), "dnd on soir");
+        assert_eq!(silence_command(2, &modes), "dnd on");
+        assert_eq!(silence_command(11, &modes), "focus travail");
+        assert_eq!(silence_command(12, &modes), "focus nuit");
     }
 }
 

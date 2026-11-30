@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 239] = [
+const SCENES: [&str; 240] = [
     "desktop",
     "typography",
     "icons",
@@ -337,6 +337,9 @@ const SCENES: [&str; 239] = [
     // autre par son programme ; sous-titre dans la liste, puis dans la grille.
     "recherche-mots",
     "applications-mots",
+    // Paquet « Concentration » (MLG-479) : Travail en service, ses réglages
+    // ouverts, une application qui demande le silence.
+    "reglages-concentration",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -1206,6 +1209,7 @@ impl Preview {
             | "reglages-composants"
             | "reglages-surfaces" => Some("theme"),
             "reglages-notifications" => Some("notifications"),
+            "reglages-concentration" => Some("focus"),
             "reglages-coins" => Some("desktop"),
             "reglages-permissions" => Some("apps"),
             "bar-graphite-edit" => Some("bar"),
@@ -2835,7 +2839,10 @@ impl Preview {
                 });
             }
         }
-        if SCENES[self.scene] == "reglages-notifications" {
+        if matches!(
+            SCENES[self.scene],
+            "reglages-notifications" | "reglages-concentration"
+        ) {
             use crate::notifications::{Authorization, Delivery};
             let app = |id: &str, name: &str, icon: &str| crate::launch::AppInfo {
                 generic_name: None,
@@ -2917,6 +2924,46 @@ impl Preview {
                         .update_inner(Msg::IconResolved(gen_, icon.into(), path));
                 }
             }
+        }
+        // Concentration (MLG-479) : Travail en service jusqu'à 18:00,
+        // programmé en semaine, Thunderbird autorisé ; une présentation
+        // demande le silence.
+        if SCENES[self.scene] == "reglages-concentration"
+            && let Some(p) = self.app.panel.as_mut()
+        {
+            use crate::focus::{Modes, WEEKDAYS};
+            let mut modes = Modes::default();
+            if let Some(m) = modes.get_mut("travail") {
+                m.allowed = vec!["Thunderbird".into()];
+                m.schedule.on = true;
+                m.schedule.start = 9 * 60;
+                m.schedule.end = 18 * 60;
+                m.schedule.days = WEEKDAYS;
+            }
+            if let Some(m) = modes.get_mut("nuit") {
+                m.schedule.on = true;
+            }
+            p.focus = super::plugins::focus::State {
+                modes,
+                apps: vec!["Firefox".into(), "Thunderbird".into(), "Signal".into()],
+                passage: crate::notifications::Passage::default().set("Signal", true),
+                installed: Vec::new(),
+                loaded: true,
+                editing: Some("travail".into()),
+                confirm_delete: false,
+            };
+            self.app.toasts.dnd = true;
+            self.app.toasts.dnd_mode = Some("travail".into());
+            self.app.toasts.dnd_label = Some(crate::i18n::tr("Travail").to_string());
+            self.app.toasts.dnd_until = chrono::Local::now()
+                .date_naive()
+                .and_hms_opt(18, 0, 0)
+                .and_then(|t| t.and_local_timezone(chrono::Local).single())
+                .map(|t| t.timestamp());
+            self.app.toasts.inhibitors = vec![(
+                "org.kde.okular".into(),
+                crate::i18n::tr("Présentation en cours").to_string(),
+            )];
         }
         // Réseau et Bluetooth : états d'exemple.
         if SCENES[self.scene] == "reseau"

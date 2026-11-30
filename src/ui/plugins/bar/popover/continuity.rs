@@ -606,7 +606,12 @@ impl App {
             } else {
                 Msg::OpenPopover(bar, "silence".into(), Request::Silence)
             };
-            (tr("Silence"), Some(action))
+            // Un mode Concentration en service (MLG-479) se nomme.
+            let label = match &self.toasts.dnd_label {
+                Some(name) if silence => name.as_str(),
+                _ => tr("Silence"),
+            };
+            (label, Some(action))
         } else {
             // Un autre démon tient les notifications : son menu, s'il en a un.
             (
@@ -621,9 +626,18 @@ impl App {
                 hour = crate::notifications::silence_end_label(until)
             )),
             (true, None) => Some(tr("Activé").to_string()),
-            (false, _) => None,
+            // Une application tient le silence (`Inhibit`, MLG-479).
+            (false, _) => self
+                .toasts
+                .inhibitors
+                .first()
+                .map(|(app, _)| crate::tr!("demandé par {app}", app = app)),
         };
-        let on = if silence { 1.0 } else { 0.0 };
+        let on = if silence || !self.toasts.inhibitors.is_empty() {
+            1.0
+        } else {
+            0.0
+        };
         let mut words = column![self.dash_strong(label, 13.0, pal.fg)].spacing(1);
         if let Some(state) = state {
             // La tuile Silence fait une demi-rangée : moins ses marges, la

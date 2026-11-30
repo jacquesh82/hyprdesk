@@ -1559,8 +1559,28 @@ fn main() -> ExitCode {
                             .lines()
                             .find_map(|l| l.strip_prefix("dnd_until="))
                             .and_then(|u| u.parse::<i64>().ok());
+                        // Mode Concentration en service (MLG-479) : son nom.
+                        let focus = s
+                            .lines()
+                            .find_map(|l| l.strip_prefix("focus="))
+                            .map(|f| f.split_once('\t').map_or(f, |(_, name)| name));
                         for line in s.lines() {
-                            if let Some(n) = line.strip_prefix("n=") {
+                            if let Some(i) = line.strip_prefix("inhibit=") {
+                                // Demande de silence d'une application (MLG-479).
+                                let (app, reason) = i.split_once('\t').unwrap_or((i, ""));
+                                println!(
+                                    "{}",
+                                    if reason.is_empty() {
+                                        hyprdesk::tr!("{app} demande le silence.", app = app)
+                                    } else {
+                                        hyprdesk::tr!(
+                                            "{app} demande le silence : {reason}.",
+                                            app = app,
+                                            reason = reason
+                                        )
+                                    }
+                                );
+                            } else if let Some(n) = line.strip_prefix("n=") {
                                 let mut f = n.splitn(3, '\t');
                                 let (app, title, body) = (
                                     f.next().unwrap_or(""),
@@ -1575,6 +1595,26 @@ fn main() -> ExitCode {
                                         format!(" — {body}")
                                     }
                                 );
+                            } else if line == "dnd=1"
+                                && let Some(name) = focus
+                            {
+                                match until {
+                                    Some(t) => println!(
+                                        "{}",
+                                        hyprdesk::tr!(
+                                            "Concentration « {name} » : activée, jusqu’à {hour}",
+                                            name = name,
+                                            hour = notifications::silence_end_label(t)
+                                        )
+                                    ),
+                                    None => println!(
+                                        "{}",
+                                        hyprdesk::tr!(
+                                            "Concentration « {name} » : activée",
+                                            name = name
+                                        )
+                                    ),
+                                }
                             } else if line == "dnd=1" {
                                 match until {
                                     Some(t) => println!(
@@ -1603,6 +1643,82 @@ fn main() -> ExitCode {
                         ExitCode::FAILURE
                     }
                 },
+                // Modes Concentration (MLG-479) : la liste, le mode en
+                // service marqué.
+                ["focus"] => {
+                    let active = std::fs::read_to_string(notifications::state_path())
+                        .ok()
+                        .and_then(|s| {
+                            let on = s.lines().any(|l| l == "dnd=1");
+                            let id = s
+                                .lines()
+                                .find_map(|l| l.strip_prefix("focus="))
+                                .map(|f| f.split_once('\t').map_or(f, |(id, _)| id).to_string());
+                            on.then(|| id.unwrap_or_else(|| hyprdesk::focus::DND.to_string()))
+                        });
+                    for m in &hyprdesk::focus::Modes::load().list {
+                        let mut line = format!(
+                            "{} {} ({})",
+                            if active.as_deref() == Some(m.id.as_str()) {
+                                "●"
+                            } else {
+                                "·"
+                            },
+                            m.label(),
+                            m.id
+                        );
+                        if !m.allowed.is_empty() {
+                            line.push_str(&format!(" — {}", m.allowed.join(", ")));
+                        }
+                        if m.schedule.on {
+                            line.push_str(&format!(" — {}", m.schedule.summary()));
+                        }
+                        println!("{line}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                ["focus", "off"] | ["focus", _] | ["focus", _, "1h" | "soir"]
+                    if sub.get(1).is_some_and(|w| {
+                        *w == "off" || hyprdesk::focus::Modes::load().find(w).is_some()
+                    }) =>
+                {
+                    if sub.last() == Some(&"soir")
+                        && notifications::SilenceEnd::Evening
+                            .deadline(chrono::Local::now())
+                            .is_none()
+                    {
+                        eprintln!(
+                            "{}",
+                            hyprdesk::i18n::tr(
+                                "il est déjà soir : « 1h » pour une heure, rien pour jusqu’à désactivation"
+                            )
+                        );
+                        return ExitCode::FAILURE;
+                    }
+                    // Le nom affiché peut avoir des espaces : la commande
+                    // passe l'identifiant.
+                    let mut words: Vec<String> = sub.iter().map(|w| (*w).to_string()).collect();
+                    if let Some(m) = hyprdesk::focus::Modes::load().find(&words[1]) {
+                        words[1] = m.id.clone();
+                    }
+                    match control::send(control::Command::Notifications(words.join(" "))) {
+                        Ok(_) => ExitCode::SUCCESS,
+                        Err(e) => {
+                            eprintln!("{e}");
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+                ["focus", w, ..] => {
+                    eprintln!(
+                        "{}",
+                        hyprdesk::tr!(
+                            "mode Concentration inconnu : {name} (hyprdesk notifications focus pour la liste)",
+                            name = w
+                        )
+                    );
+                    ExitCode::from(2)
+                }
                 ["dnd"] | ["dnd", "on" | "off"] | ["dnd", "on", "1h" | "soir"] | ["clear"] => {
                     // « Jusqu'à ce soir » est déjà passé, le soir (HIG PAT-04).
                     if sub.last() == Some(&"soir")
@@ -1630,7 +1746,7 @@ fn main() -> ExitCode {
                     eprintln!(
                         "{}",
                         hyprdesk::i18n::tr(
-                            "usage : hyprdesk notifications [list | dnd [on [1h|soir] | off] | clear]"
+                            "usage : hyprdesk notifications [list | dnd [on [1h|soir] | off] | focus [<mode> [1h|soir] | off] | clear]"
                         )
                     );
                     ExitCode::from(2)
