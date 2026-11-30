@@ -416,8 +416,8 @@ d'origine.
 
 Ouvrez les Réglages depuis le dock, ou sautez à une page avec
 `hyprdesk settings screens`. Les changements s'appliquent en direct et
-s'enregistrent dans `settings.lua`. La bascule **Configuration avancée** de
-l'en-tête révèle toutes les pages.
+s'enregistrent dans `settings.lua`. La bascule **Configuration avancée**, au
+pied de la navigation, révèle toutes les pages.
 
 Pour un setup versionné dans vos dotfiles, éditez
 `~/.config/hypr/hyprdesk.lua`. Il est livré tout en commentaires, passe avant

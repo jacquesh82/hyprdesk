@@ -2943,6 +2943,7 @@ impl Preview {
             if let Some(m) = modes.get_mut("nuit") {
                 m.schedule.on = true;
             }
+            modes.share = Some(crate::focus::DND.into());
             p.focus = super::plugins::focus::State {
                 modes,
                 apps: vec!["Firefox".into(), "Thunderbird".into(), "Signal".into()],

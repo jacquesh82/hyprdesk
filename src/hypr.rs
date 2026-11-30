@@ -330,6 +330,28 @@ pub enum Update {
     Urgent(String),
     /// Hyprland a relu sa config : ses raccourcis d'exécution ont disparu.
     Reloaded,
+    /// Nombre de partages d'écran en cours (`screencast>>`, MLG-479) : à la
+    /// connexion (flux de xdph dans PipeWire), puis à chaque changement.
+    Screencasts(u32),
+}
+
+/// Partages d'écran de xdg-desktop-portal-hyprland en cours, d'après ses flux
+/// dans PipeWire (`pw-cli ls Node`) : l'état de départ, avant les événements
+/// `screencast>>`. Lu hors du fil appelant.
+pub async fn screencasts_at_start() -> u32 {
+    tokio::task::spawn_blocking(|| {
+        std::process::Command::new("pw-cli")
+            .args(["ls", "Node"])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| crate::portal_relance::flux_xdph(&String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or(0)
+    })
+    .await
+    .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+    .unwrap_or(0)
 }
 
 /// Ce qu'un partage d'écran montre (`screencastv2>>`).
@@ -402,6 +424,9 @@ pub struct Pending {
     /// Dernière fenêtre active annoncée (`activewindow>>classe,titre`).
     pub active: Option<Option<(String, String)>>,
     pub urgent: Vec<String>,
+    /// Partages d'écran commencés (`true`) ou arrêtés (`screencast>>`, v1
+    /// seule : la v2 du même changement ne compte pas deux fois).
+    pub screencasts: Vec<bool>,
 }
 
 impl Pending {
@@ -440,6 +465,9 @@ impl Pending {
         if let Some(p) = line.strip_prefix("urgent>>") {
             self.urgent.push(p.trim().to_string());
             self.clients = true;
+        }
+        if let Some(Partage::V1 { actif, .. }) = parse_screencast(line) {
+            self.screencasts.push(actif);
         }
     }
 
@@ -584,6 +612,10 @@ pub fn stream() -> impl Stream<Item = Update> {
                 };
                 match UnixStream::connect(&path).await {
                     Ok(stream) => {
+                        // Partages d'écran (MLG-479) : relus à chaque connexion,
+                        // un partage commencé pendant une coupure n'est pas perdu.
+                        let mut casts = screencasts_at_start().await;
+                        let _ = out.send(Update::Screencasts(casts)).await;
                         let mut lines = BufReader::new(stream).lines();
                         // Une rafale (v1 et v2 du même changement, ou plusieurs
                         // changements d'un geste) est lue en entier, puis chaque
@@ -618,6 +650,16 @@ pub fn stream() -> impl Stream<Item = Update> {
                             }
                             if let Some(w) = p.active {
                                 let _ = out.send(Update::ActiveWindow(w)).await;
+                            }
+                            if !p.screencasts.is_empty() {
+                                for on in p.screencasts {
+                                    casts = if on {
+                                        casts.saturating_add(1)
+                                    } else {
+                                        casts.saturating_sub(1)
+                                    };
+                                }
+                                let _ = out.send(Update::Screencasts(casts)).await;
                             }
                         }
                         tracing::info!("{}", crate::tr!("socket d'événements fermée, reconnexion"));

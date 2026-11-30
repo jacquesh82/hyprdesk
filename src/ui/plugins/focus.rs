@@ -94,6 +94,31 @@ pub enum Msg {
     DeleteCancel,
     /// Passage des alertes critiques d'une application.
     Passage(String, bool),
+    /// Le mode qui s'allume pendant un partage d'écran (`None` : aucun).
+    Share(ShareChoice),
+}
+
+/// Choix du mode du partage d'écran : l'identifiant (`None` : jamais) et
+/// son libellé.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShareChoice(pub Option<String>, pub String);
+
+impl std::fmt::Display for ShareChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+/// « Jamais », puis chaque mode.
+fn share_choices(modes: &Modes) -> Vec<ShareChoice> {
+    std::iter::once(ShareChoice(None, crate::i18n::tr("Jamais").to_string()))
+        .chain(
+            modes
+                .list
+                .iter()
+                .map(|m| ShareChoice(Some(m.id.clone()), m.label())),
+        )
+        .collect()
 }
 
 /// Fin d'un allumage au menu « Activer… » : le mot de la commande (`1h`,
@@ -201,8 +226,9 @@ pub fn load(app: &App) -> Task<UiMsg> {
     )
 }
 
-/// « 2 applications autorisées · programmé 22:00–07:00, tous les jours ».
-fn summary(m: &Mode) -> String {
+/// « 2 applications autorisées · programmé 22:00–07:00, tous les jours » ;
+/// `share` : le mode s'allume aussi pendant un partage d'écran.
+fn summary(m: &Mode, share: bool) -> String {
     let apps = match m.allowed.len() {
         0 => crate::i18n::tr("Aucune application autorisée").to_string(),
         1 => crate::i18n::tr("1 application autorisée").to_string(),
@@ -213,6 +239,10 @@ fn summary(m: &Mode) -> String {
     } else {
         crate::i18n::tr("à la demande").to_string()
     };
+    if share {
+        let partage = crate::i18n::tr("pendant un partage d'écran");
+        return format!("{apps} · {when} · {partage}");
+    }
     format!("{apps} · {when}")
 }
 
@@ -256,7 +286,8 @@ impl App {
         col = col.push(self.section("Modes"));
         for m in &s.modes.list {
             let open = s.editing.as_deref() == Some(m.id.as_str());
-            col = col.push(self.focus_mode_row(m, open));
+            let share = s.modes.share.as_deref() == Some(m.id.as_str());
+            col = col.push(self.focus_mode_row(m, open, share));
             if open {
                 col = col.push(self.focus_editor(s, m));
             }
@@ -273,6 +304,25 @@ impl App {
                 .on_press(wrap(Msg::Add)),
             ),
         );
+        // Allumage pendant un partage d'écran (MLG-479), comme « Lors de la
+        // recopie ou du partage de l'écran » de macOS.
+        col = col.push(self.section("Allumage automatique"));
+        let choices = share_choices(&s.modes);
+        let current = choices.iter().find(|c| c.0 == s.modes.share).cloned();
+        col = col.push(
+            self.field(
+                "Pendant un partage d'écran",
+                "",
+                self.choosable(
+                    pick_list(choices, current, |c| wrap(Msg::Share(c)))
+                        .font(self.font)
+                        .width(Length::Fixed(260.0)),
+                ),
+            ),
+        );
+        col = col.push(small(
+            "Le mode choisi s'allume quand une application partage ou enregistre l'écran (visioconférence, OBS…) et s'éteint à la fin du partage, sauf si vous l'avez changé entre-temps. Un mode déjà allumé reste en place.",
+        ));
         col = col.push(self.section("Alertes critiques"));
         col = col.push(small(
             "Une notification critique traverse le Silence et tous les modes, sauf pour les applications dont le passage est coupé ici.",
@@ -300,6 +350,9 @@ impl App {
             let id = self.toasts.dnd_mode.as_deref().unwrap_or(DND);
             let name = s.modes.get(id).map_or_else(|| id.to_string(), Mode::label);
             match self.toasts.dnd_until {
+                None if self.toasts.share_auto => {
+                    crate::tr!("« {name} » activé pendant le partage d'écran.", name = name)
+                }
                 Some(t) => crate::tr!(
                     "« {name} » activé, jusqu’à {hour}.",
                     name = name,
@@ -376,55 +429,56 @@ impl App {
 
     /// Une rangée de mode : son nom et son résumé, puis « Activer… » (ou
     /// « Désactiver », en service) et « Modifier ».
-    fn focus_mode_row<'a>(&'a self, m: &'a Mode, open: bool) -> Element<'a, UiMsg> {
+    fn focus_mode_row<'a>(&'a self, m: &'a Mode, open: bool, share: bool) -> Element<'a, UiMsg> {
         let ink = self.ink();
         let active = self.focus_active(&m.id);
-        let mut line = row![
-            column![
-                text(m.label())
-                    .font(self.title_font())
-                    .size(crate::ui::tokens::ts(13.0))
-                    .color(if active { ink.accent } else { ink.fg })
-                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                text(summary(m))
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(12.0))
-                    .color(ink.dim)
-                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-            ]
-            .spacing(2)
-            .width(Length::Fill)
+        let info = column![
+            text(m.label())
+                .font(self.title_font())
+                .size(crate::ui::tokens::ts(13.0))
+                .color(if active { ink.accent } else { ink.fg })
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            text(summary(m, share))
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(ink.dim)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
         ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-        line = if active {
-            line.push(self.focus_off_button())
+        .spacing(2)
+        .width(Length::Fill);
+        let first: Element<'a, UiMsg> = if active {
+            self.focus_off_button()
         } else {
             let id = m.id.clone();
-            line.push(
-                self.choosable(
-                    pick_list(ends(), None::<EndChoice>, move |c| {
-                        wrap(Msg::Activate(id.clone(), c))
-                    })
-                    .placeholder(crate::i18n::tr("Activer…"))
-                    .font(self.font)
-                    .width(Length::Fixed(190.0)),
-                ),
+            self.choosable(
+                pick_list(ends(), None::<EndChoice>, move |c| {
+                    wrap(Msg::Activate(id.clone(), c))
+                })
+                .placeholder(crate::i18n::tr("Activer…"))
+                .font(self.font)
+                .width(Length::Fixed(190.0)),
             )
         };
-        line = line.push(
-            self.focusable(
-                button(
-                    text(if open { "Fermer" } else { "Modifier" })
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(13.0)),
-                )
-                .padding([6, 14])
-                .style(button::secondary)
-                .on_press(wrap(Msg::Edit(m.id.clone()))),
-            ),
+        let edit = self.focusable(
+            button(
+                text(if open { "Fermer" } else { "Modifier" })
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0)),
+            )
+            .padding([6, 14])
+            .style(button::secondary)
+            .on_press(wrap(Msg::Edit(m.id.clone()))),
         );
-        line.into()
+        let controls = row![first, edit].spacing(10).align_y(Alignment::Center);
+        // Tiroir étroit ou texte agrandi : les commandes sous le nom, qui
+        // garde la largeur (HIG TYP-08).
+        if self.panel_width() < 900.0 * crate::ui::tokens::text_growth() {
+            return column![info, controls].spacing(6).into();
+        }
+        row![info, controls]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .into()
     }
 
     /// Les réglages d'un mode : son nom (hors « Ne pas déranger »), ses
@@ -781,6 +835,13 @@ impl App {
                 }
                 Task::none()
             }
+            Msg::Share(c) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.focus.modes.share = c.0;
+                    p.focus.modes.save();
+                }
+                Task::none()
+            }
             Msg::Passage(key, on) => {
                 let passage = Passage::load().set(&key, on);
                 passage.save();
@@ -824,10 +885,14 @@ mod tests {
     #[test]
     fn resume_d_un_mode() {
         let mut m = Modes::default().get("nuit").unwrap().clone();
-        assert!(summary(&m).ends_with(crate::i18n::tr("à la demande")));
+        assert!(summary(&m, false).ends_with(crate::i18n::tr("à la demande")));
         m.schedule.on = true;
         m.allowed = vec!["kitty".into()];
-        assert!(summary(&m).contains("22:00–07:00"));
+        assert!(summary(&m, false).contains("22:00–07:00"));
+        assert!(summary(&m, true).ends_with(crate::i18n::tr("pendant un partage d'écran")));
+        let choix = share_choices(&Modes::default());
+        assert_eq!(choix[0].0, None, "« Jamais » en tête");
+        assert_eq!(choix.len(), 4);
         assert_eq!(times().len(), 96);
     }
 }

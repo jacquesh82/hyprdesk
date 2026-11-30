@@ -625,6 +625,8 @@ impl App {
                 "jusqu'à {hour}",
                 hour = crate::notifications::silence_end_label(until)
             )),
+            // Allumé par un partage d'écran (MLG-479) : jusqu'à sa fin.
+            (true, None) if self.toasts.share_auto => Some(tr("pendant le partage").to_string()),
             (true, None) => Some(tr("Activé").to_string()),
             // Une application tient le silence (`Inhibit`, MLG-479).
             (false, _) => self

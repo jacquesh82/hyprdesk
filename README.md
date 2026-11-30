@@ -390,7 +390,7 @@ it adds it on a free combination. **Settings → Shortcuts** and
 
 Open Settings from the dock, or jump to a page with
 `hyprdesk settings screens`. Changes apply live and save to `settings.lua`.
-Turn on **Advanced configuration** in the header to see every page.
+Turn on **Advanced configuration** at the foot of the navigation to see every page.
 
 For a setup you keep in your dotfiles, edit `~/.config/hypr/hyprdesk.lua`.
 It ships fully commented, takes precedence over Settings, and is optional.

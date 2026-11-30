@@ -207,6 +207,8 @@ impl SilenceEnd {
 pub struct Silence {
     pub until: Option<i64>,
     pub mode: Option<String>,
+    /// Allumé par un partage d'écran (MLG-479) : il s'éteint à sa fin.
+    pub share: bool,
 }
 
 /// L'heure courante, en secondes depuis l'époque.
@@ -247,9 +249,10 @@ impl Silence {
             .map(str::trim)
             .filter(|m| !m.is_empty() && *m != crate::focus::DND)
             .map(str::to_string);
+        let share = text.lines().any(|l| l.trim() == "share=1");
         match until {
             Some(t) if t <= now => (None, true),
-            _ => (Some(Self { until, mode }), false),
+            _ => (Some(Self { until, mode, share }), false),
         }
     }
 
@@ -270,6 +273,9 @@ impl Silence {
         };
         if let Some(m) = &self.mode {
             out.push_str(&format!("mode={m}\n"));
+        }
+        if self.share {
+            out.push_str("share=1\n");
         }
         out
     }
@@ -1319,7 +1325,7 @@ mod tests {
             (
                 Some(Silence {
                     until: Some(now + 600),
-                    mode: None,
+                    ..Silence::default()
                 }),
                 false
             )
@@ -1337,6 +1343,7 @@ mod tests {
         let travail = Silence {
             until: Some(now + 600),
             mode: Some("travail".into()),
+            share: true,
         };
         assert_eq!(
             Silence::read(&travail.render(), now),

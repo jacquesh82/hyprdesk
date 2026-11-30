@@ -4907,6 +4907,16 @@ impl App {
                 Task::none()
             }
             Msg::FollowMouse(f) => self.follow_mouse_known(f),
+            // Partage d'écran (MLG-479) : le mode Concentration choisi pour
+            // lui s'allume au début, s'éteint à la fin ; la couche des bulles
+            // suit (résumé des retenues).
+            Msg::Hypr(hypr::Update::Screencasts(n)) => {
+                if self.toasts.share_changed(n > 0) {
+                    self.sync_toasts()
+                } else {
+                    Task::none()
+                }
+            }
             Msg::Hypr(hypr::Update::Urgent(addr)) => {
                 // La relecture des fenêtres suit dans le flux : la barre saura
                 // où placer son losange.
@@ -7589,6 +7599,7 @@ fn msg_name(m: &Msg) -> &'static str {
         Msg::Hypr(hypr::Update::Workspaces(_)) => "Hypr::Workspaces",
         Msg::Hypr(hypr::Update::ActiveWindow(_)) => "Hypr::ActiveWindow",
         Msg::Hypr(hypr::Update::Reloaded) => "Hypr::Reloaded",
+        Msg::Hypr(hypr::Update::Screencasts(_)) => "Hypr::Screencasts",
         Msg::Poll => "Poll",
         Msg::Frame => "Frame",
         Msg::Rotate => "Rotate",

@@ -616,7 +616,7 @@ Lock & accounts, `printers` (Printers & Scanners). Each will be filled in a
 future release: the package module replaces the `a_venir` call with its real
 page.
 
-“Advanced settings” (drawer header, key `advanced_settings`): checked, everything
+“Advanced settings” (at the foot of the drawer navigation, once for every package; key `advanced_settings`): checked, everything
 is shown; unchecked, only the essentials. Hidden then: the packages of
 `ADVANCED_ONLY`, the tabs of `ADVANCED_TABS`, and the fields a view wraps in
 `self.adv(…)`. Nothing is removed from the configuration: only the display

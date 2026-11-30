@@ -783,7 +783,7 @@ groupes et `accounts` Comptes Internet (dans Verrouillage et comptes),
 `printers` Imprimantes et scanners. Chacun se remplira dans une version
 future : le module du paquet remplace l'appel `a_venir` par sa vraie page.
 
-« Configuration avancée » (dans le corps du tiroir, clé `advanced_settings`) : cochée,
+« Configuration avancée » (au pied de la navigation du tiroir, une fois pour tous les paquets ; clé `advanced_settings`) : cochée,
 tout est affiché ; décochée, l'essentiel. Sont alors masqués les paquets de
 `ADVANCED_ONLY`, les onglets de `ADVANCED_TABS`, et les champs qu'une vue
 entoure de `self.adv(…)`. Rien ne disparaît de la configuration : seul

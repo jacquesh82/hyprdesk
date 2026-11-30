@@ -15,7 +15,9 @@
 //! ```
 //!
 //! `schedule` : allumée (`1`) ou non, heures de début et de fin (la fin peut
-//! tomber le lendemain), jours du lundi au dimanche.
+//! tomber le lendemain), jours du lundi au dimanche. Avant les modes,
+//! `share=<mode>` : le mode qui s'allume pendant un partage d'écran (absent :
+//! aucun).
 
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 
@@ -240,6 +242,8 @@ impl Mode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Modes {
     pub list: Vec<Mode>,
+    /// Le mode qui s'allume pendant un partage d'écran ; `None` : aucun.
+    pub share: Option<String>,
 }
 
 impl Default for Modes {
@@ -247,6 +251,7 @@ impl Default for Modes {
     fn default() -> Self {
         Self {
             list: BUILTIN.iter().map(|(id, _)| Mode::new(id)).collect(),
+            share: None,
         }
     }
 }
@@ -270,6 +275,7 @@ impl Modes {
     /// Lit le contenu du fichier ; `dnd` est remis en tête s'il manque.
     pub fn read(text: &str) -> Self {
         let mut list: Vec<Mode> = Vec::new();
+        let mut share = None;
         for line in text.lines().map(str::trim) {
             if let Some(id) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
                 let id = id.trim();
@@ -278,7 +284,14 @@ impl Modes {
                 }
                 continue;
             }
-            let (Some(m), Some((k, v))) = (list.last_mut(), line.split_once('=')) else {
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let Some(m) = list.last_mut() else {
+                // Avant les modes : les réglages de l'ensemble.
+                if k.trim() == "share" && valid_id(v.trim()) {
+                    share = Some(v.trim().to_string());
+                }
                 continue;
             };
             let v = v.trim();
@@ -296,12 +309,17 @@ impl Modes {
         if !list.iter().any(|m| m.id == DND) {
             list.insert(0, Mode::new(DND));
         }
-        Self { list }
+        // Un mode du partage qui n'existe plus : aucun.
+        let share = share.filter(|id| list.iter().any(|m| m.id == *id));
+        Self { list, share }
     }
 
     /// Le contenu du fichier gardé.
     pub fn render(&self) -> String {
         let mut out = String::new();
+        if let Some(id) = &self.share {
+            out.push_str(&format!("share={id}\n"));
+        }
         for m in &self.list {
             out.push_str(&format!("[{}]\n", m.id));
             let name = m.name.replace(['\n', '\r'], " ");
@@ -360,6 +378,9 @@ impl Modes {
     pub fn remove(&mut self, id: &str) -> bool {
         let before = self.list.len();
         self.list.retain(|m| m.id != id || m.builtin());
+        if self.share.as_deref() == Some(id) && self.get(id).is_none() {
+            self.share = None;
+        }
         self.list.len() != before
     }
 
@@ -416,7 +437,12 @@ mod tests {
 
         let id = m.add();
         assert_eq!(id, "mode-1");
+        // Le mode du partage d'écran (MLG-479) : gardé, oublié avec son mode.
+        m.share = Some(id.clone());
+        assert_eq!(Modes::read(&m.render()).share.as_deref(), Some("mode-1"));
         assert!(m.remove(&id));
+        assert_eq!(m.share, None);
+        assert_eq!(Modes::read("share=absent\n").share, None, "mode inconnu");
         assert!(!m.remove(DND), "un mode livré reste");
     }
 

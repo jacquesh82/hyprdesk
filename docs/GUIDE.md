@@ -335,8 +335,13 @@ mode turns on on demand ("Turn on…": one hour, until this evening or until
 turned off), from the Silence card of the control centre, or at set times:
 "Turn on at set times", from… to… (the end may fall the next day), on the
 chosen days. It turns off at the end of its range; turned off by hand, it
-waits for the next range. While on, its tile takes its name. The same page
-sets the critical alerts bypass, application by application. From the
+waits for the next range. While on, its tile takes its name. "Turn on
+automatically → During a screen share" picks the mode that turns on when an
+application shares or records the screen (a video call through the portal,
+OBS…: Hyprland's `screencast` events); it turns off when the share ends,
+unless you changed it meanwhile, and a mode already on stays as it is
+("Never" by default). The same page sets the critical alerts bypass,
+application by application. From the
 command line: `hyprdesk notifications focus` (the list), `hyprdesk
 notifications focus <mode> [1h|soir]`, `hyprdesk notifications focus off`.
 
@@ -665,7 +670,7 @@ and disabled bindings are kept. A hand-written file is copied
   already set on the same fingers and an overlapping direction (vertical
   covers up) keeps its place; a deleted gesture is not set again, and
   “Defaults…” brings them back.
-- **Advanced settings** (switch in the body of Settings) show what only an
+- **Advanced settings** (switch at the foot of the Settings navigation, once for every page) show what only an
   expert needs, marked in cyan: a flask next to the tab and, with the count
   of advanced settings, next to each package that holds some, an
   *Advanced* badge on the page. A page's advanced sections fold away

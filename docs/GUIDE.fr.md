@@ -341,8 +341,13 @@ l'indice `desktop-entry` de ses notifications. Un mode s'allume à la demande
 la carte Silence du centre de contrôle, ou à heures fixes : « Activer à heures
 fixes », de… à… (la fin peut tomber le lendemain), les jours choisis. Il
 s'éteint à la fin de sa plage ; éteint à la main, il attend la plage suivante.
-Allumé, sa tuile prend son nom. La même page règle le passage des alertes
-critiques, application par application. En ligne de commande :
+Allumé, sa tuile prend son nom. « Allumage automatique → Pendant un partage
+d'écran » choisit le mode qui s'allume quand une application partage ou
+enregistre l'écran (visioconférence par le portail, OBS… : les événements
+`screencast` de Hyprland) ; il s'éteint à la fin du partage, sauf si vous
+l'avez changé entre-temps, et un mode déjà allumé reste en place (« Jamais »
+par défaut). La même page règle le passage des alertes critiques,
+application par application. En ligne de commande :
 `hyprdesk notifications focus` (la liste), `hyprdesk notifications focus
 <mode> [1h|soir]`, `hyprdesk notifications focus off`.
 
@@ -691,7 +696,7 @@ application : `hyprdesk binds generate --write`.
   geste déjà réglé sur les mêmes doigts et un sens qui le recouvre (vertical
   couvre le haut) garde sa place ; un geste supprimé n'est pas reposé, et
   « Par défaut… » les remet.
-- **Configuration avancée** (interrupteur dans le corps des Réglages) : ce qui ne
+- **Configuration avancée** (interrupteur au pied de la navigation des Réglages, une fois pour toutes les pages) : ce qui ne
   sert qu'à l'expert, marqué en cyan — une fiole à côté de l'onglet et, avec
   le nombre de réglages avancés, à côté de chaque paquet qui en contient,
   une pastille « Avancé » en tête de page. Les sections avancées d'une page

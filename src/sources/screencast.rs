@@ -42,23 +42,6 @@ impl Partages {
     }
 }
 
-/// Flux de xdph au démarrage (`pw-cli ls Node`), lu hors du fil des sources.
-async fn flux_au_départ() -> u32 {
-    tokio::task::spawn_blocking(|| {
-        std::process::Command::new("pw-cli")
-            .args(["ls", "Node"])
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| crate::portal_relance::flux_xdph(&String::from_utf8_lossy(&o.stdout)))
-            .unwrap_or(0)
-    })
-    .await
-    .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
-    .unwrap_or(0)
-}
-
 pub(super) async fn run() {
     loop {
         let Ok(path) = hyprpanel_core::ipc::event_socket_path() else {
@@ -69,7 +52,7 @@ pub(super) async fn run() {
         // Relu à chaque connexion : un partage commencé pendant une coupure
         // du socket n'est pas perdu.
         let mut p = Partages {
-            actifs: flux_au_départ().await,
+            actifs: crate::hypr::screencasts_at_start().await,
             dernier: None,
         };
         SLOT.set(Some(p.clone()));

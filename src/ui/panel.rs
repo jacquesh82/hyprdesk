@@ -1585,6 +1585,30 @@ impl App {
                     .width(4)
                     .scroller_width(4),
             ));
+        // « Configuration avancée » vaut pour tous les Réglages : une fois,
+        // au pied de la navigation, pas en tête de chaque volet. Ni dans
+        // l'en-tête, barre d'outils du tiroir où un interrupteur n'a pas sa
+        // place (HIG SEL-03). Navigation d'icônes seules (tiroir étroit) :
+        // l'interrupteur sans libellé, nommé par sa bulle.
+        let icons_only = self.nav_width() < 60.0;
+        let adv_switch = toggler(adv)
+            .text_size(12)
+            .font(self.font)
+            .on_toggle(|v| Msg::Panel(PanelMsg::Advanced(v)));
+        let adv_switch: Element<'_, Msg> = if icons_only {
+            tooltip(
+                self.focusable(adv_switch),
+                text(crate::i18n::tr("Configuration avancée")).font(self.font),
+                iced::widget::tooltip::Position::Right,
+            )
+            .into()
+        } else {
+            self.focusable(adv_switch.label(crate::i18n::tr("Configuration avancée")))
+        };
+        let nav = column![nav, rule::horizontal(1), adv_switch]
+            .spacing(10)
+            .width(self.nav_width())
+            .height(Length::Fill);
         let (mon, ws) = self.panel_ctx().unwrap_or_default();
         let close_icon = super::icons::get("window-close").unwrap();
         let close = tooltip(
@@ -1763,16 +1787,6 @@ impl App {
             ]
             .spacing(7)
             .align_y(Alignment::Center),
-            // Sur sa propre ligne dans le corps des Réglages (HIG SEL-03) :
-            // un interrupteur n'a pas sa place dans l'en-tête, qui est la
-            // barre d'outils du tiroir.
-            self.focusable(
-                toggler(adv)
-                    .label(crate::i18n::tr("Configuration avancée"))
-                    .text_size(12)
-                    .font(self.font)
-                    .on_toggle(|v| Msg::Panel(PanelMsg::Advanced(v)))
-            ),
             self.tour_card(),
             self.defaults_status(p),
             self.subtab_bar(p.tab),

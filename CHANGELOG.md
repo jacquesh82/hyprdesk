@@ -10,6 +10,14 @@ and this project adheres to
 
 ### Added
 
+- **Settings → Focus: turn on during a screen share** — *Turn on
+  automatically → During a screen share* picks the mode that turns on when
+  an application shares or records the screen (a video call through the
+  portal, OBS…, from Hyprland's `screencast` events, with xdph's PipeWire
+  streams read at start-up); it turns off when the share ends unless it was
+  changed meanwhile, and a mode already on stays as it is. *Never* by
+  default. The Silence tile says “during the share” (MLG-479).
+
 - **Settings → Focus** — the pane announced as “to come” is filled. *Right
   now* says which mode is on and until when, with *Turn off*. *Modes*:
   “Do not disturb” (the plain Silence), “Work” and “Night”, and *Add a
@@ -86,6 +94,11 @@ and this project adheres to
   title contains one of the PiP names is now a PiP, unless the browser signs
   it (“… – Brave”, “… — Mozilla Firefox”): an ordinary page about PiP stays
   a browser window (MLG-476).
+
+### Changed
+
+- **Settings: *Advanced configuration* sits once at the foot of the
+  navigation** instead of at the top of every pane (MLG-479).
 
 ## [0.3.0] - 2026-11-29
 

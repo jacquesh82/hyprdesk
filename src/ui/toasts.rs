@@ -457,6 +457,11 @@ pub struct Toasts {
     /// (application, raison). Tant qu'il y en a, les notifications sont
     /// retenues comme sous le Silence.
     pub inhibitors: Vec<(String, String)>,
+    /// Le Silence a été allumé par un partage d'écran (MLG-479) : il
+    /// s'éteint à la fin du partage, sauf si on l'a changé entre-temps.
+    pub share_auto: bool,
+    /// Un partage d'écran est en cours (dernier état reçu de Hyprland).
+    pub share_on: bool,
     /// Plages programmées déjà appliquées (mode, début) : coupée à la main,
     /// une plage ne se rallume pas avant la suivante. Mémoire seule.
     pub focus_applied: Vec<(String, i64)>,
@@ -639,6 +644,49 @@ impl Toasts {
         self.publish();
     }
 
+    /// Le nombre de partages d'écran change (MLG-479). Un partage qui
+    /// commence allume le mode choisi pour lui (Réglages → Concentration),
+    /// sauf Silence déjà allumé ; la fin du partage éteint le Silence qu'il a
+    /// allumé, s'il n'a pas changé entre-temps. Vrai quand le Silence a
+    /// changé.
+    pub fn share_changed(&mut self, on: bool) -> bool {
+        let starts = on && !self.share_on;
+        self.share_on = on;
+        if !self.active {
+            return false;
+        }
+        if !on && self.share_auto {
+            if self.dnd {
+                self.set_silence(false, None, None);
+                self.publish();
+                return true;
+            }
+            self.share_auto = false;
+            return false;
+        }
+        if !starts || self.dnd {
+            return false;
+        }
+        let modes = crate::focus::Modes::load();
+        let Some(id) = modes
+            .share
+            .filter(|id| modes.list.iter().any(|m| m.id == *id))
+        else {
+            return false;
+        };
+        let mode = (id != crate::focus::DND).then_some(id);
+        self.set_silence(true, None, mode.clone());
+        self.share_auto = true;
+        crate::notifications::Silence {
+            until: None,
+            mode,
+            share: true,
+        }
+        .save();
+        self.publish();
+        true
+    }
+
     /// Le mode Concentration en service laisse passer l'application `key`
     /// (MLG-479) ; une demande de silence d'une application n'en laisse
     /// passer aucune.
@@ -686,6 +734,9 @@ impl Toasts {
     /// n'est retenu et un résumé vivant s'efface ; à l'extinction, le résumé
     /// des retenues se pose (HIG PAT-20).
     fn set_silence(&mut self, on: bool, until: Option<i64>, mode: Option<String>) {
+        // Un changement du Silence, de la main ou d'une plage, reprend le
+        // Silence au partage d'écran : sa fin ne l'éteindra pas.
+        self.share_auto = false;
         self.dnd = on;
         self.dnd_until = on.then_some(until).flatten();
         self.dnd_mode = if on { mode.clone() } else { None };
@@ -694,7 +745,12 @@ impl Toasts {
         if on {
             self.held.clear();
             self.list.retain(|t| !t.summary);
-            crate::notifications::Silence { until, mode }.save();
+            crate::notifications::Silence {
+                until,
+                mode,
+                share: false,
+            }
+            .save();
         } else {
             crate::notifications::Silence::off();
             // Une application tient encore le silence : le résumé attend sa
@@ -1084,6 +1140,7 @@ impl App {
                 let silence = crate::notifications::Silence::load();
                 self.toasts.dnd = silence.is_some();
                 self.toasts.dnd_until = silence.as_ref().and_then(|s| s.until);
+                self.toasts.share_auto = silence.as_ref().is_some_and(|s| s.share);
                 self.toasts.dnd_mode = silence.and_then(|s| s.mode);
                 self.toasts.dnd_label = mode_label(self.toasts.dnd_mode.as_deref());
                 self.toasts.publish();
