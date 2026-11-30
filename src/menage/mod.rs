@@ -3,6 +3,10 @@
 //! par un, le cache des paquets et les journaux du système — avec ce que
 //! chacun pèse, et le geste qui le vide.
 //!
+//! S'y ajoutent (MLG-478) les zones de compilation marquées
+//! `CACHEDIR.TAG` ([`zones`] : cibles cargo, dont les `debug` seuls) et ce
+//! que les agents de code gardent ([`agents`] : Claude Code, Codex, Zcode).
+//!
 //! Réglages → Stockage → Ménage le montre ; chaque geste y est confirmé.
 //! Les tailles viennent du service d'occupation (`crate::dirstats`, cache
 //! daté partagé) ; les gestes du système passent par `pkexec`.
@@ -10,6 +14,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::dirstats as ds;
+
+pub mod agents;
+pub mod zones;
 
 /// Ce qui se vide.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -24,6 +31,11 @@ pub enum Genre {
     Paquets,
     /// Journaux de systemd : `journalctl --vacuum-size`.
     Journaux,
+    /// Une part de ce que garde un agent de code (MLG-478).
+    Agent(agents::Agent, agents::Part),
+    /// Une zone de compilation ; `debug_seul` : ses dossiers `debug`
+    /// (cible cargo) (MLG-478).
+    Zone { chemin: PathBuf, debug_seul: bool },
 }
 
 /// Ce que gardent les journaux après le ménage.
@@ -292,10 +304,36 @@ pub fn relever(mounts: &[PathBuf], refresh: bool) -> Relevé {
             minimum: false,
         });
     }
+    // agents de code installés : une ligne par part, même vide (le volet
+    // dit qu'il y a regardé)
+    let r = agents::Racines::du_poste();
+    let maintenant = std::time::SystemTime::now();
+    for a in agents::AGENTS.into_iter().filter(|a| r.présent(*a)) {
+        for p in agents::parts(a) {
+            let taille = agents::cibles(&r, a, *p, maintenant)
+                .iter()
+                .map(|c| agents::poids(c))
+                .sum();
+            éléments.push(Élément {
+                genre: Genre::Agent(a, *p),
+                taille,
+                repris: None,
+                chemin: None,
+                empêché: None,
+                root: false,
+                minimum: false,
+            });
+        }
+    }
     Relevé {
         éléments,
         autres_caches,
     }
+}
+
+/// Le relevé des zones de compilation (hors du fil de l'interface).
+pub fn relever_zones(refresh: bool) -> zones::Zones {
+    zones::relever(&home(), &dossier_cache(), refresh)
 }
 
 /// Vide le contenu de `dir`, sans le dossier lui-même ; un lien n'est
@@ -381,6 +419,29 @@ pub fn nettoyer(g: &Genre) -> Result<String, String> {
         Genre::Journaux => {
             pkexec(&["journalctl", &format!("--vacuum-size={JOURNAUX_GARDÉS}")])?;
             Ok(crate::i18n::tr("Journaux réduits à 500 Mo.").to_string())
+        }
+        Genre::Agent(a, p) => {
+            let (n, octets) = agents::appliquer(&agents::Racines::du_poste(), *a, *p)?;
+            Ok(crate::tr!(
+                "{agent} : {n} élément(s) retiré(s), {size} repris.",
+                agent = a.nom(),
+                n = n,
+                size = ds::short_size(octets)
+            ))
+        }
+        Genre::Zone { chemin, debug_seul } => {
+            let octets = zones::retirer(&home(), chemin, *debug_seul)?;
+            Ok(if *debug_seul {
+                crate::tr!(
+                    "Dossiers debug retirés : {size} repris ; release reste.",
+                    size = ds::short_size(octets)
+                )
+            } else {
+                crate::tr!(
+                    "Zone de compilation retirée : {size} repris.",
+                    size = ds::short_size(octets)
+                )
+            })
         }
     }
 }

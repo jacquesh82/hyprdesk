@@ -10,6 +10,23 @@ and this project adheres to
 
 ### Added
 
+- **Settings → Storage → Clean-up: build areas and coding agents** — two new
+  sections. *Build areas* lists the folders build tools recreate on demand,
+  found under the home folder by their `CACHEDIR.TAG` (cargo `target`
+  folders, npm, gradle, uv, pytest, ruff caches…), largest first, with when
+  each was last written; Python environments, installed tools
+  (`~/.local/share`) and the caches already listed one by one are left out.
+  A cargo target offers *Empty debug*, which removes its `debug` folders
+  (cross-compiled ones included) and keeps the `release` binaries — usually
+  over 95 % of the weight — or *Remove all*; a target whose build is running
+  (its `.cargo-lock` held) offers nothing until it finishes, and every
+  removal checks the tag, the home folder and the lock again at the click.
+  *Coding agents* shows, for Claude Code, Codex and Zcode when installed:
+  old versions (the one in use and those of running sessions stay),
+  conversations older than 30 days (Claude Code project memory and settings
+  are never touched), the `/tmp` working folders of Claude Code sessions
+  idle for 2 days, and Zcode logs older than 7 days (MLG-478).
+
 - **Panorama: unrecognised picture-in-picture windows are offered** — when a
   browser window looks like a PiP without being recognised (no browser name
   at the end of its title, not a web app, and a video playing, the

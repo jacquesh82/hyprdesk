@@ -12,7 +12,10 @@
 //!   gardé d'abord, un parcours s'il manque ou s'il est périmé.
 //! - Onglet Ménage : ce qui se reprend sans toucher aux documents
 //!   (`crate::menage`) — corbeille, vignettes, caches des applications un
-//!   par un (dépôts Git écartés), cache des paquets et journaux (pkexec).
+//!   par un (dépôts Git écartés), cache des paquets et journaux (pkexec) ;
+//!   ce que gardent les agents de code (Claude Code, Codex, Zcode) et les
+//!   zones de compilation (`CACHEDIR.TAG` : cibles cargo, `debug` seul)
+//!   (MLG-478).
 //!
 //! Chaque geste qui efface se confirme d'un second clic.
 //!
@@ -30,6 +33,8 @@ use super::super::panel::PanelMsg;
 use super::super::{App, Msg as UiMsg};
 use super::{PluginInfo, PluginMsg};
 use crate::dirstats::{self as ds, Arbre, Stats};
+use crate::menage::agents::{Agent, Part};
+use crate::menage::zones::{Sorte, Zone, Zones};
 use crate::menage::{self, Genre, Relevé};
 use crate::volumes::{self, Disque, Volume};
 
@@ -101,6 +106,9 @@ pub struct State {
     pub n: u64,
     pub relevé: Option<Relevé>,
     pub relevé_en_cours: bool,
+    /// Les zones de compilation, relevées à part (parcours plus long).
+    pub zones: Option<Zones>,
+    pub zones_en_cours: bool,
     /// Geste qui attend son second clic.
     pub confirmer: Option<Geste>,
     /// Geste en cours.
@@ -136,6 +144,7 @@ pub enum Msg {
     Rafraîchir,
     Ouvrir(PathBuf),
     Relevé(Relevé),
+    Zones(Zones),
     RelireMénage,
     /// Premier clic d'un geste (le second confirme).
     Demander(Geste),
@@ -248,6 +257,32 @@ fn relever(refresh: bool) -> Task<UiMsg> {
         },
         |r| wrap(Msg::Relevé(r)),
     )
+}
+
+fn relever_zones(refresh: bool) -> Task<UiMsg> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || menage::relever_zones(refresh))
+                .await
+                .unwrap_or_default()
+        },
+        |z| wrap(Msg::Zones(z)),
+    )
+}
+
+/// Lance le relevé du ménage et celui des zones, s'ils ne sont pas déjà
+/// en route.
+fn relever_tout(s: &mut State, refresh: bool, zones_refresh: bool) -> Vec<Task<UiMsg>> {
+    let mut t = Vec::new();
+    if !s.relevé_en_cours {
+        s.relevé_en_cours = true;
+        t.push(relever(refresh));
+    }
+    if !s.zones_en_cours {
+        s.zones_en_cours = true;
+        t.push(relever_zones(zones_refresh));
+    }
+    t
 }
 
 /// Niveaux de sous-dossiers de l'arbre calculé (anneaux et carte).
@@ -384,10 +419,7 @@ pub(in crate::ui) fn on_show(app: &mut App) -> Task<UiMsg> {
     if s.analyse.is_none() {
         t.push(ouvrir(s, home()));
     }
-    if !s.relevé_en_cours {
-        s.relevé_en_cours = true;
-        t.push(relever(false));
-    }
+    t.extend(relever_tout(s, false, false));
     Task::batch(t)
 }
 
@@ -525,13 +557,12 @@ impl App {
                 s.relevé_en_cours = false;
                 Task::none()
             }
-            Msg::RelireMénage => {
-                if s.relevé_en_cours {
-                    return Task::none();
-                }
-                s.relevé_en_cours = true;
-                relever(true)
+            Msg::Zones(z) => {
+                s.zones = Some(z);
+                s.zones_en_cours = false;
+                Task::none()
             }
+            Msg::RelireMénage => Task::batch(relever_tout(s, true, true)),
             Msg::Demander(g) => {
                 if s.en_cours.is_some() {
                     return Task::none();
@@ -569,11 +600,11 @@ impl App {
                             t.push(relever(false));
                         }
                     }
-                    Geste::Nettoyer(_) => {
-                        if !s.relevé_en_cours {
-                            s.relevé_en_cours = true;
-                            t.push(relever(true));
-                        }
+                    Geste::Nettoyer(genre) => {
+                        // une zone retirée se repèse ; les autres gardent
+                        // leur chiffre daté
+                        let zone = matches!(genre, Genre::Zone { .. });
+                        t.extend(relever_tout(s, true, zone));
                         t.push(lire_disques());
                     }
                 }
@@ -1207,13 +1238,15 @@ impl App {
             row![
                 iced::widget::text(crate::tr!(
                     "Place à reprendre : {size}",
-                    size = ds::short_size(r.total())
+                    size = ds::short_size(
+                        r.total() + s.zones.as_ref().map_or(0, Zones::total)
+                    )
                 ))
                 .font(self.title_font())
                 .size(ts(15.0))
                 .color(ink.fg)
                 .width(Length::Fill),
-                if s.relevé_en_cours {
+                if s.relevé_en_cours || s.zones_en_cours {
                     Element::from(
                         text("Relevé…")
                             .font(self.font)
@@ -1233,9 +1266,12 @@ impl App {
                 .width(Length::Fill),
         ]
         .spacing(12);
-        let (système, caches): (Vec<_>, Vec<_>) = r
+        let (agents, autres): (Vec<_>, Vec<_>) = r
             .éléments
             .iter()
+            .partition(|e| matches!(e.genre, Genre::Agent(..)));
+        let (système, caches): (Vec<_>, Vec<_>) = autres
+            .into_iter()
             .partition(|e| !matches!(e.genre, Genre::Cache(_)));
         col = col.push(self.section("Corbeille, vignettes et système"));
         for e in système {
@@ -1258,7 +1294,151 @@ impl App {
                 ));
             }
         }
+        col = col.push(self.section("Zones de compilation"));
+        col = col.push(self.storage_note(
+            crate::i18n::tr("Ce que les outils de construction refont à la demande (dossiers marqués CACHEDIR.TAG : cibles cargo, caches d'outils). Vider debug garde les binaires release.").to_string(),
+            ink.dim,
+        ));
+        match &s.zones {
+            None => {
+                col = col.push(self.storage_note(
+                    crate::i18n::tr("Recherche des zones de compilation…").to_string(),
+                    ink.dim,
+                ));
+            }
+            Some(z) => {
+                if z.zones.is_empty() {
+                    col = col.push(
+                        self.storage_note(
+                            crate::i18n::tr(
+                                "Aucune zone de compilation dans le dossier personnel.",
+                            )
+                            .to_string(),
+                            ink.dim,
+                        ),
+                    );
+                }
+                for zone in &z.zones {
+                    col = col.push(self.storage_zone(s, zone));
+                }
+                let (n, t) = z.autres;
+                if n > 0 {
+                    col = col.push(self.storage_note(
+                        crate::tr!(
+                            "{n} autres zones, plus petites : {size}",
+                            n = n,
+                            size = ds::short_size(t)
+                        ),
+                        ink.dim,
+                    ));
+                }
+                if !z.complet {
+                    col = col.push(self.storage_note(
+                        crate::i18n::tr("Recherche arrêtée au bout de 30 s : d'autres zones peuvent exister.")
+                            .to_string(),
+                        crate::ui::tone::warning(),
+                    ));
+                }
+            }
+        }
+        if !agents.is_empty() {
+            col = col.push(self.section("Agents de code"));
+            for e in agents {
+                col = col.push(self.storage_élément(s, e));
+            }
+        }
         col.into()
+    }
+
+    /// Une zone de compilation : chemin, sorte, dernière utilisation,
+    /// poids (dont `debug`) et ses gestes.
+    fn storage_zone<'a>(&'a self, s: &'a State, z: &'a Zone) -> Element<'a, UiMsg> {
+        let ink = self.ink();
+        let ts = crate::ui::tokens::ts;
+        let sorte = match z.sorte {
+            Sorte::Cargo => crate::i18n::tr("Cible cargo"),
+            Sorte::Autre => crate::i18n::tr("Cache d'outil"),
+        };
+        let mut aides = vec![sorte.to_string()];
+        if let Some(t) = z.utilisée {
+            aides.push(crate::tr!(
+                "écrite {ago}",
+                ago = crate::backup::ago_text(ds::now() - t)
+            ));
+        }
+        let mut gauche = column![
+            iced::widget::text(tilde(&z.chemin))
+                .font(self.font)
+                .size(ts(13.0))
+                .color(ink.fg),
+            iced::widget::text(aides.join(" · "))
+                .font(self.font)
+                .size(ts(12.0))
+                .color(ink.dim),
+        ]
+        .spacing(2)
+        .width(Length::Fill);
+        if let Some(why) = &z.empêché {
+            gauche = gauche.push(
+                iced::widget::text(why.clone())
+                    .font(self.font)
+                    .size(ts(12.0))
+                    .color(crate::ui::tone::warning()),
+            );
+        }
+        let taille = if z.minimum {
+            crate::tr!("au moins {size}", size = ds::short_size(z.taille))
+        } else {
+            ds::short_size(z.taille)
+        };
+        let mut tailles = column![
+            iced::widget::text(taille)
+                .font(self.font)
+                .size(ts(13.0))
+                .color(ink.fg)
+        ]
+        .align_x(Alignment::End);
+        // « Vider debug » quand debug n'est pas toute la zone
+        let debug = z.debug.filter(|d| *d > 0 && *d < z.taille);
+        if let Some(d) = debug {
+            tailles = tailles.push(
+                iced::widget::text(crate::tr!("dont debug {size}", size = ds::short_size(d)))
+                    .font(self.font)
+                    .size(ts(12.0))
+                    .color(ink.accent),
+            );
+        }
+        let tout = Geste::Nettoyer(Genre::Zone {
+            chemin: z.chemin.clone(),
+            debug_seul: false,
+        });
+        let actions: Element<'a, UiMsg> = if z.empêché.is_some() {
+            Space::new().into()
+        } else if debug.is_some() {
+            let dbg = Geste::Nettoyer(Genre::Zone {
+                chemin: z.chemin.clone(),
+                debug_seul: true,
+            });
+            // une confirmation à la fois : l'autre bouton s'efface
+            if s.confirmer.as_ref() == Some(&dbg) || s.en_cours.as_ref() == Some(&dbg) {
+                self.storage_geste(s, "Vider debug…", dbg)
+            } else if s.confirmer.as_ref() == Some(&tout) || s.en_cours.as_ref() == Some(&tout) {
+                self.storage_geste(s, "Tout retirer…", tout)
+            } else {
+                row![
+                    self.storage_geste(s, "Vider debug…", dbg),
+                    self.storage_geste(s, "Tout retirer…", tout),
+                ]
+                .spacing(6)
+                .into()
+            }
+        } else {
+            self.storage_geste(s, "Retirer…", tout)
+        };
+        row![gauche, tailles, actions]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .into()
     }
 
     fn storage_élément<'a>(
@@ -1298,6 +1478,9 @@ impl App {
                     .to_string(),
                 "Réduire…",
             ),
+            Genre::Agent(a, p) => agent_textes(*a, *p),
+            // rendues par storage_zone
+            Genre::Zone { chemin, .. } => (tilde(chemin), String::new(), "Retirer…"),
         };
         let mut aides = vec![aide];
         if e.root {
@@ -1362,6 +1545,47 @@ impl App {
             .spacing(12)
             .align_y(Alignment::Center)
             .into()
+    }
+}
+
+/// Titre, aide et geste d'une part d'agent de code.
+fn agent_textes(a: Agent, p: Part) -> (String, String, &'static str) {
+    use crate::menage::agents as ag;
+    let tr = |m: &str| crate::i18n::tr(m).to_string();
+    match p {
+        Part::Versions => (
+            crate::tr!("{agent} : anciennes versions", agent = a.nom()),
+            tr("La version en service et celles des sessions ouvertes restent."),
+            "Retirer…",
+        ),
+        Part::Conversations => (
+            crate::tr!(
+                "{agent} : conversations de plus de {n} jours",
+                agent = a.nom(),
+                n = ag::CONVERSATIONS_JOURS
+            ),
+            tr(
+                "Historique des sessions, qu'on ne pourra plus reprendre ; la mémoire des projets et les réglages restent.",
+            ),
+            "Retirer…",
+        ),
+        Part::Temporaires => (
+            crate::tr!("{agent} : fichiers des sessions finies", agent = a.nom()),
+            crate::tr!(
+                "Dossiers de travail des sessions inactives depuis {n} jours (dans /tmp, en mémoire vive).",
+                n = ag::TEMPORAIRES_JOURS
+            ),
+            "Retirer…",
+        ),
+        Part::Journaux => (
+            crate::tr!(
+                "{agent} : journaux de plus de {n} jours",
+                agent = a.nom(),
+                n = ag::JOURNAUX_JOURS
+            ),
+            tr("Journaux de fonctionnement et traces des échanges avec le modèle."),
+            "Retirer…",
+        ),
     }
 }
 
@@ -1643,10 +1867,102 @@ pub(in crate::ui) fn demo(s: &mut State) {
             ),
             élément(Genre::Cache("mozilla".into()), 2 * G, None, false, None),
             élément(Genre::Cache("pip".into()), G / 2, None, false, None),
+            élément(
+                Genre::Agent(Agent::ClaudeCode, Part::Versions),
+                3 * G / 4,
+                None,
+                false,
+                None,
+            ),
+            élément(
+                Genre::Agent(Agent::ClaudeCode, Part::Conversations),
+                G / 3,
+                None,
+                false,
+                None,
+            ),
+            élément(
+                Genre::Agent(Agent::ClaudeCode, Part::Temporaires),
+                G + G / 2,
+                None,
+                false,
+                None,
+            ),
+            élément(
+                Genre::Agent(Agent::Codex, Part::Versions),
+                G,
+                None,
+                false,
+                None,
+            ),
+            élément(
+                Genre::Agent(Agent::Codex, Part::Conversations),
+                G / 4,
+                None,
+                false,
+                None,
+            ),
         ],
         autres_caches: (23, G / 3),
     });
     s.relevé_en_cours = false;
+    let maintenant = ds::now();
+    let zone = |chemin: &str, sorte, taille, debug, jours: i64, empêché: Option<&str>| Zone {
+        chemin: PathBuf::from(chemin),
+        sorte,
+        taille,
+        debug,
+        minimum: false,
+        utilisée: Some(maintenant - jours * 86_400),
+        empêché: empêché.map(|e| crate::i18n::tr(e).to_string()),
+    };
+    s.zones = Some(Zones {
+        zones: vec![
+            zone(
+                "/home/alex/dev/atelier/target",
+                Sorte::Cargo,
+                212 * G,
+                Some(204 * G),
+                0,
+                Some("Compilation en cours : à reprendre une fois finie."),
+            ),
+            zone(
+                "/home/alex/dev/ancien-projet/target",
+                Sorte::Cargo,
+                96 * G,
+                Some(91 * G),
+                63,
+                None,
+            ),
+            zone(
+                "/home/alex/dev/jeu/target",
+                Sorte::Cargo,
+                31 * G,
+                Some(29 * G),
+                4,
+                None,
+            ),
+            zone(
+                "/home/alex/.npm/_cacache",
+                Sorte::Autre,
+                18 * G,
+                None,
+                2,
+                None,
+            ),
+            zone(
+                "/home/alex/.cargo/registry",
+                Sorte::Autre,
+                2 * G,
+                None,
+                1,
+                None,
+            ),
+        ],
+        autres: (41, 3 * G),
+        complet: true,
+    });
+    s.zones_en_cours = false;
 }
 
 #[cfg(test)]
