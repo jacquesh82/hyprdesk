@@ -26,7 +26,7 @@
 #   fonction  ce qui en dépend, en français (clé de traduction de doctor)
 #   function  la même, en anglais (celle de locales/en.toml)
 hyprdesk-theme-engine	compagnon	prog:hyprdesk-theme-engine	hyprdesk	hyprdesk	hyprdesk	hyprdesk	Moteur de thème en ligne de commande : packs, palette, outils de LYRA	Theme engine command line: packs, palette, LYRA tools
-curl	facultatif	prog:curl	curl	curl	curl	curl	Services IA et Mindlog.ID : appels aux API (SmartUI design, connexion)	AI services and Mindlog.ID: API calls (SmartUI design, sign-in)
+curl	facultatif	prog:curl	curl	curl	curl	curl	Services IA, Mindlog.ID et Météo du Panorama : appels aux API (SmartUI design, connexion, wttr.in, Open-Meteo)	AI services, Mindlog.ID and Panorama Weather: API calls (SmartUI design, sign-in, wttr.in, Open-Meteo)
 secret-tool	facultatif	prog:secret-tool	libsecret	libsecret-tools	libsecret	libsecret-tools	Services IA, Sauvegarde et Mindlog.ID : clés, mot de passe et jeton dans le trousseau	AI services, Backup and Mindlog.ID: keys, password and token in the keyring
 hyprctl	requis	prog:hyprctl	hyprland	hyprland	hyprland	hyprland	Hyprland : fenêtres, workspaces, raccourcis	Hyprland: windows, workspaces, shortcuts
 wpctl	facultatif	prog:wpctl	wireplumber	wireplumber	wireplumber	wireplumber	Son : volume, sorties et entrées	Sound: volume, outputs and inputs
@@ -45,6 +45,7 @@ xdg-desktop-portal	facultatif	fichier:/usr/lib/xdg-desktop-portal,/usr/libexec/x
 xdg-desktop-portal-gtk	facultatif	fichier:/usr/share/xdg-desktop-portal/portals/gtk.portal	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	Sélecteur de fichiers des applications ; apparence, accessibilité et verrous caméra et micro (portails Settings et Lockdown)	File chooser for applications; appearance, accessibility and camera and microphone locks (Settings and Lockdown portals)
 lp	facultatif	prog:lp	cups	cups-client	cups-client	cups-client	Impression depuis les applications (portail Print) : files et envoi par CUPS	Printing from applications (Print portal): queues and sending through CUPS
 ipptool	facultatif	prog:ipptool	cups	cups-ipp-utils	cups-ipptool	cups-client	Impression depuis les applications : formats et options des imprimantes (CUPS)	Printing from applications: printer paper sizes and options (CUPS)
+cupsd	facultatif	fichier:/usr/sbin/cupsd,/usr/bin/cupsd	cups	cups	cups	cups	Imprimantes et scanners : serveur d'impression CUPS (files, ajout, travaux, page de test)	Printers and Scanners: CUPS print server (queues, adding, jobs, test page)
 hyprshot	facultatif	prog:hyprshot	hyprshot	hyprshot	hyprshot	hyprshot	Captures d'écran	Screenshots
 hyprpicker	facultatif	prog:hyprpicker	hyprpicker	hyprpicker	hyprpicker	hyprpicker	Pipette des applications (portail Screenshot)	Color picker for applications (Screenshot portal)
 wf-recorder	facultatif	prog:wf-recorder	wf-recorder	wf-recorder	wf-recorder	wf-recorder	Enregistrement de l'écran	Screen recording

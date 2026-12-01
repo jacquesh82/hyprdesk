@@ -293,6 +293,7 @@ overrides:
       - restic
       - kdeconnect
       - xdg-desktop-portal-kde
+      - cups
       - cups-client
       - cups-ipp-utils
       - wvkbd
@@ -375,6 +376,7 @@ overrides:
       - restic
       - kde-connect
       - xdg-desktop-portal-kde
+      - cups
       - cups-client
       - cups-ipptool
       - wvkbd
@@ -422,7 +424,7 @@ overrides:
       - "xdg-user-dirs: dossiers Images et Vidéos des captures (xdg-user-dir)"
       - "networkmanager: réseau (nmcli)"
       - "nm-connection-editor: réglages réseau avancés"
-      - "curl: services IA, SmartUI design (appels aux API)"
+      - "curl: services IA, SmartUI design, Météo du Panorama (appels aux API : wttr.in, Open-Meteo)"
       - "libsecret: services IA, clés API dans le trousseau (secret-tool)"
       - "bluez-utils: Bluetooth (bluetoothctl)"
       - "blueman: réglages Bluetooth avancés"
@@ -444,7 +446,7 @@ overrides:
       - "xdg-desktop-portal: frontend du portail, un dialogue de fichiers pour toutes les applications"
       - "xdg-desktop-portal-gtk: sélecteur de fichiers ; apparence, accessibilité et verrous caméra et micro des applications (portails Settings, Lockdown)"
       - "xdg-desktop-portal-kde: sélecteur de fichiers (choix KDE)"
-      - "cups: impression depuis les applications (portail Print : files, formats, envoi)"
+      - "cups: impression depuis les applications (portail Print : files, formats, envoi) ; Réglages → Imprimantes et scanners, serveur d'impression (cupsd)"
       - "hyprshot: captures d'écran"
       - "hyprpicker: pipette des applications (portail Screenshot)"
       - "wf-recorder: enregistrement de l'écran"

@@ -81,7 +81,7 @@ pub const DEPS: &[Dep] = &[
         name: "curl",
         probe: Probe::Program(&["curl"]),
         package: "curl",
-        feature: "Services IA et Mindlog.ID : appels aux API (SmartUI design, connexion)",
+        feature: "Services IA, Mindlog.ID et Météo du Panorama : appels aux API (SmartUI design, connexion, wttr.in, Open-Meteo)",
         essential: false,
     },
     Dep {
@@ -216,6 +216,15 @@ pub const DEPS: &[Dep] = &[
         probe: Probe::Program(&[crate::cups::IPPTOOL]),
         package: "cups",
         feature: "Impression depuis les applications : formats et options des imprimantes (CUPS)",
+        essential: false,
+    },
+    Dep {
+        name: "cupsd",
+        // Le serveur : sans lui, ni files ni travaux (`crate::printers`). Sur
+        // Debian et Fedora, `lp` vient d'un paquet client à part.
+        probe: Probe::File(&["/usr/sbin/cupsd", "/usr/bin/cupsd"]),
+        package: "cups",
+        feature: "Imprimantes et scanners : serveur d'impression CUPS (files, ajout, travaux, page de test)",
         essential: false,
     },
     Dep {
