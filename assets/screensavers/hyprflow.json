@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "hyprflow",
+  "name": "HyprFlow",
+  "kind": "flow",
+  "accent": [
+    36,
+    204,
+    196
+  ],
+  "rain": false,
+  "fps": 30
+}

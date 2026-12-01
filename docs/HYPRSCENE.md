@@ -1,0 +1,88 @@
+# HyprScene Engine — prototype v0.1
+
+HyprDream et HyprFlow sont des scènes procédurales dessinées avec le Canvas
+d'Iced, affichées par le backend graphique existant (wgpu ou repli CPU).
+Aucune vidéo, aucun téléchargement, aucun script de scène.
+
+## Essayer (session Hyprland, depuis la racine du dépôt)
+
+```sh
+cargo build --locked --bin hyprdesk-screensaver
+target/debug/hyprdesk-screensaver run hyprdream
+target/debug/hyprdesk-screensaver run hyprflow
+target/debug/hyprdesk-screensaver run hyprdream --reduced-motion
+target/debug/hyprdesk-screensaver stop
+```
+
+Le prototype ouvre une surface overlay par sortie Wayland, avec le même
+instant et la même scène recadrée sur chaque écran (mode indépendant).
+Une frappe, un clic, un toucher, une molette ou un mouvement significatif de
+souris ferme toutes les surfaces. Un socket local par affichage permet
+également d'arrêter l'instance. Il ne s'agit **jamais** d'un verrouillage :
+hyprdesk-lock et les règles de sécurité existantes ne sont pas modifiés.
+
+## Packages .hyprscene
+
+```sh
+target/debug/hyprdesk-screensaver pack assets/screensavers/hyprdream.json /tmp/dream.hyprscene
+target/debug/hyprdesk-screensaver validate /tmp/dream.hyprscene
+target/debug/hyprdesk-screensaver run /tmp/dream.hyprscene
+```
+
+Le profil v1 est un ZIP canonique à un seul fichier manifest.json, méthode
+STORE, produit par la commande pack. Le JSON est limité à 16 KiB, les champs
+inconnus sont refusés, le CRC et toutes les métadonnées sont contrôlés par
+reconstruction canonique ; aucune extraction sur disque. Un package externe
+ne peut choisir que les moteurs intégrés dream et flow. Le manifeste définit
+version (1), id, name, kind, accent RGB, rain et fps (1–60).
+Les archives ZIP génériques, les textures et shaders embarqués sont
+intentionnellement refusés dans cette première version.
+
+## Déclenchement manuel par hypridle (opt-in)
+
+Ne pas lancer un second hypridle à côté de celui déjà géré par Hyprdesk.
+Sur une configuration hypridle **gérée manuellement**, exemple de listener :
+
+```ini
+listener {
+    timeout = 120
+    on-timeout = hyprdesk-screensaver run hyprdream
+    on-resume = hyprdesk-screensaver stop
+}
+```
+
+Installer le binaire dans PATH d'abord (par exemple ~/.local/bin).
+Conserver les listeners de verrouillage, extinction et suspension existants.
+Arrêter explicitement le screensaver avant ces étapes pour ne pas rendre
+sous le verrou ou sur des écrans éteints. Choisir un délai de veille inférieur
+au délai de verrouillage. Aucun réglage d'inactivité n'est modifié par ce
+prototype, ni aucune configuration système. Le paquet officiel n'installe
+pas encore ce binaire.
+
+## Vérification
+
+```sh
+cargo test --locked --bin hyprdesk-screensaver
+cargo clippy --locked --bin hyprdesk-screensaver -- -D warnings
+```
+
+Tests de round-trip, CRC, troncature, bornes, chemins injectés et schéma.
+Essai graphique requis sous Hyprland : deux ou trois écrans, portrait,
+bandeau, HiDPI, déconnexion/reconnexion, reprise souris/clavier/tactile,
+verrouillage simultané, DPMS et charge GPU.
+
+## Roadmap et limites de ce prototype
+
+- Panorama véritable : coordonnées du bureau virtuel, caméra commune et
+  raccords entre écrans.
+- Intégration du délai de veille dans IdleCfg / Réglages, arrêt au verrou et
+  DPMS, packaging Arch/deb/rpm et restauration propre.
+- Art de référence de la mascotte, atlas de sprites, rig et plusieurs
+  postures ; la version actuelle est une illustration vectorielle originale.
+- Moteur de calques, KTX2/glTF, effets WGSL contrôlés, gestion des ressources,
+  audio facultatif, profils GPU adaptatifs.
+- Éditeur de scènes et catalogue communautaire, sans exécution de code tiers.
+- Validation visuelle et mesure énergie/GPU sur du matériel réel avant
+  publication.
+
+Ce prototype ne se présente pas comme un mécanisme de sécurité.

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "hyprdream",
+  "name": "HyprDream",
+  "kind": "dream",
+  "accent": [
+    56,
+    202,
+    229
+  ],
+  "rain": true,
+  "fps": 30
+}
