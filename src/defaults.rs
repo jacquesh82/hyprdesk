@@ -181,6 +181,7 @@ components! {
         idle_dpms, idle_suspend, idle_video, idle_wake_volume, idle_lid_battery,
         idle_lid_ac, idle_lid_docked,
     ];
+    "screensaver" => [idle_screensaver, idle_screensaver_scene];
     "plugins" => [disabled_plugins, update_commands];
     "hyprconfig" => [];
 }

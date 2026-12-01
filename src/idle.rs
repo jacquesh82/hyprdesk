@@ -61,16 +61,36 @@ fn dpms(action: &str) -> String {
     format!("hyprctl dispatch 'hl.dsp.dpms({{ action = \"{action}\" }})'")
 }
 
+/// L'économiseur d'écran a un délai, mais le verrouillage arrive avant (ou en
+/// même temps) : il ne démarrerait jamais (MLG-490).
+pub fn screensaver_late(c: &IdleCfg) -> bool {
+    c.screensaver > 0 && c.lock > 0 && c.screensaver >= c.lock
+}
+
 /// Configuration hypridle pour ces délais (secondes, 0 = étape coupée) ;
 /// `lock` : commande shell du verrouillage (voir `companion::command`) ;
 /// `video` : la retenue « une vidéo joue » pour les étapes de veille
 /// (`idle_video::condition`), `video_lock` : la même pour le verrou
-/// (aucune quand la politique du poste impose le verrouillage).
-pub fn conf(c: &IdleCfg, lock: &str, video: Option<&str>, video_lock: Option<&str>) -> String {
+/// (aucune quand la politique du poste impose le verrouillage) ; `saver` :
+/// le binaire `hyprdesk-screensaver` (chemin cité), s'il est installé.
+///
+/// L'économiseur (MLG-490) démarre à son délai s'il précède le verrou, et
+/// s'arrête à la reprise ; le verrouillage (`lock_cmd`, donc aussi avant une
+/// mise en veille) et l'extinction des écrans l'arrêtent d'abord : il ne
+/// tourne ni sous le verrou ni sur des écrans éteints.
+pub fn conf(
+    c: &IdleCfg,
+    lock: &str,
+    video: Option<&str>,
+    video_lock: Option<&str>,
+    saver: Option<&str>,
+) -> String {
+    let saver = saver.filter(|_| c.screensaver > 0 && !screensaver_late(c));
+    let stop = saver.map(|b| format!("{b} stop; ")).unwrap_or_default();
     let mut out = format!(
         "# Généré par hyprdesk (Réglages → Verrouillage → Veille) : ne pas éditer.\n\
          general {{\n    \
-         lock_cmd = {lock}\n    \
+         lock_cmd = {stop}{lock}\n    \
          before_sleep_cmd = loginctl lock-session\n    \
          after_sleep_cmd = {on}\n    \
          inhibit_sleep = 3\n    \
@@ -103,8 +123,21 @@ pub fn conf(c: &IdleCfg, lock: &str, video: Option<&str>, video_lock: Option<&st
         "brightnessctl -s set 10%".into(),
         Some("brightnessctl -r".into()),
     );
+    if let Some(b) = saver {
+        listener(
+            video,
+            c.screensaver,
+            format!("{b} run {}", crate::launch::sh_quote(&c.screensaver_scene)),
+            Some(format!("{b} stop")),
+        );
+    }
     listener(video_lock, c.lock, "loginctl lock-session".into(), None);
-    listener(video, c.dpms, dpms("disable"), Some(dpms("enable")));
+    listener(
+        video,
+        c.dpms,
+        format!("{stop}{}", dpms("disable")),
+        Some(dpms("enable")),
+    );
     listener(video, c.suspend, "systemctl suspend".into(), None);
     out
 }
@@ -156,7 +189,13 @@ pub fn write(c: &IdleCfg) -> std::io::Result<()> {
         .as_deref()
         .filter(|_| crate::policy::get().idle_lock_max.is_none());
     let path = conf_path().map_err(std::io::Error::other)?;
-    std::fs::write(path, conf(&c, &lock, video.as_deref(), video_lock))
+    // Économiseur d'écran : le binaire autonome posé à côté (MLG-490).
+    let saver = crate::companion::path(crate::companion::SCREENSAVER)
+        .map(|p| crate::launch::sh_quote(&p.display().to_string()));
+    std::fs::write(
+        path,
+        conf(&c, &lock, video.as_deref(), video_lock, saver.as_deref()),
+    )
 }
 
 /// `foreign_hypridle`, relevé récent (l'écran Réglages se redessine souvent).
@@ -237,6 +276,67 @@ mod tests {
     }
 
     #[test]
+    fn economiseur_avant_le_verrou() {
+        let c = IdleCfg {
+            manage: true,
+            dim: 0,
+            lock: 300,
+            dpms: 360,
+            suspend: 0,
+            screensaver: 120,
+            screensaver_scene: "nuit-orange".into(),
+            ..Default::default()
+        };
+        let b = "'/opt/hd bin/hyprdesk-screensaver'";
+        let s = conf(&c, "'lock'", None, None, Some(b));
+        assert!(s.contains(&format!(
+            "timeout = 120\n    on-timeout = {b} run 'nuit-orange'\n    on-resume = {b} stop\n"
+        )));
+        // Arrêté avant le verrou (lock_cmd : aussi avant une mise en veille)
+        // et avant l'extinction des écrans.
+        assert!(s.contains(&format!("lock_cmd = {b} stop; 'lock'\n")));
+        assert!(s.contains(&format!(
+            "on-timeout = {b} stop; hyprctl dispatch 'hl.dsp.dpms({{ action = \"disable\" }})'"
+        )));
+        // Retenu par une vidéo comme les autres étapes.
+        let v = conf(&c, "'lock'", Some("! vid"), None, Some(b));
+        assert!(v.contains("timeout = 120\n    condition_cmd = ! vid\n"));
+        // Binaire absent, délai nul ou verrou d'abord : aucune trace.
+        for (cfg, saver) in [
+            (c.clone(), None),
+            (
+                IdleCfg {
+                    screensaver: 0,
+                    ..c.clone()
+                },
+                Some(b),
+            ),
+            (
+                IdleCfg {
+                    screensaver: 300,
+                    ..c.clone()
+                },
+                Some(b),
+            ),
+        ] {
+            let s = conf(&cfg, "'lock'", None, None, saver);
+            assert!(!s.contains("hyprdesk-screensaver"), "{s}");
+            assert!(s.contains("lock_cmd = 'lock'\n"));
+        }
+        assert!(screensaver_late(&IdleCfg {
+            screensaver: 300,
+            ..c.clone()
+        }));
+        assert!(!screensaver_late(&IdleCfg {
+            lock: 0,
+            ..c.clone()
+        }));
+        // Sans verrou du tout, l'économiseur garde sa place.
+        let s = conf(&IdleCfg { lock: 0, ..c }, "'lock'", None, None, Some(b));
+        assert!(s.contains("run 'nuit-orange'"));
+    }
+
+    #[test]
     fn configuration_generee() {
         let c = IdleCfg {
             manage: true,
@@ -252,6 +352,7 @@ mod tests {
             "'/opt/hyprdesk bin/hyprdesk-lock'",
             Some(video),
             Some(video),
+            None,
         );
         assert!(s.contains("lock_cmd = '/opt/hyprdesk bin/hyprdesk-lock'\n"));
         assert!(s.contains("before_sleep_cmd = loginctl lock-session"));
@@ -289,6 +390,7 @@ mod tests {
             "hyprdesk",
             Some(video),
             Some(video),
+            None,
         );
         assert!(all.contains(&format!(
             "timeout = 1800\n    condition_cmd = {video}\n    condition_retry = 5\n    \
@@ -310,7 +412,7 @@ mod tests {
             ..Default::default()
         };
         let video = "! '/opt/hyprdesk bin/hyprdesk-idle-video'";
-        let s = conf(&c, "'lock'", Some(video), None);
+        let s = conf(&c, "'lock'", Some(video), None, None);
         assert_eq!(s.matches("condition_cmd = ").count(), 2, "{s}");
         assert!(
             !s.contains("timeout = 300\n    condition_cmd"),
@@ -320,7 +422,7 @@ mod tests {
             s.contains("timeout = 300\n    on-timeout = loginctl lock-session"),
             "{s}"
         );
-        let sans = conf(&c, "'lock'", None, None);
+        let sans = conf(&c, "'lock'", None, None, None);
         assert!(!sans.contains("condition_cmd"), "réglage coupé : {sans}");
     }
 

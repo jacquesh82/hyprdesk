@@ -21,6 +21,9 @@ pub const PORTAL: &str = "hyprdesk-portal";
 /// hyprdesk au démarrage ou au premier `:f` ; `hyprdesk index daemon` lui
 /// passe la main.
 pub const INDEX: &str = hyprdesk_index::BINAIRE;
+/// Économiseur d'écran HyprScene (`crates/hyprdesk-screensaver`, MLG-489) :
+/// lancé par hypridle avant le verrouillage, et par Réglages pour l'aperçu.
+pub const SCREENSAVER: &str = "hyprdesk-screensaver";
 /// Le contrôle « une vidéo joue-t-elle ? » de la veille
 /// (`hyprdesk-idle-video` : repli sur `hyprdesk idle video-playing`,
 /// `crate::idle_video`).

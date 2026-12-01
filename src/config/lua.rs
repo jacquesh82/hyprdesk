@@ -750,6 +750,8 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "idle_lock",
             "idle_dpms",
             "idle_suspend",
+            "idle_screensaver",
+            "idle_screensaver_scene",
             "idle_video",
             "idle_wake_volume",
             "idle_lid_battery",
@@ -1184,11 +1186,22 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
         ("idle_lock", &mut g.idle.lock),
         ("idle_dpms", &mut g.idle.dpms),
         ("idle_suspend", &mut g.idle.suspend),
+        ("idle_screensaver", &mut g.idle.screensaver),
     ] {
         if let Some(v) = opt_num(t, key, CTX)? {
             // Secondes, jusqu'à 24 h ; 0 coupe l'étape.
             *slot = v.clamp(0.0, 86_400.0) as u32;
         }
+    }
+    if let Some(s) = opt_string(t, "idle_screensaver_scene", CTX)? {
+        if !crate::hyprscene::valid_id(&s) {
+            return Err(err(crate::tr!(
+                "{CTX} : idle_screensaver_scene « {s} » invalide (identifiant de scène : minuscules, chiffres, tirets)",
+                CTX = CTX,
+                s = s
+            )));
+        }
+        g.idle.screensaver_scene = s;
     }
     for key in ["idle_lid_battery", "idle_lid_ac", "idle_lid_docked"] {
         if let Some(s) = opt_string(t, key, CTX)? {

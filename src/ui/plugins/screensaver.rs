@@ -1,13 +1,18 @@
 //! Économiseur d'écran : aperçu des scènes HyprScene, intégrées ou
 //! installées par l'utilisateur dans `~/.local/share/hyprdesk/scenes`
 //! (MLG-489). Le format et le dossier sont tenus par `crate::hyprscene`.
+//!
+//! Déclenchement (MLG-490) : la scène active et le délai d'inactivité
+//! (`idle_screensaver_scene`, `idle_screensaver`) ; hyprdesk les porte dans
+//! la configuration de hypridle qu'il écrit (`crate::idle`), avant le
+//! verrouillage.
 use crate::hyprscene::{self, Installed, Kind};
 use crate::i18n::text;
-use iced::widget::{Space, button, column, row};
+use iced::widget::{Space, button, column, pick_list, row};
 use iced::{Alignment, Element, Length, Task};
 use std::path::PathBuf;
 
-use super::super::panel::PanelMsg;
+use super::super::panel::{PanelMsg, SliderLook, SliderSpec};
 use super::super::{App, Msg as UiMsg};
 use super::{PluginInfo, PluginMsg};
 
@@ -52,6 +57,46 @@ pub enum Msg {
     Remove(PathBuf),
     CancelRemove,
     OpenDir,
+    /// Scène active (identifiant).
+    Scene(String),
+    /// Délai en minutes pendant le glissé, puis enregistrement.
+    Delay(u32),
+    DelayCommit,
+}
+
+/// Une scène proposée comme scène active : intégrée ou installée.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+}
+
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+/// Les scènes intégrées, puis celles installées et valides (un identifiant
+/// une seule fois).
+fn choices(installed: &[Installed]) -> Vec<Choice> {
+    let mut out: Vec<Choice> = hyprscene::BUILTIN
+        .iter()
+        .filter_map(|id| hyprscene::Scene::builtin(id))
+        .map(|s| Choice {
+            id: s.id,
+            name: s.name,
+        })
+        .collect();
+    for scene in installed.iter().filter_map(|i| i.scene.as_ref().ok()) {
+        if !out.iter().any(|c| c.id == scene.id) {
+            out.push(Choice {
+                id: scene.id.clone(),
+                name: scene.name.clone(),
+            });
+        }
+    }
+    out
 }
 
 fn wrap(m: Msg) -> UiMsg {
@@ -275,6 +320,8 @@ impl App {
         }
 
         column![
+            self.section("Déclenchement"),
+            self.saver_trigger(s, available),
             self.section("Scènes intégrées"),
             builtin,
             self.section("Mes scènes"),
@@ -289,16 +336,108 @@ impl App {
                 .font(self.font)
                 .size(small)
                 .color(dim),
-            text("Le délai automatique reste à configurer dans hypridle.")
-                .font(self.font)
-                .size(small)
-                .color(dim),
         ]
         .spacing(14)
         .into()
     }
 
+    /// Scène active et délai : ce que hypridle lance, et quand (MLG-490).
+    fn saver_trigger<'a>(&'a self, s: &'a State, available: bool) -> Element<'a, UiMsg> {
+        let i = &self.cfg.general.idle;
+        let dim = self.ink().dim;
+        let warn = crate::ui::tone::warning();
+        let small = crate::ui::tokens::ts(12.0);
+        let options = choices(&s.scenes);
+        let current = options
+            .iter()
+            .find(|c| c.id == i.screensaver_scene)
+            .cloned();
+        let mut col = column![
+            self.field(
+                "Scène active",
+                "idle_screensaver_scene",
+                self.choosable(
+                    pick_list(options.clone(), current.clone(), |c: Choice| wrap(
+                        Msg::Scene(c.id)
+                    ))
+                    .font(self.font)
+                    .text_size(13),
+                ),
+            ),
+            self.field(
+                "Démarrer après",
+                "idle_screensaver",
+                self.slider(
+                    &SliderSpec::new(
+                        "idle_screensaver",
+                        (0.0, 120.0),
+                        1.0,
+                        |v| wrap(Msg::Delay(v.round() as u32)),
+                        wrap(Msg::DelayCommit),
+                    ),
+                    f64::from(i.screensaver.div_ceil(60)),
+                    super::lock::en_minutes,
+                    SliderLook::fixed(13.0, 260, Alignment::Start),
+                ),
+            ),
+        ]
+        .spacing(14);
+        let lock = if i.lock == 0 {
+            crate::i18n::tr("La session ne se verrouille jamais sur inactivité.").to_string()
+        } else {
+            crate::tr!(
+                "Verrouillage après {l} min d'inactivité (Verrouillage → Veille) : l'économiseur démarre avant, et s'arrête au verrouillage.",
+                l = i.lock.div_ceil(60)
+            )
+        };
+        col = col.push(text(lock).font(self.font).size(small).color(dim));
+        let mut alerts: Vec<String> = Vec::new();
+        if i.screensaver > 0 {
+            if !i.manage {
+                alerts.push(crate::i18n::tr("hyprdesk ne gère pas la veille (Verrouillage → Veille) : l'économiseur ne démarrera pas tout seul.").to_string());
+            }
+            if crate::idle::screensaver_late(i) {
+                alerts.push(crate::tr!(
+                    "Le verrouillage arrive après {l} min, avant l'économiseur : il ne démarrera pas. Choisissez un délai plus court.",
+                    l = i.lock.div_ceil(60)
+                ));
+            }
+            if !available {
+                alerts.push(
+                    crate::i18n::tr(
+                        "Le binaire hyprdesk-screensaver doit être installé à côté de hyprdesk.",
+                    )
+                    .to_string(),
+                );
+            }
+            if s.loaded && current.is_none() {
+                alerts.push(crate::tr!(
+                    "La scène « {id} » n'est plus installée : l'économiseur ne démarrera pas.",
+                    id = i.screensaver_scene
+                ));
+            }
+        }
+        for a in alerts {
+            col = col.push(text(a).font(self.font).size(small).color(warn));
+        }
+        col.into()
+    }
+
     pub(in crate::ui) fn screensaver_update(&mut self, msg: Msg) -> Task<UiMsg> {
+        // Réglages de la veille : enregistrés comme ceux de Verrouillage →
+        // Veille (hypridle réécrit et relancé au changement).
+        match msg {
+            Msg::Scene(id) => {
+                self.settings.idle_screensaver_scene = Some(id);
+                return self.commit();
+            }
+            Msg::Delay(minutes) => {
+                self.settings.idle_screensaver = Some(minutes * 60);
+                return self.apply();
+            }
+            Msg::DelayCommit => return self.commit(),
+            _ => {}
+        }
         let Some(p) = self.panel.as_mut() else {
             return Task::none();
         };
@@ -377,6 +516,8 @@ impl App {
                 spawn(&args)
             }
             Msg::Stop => spawn(&["stop".to_string()]),
+            // Traités plus haut, sans le volet.
+            Msg::Scene(_) | Msg::Delay(_) | Msg::DelayCommit => Task::none(),
         }
     }
 }

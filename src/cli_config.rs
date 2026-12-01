@@ -962,6 +962,20 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.idle.suspend.to_string(),
         |s, v, c| { s.idle_suspend = Some(number(v, 0u32, 86_400)?); Ok(()) },
         |s| s.idle_suspend = None;
+    "idle_screensaver", "screensaver", "0..86400 s — lancer l'économiseur d'écran après inactivité, avant le verrouillage (0 : jamais)",
+        |c| c.general.idle.screensaver.to_string(),
+        |s, v, c| { s.idle_screensaver = Some(number(v, 0u32, 86_400)?); Ok(()) },
+        |s| s.idle_screensaver = None;
+    "idle_screensaver_scene", "screensaver", "<id> — scène de l'économiseur : hyprdream, hyprflow ou une scène installée (hyprdesk-screensaver list)",
+        |c| c.general.idle.screensaver_scene.clone(),
+        |s, v, c| {
+            if !crate::hyprscene::valid_id(v) {
+                return Err(crate::tr!("« {v} » : identifiant de scène attendu (minuscules, chiffres, tirets)", v = v));
+            }
+            s.idle_screensaver_scene = Some(v.to_string());
+            Ok(())
+        },
+        |s| s.idle_screensaver_scene = None;
     "idle_video", "lock", "on | off — une lecture vidéo (MPRIS : lecteurs, navigateurs) retient la veille et le verrou, même si le lecteur ne se signale pas d'eux-mêmes ; la politique du poste exempte le verrou",
         |c| on_off(c.general.idle.video),
         |s, v, c| { s.idle_video = Some(parse_bool(v)?); Ok(()) },

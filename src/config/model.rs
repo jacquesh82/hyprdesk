@@ -380,6 +380,12 @@ pub struct IdleCfg {
     pub dpms: u32,
     /// Mettre en veille.
     pub suspend: u32,
+    /// Lancer l'économiseur d'écran (`hyprdesk-screensaver`), avant le
+    /// verrouillage ; 0 : jamais (MLG-490).
+    pub screensaver: u32,
+    /// Scène de l'économiseur : intégrée (`hyprdream`, `hyprflow`) ou
+    /// installée dans le dossier des scènes, par son identifiant.
+    pub screensaver_scene: String,
     /// Une lecture vidéo (lecteurs et navigateurs, repérés par MPRIS,
     /// `crate::idle_video`) retient la veille, même si le lecteur ne se
     /// signale pas d'eux-mêmes ; le verrou l'attend aussi, sauf politique.
@@ -404,6 +410,9 @@ impl Default for IdleCfg {
             lock: 300,
             dpms: 360,
             suspend: 0,
+            // Économiseur d'écran : choisi dans Réglages, coupé d'office.
+            screensaver: 0,
+            screensaver_scene: "hyprdream".into(),
             // Le film ne doit pas s'assombrir ni se verrouiller (les lecteurs
             // qui s'inhibent d'eux-mêmes étaient déjà tenus par hypridle).
             video: true,

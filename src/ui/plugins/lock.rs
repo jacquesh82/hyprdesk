@@ -106,7 +106,7 @@ pub fn wrap(m: Msg) -> UiMsg {
 }
 
 /// Valeur d'un délai de veille, en minutes ; zéro : jamais.
-fn en_minutes(v: f64) -> String {
+pub(super) fn en_minutes(v: f64) -> String {
     let n = v.round() as u32;
     if n == 0 {
         crate::i18n::tr("jamais").to_string()
@@ -578,6 +578,24 @@ impl App {
                 ),
             ));
         }
+        // Économiseur d'écran (MLG-490) : réglé dans son volet, rappelé ici
+        // avec les autres délais.
+        let saver = if i.screensaver == 0 {
+            crate::i18n::tr("Économiseur d'écran : jamais (Réglages → Économiseur d'écran).")
+                .to_string()
+        } else {
+            crate::tr!(
+                "Économiseur d'écran après {n} min, scène « {s} » (Réglages → Économiseur d'écran).",
+                n = i.screensaver.div_ceil(60),
+                s = i.screensaver_scene
+            )
+        };
+        col = col.push(
+            text(saver)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
+        );
         // Écran éteint avant le verrouillage : averti, délais gardés (MLG-140).
         if let Some(w) = crate::idle::exposure(&self.cfg.general.idle) {
             col = col.push(

@@ -25,8 +25,8 @@ target/debug/hyprdesk-screensaver run hyprdream --reduced-motion
 target/debug/hyprdesk-screensaver stop
 ```
 
-Le volet Réglages → Économiseur d’écran propose aussi des aperçus si le
-binaire est installé à côté de hyprdesk.
+Le volet Réglages → Économiseur d’écran propose aussi des aperçus, la scène
+active et le délai si le binaire est installé à côté de hyprdesk.
 
 Le prototype ouvre une surface overlay par sortie Wayland, avec le même
 instant et la même scène recadrée sur chaque écran (mode indépendant).
@@ -71,10 +71,29 @@ signale un paquet refusé avec sa raison, ajoute un paquet par le sélecteur
 de fichiers du portail et ouvre le dossier. Le lecteur du format est dans
 la bibliothèque de la crate (`crates/hyprdesk-screensaver/src/lib.rs`), partagé par le binaire et Réglages.
 
-## Déclenchement manuel par hypridle (opt-in)
+## Déclenchement (MLG-490)
 
-Ne pas lancer un second hypridle à côté de celui déjà géré par Hyprdesk.
-Sur une configuration hypridle **gérée manuellement**, exemple de listener :
+Réglages → Économiseur d'écran → Déclenchement : la **scène active**
+(intégrée ou installée) et le délai **Démarrer après** (0 : jamais). Ce sont
+les réglages `idle_screensaver` (secondes) et `idle_screensaver_scene`
+(identifiant), aussi en ligne de commande :
+
+```sh
+hyprdesk config set idle_screensaver 180
+hyprdesk config set idle_screensaver_scene nuit-orange
+```
+
+Quand hyprdesk gère la veille (`idle_manage`), il les porte dans la
+configuration de hypridle qu'il écrit : un déclencheur lance
+`hyprdesk-screensaver run <scène>` au délai, `stop` à la reprise ; le
+verrouillage (`lock_cmd`, donc aussi avant une mise en veille) et
+l'extinction des écrans l'arrêtent d'abord. Un délai égal ou supérieur à
+celui du verrouillage ne produit rien (le volet le signale), comme un
+binaire absent. Une vidéo qui joue retient l'économiseur comme les autres
+étapes. Verrouillage → Veille rappelle le délai et la scène.
+
+Avec un hypridle géré à la main (`idle_manage = off`), le même listener
+s'écrit soi-même :
 
 ```ini
 listener {
@@ -83,14 +102,6 @@ listener {
     on-resume = hyprdesk-screensaver stop
 }
 ```
-
-Installer le binaire dans PATH d'abord (par exemple ~/.local/bin).
-Conserver les listeners de verrouillage, extinction et suspension existants.
-Arrêter explicitement le screensaver avant ces étapes pour ne pas rendre
-sous le verrou ou sur des écrans éteints. Choisir un délai de veille inférieur
-au délai de verrouillage. Aucun réglage d'inactivité n'est modifié par ce
-prototype, ni aucune configuration système. Le paquet officiel n'installe
-pas encore ce binaire.
 
 ## Vérification
 
@@ -108,8 +119,6 @@ verrouillage simultané, DPMS et charge GPU.
 
 - Panorama véritable : coordonnées du bureau virtuel, caméra commune et
   raccords entre écrans.
-- Intégration du délai de veille dans IdleCfg / Réglages, arrêt au verrou et
-  DPMS, packaging Arch/deb/rpm et restauration propre.
 - Art de référence de la mascotte, atlas de sprites, rig et plusieurs
   postures ; la version actuelle est une illustration vectorielle originale.
 - Moteur de calques, KTX2/glTF, effets WGSL contrôlés, gestion des ressources,

@@ -319,6 +319,8 @@ pub struct Settings {
     pub idle_lock: Option<u32>,
     pub idle_dpms: Option<u32>,
     pub idle_suspend: Option<u32>,
+    pub idle_screensaver: Option<u32>,
+    pub idle_screensaver_scene: Option<String>,
     pub idle_video: Option<bool>,
     pub idle_wake_volume: Option<bool>,
     pub idle_lid_battery: Option<crate::config::LidAction>,
@@ -611,6 +613,9 @@ impl Settings {
             idle_lock: has("idle_lock").then_some(g.idle.lock),
             idle_dpms: has("idle_dpms").then_some(g.idle.dpms),
             idle_suspend: has("idle_suspend").then_some(g.idle.suspend),
+            idle_screensaver: has("idle_screensaver").then_some(g.idle.screensaver),
+            idle_screensaver_scene: has("idle_screensaver_scene")
+                .then(|| g.idle.screensaver_scene.clone()),
             idle_video: has("idle_video").then_some(g.idle.video),
             idle_wake_volume: has("idle_wake_volume").then_some(g.idle.wake_volume),
             idle_lid_battery: has("idle_lid_battery").then_some(g.idle.lid_battery),
@@ -1046,6 +1051,12 @@ impl Settings {
         set!(idle_lock, "idle_lock", g.idle.lock);
         set!(idle_dpms, "idle_dpms", g.idle.dpms);
         set!(idle_suspend, "idle_suspend", g.idle.suspend);
+        set!(idle_screensaver, "idle_screensaver", g.idle.screensaver);
+        set!(
+            idle_screensaver_scene,
+            "idle_screensaver_scene",
+            g.idle.screensaver_scene
+        );
         set!(idle_video, "idle_video", g.idle.video);
         set!(idle_wake_volume, "idle_wake_volume", g.idle.wake_volume);
         set!(idle_lid_battery, "idle_lid_battery", g.idle.lid_battery);
@@ -1711,10 +1722,14 @@ impl Settings {
             ("idle_lock", self.idle_lock),
             ("idle_dpms", self.idle_dpms),
             ("idle_suspend", self.idle_suspend),
+            ("idle_screensaver", self.idle_screensaver),
         ] {
             if let Some(v) = v {
                 cfg.push(format!("{k} = {v}"));
             }
+        }
+        if let Some(v) = &self.idle_screensaver_scene {
+            cfg.push(format!("idle_screensaver_scene = {}", q(v)));
         }
         for (k, v) in [
             ("idle_lid_battery", self.idle_lid_battery),
