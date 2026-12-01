@@ -1,6 +1,4 @@
 //! HyprScene : économiseur d'écran non sécurisé, indépendant de hyprdesk-lock.
-#[path = "screensaver/package.rs"]
-mod package;
 #[path = "screensaver/render.rs"]
 mod render;
 
@@ -19,14 +17,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use package::Scene;
+use hyprdesk::hyprscene::{self as package, Scene};
 
 #[to_layer_message(multi)]
 #[derive(Debug, Clone)]
 enum Msg {
     Tick,
     Event(Event),
-    Closed(iced::window::Id),
+    Closed,
 }
 
 struct Instance {
@@ -39,12 +37,17 @@ fn socket_path() -> anyhow::Result<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .ok_or_else(|| anyhow::anyhow!("XDG_RUNTIME_DIR is required"))?;
-    anyhow::ensure!(dir.is_absolute() && dir.is_dir(), "invalid runtime directory");
+    anyhow::ensure!(
+        dir.is_absolute() && dir.is_dir(),
+        "invalid runtime directory"
+    );
     let session = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland".into());
     anyhow::ensure!(
         !session.is_empty()
             && session.len() <= 32
-            && session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+            && session
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
         "unsupported WAYLAND_DISPLAY"
     );
     Ok(dir.join(format!("hyprscene-{session}.sock")))
@@ -71,7 +74,11 @@ impl Instance {
         let socket = UnixListener::bind(&path)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
         socket.set_nonblocking(true)?;
-        Ok(Self { _lock: lock, socket, path })
+        Ok(Self {
+            _lock: lock,
+            socket,
+            path,
+        })
     }
 
     fn quit(&self) -> ! {
@@ -100,7 +107,7 @@ fn subscription(s: &State) -> Subscription<Msg> {
     Subscription::batch([
         iced::time::every(Duration::from_millis(1000 / u64::from(s.scene.fps))).map(|_| Msg::Tick),
         iced::event::listen().map(Msg::Event),
-        iced::window::close_events().map(Msg::Closed),
+        iced::window::close_events().map(|_| Msg::Closed),
     ])
 }
 
@@ -118,7 +125,7 @@ fn update(s: &mut State, msg: Msg) -> Task<Msg> {
         | Msg::Event(Event::Mouse(mouse::Event::ButtonPressed(_)))
         | Msg::Event(Event::Mouse(mouse::Event::WheelScrolled { .. }))
         | Msg::Event(Event::Touch(iced::touch::Event::FingerPressed { .. }))
-        | Msg::Closed(_) => s.instance.quit(),
+        | Msg::Closed => s.instance.quit(),
         Msg::Event(Event::Mouse(mouse::Event::CursorMoved { position })) => {
             if s.started.elapsed() >= Duration::from_millis(450) {
                 if let Some(prev) = s.last_pointer {
@@ -190,21 +197,56 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [cmd] if cmd == "--help" || cmd == "-h" => {
-            println!("hyprdesk-screensaver [run [hyprdream|hyprflow|FILE.hyprscene] [--reduced-motion]]\n  pack MANIFEST.json FILE.hyprscene\n  validate FILE.hyprscene\n  stop");
+            println!(
+                "hyprdesk-screensaver [run [hyprdream|hyprflow|ID|FILE.hyprscene] [--reduced-motion]]\n  \
+                 pack MANIFEST.json FILE.hyprscene\n  validate FILE.hyprscene\n  \
+                 install FILE.hyprscene   (into {})\n  list\n  stop",
+                package::user_dir()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_else(|| "?".into())
+            );
             Ok(())
         }
         [cmd] if cmd == "--version" || cmd == "-V" => {
             println!("hyprdesk-screensaver {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        [cmd] if cmd == "stop" => {
-            match UnixStream::connect(socket_path()?) {
-                Ok(_) => Ok(()),
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => Ok(()),
-                Err(e) => Err(e.into()),
+        [cmd] if cmd == "stop" => match UnixStream::connect(socket_path()?) {
+            Ok(_) => Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                Ok(())
             }
-        }
+            Err(e) => Err(e.into()),
+        },
         [cmd, src, dst] if cmd == "pack" => package::pack(Path::new(src), Path::new(dst)),
+        [cmd, src] if cmd == "install" => {
+            let dir =
+                package::user_dir().ok_or_else(|| anyhow::anyhow!("no data directory (HOME)"))?;
+            let (scene, dst) = package::install(Path::new(src), &dir)?;
+            println!("{} ({}) installed: {}", scene.name, scene.id, dst.display());
+            Ok(())
+        }
+        [cmd] if cmd == "list" => {
+            for id in package::BUILTIN {
+                if let Some(s) = Scene::builtin(id) {
+                    println!("{}\t{}\tbuilt-in", s.id, s.name);
+                }
+            }
+            if let Some(dir) = package::user_dir() {
+                for found in package::list(&dir) {
+                    match found.scene {
+                        Ok(s) => println!("{}\t{}\t{}", s.id, s.name, found.path.display()),
+                        Err(e) => println!("-\tinvalid: {e}\t{}", found.path.display()),
+                    }
+                }
+            }
+            Ok(())
+        }
         [cmd, src] if cmd == "validate" => {
             let scene = Scene::load(src)?;
             println!("{} ({}), schema {}", scene.name, scene.id, scene.version);

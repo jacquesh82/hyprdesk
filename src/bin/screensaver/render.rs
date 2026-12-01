@@ -4,7 +4,7 @@ use iced::{Color, Point, Rectangle, Size, mouse};
 use std::f32::consts::TAU;
 
 use super::Msg;
-use super::package::{Kind, Scene};
+use hyprdesk::hyprscene::{Kind, Scene};
 
 pub struct Art<'a> {
     pub scene: &'a Scene,
@@ -46,7 +46,8 @@ impl Paint<'_> {
     }
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
         let origin = self.pt(x, y);
-        self.f.fill_rectangle(origin, Size::new(w * self.scale, h * self.scale), c);
+        self.f
+            .fill_rectangle(origin, Size::new(w * self.scale, h * self.scale), c);
     }
     fn circle(&mut self, x: f32, y: f32, r: f32, c: Color) {
         let center = self.pt(x, y);
@@ -82,7 +83,12 @@ impl Paint<'_> {
                 }
             }
         });
-        self.f.stroke(&path, Stroke::default().with_width(width * self.scale).with_color(color));
+        self.f.stroke(
+            &path,
+            Stroke::default()
+                .with_width(width * self.scale)
+                .with_color(color),
+        );
     }
 }
 
@@ -146,15 +152,31 @@ fn dream(p: &mut Paint<'_>, t: f32, day: f32, accent: Color, rain: bool) {
     let sky_top = mix(rgb(9, 18, 45), rgb(73, 135, 174), day);
     let sky_bottom = mix(rgb(32, 54, 91), rgb(232, 173, 137), day);
     for i in 0..36 {
-        p.rect(0.0, i as f32 * 25.0, 1600.0, 26.0, mix(sky_top, sky_bottom, i as f32 / 35.0));
+        p.rect(
+            0.0,
+            i as f32 * 25.0,
+            1600.0,
+            26.0,
+            mix(sky_top, sky_bottom, i as f32 / 35.0),
+        );
     }
     let moon_x = 1100.0 + (t * 0.01).sin() * 45.0;
     for (r, a) in [(88.0, 0.035), (63.0, 0.07), (41.0, 0.95)] {
-        p.circle(moon_x, 145.0, r, alpha(mix(rgb(197, 226, 242), rgb(255, 232, 174), day), a));
+        p.circle(
+            moon_x,
+            145.0,
+            r,
+            alpha(mix(rgb(197, 226, 242), rgb(255, 232, 174), day), a),
+        );
     }
     for i in 0..65 {
         let a = (0.25 + 0.25 * (t * 0.5 + i as f32).sin()) * (1.0 - day);
-        p.circle(hash(i) * 1600.0, hash(i + 70) * 370.0, 1.4, alpha(Color::WHITE, a));
+        p.circle(
+            hash(i) * 1600.0,
+            hash(i + 70) * 370.0,
+            1.4,
+            alpha(Color::WHITE, a),
+        );
     }
     // Trois profondeurs de skyline ; les lumières s'allument au crépuscule.
     for layer in 0..3 {
@@ -171,7 +193,13 @@ fn dream(p: &mut Paint<'_>, t: f32, day: f32, accent: Color, rain: bool) {
                     let wx = x + 7.0 + k as f32 * 10.0;
                     let wy = y + 13.0 + j as f32 * 22.0;
                     if wx + 5.0 < x + w && wy + 8.0 < 620.0 && hash(seed * 31 + j * 7 + k) > 0.45 {
-                        p.rect(wx, wy, 4.0, 8.0, alpha(rgb(243, 197, 133), 0.68 * (1.0 - day)));
+                        p.rect(
+                            wx,
+                            wy,
+                            4.0,
+                            8.0,
+                            alpha(rgb(243, 197, 133), 0.68 * (1.0 - day)),
+                        );
                     }
                 }
             }
@@ -182,7 +210,11 @@ fn dream(p: &mut Paint<'_>, t: f32, day: f32, accent: Color, rain: bool) {
         for i in 0..100 {
             let x = (hash(i + 900) * 1600.0 - t * 22.0).rem_euclid(1600.0);
             let y = (hash(i + 1000) * 650.0 + t * (90.0 + hash(i) * 75.0)).rem_euclid(650.0);
-            p.stroke(&[(x, y), (x - 11.0, y + 35.0)], 1.7, alpha(rgb(162, 220, 244), 0.20));
+            p.stroke(
+                &[(x, y), (x - 11.0, y + 35.0)],
+                1.7,
+                alpha(rgb(162, 220, 244), 0.20),
+            );
         }
     }
     let frame = rgb(12, 22, 38);
@@ -206,24 +238,84 @@ fn dream(p: &mut Paint<'_>, t: f32, day: f32, accent: Color, rain: bool) {
     let hair = mix(accent, rgb(23, 81, 139), 0.45);
     let skin = rgb(232, 190, 173);
     p.ellipse(795.0, 720.0, 159.0, 75.0, rgb(10, 18, 32));
-    p.polygon(&[(660.0, 744.0), (682.0, 630.0 + breath), (755.0, 599.0 + breath),
-        (838.0, 599.0 + breath), (920.0, 641.0 + breath), (945.0, 744.0)], rgb(41, 58, 83));
-    p.polygon(&[(751.0, 622.0 + breath), (772.0, 575.0 + breath), (819.0, 575.0 + breath),
-        (842.0, 622.0 + breath), (798.0, 658.0 + breath)], skin);
+    p.polygon(
+        &[
+            (660.0, 744.0),
+            (682.0, 630.0 + breath),
+            (755.0, 599.0 + breath),
+            (838.0, 599.0 + breath),
+            (920.0, 641.0 + breath),
+            (945.0, 744.0),
+        ],
+        rgb(41, 58, 83),
+    );
+    p.polygon(
+        &[
+            (751.0, 622.0 + breath),
+            (772.0, 575.0 + breath),
+            (819.0, 575.0 + breath),
+            (842.0, 622.0 + breath),
+            (798.0, 658.0 + breath),
+        ],
+        skin,
+    );
     p.ellipse(799.0, 486.0 + breath, 114.0, 136.0, hair);
-    p.polygon(&[(700.0, 464.0), (666.0, 570.0), (684.0 + sway, 674.0),
-        (723.0, 632.0), (745.0, 506.0)], hair);
-    p.polygon(&[(880.0, 459.0), (928.0, 558.0), (907.0 + sway, 686.0),
-        (862.0, 622.0), (853.0, 506.0)], hair);
+    p.polygon(
+        &[
+            (700.0, 464.0),
+            (666.0, 570.0),
+            (684.0 + sway, 674.0),
+            (723.0, 632.0),
+            (745.0, 506.0),
+        ],
+        hair,
+    );
+    p.polygon(
+        &[
+            (880.0, 459.0),
+            (928.0, 558.0),
+            (907.0 + sway, 686.0),
+            (862.0, 622.0),
+            (853.0, 506.0),
+        ],
+        hair,
+    );
     p.ellipse(799.0, 504.0 + breath, 80.0, 100.0, skin);
     p.ellipse(775.0, 413.0 + breath, 83.0, 55.0, accent);
-    p.polygon(&[(699.0, 452.0), (725.0, 389.0), (802.0, 380.0),
-        (873.0, 407.0), (899.0, 465.0), (842.0, 441.0), (796.0, 479.0),
-        (808.0, 423.0), (747.0, 475.0), (758.0, 433.0)], accent);
-    p.stroke(&[(721.0, 440.0), (739.0, 415.0), (778.0, 397.0)], 5.0, alpha(Color::WHITE, 0.22));
+    p.polygon(
+        &[
+            (699.0, 452.0),
+            (725.0, 389.0),
+            (802.0, 380.0),
+            (873.0, 407.0),
+            (899.0, 465.0),
+            (842.0, 441.0),
+            (796.0, 479.0),
+            (808.0, 423.0),
+            (747.0, 475.0),
+            (758.0, 433.0),
+        ],
+        accent,
+    );
+    p.stroke(
+        &[(721.0, 440.0), (739.0, 415.0), (778.0, 397.0)],
+        5.0,
+        alpha(Color::WHITE, 0.22),
+    );
     // Casque et visage.
-    p.stroke(&[(697.0, 501.0), (699.0, 425.0), (741.0, 365.0),
-        (797.0, 348.0), (858.0, 365.0), (901.0, 425.0), (902.0, 501.0)], 12.0, rgb(20, 31, 51));
+    p.stroke(
+        &[
+            (697.0, 501.0),
+            (699.0, 425.0),
+            (741.0, 365.0),
+            (797.0, 348.0),
+            (858.0, 365.0),
+            (901.0, 425.0),
+            (902.0, 501.0),
+        ],
+        12.0,
+        rgb(20, 31, 51),
+    );
     for x in [698.0, 900.0] {
         p.ellipse(x, 510.0 + breath, 21.0, 42.0, rgb(24, 35, 56));
         p.ellipse(x, 510.0 + breath, 12.0, 27.0, mix(accent, hair, 0.3));
@@ -236,13 +328,49 @@ fn dream(p: &mut Paint<'_>, t: f32, day: f32, accent: Color, rain: bool) {
             p.circle(x + 2.0, 502.0 + breath, 2.2, Color::WHITE);
         }
     }
-    p.stroke(&[(791.0, 551.0 + breath), (798.0, 554.0 + breath), (807.0, 551.0 + breath)], 2.5, rgb(147, 90, 90));
-    p.ellipse(753.0, 530.0 + breath, 14.0, 6.0, alpha(rgb(230, 120, 132), 0.23));
-    p.ellipse(844.0, 530.0 + breath, 14.0, 6.0, alpha(rgb(230, 120, 132), 0.23));
+    p.stroke(
+        &[
+            (791.0, 551.0 + breath),
+            (798.0, 554.0 + breath),
+            (807.0, 551.0 + breath),
+        ],
+        2.5,
+        rgb(147, 90, 90),
+    );
+    p.ellipse(
+        753.0,
+        530.0 + breath,
+        14.0,
+        6.0,
+        alpha(rgb(230, 120, 132), 0.23),
+    );
+    p.ellipse(
+        844.0,
+        530.0 + breath,
+        14.0,
+        6.0,
+        alpha(rgb(230, 120, 132), 0.23),
+    );
 
     // Laptop, éclairage indirect, tasse et vapeur.
-    p.polygon(&[(673.0, 615.0), (922.0, 615.0), (895.0, 747.0), (695.0, 747.0)], rgb(27, 39, 58));
-    p.polygon(&[(680.0, 621.0), (915.0, 621.0), (891.0, 739.0), (701.0, 739.0)], rgb(40, 62, 82));
+    p.polygon(
+        &[
+            (673.0, 615.0),
+            (922.0, 615.0),
+            (895.0, 747.0),
+            (695.0, 747.0),
+        ],
+        rgb(27, 39, 58),
+    );
+    p.polygon(
+        &[
+            (680.0, 621.0),
+            (915.0, 621.0),
+            (891.0, 739.0),
+            (701.0, 739.0),
+        ],
+        rgb(40, 62, 82),
+    );
     p.circle(798.0, 682.0, 15.0, alpha(accent, 0.6));
     p.rect(680.0, 745.0, 236.0, 8.0, rgb(95, 119, 130));
     p.ellipse(1028.0, 745.0, 47.0, 8.0, rgb(8, 18, 30));
@@ -251,16 +379,26 @@ fn dream(p: &mut Paint<'_>, t: f32, day: f32, accent: Color, rain: bool) {
     p.ellipse(1058.0, 717.0, 12.0, 14.0, rgb(162, 191, 201));
     p.ellipse(1058.0, 717.0, 7.0, 9.0, rgb(15, 23, 40));
     for i in 0..3 {
-        let pts: Vec<_> = (0..18).map(|j| {
-            let f = j as f32 / 17.0;
-            (1012.0 + i as f32 * 13.0 + (t + f * 5.0 + i as f32).sin() * 8.0 * f,
-             685.0 - f * 70.0)
-        }).collect();
+        let pts: Vec<_> = (0..18)
+            .map(|j| {
+                let f = j as f32 / 17.0;
+                (
+                    1012.0 + i as f32 * 13.0 + (t + f * 5.0 + i as f32).sin() * 8.0 * f,
+                    685.0 - f * 70.0,
+                )
+            })
+            .collect();
         p.stroke(&pts, 2.0, alpha(rgb(200, 230, 241), 0.13));
     }
     // Vignette basse, sans texte fixe pour limiter les marques OLED.
     for i in 0..12 {
-        p.rect(0.0, 780.0 + i as f32 * 10.0, 1600.0, 10.0, alpha(Color::BLACK, i as f32 * 0.025));
+        p.rect(
+            0.0,
+            780.0 + i as f32 * 10.0,
+            1600.0,
+            10.0,
+            alpha(Color::BLACK, i as f32 * 0.025),
+        );
     }
 }
 

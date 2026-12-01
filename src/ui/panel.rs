@@ -180,6 +180,8 @@ pub struct Panel {
     pub apptheme: plugins::apptheme::State,
     pub about: plugins::about::State,
     pub storage: plugins::storage::State,
+    /// Scènes de l'économiseur d'écran installées (MLG-489).
+    pub screensaver: plugins::screensaver::State,
     /// Page dont la remise par défaut attend confirmation.
     pub defaults_ask: Option<Tab>,
     /// Résultat de la dernière remise par défaut d'une page.
@@ -533,6 +535,7 @@ impl Panel {
             apptheme: Default::default(),
             about: Default::default(),
             storage: Default::default(),
+            screensaver: Default::default(),
             defaults_ask: None,
             defaults_done: None,
             slider: None,

@@ -973,6 +973,7 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
         "assistant" => assistant::on_show(app),
         "about" => about::load(app.config_path.clone()),
         "storage" => storage::on_show(app),
+        "screensaver" => screensaver::load(),
         "theme" => Task::batch([
             theme::load_library(app.config_path.clone()),
             app.text_render_load(),

@@ -41,6 +41,25 @@ version (1), id, name, kind, accent RGB, rain et fps (1–60).
 Les archives ZIP génériques, les textures et shaders embarqués sont
 intentionnellement refusés dans cette première version.
 
+## Scènes de l'utilisateur (MLG-489)
+
+Les paquets installés vivent dans `$XDG_DATA_HOME/hyprdesk/scenes`
+(`~/.local/share/hyprdesk/scenes`), un fichier `<id>.hyprscene` par scène.
+
+```sh
+target/debug/hyprdesk-screensaver install /tmp/dream.hyprscene   # validé, jamais écrasé
+target/debug/hyprdesk-screensaver list                           # intégrées puis installées
+target/debug/hyprdesk-screensaver run <id>                       # par identifiant
+```
+
+L'installation refuse un paquet invalide, un identifiant déjà installé et
+ceux des scènes intégrées (`hyprdream`, `hyprflow`) : pour une variante,
+changer `id` et `name` dans le manifeste avant `pack`. Réglages →
+Économiseur d'écran liste les scènes installées (aperçu, retrait confirmé),
+signale un paquet refusé avec sa raison, ajoute un paquet par le sélecteur
+de fichiers du portail et ouvre le dossier. Le lecteur du format est dans
+la bibliothèque (`src/hyprscene.rs`), partagé par le binaire et Réglages.
+
 ## Déclenchement manuel par hypridle (opt-in)
 
 Ne pas lancer un second hypridle à côté de celui déjà géré par Hyprdesk.

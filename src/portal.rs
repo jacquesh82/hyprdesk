@@ -14,7 +14,7 @@ const PATH: &str = "/org/freedesktop/portal/desktop";
 /// Demande un dossier à l'utilisateur. `None` : annulé, ou portail absent
 /// (l'erreur est journalisée).
 pub async fn pick_folder(title: String, start: Option<PathBuf>) -> Option<PathBuf> {
-    match open(&title, start.as_deref(), true).await {
+    match open(&title, start.as_deref(), Want::Folder).await {
         Ok(p) => p,
         Err(e) => {
             tracing::warn!("sélecteur de dossier (portail) : {e}");
@@ -26,7 +26,9 @@ pub async fn pick_folder(title: String, start: Option<PathBuf>) -> Option<PathBu
 /// Demande une image (filtre image/*) ; `start` : dossier de départ.
 /// `None` : annulé, ou portail absent (l'erreur est journalisée).
 pub async fn pick_image(title: String, start: Option<PathBuf>) -> Option<PathBuf> {
-    match open(&title, start.as_deref(), false).await {
+    let images = crate::i18n::tr("Images").to_string();
+    let want = Want::File(images, vec![(1, "image/*".to_string())]);
+    match open(&title, start.as_deref(), want).await {
         Ok(p) => p,
         Err(e) => {
             tracing::warn!("sélecteur d'image (portail) : {e}");
@@ -35,7 +37,37 @@ pub async fn pick_image(title: String, start: Option<PathBuf>) -> Option<PathBuf
     }
 }
 
-async fn open(title: &str, start: Option<&Path>, directory: bool) -> zbus::Result<Option<PathBuf>> {
+/// Demande un fichier dont le nom suit `glob` (`*.hyprscene`), présenté sous
+/// le nom de filtre `filter`. `None` : annulé, ou portail absent (journalisé).
+pub async fn pick_file(
+    title: String,
+    start: Option<PathBuf>,
+    filter: String,
+    glob: String,
+) -> Option<PathBuf> {
+    match open(
+        &title,
+        start.as_deref(),
+        Want::File(filter, vec![(0, glob)]),
+    )
+    .await
+    {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!("sélecteur de fichier (portail) : {e}");
+            None
+        }
+    }
+}
+
+/// Ce que demande le sélecteur : un dossier, ou un fichier filtré
+/// (nom du filtre, [(0 = motif glob | 1 = type MIME, valeur)]).
+enum Want {
+    Folder,
+    File(String, Vec<(u32, String)>),
+}
+
+async fn open(title: &str, start: Option<&Path>, want: Want) -> zbus::Result<Option<PathBuf>> {
     let conn = zbus::Connection::session().await?;
     // Le chemin de la requête se déduit du nom unique et du jeton : on
     // s'abonne à la réponse AVANT l'appel, sans quoi elle peut filer.
@@ -56,13 +88,11 @@ async fn open(title: &str, start: Option<&Path>, directory: bool) -> zbus::Resul
 
     let mut options: HashMap<&str, Value<'_>> = HashMap::new();
     options.insert("handle_token", Value::from(token.as_str()));
-    options.insert("directory", Value::from(directory));
+    options.insert("directory", Value::from(matches!(want, Want::Folder)));
     options.insert("modal", Value::from(true));
-    if !directory {
+    if let Want::File(name, rules) = want {
         // Filtre `a(sa(us))` : (nom, [(0 = motif glob | 1 = type MIME, valeur)]).
-        let images = crate::i18n::tr("Images").to_string();
-        let filters = vec![(images, vec![(1u32, "image/*".to_string())])];
-        options.insert("filters", Value::from(filters));
+        options.insert("filters", Value::from(vec![(name, rules)]));
     }
     if let Some(dir) = start.filter(|d| d.is_dir()) {
         // `ay` terminé par un octet nul.

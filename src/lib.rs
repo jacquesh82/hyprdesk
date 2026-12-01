@@ -57,6 +57,7 @@ pub mod hypr;
 pub mod hyprbars;
 pub mod hyprcheck;
 pub mod hyprpm;
+pub mod hyprscene;
 pub mod hyprset;
 pub mod hyprsrc;
 pub mod hyprwrite;
