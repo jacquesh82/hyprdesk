@@ -14,6 +14,9 @@ target/debug/hyprdesk-screensaver run hyprdream --reduced-motion
 target/debug/hyprdesk-screensaver stop
 ```
 
+Le volet Réglages → Économiseur d’écran propose aussi des aperçus si le
+binaire est installé à côté de hyprdesk.
+
 Le prototype ouvre une surface overlay par sortie Wayland, avec le même
 instant et la même scène recadrée sur chaque écran (mode indépendant).
 Une frappe, un clic, un toucher, une molette ou un mouvement significatif de

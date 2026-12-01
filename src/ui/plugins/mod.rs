@@ -261,7 +261,6 @@ pub const A_VENIR: &[&str] = &[
     "screentime",
     "accessibility",
     "privacy",
-    "screensaver",
     "users",
     "accounts",
     "printers",
@@ -733,6 +732,7 @@ pub enum PluginMsg {
     Plugins(plugins::Msg),
     Share(share::Msg),
     Lock(lock::Msg),
+    Screensaver(screensaver::Msg),
     Wallpaper(wallpaper::Msg),
     Widgets(widgets::Msg),
     Bar(bar::Msg),
@@ -777,6 +777,7 @@ pub(in crate::ui) fn update(app: &mut App, m: PluginMsg) -> Task<Msg> {
         PluginMsg::Plugins(m) => app.plugins_update(m),
         PluginMsg::Share(m) => app.share_update(m),
         PluginMsg::Lock(m) => app.lock_update(m),
+        PluginMsg::Screensaver(m) => app.screensaver_update(m),
         PluginMsg::Wallpaper(m) => app.wallpaper_update(m),
         PluginMsg::Widgets(m) => app.widgets_update(m),
         PluginMsg::Bar(m) => app.bar_update(m),
@@ -1276,9 +1277,9 @@ mod tests {
                 "{id} : un volet à venir n'a pas d'onglet"
             );
         }
-        assert_eq!(A_VENIR.len(), 7);
+        assert_eq!(A_VENIR.len(), 6);
         // Volets remplis : sortis de la liste (gris sinon dans la navigation).
-        for id in ["storage", "language", "focus"] {
+        for id in ["storage", "language", "focus", "screensaver"] {
             assert!(!A_VENIR.contains(&id), "{id} : rempli, pas à venir");
         }
     }
