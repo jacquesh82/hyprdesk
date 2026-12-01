@@ -85,6 +85,16 @@ and this project adheres to
   (disk encryption status) and xdg-desktop-portal-gtk (Settings and Lockdown
   portals) now say what they do (MLG-482 to MLG-485).
 
+### Fixed
+
+- **Panorama: the Weather tile no longer stops on “wttr.in : HTTP 500”** —
+  wttr.in answers 500 “weather data source not available” to every request
+  when its own source is down. With a city set, the forecast now comes from
+  Open-Meteo instead (geocoding of the name, postcode or coordinates, then
+  the current conditions, three-hourly readings and three days; no account
+  or key). A wttr.in error now shows the reason it gives, not only the code;
+  without a city, the message suggests setting one (MLG-491).
+
 ## [0.3.1] - 2026-12-01
 
 Focus fills in: named modes (Do not disturb, Work, Night, your own) that

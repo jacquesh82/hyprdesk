@@ -1,6 +1,7 @@
 //! Module Météo : le temps qu'il fait et les jours qui suivent, par wttr.in
-//! (JSON, sans compte ni clé). Les requêtes passent par `curl`, comme la
-//! webradio et le pont Hue : pas de client HTTP embarqué.
+//! (JSON, sans compte ni clé), et Open-Meteo en secours quand wttr.in ne
+//! répond pas (sa source tombe parfois : « HTTP 500 »). Les requêtes passent
+//! par `curl`, comme la webradio et le pont Hue : pas de client HTTP embarqué.
 //!
 //! Option : `meteo.city`, la ville telle que wttr.in la cherche (un nom, un
 //! code postal, « lat,lon »…) ; vide : la position déduite de l'adresse IP.
@@ -84,6 +85,26 @@ impl Kind {
             230 => Self::Blizzard,
             200 | 386 | 389 | 392 | 395 => Self::Storm,
             350 | 374 | 377 => Self::Hail,
+            _ => Self::Overcast,
+        }
+    }
+
+    /// Famille d'après un code WMO (Open-Meteo) ; un code inconnu vaut temps
+    /// couvert.
+    pub fn of_wmo(code: u8) -> Self {
+        match code {
+            0 | 1 => Self::Clear,
+            2 => Self::FewClouds,
+            3 => Self::Overcast,
+            45 | 48 => Self::Fog,
+            51 | 53 | 55 => Self::Drizzle,
+            56 | 57 | 66 | 67 => Self::FreezingRain,
+            61 | 63 => Self::Rain,
+            65 | 82 => Self::HeavyRain,
+            80 | 81 => Self::Showers,
+            71 | 73 | 77 | 85 => Self::Snow,
+            75 | 86 => Self::HeavySnow,
+            95 | 96 | 99 => Self::Storm,
             _ => Self::Overcast,
         }
     }
@@ -326,10 +347,68 @@ pub fn plan(w: f32, h: f32, scale: f32) -> Plan {
     p
 }
 
-/// Relevé de wttr.in pour `city`. Bloquant (requête HTTP).
+/// Bulletin pour `city` : wttr.in d'abord ; s'il ne répond pas (sa source,
+/// WorldWeatherOnline, tombe parfois : « HTTP 500 ») ou ne trouve pas le lieu,
+/// Open-Meteo prend le relais — lui aussi sans compte ni clé, mais sans
+/// position déduite de l'adresse IP : seulement pour une ville réglée.
+/// Bloquant (requêtes HTTP).
 pub fn fetch(city: &str) -> Result<Weather, String> {
-    // Sans `-f` : le corps d'une réponse en erreur dit pourquoi (lieu
-    // introuvable) ; la dernière ligne est le code HTTP.
+    let (e, found) = match wttr(city) {
+        Ok(w) => return Ok(w),
+        Err(e) => e,
+    };
+    if city.trim().is_empty() {
+        return Err(crate::tr!(
+            "{error} — réglez une ville : Open-Meteo prendra le relais.",
+            error = e
+        ));
+    }
+    open_meteo(city).map_err(|o| match (found, o) {
+        // Ni l'un ni l'autre ne connaît le lieu : la raison de wttr.in suffit.
+        (false, OpenMeteoError::NotFound) => e,
+        (_, o) => format!("{e} ; Open-Meteo : {}", o.text(city)),
+    })
+}
+
+/// Relevé de wttr.in pour `city` ; en erreur, la raison et si le service a
+/// trouvé le lieu (`false` : « location not found »).
+fn wttr(city: &str) -> Result<Weather, (String, bool)> {
+    let (body, status) =
+        get(&url(city)).map_err(|e| (or_unreachable(e, "wttr.in injoignable"), true))?;
+    match status.as_str() {
+        "200" => parse(&body).map_err(|e| (e, true)),
+        // Lieu que le service ne trouve pas : il répond 500, « location not found ».
+        _ if body.contains("location not found") => Err((
+            if city.trim().is_empty() {
+                crate::i18n::tr("wttr.in n'a pas trouvé votre position (adresse IP).").to_string()
+            } else {
+                crate::tr!(
+                    "Lieu introuvable : wttr.in ne connaît pas « {city} ».",
+                    city = city.trim().to_string()
+                )
+            },
+            false,
+        )),
+        // Le code, et la raison quand le corps en donne une courte (« weather
+        // data source not available ») : un code seul n'explique rien.
+        s => {
+            let why = body.trim();
+            Err((
+                if why.is_empty() || why.len() > 120 || why.contains('<') {
+                    format!("wttr.in : HTTP {s}")
+                } else {
+                    format!("wttr.in : HTTP {s} ({why})")
+                },
+                true,
+            ))
+        }
+    }
+}
+
+/// Corps et code HTTP de `url`, par `curl` (sans `-f` : le corps d'une
+/// réponse en erreur dit pourquoi). En erreur : ce que `curl` en dit (vide
+/// s'il ne dit rien).
+fn get(url: &str) -> Result<(String, String), String> {
     let out = std::process::Command::new("curl")
         .args([
             "-sSL",
@@ -342,36 +421,271 @@ pub fn fetch(city: &str) -> Result<Weather, String> {
             "-w",
             "\n%{http_code}",
         ])
-        .arg(url(city))
+        .arg(url)
         .output()
         .map_err(|e| format!("curl : {e}"))?;
     if !out.status.success() {
-        let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if e.is_empty() {
-            crate::i18n::tr("wttr.in injoignable").to_string()
-        } else {
-            e
-        });
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let (body, status) = text.trim_end().rsplit_once('\n').unwrap_or(("", ""));
-    match status.trim() {
-        "200" => parse(body),
-        // Lieu que le service ne trouve pas : il répond 500, « location not found ».
-        _ if body.contains("location not found") => Err(if city.trim().is_empty() {
-            crate::i18n::tr("wttr.in n'a pas trouvé votre position (adresse IP).").to_string()
-        } else {
-            crate::tr!(
-                "Lieu introuvable : wttr.in ne connaît pas « {city} ».",
-                city = city.trim().to_string()
-            )
-        }),
-        s => Err(format!("wttr.in : HTTP {s}")),
+    Ok((body.to_string(), status.trim().to_string()))
+}
+
+/// Ce que dit `curl`, ou `fallback` (traduit) s'il ne dit rien.
+fn or_unreachable(e: String, fallback: &str) -> String {
+    if e.is_empty() {
+        crate::i18n::tr(fallback).to_string()
+    } else {
+        e
     }
 }
 
 fn unexpected() -> String {
     crate::i18n::tr("réponse inattendue de wttr.in").to_string()
+}
+
+/// Échec d'Open-Meteo.
+#[derive(Debug, PartialEq)]
+enum OpenMeteoError {
+    /// Son géocodage ne connaît pas le lieu.
+    NotFound,
+    Other(String),
+}
+
+impl OpenMeteoError {
+    fn text(self, city: &str) -> String {
+        match self {
+            Self::NotFound => crate::tr!(
+                "lieu introuvable : « {city} »",
+                city = city.trim().to_string()
+            ),
+            Self::Other(e) => e,
+        }
+    }
+}
+
+/// Lieu tel qu'Open-Meteo le prévoit.
+#[derive(Debug, Clone, PartialEq)]
+struct Place {
+    lat: f64,
+    lon: f64,
+    /// « Paris, France » ; les coordonnées telles qu'écrites, sinon.
+    label: String,
+}
+
+/// Coordonnées « lat,lon » (« 45.76,4.83 », espaces permis), dans leurs bornes.
+fn coords(city: &str) -> Option<(f64, f64)> {
+    let (a, b) = city.split_once(',')?;
+    let (lat, lon) = (a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?);
+    ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then_some((lat, lon))
+}
+
+/// Adresse du géocodage d'Open-Meteo pour `city` : le nom avant la virgule
+/// (« Paris, France » : « Paris » ; il ne cherche qu'un nom ou un code
+/// postal), dix candidats, noms dans la langue de l'interface.
+fn geocode_url(city: &str) -> String {
+    let name = city.split(',').next().unwrap_or("");
+    format!(
+        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=10&language={}&format=json",
+        crate::panorama::radio::encode(name),
+        match crate::i18n::current() {
+            Lang::Fr => "fr",
+            Lang::En => "en",
+        }
+    )
+}
+
+/// Candidat retenu dans la réponse du géocodage : celui que la précision
+/// après la virgule désigne (« Paris, France », « Paris, Texas », « Paris,
+/// US » : pays, code du pays ou région), sinon le premier (le plus peuplé).
+fn pick_place(json: &str, city: &str) -> Result<Place, OpenMeteoError> {
+    let v: Value =
+        serde_json::from_str(json).map_err(|_| OpenMeteoError::Other(unexpected_open_meteo()))?;
+    let results = v["results"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let hint = city
+        .split_once(',')
+        .map(|(_, h)| h.trim().to_lowercase())
+        .filter(|h| !h.is_empty());
+    let field = |r: &Value, k: &str| r[k].as_str().unwrap_or("").trim().to_lowercase();
+    let r = hint
+        .and_then(|h| {
+            results.iter().find(|r| {
+                ["country", "country_code", "admin1", "admin2"]
+                    .iter()
+                    .any(|k| field(r, k) == h)
+            })
+        })
+        .or_else(|| results.first())
+        .ok_or(OpenMeteoError::NotFound)?;
+    let (Some(lat), Some(lon)) = (r["latitude"].as_f64(), r["longitude"].as_f64()) else {
+        return Err(OpenMeteoError::Other(unexpected_open_meteo()));
+    };
+    let s = |k: &str| r[k].as_str().unwrap_or("").trim().to_string();
+    let (name, country) = (s("name"), s("country"));
+    Ok(Place {
+        lat,
+        lon,
+        label: match (name.is_empty(), country.is_empty()) {
+            (_, true) => name,
+            (true, false) => country,
+            (false, false) => format!("{name}, {country}"),
+        },
+    })
+}
+
+/// Adresse de la prévision d'Open-Meteo en `p` : le moment, les heures et les
+/// trois jours, à l'heure du lieu (`timezone=auto`), en °C et km/h.
+fn forecast_url(p: &Place) -> String {
+    format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}\
+         &current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,\
+         wind_speed_10m,wind_direction_10m,is_day\
+         &hourly=temperature_2m,weather_code,precipitation_probability,is_day\
+         &daily=temperature_2m_min,temperature_2m_max&timezone=auto&forecast_days=3",
+        p.lat, p.lon
+    )
+}
+
+fn unexpected_open_meteo() -> String {
+    crate::i18n::tr("réponse inattendue d'Open-Meteo").to_string()
+}
+
+/// Erreur d'une réponse d'Open-Meteo : sa raison (`{"error": true,
+/// "reason": …}`), sinon le code.
+fn open_meteo_status(body: &str, status: &str) -> OpenMeteoError {
+    let why = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v["reason"].as_str().map(str::to_string));
+    OpenMeteoError::Other(match why {
+        Some(r) => format!("HTTP {status} ({r})"),
+        None => format!("HTTP {status}"),
+    })
+}
+
+/// Bulletin d'Open-Meteo pour `city` (coordonnées, ou nom par son géocodage).
+fn open_meteo(city: &str) -> Result<Weather, OpenMeteoError> {
+    let get = |u: &str| {
+        get(u).map_err(|e| OpenMeteoError::Other(or_unreachable(e, "Open-Meteo injoignable")))
+    };
+    let place = match coords(city) {
+        Some((lat, lon)) => Place {
+            lat,
+            lon,
+            label: city.trim().to_string(),
+        },
+        None => {
+            let (body, status) = get(&geocode_url(city))?;
+            if status != "200" {
+                return Err(open_meteo_status(&body, &status));
+            }
+            pick_place(&body, city)?
+        }
+    };
+    let (body, status) = get(&forecast_url(&place))?;
+    if status != "200" {
+        return Err(open_meteo_status(&body, &status));
+    }
+    parse_open_meteo(&body, place.label).map_err(OpenMeteoError::Other)
+}
+
+/// Point du compas (16, en anglais comme wttr.in : « NNW ») d'une direction
+/// en degrés.
+fn compass(deg: f64) -> &'static str {
+    const POINTS: [&str; 16] = [
+        "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW",
+        "NW", "NNW",
+    ];
+    POINTS[((deg.rem_euclid(360.0) / 22.5).round() as usize) % 16]
+}
+
+/// Bulletin lu dans la réponse JSON de la prévision d'Open-Meteo : les
+/// relevés horaires gardés toutes les trois heures (0 h à 21 h), comme ceux
+/// de wttr.in.
+pub fn parse_open_meteo(json: &str, place: String) -> Result<Weather, String> {
+    let v: Value = serde_json::from_str(json).map_err(|_| unexpected_open_meteo())?;
+    let c = &v["current"];
+    let Some(temp) = number(&c["temperature_2m"]) else {
+        return Err(unexpected_open_meteo());
+    };
+    let h = &v["hourly"];
+    let col = |k: &str| h[k].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let (times, temps, codes, rains, days_) = (
+        col("time"),
+        col("temperature_2m"),
+        col("weather_code"),
+        col("precipitation_probability"),
+        col("is_day"),
+    );
+    // (date, relevé) des heures rondes de trois en trois.
+    let hours: Vec<(&str, Hour)> = times
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| {
+            let t = t.as_str()?;
+            let (date, clock) = t.split_once('T')?;
+            let hour: u8 = clock.get(..2)?.parse().ok()?;
+            (hour.is_multiple_of(3) && hour < 24).then_some(())?;
+            Some((
+                date,
+                Hour {
+                    hour,
+                    temp: celsius(number(temps.get(i)?)?),
+                    kind: Kind::of_wmo(wmo(codes.get(i).unwrap_or(&Value::Null))),
+                    night: number(days_.get(i).unwrap_or(&Value::Null)) == Some(0.0),
+                    rain: rains.get(i).map_or(0, percent),
+                },
+            ))
+        })
+        .collect();
+    let d = &v["daily"];
+    let dcol = |k: &str| d[k].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let (dates, mins, maxs) = (
+        dcol("time"),
+        dcol("temperature_2m_min"),
+        dcol("temperature_2m_max"),
+    );
+    let days: Vec<Day> = dates
+        .iter()
+        .enumerate()
+        .filter_map(|(i, date)| {
+            let date = date.as_str()?;
+            let of_day = hours
+                .iter()
+                .filter(|(d, _)| *d == date)
+                .map(|(_, h)| h.clone())
+                .collect();
+            Some(day_of(
+                date,
+                number(mins.get(i)?)?,
+                number(maxs.get(i)?)?,
+                of_day,
+            ))
+        })
+        .collect();
+    if days.is_empty() {
+        return Err(unexpected_open_meteo());
+    }
+    let temp = celsius(temp);
+    Ok(Weather {
+        place,
+        now: Now {
+            temp,
+            feels: number(&c["apparent_temperature"]).map_or(temp, celsius),
+            kind: Kind::of_wmo(wmo(&c["weather_code"])),
+            night: number(&c["is_day"]) == Some(0.0),
+            wind: number(&c["wind_speed_10m"]).map_or(0, |n| n.clamp(0.0, 250.0).round() as u8),
+            wind_dir: number(&c["wind_direction_10m"])
+                .map_or(String::new(), |d| compass(d).to_string()),
+            humidity: percent(&c["relative_humidity_2m"]),
+        },
+        days,
+    })
+}
+
+/// Code WMO d'un relevé d'Open-Meteo ; absent : temps couvert (3).
+fn wmo(v: &Value) -> u8 {
+    number(v).map_or(3, |n| n.clamp(0.0, 255.0).round() as u8)
 }
 
 /// Nombre de la réponse (wttr.in l'écrit en texte : « 7 »).
@@ -424,20 +738,25 @@ fn day(d: &Value) -> Option<Day> {
         .flatten()
         .filter_map(hour)
         .collect();
-    // Temps du jour : midi, sinon un relevé de la journée, sinon le premier.
+    Some(day_of(d["date"].as_str().unwrap_or(""), min, max, hours))
+}
+
+/// Jour de ses relevés : son temps est celui de midi, sinon d'un relevé de la
+/// journée, sinon du premier ; sa pluie, la plus probable.
+fn day_of(date: &str, min: f64, max: f64, hours: Vec<Hour>) -> Day {
     let noon = hours
         .iter()
         .find(|h| h.hour == 12)
         .or_else(|| hours.iter().find(|h| (9..=15).contains(&h.hour)))
         .or_else(|| hours.first());
-    Some(Day {
-        date: d["date"].as_str().unwrap_or("").to_string(),
+    Day {
+        date: date.to_string(),
         min: celsius(min),
         max: celsius(max),
         kind: noon.map_or(Kind::Overcast, |h| h.kind),
         rain: hours.iter().map(|h| h.rain).max().unwrap_or(0),
         hours,
-    })
+    }
 }
 
 /// Bulletin lu dans la réponse JSON de wttr.in (`?format=j1`).
@@ -610,6 +929,120 @@ mod tests {
         // Sans midi : un relevé de la journée.
         assert!(matches!(w.days[1].kind, Kind::Showers));
         assert_eq!((w.days[1].min, w.days[1].rain), (0, 43));
+    }
+
+    /// Réponse de la prévision d'Open-Meteo : deux jours, des relevés d'heure
+    /// en heure (seuls ceux de trois en trois comptent), la nuit par `is_day`.
+    fn reponse_open_meteo() -> Value {
+        let mut time = vec![];
+        let (mut temp, mut code, mut rain, mut day) = (vec![], vec![], vec![], vec![]);
+        for (date, base) in [("2026-12-01", 5.0), ("2026-12-02", 2.0)] {
+            for h in 0..24 {
+                time.push(format!("{date}T{h:02}:00"));
+                temp.push(json!(base + h as f64 / 4.0));
+                code.push(json!(if h == 12 { 61 } else { 3 }));
+                rain.push(json!(h * 2));
+                day.push(json!(if (8..18).contains(&h) { 1 } else { 0 }));
+            }
+        }
+        json!({
+            "current": {
+                "temperature_2m": 7.0, "apparent_temperature": 4.5,
+                "relative_humidity_2m": 89, "weather_code": 3,
+                "wind_speed_10m": 8.7, "wind_direction_10m": 173, "is_day": 0,
+            },
+            "hourly": {
+                "time": time, "temperature_2m": temp, "weather_code": code,
+                "precipitation_probability": rain, "is_day": day,
+            },
+            "daily": {
+                "time": ["2026-12-01", "2026-12-02"],
+                "temperature_2m_min": [4.6, -0.4], "temperature_2m_max": [9.4, 7.0],
+            },
+        })
+    }
+
+    #[test]
+    fn bulletin_open_meteo() {
+        let w =
+            parse_open_meteo(&reponse_open_meteo().to_string(), "Paris, France".into()).unwrap();
+        assert_eq!(w.place, "Paris, France");
+        let n = &w.now;
+        assert_eq!((n.temp, n.feels, n.wind, n.humidity), (7, 5, 9, 89));
+        assert!(matches!(n.kind, Kind::Overcast) && n.night);
+        assert_eq!(n.wind_dir, "S");
+        assert_eq!(w.days.len(), 2);
+        let d = &w.days[0];
+        assert_eq!((d.date.as_str(), d.min, d.max), ("2026-12-01", 5, 9));
+        // Huit relevés, de 0 h à 21 h ; le temps du jour est celui de midi.
+        let hours: Vec<u8> = d.hours.iter().map(|h| h.hour).collect();
+        assert_eq!(hours, [0, 3, 6, 9, 12, 15, 18, 21]);
+        assert!(matches!(d.kind, Kind::Rain));
+        assert_eq!(d.rain, 42);
+        assert!(d.hours[0].night && !d.hours[3].night && d.hours[6].night);
+        assert_eq!((d.hours[1].temp, w.days[1].min), (6, 0));
+        // Réponse sans le moment : une erreur, pas un bulletin vide.
+        assert!(parse_open_meteo("{}", String::new()).is_err());
+    }
+
+    #[test]
+    fn lieu_open_meteo() {
+        assert_eq!(coords("45.76,4.83"), Some((45.76, 4.83)));
+        assert_eq!(coords(" -33.9 , 151.2 "), Some((-33.9, 151.2)));
+        assert_eq!(coords("Paris, France"), None);
+        assert_eq!(coords("95,4"), None);
+        assert!(geocode_url("Paris, France").contains("name=Paris&"));
+        assert!(geocode_url("Saint-Étienne").contains("name=Saint-%C3%89tienne&"));
+        let r = json!({"results": [
+            {"name": "Paris", "latitude": 48.85, "longitude": 2.35,
+             "country": "France", "country_code": "FR", "admin1": "Île-de-France"},
+            {"name": "Paris", "latitude": 33.66, "longitude": -95.56,
+             "country": "États-Unis", "country_code": "US", "admin1": "Texas"},
+        ]})
+        .to_string();
+        // Sans précision : le premier ; sinon celui qu'elle désigne.
+        let p = pick_place(&r, "Paris").unwrap();
+        assert_eq!((p.lat, p.label.as_str()), (48.85, "Paris, France"));
+        assert_eq!(pick_place(&r, "Paris, Texas").unwrap().lat, 33.66);
+        assert_eq!(pick_place(&r, "Paris, us").unwrap().lat, 33.66);
+        assert_eq!(pick_place(&r, "Paris, Ailleurs").unwrap().lat, 48.85);
+        assert_eq!(
+            pick_place(r#"{"generationtime_ms": 0.1}"#, "Nullepart"),
+            Err(OpenMeteoError::NotFound)
+        );
+    }
+
+    #[test]
+    fn codes_et_compas_open_meteo() {
+        assert!(matches!(Kind::of_wmo(0), Kind::Clear));
+        assert!(matches!(Kind::of_wmo(2), Kind::FewClouds));
+        assert!(matches!(Kind::of_wmo(45), Kind::Fog));
+        assert!(matches!(Kind::of_wmo(65), Kind::HeavyRain));
+        assert!(matches!(Kind::of_wmo(75), Kind::HeavySnow));
+        assert!(matches!(Kind::of_wmo(95), Kind::Storm));
+        assert!(matches!(Kind::of_wmo(200), Kind::Overcast));
+        assert_eq!(compass(0.0), "N");
+        assert_eq!(compass(350.0), "N");
+        assert_eq!(compass(337.0), "NNW");
+        assert_eq!(compass(173.0), "S");
+        assert_eq!(compass(225.0), "SW");
+        assert_eq!(compass(-90.0), "W");
+    }
+
+    /// Lecture réelle d'Open-Meteo (réseau) : `cargo test --lib -- --ignored meteo`.
+    #[test]
+    #[ignore = "appelle Open-Meteo (réseau)"]
+    fn lecture_open_meteo() {
+        let w = open_meteo("Paris, France").unwrap();
+        assert!(w.place.starts_with("Paris"), "{}", w.place);
+        assert!(w.days.len() >= 3 && w.days.iter().all(|d| d.hours.len() == 8));
+        assert!(!w.now.wind_dir.is_empty());
+        let c = open_meteo("45.76,4.83").unwrap();
+        assert_eq!(c.place, "45.76,4.83");
+        assert_eq!(
+            open_meteo("Zzqxvillenulle").map(|_| ()),
+            Err(OpenMeteoError::NotFound)
+        );
     }
 
     #[test]

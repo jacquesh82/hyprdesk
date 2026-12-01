@@ -4375,7 +4375,7 @@
 "Modules de la bande" = "Strip modules"
 "Pont appairé : {ip}" = "Bridge paired: {ip}"
 "Plateformes vidéo" = "Video platforms"
-# Panorama : tuile Météo (wttr.in) et son réglage, la ville.
+# Panorama : tuile Météo (wttr.in, Open-Meteo en secours) et son réglage, la ville.
 # Temps : libellés de `panorama::modules::meteo::Kind`.
 "Nuit claire" = "Clear night"
 "Ensoleillé" = "Sunny"
@@ -4404,13 +4404,17 @@
 "Humidité {n} %" = "Humidity {n} %"
 "Météo indisponible" = "Weather unavailable"
 "Réglez la ville dans Réglages → Plugins → Modules ; toucher la tuile pour réessayer." = "Set the city in Settings → Plugins → Modules; tap the tile to try again."
-"La ville telle que wttr.in la cherche : un nom, un code postal, des coordonnées (« 45.76,4.83 »). Vide : la position déduite de l'adresse IP. Le bulletin vient de wttr.in, sans compte ni clé ; la tuile le relit toutes les quinze minutes, ou d'un appui." = "The city as wttr.in looks it up: a name, a postcode, coordinates (“45.76,4.83”). Empty: the location worked out from the IP address. The forecast comes from wttr.in, with no account or key; the tile reads it again every fifteen minutes, or on a tap."
+"La ville : un nom (« Paris, France »), un code postal, des coordonnées (« 45.76,4.83 »). Vide : la position déduite de l'adresse IP. Le bulletin vient de wttr.in, ou d'Open-Meteo quand wttr.in ne répond pas (avec une ville réglée), sans compte ni clé ; la tuile le relit toutes les quinze minutes, ou d'un appui." = "The city: a name (“Paris, France”), a postcode, coordinates (“45.76,4.83”). Empty: the location worked out from the IP address. The forecast comes from wttr.in, or from Open-Meteo when wttr.in does not answer (with a city set), with no account or key; the tile reads it again every fifteen minutes, or on a tap."
 "Paris" = "Paris"
 "{place} — {temp}°, {label}" = "{place} — {temp}°, {label}"
 "wttr.in injoignable" = "wttr.in unreachable"
 "wttr.in n'a pas trouvé votre position (adresse IP)." = "wttr.in could not find your location (IP address)."
 "Lieu introuvable : wttr.in ne connaît pas « {city} »." = "Location not found: wttr.in does not know “{city}”."
 "réponse inattendue de wttr.in" = "unexpected reply from wttr.in"
+"{error} — réglez une ville : Open-Meteo prendra le relais." = "{error} — set a city: Open-Meteo will take over."
+"lieu introuvable : « {city} »" = "location not found: “{city}”"
+"Open-Meteo injoignable" = "Open-Meteo unreachable"
+"réponse inattendue d'Open-Meteo" = "unexpected reply from Open-Meteo"
 
 # Panorama : voile autour de la vidéo pendant la lecture (MLG-191).
 "Pendant la lecture" = "While playing"

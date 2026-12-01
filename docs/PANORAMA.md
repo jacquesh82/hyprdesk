@@ -25,7 +25,7 @@ ajoute ou retire un module) :
 | Terminal | `terminal` | Ouvre une fenêtre HyprTerm dans la zone d'accueil du côte à côte |
 | Lumières | `hue` | Pont Philips Hue local : pièces, lampes, curseurs, « Tout éteindre » |
 | LYRA vocale | `voice` | Micro de LYRA : ouvrir, couper, dernière phrase entendue |
-| Météo | `meteo` | Le temps qu'il fait, les heures à venir et les jours suivants (wttr.in) |
+| Météo | `meteo` | Le temps qu'il fait, les heures à venir et les jours suivants (wttr.in, Open-Meteo en secours) |
 | Musique | `media` | Lecture en cours (MPRIS) |
 | Plateformes vidéo | `playlist` | Services du lecteur |
 | Horloge, Calendrier, Système | `clock`, `calendar`, `system` | Widgets du Panorama |
@@ -47,8 +47,12 @@ température, lieu), la ligne ressentie · vent · humidité, puis les heures à
 venir et les jours suivants — de ce qui tient : la rangée des heures cède
 avant celle des jours. Le bulletin vient de [wttr.in](https://wttr.in)
 (JSON, sans compte ni clé), pour la ville réglée sur le Panorama (appui long
-sur la tuile) ou dans Réglages → Plugins → Modules — un nom, un code postal,
-des coordonnées (`45.76,4.83`) ; vide : la position déduite de l'adresse IP. Il
+sur la tuile) ou dans Réglages → Plugins → Modules — un nom (`Paris, France`),
+un code postal, des coordonnées (`45.76,4.83`) ; vide : la position déduite de
+l'adresse IP. Quand wttr.in ne répond pas (sa source tombe parfois : « HTTP
+500 »), [Open-Meteo](https://open-meteo.com) prend le relais, lui aussi sans
+compte ni clé — pour une ville réglée seulement : il ne déduit pas la position
+de l'adresse IP. Le bulletin
 se relit toutes les quinze minutes tant que la tuile est à l'écran, ou d'un
 appui sur elle. Les relevés des heures se placent d'après l'heure de la
 machine : celle du lieu par défaut ; pour un lieu lointain, la rangée part d'un

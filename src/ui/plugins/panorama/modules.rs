@@ -264,10 +264,10 @@ impl App {
         let city = meteo::city(&self.cfg);
         col = col.push(self.section("Météo")).push(
             text(
-                "La ville telle que wttr.in la cherche : un nom, un code postal, des coordonnées \
+                "La ville : un nom (« Paris, France »), un code postal, des coordonnées \
                  (« 45.76,4.83 »). Vide : la position déduite de l'adresse IP. Le bulletin vient \
-                 de wttr.in, sans compte ni clé ; la tuile le relit toutes les quinze minutes, \
-                 ou d'un appui.",
+                 de wttr.in, ou d'Open-Meteo quand wttr.in ne répond pas (avec une ville réglée), \
+                 sans compte ni clé ; la tuile le relit toutes les quinze minutes, ou d'un appui.",
             )
             .font(self.font)
             .size(crate::ui::tokens::ts(12.0))
