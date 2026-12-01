@@ -323,7 +323,12 @@ refusent. Pendant un partage, le module « Partage d'écran » du plugin Barre
 à l'accent et ce qui est partagé ; caché sinon. Il n'arrête pas le partage :
 xdph ne prévient ni le portail ni l'application d'une fermeture venue de
 dehors, l'arrêt reste à l'application. Ligne « Partage d'écran (choix de
-l'écran ou de la fenêtre) » de « Services freedesktop ».
+l'écran ou de la fenêtre) » de « Services freedesktop ». Son voisin « Caméra
+et micro » (`assets/widgets/integres/privacy.lua`, `hd.media_in_use()`,
+MLG-485) montre la caméra, sinon le micro, tant qu'un programme s'en sert :
+le relevé du cœur (`src/media_use.rs`) lit les flux de PipeWire (`pw-dump`)
+et les programmes qui ouvrent `/dev/video*` ou une capture ALSA eux-mêmes,
+portail ou non ; caché sinon, son menu nomme les programmes.
 
 **Raccourcis globaux des applications** (cœur, portail GlobalShortcuts ; pas
 un plugin, MLG-431) : le socle `hyprdesk-portal` sert
@@ -367,8 +372,9 @@ déclaré dans `hyprdesk.portal` et confié à hyprdesk avec gtk en repli
 (`hyprdesk;gtk` ; une ligne déjà présente est un choix et reste). CUPS est lu
 par un service du cœur partagé (`src/cups.rs` : `lpstat` en `LC_ALL=C`,
 attributs IPP des files et des travaux par `ipptool`, que la page
-« Imprimantes et scanners » lira aussi) et écrit par `lp` seul : jamais
-`lpadmin` ni `lpoptions`. `PreparePrint` ouvre la boîte d'impression
+« Imprimantes et scanners » lit aussi) ; la boîte d'impression n'écrit que
+par `lp` : jamais `lpadmin` ni `lpoptions`, gestes réservés à la page
+Imprimantes et scanners (`src/printers.rs`, MLG-488). `PreparePrint` ouvre la boîte d'impression
 (`src/portal_impression_carte.rs`, vraie fenêtre de dialogue rattachée à
 l'application) : imprimante et son état dit en clair, pages (toutes, page
 actuelle, sélection, plage « 1-3, 5 »), copies et assemblage, recto verso et
@@ -428,8 +434,8 @@ disque à l'initiale sans avatar), le nom complet et l'identifiant ;
 passée à une application isolée par le portail de documents du frontend) ;
 « Refuser », Échap ou la fenêtre fermée rendent 1 ; Entrée ne partage pas.
 Le compte est lu par le service du cœur `src/compte.rs`, que l'écran de
-verrouillage reprend et que la page « Utilisateurs et groupes » reprendra
-(MLG-438) : AccountsService (`RealName`, `IconFile`) seulement s'il tourne
+verrouillage reprend et que la page « Utilisateurs et groupes » reprend
+(`src/users.rs`, MLG-486) : AccountsService (`RealName`, `IconFile`) seulement s'il tourne
 déjà (jamais démarré pour lire un nom), sinon passwd (champ GECOS) ;
 l'avatar d'AccountsService, sinon `/var/lib/AccountsService/icons/<id>`,
 `~/.face`, `~/.face.icon`, s'il est une image montrable (PNG, JPEG, GIF,
@@ -737,6 +743,7 @@ Clés par paquet :
 | `desktop` | `show_on`, `mode`, `glass_opacity`, `icon_scope`, `icon_double_click`, `float_launched`, `focus`, `font`, `font_size` |
 | `keys` | `suspend_binds`, `keys.toggle`, `keys.launcher`, `keys.hide`, `keys.settings`, `keys.lock`, `keys.leave`, `keys.switch`, `keys.search`, `keys.overview`, `keys.focus_bar`, `keys.focus_dock`, `keys.focus_notifications`, `keys.focus_settings`, `keys.force_quit`, `keys.files`, `keys.custom.<combinaison>`, `keys.keyboard_access`, `keys.take`, `keys.media`, `keys.essentials`, `keys.essentials_off` |
 | `input` | `keyboard_access` |
+| `accessibility` | `screen_reader` |
 | `icons` | `grid.icon_size`, `grid.cell`, `icon_theme` |
 | `dock` | `running_apps`, `launcher_group` |
 | `launcher` | `apps_style`, `apps_suggestions`, `apps_categories`, `apps_unified`, `launcher.<forme>` |
@@ -775,13 +782,9 @@ au-dessus de la page.
 Les volets des Réglages Système de macOS sans contenu encore figurent dans la
 navigation à leur place, annoncés « à venir » (corps commun
 `plugins::a_venir` : bandeau « Ce volet arrive dans une version future de
-hyprdesk » et la liste de ce que le volet couvrira) : `screentime` Temps
-d'écran (dans Énergie et notifications), `accessibility`
-Accessibilité, `privacy` Confidentialité et sécurité, `screensaver`
-Économiseur d'écran (dans Écrans et fond d'écran), `users` Utilisateurs et
-groupes et `accounts` Comptes Internet (dans Verrouillage et comptes),
-`printers` Imprimantes et scanners. Chacun se remplira dans une version
-future : le module du paquet remplace l'appel `a_venir` par sa vraie page.
+hyprdesk » et la liste de ce que le volet couvrira) : `screensaver`
+Économiseur d'écran (dans Écrans et fond d'écran). Il se remplira dans une
+version future : le module du paquet remplace l'appel `a_venir` par sa vraie page.
 
 « Configuration avancée » (au pied de la navigation du tiroir, une fois pour tous les paquets ; clé `advanced_settings`) : cochée,
 tout est affiché ; décochée, l'essentiel. Sont alors masqués les paquets de
@@ -868,6 +871,12 @@ chaque clé CLI pointe vers un paquet existant.
 | `plugins` | Plugins | état et activation des paquets, plugins Lua : actifs, tiers, ajout, retrait | `widgets/plugins.rs` |
 | `about` | À propos | version, système, Hyprland, LYRA, fichiers de configuration, dépendances, thème SmartUI ; copie pour un rapport de bogue | `doctor.rs` |
 | `notifications` | Notifications | par application : l'autorisation d'afficher (interrupteur « Autoriser », coupé = révoquée) et le style de remise (bannières, alertes, aucune) ; effacement de l'historique, à confirmation. La page relit l'état gardé à chaque ouverture et écrit dans le fichier des autorisations, celui que lit la réception | `notifications.rs` (`Authorizations`, `Delivery`) |
+| `screentime` | Temps d'écran | temps du jour par heure et par application (nom et icône de l'entrée de bureau de l'`app_id`), la semaine, rappel de pause et limite du jour (notifications) ; enregistrement selon `remember-app-usage`, historique effaçable | `screentime.rs` (`Tracker`, inactivité `ext-idle-notify-v1`) |
+| `accessibility` | Accessibilité | lecteur d'écran (Orca supervisé, `screen_reader`), contraste, transparence, mouvement, taille du texte, loupe de Hyprland, pointeur, accès clavier ; portés aux applications par GSettings | `a11y/desktop.rs` |
+| `privacy` | Confidentialité et sécurité | permissions des portails par type (retirables), verrous Lockdown (caméra, micro, localisation), fichiers récents et corbeille automatique (spec Trash), état de sécurité (verrouillage, polkit, Secret Service, chiffrement, pare-feu, Secure Boot) | `privacy.rs`, `permission_store.rs` |
+| `users` | Utilisateurs et groupes | comptes de la machine par AccountsService (nom complet, avatar, administrateur, verrouillage, mot de passe haché par libxcrypt, création, suppression), sessions ouvertes par logind, groupes de `/etc/group` (appartenances, création, suppression par `gpasswd`, `groupadd`, `groupdel` sous pkexec) ; passwd en lecture sans AccountsService | `users.rs`, `compte.rs` |
+| `accounts` | Comptes Internet | Mindlog.ID : connexion OAuth 2.1 / OpenID Connect native à idp.mindlog.today (client public enregistré dynamiquement, PKCE S256, retour sur la boucle locale), identité par `userinfo`, jeton de rafraîchissement au Secret Service, vérification, déconnexion par révocation ; `mindlog_id::jeton()` sert un jeton d'accès valable aux modules | `mindlog_id.rs` |
+| `printers` | Imprimantes et scanners | files de CUPS (permanentes et découvertes), état en clair, encres (`marker-*` d'IPP), imprimante par défaut de l'utilisateur (`lpoptions -d`), page de test, travaux en attente et annulation ; ajout sans pilote en IPP Everywhere (recherche DNS-SD par `ippfind`, adresse à la main), retrait, suspension, reprise et allumage d'Avahi sous pkexec ; scanners de SANE (`scanimage -L`) et numérisation d'une page vers Images/Numérisations | `printers.rs`, `cups.rs` |
 | `storage` | Stockage | onglets Disques (tous les volumes, montés ou non, lus par `lsblk` ; monter, démonter, éjecter par `udisksctl` ; « Analyser » un volume monté), Occupation (répartition d'un dossier par type de fichiers, plus gros sous-dossiers où l'on descend, fil d'Ariane, ouvrir ou mettre à la corbeille) et Ménage (corbeille, vignettes, caches des applications un par un — dépôts Git écartés —, cache des paquets par `paccache` et journaux par `journalctl --vacuum-size`, ces deux-là par `pkexec` ; zones de compilation marquées `CACHEDIR.TAG` — cibles cargo, dont « Vider debug » qui garde `release`, écartées pendant une compilation (`.cargo-lock`) — ; agents de code : anciennes versions, conversations de plus de 30 jours et fichiers des sessions finies de Claude Code, Codex et Zcode) ; chaque geste qui efface se confirme d'un second clic | `volumes.rs`, `menage/` (`zones.rs`, `agents.rs`), `dirstats` |
 
 Le **domaine** (modèle, Lua, règles Hyprland, `monitors.lua`) ne dépend pas de

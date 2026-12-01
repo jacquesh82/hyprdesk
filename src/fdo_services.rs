@@ -146,7 +146,7 @@ pub fn program_name(cmdline: Option<&[u8]>, comm: Option<&str>) -> Option<String
 }
 
 /// Qui tient le nom `name` sur le bus `conn`.
-async fn bus_holder(dbus: Option<&zbus::fdo::DBusProxy<'_>>, name: &str) -> Holder {
+pub async fn bus_holder(dbus: Option<&zbus::fdo::DBusProxy<'_>>, name: &str) -> Holder {
     let Some(dbus) = dbus else {
         return Holder::Free;
     };

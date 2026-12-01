@@ -16,12 +16,15 @@ pub const CHEMIN: &str = "/org/freedesktop/impl/portal/PermissionStore";
 pub const INTERFACE: &str = "org.freedesktop.impl.portal.PermissionStore";
 
 /// Les entrées suivies : table, identifiant, libellé (clé de traduction).
-/// Celles qu'écrit xdg-desktop-portal 1.22 pour la caméra et la position ;
-/// le micro dans la même table que la caméra (ancien portail Device).
-pub const SUIVIES: [(&str, &str, &str); 3] = [
+/// Celles qu'écrit xdg-desktop-portal 1.22 pour la caméra, la position, la
+/// capture d'écran et le travail en arrière-plan ; le micro dans la même
+/// table que la caméra (ancien portail Device).
+pub const SUIVIES: [(&str, &str, &str); 5] = [
     ("devices", "camera", "Caméra"),
     ("devices", "microphone", "Micro"),
     ("location", "location", "Localisation"),
+    ("screenshot", "screenshot", "Capture d'écran"),
+    ("background", "background", "Arrière-plan"),
 ];
 
 /// Une permission d'une application.
@@ -306,7 +309,8 @@ mod tests {
     fn libellés_et_tri() {
         assert_eq!(libellé("devices", "camera"), "Caméra");
         assert_eq!(libellé("location", "location"), "Localisation");
-        assert_eq!(libellé("screenshot", "screenshot"), "screenshot/screenshot");
+        assert_eq!(libellé("screenshot", "screenshot"), "Capture d'écran");
+        assert_eq!(libellé("gamemode", "gamemode"), "gamemode/gamemode");
         let mut m = HashMap::new();
         m.insert("org.b".to_string(), vec!["yes".to_string()]);
         m.insert("org.a".to_string(), vec!["no".to_string()]);

@@ -240,7 +240,7 @@ pub const GROUPS: &[Group] = &[
         ids: &["input", "keys"],
     },
     // Imprimantes et scanners : dernier volet de la barre latérale de
-    // macOS ; le contenu est à venir.
+    // macOS (MLG-488).
     Group {
         label: "Imprimantes et scanners",
         ids: &["printers"],
@@ -257,14 +257,7 @@ pub const GROUPS: &[Group] = &[
 /// Quand un volet se remplit, il sort de cette liste en même temps que son
 /// module écrit sa vraie page (le test `paquets_a_venir` verrouille la
 /// liste).
-pub const A_VENIR: &[&str] = &[
-    "screentime",
-    "accessibility",
-    "privacy",
-    "users",
-    "accounts",
-    "printers",
-];
+pub const A_VENIR: &[&str] = &[];
 
 /// Paquets affichés seulement en configuration avancée.
 pub const ADVANCED_ONLY: &[&str] = &["share"];
@@ -762,6 +755,12 @@ pub enum PluginMsg {
     Panorama(panorama::Msg),
     Storage(storage::Msg),
     Language(language::Msg),
+    Accessibility(accessibility::Msg),
+    Privacy(privacy::Msg),
+    ScreenTime(screentime::Msg),
+    Users(users::Msg),
+    Accounts(accounts::Msg),
+    Printers(printers::Msg),
 }
 
 pub(in crate::ui) fn update(app: &mut App, m: PluginMsg) -> Task<Msg> {
@@ -793,6 +792,12 @@ pub(in crate::ui) fn update(app: &mut App, m: PluginMsg) -> Task<Msg> {
         PluginMsg::DateTime(m) => app.datetime_update(m),
         PluginMsg::Notifications(m) => app.notifications_update(m),
         PluginMsg::Focus(m) => app.focus_update(m),
+        PluginMsg::Accessibility(m) => app.accessibility_update(m),
+        PluginMsg::Privacy(m) => app.privacy_update(m),
+        PluginMsg::ScreenTime(m) => app.screentime_update(m),
+        PluginMsg::Users(m) => app.users_update(m),
+        PluginMsg::Accounts(m) => app.accounts_update(m),
+        PluginMsg::Printers(m) => app.printers_update(m),
         PluginMsg::Input(m) => app.input_update(m),
         PluginMsg::Autostart(m) => app.autostart_update(m),
         PluginMsg::HyprConfig(m) => app.hyprconfig_update(m),
@@ -841,6 +846,9 @@ pub(in crate::ui) fn view<'a>(app: &'a App, p: &'a Panel, id: &str) -> Element<'
 /// de macOS sans contenu encore — un bandeau qui le dit, puis ce que le
 /// paquet couvrira. Chacun se remplit dans une version future : le module du
 /// paquet remplace simplement l'appel par sa vraie page.
+// Depuis MLG-489, plus aucun volet n'est annoncé (`A_VENIR` vide) : le
+// gabarit reste pour le prochain.
+#[allow(dead_code)]
 pub(in crate::ui) fn a_venir<'a>(app: &'a App, points: &'a [&'static str]) -> Element<'a, Msg> {
     let dim = app.ink().dim;
     let mut col = iced::widget::column![
@@ -957,6 +965,12 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
         "language" => language::load(),
         "notifications" => notifications::load(app),
         "focus" => focus::load(app),
+        "accessibility" => accessibility::load(),
+        "privacy" => privacy::load(),
+        "screentime" => screentime::load_for(app),
+        "users" => users::load(),
+        "accounts" => accounts::load(),
+        "printers" => printers::load(),
         "input" => input::load(),
         "autostart" => autostart::load(app.config_path.clone()),
         "hyprconfig" => Task::batch([hyprconfig::load(app), hyprconfig::load_hyprpm(app)]),
@@ -1278,9 +1292,20 @@ mod tests {
                 "{id} : un volet à venir n'a pas d'onglet"
             );
         }
-        assert_eq!(A_VENIR.len(), 6);
+        assert_eq!(A_VENIR.len(), 0);
         // Volets remplis : sortis de la liste (gris sinon dans la navigation).
-        for id in ["storage", "language", "focus", "screensaver"] {
+        for id in [
+            "storage",
+            "language",
+            "focus",
+            "screentime",
+            "accessibility",
+            "privacy",
+            "users",
+            "accounts",
+            "printers",
+            "screensaver",
+        ] {
             assert!(!A_VENIR.contains(&id), "{id} : rempli, pas à venir");
         }
     }

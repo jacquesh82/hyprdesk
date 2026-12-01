@@ -1,15 +1,16 @@
 //! CUPS (MLG-425) : la lecture des imprimantes et l'envoi des travaux, pour
 //! toutes les surfaces de hyprdesk qui en parlent — la boîte d'impression du
 //! portail (`portal_impression`), la ligne « Impression » de doctor, et la
-//! page de Réglages « Imprimantes et scanners » (MLG-438). Un seul module lit
-//! CUPS, dans le cœur : la page, quand elle sera remplie, le lira par ici.
+//! page de Réglages « Imprimantes et scanners » (MLG-488, `crate::printers`).
+//! Un seul module lit CUPS, dans le cœur.
 //!
 //! Sans crate : les outils de CUPS, en commande. `lpstat` pour l'ordonnanceur
 //! et les files, `ipptool` pour les attributs IPP d'une file (formats en noms
 //! PWG, recto verso, couleur, état) et d'un travail, `lp` pour l'envoi. Les
-//! sorties sont lues en `LC_ALL=C` (lpstat est traduit). hyprdesk ne modifie
-//! jamais une file ni le défaut de l'utilisateur : ni `lpadmin`, ni
-//! `lpoptions` (qui, avec `-d`, écrit `~/.cups/lpoptions`).
+//! sorties sont lues en `LC_ALL=C` (lpstat est traduit). La boîte
+//! d'impression ne modifie jamais une file ni le défaut de l'utilisateur ;
+//! ces gestes (`lpadmin`, `lpoptions -d`) sont ceux de la page Imprimantes et
+//! scanners, à la demande de l'utilisateur (`crate::printers`).
 //!
 //! Les fonctions de lecture (`lire_…`, `format_pwg`, `travail_de_lp`…) sont
 //! pures et testées ; seules [`lire`], [`état_du_travail`] et [`envoyer`]
@@ -88,6 +89,57 @@ pub fn lire_files(sortie: &str) -> Vec<String> {
         }
     }
     v
+}
+
+/// `lpstat -p` : les files installées (`printer NOM is idle. …`), sans les
+/// imprimantes découvertes sur le réseau que CUPS sert sans installation.
+pub fn lire_permanentes(sortie: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for l in sortie.lines() {
+        if let Some(r) = l.strip_prefix("printer ")
+            && let Some(n) = r.split_whitespace().next()
+            && !v.iter().any(|x| x == n)
+        {
+            v.push(n.to_string());
+        }
+    }
+    v
+}
+
+/// Un travail en attente (`lpstat -o`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Travail {
+    /// L'identifiant de CUPS (`HP-Tango-12`), celui de `cancel`.
+    pub id: String,
+    pub file: String,
+    pub propriétaire: String,
+    pub octets: u64,
+    /// La date telle que CUPS l'écrit.
+    pub date: String,
+}
+
+/// `lpstat -o` (en `LC_ALL=C`) : `HP-Tango-12  jacques  1024  Mon Dec  1
+/// 10:00:00 2026`. La file est l'identifiant sans son numéro final.
+pub fn lire_travaux(sortie: &str) -> Vec<Travail> {
+    sortie
+        .lines()
+        .filter_map(|l| {
+            let mut m = l.split_whitespace();
+            let id = m.next()?;
+            let propriétaire = m.next()?.to_string();
+            let octets = m.next()?.parse().ok()?;
+            let date = m.collect::<Vec<_>>().join(" ");
+            let (file, n) = id.rsplit_once('-')?;
+            n.parse::<u32>().ok()?;
+            Some(Travail {
+                id: id.to_string(),
+                file: file.to_string(),
+                propriétaire,
+                octets,
+                date,
+            })
+        })
+        .collect()
 }
 
 /// `lpstat -d` : la file par défaut (`system default destination: X`).
@@ -325,6 +377,47 @@ pub struct Imprimante {
     pub copies_max: u32,
     /// `number-up-supported` (1 au moins).
     pub par_feuille: Vec<u32>,
+    /// Les consommables (`marker-names`, `marker-levels`, `marker-colors`) :
+    /// Réglages → Imprimantes et scanners (MLG-488).
+    pub encres: Vec<Encre>,
+    /// L'adresse de l'appareil (`device-uri`), vide si CUPS ne la dit pas.
+    pub adresse: String,
+}
+
+/// Un consommable d'une imprimante (cartouche, toner).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Encre {
+    pub nom: String,
+    /// Le niveau en %, `None` s'il est inconnu (niveaux négatifs d'IPP).
+    pub niveau: Option<u8>,
+    /// La couleur (`#RRGGBB`, la première d'un consommable à plusieurs
+    /// couleurs), `None` sans.
+    pub couleur: Option<String>,
+}
+
+/// Les consommables lus dans les attributs `marker-*`, dans leur ordre.
+pub fn lire_encres(attrs: &HashMap<String, (String, String)>) -> Vec<Encre> {
+    let noms = valeurs(attrs, "marker-names");
+    let niveaux = valeurs(attrs, "marker-levels");
+    let couleurs = valeurs(attrs, "marker-colors");
+    noms.iter()
+        .enumerate()
+        .map(|(i, n)| Encre {
+            nom: n.clone(),
+            niveau: niveaux
+                .get(i)
+                .and_then(|v| v.parse::<i32>().ok())
+                .filter(|v| *v >= 0)
+                .map(|v| v.min(100) as u8),
+            couleur: couleurs.get(i).and_then(|c| {
+                let c = c.trim();
+                (c.starts_with('#')
+                    && c.len() >= 7
+                    && c[1..7].chars().all(|x| x.is_ascii_hexdigit()))
+                .then(|| c[..7].to_string())
+            }),
+        })
+        .collect()
 }
 
 impl Imprimante {
@@ -400,6 +493,8 @@ pub fn lire_imprimante(nom: &str, attrs: &HashMap<String, (String, String)>) -> 
         couleur_défaut,
         copies_max,
         par_feuille,
+        encres: lire_encres(attrs),
+        adresse: valeur(attrs, "device-uri").unwrap_or_default(),
     }
 }
 
@@ -567,7 +662,7 @@ pub const TEST_FILE: &str = r#"{
   ATTR charset attributes-charset utf-8
   ATTR naturalLanguage attributes-natural-language en
   ATTR uri printer-uri $uri
-  ATTR keyword requested-attributes printer-name,printer-info,printer-location,printer-make-and-model,printer-state,printer-state-reasons,printer-state-message,printer-is-accepting-jobs,media-supported,media-default,media-col-default,sides-supported,sides-default,print-color-mode-supported,print-color-mode-default,copies-supported,number-up-supported,orientation-requested-supported,page-ranges-supported
+  ATTR keyword requested-attributes printer-name,printer-info,printer-location,printer-make-and-model,printer-state,printer-state-reasons,printer-state-message,printer-is-accepting-jobs,media-supported,media-default,media-col-default,sides-supported,sides-default,print-color-mode-supported,print-color-mode-default,copies-supported,number-up-supported,orientation-requested-supported,page-ranges-supported,marker-names,marker-levels,marker-colors,device-uri
   STATUS successful-ok
 }
 "#;
@@ -746,6 +841,26 @@ pub fn lire() -> Cups {
     }
 }
 
+/// Les files installées (`lpstat -p`).
+pub fn permanentes() -> Vec<String> {
+    sortie(LPSTAT, &["-p"], DÉLAI)
+        .map(|s| lire_permanentes(&s))
+        .unwrap_or_default()
+}
+
+/// Les travaux en attente de toutes les files (`lpstat -o`).
+pub fn travaux() -> Vec<Travail> {
+    sortie(LPSTAT, &["-o"], DÉLAI)
+        .map(|s| lire_travaux(&s))
+        .unwrap_or_default()
+}
+
+/// Lance un outil de CUPS en `LC_ALL=C` et rend sa sortie (gestes de
+/// l'utilisateur : `lp`, `cancel`, `lpoptions`).
+pub fn commande(prog: &str, args: &[&str]) -> Result<String, String> {
+    sortie(prog, args, Duration::from_secs(15))
+}
+
 /// L'état du travail `n` de la file `file`.
 pub fn état_du_travail(file: &str, n: u32) -> Result<(ÉtatTravail, Vec<String>, String), String> {
     let test = fichier_de_test("travail.test", TEST_TRAVAIL)?;
@@ -778,6 +893,53 @@ pub fn envoyer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encres_files_et_travaux() {
+        let mut a = HashMap::new();
+        a.insert(
+            "marker-names".to_string(),
+            (
+                "1setOf nameWithoutLanguage".to_string(),
+                "Black Cartridge,Tri-color Cartridge,Waste".to_string(),
+            ),
+        );
+        a.insert(
+            "marker-levels".to_string(),
+            ("1setOf integer".to_string(), "60,-1,140".to_string()),
+        );
+        a.insert(
+            "marker-colors".to_string(),
+            (
+                "1setOf nameWithoutLanguage".to_string(),
+                "#000000,#00FFFF#FF00FF#FFFF00,none".to_string(),
+            ),
+        );
+        let e = lire_encres(&a);
+        assert_eq!(e.len(), 3);
+        assert_eq!(
+            (e[0].niveau, e[0].couleur.as_deref()),
+            (Some(60), Some("#000000"))
+        );
+        assert_eq!(
+            (e[1].niveau, e[1].couleur.as_deref()),
+            (None, Some("#00FFFF"))
+        );
+        assert_eq!((e[2].niveau, e[2].couleur.as_deref()), (Some(100), None));
+        assert!(lire_encres(&HashMap::new()).is_empty());
+        assert_eq!(
+            lire_permanentes(
+                "printer HP-Tango is idle.  enabled since Sun\nprinter Salon disabled since x -\n\treason\n"
+            ),
+            ["HP-Tango", "Salon"]
+        );
+        let t = lire_travaux(
+            "HP-Tango-12             jacques           1024   Mon 01 Dec 2026 10:00:00 AM CET\nbad line\n",
+        );
+        assert_eq!(t.len(), 1);
+        assert_eq!((t[0].file.as_str(), t[0].octets), ("HP-Tango", 1024));
+        assert_eq!(t[0].id, "HP-Tango-12");
+    }
 
     /// Sortie réelle d'`ipptool -tv` pour la file du poste (relevé
     /// 2026-11-29, formats raccourcis).

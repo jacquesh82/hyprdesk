@@ -1636,6 +1636,7 @@ name = "hyprdesk"
 version = "0.3.1"
 dependencies = [
  "anyhow",
+ "base64",
  "chrono",
  "flate2",
  "freedesktop-icons",
@@ -1656,6 +1657,7 @@ dependencies = [
  "libc",
  "mlua",
  "notify",
+ "percent-encoding",
  "pure-rust-locales",
  "qrcode",
  "rand",
@@ -1675,6 +1677,7 @@ dependencies = [
  "tracing-subscriber",
  "trash",
  "wayland-client",
+ "wayland-protocols",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "zbus",

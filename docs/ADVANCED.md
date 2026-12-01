@@ -299,6 +299,9 @@ already holds it, so your existing setup stays in charge.
 | Lock screen | native (`ext-session-lock-v1`, PAM, optional fprintd) | — |
 | Idle | orchestrates **hypridle** (`idle_manage`): hyprdesk writes its config and supervises it | a hand-configured hypridle stays in charge |
 | Clipboard history | orchestrates **cliphist** (`wl-paste --watch cliphist store`) | an existing watcher is left alone |
+| Screen reader | orchestrates **Orca** (`screen_reader`, `orca --replace`, supervised); accessibility settings carried to applications through GSettings (`high-contrast`, `enable-animations`, `text-scaling-factor`, `screen-reader-enabled`, `toolkit-accessibility`) | an Orca started by hand stays while `screen_reader` is off |
+| Screen time | native: active window's `app_id`, inactivity from `ext-idle-notify-v1`, reminders through `org.freedesktop.Notifications`; follows `remember-app-usage` | — |
+| Trash clean-up | native, per the Trash spec, when `org.gnome.desktop.privacy remove-old-trash-files` is set (what gsd-housekeeping does under GNOME) | — |
 | Night light | drives **hyprsunset** over IPC | gives way to wlsunset |
 | Screenshots / recording | orchestrates **hyprshot**, **wf-recorder**, **slurp** | — |
 | Brightness | sysfs + logind `SetBrightness` (no root); external screens over DDC/CI (`ddcutil`) | — |

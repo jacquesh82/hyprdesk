@@ -116,6 +116,10 @@ pub const BUNDLED: &[(&str, &str)] = &[
         "remotedesktop",
         include_str!("../../assets/widgets/integres/remotedesktop.lua"),
     ),
+    (
+        "privacy",
+        include_str!("../../assets/widgets/integres/privacy.lua"),
+    ),
 ];
 
 /// Source d'un plugin : un fichier, ou un plugin livré.

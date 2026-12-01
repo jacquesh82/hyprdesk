@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 244] = [
+const SCENES: [&str; 252] = [
     "desktop",
     "typography",
     "icons",
@@ -346,6 +346,21 @@ const SCENES: [&str; 244] = [
     // Paquet « Concentration » (MLG-479) : Travail en service, ses réglages
     // ouverts, une application qui demande le silence.
     "reglages-concentration",
+    // Temps d'écran, Accessibilité, Confidentialité et sécurité (MLG-482 à
+    // MLG-484) : une journée d'exemple, Orca installé, des permissions.
+    "reglages-temps-ecran",
+    "reglages-accessibilite",
+    "reglages-confidentialite",
+    "reglages-confidentialite-capture",
+    // Utilisateurs et groupes (MLG-486) : des comptes d'exemple, l'un
+    // ouvert. Comptes Internet (MLG-487) : Mindlog.ID connecté, puis sans
+    // compte.
+    "reglages-utilisateurs",
+    "reglages-comptes-internet",
+    "reglages-comptes-internet-connexion",
+    // Imprimantes et scanners (MLG-488) : une imprimante et ses encres, une
+    // découverte, un travail, une recherche sur le réseau, un scanner.
+    "reglages-imprimantes",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -1231,6 +1246,12 @@ impl Preview {
             | "reglages-surfaces" => Some("theme"),
             "reglages-notifications" => Some("notifications"),
             "reglages-concentration" => Some("focus"),
+            "reglages-temps-ecran" => Some("screentime"),
+            "reglages-accessibilite" => Some("accessibility"),
+            "reglages-confidentialite" | "reglages-confidentialite-capture" => Some("privacy"),
+            "reglages-utilisateurs" => Some("users"),
+            "reglages-comptes-internet" | "reglages-comptes-internet-connexion" => Some("accounts"),
+            "reglages-imprimantes" => Some("printers"),
             "reglages-coins" => Some("desktop"),
             "reglages-permissions" => Some("apps"),
             "bar-graphite-edit" => Some("bar"),
@@ -2986,6 +3007,316 @@ impl Preview {
                 "org.kde.okular".into(),
                 crate::i18n::tr("Présentation en cours").to_string(),
             )];
+        }
+        // Temps d'écran (MLG-482) : une journée d'exemple et la semaine.
+        if SCENES[self.scene] == "reglages-temps-ecran"
+            && let Some(p) = self.app.panel.as_mut()
+        {
+            let today = chrono::Local::now().date_naive();
+            let mut day = crate::screentime::Day::default();
+            for (h, app, secs) in [
+                (8, "org.mozilla.firefox", 1500),
+                (9, "kitty", 3000),
+                (9, "org.mozilla.firefox", 420),
+                (10, "code", 3300),
+                (11, "code", 2400),
+                (11, "org.mozilla.thunderbird", 600),
+                (13, "org.mozilla.firefox", 1800),
+                (14, "code", 3200),
+                (15, "kitty", 1500),
+                (15, "signal", 300),
+                (16, "code", 2100),
+                (17, "org.mozilla.firefox", 900),
+                (17, "", 240),
+            ] {
+                day.add(h, app, secs);
+            }
+            self.app.screentime.resume(today, day);
+            self.app.screentime.recording = true;
+            self.app.screentime.prefs = crate::screentime::Prefs {
+                pause: 45,
+                limit: 480,
+            };
+            let names = [
+                ("org.mozilla.firefox", "Firefox", "firefox"),
+                ("kitty", "kitty", "kitty"),
+                ("code", "Visual Studio Code", "vscode"),
+                ("org.mozilla.thunderbird", "Thunderbird", "thunderbird"),
+                ("signal", "Signal", "signal-desktop"),
+            ]
+            .into_iter()
+            .map(|(c, n, i)| (c.to_string(), (n.to_string(), Some(i.to_string()))))
+            .chain(std::iter::once((
+                String::new(),
+                (crate::i18n::tr("Bureau").to_string(), None),
+            )))
+            .collect();
+            p.screentime = super::plugins::screentime::State {
+                loaded: true,
+                past: (1..7)
+                    .rev()
+                    .map(|i| {
+                        (
+                            today - chrono::Duration::days(i),
+                            [21600u64, 25200, 18000, 0, 27000, 9000][i as usize - 1],
+                        )
+                    })
+                    .collect(),
+                names,
+                no_gsettings: false,
+                confirm_clear: false,
+            };
+        }
+        // Accessibilité (MLG-483) : Orca installé et en marche.
+        if SCENES[self.scene] == "reglages-accessibilite"
+            && let Some(p) = self.app.panel.as_mut()
+        {
+            Arc::make_mut(&mut self.app.cfg).general.screen_reader = true;
+            p.accessibility.status = Some(crate::a11y::desktop::Status {
+                orca: true,
+                running: true,
+                announced: Some(true),
+                toolkits: Some(true),
+            });
+        }
+        // Confidentialité et sécurité (MLG-484) : des permissions, la
+        // localisation coupée, un disque chiffré sans pare-feu.
+        // Capture de l'écran contrôlée (MLG-485) : allumé pour la prochaine
+        // session, les règles conseillées et un programme refusé.
+        if SCENES[self.scene] == "reglages-confidentialite-capture" {
+            let h = &mut Arc::make_mut(&mut self.app.cfg).general.hypr;
+            h.options.insert(
+                "ecosystem.enforce_permissions".into(),
+                crate::tiling::OptValue::Bool(true),
+            );
+            h.permissions = crate::hyprset::PERMISSION_PRESETS
+                .iter()
+                .map(|(t, k, m)| crate::hyprset::Permission {
+                    target: (*t).into(),
+                    kind: (*k).into(),
+                    mode: (*m).into(),
+                })
+                .collect();
+            h.permissions.push(crate::hyprset::Permission {
+                target: "/usr/bin/obs".into(),
+                kind: "screencopy".into(),
+                mode: "deny".into(),
+            });
+        }
+        if matches!(
+            SCENES[self.scene],
+            "reglages-confidentialite" | "reglages-confidentialite-capture"
+        ) && let Some(p) = self.app.panel.as_mut()
+        {
+            use crate::fdo_services::Holder;
+            use crate::permission_store::Permission;
+            use crate::privacy::{Check, History, Security};
+            let perm = |table: &str, id: &str, app: &str, v: &str| Permission {
+                table: table.into(),
+                id: id.into(),
+                app: app.into(),
+                valeurs: vec![v.into()],
+            };
+            p.privacy = super::plugins::privacy::State {
+                loaded: true,
+                perms: Some(Ok(vec![
+                    perm("devices", "camera", "org.mozilla.firefox", "yes"),
+                    perm("devices", "camera", "com.discordapp.Discord", "no"),
+                    perm("devices", "microphone", "org.mozilla.firefox", "yes"),
+                    perm("screenshot", "screenshot", "com.obsproject.Studio", "yes"),
+                    perm("background", "background", "org.signal.Signal", "yes"),
+                ])),
+                locks: vec![
+                    ("camera", Some(true)),
+                    ("microphone", Some(true)),
+                    ("location", Some(false)),
+                ],
+                history: History {
+                    remember_recent: Some(true),
+                    recent_max_age: Some(30),
+                    recent_count: 214,
+                    trash_auto: Some(true),
+                    trash_age: Some(30),
+                    trash_items: 12,
+                    trash_bytes: 48_300_000,
+                },
+                security: Some(Security {
+                    disk: Check::On("dm-crypt".into()),
+                    firewall: Check::Off,
+                    secure_boot: Check::On("UEFI".into()),
+                }),
+                polkit: Some(Holder::Hyprdesk("hyprdesk-polkit".into())),
+                secrets: Some(Holder::Other("gnome-keyring-d".into())),
+                confirm_clear: false,
+                in_use: Some(crate::media_use::InUse {
+                    camera: vec![crate::media_use::User {
+                        pid: Some(4242),
+                        program: "brave".into(),
+                        label: Some("Brave".into()),
+                        icon: None,
+                    }],
+                    microphone: vec![crate::media_use::User {
+                        pid: Some(4242),
+                        program: "brave".into(),
+                        label: Some("Brave".into()),
+                        icon: None,
+                    }],
+                    screen: Vec::new(),
+                }),
+                capture_live: Some(false),
+            };
+        }
+        // Utilisateurs et groupes : trois comptes, le premier ouvert.
+        if SCENES[self.scene] == "reglages-utilisateurs"
+            && let Some(p) = self.app.panel.as_mut()
+        {
+            use crate::users::{Etat, Groupe, Source, Utilisateur};
+            let u = |uid: u32, id: &str, nom: &str, admin: bool| Utilisateur {
+                uid,
+                identifiant: id.into(),
+                nom: nom.into(),
+                admin,
+                dossier: format!("/home/{id}").into(),
+                shell: "/bin/bash".into(),
+                chemin: Some(format!("/org/freedesktop/Accounts/User{uid}")),
+                ..Default::default()
+            };
+            let g = |nom: &str, gid: u32, m: &[&str]| Groupe {
+                nom: nom.into(),
+                gid,
+                membres: m.iter().map(|s| s.to_string()).collect(),
+                système: gid < 1000,
+            };
+            let mut moi = u(1000, "camille", "Camille Martin", true);
+            moi.courant = true;
+            moi.connecté = true;
+            moi.dernière_connexion = Some(1_796_100_000);
+            moi.groupes = vec!["wheel".into(), "famille".into(), "lp".into()];
+            let mut sam = u(1001, "sam", "Sam Martin", false);
+            sam.groupes = vec!["famille".into()];
+            sam.dernière_connexion = Some(1_795_900_000);
+            let mut invité = u(1002, "atelier", "", false);
+            invité.verrouillé = true;
+            p.users = super::plugins::users::State {
+                loaded: true,
+                etat: Etat {
+                    source: Source::AccountsService,
+                    utilisateurs: vec![moi, sam, invité],
+                    groupes: vec![
+                        g("famille", 1003, &["camille", "sam"]),
+                        g("wheel", 998, &["camille"]),
+                        g("lp", 991, &["camille"]),
+                        g("uucp", 986, &[]),
+                        g("docker", 970, &[]),
+                    ],
+                    groupe_admin: Some("wheel".into()),
+                    connexion_auto: Vec::new(),
+                },
+                selected: Some(1000),
+                name: "Camille Martin".into(),
+                ..Default::default()
+            };
+        }
+        // Comptes Internet : Mindlog.ID connecté, ou rien sur ce poste.
+        if matches!(
+            SCENES[self.scene],
+            "reglages-comptes-internet" | "reglages-comptes-internet-connexion"
+        ) && let Some(p) = self.app.panel.as_mut()
+        {
+            use crate::mindlog_id::{Compte, Etat};
+            let etat = if SCENES[self.scene] == "reglages-comptes-internet" {
+                Etat::Connecté(Compte {
+                    émetteur: crate::mindlog_id::ÉMETTEUR.into(),
+                    client_id: "mc_exemple".into(),
+                    client_servi: true,
+                    sub: "42".into(),
+                    handle: "camille".into(),
+                    email: Some("camille@exemple.fr".into()),
+                    email_vérifié: true,
+                    scope: "openid mindlog:profile".into(),
+                    connecté_le: 1_796_100_000,
+                })
+            } else {
+                Etat::Déconnecté
+            };
+            p.accounts = super::plugins::accounts::State {
+                loaded: true,
+                etat,
+                keyring: true,
+                curl: true,
+                ..Default::default()
+            };
+        }
+        // Imprimantes et scanners : la HP du bureau et ses cartouches.
+        if SCENES[self.scene] == "reglages-imprimantes"
+            && let Some(p) = self.app.panel.as_mut()
+        {
+            use crate::cups::{Cups, Encre, Travail, État};
+            use crate::printers::{Etat, Scanner, Scanners, Trouvée};
+            let attrs = |info: &str, modèle: &str| {
+                let mut a = std::collections::HashMap::new();
+                for (k, g, v) in [
+                    ("printer-info", "textWithoutLanguage", info),
+                    ("printer-make-and-model", "textWithoutLanguage", modèle),
+                    ("printer-state", "enum", "idle"),
+                    ("media-supported", "1setOf keyword", "iso_a4_210x297mm"),
+                ] {
+                    a.insert(k.to_string(), (g.to_string(), v.to_string()));
+                }
+                a
+            };
+            let mut hp =
+                crate::cups::lire_imprimante("HP-Tango", &attrs("HP Tango", "HP Tango, hpcups"));
+            hp.lieu = "Bureau".into();
+            hp.adresse = "hp:/net/Tango?ip=192.168.1.125".into();
+            hp.encres = vec![
+                Encre {
+                    nom: "Noir".into(),
+                    niveau: Some(62),
+                    couleur: Some("#000000".into()),
+                },
+                Encre {
+                    nom: "Trois couleurs".into(),
+                    niveau: Some(18),
+                    couleur: Some("#00A0E0".into()),
+                },
+            ];
+            let mut salon = crate::cups::lire_imprimante(
+                "Brother_HL_L2350",
+                &attrs("Brother HL-L2350DW", "Brother HL-L2350DW"),
+            );
+            salon.adresse = "dnssd://Brother%20HL-L2350DW._ipp._tcp.local/".into();
+            p.printers = super::plugins::printers::State {
+                loaded: true,
+                etat: Some(Etat {
+                    cups: Cups {
+                        état: État::Prêt,
+                        imprimantes: vec![hp, salon],
+                        défaut: Some("HP-Tango".into()),
+                    },
+                    permanentes: vec!["HP-Tango".into()],
+                    travaux: vec![Travail {
+                        id: "HP-Tango-42".into(),
+                        file: "HP-Tango".into(),
+                        propriétaire: "camille".into(),
+                        octets: 248_000,
+                        date: "Tue 01 Dec 2026 10:12:03 AM CET".into(),
+                    }],
+                    avahi: Some(true),
+                    ippfind: true,
+                    scanners: Scanners::Inconnu,
+                }),
+                scanners: Scanners::Liste(vec![Scanner {
+                    id: "airscan:e0:HP Tango".into(),
+                    description: "eSCL HP Tango ip=192.168.1.125".into(),
+                }]),
+                found: Some(Ok(vec![Trouvée {
+                    uri: "ipps://Canon-TS5350.local:443/ipp/print".into(),
+                    nom: "Canon TS5350i series".into(),
+                    modèle: "Canon TS5350i series".into(),
+                }])),
+                ..Default::default()
+            };
         }
         // Réseau et Bluetooth : états d'exemple.
         if SCENES[self.scene] == "reseau"

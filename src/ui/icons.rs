@@ -362,6 +362,10 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "camera-photo" => {
             r#"<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/>"#
         }
+        // Caméra en usage (MLG-485) : une webcam sur son pied.
+        "camera-web" | "camera-video" => {
+            r#"<circle cx="12" cy="10" r="6"/><circle cx="12" cy="10" r="2"/><path d="M8 21h8M12 16v5"/>"#
+        }
         // Enregistrement : un disque plein.
         "media-record" => r#"<circle cx="12" cy="12" r="6" fill="currentColor"/>"#,
         // Presse-papiers : une planchette et sa pince.

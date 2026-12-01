@@ -1100,7 +1100,9 @@ pub const PERMISSION_MODES: &[(&str, &str)] = &[
 ];
 
 /// Permissions conseillées quand `ecosystem.enforce_permissions` est actif :
-/// captures (grim, portail, hyprdesk) et plugins (hyprpm).
+/// captures (grim pour les captures, l'Exposé et le Texte en direct ; le
+/// portail de Hyprland pour le partage d'écran ; hyprpicker pour la pipette ;
+/// wf-recorder pour l'enregistrement ; hyprdesk) et plugins (hyprpm).
 pub const PERMISSION_PRESETS: &[(&str, &str, &str)] = &[
     ("/usr/(bin|local/bin)/grim", "screencopy", "allow"),
     (
@@ -1108,9 +1110,64 @@ pub const PERMISSION_PRESETS: &[(&str, &str, &str)] = &[
         "screencopy",
         "allow",
     ),
+    ("/usr/(bin|local/bin)/hyprpicker", "screencopy", "allow"),
+    ("/usr/(bin|local/bin)/wf-recorder", "screencopy", "allow"),
     ("/usr/(bin|local/bin)/hyprdesk", "screencopy", "allow"),
     ("/usr/(bin|local/bin)/hyprpm", "plugin", "allow"),
 ];
+
+/// Un chemin écrit en regex de Hyprland : ses caractères spéciaux échappés.
+fn regex_escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        if "\\.+*?()|[]{}^$".contains(c) {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o
+}
+
+/// Les permissions conseillées pour ce poste : [`PERMISSION_PRESETS`], et
+/// les programmes de hyprdesk là où il est installé quand ce n'est pas
+/// `/usr` (`~/.local/bin` d'une version de développement) — `exe` : le
+/// programme en cours.
+pub fn permission_presets_for(
+    exe: Option<&std::path::Path>,
+) -> Vec<(String, &'static str, &'static str)> {
+    let mut v: Vec<(String, &'static str, &'static str)> = PERMISSION_PRESETS
+        .iter()
+        .map(|(t, k, m)| ((*t).to_string(), *k, *m))
+        .collect();
+    if let Some(dir) = exe.and_then(|e| e.parent()).and_then(|d| d.to_str())
+        && !matches!(dir, "/usr/bin" | "/usr/local/bin")
+    {
+        v.push((
+            format!("{}/hyprdesk(-[a-z]+)?", regex_escape(dir)),
+            "screencopy",
+            "allow",
+        ));
+    }
+    v
+}
+
+/// [`permission_presets_for`] le programme en cours.
+pub fn permission_presets() -> Vec<(String, &'static str, &'static str)> {
+    permission_presets_for(std::env::current_exe().ok().as_deref())
+}
+
+/// Les permissions conseillées absentes de `list` (même programme, même sorte).
+pub fn missing_presets(list: &[Permission]) -> Vec<Permission> {
+    permission_presets()
+        .into_iter()
+        .filter(|(t, k, _)| !list.iter().any(|p| p.target == *t && p.kind == *k))
+        .map(|(t, k, m)| Permission {
+            target: t,
+            kind: k.into(),
+            mode: m.into(),
+        })
+        .collect()
+}
 
 /// Valeur JSON en littéral Lua (tables, chaînes échappées).
 pub fn json_lua(v: &serde_json::Value) -> String {
@@ -1531,6 +1588,33 @@ pub fn current() -> BTreeMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permissions_conseillees_du_poste() {
+        use std::path::Path;
+        let base = permission_presets_for(Some(Path::new("/usr/bin/hyprdesk")));
+        assert_eq!(
+            base.len(),
+            PERMISSION_PRESETS.len(),
+            "installé dans /usr : rien de plus"
+        );
+        let dev = permission_presets_for(Some(Path::new("/home/j.doe/.local/bin/hyprdesk")));
+        assert_eq!(dev.len(), PERMISSION_PRESETS.len() + 1);
+        let (t, k, m) = dev.last().unwrap();
+        assert_eq!(t, r"/home/j\.doe/\.local/bin/hyprdesk(-[a-z]+)?");
+        assert_eq!((*k, *m), ("screencopy", "allow"));
+        // Déjà posées : plus rien ne manque.
+        let all: Vec<Permission> = permission_presets()
+            .into_iter()
+            .map(|(t, k, m)| Permission {
+                target: t,
+                kind: k.into(),
+                mode: m.into(),
+            })
+            .collect();
+        assert!(missing_presets(&all).is_empty());
+        assert_eq!(missing_presets(&[]).len(), all.len());
+    }
 
     #[test]
     fn registre_sans_doublon_ni_recouvrement() {

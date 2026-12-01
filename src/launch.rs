@@ -495,7 +495,7 @@ pub fn find_desktop_file(id: &str) -> Option<PathBuf> {
 }
 
 /// Application installée, pour la liste « ajouter un raccourci ».
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AppInfo {
     pub id: String,
     pub name: String,

@@ -718,6 +718,8 @@ mod tests {
             },
             couleur_au_choix: true,
             couleur_défaut: true,
+            encres: Vec::new(),
+            adresse: String::new(),
             copies_max: 99,
             par_feuille: vec![1, 2, 4],
         }

@@ -286,7 +286,12 @@ PipeWire) shows its icon in the accent color and what is shared; hidden
 otherwise. It does not stop the share: xdph tells neither the portal nor the
 app about a session closed from outside, so stopping stays with the app.
 "Screen sharing (choice of screen or window)" line under "freedesktop
-services".
+services". Its neighbour "Camera and microphone"
+(`assets/widgets/integres/privacy.lua`, `hd.media_in_use()`, MLG-485) shows
+the camera, or else the microphone, while a program uses it: the core's
+reading (`src/media_use.rs`) looks at PipeWire streams (`pw-dump`) and at
+programs that open `/dev/video*` or an ALSA capture themselves, portal or
+not; hidden otherwise, its menu names the programs.
 
 **Application global shortcuts** (core, GlobalShortcuts portal; not a plugin,
 MLG-431): the `hyprdesk-portal` host serves
@@ -327,8 +332,9 @@ the affected sessions only, and `ConfigureShortcuts` opens this page.
 hyprdesk with gtk as the fallback (`hyprdesk;gtk`; a line already there is a
 choice and stays). CUPS is read by a shared core service (`src/cups.rs`:
 `lpstat` under `LC_ALL=C`, IPP attributes of queues and jobs through
-`ipptool`, which the "Printers and scanners" page will read too) and written
-by `lp` only: never `lpadmin` nor `lpoptions`. `PreparePrint` opens the print
+`ipptool`, which the "Printers and scanners" page reads too); the print
+dialog writes through `lp` only: never `lpadmin` nor `lpoptions`, actions
+kept for the Printers & Scanners page (`src/printers.rs`, MLG-488). `PreparePrint` opens the print
 dialog (`src/portal_impression_carte.rs`, a real dialog window attached to
 the app): printer and its state in plain words, pages (all, current page,
 selection, a "1-3, 5" range), copies and collation, two-sided and color
@@ -571,6 +577,7 @@ Keys per package:
 | `desktop` | `show_on`, `mode`, `glass_opacity`, `icon_scope`, `icon_double_click`, `float_launched`, `focus`, `font`, `font_size` |
 | `keys` | `suspend_binds`, `keys.toggle`, `keys.launcher`, `keys.hide`, `keys.settings`, `keys.lock`, `keys.leave`, `keys.switch`, `keys.search`, `keys.overview`, `keys.focus_bar`, `keys.focus_dock`, `keys.focus_notifications`, `keys.focus_settings`, `keys.force_quit`, `keys.files`, `keys.custom.<combo>`, `keys.keyboard_access`, `keys.take`, `keys.media`, `keys.essentials`, `keys.essentials_off` |
 | `input` | `keyboard_access` |
+| `accessibility` | `screen_reader` |
 | `icons` | `grid.icon_size`, `grid.cell`, `icon_theme` |
 | `dock` | `running_apps`, `launcher_group` |
 | `launcher` | `apps_style`, `apps_suggestions`, `apps_categories`, `apps_unified`, `launcher.<shape>` |
@@ -607,13 +614,8 @@ narrow drawer: as pills above the page.
 The macOS System Settings panes hyprdesk does not have yet stand at their
 place in the navigation, announced as “to come” (common body
 `plugins::a_venir`: the banner “This pane arrives in a future release of
-hyprdesk” and the list of what the pane will cover): `screentime` (Screen
-Time) in Power & Notifications, `accessibility`
-(Accessibility),
-`privacy` (Privacy & Security), `screensaver` (Screen Saver) in Displays &
-wallpaper, `users` (Users & Groups) and `accounts` (Internet Accounts) in
-Lock & accounts, `printers` (Printers & Scanners). Each will be filled in a
-future release: the package module replaces the `a_venir` call with its real
+hyprdesk” and the list of what the pane will cover): `screensaver` (Screen Saver) in Displays &
+wallpaper. It will be filled in a future release: the package module replaces the `a_venir` call with its real
 page.
 
 “Advanced settings” (at the foot of the drawer navigation, once for every package; key `advanced_settings`): checked, everything
@@ -696,6 +698,12 @@ each CLI key points to an existing package.
 | `share` | Sharing | export / import of a setup or of the theme alone (archive) | `share.rs` |
 | `plugins` | Plugins | state and activation of packages, Lua plugins: active, third-party, adding, removing | `widgets/plugins.rs` |
 | `about` | About | version, system, Hyprland, LYRA, configuration files, dependencies, SmartUI theme; copy for a bug report | `doctor.rs` |
+| `screentime` | Screen Time | today's time by hour and by application (name and icon from the desktop entry of the `app_id`), the week, break reminder and daily limit (notifications); recording per `remember-app-usage`, history can be cleared | `screentime.rs` (`Tracker`, inactivity from `ext-idle-notify-v1`) |
+| `accessibility` | Accessibility | screen reader (supervised Orca, `screen_reader`), contrast, transparency, motion, text size, Hyprland's magnifier, pointer, keyboard access; carried to applications through GSettings | `a11y/desktop.rs` |
+| `privacy` | Privacy & Security | portal permissions by type (removable), Lockdown switches (camera, microphone, location), recent files and automatic trash emptying (Trash spec), security status (locking, polkit, Secret Service, encryption, firewall, Secure Boot) | `privacy.rs`, `permission_store.rs` |
+| `users` | Users & Groups | machine accounts through AccountsService (full name, avatar, administrator, locking, password hashed by libxcrypt, creation, deletion), open sessions from logind, groups from `/etc/group` (memberships, creation, deletion through `gpasswd`, `groupadd`, `groupdel` under pkexec); passwd read-only without AccountsService | `users.rs`, `compte.rs` |
+| `accounts` | Internet Accounts | Mindlog.ID: native OAuth 2.1 / OpenID Connect sign-in to idp.mindlog.today (dynamically registered public client, PKCE S256, loopback redirect), identity from `userinfo`, refresh token in the Secret Service, check, sign-out by revocation; `mindlog_id::jeton()` hands modules a valid access token | `mindlog_id.rs` |
+| `printers` | Printers & Scanners | CUPS queues (installed and discovered), plain-language state, ink levels (IPP `marker-*`), the user's default printer (`lpoptions -d`), test page, pending jobs and cancelling; driverless adding with IPP Everywhere (DNS-SD search by `ippfind`, address by hand), removing, pausing, resuming and turning on Avahi under pkexec; SANE scanners (`scanimage -L`) and scanning one page to Pictures/Scans | `printers.rs`, `cups.rs` |
 | `storage` | Storage | tabs Disks (every volume, mounted or not, read by `lsblk`; mount, unmount, eject through `udisksctl`; “Analyze” a mounted volume), Usage (a folder split by file type, its largest subfolders to drill into, breadcrumb, open or move to the trash) and Tidy-up (trash, thumbnails, application caches one by one — Git repositories left out —, package cache through `paccache` and journals through `journalctl --vacuum-size`, both through `pkexec`); every action that deletes asks for a second click | `volumes.rs`, `menage.rs`, `dirstats` |
 
 The **domain** (model, Lua, Hyprland rules, `monitors.lua`) does not depend on

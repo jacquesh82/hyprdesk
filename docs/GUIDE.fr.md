@@ -361,6 +361,21 @@ quitte le bus, et le résumé des retenues s'affiche alors. La tuile Silence et
 Réglages → Concentration disent qui la tient. `Inhibited` vaut aussi pendant
 le Silence et les modes Concentration : une application peut s'y conformer.
 
+Le Temps d'écran (Réglages → Temps d'écran, groupe Énergie et notifications)
+montre le temps passé aujourd'hui, heure par heure et application par
+application, et la semaine. L'application est celle de la fenêtre active,
+nommée par sa classe Hyprland — son `app_id` Wayland, qui est l'identifiant
+de son entrée de bureau : les Réglages en tirent nom et icône. Le temps
+s'arrête après une minute d'inactivité, telle que le compositeur la signale
+(`ext-idle-notify-v1`, qui respecte les inhibiteurs : une vidéo qui joue
+compte), et tant que la session est verrouillée. L'enregistrement suit
+`org.gnome.desktop.privacy remember-app-usage` ; les données restent sur la
+machine (`~/.local/state/hyprdesk/temps-ecran`, 30 jours) et « Effacer
+l'historique » les retire. « Rappel de pause » (de 20 à 90 minutes
+d'activité ; cinq minutes d'absence comptent comme une pause) et « Limite du
+jour » envoient une notification par `org.freedesktop.Notifications`, quel
+que soit le démon qui le tient ; rien n'est bloqué.
+
 À la fin du Silence — à son échéance comme quand vous le coupez — une bulle de
 hyprdesk résume ce qu'il a retenu : « 3 notifications pendant le Silence », et
 « de 2 applications » quand elles viennent de plusieurs. Un clic sur cette bulle
@@ -577,6 +592,31 @@ le rétablissent), `hyprdesk config unset keys.custom.SUPER+T` le retire.
 `hyprdesk launch <application>` lance une application par l'identifiant de
 son `.desktop`.
 
+### Réglages d'accessibilité
+
+Réglages → Accessibilité rassemble ce qui rend le bureau accessible, et le
+porte aux applications par les clés que lisent les bureaux freedesktop
+(GSettings, où le portail Settings de xdg-desktop-portal et les boîtes à
+outils les trouvent) :
+
+- **Lecteur d'écran (Orca)** (`screen_reader`) : hyprdesk lance Orca, le tient
+  en marche (relancé s'il s'arrête, `orca --replace`) et pose
+  `screen-reader-enabled` et `toolkit-accessibility`, dont le lanceur du bus
+  AT-SPI tire `org.a11y.Status` : les applications ouvrent leur arbre
+  d'accessibilité. Sans Orca installé, la page dit quel paquet installer. En
+  ligne de commande : `hyprdesk config set screen_reader on`.
+- **Affichage** : contraste renforcé (`high-contrast`, que le portail Settings
+  expose en `org.freedesktop.appearance contrast`), transparence réduite,
+  mouvement réduit (`enable-animations` coupé) et taille du texte
+  (`text-scaling-factor`, lu par GTK, Firefox et Chromium) — les réglages de
+  Thème → Accessibilité.
+- **Loupe** : le zoom de Hyprland autour du pointeur (`cursor:zoom_factor`).
+- Taille du **pointeur** (`XCURSOR_SIZE`) et **accès clavier complet**.
+
+hyprdesk n'écrit une clé que s'il a quelque chose à dire : au démarrage,
+seules les valeurs qui diffèrent du défaut (une valeur réglée ailleurs, avec
+gnome-tweaks par exemple, reste) ; ensuite, celles que vous changez.
+
 ### Lecteur d'écran (Orca)
 
 hyprdesk décrit ses surfaces à un lecteur d'écran par le bus d'accessibilité
@@ -613,6 +653,115 @@ de l'affichage (Plugins, Widgets) ; une commande sans libellé à elle (rangée
 d'une animation personnalisée : interrupteur et curseur) n'est pas montrée ;
 les fenêtres à part (greeter, myMFA) et les cartes du Panorama ne sont pas
 décrites.
+
+### Confidentialité et sécurité
+
+Réglages → Confidentialité et sécurité dit ce que les applications peuvent
+demander, ce que le bureau retient, et comment le poste est protégé :
+
+- **En ce moment** : qui se sert de la caméra, du micro et de l'écran, relevé
+  sur les appareils eux-mêmes toutes les 3 secondes, portail ou non — les
+  flux de PipeWire (`pw-dump` : caméra, micro, partage d'écran par le
+  portail) et les programmes qui ouvrent `/dev/video*` ou une capture ALSA
+  directement, comme Brave et Chromium. Le module « Caméra et micro » de la
+  barre montre le même témoin, « Partage d'écran » celui de l'écran.
+- **Permissions des applications** : ce que les applications ont reçu par les
+  portails (caméra, micro, localisation, capture d'écran, arrière-plan), lu
+  dans le magasin des permissions (`org.freedesktop.impl.portal.PermissionStore`),
+  par type ; « Retirer » en retire une, et l'application redemandera.
+  Caméra, micro et localisation se coupent d'un coup (« Les applications
+  peuvent le demander ») : le portail Lockdown lit `disable-camera`,
+  `disable-microphone` et `org.gnome.system.location enabled`, et refuse sans
+  demander. Tout cela ne vaut que pour les applications qui passent par le
+  portail : une application isolée (Flatpak, Snap) y est obligée, une
+  application installée par le système ouvre la caméra et le micro
+  directement et ne demande que dans ses propres réglages.
+- **Capture de l'écran** : « Les programmes demandent avant de capturer
+  l'écran » allume le contrôle de Hyprland (`ecosystem:enforce_permissions`).
+  Sans lui, tout programme de la session lit l'écran par les protocoles de
+  capture de Hyprland (screencopy) sans rien demander ; avec lui, Hyprland
+  demande pour chaque programme qui n'a pas de règle `permission`. L'allumer
+  pose les règles des programmes du bureau (grim, le portail de Hyprland,
+  hyprpicker, wf-recorder, hyprdesk là où il est installé) ; chaque règle se
+  règle (autoriser, demander, refuser) ou se retire. Hyprland ne lit ce
+  contrôle qu'à son démarrage : il vaut à la prochaine ouverture de session,
+  et le volet le dit. Le partage d'écran des applications passe, lui, par le
+  portail, et hyprdesk demande à chaque fois quoi montrer.
+- **Historique** : la liste des fichiers récents partagée par les
+  applications (`recently-used.xbel`, spec Desktop Bookmark) — la retenir ou
+  non, combien de temps, l'effacer — et la corbeille (spec Trash) : vidée
+  seule de ce qui y est depuis plus longtemps que la durée choisie
+  (`remove-old-trash-files`, `old-files-age`), relevée par hyprdesk une fois
+  par heure.
+- **Sécurité** : le verrouillage de la session, qui répond à
+  l'authentification d'administration (agent polkit) et aux mots de passe des
+  applications (Secret Service), le chiffrement du disque système
+  (dm-crypt), le pare-feu (firewalld, ufw, nftables ou iptables actif) et le
+  démarrage sécurisé (Secure Boot) ; un poste administré
+  (`/etc/hyprdesk/policy.toml`) est signalé.
+
+### Utilisateurs et groupes
+
+Réglages → Utilisateurs et groupes montre les comptes de la machine tels que
+les lisent les écrans de connexion, l'écran de verrouillage et les
+applications qui demandent votre nom (portail Account) : ceux
+d'AccountsService (`org.freedesktop.Accounts`). « Ouvrir » sur un compte
+change son nom complet, son avatar, son type (standard ou administrateur),
+son mot de passe (haché sur place par libxcrypt, jamais envoyé en clair),
+le verrouille ou le supprime, avec ou sans ses fichiers ; « Ajouter un
+compte… » en crée un. Chaque geste passe par polkit, donc par la fenêtre
+d'authentification de hyprdesk. Le dernier administrateur garde son droit,
+et le compte de la session ne se supprime pas d'ici.
+
+Les groupes sont ceux de `/etc/group` : les groupes de personnes, et ceux du
+système qui ouvrent un droit au bureau (imprimantes, ports série, machines
+virtuelles, Docker…), avec ce qu'ils ouvrent. Un interrupteur ajoute ou
+retire le compte ouvert d'un groupe (`gpasswd` sous pkexec, effet à la
+prochaine ouverture de session) ; un groupe de personnes se crée et se
+supprime. Sans AccountsService (paquet `accountsservice`), la liste vient de
+passwd et les comptes ne se changent pas d'ici ; `hyprdesk doctor` le dit.
+
+### Comptes Internet
+
+Réglages → Comptes Internet tient les comptes en ligne dont hyprdesk se
+sert. Le premier est **Mindlog.ID**, l'identité de la plateforme mindlog
+(idp.mindlog.today). « Se connecter avec Mindlog.ID… » ouvre la page de
+consentement de l'IdP dans le navigateur : si une session mindlog y est
+déjà ouverte, un clic sur « Autoriser » suffit, et rien ne se tape dans
+hyprdesk. Le retour arrive sur la machine même (`127.0.0.1`, ports 47231 à
+47240), le code est échangé avec PKCE, et l'identité (handle, email) vient
+de l'IdP.
+
+hyprdesk ne demande que le profil ; un module qui aura besoin de plus
+(agenda, relations…) le demandera à son arrivée. Le jeton de
+rafraîchissement est rangé dans le trousseau (Secret Service, `secret-tool`),
+le jeton d'accès reste en mémoire. « Vérifier » relit l'identité, « Se
+déconnecter » révoque le jeton chez l'IdP et l'efface du trousseau, « Gérer
+le compte… » ouvre l'écran du compte (sessions, applications connectées).
+Après 60 jours sans usage, le volet demande de se reconnecter.
+
+### Imprimantes et scanners
+
+Réglages → Imprimantes et scanners montre les imprimantes de CUPS, celles
+que lisent la boîte d'impression de hyprdesk et les applications : leur
+état en clair (prête, plus de papier, capot ouvert…), le niveau de leurs
+cartouches quand l'imprimante le dit, et les travaux en attente, qu'on
+annule un à un. « Par défaut » choisit votre imprimante par défaut
+(`~/.cups/lpoptions`), « Page de test » envoie celle de CUPS.
+
+CUPS sert sans installation les imprimantes IPP qu'il découvre sur le
+réseau ; « Installer » les rend permanentes. « Chercher sur le réseau »
+trouve les imprimantes IPP par DNS-SD (Avahi : si la découverte est coupée,
+le volet propose de l'allumer), et « Ajouter » les installe sans pilote, en
+IPP Everywhere, le standard des imprimantes AirPrint et Mopria. Une adresse
+`ipp://` ou `ipps://` se saisit aussi à la main. Ajouter, retirer, suspendre
+ou reprendre demande une autorisation d'administration. Une imprimante qui
+ne parle pas IPP Everywhere demande son pilote et system-config-printer.
+
+Les scanners sont ceux de SANE (paquet `sane` ; `sane-airscan` pour les
+scanners réseau eSCL et WSD, soit la plupart des multifonctions récents).
+« Numériser » enregistre une page en PNG dans Images/Numérisations, à la
+résolution et en couleur ou niveaux de gris, au choix.
 
 ## Raccourcis et binds.lua
 

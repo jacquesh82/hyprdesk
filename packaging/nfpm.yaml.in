@@ -252,6 +252,13 @@ overrides:
       - polkitd
       - pkexec
       - libglib2.0-bin
+      - gsettings-desktop-schemas
+      - orca
+      - pipewire-bin
+      - accountsservice
+      - avahi-daemon
+      - sane-utils
+      - sane-airscan
       - rfkill
       - flatpak
       - xdg-desktop-portal-hyprland
@@ -327,6 +334,13 @@ overrides:
       - power-profiles-daemon
       - polkit
       - glib2
+      - gsettings-desktop-schemas
+      - orca
+      - pipewire-utils
+      - accountsservice
+      - avahi
+      - sane-backends
+      - sane-airscan
       - util-linux
       - flatpak
       - xdg-desktop-portal-hyprland
@@ -409,13 +423,20 @@ overrides:
       - "brightnessctl: assombrir l'écran à l'inactivité"
       - "power-profiles-daemon: profils d'énergie"
       - "polkit: authentification administrateur, mises à jour, assistant d'installation (pkexec)"
-      - "glib2: corbeille du bureau (gio)"
-      - "util-linux: mode avion (rfkill), supports amovibles (lsblk)"
+      - "glib2: corbeille du bureau (gio) ; accessibilité, confidentialité et temps d'écran passés aux applications (gsettings)"
+      - "gsettings-desktop-schemas: schémas des réglages du bureau (contraste, mouvement, taille du texte, verrous caméra et micro, fichiers récents)"
+      - "orca: lecteur d'écran (Réglages → Accessibilité)"
+      - "pipewire: témoin de la caméra, du micro et de l'écran, qui s'en sert (pw-dump)"
+      - "accountsservice: Réglages → Utilisateurs et groupes (comptes, avatar, administrateur, mot de passe)"
+      - "avahi: Réglages → Imprimantes et scanners, découverte des imprimantes du réseau (DNS-SD)"
+      - "sane: Réglages → Imprimantes et scanners, scanners (scanimage)"
+      - "sane-airscan: scanners réseau sans pilote (eSCL, WSD)"
+      - "util-linux: mode avion (rfkill), supports amovibles et chiffrement du disque (lsblk)"
       - "pacman-contrib: paquets à mettre à jour (checkupdates)"
       - "flatpak: mises à jour des applications Flatpak"
       - "xdg-desktop-portal-hyprland: partage d'écran"
       - "xdg-desktop-portal: frontend du portail, un dialogue de fichiers pour toutes les applications"
-      - "xdg-desktop-portal-gtk: sélecteur de fichiers"
+      - "xdg-desktop-portal-gtk: sélecteur de fichiers ; apparence, accessibilité et verrous caméra et micro des applications (portails Settings, Lockdown)"
       - "xdg-desktop-portal-kde: sélecteur de fichiers (choix KDE)"
       - "cups: impression depuis les applications (portail Print : files, formats, envoi)"
       - "hyprshot: captures d'écran"
