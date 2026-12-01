@@ -21,6 +21,7 @@
 mod bluetooth;
 mod bureau_distant;
 pub mod kdeconnect;
+mod media_use;
 mod network;
 mod power;
 mod screencast;
@@ -600,6 +601,18 @@ pub fn install(lua: &Lua, hd: &Table) -> mlua::Result<()> {
             screencast::SLOT.ensure(|| spawn(screencast::run()));
             screencast::SLOT.read(|s| match s {
                 Some(s) => screencast::to_lua(lua, s).map(Value::Table),
+                None => Ok(Value::Nil),
+            })
+        })?,
+    )?;
+    // Caméra, micro et écran en usage (MLG-485) : PipeWire et `/proc`,
+    // portail ou non ; listes vides quand rien ne s'en sert.
+    hd.set(
+        "media_in_use",
+        lua.create_function(|lua, ()| {
+            media_use::SLOT.ensure(|| spawn(media_use::run()));
+            media_use::SLOT.read(|s| match s {
+                Some(s) => media_use::to_lua(lua, s).map(Value::Table),
                 None => Ok(Value::Nil),
             })
         })?,

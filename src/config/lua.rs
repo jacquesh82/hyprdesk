@@ -765,6 +765,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "keyboard_access",
             "increase_contrast",
             "text_scale",
+            "screen_reader",
             "advanced_settings",
             "tour_seen",
             "app_themes",
@@ -1300,6 +1301,9 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
     }
     if let Some(v) = opt_num(t, "text_scale", CTX)? {
         g.text_scale = (v as f32).clamp(0.75, 2.0);
+    }
+    if let Some(v) = opt_bool(t, "screen_reader", CTX)? {
+        g.screen_reader = v;
     }
     if let Some(v) = opt_bool(t, "advanced_settings", CTX)? {
         g.advanced_settings = v;
@@ -4366,6 +4370,43 @@ mod tests {
         assert_eq!(actions.len(), 3, "une par session, puis tout arrêter");
         actions[1].1.as_ref().unwrap().call::<()>(()).unwrap();
         assert_eq!(lua.globals().get::<String>("arret").unwrap(), "/s/2");
+
+        // MLG-485 : caméra et micro en usage, d'après hd.media_in_use ;
+        // rien ne s'en sert (ou seul l'écran est partagé) : caché.
+        let appareils = |lua: &Lua, s: &str| -> Table {
+            lua.load(format!("hd.media_in_use = function() return {s} end"))
+                .exec()
+                .unwrap();
+            render(lua, "privacy").unwrap()
+        };
+        assert_eq!(
+            appareils(&lua, "nil").get::<String>("state").unwrap(),
+            "hidden"
+        );
+        let écran = r#"{ active = true, camera = {}, microphone = {},
+            screen = { { name = "OBS", icon = "" } } }"#;
+        assert_eq!(
+            appareils(&lua, écran).get::<String>("state").unwrap(),
+            "hidden"
+        );
+        let r = appareils(
+            &lua,
+            r#"{ active = true, camera = { { name = "Brave", icon = "brave-browser", pid = 1 } },
+                microphone = { { name = "Brave", icon = "" }, { name = "Discord", icon = "" } },
+                screen = {} }"#,
+        );
+        assert_eq!(r.get::<String>("state").unwrap(), "active");
+        assert_eq!(r.get::<String>("icon").unwrap(), "camera-web-symbolic");
+        let t = r.get::<String>("tooltip").unwrap();
+        assert!(t.contains("Brave") && t.contains("Discord"), "{t}");
+        let r = appareils(
+            &lua,
+            r#"{ active = true, camera = {}, microphone = { { name = "Discord", icon = "" } }, screen = {} }"#,
+        );
+        assert_eq!(
+            r.get::<String>("icon").unwrap(),
+            "audio-input-microphone-symbolic"
+        );
 
         // MLG-162 : GPU sur vfio-pci, sans processus ; sans passthrough, caché.
         lua.load(

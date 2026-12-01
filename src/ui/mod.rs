@@ -295,6 +295,18 @@ pub enum Msg {
     Rotate,
     /// L'affichage à l'écran (OSD) s'efface-t-il ?
     OsdTick,
+    /// Temps d'écran (MLG-482) : la session devient inactive ou reprend
+    /// (`ext-idle-notify-v1`).
+    ScreenIdle(bool),
+    /// Temps d'écran : relevé régulier (comptes, rappels, enregistrement).
+    ScreenTick,
+    /// Temps d'écran : réglages, enregistrement, jour lu sur le disque.
+    ScreenTimeInit(
+        crate::screentime::Prefs,
+        bool,
+        chrono::NaiveDate,
+        crate::screentime::Day,
+    ),
     /// Trousseau myMFA : état, demandes de déverrouillage, carte.
     Mymfa(mymfa::MMsg),
     /// Panorama des écrans bandeau (MLG-164).
@@ -687,6 +699,10 @@ pub struct App {
     /// redevient visible ou ferme, elle sort de là.
     urgent: HashSet<String>,
     active_window: Option<(String, String)>,
+    /// Temps d'écran : le relevé du démon (MLG-482).
+    pub(crate) screentime: crate::screentime::Tracker,
+    /// Heure du dernier ménage (corbeille, vieux jours du temps d'écran).
+    chores_at: Option<(chrono::NaiveDate, u32)>,
     /// Menu global (MLG-367) : la table du registrar tenu par le démon
     /// (réglage `bar.global_menu`), le menu exporté par l'application
     /// active, le programme qui tient le registrar à la place de hyprdesk.
@@ -1264,6 +1280,8 @@ impl App {
             bar_preview: None,
             workspaces: Vec::new(),
             active_window: None,
+            screentime: crate::screentime::Tracker::default(),
+            chores_at: None,
             global_registry: None,
             global_menu: None,
             global_taken: None,
@@ -1584,6 +1602,7 @@ impl App {
         if old.components != self.cfg.components
             || idle_changed
             || o.clipboard_history != n.clipboard_history
+            || o.screen_reader != n.screen_reader
             || old.catalog.is_empty()
         {
             // Composants de session : lancés, arrêtés ou relancés selon la config ;
@@ -1619,6 +1638,12 @@ impl App {
             }
             // Historique du presse-papiers : cliphist, sauf veilleur déjà en route.
             if let Some(d) = crate::clipboard::component(n.clipboard_history)
+                && !defs.iter().any(|c| c.name == d.name)
+            {
+                defs.push(d);
+            }
+            // Lecteur d'écran : Orca, tant que le réglage est en place (MLG-483).
+            if let Some(d) = crate::a11y::desktop::component(n.screen_reader)
                 && !defs.iter().any(|c| c.name == d.name)
             {
                 defs.push(d);
@@ -4565,6 +4590,9 @@ impl App {
     fn damage_of(&mut self, msg: &Msg) -> Damage {
         match msg {
             Msg::Noop | Msg::DrawerFullscreen(..) | Msg::DrawerFloats(..) => Damage::None,
+            // Temps d'écran : des comptes, rien à l'écran (le volet ouvert
+            // se relit lui-même).
+            Msg::ScreenIdle(_) | Msg::ScreenTick | Msg::ScreenTimeInit(..) => Damage::None,
             // Relevés : rien à redessiner s'ils n'ont pas changé.
             Msg::VolumeValue(v) if *v == self.volume => Damage::None,
             Msg::LightValue(l) if *l == self.light => Damage::None,
@@ -4875,6 +4903,16 @@ impl App {
                 }
             }
             Msg::Hypr(hypr::Update::ActiveWindow(w)) => {
+                // Temps d'écran : le temps passé va à l'application d'avant.
+                if !self.preview {
+                    let locked = crate::lock::running();
+                    self.screentime.focus(
+                        w.as_ref().map(|(class, _)| class.as_str()),
+                        Instant::now(),
+                        chrono::Local::now().naive_local(),
+                        locked,
+                    );
+                }
                 self.active_window = w;
                 // Menu global : celui de la nouvelle fenêtre active (MLG-367).
                 let global = self.global_menu_refresh();
@@ -5399,6 +5437,8 @@ impl App {
                 // Config lue sur le disque (enregistrée) : les fichiers de
                 // Hyprland générés par hyprdesk la suivent (rien si à jour).
                 let files = self.sync_genfiles(&cfg);
+                // Accessibilité portée aux applications (GSettings, MLG-483).
+                let a11y = self.sync_a11y_desktop(&cfg);
                 // Réglages → Écrans ouvert : la mise à l'échelle des
                 // applications relue (`config set app_scaling`, MLG-372),
                 // le temps que Hyprland relise system.lua.
@@ -5411,7 +5451,7 @@ impl App {
                 } else {
                     Task::none()
                 };
-                Task::batch([close, self.install_config(cfg), files, echelle])
+                Task::batch([close, self.install_config(cfg), files, a11y, echelle])
             }
             Msg::ConfigLoaded(Err(e)) => {
                 tracing::error!("{}", crate::tr!("config : {e}", e = e));
@@ -5541,6 +5581,23 @@ impl App {
                 Task::none()
             }
             Msg::OsdTick => self.osd_tick(),
+            Msg::ScreenIdle(idle) => {
+                let locked = crate::lock::running();
+                self.screentime.set_idle(
+                    idle,
+                    Instant::now(),
+                    chrono::Local::now().naive_local(),
+                    locked,
+                );
+                Task::none()
+            }
+            Msg::ScreenTick => self.screentime_tick(),
+            Msg::ScreenTimeInit(prefs, recording, date, day) => {
+                self.screentime.prefs = prefs;
+                self.screentime.recording = recording;
+                self.screentime.resume(date, day);
+                Task::none()
+            }
             Msg::Mymfa(m) => self.mfa_update(m),
             Msg::Panorama(m) => self.panorama_update(m),
             Msg::MymfaF(m) => self.mfa_fenetre_update(m),
@@ -6988,6 +7045,20 @@ impl App {
                     .map(Msg::Toasts),
             );
         }
+        // Temps d'écran (MLG-482) : inactivité de la session et relevé
+        // toutes les 30 s ; le ménage horaire (corbeille) s'y accroche.
+        if !self.preview {
+            subs.push(Subscription::run(crate::screentime::idle_stream).map(Msg::ScreenIdle));
+            subs.push(iced::time::every(Duration::from_secs(30)).map(|_| Msg::ScreenTick));
+        }
+        // Confidentialité et sécurité ouvert (MLG-485) : qui se sert de la
+        // caméra, du micro ou de l'écran, relevé toutes les 3 s.
+        if self.panel.as_ref().is_some_and(|p| p.tab == "privacy") {
+            subs.push(
+                iced::time::every(Duration::from_secs(3))
+                    .map(|_| plugins::privacy::wrap(plugins::privacy::Msg::Tick)),
+            );
+        }
         // Modes Concentration programmés (MLG-479) : relevés toutes les 30 s
         // tant que hyprdesk tient le service de notifications.
         if self.toasts.active {
@@ -7604,6 +7675,8 @@ fn msg_name(m: &Msg) -> &'static str {
         Msg::Frame => "Frame",
         Msg::Rotate => "Rotate",
         Msg::OsdTick => "OsdTick",
+        Msg::ScreenIdle(_) => "ScreenIdle",
+        Msg::ScreenTick => "ScreenTick",
         Msg::Toasts(..) => "Toasts",
         Msg::Problem(..) => "Problem",
         Msg::Search(..) => "Search",

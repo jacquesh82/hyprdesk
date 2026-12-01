@@ -287,6 +287,7 @@ pub struct Settings {
     pub keyboard_access: Option<bool>,
     pub increase_contrast: Option<bool>,
     pub text_scale: Option<f32>,
+    pub screen_reader: Option<bool>,
     pub advanced_settings: Option<bool>,
     pub tour_seen: Option<bool>,
     pub app_themes: Option<std::collections::BTreeSet<String>>,
@@ -580,6 +581,7 @@ impl Settings {
             keyboard_access: has("keyboard_access").then_some(g.keyboard_access),
             increase_contrast: has("increase_contrast").then_some(g.increase_contrast),
             text_scale: has("text_scale").then_some(g.text_scale),
+            screen_reader: has("screen_reader").then_some(g.screen_reader),
             advanced_settings: has("advanced_settings").then_some(g.advanced_settings),
             tour_seen: has("tour_seen").then_some(g.tour_seen),
             app_themes: has("app_themes").then(|| g.app_themes.clone()),
@@ -945,6 +947,7 @@ impl Settings {
         set!(keyboard_access, "keyboard_access", g.keyboard_access);
         set!(increase_contrast, "increase_contrast", g.increase_contrast);
         set!(text_scale, "text_scale", g.text_scale);
+        set!(screen_reader, "screen_reader", g.screen_reader);
         set!(advanced_settings, "advanced_settings", g.advanced_settings);
         set!(tour_seen, "tour_seen", g.tour_seen);
         set!(app_themes, "app_themes", g.app_themes);
@@ -1516,6 +1519,9 @@ impl Settings {
         }
         if let Some(v) = self.text_scale {
             cfg.push(format!("text_scale = {}", num(v)));
+        }
+        if let Some(v) = self.screen_reader {
+            cfg.push(format!("screen_reader = {v}"));
         }
         if let Some(v) = self.close_on_launch {
             cfg.push(format!("close_on_launch = {v}"));

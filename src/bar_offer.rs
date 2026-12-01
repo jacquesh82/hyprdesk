@@ -32,6 +32,7 @@ pub const OFFERED: &[&str] = &[
     "phone",
     "screencast",
     "remotedesktop",
+    "privacy",
 ];
 
 /// Modules devant lesquels les nouveaux se placent (le premier trouvé).
@@ -290,7 +291,8 @@ mod tests {
                 "backup",
                 "phone",
                 "screencast",
-                "remotedesktop"
+                "remotedesktop",
+                "privacy"
             ]
         );
         assert!(pending(&OFFERED.join("\n")).is_empty());

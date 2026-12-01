@@ -1979,6 +1979,9 @@ pub struct General {
     pub increase_contrast: bool,
     /// Échelle du texte de l'interface (MLG-282), 1 = celle du thème.
     pub text_scale: f32,
+    /// Lecteur d'écran (MLG-483) : Orca lancé et supervisé par hyprdesk, et
+    /// annoncé aux applications (`a11y::desktop`).
+    pub screen_reader: bool,
     /// Écran Réglages : tous les détails (sinon l'essentiel seulement).
     pub advanced_settings: bool,
     /// Visite guidée faite ou écartée : plus proposée à l'ouverture des Réglages.
@@ -2134,6 +2137,7 @@ impl Default for General {
             keyboard_access: true,
             increase_contrast: false,
             text_scale: 1.0,
+            screen_reader: false,
             advanced_settings: false,
             tour_seen: false,
             // Thème des applications actif d'emblée (MLG-207) : chaque

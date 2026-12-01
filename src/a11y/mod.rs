@@ -9,6 +9,7 @@
 
 pub mod bus;
 pub mod daemon;
+pub mod desktop;
 pub mod model;
 
 use std::sync::OnceLock;

@@ -90,6 +90,9 @@ wayland-protocols-wlr = { version = "0.3", default-features = false, features = 
 # Clavier virtuel du portail RemoteDesktop (MLG-429) : déjà au graphe
 # (layershellev, sessionlockev), aucune crate nouvelle.
 wayland-protocols-misc = { version = "0.3", default-features = false, features = ["client"] }
+# Inactivité de la session pour le Temps d'écran (ext-idle-notify-v1, MLG-482) :
+# déjà au graphe avec `staging` (layershellev, sessionlockev), aucune crate nouvelle.
+wayland-protocols = { version = "0.32", default-features = false, features = ["client", "staging"] }
 iced = { version = "0.14", features = ["advanced", "canvas", "image", "svg", "tokio", "markdown"] }
 mlua = { version = "0.12", features = ["lua54", "vendored"] }
 # IPC Hyprland partagé avec mindlog.hyprland_tools (MIT), épinglé sur un commit poussé.
@@ -126,6 +129,10 @@ zeroize = "1.9.1"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 # Corbeille de Réglages → Stockage (MLG-467) : même crate que hyprdesk-scout.
 trash = "5.4"
+# Mindlog.ID (MLG-487) : base64url du PKCE et encodage des requêtes OAuth,
+# déjà au graphe (hyprdesk-term, usvg, url), aucune crate nouvelle.
+base64 = "0.22"
+percent-encoding = "2.3"
 
 # Glisser-déposer vers le bureau : layershellev 0.19.1 ne gère pas le
 # « data device » de Wayland. Copies locales complétées (vendor/*/HYPRDESK.md) ;

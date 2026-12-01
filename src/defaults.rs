@@ -157,6 +157,7 @@ components! {
         accent, theme_name, fg, bg, background, effects, reduced_transparency, reduced_motion,
         increase_contrast, text_scale,
     ];
+    "accessibility" => [screen_reader];
     "apptheme" => [app_themes];
     "wallpaper" => [wallpapers];
     "widgets" => [widgets, placements, disabled];

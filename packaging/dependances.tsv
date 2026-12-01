@@ -26,8 +26,8 @@
 #   fonction  ce qui en dépend, en français (clé de traduction de doctor)
 #   function  la même, en anglais (celle de locales/en.toml)
 hyprdesk-theme-engine	compagnon	prog:hyprdesk-theme-engine	hyprdesk	hyprdesk	hyprdesk	hyprdesk	Moteur de thème en ligne de commande : packs, palette, outils de LYRA	Theme engine command line: packs, palette, LYRA tools
-curl	facultatif	prog:curl	curl	curl	curl	curl	Services IA : appels aux API (SmartUI design)	AI services: API calls (SmartUI design)
-secret-tool	facultatif	prog:secret-tool	libsecret	libsecret-tools	libsecret	libsecret-tools	Services IA et Sauvegarde : clés et mot de passe dans le trousseau	AI services and Backup: keys and password in the keyring
+curl	facultatif	prog:curl	curl	curl	curl	curl	Services IA et Mindlog.ID : appels aux API (SmartUI design, connexion)	AI services and Mindlog.ID: API calls (SmartUI design, sign-in)
+secret-tool	facultatif	prog:secret-tool	libsecret	libsecret-tools	libsecret	libsecret-tools	Services IA, Sauvegarde et Mindlog.ID : clés, mot de passe et jeton dans le trousseau	AI services, Backup and Mindlog.ID: keys, password and token in the keyring
 hyprctl	requis	prog:hyprctl	hyprland	hyprland	hyprland	hyprland	Hyprland : fenêtres, workspaces, raccourcis	Hyprland: windows, workspaces, shortcuts
 wpctl	facultatif	prog:wpctl	wireplumber	wireplumber	wireplumber	wireplumber	Son : volume, sorties et entrées	Sound: volume, outputs and inputs
 nmcli	facultatif	prog:nmcli	networkmanager	network-manager	NetworkManager	NetworkManager	Réseau : Wi-Fi, Ethernet, VPN	Network: Wi-Fi, Ethernet, VPN
@@ -42,7 +42,7 @@ pkexec	facultatif	prog:pkexec	polkit	pkexec	polkit	polkit	Mises à jour et assis
 xdg-mime	facultatif	prog:xdg-mime	xdg-utils	xdg-utils	xdg-utils	xdg-utils	Ouverture des fichiers hors de hyprdesk (xdg-open)	Opening files outside hyprdesk (xdg-open)
 xdg-desktop-portal-hyprland	facultatif	fichier:/usr/share/xdg-desktop-portal/portals/hyprland.portal	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	Partage d'écran par les applications	Screen sharing by applications
 xdg-desktop-portal	facultatif	fichier:/usr/lib/xdg-desktop-portal,/usr/libexec/xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	Dialogue de fichiers unique pour toutes les applications (portail)	Single file dialog for all applications (portal)
-xdg-desktop-portal-gtk	facultatif	fichier:/usr/share/xdg-desktop-portal/portals/gtk.portal	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	Sélecteur de fichiers des applications	File chooser for applications
+xdg-desktop-portal-gtk	facultatif	fichier:/usr/share/xdg-desktop-portal/portals/gtk.portal	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	Sélecteur de fichiers des applications ; apparence, accessibilité et verrous caméra et micro (portails Settings et Lockdown)	File chooser for applications; appearance, accessibility and camera and microphone locks (Settings and Lockdown portals)
 lp	facultatif	prog:lp	cups	cups-client	cups-client	cups-client	Impression depuis les applications (portail Print) : files et envoi par CUPS	Printing from applications (Print portal): queues and sending through CUPS
 ipptool	facultatif	prog:ipptool	cups	cups-ipp-utils	cups-ipptool	cups-client	Impression depuis les applications : formats et options des imprimantes (CUPS)	Printing from applications: printer paper sizes and options (CUPS)
 hyprshot	facultatif	prog:hyprshot	hyprshot	hyprshot	hyprshot	hyprshot	Captures d'écran	Screenshots
@@ -76,6 +76,15 @@ hyprsunset	facultatif	prog:hyprsunset	hyprsunset	hyprsunset	hyprsunset	hyprsunse
 notify-send	facultatif	prog:notify-send	libnotify	libnotify-bin	libnotify	libnotify-tools	Notifications des captures, de la batterie et de LYRA	Notifications from screenshots, battery and LYRA
 xdg-user-dir	facultatif	prog:xdg-user-dir	xdg-user-dirs	xdg-user-dirs	xdg-user-dirs	xdg-user-dirs	Dossiers Images et Vidéos des captures	Pictures and Videos folders for screenshots
 gio	facultatif	prog:gio	glib2	libglib2.0-bin	glib2	glib2-tools	Corbeille du bureau	Desktop trash
+gsettings	facultatif	prog:gsettings	glib2	libglib2.0-bin	glib2	glib2-tools	Accessibilité, Confidentialité et Temps d'écran : réglages passés aux applications (GSettings)	Accessibility, Privacy and Screen Time: settings passed on to applications (GSettings)
+gsettings-desktop-schemas	facultatif	fichier:/usr/share/glib-2.0/schemas/org.gnome.desktop.privacy.gschema.xml	gsettings-desktop-schemas	gsettings-desktop-schemas	gsettings-desktop-schemas	gsettings-desktop-schemas	Schémas des réglages du bureau : contraste, mouvement, taille du texte, verrous caméra et micro, fichiers récents	Desktop settings schemas: contrast, motion, text size, camera and microphone locks, recent files
+orca	facultatif	prog:orca	orca	orca	orca	orca	Lecteur d'écran (Réglages → Accessibilité)	Screen reader (Settings → Accessibility)
+pw-dump	facultatif	prog:pw-dump	pipewire	pipewire-bin	pipewire-utils	pipewire-tools	Témoin de la caméra, du micro et de l'écran : qui s'en sert (PipeWire)	Camera, microphone and screen indicator: who uses them (PipeWire)
+accountsservice	facultatif	fichier:/usr/lib/accounts-daemon,/usr/libexec/accounts-daemon	accountsservice	accountsservice	accountsservice	accountsservice	Utilisateurs et groupes : comptes de la machine, avatar, administrateur, mot de passe (AccountsService)	Users and Groups: machine accounts, avatar, administrator, password (AccountsService)
+avahi-daemon	facultatif	prog:avahi-daemon	avahi	avahi-daemon	avahi	avahi	Imprimantes et scanners : découverte des imprimantes du réseau (DNS-SD)	Printers and Scanners: network printer discovery (DNS-SD)
+ippfind	facultatif	prog:ippfind	cups	cups-ipp-utils	cups-ipptool	cups-client	Imprimantes et scanners : recherche des imprimantes IPP du réseau	Printers and Scanners: search for IPP printers on the network
+scanimage	facultatif	prog:scanimage	sane	sane-utils	sane-backends	sane-backends	Imprimantes et scanners : scanners et numérisation (SANE)	Printers and Scanners: scanners and scanning (SANE)
+sane-airscan	suggéré	-	sane-airscan	sane-airscan	sane-airscan	sane-airscan	Scanners réseau sans pilote (eSCL, WSD)	Driverless network scanners (eSCL, WSD)
 pacman	facultatif	prog:pacman	pacman	-	-	-	Menu de l'application : version et paquet de l'application active	Application menu: version and package of the active application
 rfkill	facultatif	prog:rfkill	util-linux	rfkill	util-linux	util-linux	Mode avion	Airplane mode
 wayle	facultatif	prog:wayle	wayle	-	-	-	Notifications par wayle (sans lui, hyprdesk les affiche)	Notifications by wayle (without it, hyprdesk shows them)

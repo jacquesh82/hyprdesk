@@ -1025,10 +1025,7 @@ impl App {
                 .align_y(Alignment::Center),
             );
         }
-        let missing = crate::hyprset::PERMISSION_PRESETS
-            .iter()
-            .filter(|(t, k, _)| !h.permissions.iter().any(|p| p.target == *t && p.kind == *k))
-            .count();
+        let missing = crate::hyprset::missing_presets(&h.permissions).len();
         col = col.push(
             row![
                 self.add_button("Ajouter une permission", Msg::PermAdd),
@@ -1048,8 +1045,8 @@ impl App {
         );
         col = col.push(
             text(
-                "Conseillées : captures pour grim, le portail de Hyprland et hyprdesk ; \
-                 chargement de plugins pour hyprpm.",
+                "Conseillées : captures pour grim, le portail de Hyprland, hyprpicker, \
+                 wf-recorder et hyprdesk ; chargement de plugins pour hyprpm.",
             )
             .font(self.font)
             .size(crate::ui::tokens::ts(12.0))
@@ -1200,15 +1197,8 @@ impl App {
             }
             Msg::PermPresets => {
                 self.edit_hypr(|h| {
-                    for (t, k, m) in crate::hyprset::PERMISSION_PRESETS {
-                        if !h.permissions.iter().any(|p| p.target == *t && p.kind == *k) {
-                            h.permissions.push(Permission {
-                                target: (*t).into(),
-                                kind: (*k).into(),
-                                mode: (*m).into(),
-                            });
-                        }
-                    }
+                    let add = crate::hyprset::missing_presets(&h.permissions);
+                    h.permissions.extend(add);
                 });
                 self.commit()
             }

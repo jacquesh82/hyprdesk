@@ -676,7 +676,7 @@ impl App {
 
     /// Accès clavier complet (HIG ENT-01) : un réglage de hyprdesk, pas de
     /// Hyprland ; `keys.keyboard_access` le bascule aussi.
-    fn keyboard_access_field(&self) -> Element<'_, UiMsg> {
+    pub(in crate::ui) fn keyboard_access_field(&self) -> Element<'_, UiMsg> {
         let combo = &self.cfg.general.keys.keyboard_access;
         let note = if combo.trim().is_empty() {
             crate::i18n::tr(

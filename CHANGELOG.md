@@ -8,6 +8,83 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Settings → Printers & Scanners** — CUPS queues (installed and
+  discovered) with their state in plain language and ink levels (IPP
+  `marker-*`), the user's default printer (`lpoptions -d`), test page,
+  pending jobs and cancelling; driverless adding with IPP Everywhere, from a
+  DNS-SD search (`ippfind`, Avahi, which the pane can turn on) or an address
+  typed by hand; removing, pausing and resuming under pkexec; SANE scanners
+  and one-page scanning to Pictures/Scans. Optional dependencies
+  `avahi-daemon`, `ippfind`, `scanimage`, suggested `sane-airscan`
+  (MLG-488).
+- **Settings → Users & Groups** — the machine's accounts from AccountsService
+  (`org.freedesktop.Accounts`): full name, avatar, standard or administrator,
+  locking, password (hashed by libxcrypt, never sent in clear), creating and
+  deleting accounts, all through polkit; open sessions from systemd-logind;
+  groups from `/etc/group` with what each system group grants, memberships
+  and user groups changed by `gpasswd`, `groupadd` and `groupdel` under
+  pkexec. Without AccountsService the list is read from passwd (MLG-486).
+- **Settings → Internet Accounts** — Mindlog.ID sign-in: hyprdesk is a
+  native OAuth 2.1 / OpenID Connect client of `idp.mindlog.today`
+  (dynamically registered public client, PKCE S256, loopback redirect on
+  `127.0.0.1:47231-47240`); the consent page opens in the browser, the
+  identity comes from `userinfo`, the refresh token is kept in the Secret
+  Service and rotated, the access token stays in memory; check, sign-out by
+  revocation, link to the account screen (MLG-487).
+- Optional dependency `accountsservice` in the dependency table, `hyprdesk
+  doctor` and the packages (MLG-486).
+- Who is using the camera, the microphone or the screen right now, portal or
+  not: a *Right now* section in Settings → Privacy & Security and a *Camera
+  and microphone* bar module, read from PipeWire streams and from programs
+  that open `/dev/video*` or ALSA directly (MLG-485).
+- Settings → Privacy & Security → *Screen capture*: programs must ask before
+  capturing the screen (Hyprland's `ecosystem:enforce_permissions`, with the
+  desktop's own programs allowed and every rule adjustable); applies from the
+  next session (MLG-485).
+- **Settings → Screen Time** — time spent today, hour by hour and
+  application by application (named and drawn from the desktop entry of the
+  window's `app_id`), the week, a break reminder (20 to 90 minutes of
+  activity; five minutes away count as a break) and a daily limit, both sent
+  through `org.freedesktop.Notifications`. Time stops after a minute of
+  inactivity reported by the compositor (`ext-idle-notify-v1`, inhibitors
+  honoured: a playing video counts) and while the session is locked.
+  Recording follows `org.gnome.desktop.privacy remember-app-usage`; data
+  stays in `~/.local/state/hyprdesk/temps-ecran` for 30 days (MLG-482).
+- **Settings → Accessibility** — screen reader (Orca started and supervised
+  by hyprdesk, `screen_reader`), increased contrast, reduced transparency
+  and motion, text size, Hyprland's magnifier, pointer size and full
+  keyboard access in one place. Contrast, motion, text size and the screen
+  reader now reach applications through GSettings (`high-contrast`, exposed
+  by the Settings portal as `org.freedesktop.appearance contrast`;
+  `enable-animations`; `text-scaling-factor`; `screen-reader-enabled` and
+  `toolkit-accessibility`, from which `org.a11y.Status` follows) (MLG-483).
+- **Settings → Privacy & Security** — portal permissions by type (camera,
+  microphone, location, screenshot, background), each removable; camera,
+  microphone and location turned off for every application through the
+  Lockdown portal's keys; the shared recent files list (remember, keep for,
+  clear) and automatic trash emptying per the Trash spec, done by hyprdesk
+  once an hour; session locking, polkit agent, Secret Service, disk
+  encryption, firewall and Secure Boot at a glance (MLG-484).
+
+### Changed
+
+- Settings → Applications lists screenshot and background permissions too
+  (MLG-484).
+- Settings → Privacy & Security says what the portal really covers: its
+  answers and the camera, microphone and location switches only bind
+  applications that go through it (sandboxed ones must; Brave or Chromium
+  installed by the system open the camera directly) (MLG-485).
+- Hyprland's recommended permissions now also allow hyprpicker and
+  wf-recorder, and hyprdesk wherever it is installed (`~/.local/bin` for a
+  development build) (MLG-485).
+- Packages: `gsettings-desktop-schemas`, `orca` and `pipewire` (`pw-dump`)
+  are new optional dependencies (Arch optdepends, deb and rpm suggests), and `hyprdesk doctor`
+  checks them along with `gsettings`. The descriptions of glib2, util-linux
+  (disk encryption status) and xdg-desktop-portal-gtk (Settings and Lockdown
+  portals) now say what they do (MLG-482 to MLG-485).
+
 ## [0.3.1] - 2026-12-01
 
 Focus fills in: named modes (Do not disturb, Work, Night, your own) that
