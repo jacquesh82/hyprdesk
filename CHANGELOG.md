@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-01
+
+Focus fills in: named modes (Do not disturb, Work, Night, your own) that
+let chosen applications through, turn on at set times or during a screen
+share, and that applications can request themselves over
+`org.freedesktop.Notifications`. Storage → Clean-up now finds build areas
+and coding-agent leftovers, the file dialog sorts by name, size or date, the
+Panorama gains a software Stream Deck and takes in page-titled PiP windows,
+and the file index no longer answers “no results” while it loads.
+
 ### Added
 
 - **Settings → Focus: turn on during a screen share** — *Turn on
@@ -103,6 +113,12 @@ and this project adheres to
 
 ### Fixed
 
+- **Panorama: shortcut key names stay inside their keys** — “Veille des
+  écrans”, “Mettre en veille”, “Mettre à jour” ran out of their key in the
+  System profile. A key's name now wraps on two lines at most, between
+  words, and shrinks when its longest word does not fit; the icon stays at
+  the same height from one key to the next. Same for the player's platform
+  tiles (MLG-481).
 - **File index: no more false "no results"** — after 10 minutes without a
   query the index daemon unloads the index from memory, and the next query
   got an empty "loading" answer that `hyprdesk index query`, `hyprdesk-index
