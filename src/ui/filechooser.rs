@@ -131,6 +131,12 @@ pub struct FileChooser {
     pub before: Option<Location>,
     /// Panneau d'aperçu de la ligne choisie (MLG-415).
     pub panel: Panel,
+    /// Ordre de la liste, choisi à l'en-tête des colonnes (retenu,
+    /// `sort_state_path`).
+    pub sort: fc::Sort,
+    /// Récents et recherche gardent leur ordre (récence, pertinence) tant
+    /// qu'on n'a pas cliqué un en-tête ici.
+    pub resorted: bool,
 }
 
 /// Le panneau d'aperçu (MLG-415) : la vue compacte du Coup d'œil sur la
@@ -192,6 +198,25 @@ pub fn panel_wanted_of(s: &str) -> bool {
 /// Ce qui s'écrit pour un état.
 pub fn panel_state_text(wanted: bool) -> &'static str {
     if wanted { "shown\n" } else { "hidden\n" }
+}
+
+/// Où l'ordre de la liste est retenu : `$XDG_STATE_HOME/hyprdesk/file-dialog-sort`.
+pub fn sort_state_path() -> PathBuf {
+    crate::layout::state_dir().join("file-dialog-sort")
+}
+
+fn sort_load() -> fc::Sort {
+    fc::Sort::of_text(&std::fs::read_to_string(sort_state_path()).unwrap_or_default())
+}
+
+fn sort_save(s: fc::Sort) {
+    let p = sort_state_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    if let Err(e) = std::fs::write(&p, s.text()) {
+        tracing::warn!("dialogue de fichiers : ordre de la liste non retenu : {e}");
+    }
 }
 
 fn panel_load() -> bool {
@@ -259,6 +284,8 @@ pub enum FcMsg {
     Filter(FilterItem),
     Choice(usize, String),
     Hidden(bool),
+    /// Clic sur l'en-tête d'une colonne : trier par elle, ou inverser le sens.
+    SortBy(fc::SortKey),
     /// Écraser (vrai) ou revenir (faux).
     Confirm(bool),
     Scrolled(f32, f32),
@@ -593,6 +620,8 @@ impl FileChooser {
                 },
                 occupation: None,
             },
+            sort: sort_load(),
+            resorted: false,
         }
     }
 
@@ -622,9 +651,26 @@ impl FileChooser {
         }
     }
 
+    /// L'ordre choisi s'applique-t-il ici ? Toujours dans un dossier ;
+    /// Récents et recherche, après un clic sur un en-tête.
+    pub fn sort_applies(&self) -> bool {
+        matches!(self.at, Location::Dir(_)) || self.resorted
+    }
+
     /// Les lignes montrées : filtre, cachés, dossiers seuls en choix de
-    /// dossier ; Récents gardent leur ordre (le plus récent d'abord).
+    /// dossier, dans l'ordre choisi à l'en-tête ; Récents gardent sinon leur
+    /// ordre (le plus récent d'abord), la recherche celui de l'index.
     pub fn shown(&self) -> Vec<&Entry> {
+        let mut v = self.shown_unsorted();
+        // `visible` range déjà par nom : pas de second tri pour rien.
+        let by_name = matches!(self.at, Location::Dir(_)) && self.sort == fc::Sort::default();
+        if self.sort_applies() && !by_name {
+            fc::sort_entries(&mut v, self.sort);
+        }
+        v
+    }
+
+    fn shown_unsorted(&self) -> Vec<&Entry> {
         let filter = self.filter.and_then(|i| self.filters.get(i));
         match self.at {
             Location::Dir(_) => fc::visible(&self.entries, filter, self.hidden, self.req.directory),
@@ -1395,6 +1441,7 @@ impl Dialogue {
                 f.offset = 0.0;
                 f.last_click = None;
                 f.thumbs.clear();
+                f.resorted = false;
                 if !matches!(f.at, Location::Search(_)) {
                     f.before = None;
                 }
@@ -1532,6 +1579,25 @@ impl Dialogue {
                 f.hidden = on;
                 f.cursor = None;
                 self.filechooser_thumbs()
+            }
+            FcMsg::SortBy(key) => {
+                // La ligne choisie reste choisie, à sa nouvelle place.
+                let keep = f
+                    .cursor
+                    .and_then(|i| f.shown().get(i).map(|e| e.path.clone()));
+                f.sort = if f.sort_applies() {
+                    f.sort.clicked(key)
+                } else {
+                    fc::Sort {
+                        key,
+                        descending: key != fc::SortKey::Name,
+                    }
+                };
+                f.resorted = true;
+                f.last_click = None;
+                sort_save(f.sort);
+                f.cursor = keep.and_then(|p| f.shown().iter().position(|e| e.path == p));
+                self.filechooser_scroll()
             }
             FcMsg::Confirm(yes) => match f.confirm.take() {
                 Some(paths) if yes => self.filechooser_act(Act::Answer(paths)),
@@ -2144,12 +2210,81 @@ impl Dialogue {
                     .on_press(wrap(FcMsg::Click(i))),
                 );
             }
-            scrollable(list)
-                .id(LIST_ID)
-                .on_scroll(move |v| wrap(FcMsg::Scrolled(v.absolute_offset().y, v.bounds().height)))
+            // En-tête des colonnes, aligné sur les lignes : un clic trie par
+            // la colonne, un second inverse le sens ; la flèche dit l'ordre.
+            let applies = f.sort_applies();
+            let head = |label: &str, key: fc::SortKey, w: Length, right: bool| {
+                let active = applies && f.sort.key == key;
+                let label = if active {
+                    let arrow = if f.sort.descending { "↓" } else { "↑" };
+                    if right {
+                        format!("{arrow} {}", crate::i18n::tr(label))
+                    } else {
+                        format!("{} {arrow}", crate::i18n::tr(label))
+                    }
+                } else {
+                    crate::i18n::tr(label).to_string()
+                };
+                let t = text(label)
+                    .font(font)
+                    .size(ts(12.0))
+                    .width(Length::Fill)
+                    .wrapping(iced::widget::text::Wrapping::None);
+                let t = if right {
+                    t.align_x(iced::alignment::Horizontal::Right)
+                } else {
+                    t
+                };
+                button(t)
+                    .padding(0)
+                    .width(w)
+                    .style(move |_, st| button::Style {
+                        background: None,
+                        text_color: if active || matches!(st, button::Status::Hovered) {
+                            fg
+                        } else {
+                            dim
+                        },
+                        ..Default::default()
+                    })
+                    .on_press(wrap(FcMsg::SortBy(key)))
+            };
+            let header = container(
+                row![
+                    Space::new().width(24),
+                    head("Nom", fc::SortKey::Name, Length::Fill, false),
+                    head("Taille", fc::SortKey::Size, Length::Fixed(80.0), true),
+                    head(
+                        "Modifié",
+                        fc::SortKey::Modified,
+                        Length::Fixed(170.0),
+                        false
+                    ),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 10]);
+            let rule = container(Space::new().height(1))
                 .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
+                .style(move |_| container::Style {
+                    background: Some(faint.into()),
+                    ..Default::default()
+                });
+            column![
+                header,
+                rule,
+                scrollable(list)
+                    .id(LIST_ID)
+                    .on_scroll(move |v| wrap(FcMsg::Scrolled(
+                        v.absolute_offset().y,
+                        v.bounds().height
+                    )))
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            ]
+            .spacing(2)
+            .into()
         };
         let body = container(body)
             .padding(4)

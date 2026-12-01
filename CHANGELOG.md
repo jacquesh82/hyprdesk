@@ -58,6 +58,15 @@ and this project adheres to
   are never touched), the `/tmp` working folders of Claude Code sessions
   idle for 2 days, and Zcode logs older than 7 days (MLG-478).
 
+- **File dialog: sortable columns** — the list has a column header (Name,
+  Size, Modified) aligned on the rows: a click sorts by that column, a second
+  click reverses the order, and an arrow shows the column and direction in
+  use. Name sorts A to Z first, Size and Modified largest or newest first;
+  folders stay on top either way, and an unknown date goes last. The chosen
+  order is kept from one opening to the next
+  (`$XDG_STATE_HOME/hyprdesk/file-dialog-sort`). Recents keep their recency
+  order and index search its ranking until a header is clicked there. The
+  selected row stays selected at its new place.
 - **Panorama: unrecognised picture-in-picture windows are offered** — when a
   browser window looks like a PiP without being recognised (no browser name
   at the end of its title, not a web app, and a video playing, the

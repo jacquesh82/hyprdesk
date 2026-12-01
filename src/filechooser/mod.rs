@@ -731,12 +731,103 @@ pub fn visible<'a>(
             e.dir || (!dirs_only && filter.is_none_or(|f| f.accepts(&e.name, e.mime.as_deref())))
         })
         .collect();
+    sort_entries(&mut out, Sort::default());
+    out
+}
+
+/// La colonne qui ordonne la liste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortKey {
+    #[default]
+    Name,
+    Size,
+    Modified,
+}
+
+/// L'ordre de la liste : une colonne et un sens ; les dossiers restent en
+/// tête dans les deux sens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sort {
+    pub key: SortKey,
+    pub descending: bool,
+}
+
+impl Sort {
+    /// Un clic sur l'en-tête d'une colonne : la même inverse le sens ; une
+    /// autre prend son sens naturel (nom de A à Z, taille et date du plus
+    /// grand ou plus récent).
+    pub fn clicked(self, key: SortKey) -> Sort {
+        if self.key == key {
+            Sort {
+                key,
+                descending: !self.descending,
+            }
+        } else {
+            Sort {
+                key,
+                descending: key != SortKey::Name,
+            }
+        }
+    }
+
+    /// Texte retenu d'une ouverture à l'autre (`name`, `modified-desc`…).
+    pub fn text(self) -> String {
+        let k = match self.key {
+            SortKey::Name => "name",
+            SortKey::Size => "size",
+            SortKey::Modified => "modified",
+        };
+        if self.descending {
+            format!("{k}-desc\n")
+        } else {
+            format!("{k}\n")
+        }
+    }
+
+    /// Lit [`Sort::text`] ; inconnu : l'ordre par défaut.
+    pub fn of_text(s: &str) -> Sort {
+        let s = s.trim();
+        let (k, descending) = match s.strip_suffix("-desc") {
+            Some(k) => (k, true),
+            None => (s, false),
+        };
+        let key = match k {
+            "size" => SortKey::Size,
+            "modified" => SortKey::Modified,
+            "name" => SortKey::Name,
+            _ => return Sort::default(),
+        };
+        Sort { key, descending }
+    }
+}
+
+/// Ordonne des lignes : dossiers d'abord, puis la colonne choisie (le nom
+/// départage, toujours de A à Z ; une date inconnue va en dernier).
+pub fn sort_entries(out: &mut [&Entry], s: Sort) {
     out.sort_by(|a, b| {
+        let by = match s.key {
+            SortKey::Name => natural_cmp(&a.name, &b.name),
+            SortKey::Size => {
+                // Les dossiers n'ont pas de taille montrée : leur nom les range.
+                if a.dir && b.dir {
+                    Ordering::Equal
+                } else {
+                    a.size.cmp(&b.size)
+                }
+            }
+            SortKey::Modified => match (a.modified, b.modified) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => return b.dir.cmp(&a.dir).then(Ordering::Less),
+                (None, Some(_)) => return b.dir.cmp(&a.dir).then(Ordering::Greater),
+                (None, None) => Ordering::Equal,
+            },
+        };
+        let by = if s.descending { by.reverse() } else { by };
         b.dir
             .cmp(&a.dir)
+            .then(by)
             .then_with(|| natural_cmp(&a.name, &b.name))
     });
-    out
 }
 
 // --- Barre latérale -------------------------------------------------------------
@@ -1373,6 +1464,65 @@ mod tests {
             vec![".cache", "Photos", ".x.png", "b.png", "z.png"]
         );
         assert_eq!(names(visible(&e, None, false, true)), vec!["Photos"]);
+    }
+
+    #[test]
+    fn tri_par_colonne() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let at = |name: &str, dir: bool, size: u64, t: Option<u64>| Entry {
+            size,
+            modified: t.map(|s| UNIX_EPOCH + Duration::from_secs(s)),
+            ..entry(name, dir, None)
+        };
+        let e = [
+            at("b.txt", false, 30, Some(200)),
+            at("Zeta", true, 0, Some(100)),
+            at("a.txt", false, 10, Some(300)),
+            at("Alpha", true, 0, Some(400)),
+            at("c.txt", false, 20, None),
+        ];
+        let order = |s: Sort| {
+            let mut v: Vec<&Entry> = e.iter().collect();
+            sort_entries(&mut v, s);
+            v.iter().map(|e| e.name.clone()).collect::<Vec<_>>()
+        };
+        let by = |key, descending| Sort { key, descending };
+        assert_eq!(
+            order(Sort::default()),
+            ["Alpha", "Zeta", "a.txt", "b.txt", "c.txt"]
+        );
+        assert_eq!(
+            order(by(SortKey::Name, true)),
+            ["Zeta", "Alpha", "c.txt", "b.txt", "a.txt"]
+        );
+        // Plus récent d'abord ; date inconnue en dernier, dans les deux sens.
+        assert_eq!(
+            order(by(SortKey::Modified, true)),
+            ["Alpha", "Zeta", "a.txt", "b.txt", "c.txt"]
+        );
+        assert_eq!(
+            order(by(SortKey::Modified, false)),
+            ["Zeta", "Alpha", "b.txt", "a.txt", "c.txt"]
+        );
+        // Taille : les dossiers par leur nom.
+        assert_eq!(
+            order(by(SortKey::Size, true)),
+            ["Alpha", "Zeta", "b.txt", "c.txt", "a.txt"]
+        );
+        // Clic : même colonne, sens inverse ; autre colonne, sens naturel.
+        let s = Sort::default().clicked(SortKey::Modified);
+        assert_eq!(s, by(SortKey::Modified, true));
+        assert_eq!(s.clicked(SortKey::Modified), by(SortKey::Modified, false));
+        assert_eq!(s.clicked(SortKey::Name), Sort::default());
+        // Retenu d'une ouverture à l'autre.
+        for s in [
+            Sort::default(),
+            by(SortKey::Size, true),
+            by(SortKey::Modified, false),
+        ] {
+            assert_eq!(Sort::of_text(&s.text()), s);
+        }
+        assert_eq!(Sort::of_text("n'importe"), Sort::default());
     }
 
     #[test]
