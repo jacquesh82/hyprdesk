@@ -11,9 +11,7 @@
 bâti sur les standards freedesktop.org, qui reste en retrait jusqu'à ce que
 vous l'appeliez.**
 
-[![Connexion sur l'écran greetd de hyprdesk devant une vidéo en boucle, SUPER + D vers le dock puis le bureau complet, un fichier trouvé par la recherche :f, LYRA qui corrige un raccourci en double après accord, SmartUI qui propose de nouvelles icônes, un code myMFA saisi dans un formulaire, puis le carton final](assets/screenshots/hyprdesk-demo.gif)](assets/screenshots/hyprdesk-demo.mp4)
-
-<sub>Film de 70 secondes, en anglais ; cliquer dessus pour la vidéo avec le son.</sub>
+![bureau hyprdesk : HyprFiles affiche un dossier Images en vignettes, HyprTerm un git log en couleurs, devant la barre, les icônes du bureau, l'horloge, le calendrier et le dock](assets/screenshots/desktop.png)
 
 hyprdesk fait de Hyprland un bureau complet sans renoncer aux tuiles. Il
 réunit barre, dock, lanceur, icônes et widgets du bureau, notifications,
@@ -42,7 +40,9 @@ annulé.
 
 [Points forts](#points-forts) · [Installation](#installation) · [Prise en main](#prise-en-main) · [Configuration](#configuration) · [Moteur de thème](#moteur-de-thème) · [Guide d'utilisation](docs/GUIDE.fr.md) · [Contribuer](#contribuer)
 
-![bureau hyprdesk : HyprFiles affiche un dossier Images en vignettes, HyprTerm un git log en couleurs, devant la barre, les icônes du bureau, l'horloge, le calendrier et le dock](assets/screenshots/desktop.png)
+[![Connexion sur l'écran greetd de hyprdesk devant une vidéo en boucle, SUPER + D vers le dock puis le bureau complet, un fichier trouvé par la recherche :f, LYRA qui corrige un raccourci en double après accord, SmartUI qui propose de nouvelles icônes, un code myMFA saisi dans un formulaire, puis le carton final](assets/screenshots/hyprdesk-demo.gif)](assets/screenshots/hyprdesk-demo.mp4)
+
+<sub>Film de 70 secondes, en anglais ; cliquer dessus pour la vidéo avec le son.</sub>
 
 Hyprdesk inclut [HyprFiles](docs/hyprfiles/README.md), son gestionnaire de fichiers natif en Rust et Iced, et [HyprTerm](docs/hyprterm/README.md), son terminal au moteur de kitty. Tous deux s’installent aussi seuls, et chacun a son miroir public : [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) et [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm).
 

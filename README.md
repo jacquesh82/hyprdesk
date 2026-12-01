@@ -11,9 +11,7 @@
 built on the freedesktop.org standards, that stays out of your way until
 you call it.**
 
-[![Login on the hyprdesk greetd screen over a looping video, SUPER + D through dock and full desktop, a file found with the :f search, LYRA fixing a duplicate shortcut after approval, SmartUI proposing new icons, a myMFA code filled into a form, then the closing card](assets/screenshots/hyprdesk-demo.gif)](assets/screenshots/hyprdesk-demo.mp4)
-
-<sub>70-second film; click it for the video with sound.</sub>
+![hyprdesk desktop: HyprFiles showing a Pictures folder as thumbnails, HyprTerm with a colored git log, over the top bar, desktop icons, clock, calendar, and the dock](assets/screenshots/desktop.png)
 
 hyprdesk turns Hyprland into a full desktop without giving up tiling. It
 includes a bar, dock, launcher, desktop icons and widgets, notifications,
@@ -40,7 +38,9 @@ Hyprland checks every write, and any change can be rolled back.
 
 [Highlights](#highlights) · [Installation](#installation) · [Quick start](#quick-start) · [Configuration](#configuration) · [Theme engine](#theme-engine) · [User guide](docs/GUIDE.md) · [Contributing](#contributing)
 
-![hyprdesk desktop: HyprFiles showing a Pictures folder as thumbnails, HyprTerm with a colored git log, over the top bar, desktop icons, clock, calendar, and the dock](assets/screenshots/desktop.png)
+[![Login on the hyprdesk greetd screen over a looping video, SUPER + D through dock and full desktop, a file found with the :f search, LYRA fixing a duplicate shortcut after approval, SmartUI proposing new icons, a myMFA code filled into a form, then the closing card](assets/screenshots/hyprdesk-demo.gif)](assets/screenshots/hyprdesk-demo.mp4)
+
+<sub>70-second film; click it for the video with sound.</sub>
 
 Hyprdesk includes [HyprFiles](docs/hyprfiles/README.md), its native Rust and Iced file manager, and [HyprTerm](docs/hyprterm/README.md), its terminal with kitty's engine. Both install on their own or with Hyprdesk, and each has a public mirror: [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) and [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm).
 
