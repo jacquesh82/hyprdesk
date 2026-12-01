@@ -4,7 +4,7 @@ use iced::{Color, Point, Rectangle, Size, mouse};
 use std::f32::consts::TAU;
 
 use super::Msg;
-use hyprdesk::hyprscene::{Kind, Scene};
+use hyprdesk_screensaver::{Kind, Scene};
 
 pub struct Art<'a> {
     pub scene: &'a Scene,

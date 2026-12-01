@@ -4,10 +4,21 @@ HyprDream et HyprFlow sont des scènes procédurales dessinées avec le Canvas
 d'Iced, affichées par le backend graphique existant (wgpu ou repli CPU).
 Aucune vidéo, aucun téléchargement, aucun script de scène.
 
+## Binaire autonome
+
+`hyprdesk-screensaver` est sa propre crate, `crates/hyprdesk-screensaver`
+(MLG-489), comme `hyprdesk-index` : ni hyprdesk, ni Lua, ni l'index. Elle
+embarque ses scènes (`assets/`), sa bibliothèque (format `.hyprscene`,
+dossier des scènes) et son binaire, qui demande la fonction `ui` (iced,
+layer-shell, active par défaut). hyprdesk ne reprend que la bibliothèque,
+sans `ui`, sous `crate::hyprscene`, pour le volet Réglages ; il lance le
+binaire posé à côté de lui pour les aperçus. Le binaire tourne sans hyprdesk
+installé.
+
 ## Essayer (session Hyprland, depuis la racine du dépôt)
 
 ```sh
-cargo build --locked --bin hyprdesk-screensaver
+cargo build --locked -p hyprdesk-screensaver
 target/debug/hyprdesk-screensaver run hyprdream
 target/debug/hyprdesk-screensaver run hyprflow
 target/debug/hyprdesk-screensaver run hyprdream --reduced-motion
@@ -27,7 +38,7 @@ hyprdesk-lock et les règles de sécurité existantes ne sont pas modifiés.
 ## Packages .hyprscene
 
 ```sh
-target/debug/hyprdesk-screensaver pack assets/screensavers/hyprdream.json /tmp/dream.hyprscene
+target/debug/hyprdesk-screensaver pack crates/hyprdesk-screensaver/assets/hyprdream.json /tmp/dream.hyprscene
 target/debug/hyprdesk-screensaver validate /tmp/dream.hyprscene
 target/debug/hyprdesk-screensaver run /tmp/dream.hyprscene
 ```
@@ -58,7 +69,7 @@ changer `id` et `name` dans le manifeste avant `pack`. Réglages →
 Économiseur d'écran liste les scènes installées (aperçu, retrait confirmé),
 signale un paquet refusé avec sa raison, ajoute un paquet par le sélecteur
 de fichiers du portail et ouvre le dossier. Le lecteur du format est dans
-la bibliothèque (`src/hyprscene.rs`), partagé par le binaire et Réglages.
+la bibliothèque de la crate (`crates/hyprdesk-screensaver/src/lib.rs`), partagé par le binaire et Réglages.
 
 ## Déclenchement manuel par hypridle (opt-in)
 
@@ -84,8 +95,8 @@ pas encore ce binaire.
 ## Vérification
 
 ```sh
-cargo test --locked --bin hyprdesk-screensaver
-cargo clippy --locked --bin hyprdesk-screensaver -- -D warnings
+cargo test --locked -p hyprdesk-screensaver
+cargo clippy --locked -p hyprdesk-screensaver --all-targets -- -D warnings
 ```
 
 Tests de round-trip, CRC, troncature, bornes, chemins injectés et schéma.

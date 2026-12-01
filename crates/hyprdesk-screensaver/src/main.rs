@@ -1,5 +1,4 @@
 //! HyprScene : économiseur d'écran non sécurisé, indépendant de hyprdesk-lock.
-#[path = "screensaver/render.rs"]
 mod render;
 
 use chrono::Timelike;
@@ -17,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hyprdesk::hyprscene::{self as package, Scene};
+use hyprdesk_screensaver::{self as package, Scene};
 
 #[to_layer_message(multi)]
 #[derive(Debug, Clone)]

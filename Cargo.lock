@@ -1644,6 +1644,7 @@ dependencies = [
  "hyprdesk-i18n",
  "hyprdesk-index",
  "hyprdesk-preview",
+ "hyprdesk-screensaver",
  "hyprdesk-theme-client",
  "hyprpanel-core",
  "hyprterm-pty",
@@ -1764,6 +1765,19 @@ dependencies = [
  "unicode-segmentation",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "hyprdesk-screensaver"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "iced",
+ "iced_layershell",
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

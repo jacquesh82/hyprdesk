@@ -44,6 +44,12 @@ contents:
     dst: /usr/bin/hyprdesk-index
     file_info:
       mode: 0755
+  # Économiseur d'écran HyprScene (MLG-489), binaire autonome lancé par
+  # Réglages ou hypridle.
+  - src: "@STAGE@/usr/bin/hyprdesk-screensaver"
+    dst: /usr/bin/hyprdesk-screensaver
+    file_info:
+      mode: 0755
   - src: "@STAGE@/usr/bin/hyprdesk-scout"
     dst: /usr/bin/hyprdesk-scout
     file_info:

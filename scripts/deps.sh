@@ -165,10 +165,11 @@ hyprdesk_root_install_build() {
 
 # Binaires dédiés installés à côté de hyprdesk : écran de verrouillage,
 # écran de connexion, agent polkit, backend de portail (MLG-384), moteur de
-# thème, démon d'index de fichiers (chacun ne lie que son code ; MLG-230 pour
-# le moteur, MLG-465 pour l'index).
+# thème, démon d'index de fichiers, économiseur d'écran (chacun ne lie que son
+# code ; MLG-230 pour le moteur, MLG-465 pour l'index, MLG-489 pour
+# l'économiseur).
 # shellcheck disable=SC2034 # lue par les scripts qui sourcent celui-ci
-HYPRDESK_COMPANIONS=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index)
+HYPRDESK_COMPANIONS=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver)
 
 # Tous les binaires du dépôt (MLG-442), dans l'ordre de la pose : les dédiés,
 # HyprFiles (hyprdesk-scout, crates/hyprdesk-scout, avec son lien hyprfiles,
@@ -181,7 +182,7 @@ HYPRDESK_COMPANIONS=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-por
 # Cargo.toml et aux crates du workspace. Les sous-commandes qui tournent en
 # processus à part (hyprdesk media-player, hyprdesk-portal
 # --selecteur-partage) sont dans ces binaires : rien d'autre à poser.
-HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-scout hyprdesk-term hyprdesk)
+HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver hyprdesk-scout hyprdesk-term hyprdesk)
 # Liens posés avec eux : <lien>:<binaire visé>.
 HYPRDESK_BIN_LINKS=(hyprfiles:hyprdesk-scout hyprterm:hyprdesk-term)
 

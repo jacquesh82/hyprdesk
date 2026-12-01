@@ -1,0 +1,37 @@
+[package]
+name = "hyprdesk-screensaver"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "HyprScene, the screensaver of hyprdesk: procedural scenes on Wayland layer-shell overlays, .hyprscene packages"
+publish = false
+
+# Crate autonome : ni hyprdesk, ni Lua, ni l'index. La bibliothèque (format
+# .hyprscene, dossier des scènes de l'utilisateur) ne dépend que de serde et
+# anyhow : hyprdesk la reprend sans la fonction « ui » pour son volet
+# Réglages. Le binaire (src/main.rs) demande « ui » (iced, layer-shell).
+[lib]
+name = "hyprdesk_screensaver"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "hyprdesk-screensaver"
+path = "src/main.rs"
+required-features = ["ui"]
+
+[features]
+default = ["ui"]
+ui = ["dep:iced", "dep:iced_layershell", "dep:chrono", "dep:libc"]
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Binaire seulement. iced_layershell : la copie de vendor/ du dépôt
+# (branchée par [patch.crates-io] de l'espace de travail).
+chrono = { version = "0.4", optional = true }
+iced = { version = "0.14", features = ["canvas", "tokio"], optional = true }
+iced_layershell = { version = "0.19.1", optional = true }
+libc = { version = "0.2", optional = true }
