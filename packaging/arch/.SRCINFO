@@ -1,6 +1,6 @@
 pkgbase = hyprdesk
 	pkgdesc = Desktop for Hyprland: bar, launcher, lock, per-workspace wallpapers and widgets
-	pkgver = 0.3.1
+	pkgver = 0.3.2
 	pkgrel = 1
 	url = https://github.com/jacquesh82/hyprdesk
 	install = hyprdesk.install
@@ -87,7 +87,7 @@ pkgbase = hyprdesk
 	optdepends = wayle: notifications through wayle (AUR; without it, hyprdesk shows them)
 	options = !lto
 	backup = etc/pam.d/hyprdesk-lock
-	source = hyprdesk-0.3.1.tar.gz::https://github.com/jacquesh82/hyprdesk/archive/refs/tags/v0.3.1.tar.gz
+	source = hyprdesk-0.3.2.tar.gz::https://github.com/jacquesh82/hyprdesk/archive/refs/tags/v0.3.2.tar.gz
 	sha256sums = 641e34ad23598eab513a7bb9e06de56a69f7300ac41b513499248f364d06c9d6
 
 pkgname = hyprdesk

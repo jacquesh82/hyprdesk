@@ -264,11 +264,11 @@ keyboard, theme, bar, and default apps.
 
 ### Packages
 
-| Distribution              | 0.3.1 release package                                                                                                                       |
+| Distribution              | 0.3.2 release package                                                                                                                       |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Debian, Ubuntu (amd64)    | [hyprdesk_0.3.1-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.3.1/hyprdesk_0.3.1-1_amd64.deb)                   |
-| Fedora, openSUSE (x86_64) | [hyprdesk-0.3.1-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.3.1/hyprdesk-0.3.1-1.x86_64.rpm)                 |
-| Arch Linux (x86_64)       | [hyprdesk-0.3.1-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.3.1/hyprdesk-0.3.1-1-x86_64.pkg.tar.zst) |
+| Debian, Ubuntu (amd64)    | [hyprdesk_0.3.2-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.3.2/hyprdesk_0.3.2-1_amd64.deb)                   |
+| Fedora, openSUSE (x86_64) | [hyprdesk-0.3.2-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.3.2/hyprdesk-0.3.2-1.x86_64.rpm)                 |
+| Arch Linux (x86_64)       | [hyprdesk-0.3.2-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.3.2/hyprdesk-0.3.2-1-x86_64.pkg.tar.zst) |
 
 Each release also carries `SHA256SUMS`, its Sigstore signature, and a
 CycloneDX bill of materials (`hyprdesk.cdx.json`). On Arch,
@@ -280,7 +280,7 @@ build of the repository in `~/.local/bin`: `hyprdesk` (the daemon and its
 commands), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals),
 `hyprdesk-index` (the file index behind `:f`, MLG-465), and `hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link. The
-0.3.1 package has them all, along with the HyprTerm terminal
+0.3.2 package has them all, along with the HyprTerm terminal
 (`hyprdesk-term`, `hyprterm` link). `install.sh`,
 `update.sh`, and `uninstall.sh` handle them all the same way, and the
 install report checks each one.

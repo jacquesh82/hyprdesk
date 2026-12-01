@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-01
+
+Settings fills in six more panes: Printers & Scanners (CUPS, driverless IPP
+Everywhere, SANE), Users & Groups, Internet Accounts (Mindlog.ID sign-in),
+Screen Time, Accessibility, and Privacy & Security with a live camera,
+microphone and screen-capture indicator. The screen saver gains HyprScene:
+animated scenes, your own `.hyprscene` files, and a delay that starts them
+before the lock. The Panorama Weather tile falls back on Open-Meteo when
+wttr.in is down.
+
 ### Added
 
 - **Settings → Printers & Scanners** — CUPS queues (installed and
@@ -67,6 +77,23 @@ and this project adheres to
   clear) and automatic trash emptying per the Trash spec, done by hyprdesk
   once an hour; session locking, polkit agent, Secret Service, disk
   encryption, firewall and Secure Boot at a glance (MLG-484).
+- **Settings → Screen Saver: HyprScene** — animated scenes drawn live
+  (HyprDream, HyprFlow; no video, no download), one surface per screen,
+  closed by a key, a click, a touch or a real mouse movement; never a lock.
+  They come from `hyprdesk-screensaver`, a standalone binary with its own
+  crate that runs without hyprdesk, now shipped in every package. Your own
+  scenes are `.hyprscene` files (`hyprdesk-screensaver pack`, `validate`,
+  `install`, `list`, `run`), kept in `~/.local/share/hyprdesk/scenes`;
+  Settings lists them with a preview, adds one through the portal's file
+  picker, removes one after confirming, and says why a file was refused
+  (MLG-489).
+- **Screen saver before the lock** — Settings → Screen Saver → Trigger picks
+  the active scene and *Start after* (`idle_screensaver`, seconds, 0: never;
+  `idle_screensaver_scene`). The hypridle configuration hyprdesk writes
+  starts the scene after that delay, stops it on resume, before locking (so
+  before suspend too) and before the screens turn off, and leaves it out
+  when the lock would come first; a playing video holds it back like the
+  other steps. Lock → Idle recalls the delay and the scene (MLG-490).
 
 ### Changed
 
@@ -84,6 +111,11 @@ and this project adheres to
   checks them along with `gsettings`. The descriptions of glib2, util-linux
   (disk encryption status) and xdg-desktop-portal-gtk (Settings and Lockdown
   portals) now say what they do (MLG-482 to MLG-485).
+- Packages: the CUPS print server (`cups`) is now offered on Debian, Fedora
+  and openSUSE too, where only the client was (`cups-client`): without it,
+  Settings → Printers & Scanners has no queues. `hyprdesk doctor` checks
+  `cupsd`; the descriptions of `cups` and `curl` (Panorama Weather) say
+  what they serve (MLG-492).
 
 ### Fixed
 
