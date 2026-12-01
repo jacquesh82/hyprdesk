@@ -883,10 +883,12 @@ impl App {
                     })
                     .into()
             });
-        let name = text(src.name.clone())
-            .size((side * 0.13).clamp(10.0, 14.0))
-            .color(fg)
-            .wrapping(text::Wrapping::None);
+        let name = tile_label(
+            &src.name,
+            side - 2.0 * side * 0.06 - KEY_PAD_X,
+            (side * 0.13).clamp(10.0, 14.0),
+            fg,
+        );
         self.panorama_feedback(
             button(
                 container(
@@ -1200,14 +1202,25 @@ impl App {
                             .into()
                     });
                 let mut label = column![icon].spacing(5).align_x(Alignment::Center);
-                // Touches basses : l'icône seule.
+                // Touches basses : l'icône seule. Le nom tient dans la
+                // touche, marges du bouton ôtées (« Veille des écrans »
+                // débordait).
                 if height >= 64.0 {
-                    label = label.push(
-                        text(name)
-                            .size((width * 0.14).clamp(10.0, 16.0))
-                            .color(fg)
-                            .wrapping(text::Wrapping::None),
-                    );
+                    let max = (width * 0.14).clamp(10.0, 16.0);
+                    let lines = tile_label(&name, width - KEY_PAD_X, max, fg);
+                    // Deux lignes réservées quand la touche en a la place :
+                    // d'une touche à l'autre, l'icône reste à la même hauteur.
+                    let icon_h = (height * 0.37).min(width * 0.35);
+                    let two = max * TWO_LINES;
+                    label = label.push(if icon_h + 5.0 + two + 10.0 <= height {
+                        Element::from(
+                            container(lines)
+                                .height(two)
+                                .align_y(iced::alignment::Vertical::Center),
+                        )
+                    } else {
+                        lines
+                    });
                 }
                 line = line.push(
                     self.panorama_feedback(
@@ -1716,6 +1729,52 @@ impl App {
 
 /// Icônes colorées des profils (vidéo, musique, système, raccourcis),
 /// dessinées ici : un carré arrondi en dégradé et un glyphe blanc.
+/// Marges horizontales d'un bouton d'iced sans `padding` choisi (10 de
+/// chaque côté) : la place du libellé d'une tuile en est ôtée.
+const KEY_PAD_X: f32 = 20.0;
+
+/// Chasse moyenne de la police d'interface, en fraction de sa taille.
+const GLYPH: f32 = 0.58;
+
+/// Hauteur de deux lignes de libellé, en fraction de la taille du texte.
+const TWO_LINES: f32 = 2.65;
+
+/// Taille du libellé d'une tuile large de `width` : `max`, réduite pour que
+/// le mot le plus long tienne sur une ligne, sans passer sous 9 px.
+fn label_size(name: &str, width: f32, max: f32) -> f32 {
+    let longest = name
+        .split_whitespace()
+        .map(|w| w.chars().count())
+        .max()
+        .unwrap_or(1)
+        .max(1) as f32;
+    (width / (longest * GLYPH)).min(max).max(9.0)
+}
+
+/// Le libellé d'une tuile du Panorama, sous son icône : centré, coupé aux
+/// mots sur deux lignes au plus (abrégé au-delà), dans la largeur de la
+/// tuile — sur une seule ligne, « Veille des écrans » sortait du bouton.
+fn tile_label<'a>(name: &str, width: f32, max: f32, color: Color) -> Element<'a, Msg> {
+    let width = width.max(20.0);
+    let size = label_size(name, width, max);
+    let per_line = ((width / (size * GLYPH)).floor() as usize).max(4);
+    let shown = if name.chars().count() > per_line * 2 {
+        format!(
+            "{}…",
+            name.chars().take(per_line * 2 - 1).collect::<String>()
+        )
+    } else {
+        name.to_string()
+    };
+    text(shown)
+        .size(size)
+        .color(color)
+        .wrapping(text::Wrapping::Word)
+        .align_x(iced::alignment::Horizontal::Center)
+        .width(width)
+        .into()
+}
+
 fn profile_icon(id: &str) -> iced::widget::svg::Handle {
     use std::sync::LazyLock;
     fn tile(from: &str, to: &str, glyph: &str) -> iced::widget::svg::Handle {
@@ -1769,4 +1828,20 @@ pub(super) fn mic_icon(on: bool) -> iced::widget::svg::Handle {
         )
         .into_bytes(),
     )
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::{GLYPH, label_size};
+
+    /// Le mot le plus long d'un libellé tient dans la tuile : « écrans »
+    /// dans une touche de 116 px de libellé garde la taille voulue, un mot
+    /// trop long la réduit, jamais sous 9 px.
+    #[test]
+    fn le_mot_le_plus_long_tient() {
+        assert_eq!(label_size("Veille des écrans", 116.0, 16.0), 16.0);
+        let s = label_size("Redémarrage", 60.0, 16.0);
+        assert!(s < 16.0 && 11.0 * GLYPH * s <= 60.0 + 0.01);
+        assert_eq!(label_size("Anticonstitutionnellement", 30.0, 16.0), 9.0);
+    }
 }
