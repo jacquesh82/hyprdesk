@@ -18,7 +18,7 @@ iced = { version = "0.14", features = ["advanced", "image", "svg", "tokio", "mar
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 libc = "0.2"
 notify = "8.2"
-rand = "0.9"
+rand = "0.10"
 rusqlite = { version = "0.43", features = ["bundled"] }
 resvg = { version = "0.45", default-features = false }
 rustix = { version = "1.1", features = ["fs", "process"] }
