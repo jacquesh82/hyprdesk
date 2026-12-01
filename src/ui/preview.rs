@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 240] = [
+const SCENES: [&str; 244] = [
     "desktop",
     "typography",
     "icons",
@@ -239,6 +239,12 @@ const SCENES: [&str; 240] = [
     "panorama-meteo-accueil",
     "panorama-meteo-reglages",
     "panorama-notes-reglages",
+    // StreamDeck : le pavé dans la zone d'accueil du côte à côte (deux pages),
+    // vide, seul dans la bande du profil Raccourcis, puis son panneau.
+    "panorama-streamdeck",
+    "panorama-streamdeck-vide",
+    "panorama-streamdeck-bande",
+    "panorama-streamdeck-reglages",
     "panorama-config-style",
     "panorama-config-composition",
     "panorama-config-shortcuts",
@@ -827,6 +833,21 @@ impl Preview {
         }
         let task = preview.next_capture();
         (preview, task)
+    }
+
+    /// Les réglages en cours du Panorama et de ses modules, pris dans la
+    /// configuration de la scène comme au chargement chez le démon
+    /// (`DeskSettings::from_config`). À l'enregistrement, `apply_to` les
+    /// remet toujours dans la configuration, même vides : sans rien d'amorcé,
+    /// un réglage posé depuis le panneau d'un module (la ville de Météo, une
+    /// touche du Stream Deck) rendait au Panorama sa composition par défaut,
+    /// et l'écran sous le panneau changeait de page.
+    fn seed_panorama_settings(&mut self) {
+        let g = &self.app.cfg.general;
+        let (panorama, plugin_options) = (g.panorama.clone(), g.plugin_options.clone());
+        let s = &mut self.app.settings;
+        s.panorama = Some(panorama);
+        s.plugin_options = Some(plugin_options);
     }
 
     fn next_capture(&self) -> Task<PreviewMsg> {
@@ -4514,6 +4535,66 @@ impl Preview {
                 let sp = p.split.insert(Default::default());
                 sp.modules = vec!["notes".into(), "meteo".into(), "hue".into(), "voice".into()];
             }
+            // StreamDeck : le pavé dans la zone d'accueil du côte à côte
+            // (profil Musique) — deux pages de touches de la bibliothèque —,
+            // vide (par où commencer), seul dans la bande du profil Raccourcis,
+            // puis son panneau (l'appui long sur une touche).
+            if let Some(scene) = SCENES[self.scene].strip_prefix("panorama-streamdeck") {
+                use crate::panorama::modules::streamdeck;
+                let g = &mut Arc::make_mut(&mut self.app.cfg).general;
+                g.panorama.layout = Layout::Dashboard;
+                let bande = scene == "-bande";
+                g.panorama.design.shortcut_profile = if bande { "system" } else { "audio" }.into();
+                if bande {
+                    g.panorama.design.tiles = vec![crate::panorama::design::Tile::new(
+                        "streamdeck",
+                        0.0,
+                        0.0,
+                        1.0,
+                        1.0,
+                    )];
+                }
+                // Douze touches en première page, trois en seconde : le
+                // glisser a lieu ; pavé vide : rien (une scène peut en avoir
+                // laissé).
+                let mut keys = Vec::new();
+                if scene != "-vide" {
+                    let picks = [
+                        0, 1, 2, 4, 5, 6, 7, 9, 13, 20, 21, 24, 11, 12, 3, 10, 19, 16,
+                    ];
+                    for (slot, i) in picks.into_iter().enumerate() {
+                        if let Some(k) = streamdeck::preset(i) {
+                            streamdeck::put(&mut keys, slot, k);
+                        }
+                    }
+                }
+                g.plugin_options = crate::panorama::modules::with_option(
+                    g.plugin_options.clone(),
+                    streamdeck::ID,
+                    streamdeck::KEYS,
+                    &streamdeck::encode(&keys),
+                );
+                let p = &mut self.app.panorama;
+                if !bande {
+                    let sp = p.split.insert(Default::default());
+                    sp.modules = vec!["streamdeck".into()];
+                }
+                if scene == "-reglages" {
+                    let _ = self.app.panorama_update(panorama::PMsg::StreamDeckEdit(
+                        panorama::PREVIEW.into(),
+                        2,
+                    ));
+                }
+                // Les icônes des touches, comme au démarrage.
+                let names: Vec<String> = streamdeck::keys(&self.app.cfg)
+                    .iter()
+                    .map(|k| k.icon().to_string())
+                    .chain(streamdeck::GALLERY.iter().map(|(_, i, _)| i.to_string()))
+                    .collect();
+                for name in names {
+                    let _ = self.app.want_icon(&name);
+                }
+            }
             // Réglages d'un module sur le Panorama (appui long sur sa tuile) :
             // le panneau de la météo — une ville enregistrée, le clavier
             // rendu, la réponse du service —, puis celui de Notes (commande,
@@ -4558,6 +4639,13 @@ impl Preview {
                         t => t,
                     },
                 );
+                // Modules : le pont Hue y est « lu » (sans pont) — sans quoi la
+                // page reste sur « Lecture… » et ne montre ni Notes ni StreamDeck.
+                if tab == "modules"
+                    && let Some(p) = self.app.panel.as_mut()
+                {
+                    p.panorama_modules.hue_loaded = true;
+                }
             }
         }
         // Touche de volume : la carte d'affichage à l'écran.
@@ -4894,13 +4982,26 @@ impl Preview {
                             .map(|m| PreviewMsg::Ui(Box::new(m)));
                     }
                     // Réglages d'un module (appui long sur sa tuile) : le
-                    // panneau se pilote dans l'aperçu comme sur la bande.
+                    // panneau se pilote dans l'aperçu comme sur la bande. Le
+                    // Stream Deck y règle ses touches et tourne ses pages ; ses
+                    // commandes ne partent pas.
                     m @ (PMsg::ModuleSettings(..)
                     | PMsg::ModuleSheetTouched
                     | PMsg::ModuleSheetFocus
                     | PMsg::ModuleSheetDraft(..)
                     | PMsg::ModuleSetting(..)
-                    | PMsg::ModuleSettingChecked(_)) => {
+                    | PMsg::ModuleSettingChecked(_)
+                    | PMsg::StreamDeckEdit(..)
+                    | PMsg::StreamDeckPick(_)
+                    | PMsg::StreamDeckDraft(..)
+                    | PMsg::StreamDeckPreset(_)
+                    | PMsg::StreamDeckSave
+                    | PMsg::StreamDeckClear
+                    | PMsg::StreamDeckPage(_)) => {
+                        // Un réglage posé depuis ce panneau s'enregistre :
+                        // les réglages en cours du Panorama et de ses modules
+                        // repartent de la configuration de la scène.
+                        self.seed_panorama_settings();
                         return self
                             .app
                             .panorama_update(m)
@@ -5879,4 +5980,74 @@ fn sample_pdf() -> Vec<u8> {
         objs.len() + 1
     ));
     pdf.into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::panorama::modules::streamdeck;
+
+    fn scene(name: &str) -> usize {
+        SCENES
+            .iter()
+            .position(|s| *s == name)
+            .expect("scène connue")
+    }
+
+    /// Un message du Panorama, comme la fenêtre d'aperçu le lui rend.
+    fn send(p: &mut Preview, m: panorama::PMsg) {
+        let _ = p.update(PreviewMsg::Ui(Box::new(Msg::Panorama(m))));
+    }
+
+    /// Dans l'aperçu, un réglage posé depuis le panneau d'un module
+    /// s'enregistre sans toucher au reste : les réglages en cours y sont
+    /// amorcés depuis la configuration de la scène, comme au chargement chez
+    /// le démon. Sans cela, la touche posée (la ville enregistrée), le
+    /// Panorama reprenait sa composition par défaut sous le panneau.
+    #[test]
+    fn enregistrer_du_panneau_garde_le_panorama_de_la_scene() {
+        let (mut p, _) = Preview::boot(None, Size::new(2560.0, 720.0));
+        p.scene = scene("panorama-streamdeck-reglages");
+        p.set_scene();
+        let before = p.app.cfg.general.panorama.clone();
+        assert_eq!(before.design.shortcut_profile, "audio");
+        assert!(
+            p.app.panorama.split.is_some(),
+            "la zone d'accueil du côte à côte"
+        );
+        assert_eq!(
+            streamdeck::keys(&p.app.cfg).len(),
+            18,
+            "les touches de la scène"
+        );
+        assert!(
+            p.app.settings.panorama.is_none(),
+            "rien d'amorcé dans l'aperçu"
+        );
+
+        send(
+            &mut p,
+            panorama::PMsg::StreamDeckDraft(2, "hyprdesk lock".into()),
+        );
+        send(&mut p, panorama::PMsg::StreamDeckSave);
+
+        // La touche est posée, le panneau refermé…
+        assert_eq!(streamdeck::keys(&p.app.cfg)[2].command, "hyprdesk lock");
+        assert!(p.app.panorama.module_sheet.is_none());
+        // …et l'écran dessous n'a pas bougé.
+        assert_eq!(p.app.cfg.general.panorama, before);
+        assert!(p.app.panorama.split.is_some());
+
+        // Même la ville de Météo, depuis son panneau.
+        p.scene = scene("panorama-meteo-reglages");
+        p.set_scene();
+        let before = p.app.cfg.general.panorama.clone();
+        assert_eq!(before.design.tiles[0].widget, "meteo");
+        send(
+            &mut p,
+            panorama::PMsg::ModuleSetting("meteo".into(), "city".into(), "Nantes".into()),
+        );
+        assert_eq!(crate::panorama::modules::meteo::city(&p.app.cfg), "Nantes");
+        assert_eq!(p.app.cfg.general.panorama, before);
+    }
 }

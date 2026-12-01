@@ -4,13 +4,15 @@
 //! dans Réglages → Plugins → Modules (`ui::plugins::panorama::modules`).
 //!
 //! Options des modules : `plugin_options.panorama`, clés `<module>.<option>`
-//! (`hue.hidden`, `notes.command`, `notes.monitor`, `meteo.city`). Celles que
-//! la zone de configuration du Panorama montre sont déclarées dans `settings`.
+//! (`hue.hidden`, `notes.command`, `notes.monitor`, `meteo.city`,
+//! `streamdeck.keys`). Celles que la zone de configuration du Panorama montre
+//! sont déclarées dans `settings`.
 
 pub mod hue;
 pub mod meteo;
 pub mod notes;
 pub mod settings;
+pub mod streamdeck;
 pub mod terminal;
 
 use crate::config::Config;
@@ -30,6 +32,7 @@ pub const CATALOGUE: &[(&str, &str, &str)] = &[
     ("clock", "Horloge", "preferences-system-time"),
     ("calendar", "Calendrier", "x-office-calendar"),
     ("system", "Système", "computer"),
+    ("streamdeck", "StreamDeck", "hyprdesk-streamdeck"),
 ];
 
 /// Plugin qui porte les options des modules.

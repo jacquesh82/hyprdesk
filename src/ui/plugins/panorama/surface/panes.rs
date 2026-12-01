@@ -1967,8 +1967,13 @@ impl App {
         let yields: Vec<iced::Rectangle> = geo
             .panes
             .iter()
-            // La bande des modules défile de côté : elle aussi garde le geste.
-            .filter(|p| matches!(p.widget.as_str(), "shortcuts" | "modules" | "aside"))
+            // La bande des modules défile de côté : elle aussi garde le geste ;
+            // le Stream Deck, de plusieurs pages, glisse entre elles.
+            .filter(|p| {
+                matches!(p.widget.as_str(), "shortcuts" | "modules" | "aside")
+                    || (p.widget == crate::panorama::modules::streamdeck::ID
+                        && self.streamdeck_paged())
+            })
             .map(|p| {
                 iced::Rectangle::new(
                     iced::Point::new(p.rect.x, p.rect.y),
@@ -2165,6 +2170,7 @@ impl App {
             "notes" => self.panorama_notes(iced::Size::new(content.w, content.h)),
             "terminal" => self.panorama_terminal(&s.key, iced::Size::new(content.w, content.h)),
             "meteo" => self.panorama_meteo(iced::Size::new(content.w, content.h)),
+            "streamdeck" => self.panorama_streamdeck(&s.key, iced::Size::new(content.w, content.h)),
             "updates" => self.panorama_updates(iced::Size::new(content.w, content.h)),
             "aside" => self.panorama_aside(&s.key, iced::Size::new(content.w, content.h)),
             // Webradio en cours : barre « flux vocal ».

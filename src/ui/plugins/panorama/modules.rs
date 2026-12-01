@@ -1,12 +1,12 @@
 //! Réglages → Panorama → Modules (et Plugins → Modules) : les modules de
 //! la bande du profil Raccourcis (ajouter, retirer), puis les réglages de
-//! ceux qui en ont : Météo (ville), Hue (pont, appairage, pièces montrées)
-//! et Notes (commande, écran).
+//! ceux qui en ont : Météo (ville), Hue (pont, appairage, pièces montrées),
+//! Notes (commande, écran) et StreamDeck (ses touches).
 //!
 //! Logique des modules : `crate::panorama::modules`.
 
 use crate::i18n::text;
-use crate::panorama::modules::{self, hue, hue::Bridge, hue::Room, meteo, notes};
+use crate::panorama::modules::{self, hue, hue::Bridge, hue::Room, meteo, notes, streamdeck};
 use iced::widget::{button, column, pick_list, row, text_input};
 use iced::{Alignment, Element, Length, Task};
 
@@ -48,6 +48,8 @@ pub struct State {
     pub meteo_draft: Option<String>,
     pub meteo_status: Option<Result<String, String>>,
     pub meteo_busy: bool,
+    /// Touche du Stream Deck en cours d'ajout (aucune : vide).
+    pub streamdeck_draft: streamdeck::Key,
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +77,14 @@ pub enum Msg {
     MeteoChecked(String, Result<meteo::Weather, String>),
     /// Cast vers la zone vidéo (page du téléphone, récepteur YouTube).
     Cast(bool),
+    /// Stream Deck : un champ de la touche à ajouter (nom, icône, commande).
+    DeckDraft(usize, String),
+    /// Stream Deck : la touche saisie se pose en première case libre.
+    DeckAdd,
+    /// Stream Deck : une touche de la bibliothèque se pose en première case libre.
+    DeckPreset(usize),
+    /// Stream Deck : la case de la touche est libérée.
+    DeckRemove(usize),
 }
 
 /// Pont enregistré et ses pièces.
@@ -116,6 +126,19 @@ impl App {
             .unwrap_or_else(|| self.cfg.general.plugin_options.clone());
         self.settings.plugin_options = Some(modules::with_option(all, module, key, value));
         self.commit()
+    }
+
+    /// Pose une touche du Stream Deck en première case libre de son pavé ;
+    /// pavé plein : rien.
+    fn streamdeck_add(&mut self, k: streamdeck::Key) -> Task<UiMsg> {
+        let mut keys = streamdeck::keys(&self.cfg);
+        let Some(slot) = streamdeck::free(&keys) else {
+            return Task::none();
+        };
+        streamdeck::put(&mut keys, slot, k.clone());
+        let icon = (!k.icon.is_empty()).then(|| self.want_icon(&k.icon));
+        let save = self.module_option(streamdeck::ID, streamdeck::KEYS, &streamdeck::encode(&keys));
+        Task::batch([save, icon.unwrap_or_else(Task::none)])
     }
 
     pub(in crate::ui) fn panorama_modules_tab(&self) -> Element<'_, UiMsg> {
@@ -517,6 +540,110 @@ impl App {
                     .color(warn),
             );
         }
+
+        // StreamDeck : ses touches. Le pavé se règle aussi au doigt, d'un
+        // appui long sur une de ses cases.
+        let keys = streamdeck::keys(&self.cfg);
+        let draft = &s.streamdeck_draft;
+        col = col.push(self.section("StreamDeck")).push(
+            text(
+                "Un pavé de touches carrées pour l'écran tactile : la zone d'accueil du côte \
+                     à côte, la bande du profil Raccourcis. Un appui lance la commande de la \
+                     touche ; sur le bandeau, un appui long sur une touche la règle. Quinze \
+                     touches par page, quatre pages au plus.",
+            )
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
+        );
+        if keys.iter().all(streamdeck::Key::is_empty) {
+            col = col.push(
+                text("Aucune touche.")
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0))
+                    .color(dim),
+            );
+        }
+        for (i, k) in keys.iter().enumerate().filter(|(_, k)| !k.is_empty()) {
+            let name = if k.name.trim().is_empty() {
+                "—"
+            } else {
+                k.name.as_str()
+            };
+            col = col.push(
+                row![
+                    text(crate::tr!("Case {n}", n = i + 1))
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(11.0))
+                        .color(dim),
+                    self.panorama_icon_thumb(k.icon(), 22.0),
+                    text(name.to_string())
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(13.0))
+                        .color(fg),
+                    text(k.command.clone())
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(11.0))
+                        .color(dim)
+                        .width(Length::Fill),
+                    self.focusable(
+                        button(
+                            text("Retirer")
+                                .font(self.font)
+                                .size(crate::ui::tokens::ts(12.0)),
+                        )
+                        .padding([3, 8])
+                        .style(button::secondary)
+                        .on_press(wrap(Msg::DeckRemove(i))),
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+        }
+        // Une touche au clavier : elle se pose en première case libre.
+        for (i, label, v) in [
+            (0, "Nom de la touche", &draft.name),
+            (1, "Nom de l'icône", &draft.icon),
+            (2, "Commande à lancer", &draft.command),
+        ] {
+            col = col.push(
+                column![
+                    text(label)
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0)),
+                    text_input("", v)
+                        .on_input(move |v| wrap(Msg::DeckDraft(i, v)))
+                        .on_submit(wrap(Msg::DeckAdd))
+                        .size(crate::ui::tokens::ts(13.0)),
+                ]
+                .spacing(5),
+            );
+        }
+        col = col.push(
+            button(text("Ajouter la touche").size(crate::ui::tokens::ts(13.0))).on_press_maybe(
+                (!draft.command.trim().is_empty() && streamdeck::free(&keys).is_some())
+                    .then(|| wrap(Msg::DeckAdd)),
+            ),
+        );
+        col = col.push(text("Ou une touche prête :").size(crate::ui::tokens::ts(12.0)));
+        let mut chips = row![].spacing(6);
+        for (i, (name, icon, _)) in streamdeck::GALLERY.iter().enumerate() {
+            chips = chips.push(
+                button(
+                    row![
+                        self.panorama_icon_thumb(icon, 16.0),
+                        text(crate::i18n::tr(name)).size(crate::ui::tokens::ts(12.0))
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([4, 10])
+                .style(button::secondary)
+                .on_press(wrap(Msg::DeckPreset(i))),
+            );
+        }
+        col = col.push(chips.wrap());
         col.into()
     }
 
@@ -547,6 +674,44 @@ impl App {
                 self.module_option("notes", "command", &v)
             }
             Msg::NotesMonitor(name) => self.module_option("notes", "monitor", &name),
+            Msg::DeckDraft(i, v) => {
+                if let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) {
+                    let d = &mut s.streamdeck_draft;
+                    match i {
+                        0 => d.name = v,
+                        1 => d.icon = v,
+                        _ => d.command = v,
+                    }
+                }
+                Task::none()
+            }
+            Msg::DeckAdd => {
+                let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) else {
+                    return Task::none();
+                };
+                let k = s.streamdeck_draft.clone();
+                if k.is_empty() {
+                    return Task::none();
+                }
+                s.streamdeck_draft = Default::default();
+                self.streamdeck_add(k)
+            }
+            // Touche pleine : la touche de la bibliothèque attend une case libre.
+            Msg::DeckPreset(i) => match streamdeck::preset(i) {
+                Some(k) => self.streamdeck_add(k),
+                None => Task::none(),
+            },
+            Msg::DeckRemove(slot) => {
+                let mut keys = streamdeck::keys(&self.cfg);
+                if streamdeck::put(&mut keys, slot, Default::default()) {
+                    return self.module_option(
+                        streamdeck::ID,
+                        streamdeck::KEYS,
+                        &streamdeck::encode(&keys),
+                    );
+                }
+                Task::none()
+            }
             Msg::Cast(on) => self.module_option("video", "cast", if on { "" } else { "off" }),
             Msg::MeteoDraft(v) => {
                 if let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) {

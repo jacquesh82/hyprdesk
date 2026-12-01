@@ -692,7 +692,9 @@ pub fn find(id: &str) -> Option<&'static PluginInfo> {
         "bluetooth" => "bt",
         "energie" | "énergie" | "power" | "batterie" => "energy",
         "hue" | "lumieres" | "lumières" | "lights" | "philips-hue" | "notes" | "meteo"
-        | "météo" | "weather" | "module" => "modules",
+        | "météo" | "weather" | "module" | "streamdeck" | "stream-deck" | "stream" | "deck" => {
+            "modules"
+        }
         "installes" | "installés" | "installed" => "plugins",
         "date" | "heure" | "date-heure" | "time" | "fuseau" => "datetime",
         "notification" => "notifications",

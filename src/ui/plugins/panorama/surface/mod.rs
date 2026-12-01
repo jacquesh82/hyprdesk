@@ -313,6 +313,8 @@ pub struct State {
     /// Réponse du module à son dernier réglage enregistré ; lecture en cours.
     pub module_sheet_status: Option<Result<String, String>>,
     pub module_sheet_busy: bool,
+    /// Panneau du Stream Deck : la case réglée (aucune : le pavé seul).
+    pub streamdeck_edit: Option<usize>,
     /// Dernier appui sur le panneau : oublié, il se referme.
     pub module_sheet_at: Option<Instant>,
     /// Touches du panneau (ouverture, appuis, saisie) : la fermeture qui
@@ -336,6 +338,11 @@ pub struct State {
     pub confirm: Option<(usize, Instant)>,
     /// Côte à côte des profils Vidéo et Musique (média | zone d'accueil).
     pub split: Option<side::SideBySide>,
+    /// Stream Deck : page montrée, case armée (éteindre, redémarrer : un
+    /// second appui lance), avis d'un lancement manqué et son heure.
+    pub streamdeck_page: usize,
+    pub streamdeck_confirm: Option<(usize, Instant)>,
+    pub streamdeck_notice: Option<(String, Instant)>,
 }
 
 /// Gestionnaire des tâches du Panorama : sur quel écran, trié sur quoi.
@@ -455,6 +462,26 @@ pub enum PMsg {
     /// « Réglages complets… » : le panneau se ferme, les Réglages s'ouvrent
     /// sur l'écran principal.
     ModuleSheetSettings,
+    /// Stream Deck : touche touchée (la case qu'elle occupe) : sa commande part.
+    StreamDeckPress(usize),
+    /// Stream Deck : commande lancée, ou pourquoi elle ne l'a pas été.
+    StreamDeckRun(Result<(), String>),
+    /// Stream Deck : page suivante (+1) ou précédente (-1) — un glisser sur
+    /// le pavé, un point de page.
+    StreamDeckPage(i32),
+    /// Stream Deck : appui long sur une case : ses réglages au panneau de
+    /// cet écran.
+    StreamDeckEdit(String, usize),
+    /// Panneau du Stream Deck : la case à régler (aucune : le pavé seul).
+    StreamDeckPick(Option<usize>),
+    /// Panneau du Stream Deck : un champ de la touche (nom, icône, commande).
+    StreamDeckDraft(usize, String),
+    /// Panneau du Stream Deck : une touche de la bibliothèque remplit les champs.
+    StreamDeckPreset(usize),
+    /// Panneau du Stream Deck : la touche est posée dans sa case.
+    StreamDeckSave,
+    /// Panneau du Stream Deck : la case est libérée.
+    StreamDeckClear,
     /// Bloc des raccourcis : page des touches (0) ou des fenêtres (1).
     ShortcutsPage(usize),
     /// Fenêtre (adresse) envoyée sur le workspace actif de cet écran.
@@ -1302,6 +1329,12 @@ impl App {
         }
         out.extend(c.design.shortcuts.iter().map(|s| s.icon.clone()));
         out.extend(
+            crate::panorama::modules::streamdeck::keys(&self.cfg)
+                .iter()
+                .map(|k| k.icon.clone())
+                .filter(|i| !i.is_empty()),
+        );
+        out.extend(
             c.sources
                 .iter()
                 .chain(&c.music_sources)
@@ -1898,7 +1931,16 @@ impl App {
             | PMsg::ModuleSheetDraft(..)
             | PMsg::ModuleSetting(..)
             | PMsg::ModuleSettingChecked(_)
-            | PMsg::ModuleSheetSettings) => self.panorama_module_sheet_update(m),
+            | PMsg::ModuleSheetSettings
+            | PMsg::StreamDeckEdit(..)
+            | PMsg::StreamDeckPick(_)
+            | PMsg::StreamDeckDraft(..)
+            | PMsg::StreamDeckPreset(_)
+            | PMsg::StreamDeckSave
+            | PMsg::StreamDeckClear) => self.panorama_module_sheet_update(m),
+            m @ (PMsg::StreamDeckPress(_) | PMsg::StreamDeckRun(_) | PMsg::StreamDeckPage(_)) => {
+                self.panorama_streamdeck_update(m)
+            }
             PMsg::PickerClose => {
                 self.panorama.picker = None;
                 Task::none()

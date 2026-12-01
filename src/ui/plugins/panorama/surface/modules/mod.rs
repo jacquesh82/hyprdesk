@@ -6,6 +6,7 @@ mod hue;
 mod meteo;
 mod notes;
 mod settings;
+mod streamdeck;
 mod terminal;
 mod voice;
 
@@ -82,6 +83,7 @@ impl App {
                 d.text_scale,
                 self.panorama_graph_phase(),
             ),
+            "streamdeck" => self.panorama_streamdeck(screen, inner),
             _ => Space::new().into(),
         }
     }
@@ -226,13 +228,14 @@ impl App {
             let plus = (h * 0.42).min(150.0);
             for m in d.modules() {
                 // Largeur selon le module : Hue et Système plus larges ;
-                // Météo, au plus la bande moins la tuile « + » (bande en
-                // portrait : carrée, elle serait plus large que l'écran).
+                // Météo et Stream Deck, au plus la bande moins la tuile « + »
+                // (bande en portrait : carrés, ils seraient plus larges que
+                // l'écran) — le pavé passe alors à trois colonnes.
                 let w = match m.as_str() {
                     "hue" => h * 1.8,
                     "system" | "playlist" => h * 1.4,
                     "media" | "calendar" => h * 1.15,
-                    "meteo" => h.min((size.width - gap - plus).max(120.0)),
+                    "meteo" | "streamdeck" => h.min((size.width - gap - plus).max(120.0)),
                     _ => h,
                 };
                 let body = self.panorama_module_body(screen, &m, Size::new(w, h));

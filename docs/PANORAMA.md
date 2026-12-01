@@ -11,7 +11,7 @@ Les réglages sont dans **Réglages → Panorama** :
 - **Pages** : pages classiques et dispositions partagées ; sources vidéo et veille.
 - **Écrans** : attribution du rôle, tactile et fenêtre Panorama interactive.
 - **Modules** : modules de la bande du profil Raccourcis, réglages de Météo,
-  de Hue et de Notes.
+  de Hue, de Notes et les touches du StreamDeck.
 
 ## Modules
 
@@ -29,13 +29,14 @@ ajoute ou retire un module) :
 | Musique | `media` | Lecture en cours (MPRIS) |
 | Plateformes vidéo | `playlist` | Services du lecteur |
 | Horloge, Calendrier, Système | `clock`, `calendar`, `system` | Widgets du Panorama |
+| StreamDeck | `streamdeck` | Pavé de touches carrées : un appui lance la commande de la touche |
 
 Un média en cours (vidéo, radio, musique) se loge sous le sélecteur de
 profils, à la place des touches. Le pont Hue s'appaire dans Réglages →
 Plugins → Modules (bouton du pont, puis « Appairer ») ; sa clé reste dans
 `$XDG_STATE_HOME/hyprdesk/hue.json` (0600). Options des modules :
 `plugin_options.panorama`, clés `hue.hidden` (pièces masquées),
-`notes.command`, `notes.monitor`, `meteo.city`.
+`notes.command`, `notes.monitor`, `meteo.city`, `streamdeck.keys`.
 
 La tuile **Terminal** ouvre le côte à côte au besoin, puis place une nouvelle
 fenêtre HyprTerm dans la zone d'accueil. **Rendre la fenêtre** la remet sur le
@@ -80,6 +81,58 @@ modules, ci-dessus.
 Code : logique dans `src/panorama/modules/`, tuiles dans
 `src/ui/plugins/panorama/surface/modules/`, réglages dans
 `src/ui/plugins/panorama/modules.rs`.
+
+### StreamDeck
+
+La version logicielle d'un bloc de touches à écran (Elgato Stream Deck) pour
+l'écran tactile : un pavé de touches carrées sur un bloc noir, comme
+l'appareil. Il se pose comme les autres modules — dans la **zone d'accueil du
+côte à côte** (le « + » de la zone, puis StreamDeck, seul ou à côté d'autres
+modules), dans la bande du profil Raccourcis, ou comme widget d'une zone
+d'une composition.
+
+- **Un appui** sur une touche lance sa commande, au relâcher : celle-ci part
+  comme celle d'un raccourci du Panorama (`hyprdesk media play-pause`,
+  `hyprdesk osd mic toggle`, `hyprdesk lock`, un script…). Éteindre et
+  redémarrer s'arment d'un premier appui : un second, dans les quatre
+  secondes, lance.
+- **Un appui long** sur une touche ouvre son réglage dans un panneau de la
+  bande : son nom, son icône (un nom du jeu de hyprdesk ou du thème d'icônes,
+  un fichier), sa commande. Sur une **case libre**, l'appui long y pose une
+  touche. Le pavé du panneau montre la page en cours : une case la choisit,
+  celle réglée se marque et montre la touche telle qu'elle est en train d'être
+  saisie. **Enregistrer** pose la touche et referme le panneau ; **Libérer la
+  case** l'efface.
+- **La bibliothèque** (« Ou une touche prête : ») remplit les trois champs
+  d'un coup — lecture, piste suivante, volume, micro, verrouiller, capture
+  d'écran, ne pas déranger, fenêtres, applications… — : tout se règle au
+  doigt, sans clavier. Un nom et une icône sont facultatifs : une touche peut
+  ne montrer que son icône.
+- **Quinze touches par page**, 5 colonnes × 3 rangées (l'inverse sur une tuile
+  haute), quatre pages au plus. Avec plusieurs pages, un **glisser** sur le
+  pavé — ou ses points, sous la grille — change de page ; les gestes autour
+  (pages du Panorama, préréglages de la zone) lui cèdent.
+
+Sur le pavé vide, un avis dit par où commencer. Les touches se règlent aussi
+au clavier dans Réglages → Panorama → Modules (la liste, un ajout en première
+case libre, la bibliothèque). Elles sont retenues dans
+`plugin_options.panorama`, clé `streamdeck.keys` : une ligne par case depuis
+la première page, `nom|icône|commande`, `||` pour une case libre — une
+commande peut contenir des `|`, tout ce qui suit le second est à elle :
+
+```lua
+hd.config({ plugin_options = { panorama = {
+  ["streamdeck.keys"] = [[
+Lecture|media-playback-start-symbolic|hyprdesk media play-pause
+Muet|audio-volume-muted-symbolic|hyprdesk osd volume toggle
+||
+Verrouiller|system-lock-screen-symbolic|hyprdesk lock
+]],
+} } })
+```
+
+Code : `src/panorama/modules/streamdeck.rs` (touches, pages, bibliothèque),
+tuile et panneau dans `src/ui/plugins/panorama/surface/modules/streamdeck.rs`.
 
 ## Compositions de départ
 
@@ -215,7 +268,11 @@ Les scènes `panorama-forest`, `panorama-telemetry`, `panorama-studio`,
 `panorama-applications`, `panorama-video-veil` (vidéo posée et voile),
 `panorama-config-style`, `panorama-config-composition`,
 `panorama-config-shortcuts` et `panorama-config-video` utilisent les vrais rendus avec des données de
-démonstration, sans lancer les raccourcis ni les applications.
+démonstration, sans lancer les raccourcis ni les applications. Le StreamDeck
+a `panorama-streamdeck` (deux pages dans la zone d'accueil),
+`panorama-streamdeck-vide`, `panorama-streamdeck-bande` et
+`panorama-streamdeck-reglages` (le panneau d'une touche) ; `panorama-config-modules`
+montre Réglages → Panorama → Modules jusqu'aux touches du StreamDeck.
 
 ```sh
 HYPRDESK_PREVIEW_SCENES=panorama-studio,panorama-telemetry \

@@ -20,6 +20,7 @@ use super::super::panes::Surf;
 use super::super::{App, Msg, PMsg, PREVIEW, fx, tap, wrap};
 use crate::panorama::modules::CATALOGUE;
 use crate::panorama::modules::settings::{self, Kind};
+use crate::panorama::modules::streamdeck::{self, Key};
 
 /// Le panneau oublié se referme : personne ne l'a touché depuis.
 const SHEET_IDLE: Duration = Duration::from_secs(180);
@@ -28,8 +29,59 @@ const SHEET_IDLE: Duration = Duration::from_secs(180);
 const SHEET_ANSWER: Duration = Duration::from_secs(3);
 
 /// Le champ d'un réglage à saisir, dans le panneau de `module`.
-fn field_id(module: &str, key: &str) -> iced::widget::Id {
+pub(super) fn field_id(module: &str, key: &str) -> iced::widget::Id {
     iced::widget::Id::from(format!("hyprdesk-panorama-setting-{module}-{key}"))
+}
+
+/// Champ à saisir du panneau : encre du thème, souligné de l'accent quand il
+/// a le clavier.
+pub(super) fn field_style(
+    fg: Color,
+    accent: Color,
+    dim: Color,
+) -> impl Fn(&iced::Theme, text_input::Status) -> text_input::Style {
+    move |_, st| {
+        let focused = matches!(st, text_input::Status::Focused { .. });
+        text_input::Style {
+            background: fx::alpha(fg, 0.08).into(),
+            border: Border {
+                radius: 12.into(),
+                width: if focused { 2.0 } else { 1.0 },
+                color: if focused { accent } else { fx::alpha(fg, 0.3) },
+            },
+            icon: fg,
+            placeholder: dim,
+            value: fg,
+            selection: Color { a: 0.4, ..accent },
+        }
+    }
+}
+
+/// Bouton du panneau : teinté de l'accent quand il est la suite à donner
+/// (« Enregistrer »), nuni sinon.
+pub(super) fn pill_style(
+    on: bool,
+    fg: Color,
+    accent: Color,
+) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    move |_, st| button::Style {
+        background: Some(
+            fx::alpha(
+                accent,
+                if matches!(st, button::Status::Pressed) {
+                    0.6
+                } else if on {
+                    0.35
+                } else {
+                    0.18
+                },
+            )
+            .into(),
+        ),
+        border: Border::default().rounded(12),
+        text_color: fg,
+        ..Default::default()
+    }
 }
 
 /// Nom et glyphe d'un module, au catalogue.
@@ -78,6 +130,7 @@ impl App {
         if self.panorama.module_sheet.take().is_none() {
             return Task::none();
         }
+        self.panorama.streamdeck_edit = None;
         self.panorama_module_sheet_release()
     }
 
@@ -105,6 +158,7 @@ impl App {
         if on {
             self.panorama.module_sheet = None;
             self.panorama.module_sheet_keyboard = None;
+            self.panorama.streamdeck_edit = None;
         }
     }
 
@@ -149,7 +203,7 @@ impl App {
             return Task::none();
         };
         if self.panorama.module_sheet_keyboard == Some(id)
-            || settings::text_setting(&module).is_none()
+            || self.panorama_module_sheet_field(&module).is_none()
         {
             return Task::none();
         }
@@ -196,32 +250,71 @@ impl App {
         }
     }
 
+    /// Le premier champ à saisir du panneau de `module` : celui du premier
+    /// réglage déclaré ; au Stream Deck, celui de la touche en cours de réglage
+    /// (sans touche choisie, le pavé seul : rien à saisir).
+    fn panorama_module_sheet_field(&self, module: &str) -> Option<iced::widget::Id> {
+        if module == streamdeck::ID {
+            return self
+                .panorama
+                .streamdeck_edit
+                .map(|_| field_id(module, streamdeck::NAME));
+        }
+        settings::text_setting(module).map(|s| field_id(module, s.key))
+    }
+
+    /// Ouvre le panneau des réglages de `module` sur l'écran `screen`. Un
+    /// réglage à saisir emprunte le clavier de l'ordinateur le temps de la
+    /// frappe ; au Stream Deck, la case `slot` est celle que règle le panneau.
+    fn panorama_module_sheet_open(
+        &mut self,
+        screen: String,
+        module: String,
+        slot: Option<usize>,
+    ) -> Task<Msg> {
+        self.panorama.last_press = Some(Instant::now());
+        // Une chose à la fois sur l'écran : le volet des notifications et le
+        // choix de la disposition se referment, la zone d'accueil quitte son
+        // édition.
+        self.panorama.notifs = None;
+        self.panorama.picker = None;
+        if let Some(sp) = self.panorama.split.as_mut() {
+            sp.editing = None;
+        }
+        let s = &mut self.panorama;
+        s.module_sheet_drafts.clear();
+        s.module_sheet_status = None;
+        s.module_sheet_busy = false;
+        s.module_sheet_at = Some(Instant::now());
+        s.module_sheet_serial += 1;
+        s.module_sheet_close_at = None;
+        if module == streamdeck::ID {
+            s.streamdeck_edit = slot;
+        }
+        s.module_sheet = Some((screen, module));
+        // La case règle une touche posée : ses champs partent d'elle.
+        if let Some(slot) = slot
+            && let Some(k) = streamdeck::at(&streamdeck::keys(&self.cfg), slot)
+        {
+            let d = &mut self.panorama.module_sheet_drafts;
+            for (key, v) in [
+                (streamdeck::NAME, &k.name),
+                (streamdeck::ICON, &k.icon),
+                (streamdeck::COMMAND, &k.command),
+            ] {
+                d.insert(format!("{}.{key}", streamdeck::ID), v.clone());
+            }
+        }
+        self.panorama_module_sheet_take_keyboard()
+    }
+
     pub(in crate::ui::plugins::panorama::surface) fn panorama_module_sheet_update(
         &mut self,
         m: PMsg,
     ) -> Task<Msg> {
         match m {
             PMsg::ModuleSettings(open) => match open {
-                Some((screen, module)) => {
-                    self.panorama.last_press = Some(Instant::now());
-                    // Une chose à la fois sur l'écran : le volet des
-                    // notifications et le choix de la disposition se
-                    // referment, la zone d'accueil quitte son édition.
-                    self.panorama.notifs = None;
-                    self.panorama.picker = None;
-                    if let Some(sp) = self.panorama.split.as_mut() {
-                        sp.editing = None;
-                    }
-                    let s = &mut self.panorama;
-                    s.module_sheet_drafts.clear();
-                    s.module_sheet_status = None;
-                    s.module_sheet_busy = false;
-                    s.module_sheet_at = Some(Instant::now());
-                    s.module_sheet_serial += 1;
-                    s.module_sheet_close_at = None;
-                    s.module_sheet = Some((screen, module));
-                    self.panorama_module_sheet_take_keyboard()
-                }
+                Some((screen, module)) => self.panorama_module_sheet_open(screen, module, None),
                 None => match self.panorama.module_sheet.take() {
                     Some(_) => {
                         self.panorama.last_press = Some(Instant::now());
@@ -253,13 +346,13 @@ impl App {
                 if self.panorama.module_sheet_keyboard != Some(id) {
                     return Task::none();
                 }
-                let Some(first) = settings::text_setting(&module) else {
+                let Some(first) = self.panorama_module_sheet_field(&module) else {
                     return Task::none();
                 };
                 // Dans la surface du panneau seule.
                 iced::advanced::widget::operate(operation::scope(
                     super::super::scope(id),
-                    focusable::focus(field_id(&module, first.key)),
+                    focusable::focus(first),
                 ))
             }
             PMsg::ModuleSheetDraft(key, value) => {
@@ -319,8 +412,103 @@ impl App {
                     ))),
                 ])
             }
+            // Stream Deck : l'appui long sur une case du pavé règle cette
+            // case ; au panneau, une case du pavé la choisit.
+            PMsg::StreamDeckEdit(screen, slot) => self.panorama_module_sheet_open(
+                screen,
+                streamdeck::ID.into(),
+                (slot < streamdeck::MAX).then_some(slot),
+            ),
+            PMsg::StreamDeckPick(slot) => {
+                let Some((screen, module)) = self.panorama.module_sheet.clone() else {
+                    return Task::none();
+                };
+                if module != streamdeck::ID {
+                    return Task::none();
+                }
+                let slot = slot.filter(|s| *s < streamdeck::MAX);
+                self.panorama_module_sheet_open(screen, module, slot)
+            }
+            PMsg::StreamDeckDraft(i, v) => {
+                self.panorama.last_press = Some(Instant::now());
+                self.panorama.module_sheet_at = Some(Instant::now());
+                self.panorama.module_sheet_serial += 1;
+                if let Some(key) = streamdeck::FIELDS.get(i) {
+                    self.panorama
+                        .module_sheet_drafts
+                        .insert(format!("{}.{key}", streamdeck::ID), v);
+                }
+                Task::none()
+            }
+            // Une touche prête remplit les champs : la touche se règle encore
+            // avant d'être posée.
+            PMsg::StreamDeckPreset(i) => {
+                self.panorama.last_press = Some(Instant::now());
+                self.panorama.module_sheet_at = Some(Instant::now());
+                self.panorama.module_sheet_serial += 1;
+                self.panorama.module_sheet_status = None;
+                if self.panorama.streamdeck_edit.is_some()
+                    && let Some(k) = streamdeck::preset(i)
+                {
+                    let d = &mut self.panorama.module_sheet_drafts;
+                    for (key, v) in [
+                        (streamdeck::NAME, k.name),
+                        (streamdeck::ICON, k.icon),
+                        (streamdeck::COMMAND, k.command),
+                    ] {
+                        d.insert(format!("{}.{key}", streamdeck::ID), v);
+                    }
+                }
+                Task::none()
+            }
+            PMsg::StreamDeckSave => self.streamdeck_sheet_save(false),
+            PMsg::StreamDeckClear => self.streamdeck_sheet_save(true),
             _ => Task::none(),
         }
+    }
+
+    /// La touche du panneau Stream Deck se pose dans sa case — ou la case se
+    /// libère — et le panneau se referme. Sans commande, il reste, pour corriger.
+    fn streamdeck_sheet_save(&mut self, clear: bool) -> Task<Msg> {
+        self.panorama.last_press = Some(Instant::now());
+        if self
+            .panorama
+            .module_sheet
+            .as_ref()
+            .is_none_or(|(_, m)| m != streamdeck::ID)
+        {
+            return Task::none();
+        }
+        let Some(slot) = self
+            .panorama
+            .streamdeck_edit
+            .filter(|s| *s < streamdeck::MAX)
+        else {
+            return Task::none();
+        };
+        let key = if clear {
+            Key::default()
+        } else {
+            self.streamdeck_key_draft()
+        };
+        if key.is_empty() {
+            self.panorama.module_sheet_status = Some(Err(crate::i18n::tr(
+                "Une commande est requise : ce que la touche lance.",
+            )
+            .to_string()));
+            return Task::none();
+        }
+        let close = self.panorama_module_sheet_close();
+        // Le pavé montre la page de la touche, désarmée.
+        self.panorama.streamdeck_page = slot / streamdeck::PAGE;
+        self.panorama.streamdeck_confirm = None;
+        self.panorama.streamdeck_notice = None;
+        // L'icône d'une touche posée (celle du thème se résout une fois).
+        let icon = (!clear && !key.icon.is_empty()).then(|| self.want_icon(&key.icon));
+        let mut keys = streamdeck::keys(&self.cfg);
+        streamdeck::put(&mut keys, slot, key);
+        let save = self.module_option(streamdeck::ID, streamdeck::KEYS, &streamdeck::encode(&keys));
+        Task::batch([close, save, icon.unwrap_or_else(Task::none)])
     }
 
     /// Couche des réglages d'un module, sur la surface `id` s'ils y sont
@@ -353,26 +541,7 @@ impl App {
             ..font
         };
         let (label, icon) = catalogue(module).unwrap_or((module, ""));
-        let pill = move |on: bool| {
-            move |_: &iced::Theme, st: button::Status| button::Style {
-                background: Some(
-                    fx::alpha(
-                        accent,
-                        if matches!(st, button::Status::Pressed) {
-                            0.6
-                        } else if on {
-                            0.35
-                        } else {
-                            0.18
-                        },
-                    )
-                    .into(),
-                ),
-                border: Border::default().rounded(12),
-                text_color: fg,
-                ..Default::default()
-            }
-        };
+        let pill = move |on: bool| pill_style(on, fg, accent);
         // Titre : le glyphe du module, son nom, la fermeture.
         let glyph: Element<'a, Msg> = match crate::ui::icons::get(icon) {
             Some(h) => svg(h)
@@ -402,6 +571,12 @@ impl App {
         ]
         .spacing(12)
         .align_y(Alignment::Center);
+
+        let width = (s.w * 0.62).clamp(360.0, 760.0).min(s.w - 16.0);
+        // Le Stream Deck règle ses touches : son pavé, la touche choisie, la
+        // bibliothèque (pas de réglage déclaré).
+        let deck = (module == streamdeck::ID)
+            .then(|| self.panorama_streamdeck_sheet(width - 36.0 * t, t, fg, accent));
 
         // Un rang par réglage déclaré.
         let p = &self.panorama;
@@ -435,21 +610,7 @@ impl App {
                         .width(Length::Fill)
                         .on_input(move |v| wrap(PMsg::ModuleSheetDraft(key.clone(), v)))
                         .on_submit(save(shown.clone()))
-                        .style(move |_, st| {
-                            let focused = matches!(st, text_input::Status::Focused { .. });
-                            text_input::Style {
-                                background: fx::alpha(fg, 0.08).into(),
-                                border: Border {
-                                    radius: 12.into(),
-                                    width: if focused { 2.0 } else { 1.0 },
-                                    color: if focused { accent } else { fx::alpha(fg, 0.3) },
-                                },
-                                icon: fg,
-                                placeholder: dim,
-                                value: fg,
-                                selection: Color { a: 0.4, ..accent },
-                            }
-                        });
+                        .style(field_style(fg, accent, dim));
                     // Toucher le champ : le clavier revient s'il a été rendu.
                     let field: Element<'a, Msg> =
                         tap::tap(field, wrap(PMsg::ModuleSheetTouched)).into();
@@ -507,13 +668,16 @@ impl App {
                 }
             });
         }
-        if settings::of(module).is_empty() {
+        if deck.is_none() && settings::of(module).is_empty() {
             let hint = match module {
                 // Le pont s'appaire dans les Réglages : bouton du pont, pièces montrées.
                 "hue" => "Le pont Hue s'appaire dans les Réglages de l'écran principal.",
                 _ => "Ce module n'a pas de réglage.",
             };
             body = body.push(text(crate::i18n::tr(hint)).size(13.0 * t).color(dim));
+        }
+        if let Some(deck) = deck {
+            body = body.push(deck);
         }
         // La réponse du module à son dernier réglage enregistré.
         if p.module_sheet_busy {
@@ -536,7 +700,6 @@ impl App {
             .on_press(wrap(PMsg::ModuleSheetSettings))
             .style(button::text),
         );
-        let width = (s.w * 0.62).clamp(360.0, 760.0).min(s.w - 16.0);
         let radius = self.cfg.general.panorama.design.radius.min(18.0);
         let card = container(
             column![title, body, footer]

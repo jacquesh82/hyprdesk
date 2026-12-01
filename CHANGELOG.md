@@ -67,6 +67,27 @@ and this project adheres to
   (`$XDG_STATE_HOME/hyprdesk/file-dialog-sort`). Recents keep their recency
   order and index search its ranking until a header is clicked there. The
   selected row stays selected at its new place.
+- **Panorama: StreamDeck, a software Stream Deck for the touchscreen** — the
+  Elgato Stream Deck MK. 2 as a Panorama module: a pad of square keys on a
+  black block, 15 per page (5 × 3; 3 × 5 on a tall tile), up to four pages.
+  A tap runs the key's command on release, like a Panorama shortcut (power
+  off and reboot arm for a second tap); a long-press on a key opens its
+  settings in the band's panel (name, icon — a hyprdesk or theme icon name,
+  or a file — and command), a long-press on a free slot adds a key there, and
+  a sideways swipe (or the page dots) changes page. A library of ready-made
+  keys (play, next, volume, mute, microphone, lock, screenshot, do not
+  disturb, windows, apps…) fills the three fields at once, so a deck can be
+  composed by touch alone; the panel's mini pad picks the slot and previews
+  the key as it is typed. The module sits in the free zone of the
+  side-by-side view (its “+” picker), in the Shortcuts profile strip, or as a
+  zone widget, and its keys are also editable with the keyboard in Settings →
+  Panorama → Modules. Keys are the module option `plugin_options.panorama` →
+  `streamdeck.keys`: one line per slot from the first page,
+  `name|icon|command`, `||` for a free slot. Preview scenes
+  `panorama-streamdeck`, `panorama-streamdeck-vide`,
+  `panorama-streamdeck-bande` and `panorama-streamdeck-reglages`;
+  `panorama-config-modules` now shows the Notes and StreamDeck sections (the
+  Hue bridge counts as read there).
 - **Panorama: unrecognised picture-in-picture windows are offered** — when a
   browser window looks like a PiP without being recognised (no browser name
   at the end of its title, not a web app, and a video playing, the
@@ -96,6 +117,14 @@ and this project adheres to
   dock's search button. At startup the daemon removes the half-written
   snapshots (`snapshot.tmp<pid>`, hundreds of MB) left by a daemon killed
   while saving, and a failed save no longer leaves one behind (MLG-477).
+- **Preview: saving from a Panorama module panel reset the whole Panorama**
+  under the panel — the profile, the pages, the side-by-side view went back
+  to the default composition, so a tap on “Save” (Météo's city, Notes'
+  command, a Stream Deck key) looked like it had gone through to the screen
+  below. The preview never seeded its pending settings, which `apply_to`
+  writes back into the configuration on every save even when empty; the
+  daemon seeds them at load. The preview now seeds the Panorama and module
+  settings from the scene's configuration before the panel saves.
 - **Panorama: a page-titled PiP window was not taken in** — PiP detection
   required an exact title (“Picture-in-Picture”, “Picture in picture”…),
   but a Document Picture-in-Picture window carries the title its page

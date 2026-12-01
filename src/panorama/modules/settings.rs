@@ -116,10 +116,18 @@ mod tests {
             of("notes").iter().map(|s| s.key).collect::<Vec<_>>(),
             ["command", "monitor"]
         );
-        // Sans réglage : les autres, le pont Hue se règle dans les Réglages,
-        // et l'inconnu.
+        // Sans réglage déclaré : les autres, le pont Hue se règle dans les
+        // Réglages, le Stream Deck dans son panneau (ses touches), et l'inconnu.
         for m in [
-            "hue", "voice", "media", "playlist", "clock", "calendar", "system", "inconnu",
+            "hue",
+            "voice",
+            "media",
+            "playlist",
+            "clock",
+            "calendar",
+            "system",
+            "streamdeck",
+            "inconnu",
         ] {
             assert!(of(m).is_empty(), "{m}");
         }

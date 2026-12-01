@@ -307,6 +307,10 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "hyprdesk-split-off" => {
             r#"<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3Z"/>"#
         }
+        // Stream Deck (module du Panorama) : le bloc et ses deux rangées de touches.
+        "hyprdesk-streamdeck" => {
+            r#"<rect x="2" y="4" width="20" height="16" rx="3"/><g fill="currentColor" stroke="none"><rect x="5" y="7.5" width="3.6" height="3.6" rx="0.9"/><rect x="10.2" y="7.5" width="3.6" height="3.6" rx="0.9"/><rect x="15.4" y="7.5" width="3.6" height="3.6" rx="0.9"/><rect x="5" y="13" width="3.6" height="3.6" rx="0.9"/><rect x="10.2" y="13" width="3.6" height="3.6" rx="0.9"/><rect x="15.4" y="13" width="3.6" height="3.6" rx="0.9"/></g>"#
+        }
         "list-add" => r#"<path d="M12 5v14M5 12h14"/>"#,
         "go-previous" => r#"<path d="m15 5-7 7 7 7"/>"#,
         "go-next" => r#"<path d="m9 5 7 7-7 7"/>"#,

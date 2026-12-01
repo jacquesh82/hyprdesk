@@ -926,7 +926,8 @@ impl App {
             return self.panorama_aside_picker(&sp, size);
         }
         // Glisser dans la zone : préréglage suivant ou précédent. Les tuiles
-        // à curseurs (Lumières, Musique) gardent leur glisser.
+        // à curseurs (Lumières, Musique) gardent leur glisser ; le Stream Deck
+        // de plusieurs pages aussi (il glisse entre ses pages).
         let axis = if size.width >= size.height {
             Axis::Horizontal
         } else {
@@ -938,7 +939,10 @@ impl App {
             .modules
             .iter()
             .enumerate()
-            .filter(|(_, m)| matches!(m.as_str(), "hue" | "media"))
+            .filter(|(_, m)| {
+                matches!(m.as_str(), "hue" | "media")
+                    || (m.as_str() == "streamdeck" && self.streamdeck_paged())
+            })
             .map(|(i, _)| {
                 let (r, c) = ((i / cols) as f32, (i % cols) as f32);
                 iced::Rectangle::new(
