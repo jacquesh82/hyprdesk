@@ -76,6 +76,14 @@ hyprterm --tab            a tab in the last window
 
 ![Right-click menu: copy, paste, split, close, new tab or window](screenshots/context-menu.png)
 
+Tabs and panes move with the mouse. Drag a tab along the bar to reorder it,
+out of the bar to open it in a new window, or onto another HyprTerm window:
+near a pane's edge it splits that pane on that side, in the middle or in the
+bar it becomes a tab, and the target shows where it will go. Each pane of a
+split tab has a ⠿ grip in its top-right corner that moves that pane alone,
+within its window or to another one. Programs keep running. On Hyprland the
+target window is found through its IPC; elsewhere a dragged tab is detached.
+
 Shortcuts are kitty's and gnome-terminal's; see
 [docs/hyprterm/README.md](docs/hyprterm/README.md) (in French).
 

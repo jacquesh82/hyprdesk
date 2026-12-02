@@ -9,7 +9,9 @@ use hyprdesk_i18n::tr;
 use hyprterm_view::TerminalView;
 use iced::widget::pane_grid::{self, Axis, PaneGrid};
 use iced::widget::text::Wrapping;
-use iced::widget::{Space, button, column, container, mouse_area, opaque, pin, row, stack, text};
+use iced::widget::{
+    Space, button, column, container, mouse_area, opaque, pin, row, stack, text, tooltip,
+};
 use iced::{
     Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Vector, window,
 };
@@ -226,14 +228,19 @@ fn panes<'a>(
         } else {
             Color::TRANSPARENT
         };
-        pane_grid::Content::new(container(view).padding(1).style(move |_| container::Style {
+        let framed = container(view).padding(1).style(move |_| container::Style {
             border: Border {
                 color: ring,
                 width: 1.0,
                 radius: 0.0.into(),
             },
             ..Default::default()
-        }))
+        });
+        if several && !overlay {
+            pane_grid::Content::new(stack![framed, grip(c, id, tid, active)])
+        } else {
+            pane_grid::Content::new(framed)
+        }
     })
     .spacing(PANE_SPACING)
     .on_click(move |p| Message::PaneClicked(id, p))
@@ -262,6 +269,54 @@ fn panes<'a>(
             background: Some(c.border.into()),
             ..Default::default()
         })
+        .into()
+}
+
+/// Poignée d'un panneau, en haut à droite : la tirer emmène le panneau
+/// ailleurs (MLG-496), comme un onglet.
+fn grip<'a>(
+    c: Chrome,
+    id: window::Id,
+    tid: crate::term::TermId,
+    active: bool,
+) -> Element<'a, Message> {
+    let dots = container(
+        text("⠿")
+            .size(14)
+            .line_height(1.0)
+            .font(iced::Font::with_name(crate::app::DEFAULT_FONT))
+            .color(if active { c.accent } else { c.muted }),
+    )
+    .center_x(20)
+    .center_y(20)
+    .style(move |_| container::Style {
+        background: Some(Color { a: 0.85, ..c.bar }.into()),
+        border: Border {
+            color: c.border,
+            width: 1.0,
+            radius: 5.0.into(),
+        },
+        ..Default::default()
+    });
+    let handle = mouse_area(dots)
+        .on_press(Message::PaneGrip(id, tid))
+        .interaction(iced::mouse::Interaction::Grab);
+    let tip = container(text(tr("Glisser pour déplacer ce panneau")).size(12))
+        .padding(Padding::from([4, 8]))
+        .style(move |_| container::Style {
+            background: Some(c.menu.into()),
+            text_color: Some(c.fg),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 5.0.into(),
+            },
+            ..Default::default()
+        });
+    container(tooltip(handle, tip, tooltip::Position::Left))
+        .width(Length::Fill)
+        .align_x(Alignment::End)
+        .padding(Padding::from([6, 8]))
         .into()
 }
 

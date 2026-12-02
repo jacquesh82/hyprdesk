@@ -15,9 +15,12 @@ and this project adheres to
   it splits that pane on that side (left, right, top, bottom), bringing all
   its own panes along; in the middle of a pane or in the bar it becomes a
   tab. The target window shows where it will go, the programs keep running,
-  and the window it leaves closes when empty. Wayland keeps the pointer in
-  the source window during the drag, so the target is found through
-  Hyprland's IPC; without it the tab is detached as before (MLG-496).
+  and the window it leaves closes when empty. Each pane of a split tab has a
+  grip in its top-right corner that moves that pane alone the same way,
+  within its window or to another one, or out to a new window. Wayland
+  keeps the pointer in the source window during the drag, so the target is
+  found through Hyprland's IPC; without it the tab is detached as before
+  (MLG-496).
 
 ### Fixed
 

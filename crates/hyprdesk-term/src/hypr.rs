@@ -16,6 +16,9 @@ const WAIT: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Workspace {
+    /// Absent quand rien n'est affiché (`specialWorkspace` de Hyprland
+    /// 0.57 : adresse, type et nom vides, pas d'`id`) : 0, aucun bureau.
+    #[serde(default)]
     pub id: i64,
 }
 
@@ -200,7 +203,8 @@ mod tests {
         assert_eq!(v[0].size, [973.0, 1264.0]);
         assert_eq!(v[0].focus_history, 3);
         let m: Vec<Monitor> = serde_json::from_slice(
-            br#"[{"activeWorkspace":{"id":5,"name":"5"},"specialWorkspace":{"id":0,"name":""}}]"#,
+            br#"[{"activeWorkspace":{"address":"5","id":5,"type":"normal","name":"5"},
+                "specialWorkspace":{"address":"","type":"","name":""}}]"#,
         )
         .unwrap();
         assert_eq!(m[0].active.id, 5);

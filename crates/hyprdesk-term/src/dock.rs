@@ -232,6 +232,18 @@ mod tests {
     }
 
     #[test]
+    fn pane_moved_within_its_tree() {
+        // 1 | 2 | 3 : la poignée de 3 le pose sous 1.
+        let (mut s, a) = one(1);
+        let (b, _) = s.split(Axis::Vertical, a, 2).unwrap();
+        let (c, _) = s.split(Axis::Vertical, b, 3).unwrap();
+        s.close(c);
+        let (alone, _) = one(3);
+        let g = graft(&s, a, Side::Bottom, &alone).unwrap();
+        assert_eq!(shape(&g), "((1-3)|2)");
+    }
+
+    #[test]
     fn graft_on_a_lost_pane_fails() {
         // Le panneau visé a été fermé entre l'aperçu et le dépôt.
         let (mut into, a) = one(1);
