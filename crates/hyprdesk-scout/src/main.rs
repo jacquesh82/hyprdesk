@@ -1,3 +1,4 @@
+mod admin;
 mod app;
 mod backend;
 mod backup;
@@ -10,6 +11,7 @@ mod filename;
 mod fs;
 mod ipc;
 mod keyring;
+mod lasso;
 mod locale;
 mod metadata;
 mod model;
@@ -18,6 +20,7 @@ mod occupancy;
 mod operations;
 mod player;
 mod plugins;
+mod pointer;
 mod preview;
 mod theme;
 mod tour;
@@ -26,8 +29,13 @@ mod ui;
 mod watch;
 
 fn main() -> std::process::ExitCode {
-    let roots = config::Roots::new();
     let mut arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    // Reprise en administrateur d'une opération refusée, lancée par sudo
+    // depuis HyprFiles : rien d'autre, ni configuration ni fenêtre.
+    if arguments.first().is_some_and(|arg| arg == admin::COMMAND) {
+        return admin::main(arguments.split_off(1));
+    }
+    let roots = config::Roots::new();
     // Le lecteur des sons et des vidéos de l'aperçu (MLG-463), lancé par
     // HyprFiles lui-même : un processus à part, comme pour le Coup d'œil.
     if arguments.first().is_some_and(|arg| arg == "media-player") {

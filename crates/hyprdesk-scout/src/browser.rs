@@ -41,6 +41,8 @@ pub struct Slot {
     pub cancel: Option<Cancel>,
     pub error: Option<String>,
     pub partial: bool,
+    /// Sélection d'avant le lasso en cours (Ctrl ou Maj : on y ajoute).
+    pub lasso_base: Option<HashSet<PathBuf>>,
 }
 
 impl Slot {
@@ -56,6 +58,7 @@ impl Slot {
             cancel: None,
             error: None,
             partial: false,
+            lasso_base: None,
         }
     }
 
@@ -259,7 +262,13 @@ impl Pane {
 
 pub enum Dialog {
     Actions,
-    Context,
+    /// Menu contextuel, ouvert sous le pointeur (coordonnées de la fenêtre).
+    Context {
+        at: iced::Point,
+        menu: Menu,
+    },
+    /// Mot de passe pour reprendre en administrateur une opération refusée.
+    Admin(Admin),
     Jobs,
     Settings,
     Palette(String),
@@ -291,6 +300,25 @@ pub enum Dialog {
     },
 }
 
+/// Ce que vise un menu contextuel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    /// Les éléments sélectionnés.
+    Items,
+    /// Le dossier affiché (clic droit sur le fond).
+    Folder,
+    /// Un onglet.
+    Tab(usize),
+}
+
+#[derive(Debug, Clone)]
+pub struct Admin {
+    pub retry: crate::admin::Retry,
+    pub password: crate::backend::Password,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum TextCommand {
     Folder,
@@ -311,6 +339,33 @@ pub struct Browser {
     pub status: Option<String>,
     pub quicklook: Option<window::Id>,
     pub sidebar_sections: [bool; 6],
+    /// Dernier clic droit, où s'ouvre le menu contextuel.
+    pub pointer: iced::Point,
+    /// Dernier appui gauche, d'où part un glissé.
+    pub press: iced::Point,
+    /// Glisser-déposer en cours (ou possible : appui sur un élément).
+    pub drag: Option<Drag>,
+}
+
+/// Éléments glissés depuis la vue.
+#[derive(Debug, Clone)]
+pub struct Drag {
+    pub paths: Vec<PathBuf>,
+    pub origin: iced::Point,
+    pub at: iced::Point,
+    /// Le pointeur a assez bougé : c'est un glissé, plus un clic.
+    pub active: bool,
+    /// Appui simple sur un élément d'une sélection multiple : la sélection
+    /// reste entière pour la glisser, et se réduit à lui si l'on relâche sans
+    /// avoir glissé (onglet, vue, index).
+    pub collapse: Option<(u64, usize, usize)>,
+    /// Dossier survolé, qui recevrait le dépôt.
+    pub target: Option<PathBuf>,
+}
+
+impl Drag {
+    /// Distance avant qu'un appui devienne un glissé.
+    pub const THRESHOLD: f32 = 6.;
 }
 
 impl Browser {
@@ -327,6 +382,9 @@ impl Browser {
             status: None,
             quicklook: None,
             sidebar_sections: [true; 6],
+            pointer: iced::Point::ORIGIN,
+            press: iced::Point::ORIGIN,
+            drag: None,
         }
     }
 
@@ -447,6 +505,29 @@ pub enum Action {
     AddFavorite,
     RemoveFavorite(PathBuf),
     Actions,
+    /// Rectangle de sélection sur la vue `slot` d'un onglet ; `done` au
+    /// relâchement.
+    Lasso {
+        tab: u64,
+        slot: usize,
+        area: iced::Rectangle,
+        done: bool,
+    },
+    /// Clic sur le fond d'une vue : la sélection se vide.
+    BackgroundClick(u64),
+    /// Dépôt des éléments glissés dans un dossier.
+    DropOn(PathBuf),
+    /// Dépôt sur le fond d'un panneau : dans son dossier.
+    DropOnPane(usize),
+    /// Dépôt sur la corbeille.
+    DropTrash,
+    /// Dossier survolé pendant un glissé, puis quitté.
+    DropHover(PathBuf),
+    DropLeave(PathBuf),
+    /// Clic droit sur le fond d'un panneau : menu contextuel du dossier.
+    BackgroundMenu(usize),
+    AdminPassword(crate::backend::Password),
+    SubmitAdmin,
     Settings,
     Plugins,
     IndexEnabled(bool),
@@ -530,10 +611,26 @@ pub enum Action {
 pub struct Job {
     pub id: u64,
     pub total: usize,
-    pub progress: usize,
+    pub progress: crate::operations::Progress,
     pub cancel: Cancel,
     pub outcome: Option<Outcome>,
     pub operation: Operation,
+    /// Reprise en administrateur : jouée par sudo, hors de la file.
+    pub privileged: bool,
+}
+
+impl Job {
+    /// Part faite, de 0 à 1 : en octets quand l'opération copie, sinon en
+    /// éléments.
+    pub fn ratio(&self) -> f32 {
+        let progress = self.progress;
+        let ratio = if progress.total_bytes > 0 {
+            progress.bytes as f64 / progress.total_bytes as f64
+        } else {
+            progress.items as f64 / self.total.max(1) as f64
+        };
+        ratio.clamp(0., 1.) as f32
+    }
 }
 
 pub struct Clipboard {
@@ -562,6 +659,66 @@ pub fn grid_pitch(icon_size: f32, text_size: f32) -> f32 {
 
 pub fn list_pitch(size: f32) -> f32 {
     size + 19.
+}
+
+/// Marges du contenu défilant : grille (x, y), liste (x, y). Les vues
+/// (`ui::grid`, `ui::list`) les posent, le lasso les retranche.
+pub const GRID_PADDING: (f32, f32) = (9., 4.);
+pub const LIST_PADDING: (f32, f32) = (5., 2.);
+
+/// Disposition d'une vue, pour retrouver les éléments sous un rectangle.
+#[derive(Debug, Clone, Copy)]
+pub enum Layout {
+    Grid { icon_size: f32, text_size: f32 },
+    List { text_size: f32 },
+}
+
+/// Éléments que touche un rectangle de sélection (coordonnées du contenu
+/// défilant, marges comprises), dans l'ordre.
+pub fn lasso_hits(layout: Layout, len: usize, width: f32, area: iced::Rectangle) -> Vec<usize> {
+    // Bandes [début, fin) de pas `pitch` après `offset`, touchées par
+    // [from, to] : la première et la dernière, bornées à `count`.
+    let span = |from: f32, to: f32, offset: f32, pitch: f32, count: usize| {
+        let first = ((from - offset) / pitch).floor().max(0.) as usize;
+        let last = ((to - offset) / pitch).ceil() as isize - 1;
+        if count == 0 || last < 0 || first >= count || (to - offset) <= 0. {
+            return None;
+        }
+        Some(first..=(last as usize).min(count - 1))
+    };
+    let bottom = area.y + area.height;
+    match layout {
+        Layout::Grid {
+            icon_size,
+            text_size,
+        } => {
+            let pitch = grid_pitch(icon_size, text_size);
+            let columns = grid_columns(width, icon_size);
+            let cell = ((width - 2. * GRID_PADDING.0) / columns as f32).max(1.);
+            let rows = len.div_ceil(columns);
+            let Some(rows) = span(area.y, bottom, GRID_PADDING.1, pitch, rows) else {
+                return Vec::new();
+            };
+            // La carte d'un élément est serrée sur son contenu, centrée dans
+            // sa case : l'espace entre deux icônes n'en fait pas partie.
+            let card = (icon_size + 40.).min(cell);
+            let right = area.x + area.width;
+            let cols: Vec<usize> = (0..columns)
+                .filter(|col| {
+                    let left = GRID_PADDING.0 + *col as f32 * cell + (cell - card) / 2.;
+                    area.x < left + card && right > left
+                })
+                .collect();
+            rows.flat_map(|row| cols.iter().map(move |col| row * columns + col))
+                .filter(|index| *index < len)
+                .collect()
+        }
+        Layout::List { text_size } => {
+            span(area.y, bottom, LIST_PADDING.1, list_pitch(text_size), len)
+                .map(Iterator::collect)
+                .unwrap_or_default()
+        }
+    }
 }
 
 pub const FILM_PITCH: f32 = 99.;

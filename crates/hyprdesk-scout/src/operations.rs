@@ -173,17 +173,39 @@ impl Undo {
     }
 }
 
+/// Avancement d'une opération : éléments traités et, pour ce qui se copie,
+/// octets écrits sur le total à copier (0 quand rien ne se copie : un
+/// déplacement sur le même volume est un simple renommage).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub items: usize,
+    pub bytes: u64,
+    pub total_bytes: u64,
+}
+
+impl Progress {
+    fn items(items: usize) -> Self {
+        Self {
+            items,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Outcome {
     pub completed: usize,
     pub skipped: usize,
     pub errors: Vec<String>,
     pub cancelled: bool,
+    /// L'arrêt vient d'un refus d'accès : l'opération peut être reprise en
+    /// administrateur (`Privileged::retry`).
+    pub denied: bool,
     pub undo: Vec<Undo>,
     pub relocations: Vec<(PathBuf, PathBuf)>,
 }
 
-pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(usize)) -> Outcome {
+pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Progress)) -> Outcome {
     let mut outcome = Outcome::default();
     let mut undone = Vec::new();
     let mut apply = |path: &Path, result: io::Result<Option<Undo>>| -> bool {
@@ -199,13 +221,14 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(usi
                     outcome.relocations.push((original.clone(), path.clone()));
                 }
                 outcome.undo.extend(undo);
-                report(outcome.completed + outcome.skipped);
+                report(Progress::items(outcome.completed + outcome.skipped));
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {
                 outcome.cancelled = true;
                 return false;
             }
             Err(e) => {
+                outcome.denied = denied(&e);
                 outcome.errors.push(format!("{} · {e}", path.display()));
                 return false;
             }
@@ -253,7 +276,7 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(usi
         Operation::Trash(paths) => {
             for path in paths {
                 let result =
-                    cancelled(cancel).and_then(|_| trash::delete(&path).map_err(io::Error::other));
+                    cancelled(cancel).and_then(|_| trash::delete(&path).map_err(trash_error));
                 if !apply(&path, result.map(|_| None)) {
                     break;
                 }
@@ -294,7 +317,9 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(usi
                         entry.item.original_path().display()
                     )),
                 }
-                report(outcome.completed + outcome.skipped + outcome.errors.len());
+                report(Progress::items(
+                    outcome.completed + outcome.skipped + outcome.errors.len(),
+                ));
             }
         }
         Operation::Erase(paths) => {
@@ -408,7 +433,7 @@ fn transfer_all(
     cut: bool,
     collision: Collision,
     cancel: &AtomicBool,
-    mut report: impl FnMut(usize),
+    mut report: impl FnMut(Progress),
 ) -> Outcome {
     let mut outcome = Outcome::default();
     let directory = match destination.canonicalize() {
@@ -420,8 +445,41 @@ fn transfer_all(
             return outcome;
         }
     };
-    for source in sources {
-        let result = transfer(&source, &directory, cut, collision, cancel);
+    // Volume à copier : tout, sauf ce qu'un déplacement sur le même volume
+    // renomme sans rien écrire.
+    let volume = fs::metadata(&directory).map(|meta| meta.dev()).ok();
+    let sizes: Vec<u64> = sources
+        .iter()
+        .map(|source| {
+            let renamed = cut
+                && fs::symlink_metadata(source)
+                    .ok()
+                    .map(|meta| meta.dev())
+                    .is_some_and(|dev| Some(dev) == volume);
+            if renamed {
+                0
+            } else {
+                tree_size(source, cancel)
+            }
+        })
+        .collect();
+    let mut progress = Progress {
+        total_bytes: sizes.iter().sum(),
+        ..Progress::default()
+    };
+    report(progress);
+    for (source, size) in sources.into_iter().zip(sizes) {
+        let base = progress.bytes;
+        let result = {
+            let mut copied = |bytes: u64| {
+                report(Progress {
+                    bytes: base + bytes.min(size),
+                    ..progress
+                });
+            };
+            transfer(&source, &directory, cut, collision, cancel, &mut copied)
+        };
+        progress.bytes = base + size;
         match result {
             Ok(Transfer::Applied(undo)) => {
                 outcome.completed += 1;
@@ -441,15 +499,46 @@ fn transfer_all(
                 break;
             }
             Err(error) => {
+                outcome.denied = denied(&error);
                 outcome
                     .errors
                     .push(format!("{} · {error}", source.display()));
                 break;
             }
         }
-        report(outcome.completed + outcome.skipped);
+        progress.items = outcome.completed + outcome.skipped;
+        report(progress);
     }
     outcome
+}
+
+/// Taille d'un fichier ou d'une arborescence (liens non suivis). Les
+/// éléments illisibles comptent pour rien : c'est une estimation.
+fn tree_size(path: &Path, cancel: &AtomicBool) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if !meta.is_dir() {
+        return meta.len();
+    }
+    let mut total = 0;
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        if cancelled(cancel).is_err() {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            match entry.metadata() {
+                Ok(meta) if meta.is_dir() => folders.push(entry.path()),
+                Ok(meta) => total += meta.len(),
+                Err(_) => {}
+            }
+        }
+    }
+    total
 }
 
 enum Transfer {
@@ -463,6 +552,7 @@ fn transfer(
     cut: bool,
     collision: Collision,
     cancel: &AtomicBool,
+    copied: &mut dyn FnMut(u64),
 ) -> io::Result<Transfer> {
     cancelled(cancel)?;
     let name = source
@@ -535,7 +625,7 @@ fn transfer(
             let stage = tempfile::Builder::new()
                 .prefix(".hyprfiles-copy-")
                 .tempdir_in(directory)?;
-            copy(source, &stage.path().join("item"), cancel)?;
+            copy(source, &stage.path().join("item"), cancel, copied)?;
             staged = Some(stage);
         }
         let item = staged.as_ref().unwrap().path().join("item");
@@ -588,9 +678,16 @@ fn unique_name(name: &OsStr, index: usize) -> OsString {
     result
 }
 
-fn copy(source: &Path, target: &Path, cancel: &AtomicBool) -> io::Result<()> {
+fn copy(
+    source: &Path,
+    target: &Path,
+    cancel: &AtomicBool,
+    copied: &mut dyn FnMut(u64),
+) -> io::Result<()> {
     let error_log = tempfile::tempfile()?;
+    // Messages de cp en anglais : « Permission denied » se reconnaît.
     let mut process = Command::new("cp")
+        .env("LC_ALL", "C")
         .args(["--archive", "--reflink=auto", "--"])
         .arg(source)
         .arg(target)
@@ -598,24 +695,44 @@ fn copy(source: &Path, target: &Path, cancel: &AtomicBool) -> io::Result<()> {
         .stdout(Stdio::null())
         .stderr(error_log.try_clone()?)
         .spawn()?;
+    // Ce que cp a déjà écrit, relevé à intervalle : au moins 250 ms, et
+    // quatre fois la durée du relevé, pour ne pas ralentir une grosse copie.
+    let mut next = std::time::Instant::now() + Duration::from_millis(250);
     loop {
         if let Err(error) = cancelled(cancel) {
             let _ = process.kill();
             let _ = process.wait();
             return Err(error);
         }
+        if std::time::Instant::now() >= next {
+            let start = std::time::Instant::now();
+            copied(tree_size(target, cancel));
+            next =
+                std::time::Instant::now() + (start.elapsed() * 4).max(Duration::from_millis(250));
+        }
         match process.try_wait()? {
-            Some(status) if status.success() => return Ok(()),
+            Some(status) if status.success() => {
+                copied(tree_size(target, cancel));
+                return Ok(());
+            }
             Some(status) => {
                 use std::io::{Seek, SeekFrom};
                 let mut log = error_log;
                 log.seek(SeekFrom::Start(0))?;
                 let mut bytes = Vec::new();
                 log.take(2048).read_to_end(&mut bytes)?;
-                return Err(io::Error::other(format!(
-                    "{status} · {}",
-                    String::from_utf8_lossy(&bytes).trim()
-                )));
+                let message = String::from_utf8_lossy(&bytes);
+                let kind = if message.contains("Permission denied")
+                    || message.contains("Operation not permitted")
+                {
+                    io::ErrorKind::PermissionDenied
+                } else {
+                    io::ErrorKind::Other
+                };
+                return Err(io::Error::new(
+                    kind,
+                    format!("{status} · {}", message.trim()),
+                ));
             }
             None => thread::sleep(Duration::from_millis(35)),
         }
@@ -743,4 +860,28 @@ fn verify(
         return Err(io::Error::other("Source changed / Source modifiée"));
     }
     Ok(())
+}
+
+/// Refus d'accès : droits du fichier (EACCES) ou de l'opération (EPERM).
+fn denied(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied
+        || matches!(error.raw_os_error(), Some(libc::EACCES | libc::EPERM))
+}
+
+/// Garde la nature d'une erreur de la corbeille : un refus d'accès reste un
+/// refus, l'opération peut alors être reprise en administrateur.
+fn trash_error(error: trash::Error) -> io::Error {
+    match error {
+        trash::Error::FileSystem { path, source } => {
+            io::Error::new(source.kind(), format!("{} · {source}", path.display()))
+        }
+        other => {
+            let message = other.to_string();
+            if message.contains("os error 13") || message.contains("os error 1)") {
+                io::Error::new(io::ErrorKind::PermissionDenied, message)
+            } else {
+                io::Error::other(message)
+            }
+        }
+    }
 }

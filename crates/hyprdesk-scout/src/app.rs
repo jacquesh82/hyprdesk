@@ -72,8 +72,10 @@ pub enum Message {
     Begin(Request),
     Opened(window::Id, Result<Entry, String>, OpenTarget),
     RequestReady(Vec<(Place, Option<PathBuf>)>, bool, Inspection),
-    JobProgress(u64, usize),
+    JobProgress(u64, operations::Progress),
     JobDone(u64, Outcome),
+    Pointer(window::Id, crate::pointer::PointerEvent),
+    Admin(window::Id, u64, crate::admin::Event),
     Feedback(Option<window::Id>, Result<(), String>),
     Drop(window::Id, PathBuf),
     TagsLoaded(
@@ -142,7 +144,7 @@ pub struct App {
     pub clipboard: Option<Clipboard>,
     pub undo: Vec<Vec<Undo>>,
     pub next_id: u64,
-    active_job: Option<u64>,
+    pub active_job: Option<u64>,
     io: Arc<tokio::sync::Semaphore>,
     decode: Arc<tokio::sync::Semaphore>,
     settings_revision: Revision,
@@ -1129,17 +1131,35 @@ impl App {
                 });
             }
             Message::JobDone(id, mut outcome) => {
-                let error = outcome.errors.first().cloned();
+                let mut error = outcome.errors.first().cloned();
                 if !outcome.undo.is_empty() {
                     self.undo.push(std::mem::take(&mut outcome.undo));
                     if self.undo.len() > 32 {
                         self.undo.remove(0);
                     }
                 }
+                let mut retry = None;
+                let mut focus = Task::none();
                 if let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) {
+                    retry = crate::admin::Retry::after(&job.operation, &outcome);
                     job.outcome = Some(outcome);
                 }
                 self.active_job = None;
+                // Accès refusé : proposer la reprise en administrateur dans la
+                // fenêtre active, au lieu de s'arrêter sur l'erreur.
+                if let Some(retry) = retry
+                    && let Some(window) = self.target_window()
+                    && let Some(browser) = self.browsers.get_mut(&window)
+                {
+                    browser.dialog = Some(Dialog::Admin(Admin {
+                        retry,
+                        password: Default::default(),
+                        error: None,
+                        busy: false,
+                    }));
+                    error = None;
+                    focus = focus_input(input_id(window, "admin"));
+                }
                 let ids: Vec<_> = self.browsers.keys().copied().collect();
                 let tasks = ids
                     .into_iter()
@@ -1150,7 +1170,99 @@ impl App {
                         })
                     })
                     .collect::<Vec<_>>();
-                return Task::batch(tasks.into_iter().chain([self.start_job()]));
+                return Task::batch(tasks.into_iter().chain([self.start_job(), focus]));
+            }
+            Message::Pointer(id, event) => {
+                use crate::pointer::PointerEvent;
+                let Some(browser) = self.browsers.get_mut(&id) else {
+                    return Task::none();
+                };
+                match event {
+                    PointerEvent::RightPress(at) => browser.pointer = at,
+                    // L'élément appuyé, s'il y en a un, prépare son glissé
+                    // juste après (Action::Entry).
+                    PointerEvent::LeftPress(at) => {
+                        browser.press = at;
+                        browser.drag = None;
+                    }
+                    PointerEvent::Move(at) => {
+                        if let Some(drag) = &mut browser.drag {
+                            drag.at = at;
+                            drag.active |= drag.origin.distance(at) >= Drag::THRESHOLD;
+                        }
+                    }
+                    // Après les cibles de dépôt : ce qui reste n'a pas été
+                    // déposé. Un appui sans glissé réduit enfin la sélection.
+                    PointerEvent::LeftRelease => {
+                        if let Some(drag) = browser.drag.take()
+                            && !drag.active
+                            && let Some((tab, slot, index)) = drag.collapse
+                            && let Some(view) =
+                                browser.find(tab).and_then(|tab| tab.slots.get_mut(slot))
+                            && index < view.entries.len()
+                        {
+                            view.select(index, false, false);
+                        }
+                    }
+                }
+            }
+            Message::Admin(id, job_id, event) => {
+                let result = match event {
+                    crate::admin::Event::Progress(progress) => {
+                        if let Some(job) = self.jobs.iter_mut().find(|job| job.id == job_id) {
+                            job.progress = progress;
+                        }
+                        // Premier avancement : sudo a accepté, le dialogue se
+                        // ferme et la barre prend le relais.
+                        if let Some(browser) = self.browsers.get_mut(&id)
+                            && matches!(&browser.dialog, Some(Dialog::Admin(admin)) if admin.busy)
+                        {
+                            browser.dialog = None;
+                        }
+                        return Task::none();
+                    }
+                    crate::admin::Event::Done(result) => result,
+                };
+                let outcome = match result {
+                    Ok(outcome) => outcome,
+                    Err(failure) => {
+                        self.jobs.retain(|job| job.id != job_id);
+                        let error = match failure {
+                            crate::admin::Failure::Password => {
+                                self.lang.get("Incorrect password").to_owned()
+                            }
+                            crate::admin::Failure::Other(error) => error,
+                        };
+                        let Some(browser) = self.browsers.get_mut(&id) else {
+                            return Task::none();
+                        };
+                        if let Some(Dialog::Admin(admin)) = &mut browser.dialog {
+                            admin.busy = false;
+                            admin.error = Some(error);
+                            return focus_input(input_id(id, "admin"));
+                        }
+                        browser.status = Some(error);
+                        return Task::none();
+                    }
+                };
+                let error = outcome.errors.first().cloned();
+                if let Some(job) = self.jobs.iter_mut().find(|job| job.id == job_id) {
+                    job.outcome = Some(outcome);
+                }
+                if let Some(browser) = self.browsers.get_mut(&id)
+                    && matches!(browser.dialog, Some(Dialog::Admin(_)))
+                {
+                    browser.dialog = None;
+                }
+                let ids: Vec<_> = self.browsers.keys().copied().collect();
+                return Task::batch(ids.into_iter().map(|window| {
+                    self.with_browser(window, |app, browser| {
+                        if window == id {
+                            browser.status = error.clone();
+                        }
+                        app.refresh(window, browser)
+                    })
+                }));
             }
             Message::Feedback(id, Err(error)) => {
                 let target = id
@@ -1572,6 +1684,7 @@ impl App {
             browser.active = pane;
         }
         let modifiers = browser.modifiers;
+        let press = browser.press;
         let tab = browser.tab_mut();
         if tab.id != tab_id
             || !tab
@@ -1585,18 +1698,40 @@ impl App {
             tab.preview_page = 1;
         }
         tab.active = slot;
-        if !menu
-            || !tab
-                .slot()
-                .selected
-                .contains(&tab.slot().entries[index].path)
-        {
+        let already = tab
+            .slot()
+            .selected
+            .contains(&tab.slot().entries[index].path);
+        let plain = !open && !menu && !modifiers.shift() && !modifiers.control();
+        // Appui simple sur un élément d'une sélection multiple : on la garde
+        // pour la glisser ; relâché sans glisser, elle se réduit à lui.
+        let keep = plain && already && tab.slot().selected.len() > 1;
+        if !keep && (!menu || !already) {
             tab.slot_mut().select(
                 index,
                 modifiers.shift() && !open && !menu,
                 modifiers.control() && !open && !menu,
             );
         }
+        let pressed = &tab.slot().entries[index].path;
+        let drag = (!open
+            && !menu
+            && !matches!(tab.slot().place, Place::Trash)
+            && tab.slot().selected.contains(pressed))
+        .then(|| Drag {
+            paths: tab
+                .slot()
+                .entries
+                .iter()
+                .filter(|entry| tab.slot().selected.contains(&entry.path))
+                .map(|entry| entry.path.clone())
+                .collect(),
+            origin: press,
+            at: press,
+            active: false,
+            collapse: keep.then_some((tab_id, slot, index)),
+            target: None,
+        });
         let entry = tab.slot().entries[index].clone();
         let columns = tab.mode == Mode::Columns && matches!(tab.slot().place, Place::Local(_));
         if !menu && open && (!columns || !entry.is_dir()) {
@@ -1631,8 +1766,12 @@ impl App {
                 }
             }
         }
+        browser.drag = drag;
         if menu {
-            browser.dialog = Some(Dialog::Context);
+            browser.dialog = Some(Dialog::Context {
+                at: browser.pointer,
+                menu: Menu::Items,
+            });
         }
         Task::batch([
             task,
@@ -1674,6 +1813,12 @@ impl App {
         if matches!(&browser.dialog, Some(Dialog::TimeMachine(timeline)) if timeline.busy == Some(Work::Restore))
         {
             return Task::none();
+        }
+        // Un menu contextuel se ferme dès qu'on y choisit quelque chose.
+        if matches!(browser.dialog, Some(Dialog::Context { .. }))
+            && !matches!(action, Action::Dismiss)
+        {
+            browser.dialog = None;
         }
         match action {
             Action::Navigate(route) => return self.navigate(id, browser, route.into(), true),
@@ -1758,7 +1903,10 @@ impl App {
             }
             Action::Tab(index) => return self.switch_tab(id, browser, index),
             Action::TabMenu(index) => {
-                browser.dialog = Some(Dialog::Actions);
+                browser.dialog = Some(Dialog::Context {
+                    at: browser.pointer,
+                    menu: Menu::Tab(index),
+                });
                 return self.switch_tab(id, browser, index);
             }
             Action::CloseTab(index) => return self.remove_tab(id, browser, index),
@@ -2001,6 +2149,135 @@ impl App {
                 return self.save_settings(id);
             }
             Action::Actions => browser.dialog = Some(Dialog::Actions),
+            Action::DropHover(path) => {
+                if let Some(drag) = &mut browser.drag {
+                    drag.target = Some(path);
+                }
+            }
+            Action::DropLeave(path) => {
+                if let Some(drag) = &mut browser.drag
+                    && drag.target.as_ref() == Some(&path)
+                {
+                    drag.target = None;
+                }
+            }
+            Action::DropOn(destination) => {
+                if let Some(drag) = take_drag(browser) {
+                    return self.drop_into(browser, drag.paths, destination);
+                }
+            }
+            Action::DropOnPane(pane) => {
+                if let Some(Place::Local(destination)) = browser
+                    .panes
+                    .get(pane)
+                    .map(|pane| pane.tab().place().clone())
+                    && let Some(drag) = take_drag(browser)
+                {
+                    return self.drop_into(browser, drag.paths, destination);
+                }
+            }
+            Action::DropTrash => {
+                if let Some(drag) = take_drag(browser) {
+                    return self.enqueue(Operation::Trash(drag.paths));
+                }
+            }
+            Action::BackgroundClick(tab) => {
+                if let Some(pane) = browser.panes.iter().position(|pane| pane.tab().id == tab) {
+                    browser.active = pane;
+                }
+                return self.action(id, browser, Action::ClearSelection);
+            }
+            Action::Lasso {
+                tab,
+                slot,
+                area,
+                done,
+            } => {
+                let Some(pane) = browser.panes.iter().position(|pane| pane.tab().id == tab) else {
+                    return Task::none();
+                };
+                browser.active = pane;
+                let add = browser.modifiers.control() || browser.modifiers.shift();
+                let text_size = self.design.typography.body_size;
+                let icon_size = self.settings.icon_size;
+                let tab = browser.tab_mut();
+                let layout = if tab.mode == Mode::Icons {
+                    Layout::Grid {
+                        icon_size,
+                        text_size,
+                    }
+                } else {
+                    Layout::List { text_size }
+                };
+                let Some(view) = tab.slots.get_mut(slot) else {
+                    return Task::none();
+                };
+                let base = view
+                    .lasso_base
+                    .get_or_insert_with(|| {
+                        if add {
+                            view.selected.clone()
+                        } else {
+                            HashSet::new()
+                        }
+                    })
+                    .clone();
+                let hits = lasso_hits(layout, view.entries.len(), view.scroll.width, area);
+                view.selected = base;
+                view.selected
+                    .extend(hits.iter().map(|index| view.entries[*index].path.clone()));
+                view.cursor = hits.last().copied();
+                view.anchor = hits.first().copied();
+                tab.active = slot;
+                if !done {
+                    return Task::none();
+                }
+                tab.slots[slot].lasso_base = None;
+                return self.update_preview(id, browser, false);
+            }
+            Action::BackgroundMenu(pane) => {
+                if pane < browser.panes.len() {
+                    browser.active = pane;
+                }
+                let task = self.action(id, browser, Action::ClearSelection);
+                browser.dialog = Some(Dialog::Context {
+                    at: browser.pointer,
+                    menu: Menu::Folder,
+                });
+                return task;
+            }
+            Action::AdminPassword(password) => {
+                if let Some(Dialog::Admin(admin)) = &mut browser.dialog
+                    && !admin.busy
+                {
+                    admin.password = password;
+                }
+            }
+            Action::SubmitAdmin => {
+                let Some(Dialog::Admin(admin)) = &mut browser.dialog else {
+                    return Task::none();
+                };
+                if admin.busy || admin.password.get().is_empty() {
+                    return Task::none();
+                }
+                admin.busy = true;
+                admin.error = None;
+                let operation = admin.retry.operation.clone();
+                let password = std::mem::take(&mut admin.password);
+                let job = self.id();
+                let cancel = Cancel::default();
+                self.jobs.push_back(Job {
+                    id: job,
+                    total: operation.len(),
+                    progress: operations::Progress::default(),
+                    cancel: cancel.clone(),
+                    outcome: None,
+                    operation: operation.operation(),
+                    privileged: true,
+                });
+                return Task::stream(crate::admin::run(operation, password, cancel))
+                    .map(move |event| Message::Admin(id, job, event));
+            }
             Action::Settings => browser.dialog = Some(Dialog::Settings),
             Action::Plugins => {
                 self.network_ready = Protocol::ALL
@@ -2686,11 +2963,9 @@ impl App {
                 }
             }
             Action::CancelJob => {
-                if let Some(job) = self
-                    .jobs
-                    .iter()
-                    .find(|job| job.id == self.active_job.unwrap_or_default())
-                {
+                for job in self.jobs.iter().filter(|job| {
+                    job.outcome.is_none() && (job.privileged || Some(job.id) == self.active_job)
+                }) {
                     job.cancel.store(true, Ordering::Relaxed);
                 }
             }
@@ -2994,6 +3269,53 @@ impl App {
         Task::none()
     }
 
+    /// Dépose des éléments glissés dans un dossier : déplacés sur le même
+    /// volume, copiés vers un autre ; Ctrl copie, Maj déplace. Un nom déjà
+    /// pris passe par la confirmation habituelle (conflits).
+    fn drop_into(
+        &mut self,
+        browser: &mut Browser,
+        paths: Vec<PathBuf>,
+        destination: PathBuf,
+    ) -> Task<Message> {
+        let sources: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| {
+                !destination.starts_with(path) && path.parent() != Some(destination.as_path())
+            })
+            .collect();
+        let Some(first) = sources.first() else {
+            return Task::none();
+        };
+        let modifiers = browser.modifiers;
+        let cut = if modifiers.control() {
+            false
+        } else if modifiers.shift() {
+            true
+        } else {
+            same_volume(first, &destination)
+        };
+        let conflict = sources.iter().any(|source| {
+            source
+                .file_name()
+                .is_some_and(|name| destination.join(name).symlink_metadata().is_ok())
+        });
+        if conflict {
+            browser.dialog = Some(Dialog::Transfer {
+                sources,
+                destination,
+                cut,
+            });
+            return Task::none();
+        }
+        self.enqueue(Operation::Transfer {
+            sources,
+            destination,
+            cut,
+            collision: Collision::Stop,
+        })
+    }
+
     fn enqueue(&mut self, operation: Operation) -> Task<Message> {
         let total = operation.len();
         if total == 0 {
@@ -3003,10 +3325,11 @@ impl App {
         self.jobs.push_back(Job {
             id,
             total,
-            progress: 0,
+            progress: operations::Progress::default(),
             cancel: Cancel::default(),
             outcome: None,
             operation,
+            privileged: false,
         });
         while self.jobs.len() > 36 && self.jobs.front().is_some_and(|job| job.outcome.is_some()) {
             self.jobs.pop_front();
@@ -3018,12 +3341,16 @@ impl App {
         if self.active_job.is_some() {
             return Task::none();
         }
-        let Some(job) = self.jobs.iter().find(|job| job.outcome.is_none()) else {
+        let Some(job) = self
+            .jobs
+            .iter()
+            .find(|job| job.outcome.is_none() && !job.privileged)
+        else {
             return Task::none();
         };
         let (id, operation, cancel) = (job.id, job.operation.clone(), job.cancel.clone());
         self.active_job = Some(id);
-        let (sender, receiver) = tokio::sync::watch::channel(0);
+        let (sender, receiver) = tokio::sync::watch::channel(operations::Progress::default());
         let db = self.roots.data.join("tags.sqlite");
         let task = Task::perform(
             async move {
@@ -3109,6 +3436,12 @@ impl App {
                     && matches!(browser.dialog, Some(Dialog::Text { .. }))
                 {
                     return app.action(id, browser, Action::SubmitForm);
+                }
+                // Entrée choisit le bouton mis en avant : « Conserver les deux ».
+                if key == Key::Named(Named::Enter)
+                    && matches!(browser.dialog, Some(Dialog::Transfer { .. }))
+                {
+                    return app.action(id, browser, Action::Transfer(Collision::KeepBoth));
                 }
                 return Task::none();
             }
@@ -3243,6 +3576,24 @@ fn window_settings(size: Size, id: &str) -> window::Settings {
             ..Default::default()
         },
         ..Default::default()
+    }
+}
+
+/// Le glissé en cours, s'il en est un vraiment (le pointeur a bougé) : un
+/// relâchement sans glissé sur un dossier n'est pas un dépôt.
+fn take_drag(browser: &mut Browser) -> Option<Drag> {
+    if browser.drag.as_ref().is_some_and(|drag| drag.active) {
+        browser.drag.take()
+    } else {
+        None
+    }
+}
+
+fn same_volume(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::symlink_metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev(),
+        _ => false,
     }
 }
 

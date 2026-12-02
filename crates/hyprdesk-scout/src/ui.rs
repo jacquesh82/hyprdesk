@@ -4,8 +4,8 @@ use crate::{
         scroll_id, thumb_edge,
     },
     browser::{
-        Action, Browser, Dialog, FILM_PITCH, Look, Route, Slot, Tab, TextCommand, grid_columns,
-        grid_pitch, list_pitch, visible,
+        Action, Admin, Browser, Dialog, FILM_PITCH, GRID_PADDING, LIST_PADDING, Look, Menu, Route,
+        Slot, Tab, TextCommand, grid_columns, grid_pitch, list_pitch, visible,
     },
     config::Appearance,
     filename::Filename,
@@ -39,7 +39,11 @@ pub fn view(app: &App, id: window::Id) -> Element<'_, Message> {
         lang: app.lang,
     };
     if let Some(browser) = app.browsers.get(&id) {
-        ui.browser(browser)
+        crate::pointer::pointer(ui.browser(browser), move |event| {
+            Message::Pointer(id, event)
+        })
+        .tracking(browser.drag.is_some())
+        .into()
     } else if let Some(look) = app.looks.get(&id) {
         ui.quicklook(look)
     } else {
@@ -48,6 +52,9 @@ pub fn view(app: &App, id: window::Id) -> Element<'_, Message> {
 }
 
 type El<'a> = Element<'a, Message>;
+
+/// Entrée de menu : libellé, raccourci, action, et si elle détruit.
+type MenuItem = (&'static str, Option<&'static str>, Action, bool);
 
 #[derive(Clone, Copy)]
 struct Ui<'a> {
@@ -196,13 +203,17 @@ impl<'a> Ui<'a> {
         }
         for (index, pane) in browser.panes.iter().enumerate() {
             let tab = pane.tab();
-            let content = column![
-                self.pane_header(browser, index, tab),
-                self.rule(),
-                self.content(tab),
-            ]
-            .height(Fill)
-            .width(Fill);
+            // Clic droit sur le fond : menu du dossier. Un élément cliqué
+            // capture l'appui et ouvre le sien.
+            let mut body = mouse_area(self.content(tab))
+                .on_right_press(self.act(Action::BackgroundMenu(index)));
+            // Déposé sur le fond (ou sur un fichier) : dans le dossier affiché.
+            if self.dragging().is_some() {
+                body = body.on_release(self.act(Action::DropOnPane(index)));
+            }
+            let content = column![self.pane_header(browser, index, tab), self.rule(), body,]
+                .height(Fill)
+                .width(Fill);
             panes = panes.push(
                 self.panel(content, self.design.surface, 11.)
                     .clip(true)
@@ -227,7 +238,18 @@ impl<'a> Ui<'a> {
             body = body.push(self.inline_input(browser));
         }
         body = body.push(panes).push(self.footer(browser));
-        let base = container(body).padding([9, 10]).width(Fill).height(Fill);
+        let base: El<'a> = container(body)
+            .padding([9, 10])
+            .width(Fill)
+            .height(Fill)
+            .into();
+        let base = match self.dragging() {
+            Some(drag) => stack![base, self.drag_chip(drag)].into(),
+            None => base,
+        };
+        if let Some(Dialog::Context { at, menu }) = &browser.dialog {
+            return self.context_menu(base, browser, *at, *menu);
+        }
         if let Some(dialog) = &browser.dialog {
             let darken = Color {
                 a: if self.design.dark { 0.59 } else { 0.33 },
@@ -244,7 +266,7 @@ impl<'a> Ui<'a> {
                 });
             stack![base, opaque(shell)].into()
         } else {
-            base.into()
+            base
         }
     }
 
@@ -699,15 +721,37 @@ impl<'a> Ui<'a> {
         remove: Option<Action>,
     ) -> El<'a> {
         let active = tab.place() == &Place::from(route.clone());
+        let drop = self.dragging().and_then(|drag| match &route {
+            Route::Local(path) => Some((
+                Action::DropOn(path.clone()),
+                Some(path.clone()),
+                drag.target.as_ref() == Some(path),
+            )),
+            Route::Trash => Some((Action::DropTrash, None, false)),
+            _ => None,
+        });
         let main = self
             .button(
                 row![self.location_icon(icon), one_line(label, self.size())]
                     .spacing(9)
                     .align_y(Alignment::Center),
                 Some(Action::Navigate(route)),
-                active,
+                active || drop.as_ref().is_some_and(|(_, _, hovered)| *hovered),
             )
             .width(Fill);
+        // Pendant un glissé, un emplacement reçoit ce qu'on y dépose.
+        let main: El<'a> = match drop {
+            Some((action, path, _)) => {
+                let mut area = mouse_area(main).on_release(self.act(action));
+                if let Some(path) = path {
+                    area = area
+                        .on_enter(self.act(Action::DropHover(path.clone())))
+                        .on_exit(self.act(Action::DropLeave(path)));
+                }
+                area.into()
+            }
+            None => main.into(),
+        };
         if let Some(remove) = remove {
             row![
                 main,
@@ -725,7 +769,7 @@ impl<'a> Ui<'a> {
             .align_y(Alignment::Center)
             .into()
         } else {
-            main.into()
+            main
         }
     }
 
@@ -863,6 +907,32 @@ impl<'a> Ui<'a> {
             .into()
     }
 
+    /// Fond restant sous les éléments, jusqu'au bas de la vue : le lasso
+    /// doit pouvoir partir de là.
+    fn filler(self, slot: &Slot, used: f32) -> Space {
+        Space::new().height((slot.scroll.height - used).max(0.))
+    }
+
+    /// Rectangle de sélection sur le contenu défilant d'une vue.
+    fn lasso(self, body: impl Into<El<'a>>, tab: &'a Tab, slot: usize) -> El<'a> {
+        let id = self.id;
+        let tab = tab.id;
+        crate::lasso::lasso(body, move |area, done| {
+            Message::Act(
+                id,
+                Action::Lasso {
+                    tab,
+                    slot,
+                    area,
+                    done,
+                },
+            )
+        })
+        .on_click(self.act(Action::BackgroundClick(tab)))
+        .color(self.design.accent)
+        .into()
+    }
+
     fn grid(self, tab: &'a Tab) -> El<'a> {
         let slot = tab.slot();
         if let Some(hint) = self.slot_hint(slot) {
@@ -893,10 +963,12 @@ impl<'a> Ui<'a> {
                         .wrapping(text::Wrapping::None);
                     let body =
                         container(column![thumb, title].spacing(6).align_x(Alignment::Center))
-                            .center_x(Fill)
-                            .center_y(pitch - 8.)
-                            .padding([2, 6]);
-                    line = line.push(self.item(tab, 0, index, body).width(Fill).height(pitch));
+                            .padding([6, 8]);
+                    line = line.push(
+                        self.item(tab, 0, index, body, None, true)
+                            .width(Fill)
+                            .height(pitch),
+                    );
                 } else {
                     line = line.push(Space::new().width(Fill));
                 }
@@ -904,8 +976,12 @@ impl<'a> Ui<'a> {
             rows = rows.push(line.height(pitch));
         }
         rows = rows.push(Space::new().height((total - range.end) as f32 * pitch));
-        let body = container(rows).width(Fill).padding([4, 9]);
-        self.vscroll(body, tab, 0)
+        let (x, y) = GRID_PADDING;
+        let used = total as f32 * pitch + 2. * y;
+        let body = container(rows.push(self.filler(slot, used)))
+            .width(Fill)
+            .padding([y, x]);
+        self.vscroll(self.lasso(body, tab, 0), tab, 0)
     }
 
     fn list(self, tab: &'a Tab, index: usize, compact: bool) -> El<'a> {
@@ -938,10 +1014,16 @@ impl<'a> Ui<'a> {
             .spacing(8)
             .align_y(Alignment::Center)
             .width(Fill);
-            let mut fields = row![title]
+            // Le nom saisit l'élément ; les colonnes de détail sont du fond,
+            // d'où part le lasso.
+            let mut name = row![title]
                 .width(Fill)
                 .spacing(8)
                 .align_y(Alignment::Center);
+            if compact && entry.is_dir() {
+                name = name.push(glyph("chevron", 12., self.design.muted));
+            }
+            let mut fields = row![].spacing(8).align_y(Alignment::Center);
             if details {
                 let bytes = if entry.is_dir() {
                     "—".into()
@@ -955,17 +1037,32 @@ impl<'a> Ui<'a> {
             if dates {
                 fields = fields.push(self.caption(date(entry.modified)).width(130));
             }
-            if compact && entry.is_dir() {
-                fields = fields.push(glyph("chevron", 12., self.design.muted));
-            }
-            let body = container(fields)
+            let hit = container(name)
                 .padding([0, 8])
                 .center_y(pitch - 2.)
                 .width(Fill);
-            rows = rows.push(self.item(tab, index, i, body).width(Fill).height(pitch));
+            let rest = details.then(|| {
+                container(fields)
+                    .padding(iced::Padding {
+                        right: 8.,
+                        ..iced::Padding::ZERO
+                    })
+                    .center_y(pitch - 2.)
+                    .into()
+            });
+            rows = rows.push(
+                self.item(tab, index, i, hit, rest, false)
+                    .width(Fill)
+                    .height(pitch),
+            );
         }
         rows = rows.push(Space::new().height((slot.entries.len() - range.end) as f32 * pitch));
-        let scroller = self.vscroll(container(rows).width(Fill).padding([2, 5]), tab, index);
+        let (x, y) = LIST_PADDING;
+        let used = slot.entries.len() as f32 * pitch + 2. * y;
+        let body = container(rows.push(self.filler(slot, used)))
+            .width(Fill)
+            .padding([y, x]);
+        let scroller = self.vscroll(self.lasso(body, tab, index), tab, index);
         if compact {
             return scroller;
         }
@@ -1098,9 +1195,16 @@ impl<'a> Ui<'a> {
             .spacing(5)
             .align_x(Alignment::Center);
             film = film.push(
-                self.item(tab, 0, index, container(inner).center_x(Fill).center_y(92.))
-                    .width(FILM_PITCH)
-                    .height(98.),
+                self.item(
+                    tab,
+                    0,
+                    index,
+                    container(inner).center_x(Fill).center_y(92.),
+                    None,
+                    false,
+                )
+                .width(FILM_PITCH)
+                .height(98.),
             );
         }
         film = film.push(Space::new().width((slot.entries.len() - range.end) as f32 * FILM_PITCH));
@@ -1145,12 +1249,69 @@ impl<'a> Ui<'a> {
         .into()
     }
 
+    /// Étiquette qui suit le pointeur pendant un glissé : combien
+    /// d'éléments, et vers quel dossier.
+    fn drag_chip(self, drag: &'a crate::browser::Drag) -> El<'a> {
+        let count = drag.paths.len();
+        let what = if count == 1 {
+            drag.paths
+                .first()
+                .map_or_else(String::new, |path| display_name(path))
+        } else {
+            format!("{count} {}", self.tr_label("items"))
+        };
+        let label = match &drag.target {
+            Some(target) => format!("{what} → {}", display_name(target)),
+            None => what,
+        };
+        let chip = self
+            .panel(
+                row![
+                    glyph(
+                        if count == 1 { "file" } else { "folder" },
+                        15.,
+                        self.design.accent
+                    ),
+                    self.body(short(&label, 48)).wrapping(text::Wrapping::None),
+                ]
+                .spacing(7)
+                .align_y(Alignment::Center),
+                self.design.raised,
+                8.,
+            )
+            .padding([5, 10]);
+        container(chip)
+            .padding(iced::Padding {
+                left: drag.at.x + 16.,
+                top: drag.at.y + 14.,
+                ..iced::Padding::ZERO
+            })
+            .width(Fill)
+            .height(Fill)
+            .into()
+    }
+
+    /// Glissé en cours dans cette fenêtre (le pointeur a bougé).
+    fn dragging(self) -> Option<&'a crate::browser::Drag> {
+        self.app
+            .browsers
+            .get(&self.id)
+            .and_then(|browser| browser.drag.as_ref())
+            .filter(|drag| drag.active)
+    }
+
+    /// Un élément de la vue. `hit` le saisit (clic, double clic, menu,
+    /// glisser-déposer) ; `rest` complète la ligne sans le saisir : le lasso
+    /// part de là (colonnes de la liste). `tight` serre la carte autour de
+    /// son contenu (grille) : l'espace entre les icônes est du fond.
     fn item(
         self,
         tab: &'a Tab,
         slot: usize,
         index: usize,
-        content: impl Into<El<'a>>,
+        hit: impl Into<El<'a>>,
+        rest: Option<El<'a>>,
+        tight: bool,
     ) -> widget::Container<'a, Message> {
         let item = &tab.slots[slot].entries[index];
         let selected = tab.slots[slot].selected.contains(&item.path);
@@ -1164,30 +1325,55 @@ impl<'a> Ui<'a> {
                 menu,
             })
         };
-        let tile = mouse_area(content.into())
+        let mut tile = mouse_area(hit.into())
             .on_press(event(false, false))
             .on_double_click(event(true, false))
             .on_right_press(event(false, true))
             .interaction(iced::mouse::Interaction::Pointer);
+        // Un dossier reçoit ce qu'on y dépose.
+        let dragging = self.dragging();
+        let target = dragging.and_then(|drag| drag.target.as_ref()) == Some(&item.path);
+        if dragging.is_some() && item.is_dir() && matches!(tab.slots[slot].place, Place::Local(_)) {
+            tile = tile
+                .on_release(self.act(Action::DropOn(item.path.clone())))
+                .on_enter(self.act(Action::DropHover(item.path.clone())))
+                .on_exit(self.act(Action::DropLeave(item.path.clone())));
+        }
+        let content: El<'a> = match rest {
+            Some(rest) => row![tile, rest].align_y(Alignment::Center).into(),
+            None => tile.into(),
+        };
         let d = self.design;
-        let card = container(tile)
+        let mut card = container(content)
             .clip(true)
-            .width(Fill)
-            .height(Fill)
             .style(move |_| container::Style {
-                background: selected.then_some(d.selection.into()),
+                background: if target {
+                    Some(mix(d.selection, d.accent, 0.3).into())
+                } else {
+                    selected.then_some(d.selection.into())
+                },
                 border: Border {
                     radius: 7.0.into(),
-                    color: if selected {
+                    color: if target {
+                        d.accent
+                    } else if selected {
                         mix(d.line, d.accent, 0.55)
                     } else {
                         Color::TRANSPARENT
                     },
-                    width: 1.,
+                    width: if target { 2. } else { 1. },
                 },
                 ..Default::default()
             });
-        container(card).padding([1, 3])
+        if !tight {
+            card = card.width(Fill).height(Fill);
+        }
+        let outer = container(card).padding([1, 3]);
+        if tight {
+            outer.center_x(Fill).center_y(Fill)
+        } else {
+            outer
+        }
     }
 
     fn file_icon(self, entry: Option<&Entry>, edge: f32) -> El<'a> {
@@ -1289,12 +1475,15 @@ impl<'a> Ui<'a> {
                 browser.path_input.is_some()
             ),
             scrollable(crumbs).horizontal().anchor_right().width(Fill),
+        ]
+        .push(self.job_strip())
+        .push(
             self.caption(short(
                 &status,
-                if browser.size.width > 1000. { 70 } else { 35 }
+                if browser.size.width > 1000. { 70 } else { 35 },
             ))
             .wrapping(text::Wrapping::None),
-        ]
+        )
         .spacing(7)
         .align_y(Alignment::Center);
         self.panel(content, self.design.background, 9.)
@@ -1906,9 +2095,13 @@ impl<'a> Ui<'a> {
         let tab = browser.tab();
         let mut content = column![].spacing(9).width(Fill);
         let title = match dialog {
-            Dialog::Actions | Dialog::Context => {
-                content = content.push(self.actions(browser, matches!(dialog, Dialog::Context)));
+            Dialog::Actions | Dialog::Context { .. } => {
+                content = content.push(self.actions(browser));
                 "Actions"
+            }
+            Dialog::Admin(admin) => {
+                content = content.push(self.admin(admin));
+                "Administrator rights"
             }
             Dialog::Jobs => {
                 content = content.push(self.jobs());
@@ -2171,7 +2364,7 @@ impl<'a> Ui<'a> {
             .into()
     }
 
-    fn actions(self, browser: &'a Browser, context: bool) -> El<'a> {
+    fn actions(self, browser: &'a Browser) -> El<'a> {
         let tab = browser.tab();
         let slot = tab.slot();
         let trash = matches!(tab.place(), Place::Trash);
@@ -2252,50 +2445,48 @@ impl<'a> Ui<'a> {
         if !self.app.undo.is_empty() {
             actions.push(("Undo", Action::Undo));
         }
-        if !context || slot.selected.is_empty() {
-            actions.extend([
-                ("Refresh", Action::Reload),
-                ("New window", Action::NewWindow),
-                ("New tab", Action::NewTab),
-                ("Duplicate tab", Action::DuplicateTab),
-                ("Split view", Action::Split),
-                (
-                    if self.app.settings.show_hidden {
-                        "Hide hidden files"
-                    } else {
-                        "Show hidden files"
-                    },
-                    Action::Hidden,
-                ),
-                (
-                    if self.app.settings.sidebar {
-                        "Hide sidebar"
-                    } else {
-                        "Show sidebar"
-                    },
-                    Action::Sidebar,
-                ),
-                (
-                    if self.app.settings.inspector {
-                        "Hide inspector"
-                    } else {
-                        "Show inspector"
-                    },
-                    Action::Inspector,
-                ),
-                ("Operations", Action::Jobs),
-                ("Tags", Action::Tags),
-                ("Command palette", Action::Palette),
-                ("Settings", Action::Settings),
-                ("Plugins", Action::Plugins),
-                ("Guided tour", Action::Tour),
-            ]);
-            if !browser.pane().closed.is_empty() {
-                actions.push(("Reopen closed tab", Action::ReopenTab));
-            }
-            if browser.pane().tabs.len() > 1 {
-                actions.push(("Detach tab", Action::DetachTab));
-            }
+        actions.extend([
+            ("Refresh", Action::Reload),
+            ("New window", Action::NewWindow),
+            ("New tab", Action::NewTab),
+            ("Duplicate tab", Action::DuplicateTab),
+            ("Split view", Action::Split),
+            (
+                if self.app.settings.show_hidden {
+                    "Hide hidden files"
+                } else {
+                    "Show hidden files"
+                },
+                Action::Hidden,
+            ),
+            (
+                if self.app.settings.sidebar {
+                    "Hide sidebar"
+                } else {
+                    "Show sidebar"
+                },
+                Action::Sidebar,
+            ),
+            (
+                if self.app.settings.inspector {
+                    "Hide inspector"
+                } else {
+                    "Show inspector"
+                },
+                Action::Inspector,
+            ),
+            ("Operations", Action::Jobs),
+            ("Tags", Action::Tags),
+            ("Command palette", Action::Palette),
+            ("Settings", Action::Settings),
+            ("Plugins", Action::Plugins),
+            ("Guided tour", Action::Tour),
+        ]);
+        if !browser.pane().closed.is_empty() {
+            actions.push(("Reopen closed tab", Action::ReopenTab));
+        }
+        if browser.pane().tabs.len() > 1 {
+            actions.push(("Detach tab", Action::DetachTab));
         }
         let mut values = column![].spacing(3);
         for entries in actions.chunks(2) {
@@ -2316,6 +2507,340 @@ impl<'a> Ui<'a> {
         }
         column![values, self.rule(), sorting.wrap()]
             .spacing(7)
+            .into()
+    }
+
+    /// Menu contextuel : une liste verticale sous le pointeur, au-dessus de
+    /// la fenêtre. Un clic hors du menu le ferme.
+    fn context_menu(
+        self,
+        base: El<'a>,
+        browser: &'a Browser,
+        at: iced::Point,
+        menu: Menu,
+    ) -> El<'a> {
+        let groups: Vec<Vec<MenuItem>> = self
+            .menu_groups(browser, menu)
+            .into_iter()
+            .filter(|group| !group.is_empty())
+            .collect();
+        let d = self.design;
+        let size = self.size();
+        let mut list = column![].spacing(1).width(Fill);
+        let (mut rows, mut rules) = (0_usize, 0_usize);
+        for (index, group) in groups.into_iter().enumerate() {
+            if index > 0 {
+                list = list.push(container(self.rule()).padding([4, 6]));
+                rules += 1;
+            }
+            for (label, hint, action, danger) in group {
+                rows += 1;
+                let mut line = row![
+                    text(self.tr_label(label))
+                        .size(size)
+                        .font(d.typography.body)
+                        .color(if danger { d.danger } else { d.ink })
+                        .width(Fill)
+                        .wrapping(text::Wrapping::None)
+                ]
+                .spacing(18)
+                .align_y(Alignment::Center);
+                if let Some(hint) = hint {
+                    line = line.push(self.caption(hint).wrapping(text::Wrapping::None));
+                }
+                list = list.push(
+                    self.button(line, Some(action), false)
+                        .padding([5, 10])
+                        .width(Fill),
+                );
+            }
+        }
+        // Place du menu : sous le pointeur, ramené dans la fenêtre ; ouvert
+        // vers le haut quand il déborderait en bas.
+        const WIDTH: f32 = 260.;
+        const MARGIN: f32 = 6.;
+        let window = browser.size;
+        let height = rows as f32 * (size * 1.35 + 11.) + rules as f32 * 9. + 12.;
+        let room = (window.height - 2. * MARGIN).max(80.);
+        let height = height.min(room);
+        let x = at.x.min(window.width - WIDTH - MARGIN).max(MARGIN);
+        let y = if at.y + height > window.height - MARGIN {
+            (at.y - height).max(MARGIN)
+        } else {
+            at.y
+        };
+        let panel = self
+            .panel(
+                scrollable(list)
+                    .direction(scrollable::Direction::Vertical(
+                        scrollable::Scrollbar::new().width(4).scroller_width(4),
+                    ))
+                    .height(iced::Length::Shrink),
+                d.raised,
+                9.,
+            )
+            .padding(5)
+            .width(WIDTH)
+            .max_height(room);
+        let placed = container(opaque(panel))
+            .padding(iced::Padding {
+                top: y,
+                left: x,
+                right: 0.,
+                bottom: 0.,
+            })
+            .width(Fill)
+            .height(Fill);
+        let dismiss = mouse_area(Space::new().width(Fill).height(Fill))
+            .on_press(self.act(Action::Dismiss))
+            .on_right_press(self.act(Action::Dismiss));
+        stack![base, opaque(dismiss), placed].into()
+    }
+
+    /// Entrées du menu contextuel, par groupes séparés d'un trait.
+    fn menu_groups(self, browser: &'a Browser, menu: Menu) -> Vec<Vec<MenuItem>> {
+        let tab = browser.tab();
+        let slot = tab.slot();
+        let place = tab.place();
+        let trash = matches!(place, Place::Trash);
+        let local = matches!(place, Place::Local(_));
+        let paste = local && self.app.clipboard.is_some();
+        let item = |label, hint, action| (label, hint, action, false);
+        match menu {
+            Menu::Tab(index) => {
+                let pane = browser.pane();
+                let mut tabs = vec![
+                    item("New tab", Some("Ctrl+T"), Action::NewTab),
+                    item("Duplicate tab", None, Action::DuplicateTab),
+                ];
+                if pane.tabs.len() > 1 {
+                    tabs.push(item("Detach tab", None, Action::DetachTab));
+                }
+                if !pane.closed.is_empty() {
+                    tabs.push(item(
+                        "Reopen closed tab",
+                        Some("Ctrl+Shift+T"),
+                        Action::ReopenTab,
+                    ));
+                }
+                vec![
+                    tabs,
+                    vec![
+                        item("New window", Some("Ctrl+N"), Action::NewWindow),
+                        item("Split view", None, Action::Split),
+                    ],
+                    vec![item("Close tab", Some("Ctrl+W"), Action::CloseTab(index))],
+                ]
+            }
+            Menu::Items if !slot.selected.is_empty() && trash => vec![
+                vec![
+                    item("Quick Look", Some("Space"), Action::QuickLook),
+                    item("Get Info", Some("Alt+Enter"), Action::Properties),
+                ],
+                vec![
+                    item("Restore", None, Action::Restore),
+                    ("Delete permanently", Some("Shift+Del"), Action::Purge, true),
+                ],
+            ],
+            Menu::Items if !slot.selected.is_empty() => {
+                let single = slot.selected.len() == 1;
+                let folder = slot.current().is_some_and(|entry| entry.is_dir());
+                let mut open = vec![item("Open", Some("Enter"), Action::OpenSelected)];
+                if folder {
+                    open.push(item("Open in new tab", None, Action::OpenSelectedTab));
+                    open.push(item("Open in new window", None, Action::OpenSelectedWindow));
+                }
+                open.push(item("Quick Look", Some("Space"), Action::QuickLook));
+                let mut edit = vec![
+                    item("Cut", Some("Ctrl+X"), Action::Copy(true)),
+                    item("Copy", Some("Ctrl+C"), Action::Copy(false)),
+                ];
+                if paste {
+                    edit.push(item("Paste", Some("Ctrl+V"), Action::Paste));
+                }
+                if local {
+                    edit.push(item("Duplicate", None, Action::Duplicate));
+                }
+                if single {
+                    edit.push(item(
+                        "Rename",
+                        Some("F2"),
+                        Action::Form(TextCommand::Rename),
+                    ));
+                }
+                if browser.panes.len() == 2 {
+                    edit.push(item("Copy to other pane", None, Action::OtherPane(false)));
+                    edit.push(item("Move to other pane", None, Action::OtherPane(true)));
+                }
+                let mut more = vec![
+                    item("Tags", None, Action::Tags),
+                    item("Copy path", None, Action::CopyPath),
+                ];
+                if single && local {
+                    more.push(item("Create symbolic link", None, Action::Link(true)));
+                    more.push(item("Create hard link", None, Action::Link(false)));
+                }
+                let mut backup = Vec::new();
+                if self.app.settings.plugins.backup && self.app.backup_available {
+                    backup.push(item("Time Machine (Backup)", None, Action::TimeMachine));
+                    backup.push(item("Add to Hyprdesk backup", None, Action::AddToBackup));
+                }
+                vec![
+                    open,
+                    edit,
+                    more,
+                    backup,
+                    vec![("Move to Trash", Some("Del"), Action::Trash, true)],
+                    vec![item("Get Info", Some("Alt+Enter"), Action::Properties)],
+                ]
+            }
+            Menu::Items | Menu::Folder => {
+                let mut create = Vec::new();
+                if local {
+                    create.push(item(
+                        "Create folder",
+                        Some("Ctrl+Shift+N"),
+                        Action::Form(TextCommand::Folder),
+                    ));
+                    create.push(item("Create file", None, Action::Form(TextCommand::File)));
+                }
+                let mut edit = Vec::new();
+                if paste {
+                    edit.push(item("Paste", Some("Ctrl+V"), Action::Paste));
+                }
+                if !self.app.undo.is_empty() {
+                    edit.push(item("Undo", Some("Ctrl+Z"), Action::Undo));
+                }
+                edit.push(item("Select all", Some("Ctrl+A"), Action::SelectAll));
+                let mut place_items = Vec::new();
+                if local {
+                    place_items.push(item("Open in terminal", None, Action::Terminal));
+                    place_items.push(item(
+                        "Add to favorites",
+                        Some("Ctrl+D"),
+                        Action::AddFavorite,
+                    ));
+                }
+                if trash && !self.app.emptying_trash() {
+                    place_items.push(("Empty Trash", None, Action::EmptyTrash, true));
+                }
+                if matches!(place, Place::Search { .. }) {
+                    place_items.push(item("Save search", None, Action::SaveSearch));
+                    if let Some(root) = place.root() {
+                        place_items.push(item(
+                            "Clear search",
+                            None,
+                            Action::Navigate(Route::Local(root.to_owned())),
+                        ));
+                    }
+                }
+                let sorting = Sort::ALL
+                    .into_iter()
+                    .map(|sort| {
+                        let label = match (tab.sort == sort, tab.descending) {
+                            (true, true) => self.sort_label(sort, "↓"),
+                            (true, false) => self.sort_label(sort, "↑"),
+                            _ => self.lang.sort(sort),
+                        };
+                        item(label, None, Action::Sort(sort))
+                    })
+                    .collect();
+                vec![
+                    create,
+                    edit,
+                    place_items,
+                    sorting,
+                    vec![
+                        item(
+                            if self.app.settings.show_hidden {
+                                "Hide hidden files"
+                            } else {
+                                "Show hidden files"
+                            },
+                            Some("Ctrl+H"),
+                            Action::Hidden,
+                        ),
+                        item("Refresh", Some("F5"), Action::Reload),
+                    ],
+                ]
+            }
+        }
+    }
+
+    /// Libellé d'un tri actif, avec son sens.
+    fn sort_label(self, sort: Sort, arrow: &'static str) -> &'static str {
+        // Huit libellés au plus : gardés une fois pour toutes.
+        use std::{collections::HashMap, sync::Mutex};
+        static LABELS: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+        let key = format!("{} {arrow}", self.lang.sort(sort));
+        let mut labels = LABELS.lock().unwrap_or_else(|e| e.into_inner());
+        labels
+            .get_or_insert_with(HashMap::new)
+            .entry(key.clone())
+            .or_insert_with(|| Box::leak(key.into_boxed_str()))
+    }
+
+    /// Mot de passe pour reprendre en administrateur une opération refusée.
+    fn admin(self, admin: &'a Admin) -> El<'a> {
+        let operation = &admin.retry.operation;
+        let subject = operation.subject().display().to_string();
+        let count = operation.len();
+        let mut content = column![].spacing(9).width(Fill);
+        let reason = if admin.retry.from_trash {
+            self.tr_label(
+                "The trash can't take these items without administrator rights. Delete them permanently instead?",
+            )
+        } else {
+            self.tr_label("This operation needs administrator rights.")
+        };
+        content = content.push(self.body(reason));
+        content = content.push(
+            self.caption(if count > 1 {
+                format!("{subject} (+{})", count - 1)
+            } else {
+                subject
+            })
+            .wrapping(text::Wrapping::WordOrGlyph),
+        );
+        content = content.push(
+            text_input(self.tr_label("Password"), admin.password.get())
+                .id(input_id(self.id, "admin"))
+                .on_input_maybe((!admin.busy).then_some(move |password| {
+                    self.act(Action::AdminPassword(crate::backend::Password::new(
+                        password,
+                    )))
+                }))
+                .on_submit(self.act(Action::SubmitAdmin))
+                .secure(true)
+                .padding(8)
+                .size(self.size())
+                .font(self.design.typography.body),
+        );
+        if let Some(error) = &admin.error {
+            content = content.push(self.body(error.as_str()).color(self.design.danger));
+        }
+        if admin.busy {
+            content = content.push(self.caption(self.tr_label("Working…")));
+        }
+        let confirm = if admin.retry.from_trash {
+            "Delete permanently"
+        } else {
+            "Authenticate"
+        };
+        content
+            .push(
+                row![
+                    Space::new().width(Fill),
+                    self.control("Cancel", Action::Dismiss),
+                    self.button(
+                        self.body(self.tr_label(confirm)),
+                        (!admin.busy && !admin.password.get().is_empty())
+                            .then_some(Action::SubmitAdmin),
+                        true
+                    ),
+                ]
+                .spacing(6),
+            )
             .into()
     }
 
@@ -2349,7 +2874,7 @@ impl<'a> Ui<'a> {
             let (status, count) =
                 job.outcome
                     .as_ref()
-                    .map_or(("Working…", job.progress), |outcome| {
+                    .map_or(("Working…", job.progress.items), |outcome| {
                         let label = if outcome.cancelled {
                             "Cancelled"
                         } else if !outcome.errors.is_empty() {
@@ -2379,11 +2904,14 @@ impl<'a> Ui<'a> {
                     info = info.push(self.caption(error).color(self.design.danger));
                 }
             } else {
-                info = info.push(
-                    widget::progress_bar(0. ..=job.total.max(1) as f32, job.progress as f32)
-                        .length(Fill)
-                        .girth(5),
-                );
+                info = info.push(self.job_bar(job).length(Fill).girth(5));
+                if job.progress.total_bytes > 0 {
+                    info = info.push(self.caption(format!(
+                        "{} / {}",
+                        byte_size(job.progress.bytes),
+                        byte_size(job.progress.total_bytes)
+                    )));
+                }
             }
             jobs = jobs.push(
                 self.panel(info, self.design.surface, 8.)
@@ -2395,6 +2923,61 @@ impl<'a> Ui<'a> {
             jobs = jobs.push(self.control("Cancel", Action::CancelJob));
         }
         jobs.into()
+    }
+
+    /// Barre d'avancement d'une opération.
+    fn job_bar(self, job: &crate::browser::Job) -> widget::ProgressBar<'a> {
+        let d = self.design;
+        let track = mix(d.surface, d.ink, 0.15);
+        widget::progress_bar(0.0..=1.0, job.ratio()).style(move |_| widget::progress_bar::Style {
+            background: iced::Background::Color(track),
+            bar: iced::Background::Color(d.accent),
+            border: Border {
+                radius: 3.0.into(),
+                ..Default::default()
+            },
+        })
+    }
+
+    /// L'opération en cours, au pied de la fenêtre : titre, barre et part
+    /// faite ; un clic ouvre la liste des opérations.
+    fn job_strip(self) -> Option<El<'a>> {
+        let job = self.app.jobs.iter().find(|job| {
+            job.outcome.is_none() && (job.privileged || Some(job.id) == self.app.active_job)
+        })?;
+        let title = match &job.operation {
+            Operation::Transfer { cut: true, .. } => "Moving",
+            Operation::Transfer { cut: false, .. } => "Copying",
+            Operation::Trash(_) => "Move to Trash",
+            Operation::Erase(_) | Operation::Purge(_) | Operation::EmptyTrash(_) => {
+                "Delete permanently"
+            }
+            _ => "Working…",
+        };
+        let detail = if job.progress.total_bytes > 0 {
+            format!(
+                "{} · {} / {}",
+                self.tr_label(title),
+                byte_size(job.progress.bytes),
+                byte_size(job.progress.total_bytes)
+            )
+        } else {
+            format!(
+                "{} · {}/{}",
+                self.tr_label(title),
+                job.progress.items,
+                job.total
+            )
+        };
+        let content = row![
+            self.caption(detail).wrapping(text::Wrapping::None),
+            self.job_bar(job).length(120).girth(5),
+            self.caption(format!("{:.0} %", job.ratio() * 100.))
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(7)
+        .align_y(Alignment::Center);
+        Some(self.button(content, Some(Action::Jobs), false).into())
     }
 
     fn time_machine(self, timeline: &'a crate::backup::Timeline) -> El<'a> {

@@ -245,6 +245,19 @@ impl Lang {
             "Columns" => "Colonnes",
             "Gallery" => "Galerie",
             "Refresh" => "Actualiser",
+            "Select all" => "Tout sélectionner",
+            "Copying" => "Copie",
+            "Moving" => "Déplacement",
+            "Administrator rights" => "Droits d’administrateur",
+            "This operation needs administrator rights." => {
+                "Cette opération demande les droits d’administrateur."
+            }
+            "The trash can't take these items without administrator rights. Delete them permanently instead?" => {
+                "La corbeille ne peut pas prendre ces éléments sans les droits d’administrateur. Les supprimer définitivement ?"
+            }
+            "Password" => "Mot de passe",
+            "Incorrect password" => "Mot de passe incorrect",
+            "Authenticate" => "S’authentifier",
             "Show hidden files" => "Afficher les fichiers cachés",
             "Hide hidden files" => "Masquer les fichiers cachés",
             "Show sidebar" => "Afficher la barre latérale",

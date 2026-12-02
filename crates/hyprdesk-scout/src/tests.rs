@@ -926,3 +926,103 @@ fn preview_hex_dump_only_on_request() {
     ));
     assert!(!config::Settings::default().preview_hex);
 }
+
+#[test]
+fn transfers_report_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    std::fs::create_dir_all(source.join("sub")).unwrap();
+    std::fs::write(source.join("a.bin"), vec![1; 300_000]).unwrap();
+    std::fs::write(source.join("sub/b.bin"), vec![2; 200_000]).unwrap();
+    let destination = root.path().join("destination");
+    std::fs::create_dir(&destination).unwrap();
+    let mut reports = Vec::new();
+    let outcome = operations::execute(
+        Operation::Transfer {
+            sources: vec![source.clone()],
+            destination: destination.clone(),
+            cut: false,
+            collision: Collision::Stop,
+        },
+        &Cancel::default(),
+        |progress| reports.push(progress),
+    );
+    assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+    let last = *reports.last().unwrap();
+    assert_eq!(last.total_bytes, 500_000);
+    assert_eq!(last.bytes, 500_000);
+    assert_eq!(last.items, 1);
+    assert!(reports.iter().all(|p| p.bytes <= p.total_bytes));
+    // Un déplacement sur le même volume renomme : rien à compter en octets.
+    let mut reports = Vec::new();
+    operations::execute(
+        Operation::Transfer {
+            sources: vec![destination.join("source")],
+            destination: root.path().to_path_buf(),
+            cut: true,
+            collision: Collision::KeepBoth,
+        },
+        &Cancel::default(),
+        |progress| reports.push(progress),
+    );
+    assert_eq!(reports.last().unwrap().total_bytes, 0);
+}
+
+#[test]
+fn lasso_finds_covered_items() {
+    use crate::browser::{
+        GRID_PADDING, LIST_PADDING, Layout, grid_columns, grid_pitch, lasso_hits, list_pitch,
+    };
+    use iced::Rectangle;
+    // Grille : 800 px, icônes de 64 → colonnes et pas des vues.
+    let (icon, text) = (64., 14.);
+    let width = 800.;
+    let columns = grid_columns(width, icon);
+    let cell = (width - 2. * GRID_PADDING.0) / columns as f32;
+    let pitch = grid_pitch(icon, text);
+    let grid = Layout::Grid {
+        icon_size: icon,
+        text_size: text,
+    };
+    // Du milieu de la première case au milieu de la deuxième case de la
+    // deuxième ligne.
+    let area = Rectangle {
+        x: GRID_PADDING.0 + cell * 0.5,
+        y: GRID_PADDING.1 + pitch * 0.5,
+        width: cell,
+        height: pitch,
+    };
+    assert_eq!(
+        lasso_hits(grid, 100, width, area),
+        vec![0, 1, columns, columns + 1]
+    );
+    // Les cases au-delà du dernier élément ne comptent pas.
+    assert_eq!(lasso_hits(grid, 1, width, area), vec![0]);
+    // Dans l'espace entre deux icônes (bord de case) : rien, c'est du fond.
+    let gap = Rectangle {
+        x: GRID_PADDING.0 + cell - 2.,
+        y: GRID_PADDING.1 + 5.,
+        width: 4.,
+        height: pitch * 2.,
+    };
+    if cell > icon + 44. {
+        assert!(lasso_hits(grid, 100, width, gap).is_empty());
+    }
+    // Rectangle sous tout le contenu : rien.
+    let below = Rectangle {
+        y: GRID_PADDING.1 + pitch * 5.,
+        ..area
+    };
+    assert!(lasso_hits(grid, columns, width, below).is_empty());
+    // Liste : seules les lignes comptent.
+    let row = list_pitch(text);
+    let list = Layout::List { text_size: text };
+    let area = Rectangle {
+        x: 300.,
+        y: LIST_PADDING.1 + row * 2.2,
+        width: 5.,
+        height: row * 1.5,
+    };
+    assert_eq!(lasso_hits(list, 10, width, area), vec![2, 3]);
+    assert_eq!(lasso_hits(list, 3, width, area), vec![2]);
+}

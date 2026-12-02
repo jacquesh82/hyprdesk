@@ -40,6 +40,26 @@ and this project adheres to
   out items whose cleanup is blocked; one failure does not stop the others
   and the report names them. Confirmed by a second click like every gesture
   that deletes (MLG-502).
+- **HyprFiles asks for the password when an operation needs root** — a
+  copy, move, rename, new folder, link or deletion refused for lack of
+  rights no longer stops at « access denied »: HyprFiles offers to finish
+  the remaining items as administrator, asks for the password and runs them
+  through `sudo` (wrong password asked again, the password is never kept).
+  Right-click opens a real context menu at the pointer instead of the
+  centred « Actions » dialog (MLG-504).
+- **HyprFiles: transfer progress** — copies and moves show a progress bar
+  by bytes, in the operations panel and as a strip in the footer, also
+  when they run as administrator; they can be cancelled (MLG-504).
+- **HyprFiles: rubber-band selection and drag-and-drop** — dragging from an
+  empty area draws a selection rectangle (Ctrl or Shift adds to the
+  selection), in the grid, the list and the columns; in the grid the gaps
+  between icons and in the list the size, type and date columns count as
+  empty. Dragging from an item moves the selection: onto a folder of the
+  view, the background of a pane, a place of the sidebar or the trash;
+  moved on the same volume and copied across volumes, Ctrl copies and
+  Shift moves. A label follows the pointer and the target folder is
+  highlighted. Dragging out to other applications is not possible yet
+  (MLG-505).
 
 ### Changed
 
