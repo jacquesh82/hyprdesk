@@ -19,6 +19,7 @@
 //! politique du poste) lui est fourni par [`hote`].
 
 pub mod daemon;
+pub mod disque;
 pub mod hote;
 pub mod index;
 pub mod memoire;
@@ -77,6 +78,43 @@ pub struct IndexConfig {
     /// Consommation du démon (`index.resources`) : fils du parcours,
     /// priorité processeur et disque, pauses ([`ressources`]).
     pub ressources: Ressources,
+    /// Où vit l'index (`index.storage`) : en mémoire, sur fichier, ou
+    /// selon sa taille face à la mémoire ([`Stockage`]).
+    pub stockage: Stockage,
+}
+
+/// Où vit l'index (`index.storage`, MLG-501).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Stockage {
+    /// En mémoire tant qu'il y tient (la moitié du budget du démon et de
+    /// la mémoire disponible), sur fichier au-delà : le défaut.
+    #[default]
+    Auto,
+    /// Toujours en mémoire : les recherches les plus rapides.
+    Ram,
+    /// Toujours sur fichier, interrogé en place : le moins de mémoire.
+    Disque,
+}
+
+impl Stockage {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s.trim().to_lowercase().as_str() {
+            "auto" => Stockage::Auto,
+            "ram" | "memory" | "memoire" | "mémoire" => Stockage::Ram,
+            "disk" | "file" | "disque" | "fichier" => Stockage::Disque,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Stockage::Auto => "auto",
+            Stockage::Ram => "ram",
+            Stockage::Disque => "disk",
+        }
+    }
+
+    pub const TOUS: [Stockage; 3] = [Stockage::Auto, Stockage::Ram, Stockage::Disque];
 }
 
 /// Rescan de sûreté toutes les six heures par défaut.
@@ -108,6 +146,7 @@ impl Default for IndexConfig {
             max_watches: 0,
             racines_choisies: false,
             ressources: Ressources::default(),
+            stockage: Stockage::default(),
         }
     }
 }
@@ -126,9 +165,8 @@ impl IndexConfig {
         while let Some(a) = lits.next() {
             let Some(v) = (match a.as_str() {
                 "--paths" | "--exclude" | "--exclude-regex" | "--exclude-ext" | "--exclude-cat"
-                | "--max-size" | "--interval" | "--max-watches" | "--resources" | "--owner" => {
-                    lits.next()
-                }
+                | "--max-size" | "--interval" | "--max-watches" | "--resources" | "--storage"
+                | "--owner" => lits.next(),
                 _ => continue,
             }) else {
                 break;
@@ -159,6 +197,7 @@ impl IndexConfig {
                 "--resources" => {
                     config.ressources = Ressources::parse(v).unwrap_or(config.ressources)
                 }
+                "--storage" => config.stockage = Stockage::parse(v).unwrap_or(config.stockage),
                 _ => {} // --owner : lu à part
             }
         }
@@ -195,6 +234,11 @@ impl IndexConfig {
             paire("--max-watches", self.max_watches.to_string());
         }
         paire("--resources", self.ressources.as_str().to_string());
+        // défaut omis : la ligne de commande d'un démon antérieur ne change
+        // pas
+        if self.stockage != Stockage::Auto {
+            paire("--storage", self.stockage.as_str().to_string());
+        }
         v
     }
 
@@ -321,6 +365,7 @@ mod tests {
             max_watches: 0,
             racines_choisies: false,
             ressources: Ressources::Low,
+            stockage: Stockage::Auto,
         };
         let ex = c.excludes();
         assert!(ex.contains(&".git".to_string()));
@@ -344,8 +389,19 @@ mod tests {
             max_watches: 1000,
             racines_choisies: false,
             ressources: Ressources::Minimal,
+            stockage: Stockage::Disque,
         };
         assert_eq!(IndexConfig::depuis_args(&c.vers_args()), c);
+        // stockage par défaut : rien sur la ligne de commande
+        let auto = IndexConfig {
+            stockage: Stockage::Auto,
+            ..c.clone()
+        };
+        assert!(!auto.vers_args().contains(&"--storage".to_string()));
+        assert_eq!(IndexConfig::depuis_args(&auto.vers_args()), auto);
+        assert_eq!(Stockage::parse("fichier"), Some(Stockage::Disque));
+        assert_eq!(Stockage::parse("RAM"), Some(Stockage::Ram));
+        assert_eq!(Stockage::parse("ssd"), None);
         assert_eq!(IndexConfig::depuis_args(&[]).ressources, Ressources::Low);
         // valeur illisible : défaut ; option sans valeur : ignorée
         let args: Vec<String> = ["--resources", "turbo", "--interval"]

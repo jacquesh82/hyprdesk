@@ -123,6 +123,13 @@ struct Etat {
     /// `status` annonce pendant le déchargement, plutôt qu'un index vide
     /// (MLG-477).
     connus: Mutex<(usize, Vec<Volume>)>,
+    /// Le dernier index chargé ou construit est servi depuis un fichier
+    /// (MLG-501).
+    sur_disque: AtomicBool,
+    /// Premier scan sur un index vide (hors mode RAM) : l'index partiel
+    /// n'est pas servi, les requêtes répondent « en construction »
+    /// (MLG-477).
+    premier_scan: AtomicBool,
 }
 
 impl Etat {
@@ -152,6 +159,8 @@ impl Etat {
             nb_veilles: AtomicUsize::new(0),
             plafond_veilles: AtomicUsize::new(0),
             connus: Mutex::new((0, Vec::new())),
+            sur_disque: AtomicBool::new(false),
+            premier_scan: AtomicBool::new(false),
         }
     }
 
@@ -159,6 +168,7 @@ impl Etat {
     fn retenir(&self, idx: &Index) {
         *self.connus.lock().unwrap_or_else(|e| e.into_inner()) =
             (idx.len(), idx.volumes().to_vec());
+        self.sur_disque.store(idx.sur_disque(), Ordering::Relaxed);
     }
 
     /// Réveille la maintenance (demande à traiter, échéance changée).
@@ -325,6 +335,10 @@ fn charger_snapshot(etat: &Arc<Etat>) -> bool {
     match store::load() {
         Ok(idx) => {
             if racines_compatibles(&idx, &etat.config.roots) {
+                let mut idx = idx;
+                if regler_stockage(etat, &mut idx) {
+                    etat.dirty.store(true, Ordering::SeqCst);
+                }
                 let n = idx.len();
                 etat.retenir(&idx);
                 let attente = {
@@ -381,17 +395,22 @@ fn scan_complet(etat: &Arc<Etat>) {
     etat.progress.store(0, Ordering::Relaxed);
     // seule la maintenance (ce fil) charge et décharge : l'index présent
     // ici le reste jusqu'à la fin du scan
-    let sur_place = match etat
-        .index
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
-    {
-        Some(idx) => {
-            idx.debut_releve();
-            true
+    // Hors mode RAM, le premier scan passe aussi par le relevé, sur un
+    // index vide : il peut basculer sur fichier en cours de route (la taille
+    // n'est connue qu'au fil du parcours) au lieu de tout tenir en mémoire.
+    let sur_place = {
+        let mut g = etat.index.write().unwrap_or_else(|e| e.into_inner());
+        if g.is_none() && etat.config.stockage != crate::Stockage::Ram {
+            *g = Some(Index::new());
+            etat.premier_scan.store(true, Ordering::SeqCst);
         }
-        None => false,
+        match g.as_mut() {
+            Some(idx) => {
+                idx.debut_releve();
+                true
+            }
+            None => false,
+        }
     };
     let appliquer = |lot: scan::Lot| {
         if let Some(idx) = etat
@@ -401,6 +420,9 @@ fn scan_complet(etat: &Arc<Etat>) {
             .as_mut()
         {
             idx.pousser_lot(&lot);
+            // bascule sur fichier, ou fusion du recouvrement, au fil du
+            // parcours : la mémoire reste bornée pendant le scan
+            regler_stockage(etat, idx);
         }
     };
     let mut lots: Vec<scan::Lot> = Vec::new();
@@ -456,6 +478,17 @@ fn scan_complet(etat: &Arc<Etat>) {
                     );
                 }
                 idx.compact();
+                if idx.fusion_utile() {
+                    // le recouvrement d'un scan rendu à la base : la mémoire
+                    // retombe au minimum
+                    if let Err(e) = idx.fusionner() {
+                        tracing::warn!("{}", crate::tr!("index sur fichier : {e}", e = e));
+                    }
+                }
+                if !regler_stockage(etat, idx) && !idx.sur_disque() {
+                    // listes de postings grandies par doublement
+                    idx.ajuster();
+                }
             }
             None => *g = Some(Index::depuis_lots(lots, vols)),
         }
@@ -465,6 +498,7 @@ fn scan_complet(etat: &Arc<Etat>) {
         idx.len()
     };
     crate::memoire::rendre();
+    etat.premier_scan.store(false, Ordering::SeqCst);
     etat.scanning.store(false, Ordering::SeqCst);
     etat.dernier_scan.store(epoque(), Ordering::SeqCst);
     etat.rescan.store(false, Ordering::SeqCst);
@@ -480,6 +514,71 @@ fn scan_complet(etat: &Arc<Etat>) {
             s = format!("{:.1}", t0.elapsed().as_secs_f32())
         )
     );
+}
+
+/// Mémoire au-delà de laquelle l'index passe sur fichier en mode `auto` :
+/// la moitié du budget du démon (son plafond de cgroup, MLG-500) ou de la
+/// mémoire disponible, la plus petite des deux.
+fn seuil_ram() -> u64 {
+    let budget = crate::memoire::budget();
+    let dispo = crate::memoire::ram_disponible().unwrap_or(budget);
+    budget.min(dispo) / 2
+}
+
+/// Met l'index dans le mode voulu (`index.storage`, MLG-501) : sur fichier
+/// quand il est trop gros pour la mémoire (ou toujours, en mode `disk`), en
+/// mémoire quand il est redevenu petit (hystérésis : le quart du seuil) ;
+/// fusionne le recouvrement d'un index sur fichier quand il a grossi.
+/// Renvoie vrai si l'index a changé de forme (à sauvegarder).
+fn regler_stockage(etat: &Etat, idx: &mut Index) -> bool {
+    use crate::Stockage;
+    let estime = idx.octets_ram_estimes();
+    let seuil = || seuil_ram();
+    let vers_disque = match etat.config.stockage {
+        Stockage::Ram => false,
+        Stockage::Disque => true,
+        Stockage::Auto if idx.sur_disque() => estime > seuil() / 4,
+        Stockage::Auto => estime > seuil(),
+    };
+    let r = match (idx.sur_disque(), vers_disque) {
+        (false, true) => {
+            let r = store::preparer_dossier()
+                .and_then(|()| idx.passer_sur_disque(store::chemin_base()));
+            if r.is_ok() {
+                tracing::info!(
+                    "{}",
+                    crate::tr!(
+                        "index sur fichier : {n} entrées (~{m} Mo en mémoire sinon)",
+                        n = idx.len(),
+                        m = estime >> 20
+                    )
+                );
+            }
+            r.map(|()| true)
+        }
+        (true, false) if !idx.en_releve() => {
+            idx.passer_en_ram();
+            tracing::info!(
+                "{}",
+                crate::tr!("index en mémoire : {n} entrées", n = idx.len())
+            );
+            Ok(true)
+        }
+        (true, _) if idx.besoin_de_fusion() => idx.fusionner().map(|()| true),
+        _ => Ok(false),
+    };
+    match r {
+        Ok(true) => {
+            crate::memoire::rendre();
+            etat.dirty.store(true, Ordering::SeqCst);
+            true
+        }
+        Ok(false) => false,
+        Err(e) => {
+            tracing::warn!("{}", crate::tr!("index sur fichier : {e}", e = e));
+            false
+        }
+    }
 }
 
 /// Sauvegarde l'index chargé ; vrai si le snapshot est à jour (écrit, ou
@@ -713,6 +812,7 @@ fn appliquer_lot(etat: &Arc<Etat>, actions: Vec<watch::Action>) {
         if idx.compact() {
             crate::memoire::rendre();
         }
+        regler_stockage(etat, idx);
         // sous le verrou : une sauvegarde concurrente ne peut pas effacer
         // ce `dirty` sans avoir écrit ces changements
         if !etat.dirty.swap(true, Ordering::SeqCst) {
@@ -950,6 +1050,9 @@ fn traiter(etat: &Arc<Etat>, req: Request) -> Reply {
             {
                 return en_chargement();
             }
+            if scanning && etat.premier_scan.load(Ordering::SeqCst) {
+                return en_scan(etat);
+            }
             let t0 = Instant::now();
             let g = etat.index.read().unwrap_or_else(|e| e.into_inner());
             let Some(idx) = g.as_ref() else {
@@ -1057,9 +1160,13 @@ fn statut_json(etat: &Arc<Etat>) -> String {
         .iter()
         .map(|p| p.display().to_string())
         .collect();
-    let taille_snapshot = std::fs::metadata(store::snapshot_path())
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let sur_disque = etat.sur_disque.load(Ordering::Relaxed);
+    let fichier = if sur_disque {
+        store::chemin_base()
+    } else {
+        store::snapshot_path()
+    };
+    let taille_snapshot = std::fs::metadata(&fichier).map(|m| m.len()).unwrap_or(0);
     json!({
         "phase": phase,
         "charge": charge,
@@ -1070,7 +1177,9 @@ fn statut_json(etat: &Arc<Etat>) -> String {
         "dernier_scan": etat.dernier_scan.load(Ordering::Relaxed),
         "interval_s": etat.config.interval,
         "ressources": etat.config.ressources.as_str(),
-        "snapshot": store::snapshot_path().display().to_string(),
+        "stockage": if sur_disque { "disk" } else { "ram" },
+        "reglage_stockage": etat.config.stockage.as_str(),
+        "snapshot": fichier.display().to_string(),
         "snapshot_size": taille_snapshot,
         "pid": std::process::id(),
         "proprietaire": match etat.proprietaire.load(Ordering::Relaxed) {

@@ -715,6 +715,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "index_interval",
             "index_max_watches",
             "index_resources",
+            "index_storage",
             "index_autostart",
             "autostart",
             "desktop_files",
@@ -873,6 +874,15 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
         g.index_resources = crate::fileindex::Ressources::parse(&s).ok_or_else(|| {
             err(crate::tr!(
                 "{CTX} : index_resources « {s} » inconnu (minimal, low, normal)",
+                CTX = CTX,
+                s = s
+            ))
+        })?;
+    }
+    if let Some(s) = opt_string(t, "index_storage", CTX)? {
+        g.index_storage = crate::fileindex::Stockage::parse(&s).ok_or_else(|| {
+            err(crate::tr!(
+                "{CTX} : index_storage « {s} » inconnu (auto, ram, disk)",
                 CTX = CTX,
                 s = s
             ))

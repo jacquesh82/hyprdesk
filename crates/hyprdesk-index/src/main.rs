@@ -20,7 +20,7 @@ use hyprdesk_index::{self as fileindex, IndexConfig, Ressources};
 fn usage() -> String {
     let profils: Vec<&str> = Ressources::TOUS.iter().map(|r| r.as_str()).collect();
     format!(
-        "{}\n\n  --resources {}\n      {}\n  --paths /a,/b  --exclude nom,nom  --exclude-regex re,re\n  --exclude-ext iso,vdi  --exclude-cat vidéos  --max-size Mio\n  --interval s  --max-watches n  --owner pid",
+        "{}\n\n  --resources {}\n      {}\n  --paths /a,/b  --exclude nom,nom  --exclude-regex re,re\n  --exclude-ext iso,vdi  --exclude-cat vidéos  --max-size Mio\n  --interval s  --max-watches n  --storage auto|ram|disk  --owner pid",
         tr!(
             "usage : hyprdesk-index [options] | query <mot> [--json] [--limit n] | status | rebuild | stop"
         ),

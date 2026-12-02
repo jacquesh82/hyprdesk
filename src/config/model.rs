@@ -1930,6 +1930,10 @@ pub struct General {
     /// défaut, `normal`) — fils du parcours, priorité processeur et disque
     /// (MLG-465).
     pub index_resources: crate::fileindex::Ressources,
+    /// Index de fichiers : où il vit (`auto` par défaut : en mémoire tant
+    /// qu'il y tient, sur fichier interrogé en place au-delà ; `ram`,
+    /// `disk`) (MLG-501).
+    pub index_storage: crate::fileindex::Stockage,
     /// Index de fichiers : démon lancé avec hyprdesk (sinon : au premier
     /// `:f`). Il charge son snapshot ou fait son premier scan en arrière-plan.
     pub index_autostart: bool,
@@ -2116,6 +2120,7 @@ impl Default for General {
             index_interval: crate::fileindex::DEFAULT_INTERVAL_SECS,
             index_max_watches: 0,
             index_resources: crate::fileindex::Ressources::Low,
+            index_storage: crate::fileindex::Stockage::Auto,
             index_autostart: true,
             // Actif par défaut (MLG-422) : hyprdesk sert le démarrage XDG,
             // sans doublon avec hyprland.lua ni systemd (`crate::autostart`).

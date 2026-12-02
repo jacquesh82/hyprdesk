@@ -20,14 +20,23 @@
 //! ([`Index::fin_releve`]). Les postings d'un index construit d'un coup
 //! (chargement, premier scan) sont comptées avant d'être remplies : chaque
 //! liste a sa taille exacte, sans doublement de capacité ni recopie.
+//!
+//! Index sur fichier (MLG-501) : quand l'index est trop gros au regard de
+//! la mémoire, sa base vit dans un fichier projeté ([`crate::disque`]) et
+//! les tableaux en mémoire ne portent plus que le recouvrement — ce que la
+//! veille a ajouté depuis l'écriture de la base. Les retraits et retouches
+//! de la base sont tenus à part ([`BaseVive`]) ; la recherche lit les deux
+//! ([`Corpus`]). Le recouvrement est fusionné dans une nouvelle base quand
+//! il grossit ([`Index::fusionner`]).
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::disque::{Base, Liste};
 use crate::scan::Lot;
 
 pub const KIND_FILE: u8 = 0;
@@ -102,7 +111,362 @@ pub struct Index {
     /// Relevé en cours (rescan sur l'index vivant) : vrai pour chaque
     /// entrée revue ou ajoutée depuis [`Index::debut_releve`].
     pub(crate) releve: Option<Vec<bool>>,
+    /// Base sur fichier (mode disque) : les tableaux ci-dessus n'en sont
+    /// alors que le recouvrement.
+    pub(crate) base: Option<BaseVive>,
+    /// Fichier de la base en mode disque (écrit à la fusion) ; `None` :
+    /// index tout en mémoire.
+    pub(crate) fichier: Option<PathBuf>,
 }
+
+// ——————————————————————— base sur fichier ———————————————————————
+
+pub(crate) fn bit(v: &[u64], i: usize) -> bool {
+    v.get(i / 64).is_some_and(|m| m & (1 << (i % 64)) != 0)
+}
+
+fn poser_bit(v: &mut [u64], i: usize) {
+    if let Some(m) = v.get_mut(i / 64) {
+        *m |= 1 << (i % 64);
+    }
+}
+
+fn bits(n: usize) -> Vec<u64> {
+    vec![0; n.div_ceil(64)]
+}
+
+/// La base d'un index en mode disque et ce que la veille y a changé depuis
+/// son écriture : entrées retirées (un bit chacune), attributs retouchés,
+/// entrées revues pendant un relevé. Tout le reste reste dans le fichier.
+#[derive(Debug)]
+pub(crate) struct BaseVive {
+    pub(crate) base: Base,
+    pub(crate) mortes: Vec<u64>,
+    pub(crate) n_mortes: usize,
+    pub(crate) retouches: HashMap<u32, EntryMeta>,
+    pub(crate) revues: Option<Vec<u64>>,
+}
+
+impl BaseVive {
+    pub(crate) fn new(base: Base) -> Self {
+        let n = base.len();
+        Self {
+            base,
+            mortes: bits(n),
+            n_mortes: 0,
+            retouches: HashMap::new(),
+            revues: None,
+        }
+    }
+
+    fn vivante(&self, i: usize) -> bool {
+        i < self.base.len() && !bit(&self.mortes, i)
+    }
+
+    fn vivantes(&self) -> usize {
+        self.base.len() - self.n_mortes
+    }
+
+    fn meta(&self, i: usize) -> EntryMeta {
+        self.retouches
+            .get(&(i as u32))
+            .copied()
+            .unwrap_or_else(|| self.base.meta(i))
+    }
+
+    /// Retire l'entrée `i` ; vrai si elle était vivante.
+    pub(crate) fn enterrer(&mut self, i: usize) -> bool {
+        if !self.vivante(i) {
+            return false;
+        }
+        poser_bit(&mut self.mortes, i);
+        self.n_mortes += 1;
+        self.retouches.remove(&(i as u32));
+        true
+    }
+
+    /// L'entrée `i` est revue (parcours, veille) avec ces attributs :
+    /// ressuscitée si elle était retirée, retouchée s'ils ont changé.
+    fn reprendre(&mut self, i: usize, meta: EntryMeta) {
+        if bit(&self.mortes, i) {
+            if let Some(m) = self.mortes.get_mut(i / 64) {
+                *m &= !(1 << (i % 64));
+            }
+            self.n_mortes -= 1;
+        }
+        // le volume d'une entrée de la base ne change pas
+        let meta = EntryMeta {
+            vol: self.base.meta(i).vol,
+            ..meta
+        };
+        if meta == self.base.meta(i) {
+            self.retouches.remove(&(i as u32));
+        } else {
+            self.retouches.insert(i as u32, meta);
+        }
+        if let Some(r) = &mut self.revues {
+            poser_bit(r, i);
+        }
+    }
+}
+
+// ——————————————————————— corpus ———————————————————————
+
+/// Ce que la recherche lit d'un ensemble d'entrées : la partie en mémoire
+/// de l'index, ou sa base sur fichier. Un seul code de recherche pour les
+/// deux.
+pub(crate) trait Corpus {
+    fn nb(&self) -> usize;
+    fn vivant(&self, i: usize) -> bool;
+    fn brut(&self, i: usize) -> &[u8];
+    fn meta_de(&self, i: usize) -> EntryMeta;
+    fn liste(&self, t: &[u8; 3]) -> Option<Liste<'_>>;
+}
+
+impl Corpus for Index {
+    fn nb(&self) -> usize {
+        self.starts.len()
+    }
+    fn vivant(&self, i: usize) -> bool {
+        self.alive[i]
+    }
+    fn brut(&self, i: usize) -> &[u8] {
+        self.chemin_brut(i)
+    }
+    fn meta_de(&self, i: usize) -> EntryMeta {
+        EntryMeta {
+            kind: self.kinds[i],
+            size: self.sizes[i],
+            mtime: self.mtimes[i],
+            vol: self.vols[i],
+        }
+    }
+    fn liste(&self, t: &[u8; 3]) -> Option<Liste<'_>> {
+        self.postings.get(t).map(|l| Liste::Ram(l))
+    }
+}
+
+impl Corpus for BaseVive {
+    fn nb(&self) -> usize {
+        self.base.len()
+    }
+    fn vivant(&self, i: usize) -> bool {
+        BaseVive::vivante(self, i)
+    }
+    fn brut(&self, i: usize) -> &[u8] {
+        self.base.chemin(i)
+    }
+    fn meta_de(&self, i: usize) -> EntryMeta {
+        self.meta(i)
+    }
+    fn liste(&self, t: &[u8; 3]) -> Option<Liste<'_>> {
+        self.base.liste(t)
+    }
+}
+
+/// Une requête préparée.
+struct Requete<'q> {
+    fq: &'q str,
+    needle: &'q str,
+    path_mode: bool,
+    chemin_seul: bool,
+    kinds: Option<&'q [u8]>,
+    cat: Option<u8>,
+    root: Option<&'q Path>,
+}
+
+/// Résultat candidat : score, longueur du nom, nom replié, résultat.
+type Marque = (u8, usize, String, Hit);
+
+/// Vérifie et note les candidats d'un corpus.
+fn marquer<C: Corpus>(c: &C, r: &Requete, volumes: &[Volume], out: &mut Vec<Marque>) {
+    let candidats = if !r.chemin_seul && r.needle.len() >= MIN_TRIGRAM {
+        candidats_trigrammes(c, r.needle)
+    } else {
+        candidats_lineaires(c, r.fq, r.path_mode)
+    };
+    for i in candidats {
+        let i = i as usize;
+        if !c.vivant(i) {
+            continue;
+        }
+        let meta = c.meta_de(i);
+        if let Some(ks) = r.kinds
+            && !ks.contains(&meta.kind)
+        {
+            continue;
+        }
+        let bytes = c.brut(i);
+        if let Some(root) = r.root {
+            let path = Path::new(std::ffi::OsStr::from_bytes(bytes));
+            if path == root || !path.starts_with(root) {
+                continue;
+            }
+        }
+        let raw = String::from_utf8_lossy(bytes);
+        let name = dernier_composant(&raw);
+        if let Some(cat) = r.cat
+            && categorie_de(&name) != cat
+        {
+            continue;
+        }
+        let cible: &str = if r.path_mode {
+            raw.as_ref()
+        } else {
+            name.as_ref()
+        };
+        let folded_name = name.to_lowercase();
+        if !cible.to_lowercase().contains(r.fq) {
+            continue;
+        }
+        let score = score_nom(&folded_name, r.needle, r.path_mode);
+        let hit = Hit {
+            name: name.to_string(),
+            path: raw.to_string(),
+            kind: meta.kind,
+            size: meta.size,
+            mtime: meta.mtime,
+            fs: volumes
+                .get(meta.vol as usize)
+                .map(|v| v.fs.clone())
+                .unwrap_or_default(),
+        };
+        out.push((score, name.len(), folded_name, hit));
+    }
+}
+
+/// Candidats par intersection de postings : on itère la liste du
+/// trigramme le plus rare et on vérifie les autres par dichotomie.
+fn candidats_trigrammes<C: Corpus>(c: &C, needle: &str) -> Vec<u32> {
+    let tris = trigrammes(needle);
+    if tris.is_empty() {
+        return Vec::new();
+    }
+    let mut listes: Vec<Liste> = Vec::with_capacity(tris.len());
+    for t in &tris {
+        match c.liste(t) {
+            Some(l) if l.len() > 0 => listes.push(l),
+            _ => return Vec::new(), // un trigramme absent : rien ne peut correspondre
+        }
+    }
+    listes.sort_by_key(|l| l.len());
+    let (premiere, autres) = listes.split_first().expect("au moins une liste");
+    let mut out = Vec::new();
+    for k in 0..premiere.len() {
+        let i = premiere.get(k);
+        // pierre tombale (ou indice hors d'un fichier abîmé) : ne prend
+        // pas de place sous le plafond
+        if (i as usize) >= c.nb() || !c.vivant(i as usize) {
+            continue;
+        }
+        if autres.iter().all(|l| l.contient(i)) {
+            out.push(i);
+            if out.len() >= MAX_COLLECT {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Repli pour les requêtes courtes (< 3 octets) : parcours linéaire
+/// plafonné. Coûteux sur un gros index, mais ces requêtes sont rares.
+fn candidats_lineaires<C: Corpus>(c: &C, fq: &str, path_mode: bool) -> Vec<u32> {
+    let mut out = Vec::new();
+    for i in 0..c.nb() {
+        if !c.vivant(i) {
+            continue;
+        }
+        let raw = String::from_utf8_lossy(c.brut(i));
+        let name = dernier_composant(&raw);
+        let cible: &str = if path_mode {
+            raw.as_ref()
+        } else {
+            name.as_ref()
+        };
+        if cible.to_lowercase().contains(fq) {
+            out.push(i as u32);
+            if out.len() >= MAX_COLLECT {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Trigrammes du nom d'un chemin en octets (écriture d'une base).
+fn trigrammes_octets(path: &[u8], out: &mut Vec<[u8; 3]>) {
+    let mut tampon = String::new();
+    trigrammes_du_chemin(&String::from_utf8_lossy(path), &mut tampon, out);
+}
+
+/// Fusion ordonnée des entrées vivantes de la base et du recouvrement :
+/// `(chemin, attributs, revue pendant le relevé)`.
+struct Fusion<'a> {
+    base: Option<&'a BaseVive>,
+    i: usize,
+    ram: &'a Index,
+    ordre: &'a [u32],
+    j: usize,
+}
+
+impl<'a> Iterator for Fusion<'a> {
+    type Item = (&'a [u8], EntryMeta, bool);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let b = self.base;
+        if let Some(b) = b {
+            while self.i < b.base.len() && !b.vivante(self.i) {
+                self.i += 1;
+            }
+        }
+        let de_base = b.filter(|b| self.i < b.base.len()).map(|b| {
+            let i = self.i;
+            let revue = b.revues.as_ref().is_some_and(|r| bit(r, i));
+            (b.base.chemin(i), b.meta(i), revue)
+        });
+        let de_ram = self.ordre.get(self.j).map(|&j| {
+            let j = j as usize;
+            let revue = self.ram.releve.as_ref().is_some_and(|r| r[j]);
+            (self.ram.chemin_brut(j), self.ram.meta_de(j), revue)
+        });
+        match (de_base, de_ram) {
+            (Some(x), Some(y)) => match x.0.cmp(y.0) {
+                std::cmp::Ordering::Less => {
+                    self.i += 1;
+                    Some(x)
+                }
+                std::cmp::Ordering::Greater => {
+                    self.j += 1;
+                    Some(y)
+                }
+                // même chemin des deux côtés (impossible en principe : le
+                // recouvrement passe par la base) : le plus récent gagne
+                std::cmp::Ordering::Equal => {
+                    self.i += 1;
+                    self.j += 1;
+                    Some((y.0, y.1, x.2 || y.2))
+                }
+            },
+            (Some(x), None) => {
+                self.i += 1;
+                Some(x)
+            }
+            (None, Some(y)) => {
+                self.j += 1;
+                Some(y)
+            }
+            (None, None) => None,
+        }
+    }
+}
+
+/// Le recouvrement est fusionné dans la base quand il dépasse le quart de
+/// la base, et au moins tant d'entrées (~75 Mo en mémoire).
+const FUSION_MIN: usize = 262_144;
+/// Octets en mémoire par entrée d'un index tout en mémoire, hors chemin :
+/// débuts, attributs, ~30 postings de 4 octets, table des chemins.
+const OCTETS_PAR_ENTREE: u64 = 170;
 
 /// Compacter quand les pierres tombales dépassent un tiers des entrées
 /// vivantes (et au moins quelques dizaines, pour éviter les rebuilds pour rien).
@@ -203,6 +567,8 @@ impl Index {
             volumes,
             tombstones: 0,
             releve: None,
+            base: None,
+            fichier: None,
         };
         for i in 0..n {
             // le chemin est relu dans le blob : copié seulement en cas de
@@ -311,7 +677,7 @@ impl Index {
 
     /// Rend la capacité excédentaire une fois la construction finie (un
     /// `Vec` double en grandissant : jusqu'à moitié de vide par posting).
-    fn ajuster(&mut self) {
+    pub(crate) fn ajuster(&mut self) {
         for l in self.postings.values_mut() {
             l.shrink_to_fit();
         }
@@ -366,7 +732,7 @@ impl Index {
 
     /// Nombre d'entrées vivantes.
     pub fn len(&self) -> usize {
-        self.alive.len() - self.tombstones
+        self.alive.len() - self.tombstones + self.base.as_ref().map_or(0, BaseVive::vivantes)
     }
 
     /// Aucune entrée vivante.
@@ -454,6 +820,9 @@ impl Index {
     /// compaction attend la fin du relevé (elle renumérote les entrées).
     pub fn debut_releve(&mut self) {
         self.releve = Some(vec![false; self.starts.len()]);
+        if let Some(b) = &mut self.base {
+            b.revues = Some(bits(b.base.len()));
+        }
     }
 
     /// Ferme le relevé : les entrées vivantes que ni le parcours ni la
@@ -468,6 +837,15 @@ impl Index {
             if !vu && self.alive[i] {
                 self.enterrer(i);
                 n += 1;
+            }
+        }
+        if let Some(b) = &mut self.base
+            && let Some(revues) = b.revues.take()
+        {
+            for i in 0..b.base.len() {
+                if !bit(&revues, i) && b.enterrer(i) {
+                    n += 1;
+                }
             }
         }
         self.volumes = volumes;
@@ -505,6 +883,14 @@ impl Index {
 
     /// Ajoute une entrée (append en bout : les postings restent triés).
     pub fn push(&mut self, path: &str, meta: EntryMeta) {
+        // mode disque : une entrée de la base y reste (revue, retouchée ou
+        // ressuscitée) ; le recouvrement ne reçoit que les nouvelles
+        if let Some(b) = &mut self.base
+            && let Some(i) = b.base.chercher(path.as_bytes())
+        {
+            b.reprendre(i, meta);
+            return;
+        }
         let h = empreinte(path.as_bytes());
         if let Some(i) = self.chercher(h, path.as_bytes()) {
             // déjà présent : mise à jour des attributs suffit
@@ -538,6 +924,12 @@ impl Index {
     /// Nature ([`KIND_FILE`], [`KIND_DIR`], [`KIND_LINK`]) d'une entrée
     /// indexée.
     pub fn kind_of(&self, path: &str) -> Option<u8> {
+        if let Some(b) = &self.base
+            && let Some(i) = b.base.chercher(path.as_bytes())
+            && b.vivante(i)
+        {
+            return Some(b.meta(i).kind);
+        }
         self.indice_de(path.as_bytes())
             .map(|i| self.kinds[i as usize])
     }
@@ -578,7 +970,14 @@ impl Index {
         for &i in &touches {
             self.enterrer(i);
         }
-        touches.len()
+        // base triée : le sous-arbre y est une plage contiguë
+        let mut n = touches.len();
+        if let Some(b) = &mut self.base {
+            for i in b.base.plage(sous) {
+                n += usize::from(b.enterrer(i));
+            }
+        }
+        n
     }
 
     /// Retire une entrée par chemin (renvoie vrai si elle était indexée).
@@ -587,6 +986,12 @@ impl Index {
     /// filtre `alive`), plutôt que des `Vec::remove` en O(longueur) sur
     /// chacun de ses trigrammes.
     pub fn remove_path(&mut self, path: &str) -> bool {
+        if let Some(b) = &mut self.base
+            && let Some(i) = b.base.chercher(path.as_bytes())
+            && b.enterrer(i)
+        {
+            return true;
+        }
         let Some(i) = self.indice_de(path.as_bytes()) else {
             return false;
         };
@@ -656,128 +1061,166 @@ impl Index {
             (fq.clone(), false)
         };
 
-        let candidats = if !chemin_seul && needle.len() >= MIN_TRIGRAM {
-            self.candidats_trigrammes(&needle)
-        } else {
-            self.candidats_lineaires(&fq, path_mode)
+        let r = Requete {
+            fq: &fq,
+            needle: &needle,
+            path_mode,
+            chemin_seul,
+            kinds,
+            cat,
+            root,
         };
-
-        let mut marques: Vec<(u8, usize, String, Hit)> = Vec::new();
-        for i in candidats {
-            if !self.alive[i as usize] {
-                continue;
-            }
-            if let Some(ks) = kinds
-                && !ks.contains(&self.kinds[i as usize])
-            {
-                continue;
-            }
-            if let Some(root) = root {
-                let bytes = self.chemin_brut(i as usize);
-                let path = Path::new(std::ffi::OsStr::from_bytes(bytes));
-                if path == root || !path.starts_with(root) {
-                    continue;
-                }
-            }
-            let raw = self.path(i as usize);
-            let name = dernier_composant(&raw);
-            if let Some(c) = cat
-                && categorie_de(&name) != c
-            {
-                continue;
-            }
-            let name = dernier_composant(&raw);
-            let cible: &str = if path_mode {
-                raw.as_ref()
-            } else {
-                name.as_ref()
-            };
-            let folded_name = name.to_lowercase();
-            if !cible.to_lowercase().contains(&fq) {
-                continue;
-            }
-            let score = score_nom(&folded_name, &needle, path_mode);
-            marques.push((score, name.len(), folded_name, self.hit(i as usize)));
+        let mut marques: Vec<Marque> = Vec::new();
+        marquer(self, &r, &self.volumes, &mut marques);
+        if let Some(b) = &self.base {
+            marquer(b, &r, &self.volumes, &mut marques);
         }
         // départage déterministe : score, longueur du nom, ordre alphabétique
-        // replié (les ex æquo sont fréquents sur les préfixes courts)
-        marques.sort_unstable_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+        // replié (les ex æquo sont fréquents sur les préfixes courts), puis
+        // le chemin (homonymes : même réponse en mémoire et sur fichier)
+        marques.sort_unstable_by(|a, b| {
+            (a.0, a.1, &a.2, &a.3.path).cmp(&(b.0, b.1, &b.2, &b.3.path))
+        });
         marques.truncate(limit);
         marques.into_iter().map(|(_, _, _, h)| h).collect()
     }
 
-    /// Candidats par intersection de postings : on itère la liste du
-    /// trigramme le plus rare et on vérifie les autres par dichotomie.
-    fn candidats_trigrammes(&self, needle: &str) -> Vec<u32> {
-        let tris = trigrammes(needle);
-        if tris.is_empty() {
-            return Vec::new();
-        }
-        let mut listes: Vec<&[u32]> = Vec::with_capacity(tris.len());
-        for t in &tris {
-            match self.postings.get(t) {
-                Some(l) if !l.is_empty() => listes.push(l),
-                _ => return Vec::new(), // un trigramme absent : rien ne peut correspondre
-            }
-        }
-        listes.sort_by_key(|l| l.len());
-        let (premiere, autres) = listes.split_first().expect("au moins une liste");
-        let mut out = Vec::new();
-        for &i in *premiere {
-            // pierre tombale : ne prend pas de place sous le plafond
-            if !self.alive[i as usize] {
-                continue;
-            }
-            if autres.iter().all(|l| l.binary_search(&i).is_ok()) {
-                out.push(i);
-                if out.len() >= MAX_COLLECT {
-                    break;
-                }
-            }
-        }
-        out
+    // ——————————————————— index sur fichier (MLG-501) ———————————————————
+
+    /// L'index est-il servi depuis un fichier ?
+    pub fn sur_disque(&self) -> bool {
+        self.fichier.is_some()
     }
 
-    /// Repli pour les requêtes courtes (< 3 octets) : parcours linéaire
-    /// plafonné. Coûteux sur un gros index, mais ces requêtes sont rares.
-    fn candidats_lineaires(&self, fq: &str, path_mode: bool) -> Vec<u32> {
-        let mut out = Vec::new();
-        for i in 0..self.starts.len() {
-            if !self.alive[i] {
-                continue;
-            }
-            let raw = self.path(i);
-            let name = dernier_composant(&raw);
-            let cible: &str = if path_mode {
-                raw.as_ref()
-            } else {
-                name.as_ref()
-            };
-            if cible.to_lowercase().contains(fq) {
-                out.push(i as u32);
-                if out.len() >= MAX_COLLECT {
-                    break;
-                }
-            }
-        }
-        out
+    /// Mémoire que prendrait l'index tout entier en mémoire : chemins, plus
+    /// [`OCTETS_PAR_ENTREE`] par entrée.
+    pub fn octets_ram_estimes(&self) -> u64 {
+        let chemins = self.blob.len() + self.base.as_ref().map_or(0, |b| b.base.octets_chemins());
+        chemins as u64 + self.len() as u64 * OCTETS_PAR_ENTREE
     }
 
-    /// Construit le résultat d'un indice.
-    fn hit(&self, i: usize) -> Hit {
-        let raw = self.path(i);
-        Hit {
-            name: dernier_composant(&raw).into_owned(),
-            path: raw.into_owned(),
-            kind: self.kinds[i],
-            size: self.sizes[i],
-            mtime: self.mtimes[i],
-            fs: self
-                .volumes
-                .get(self.vols[i] as usize)
-                .map(|v| v.fs.clone())
-                .unwrap_or_default(),
+    /// Le recouvrement (ajouts, retraits de la base) a-t-il assez grossi
+    /// pour être fusionné dans une nouvelle base ?
+    pub fn besoin_de_fusion(&self) -> bool {
+        if self.fichier.is_none() {
+            return false;
         }
+        let nb = self.base.as_ref().map_or(0, |b| b.base.len());
+        let seuil = FUSION_MIN.max(nb / 4);
+        self.alive.len() > seuil || self.base.as_ref().is_some_and(|b| b.n_mortes > seuil)
+    }
+
+    /// Fin d'un scan complet sur fichier : le recouvrement vaut-il une
+    /// fusion ? Hors veille, rien ne presse ; mais un premier scan y laisse
+    /// jusqu'au quart de la base, qu'il vaut mieux rendre tout de suite.
+    pub fn fusion_utile(&self) -> bool {
+        const PEU: usize = 4096;
+        self.fichier.is_some()
+            && (self.alive.len() > PEU || self.base.as_ref().is_some_and(|b| b.n_mortes > PEU))
+    }
+
+    /// Ordre des entrées vivantes du recouvrement par chemin.
+    fn ordre_ram(&self) -> Vec<u32> {
+        let mut o: Vec<u32> = (0..self.starts.len() as u32)
+            .filter(|&i| self.alive[i as usize])
+            .collect();
+        o.sort_unstable_by(|&a, &b| {
+            self.chemin_brut(a as usize)
+                .cmp(self.chemin_brut(b as usize))
+        });
+        o
+    }
+
+    fn fusion<'a>(&'a self, ordre: &'a [u32]) -> Fusion<'a> {
+        Fusion {
+            base: self.base.as_ref(),
+            i: 0,
+            ram: self,
+            ordre,
+            j: 0,
+        }
+    }
+
+    /// Fusionne base et recouvrement dans une nouvelle base, écrite en
+    /// passes sur les entrées fusionnées (rien n'est recopié en mémoire),
+    /// puis projetée à la place de l'ancienne ; le recouvrement repart
+    /// vide. Un relevé en cours continue : ce qui était revu le reste.
+    pub fn fusionner(&mut self) -> std::io::Result<()> {
+        let Some(chemin) = self.fichier.clone() else {
+            return Ok(());
+        };
+        let ordre = self.ordre_ram();
+        crate::disque::ecrire(
+            &chemin,
+            &|| self.fusion(&ordre).map(|(p, m, _)| (p, m)),
+            &trigrammes_octets,
+            &self.volumes,
+        )?;
+        let base = Base::ouvrir(&chemin)?;
+        let revues = self.releve.is_some().then(|| {
+            let mut r = bits(base.len());
+            for (k, (_, _, vu)) in self.fusion(&ordre).enumerate() {
+                if vu {
+                    poser_bit(&mut r, k);
+                }
+            }
+            r
+        });
+        let en_releve = self.releve.is_some();
+        let volumes = std::mem::take(&mut self.volumes);
+        let mut bv = BaseVive::new(base);
+        bv.revues = revues;
+        *self = Self {
+            volumes,
+            base: Some(bv),
+            fichier: Some(chemin),
+            releve: en_releve.then(Vec::new),
+            ..Self::default()
+        };
+        Ok(())
+    }
+
+    /// Passe l'index sur fichier : tout ce qu'il tient est écrit dans la
+    /// base `chemin`, puis servi depuis elle.
+    pub fn passer_sur_disque(&mut self, chemin: PathBuf) -> std::io::Result<()> {
+        self.fichier = Some(chemin);
+        self.fusionner()
+    }
+
+    /// Ramène un index sur fichier tout en mémoire (la base est relue une
+    /// fois, dans l'ordre). Hors relevé seulement.
+    pub fn passer_en_ram(&mut self) {
+        if self.fichier.is_none() || self.en_releve() {
+            return;
+        }
+        let ordre = self.ordre_ram();
+        let n = self.len();
+        let mut neuf = Self {
+            starts: Vec::with_capacity(n),
+            kinds: Vec::with_capacity(n),
+            sizes: Vec::with_capacity(n),
+            mtimes: Vec::with_capacity(n),
+            vols: Vec::with_capacity(n),
+            alive: Vec::with_capacity(n),
+            by_path: HashMap::with_capacity(n),
+            volumes: self.volumes.clone(),
+            ..Self::default()
+        };
+        for (p, m, _) in self.fusion(&ordre) {
+            let p = String::from_utf8_lossy(p);
+            let h = empreinte(p.as_bytes());
+            let i = neuf.ajouter_sans_postings(&p, m);
+            neuf.inscrire(h, p.as_bytes(), i);
+        }
+        neuf.postings_exactes();
+        *self = neuf;
+    }
+
+    /// Attache une base ouverte (chargement d'un index sur fichier) :
+    /// l'index courant en devient le recouvrement.
+    pub(crate) fn attacher_base(&mut self, bv: BaseVive, chemin: PathBuf) {
+        self.base = Some(bv);
+        self.fichier = Some(chemin);
     }
 
     /// Chemin d'une entrée, lu dans le blob.
@@ -1257,5 +1700,144 @@ mod tests {
             assert_eq!(Some(l), src.postings.get(t));
         }
         assert_eq!(idx.postings.len(), src.postings.len());
+    }
+
+    // ——————————————————— index sur fichier (MLG-501) ———————————————————
+
+    fn fichier_test(nom: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("hdb-index-{nom}-{}.hdb", std::process::id()))
+    }
+
+    fn toutes_requetes(idx: &Index) -> Vec<Vec<String>> {
+        [
+            "hyprdesk", "lisez", "docs/", "li", "rs", "test/", "zzz", "pendant",
+        ]
+        .iter()
+        .map(|q| chemins(idx, q))
+        .collect()
+    }
+
+    #[test]
+    fn sur_fichier_comme_en_memoire() {
+        let ram = index_exemple();
+        let mut disque = index_exemple();
+        let f = fichier_test("egal");
+        disque.passer_sur_disque(f.clone()).expect("bascule");
+        assert!(disque.sur_disque());
+        // tout est dans la base, rien en mémoire
+        assert_eq!(disque.starts.len(), 0);
+        assert_eq!(disque.len(), ram.len());
+        assert_eq!(toutes_requetes(&disque), toutes_requetes(&ram));
+        assert_eq!(disque.kind_of("/home/test/docs"), Some(KIND_DIR));
+        let h = disque.search("lisez", 5, None, None);
+        assert_eq!((h[0].size, h[0].fs.as_str()), (42, "ext4"));
+        // filtres de nature et de racine aussi
+        assert_eq!(
+            disque
+                .search("hyprdesk", 10, Some(&[KIND_LINK]), None)
+                .len(),
+            0
+        );
+        assert_eq!(
+            disque
+                .search_in("lisez", 10, None, None, Path::new("/home/test/docs"))
+                .len(),
+            1
+        );
+        let _ = std::fs::remove_file(f);
+    }
+
+    #[test]
+    fn veille_sur_une_base() {
+        let mut idx = index_exemple();
+        let f = fichier_test("veille");
+        idx.passer_sur_disque(f.clone()).expect("bascule");
+        // retouche d'une entrée de la base : reste dans la base
+        idx.push(
+            "/home/test/hyprdesk.lua",
+            EntryMeta {
+                size: 7,
+                ..meta(KIND_FILE)
+            },
+        );
+        assert_eq!(idx.starts.len(), 0);
+        assert_eq!(idx.search("hyprdesk.lua", 1, None, None)[0].size, 7);
+        // nouvelle entrée : au recouvrement
+        idx.push("/home/test/docs/nouveau-hyprdesk.md", meta(KIND_FILE));
+        assert_eq!(idx.starts.len(), 1);
+        assert_eq!(idx.len(), 6);
+        assert_eq!(chemins(&idx, "hyprdesk").len(), 3);
+        // dossier retiré : base (plage triée) et recouvrement
+        assert_eq!(idx.remove("/home/test/docs"), 3);
+        assert_eq!(idx.len(), 3);
+        assert!(chemins(&idx, "lisez").is_empty());
+        assert_eq!(idx.kind_of("/home/test/docs"), None);
+        // fichier retiré puis recréé : ressuscité dans la base
+        assert!(idx.remove_path("/home/test/HyprDesk.rs"));
+        assert!(!idx.remove_path("/home/test/HyprDesk.rs"));
+        idx.push("/home/test/HyprDesk.rs", meta(KIND_FILE));
+        assert_eq!(idx.len(), 3);
+        assert_eq!(chemins(&idx, "hyprdesk.rs"), ["/home/test/HyprDesk.rs"]);
+        // la fusion garde exactement l'état vu
+        let avant = toutes_requetes(&idx);
+        idx.fusionner().expect("fusion");
+        assert_eq!(idx.starts.len(), 0);
+        assert_eq!(idx.base.as_ref().map(|b| b.base.len()), Some(3));
+        assert_eq!(toutes_requetes(&idx), avant);
+        assert_eq!(idx.search("hyprdesk.lua", 1, None, None)[0].size, 7);
+        // retour en mémoire : mêmes réponses
+        idx.passer_en_ram();
+        assert!(!idx.sur_disque() && idx.base.is_none());
+        assert_eq!(toutes_requetes(&idx), avant);
+        let _ = std::fs::remove_file(f);
+    }
+
+    #[test]
+    fn releve_et_fusion_sur_une_base() {
+        let mut idx = index_exemple();
+        let f = fichier_test("releve");
+        idx.passer_sur_disque(f.clone()).expect("bascule");
+        idx.debut_releve();
+        idx.pousser_lot(&lot_de(&[
+            ("/home/test/hyprdesk.lua", KIND_FILE),
+            ("/home/test/docs", KIND_DIR),
+            ("/home/test/nouveau-hyprdesk.txt", KIND_FILE),
+        ]));
+        // une fusion pendant le relevé (premier scan qui grossit) garde ce
+        // qui a été revu
+        idx.fusionner().expect("fusion");
+        assert!(idx.en_releve());
+        idx.push("/home/test/docs/pendant-le-scan.md", meta(KIND_FILE));
+        // pas de retour en mémoire pendant un relevé
+        idx.passer_en_ram();
+        assert!(idx.sur_disque());
+        let retirees = idx.fin_releve(idx.volumes.clone());
+        assert_eq!(retirees, 3);
+        assert_eq!(idx.len(), 4);
+        assert_eq!(
+            chemins(&idx, "hyprdesk"),
+            ["/home/test/hyprdesk.lua", "/home/test/nouveau-hyprdesk.txt"]
+        );
+        assert_eq!(
+            chemins(&idx, "pendant"),
+            ["/home/test/docs/pendant-le-scan.md"]
+        );
+        assert!(chemins(&idx, "lisez").is_empty());
+        let _ = std::fs::remove_file(f);
+    }
+
+    #[test]
+    fn fusion_quand_le_recouvrement_grossit() {
+        let mut idx = Index::new();
+        let f = fichier_test("seuil");
+        idx.passer_sur_disque(f.clone()).expect("bascule");
+        assert!(!idx.besoin_de_fusion());
+        for i in 0..=FUSION_MIN {
+            idx.ajouter_sans_postings(&format!("/r/f{i}"), meta(KIND_FILE));
+        }
+        assert!(idx.besoin_de_fusion());
+        // en mémoire, jamais
+        assert!(!Index::new().besoin_de_fusion());
+        let _ = std::fs::remove_file(f);
     }
 }

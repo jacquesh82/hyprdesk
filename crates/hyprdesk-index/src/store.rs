@@ -78,20 +78,182 @@ pub fn snapshot_path() -> PathBuf {
     snapshot_dir().join("snapshot.bin")
 }
 
-/// Écrit le snapshot au chemin par défaut (écriture atomique).
+/// Base de l'index sur fichier (MLG-501, [`crate::disque`]).
+pub fn chemin_base() -> PathBuf {
+    snapshot_dir().join("base.hdb")
+}
+
+/// Recouvrement d'un index sur fichier : ce que la veille a changé depuis
+/// l'écriture de la base.
+pub fn chemin_recouvrement() -> PathBuf {
+    snapshot_dir().join("overlay.bin")
+}
+
+/// Crée le dossier de l'index. Les chemins de tout le home (et des
+/// supports indexés) : dossier fermé aux autres comptes, même si le home
+/// est lisible.
+pub fn preparer_dossier() -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let dir = snapshot_dir();
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    Ok(())
+}
+
+/// Sauvegarde l'index au chemin par défaut (écriture atomique) : le
+/// snapshot d'un index en mémoire, ou le seul recouvrement d'un index sur
+/// fichier (sa base est déjà écrite). Les fichiers de l'autre mode sont
+/// retirés.
 pub fn save(index: &Index) -> std::io::Result<()> {
-    let path = snapshot_path();
-    if let Some(parent) = path.parent() {
-        // Les chemins de tout le home (et des supports indexés) : dossier
-        // fermé aux autres comptes, même si le home est lisible.
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
-        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+    preparer_dossier()?;
+    if index.sur_disque() {
+        save_recouvrement_to(&chemin_recouvrement(), index)?;
+        let _ = fs::remove_file(snapshot_path());
+    } else {
+        save_to(&snapshot_path(), index)?;
+        let _ = fs::remove_file(chemin_base());
+        let _ = fs::remove_file(chemin_recouvrement());
     }
-    save_to(&path, index)
+    Ok(())
+}
+
+/// Étiquette du recouvrement.
+const MAGIC_REC: &[u8; 4] = b"HDO1";
+
+/// Écrit le recouvrement d'un index sur fichier : identifiant de sa base,
+/// entrées de la base retirées, attributs retouchés, puis la partie en
+/// mémoire au format du snapshot. Petit : la veille d'une session.
+pub fn save_recouvrement_to(path: &std::path::Path, index: &Index) -> std::io::Result<()> {
+    crate::systeme::write_private_avec(path, |f| {
+        let gz = GzEncoder::new(BufWriter::with_capacity(1 << 16, f), Compression::default());
+        let mut w = BufWriter::with_capacity(1 << 16, gz);
+        w.write_all(MAGIC_REC)?;
+        w.write_all(&VERSION.to_le_bytes())?;
+        let (ident, mortes, retouches) = match &index.base {
+            Some(b) => (
+                b.base.ident,
+                (0..b.base.len())
+                    .filter(|&i| crate::index::bit(&b.mortes, i))
+                    .map(|i| i as u32)
+                    .collect::<Vec<_>>(),
+                b.retouches
+                    .iter()
+                    .map(|(i, m)| (*i, *m))
+                    .collect::<Vec<_>>(),
+            ),
+            None => (0, Vec::new(), Vec::new()),
+        };
+        w.write_all(&ident.to_le_bytes())?;
+        w.write_all(&(mortes.len() as u64).to_le_bytes())?;
+        for i in &mortes {
+            w.write_all(&i.to_le_bytes())?;
+        }
+        w.write_all(&(retouches.len() as u64).to_le_bytes())?;
+        for (i, m) in &retouches {
+            w.write_all(&i.to_le_bytes())?;
+            w.write_all(&[m.kind, m.vol])?;
+            w.write_all(&m.size.to_le_bytes())?;
+            w.write_all(&(m.mtime as u64).to_le_bytes())?;
+        }
+        encoder(index, &mut w)?;
+        let gz = w.into_inner().map_err(|e| e.into_error())?;
+        gz.finish()?.flush()
+    })
+}
+
+/// Charge un index sur fichier : la base projetée, et son recouvrement
+/// s'il est le sien. Un recouvrement d'une autre base (arrêt entre
+/// l'écriture d'une base fusionnée et celle de son recouvrement) est
+/// ignoré : la base fusionnée contient déjà tout ce qu'il portait.
+pub fn load_disque(base: &std::path::Path, rec: &std::path::Path) -> Result<Index, StoreError> {
+    let b = crate::disque::Base::ouvrir(base).map_err(|e| StoreError::Corrupt(e.to_string()))?;
+    let mut bv = crate::index::BaseVive::new(b);
+    let mut idx = match fs::File::open(rec) {
+        Ok(f) => {
+            let mut r = BufReader::with_capacity(1 << 16, GzDecoder::new(BufReader::new(f)));
+            match lire_recouvrement(&mut r, bv.base.ident, bv.base.len()) {
+                Ok(Some((mortes, retouches, idx))) => {
+                    for i in mortes {
+                        bv.enterrer(i as usize);
+                    }
+                    bv.retouches = retouches.into_iter().collect();
+                    idx
+                }
+                Ok(None) => Index::new(),
+                Err(e) => {
+                    tracing::warn!(
+                        "{}",
+                        crate::tr!("recouvrement de l'index illisible, ignoré : {e}", e = e)
+                    );
+                    Index::new()
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Index::new(),
+        Err(e) => return Err(StoreError::Io(e)),
+    };
+    if idx.volumes.is_empty() {
+        idx.volumes = bv.base.volumes.clone();
+    }
+    idx.attacher_base(bv, base.to_path_buf());
+    Ok(idx)
+}
+
+/// Recouvrement lu : `None` s'il appartient à une autre base.
+type Recouvrement = (Vec<u32>, Vec<(u32, crate::index::EntryMeta)>, Index);
+
+fn lire_recouvrement(
+    r: &mut impl Read,
+    ident: u64,
+    n_base: usize,
+) -> Result<Option<Recouvrement>, String> {
+    let es = |e: std::io::Error| e.to_string();
+    let mut magic = [0u8; 4];
+    r.read_exact(&mut magic).map_err(es)?;
+    if &magic != MAGIC_REC || u32_de(r).map_err(es)? != VERSION {
+        return Err("étiquette inconnue".into());
+    }
+    let mut b8 = [0u8; 8];
+    r.read_exact(&mut b8).map_err(es)?;
+    if u64::from_le_bytes(b8) != ident {
+        return Ok(None);
+    }
+    r.read_exact(&mut b8).map_err(es)?;
+    let n = u64::from_le_bytes(b8) as usize;
+    if n > n_base {
+        return Err(format!("{n} entrées retirées sur {n_base}"));
+    }
+    let mortes = nombres_de(r, n, u32::from_le_bytes)?;
+    r.read_exact(&mut b8).map_err(es)?;
+    let n = u64::from_le_bytes(b8) as usize;
+    if n > n_base {
+        return Err(format!("{n} retouches sur {n_base}"));
+    }
+    let mut retouches = Vec::with_capacity(n);
+    for _ in 0..n {
+        let i = u32_de(r).map_err(es)?;
+        let mut kv = [0u8; 2];
+        r.read_exact(&mut kv).map_err(es)?;
+        r.read_exact(&mut b8).map_err(es)?;
+        let size = u64::from_le_bytes(b8);
+        r.read_exact(&mut b8).map_err(es)?;
+        let mtime = u64::from_le_bytes(b8) as i64;
+        retouches.push((
+            i,
+            crate::index::EntryMeta {
+                kind: kv[0],
+                vol: kv[1],
+                size,
+                mtime,
+            },
+        ));
+    }
+    let idx = lire(r)?;
+    std::io::copy(r, &mut std::io::sink()).map_err(es)?;
+    Ok(Some((mortes, retouches, idx)))
 }
 
 /// Écrit le snapshot dans un fichier précis (utile aux tests). En flux :
@@ -133,7 +295,11 @@ fn nettoyer_temporaires_dans(dir: &std::path::Path, vivant: impl Fn(u32) -> bool
         let nom = e.file_name();
         let Some(pid) = nom
             .to_str()
-            .and_then(|n| n.strip_prefix("snapshot.tmp"))
+            .and_then(|n| {
+                ["snapshot.tmp", "base.tmp", "overlay.tmp"]
+                    .iter()
+                    .find_map(|p| n.strip_prefix(p))
+            })
             .and_then(|p| p.parse::<u32>().ok())
         else {
             continue;
@@ -145,8 +311,13 @@ fn nettoyer_temporaires_dans(dir: &std::path::Path, vivant: impl Fn(u32) -> bool
     n
 }
 
-/// Charge le snapshot par défaut.
+/// Charge l'index par défaut : sur fichier si sa base existe, sinon le
+/// snapshot.
 pub fn load() -> Result<Index, StoreError> {
+    let base = chemin_base();
+    if base.exists() {
+        return load_disque(&base, &chemin_recouvrement());
+    }
     load_from(&snapshot_path())
 }
 
@@ -514,5 +685,57 @@ mod tests {
                     .join("snapshot.bin")
             )
         );
+    }
+
+    #[test]
+    fn recouvrement_aller_retour() {
+        let dir = std::env::temp_dir().join(format!("hd-index-rec-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (base, rec) = (dir.join("base.hdb"), dir.join("overlay.bin"));
+        let m = |kind, size| EntryMeta {
+            kind,
+            size,
+            mtime: 3,
+            vol: 0,
+        };
+        let mut idx = Index::new();
+        idx.volumes = vec![crate::index::Volume {
+            root: "/r".into(),
+            fs: "ext4".into(),
+        }];
+        for (p, k) in [
+            ("/r/docs", KIND_DIR),
+            ("/r/docs/alpha.txt", KIND_FILE),
+            ("/r/beta.txt", KIND_FILE),
+        ] {
+            idx.push(p, m(k, 1));
+        }
+        idx.passer_sur_disque(base.clone()).unwrap();
+        idx.push("/r/beta.txt", m(KIND_FILE, 99));
+        idx.push("/r/gamma.txt", m(KIND_FILE, 5));
+        idx.remove_path("/r/docs/alpha.txt");
+        save_recouvrement_to(&rec, &idx).unwrap();
+
+        let relu = load_disque(&base, &rec).unwrap();
+        assert!(relu.sur_disque());
+        assert_eq!(relu.len(), 3);
+        assert_eq!(relu.volumes()[0].fs, "ext4");
+        assert!(relu.search("alpha", 5, None, None).is_empty());
+        assert_eq!(relu.search("beta", 5, None, None)[0].size, 99);
+        assert_eq!(relu.search("gamma", 5, None, None)[0].size, 5);
+
+        // recouvrement d'une autre base (fusion puis arrêt avant sa
+        // sauvegarde) : ignoré, la base fusionnée porte déjà tout
+        let mut idx = relu;
+        idx.fusionner().unwrap();
+        let relu = load_disque(&base, &rec).unwrap();
+        assert_eq!(relu.len(), 3);
+        assert_eq!(relu.search("beta", 5, None, None)[0].size, 99);
+        assert!(relu.search("alpha", 5, None, None).is_empty());
+        // recouvrement abîmé : ignoré aussi, la base reste servie
+        fs::write(&rec, b"pas un recouvrement").unwrap();
+        assert_eq!(load_disque(&base, &rec).unwrap().len(), 3);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

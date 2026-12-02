@@ -493,6 +493,10 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.index_resources.as_str().to_string(),
         |s, v, c| { s.index_resources = Some(crate::fileindex::Ressources::parse(v).ok_or_else(|| crate::i18n::tr("minimal, low ou normal attendu").to_string())?); Ok(()) },
         |s| s.index_resources = None;
+    "index.storage", "index", "auto | ram | disk — où vit l'index : auto (défaut : en mémoire tant qu'il tient dans la moitié du budget du démon et de la mémoire disponible, sur fichier interrogé en place au-delà), ram (toujours en mémoire, le plus rapide), disk (toujours sur fichier, le moins de mémoire)",
+        |c| c.general.index_storage.as_str().to_string(),
+        |s, v, c| { s.index_storage = Some(crate::fileindex::Stockage::parse(v).ok_or_else(|| crate::i18n::tr("auto, ram ou disk attendu").to_string())?); Ok(()) },
+        |s| s.index_storage = None;
     "index.autostart", "index", "on | off — démon d'index lancé avec hyprdesk (off : au premier « :f »)",
         |c| on_off(c.general.index_autostart),
         |s, v, c| { s.index_autostart = Some(parse_bool(v)?); Ok(()) },

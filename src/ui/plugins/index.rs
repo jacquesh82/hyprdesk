@@ -51,6 +51,9 @@ pub struct StatusView {
     pub watch_cap: u64,
     /// Profil de ressources du démon (vide : démon antérieur à MLG-465).
     pub ressources: String,
+    /// Où vit l'index chargé : « ram », « disk » (vide : démon antérieur à
+    /// MLG-501).
+    pub stockage: String,
 }
 
 pub fn parse_status(json: &str) -> Option<StatusView> {
@@ -78,6 +81,7 @@ pub fn parse_status(json: &str) -> Option<StatusView> {
         watches: v["surveillances"].as_u64().unwrap_or(0),
         watch_cap: v["plafond_surveillances"].as_u64().unwrap_or(0),
         ressources: v["ressources"].as_str().unwrap_or_default().to_string(),
+        stockage: v["stockage"].as_str().unwrap_or_default().to_string(),
     })
 }
 
@@ -164,6 +168,9 @@ pub enum Msg {
     /// Profil de consommation (`index_resources`) : enregistré, et le
     /// démon en route est relancé avec lui.
     Ressources(crate::fileindex::Ressources),
+    /// Où vit l'index (`index_storage`) : enregistré, et le démon en route
+    /// est relancé avec lui.
+    Stockage(crate::fileindex::Stockage),
     /// Applique tous les champs aux réglages ; le démon reprendra les
     /// réglages à son prochain démarrage (il est arrêté au passage).
     Appliquer,
@@ -373,15 +380,24 @@ impl App {
                     );
                 }
                 // Localisation et taille de l'index.
-                col = col.push(
-                    text(crate::tr!(
+                let ligne = if st.stockage == "disk" {
+                    crate::tr!(
+                        "Index sur fichier, interrogé en place : {p0} ({taille})",
+                        p0 = st.snapshot,
+                        taille = crate::fileindex::fmt_taille(st.snapshot_size)
+                    )
+                } else {
+                    crate::tr!(
                         "Snapshot : {p0} ({taille})",
                         p0 = st.snapshot,
                         taille = crate::fileindex::fmt_taille(st.snapshot_size)
-                    ))
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(12.0))
-                    .color(dim),
+                    )
+                };
+                col = col.push(
+                    text(ligne)
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0))
+                        .color(dim),
                 );
                 col = col.push(
                     self.focusable(
@@ -649,6 +665,39 @@ impl App {
             );
         }
 
+        // — Stockage (MLG-501) —
+        col = col.push(self.section("Stockage"));
+        {
+            use crate::fileindex::Stockage;
+            let actuel = self.cfg.general.index_storage;
+            let choix = |r: Stockage| {
+                self.focusable(
+                    radio(crate::i18n::tr(libelle_stockage(r)), r, Some(actuel), |v| {
+                        wrap(Msg::Stockage(v))
+                    })
+                    .font(self.font),
+                )
+            };
+            col = col.push(
+                self.field(
+                    "",
+                    "index_storage",
+                    column![
+                        choix(Stockage::Auto),
+                        choix(Stockage::Ram),
+                        choix(Stockage::Disque),
+                    ]
+                    .spacing(6),
+                ),
+            );
+            col = col.push(
+                text(crate::i18n::tr(detail_stockage(actuel)))
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(dim),
+            );
+        }
+
         // — Démarrage —
         // Quand démarre le démon d'index : avancé.
         col = col.push(self.adv("Lancer l'index avec hyprdesk", || {
@@ -905,6 +954,26 @@ impl App {
                 );
                 self.commit().chain(relance)
             }
+            Msg::Stockage(r) => {
+                self.settings.index_storage = Some(r);
+                let reglage = self.reglage_index();
+                let relance = Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            crate::fileindex::proto::relancer(&reglage)
+                        })
+                        .await
+                        .unwrap_or_else(|e| Err(format!("{e}")))
+                    },
+                    |r| {
+                        if let Err(e) = r {
+                            tracing::warn!("{}", crate::tr!("index : {m}", m = e));
+                        }
+                        wrap(Msg::Refresh)
+                    },
+                );
+                self.commit().chain(relance)
+            }
             Msg::Appliquer => {
                 let champs = {
                     let Some(p) = self.panel.as_ref() else {
@@ -1022,6 +1091,7 @@ impl App {
             .unwrap_or(crate::fileindex::DEFAULT_INTERVAL_SECS);
         reglage.max_watches = s.index_max_watches.unwrap_or(0);
         reglage.ressources = s.index_resources.unwrap_or_default();
+        reglage.stockage = s.index_storage.unwrap_or_default();
         reglage
     }
 }
@@ -1033,6 +1103,32 @@ fn libelle_ressources(r: crate::fileindex::Ressources) -> &'static str {
         Ressources::Minimal => "Minimale : discrète, indexation plus lente",
         Ressources::Low => "Réduite (recommandée)",
         Ressources::Normal => "Normale : indexation la plus rapide",
+    }
+}
+
+/// Nom d'un mode de stockage dans Réglages (clé du catalogue).
+fn libelle_stockage(r: crate::fileindex::Stockage) -> &'static str {
+    use crate::fileindex::Stockage;
+    match r {
+        Stockage::Auto => "Automatique (recommandé)",
+        Stockage::Ram => "En mémoire : recherches les plus rapides",
+        Stockage::Disque => "Sur fichier : le moins de mémoire",
+    }
+}
+
+/// Ce que fait le mode de stockage choisi (clé du catalogue).
+fn detail_stockage(r: crate::fileindex::Stockage) -> &'static str {
+    use crate::fileindex::Stockage;
+    match r {
+        Stockage::Auto => {
+            "L'index reste en mémoire tant qu'il tient dans la moitié de ce que le démon peut prendre et de la mémoire libre ; au-delà, il passe sur un fichier interrogé en place, dont le système garde en cache ce qui sert. Changer de mode relance le démon."
+        }
+        Stockage::Ram => {
+            "Tout l'index en mémoire, quelle que soit sa taille : chaque recherche ne lit que la mémoire. Sur un très gros volume, le démon peut prendre plusieurs centaines de Mo. Changer de mode relance le démon."
+        }
+        Stockage::Disque => {
+            "L'index vit dans un fichier projeté en mémoire : seules les pages lues par les recherches sont chargées, et le système les reprend quand il manque de place. Les changements récents restent en mémoire jusqu'à leur fusion dans le fichier. Changer de mode relance le démon."
+        }
     }
 }
 

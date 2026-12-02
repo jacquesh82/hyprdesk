@@ -22,6 +22,7 @@ pub fn depuis_general(g: &crate::config::General) -> IndexConfig {
     c.interval = g.index_interval;
     c.max_watches = g.index_max_watches;
     c.ressources = g.index_resources;
+    c.stockage = g.index_storage;
     c
 }
 
@@ -126,6 +127,7 @@ mod tests {
         let g = crate::config::General {
             index_paths: vec!["/srv/a".into()],
             index_resources: Ressources::Minimal,
+            index_storage: crate::fileindex::Stockage::Disque,
             index_max_watches: 7,
             ..Default::default()
         };
@@ -133,6 +135,7 @@ mod tests {
         assert_eq!(c.roots, [std::path::PathBuf::from("/srv/a")]);
         assert!(c.racines_choisies);
         assert_eq!(c.ressources, Ressources::Minimal);
+        assert_eq!(c.stockage, crate::fileindex::Stockage::Disque);
         assert_eq!(c.max_watches, 7);
     }
 }

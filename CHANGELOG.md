@@ -21,6 +21,19 @@ and this project adheres to
   keeps the pointer in the source window during the drag, so the target is
   found through Hyprland's IPC; without it the tab is detached as before
   (MLG-496).
+- **HyprIndex: file-backed index for large volumes** — when the index would
+  take more than half of the daemon's budget or of the available memory, it
+  moves to a memory-mapped file (`base.hdb` next to the snapshot) and is
+  queried in place: entries sorted by path, a sorted trigram table and flat
+  postings, read through the kernel's page cache, which takes the pages back
+  under pressure. Changes seen by the watcher stay in a small in-memory
+  overlay, saved on its own and merged into a new file as it grows; the
+  first scan switches over as it goes, so it never holds the whole index in
+  memory. On a home of 1.6 million entries: 63 MB of anonymous memory at
+  rest instead of 491 MB, 52 MB to reload instead of 487 MB, same answers.
+  New setting `index.storage` (`auto` by default, `ram`, `disk`), also in
+  Settings → Files index → Storage, where the status line says which one is
+  in use (MLG-501).
 
 ### Changed
 

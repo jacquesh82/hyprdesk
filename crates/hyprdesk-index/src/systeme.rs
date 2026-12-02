@@ -158,7 +158,10 @@ pub fn private_runtime_or_unusable() -> PathBuf {
 /// Crée un fichier privé (0600) de façon exclusive, sans suivre de lien.
 pub fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
+    // lecture aussi : la base de l'index sur fichier s'écrit en partie par
+    // une projection partagée, qui exige un descripteur O_RDWR (MLG-501)
     std::fs::OpenOptions::new()
+        .read(true)
         .write(true)
         .create_new(true)
         .mode(0o600)
