@@ -218,6 +218,7 @@ fn epoque() -> i64 {
 pub fn run(config: IndexConfig, proprietaire: Option<u32>) -> anyhow::Result<()> {
     // avant tout autre fil : arènes et seuil mmap de glibc (MLG-497)
     crate::memoire::regler();
+    crate::memoire::ceder_en_oom();
     let ressources = config.ressources;
     ressources.appliquer_priorite();
     tracing::info!(

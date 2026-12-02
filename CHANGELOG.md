@@ -22,6 +22,17 @@ and this project adheres to
   found through Hyprland's IPC; without it the tab is detached as before
   (MLG-496).
 
+### Changed
+
+- **HyprIndex runs in its own cgroup** — with a systemd user manager, the
+  index daemon is started in a transient scope of its own
+  (`hyprdesk-index-….scope`) instead of sharing hyprdesk's: its memory is
+  accounted apart from the desktop's, softly capped at an eighth of the RAM
+  (between 512 MB and 4 GB, `MemoryHigh`) so the kernel reclaims its pages
+  first, and it volunteers as the first victim of an out-of-memory
+  (`oom_score_adj` 500). Without a user manager it starts directly, as
+  before (MLG-500).
+
 ### Fixed
 
 - **HyprIndex: memory held in check on large homes** — on a home of 1.6

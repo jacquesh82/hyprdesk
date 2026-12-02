@@ -7,7 +7,7 @@
 
 use std::io::{BufRead, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -339,18 +339,35 @@ fn reprendre(rep: &Reply) -> bool {
 /// arguments, sorties fermées, groupe de processus à lui. La priorité
 /// processeur et disque (`index.resources`) est posée par le démon
 /// lui-même, avant ses fils ([`crate::ressources`]).
+///
+/// Avec un gestionnaire systemd utilisateur, le démon part dans son propre
+/// cgroup (MLG-500) : `systemd-run --scope` crée l'unité puis exécute le
+/// démon à sa place (même pid, suivi inchangé), `MemoryHigh` au budget du
+/// démon ([`crate::memoire::budget`]). Sa mémoire n'est plus comptée avec
+/// celle du bureau, et c'est la sienne que le noyau reprend d'abord.
 fn commande(config: &crate::IndexConfig, imbrique: bool) -> std::process::Command {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    let mut cmd = match crate::binaire_dedie() {
-        Some(dedie) => Command::new(dedie),
-        None => {
-            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hyprdesk"));
-            let mut c = Command::new(exe);
-            c.args(["index", "daemon"]);
+    let (prog, avant): (PathBuf, &[&str]) = match crate::binaire_dedie() {
+        Some(dedie) => (dedie, &[]),
+        None => (
+            std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hyprdesk")),
+            &["index", "daemon"],
+        ),
+    };
+    let mut cmd = match systemd_run() {
+        Some(run) => {
+            let mut c = Command::new(run);
+            c.args(args_scope(
+                &format!("hyprdesk-index-{}", std::process::id()),
+                crate::memoire::budget(),
+            ));
+            c.arg(&prog);
             c
         }
+        None => Command::new(&prog),
     };
+    cmd.args(avant);
     cmd.args(config.vers_args());
     // le démon sort avec ce processus (sauf reprise par le hyprdesk suivant)
     cmd.arg("--owner").arg(std::process::id().to_string());
@@ -363,6 +380,44 @@ fn commande(config: &crate::IndexConfig, imbrique: bool) -> std::process::Comman
         .stderr(Stdio::null())
         .process_group(0);
     cmd
+}
+
+/// `systemd-run`, si un gestionnaire systemd utilisateur tourne (sa
+/// socket privée existe) ; sinon le démon est lancé directement, dans le
+/// cgroup de hyprdesk. `HYPRDESK_INDEX_SANS_SCOPE` force le lancement
+/// direct.
+fn systemd_run() -> Option<PathBuf> {
+    if std::env::var_os("HYPRDESK_INDEX_SANS_SCOPE").is_some_and(|v| !v.is_empty()) {
+        return None;
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty())?;
+    if !Path::new(&runtime).join("systemd/private").exists() {
+        return None;
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join("systemd-run"))
+        .find(|p| p.is_file())
+}
+
+/// Arguments de `systemd-run` avant le programme : unité transitoire
+/// `<nom>-<horodatage>.scope` (deux lancements successifs ne se gênent
+/// pas), effacée même en échec, mémoire plafonnée en douceur.
+fn args_scope(nom: &str, memoire_haute: u64) -> Vec<String> {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    vec![
+        "--user".into(),
+        "--scope".into(),
+        "--quiet".into(),
+        "--collect".into(),
+        format!("--unit={nom}-{t}"),
+        "--description=HyprIndex".into(),
+        "-p".into(),
+        format!("MemoryHigh={memoire_haute}"),
+        "--".into(),
+    ]
 }
 
 /// Marque posée par le démon arrêté à la demande (`Stop` : `hyprdesk index
@@ -515,6 +570,17 @@ pub fn stop() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lancement_dans_un_scope_a_lui() {
+        let a = args_scope("hyprdesk-index-42", 512 * 1024 * 1024);
+        assert_eq!(&a[..4], ["--user", "--scope", "--quiet", "--collect"]);
+        assert!(a[4].starts_with("--unit=hyprdesk-index-42-"));
+        assert!(a.contains(&"MemoryHigh=536870912".to_string()));
+        // le programme suit « -- » : ses propres options ne sont pas lues
+        // par systemd-run
+        assert_eq!(a.last().map(String::as_str), Some("--"));
+    }
 
     #[test]
     fn reponse_qui_n_a_pas_cherche() {
