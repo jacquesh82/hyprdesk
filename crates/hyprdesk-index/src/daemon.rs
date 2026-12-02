@@ -216,6 +216,8 @@ fn epoque() -> i64 {
 /// le snapshot (plusieurs centaines de Mo en mémoire) met des secondes à
 /// se charger sous pression mémoire ; il reçoit `loading` en attendant.
 pub fn run(config: IndexConfig, proprietaire: Option<u32>) -> anyhow::Result<()> {
+    // avant tout autre fil : arènes et seuil mmap de glibc (MLG-497)
+    crate::memoire::regler();
     let ressources = config.ressources;
     ressources.appliquer_priorite();
     tracing::info!(
@@ -331,6 +333,8 @@ fn charger_snapshot(etat: &Arc<Etat>) -> bool {
                 };
                 etat.dernier_scan.store(epoque(), Ordering::SeqCst);
                 etat.derniere_sauvegarde.store(epoque(), Ordering::SeqCst);
+                // tampons de décompression et de construction rendus
+                crate::memoire::rendre();
                 tracing::info!("{}", crate::tr!("index rechargé : {n} fichiers", n = n));
                 // ce qui a changé pendant le déchargement
                 appliquer_lot(etat, attente.into_iter().collect());
@@ -362,14 +366,43 @@ fn racines_compatibles(idx: &Index, racines: &[PathBuf]) -> bool {
     a == b
 }
 
-/// Rescan complet : reconstruit l'index et remplace l'ancien d'un coup.
+/// Rescan complet. Index en mémoire : relevé sur place (MLG-498) — chaque
+/// lot du parcours est appliqué à l'index vivant dès qu'il est plein, sous
+/// le verrou d'écriture le temps du lot, et ce que le parcours n'a pas revu
+/// est retiré à la fin. L'index reste servi pendant tout le scan, et le
+/// volume n'est jamais en mémoire deux fois. Sans index (premier scan,
+/// index déchargé) : construit d'un coup depuis les lots.
 fn scan_complet(etat: &Arc<Etat>) {
     if etat.scanning.swap(true, Ordering::SeqCst) {
         return; // un scan est déjà en route
     }
     let t0 = Instant::now();
     etat.progress.store(0, Ordering::Relaxed);
-    let mut entries: Vec<(String, EntryMeta)> = Vec::new();
+    // seule la maintenance (ce fil) charge et décharge : l'index présent
+    // ici le reste jusqu'à la fin du scan
+    let sur_place = match etat
+        .index
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        Some(idx) => {
+            idx.debut_releve();
+            true
+        }
+        None => false,
+    };
+    let appliquer = |lot: scan::Lot| {
+        if let Some(idx) = etat
+            .index
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            idx.pousser_lot(&lot);
+        }
+    };
+    let mut lots: Vec<scan::Lot> = Vec::new();
     let mut vols: Vec<Volume> = Vec::new();
     for (i, racine) in etat.config.roots.iter().enumerate() {
         if !racine.exists() {
@@ -383,38 +416,54 @@ fn scan_complet(etat: &Arc<Etat>) {
             continue;
         }
         let fs = scan::fs_type(racine);
-        let (ents, st) = scan::scan_volume(
-            racine,
-            &etat.filtres,
-            i.min(255) as u8,
-            Some(etat.progress.clone()),
-        );
+        let vol = i.min(255) as u8;
+        let progres = Some(etat.progress.clone());
+        let st = if sur_place {
+            scan::scan_volume(racine, &etat.filtres, vol, progres, &appliquer)
+        } else {
+            let (l, st) = scan::scan_lots(racine, &etat.filtres, vol, progres);
+            lots.extend(l);
+            st
+        };
         tracing::info!(
             "{}",
             crate::tr!(
                 "volume {p0} ({fs}) : {n} entrées, {e} erreurs",
                 p0 = racine.display(),
                 fs = fs,
-                n = ents.len(),
+                n = st.retenues,
                 e = st.errors
             )
         );
-        entries.extend(ents);
         vols.push(Volume {
             root: racine.to_string_lossy().into_owned(),
             fs,
         });
     }
-    let idx = Index::build(entries, vols);
-    let n = idx.len();
-    etat.retenir(&idx);
-    {
-        // l'index neuf couvre tout ce qui attendait (même ordre de verrous
-        // que la veille : file, puis index)
+    let n = {
+        // l'index couvre tout ce qui attendait (même ordre de verrous que la
+        // veille : file, puis index)
         let mut file = etat.attente.lock().unwrap_or_else(|e| e.into_inner());
-        *etat.index.write().unwrap_or_else(|e| e.into_inner()) = Some(idx);
+        let mut g = etat.index.write().unwrap_or_else(|e| e.into_inner());
+        match g.as_mut().filter(|_| sur_place) {
+            Some(idx) => {
+                let retirees = idx.fin_releve(vols);
+                if retirees > 0 {
+                    tracing::debug!(
+                        "{}",
+                        crate::tr!("{n} entrées disparues retirées", n = retirees)
+                    );
+                }
+                idx.compact();
+            }
+            None => *g = Some(Index::depuis_lots(lots, vols)),
+        }
+        let idx = g.as_ref().expect("index posé ci-dessus");
+        etat.retenir(idx);
         file.clear();
-    }
+        idx.len()
+    };
+    crate::memoire::rendre();
     etat.scanning.store(false, Ordering::SeqCst);
     etat.dernier_scan.store(epoque(), Ordering::SeqCst);
     etat.rescan.store(false, Ordering::SeqCst);
@@ -446,7 +495,10 @@ fn sauvegarder_index(etat: &Etat, idx: &Index) -> bool {
     // tentative datée même en échec : nouvel essai au délai suivant, pas
     // en boucle
     etat.derniere_sauvegarde.store(epoque(), Ordering::SeqCst);
-    match store::save(idx) {
+    let r = store::save(idx);
+    // tampons de compression rendus, réussite ou non
+    crate::memoire::rendre();
+    match r {
         Ok(()) => {
             etat.dirty.store(false, Ordering::SeqCst);
             true
@@ -502,6 +554,15 @@ fn boucle_veille(etat: &Arc<Etat>) {
                 Err(e) => tracing::warn!("{}", crate::tr!("veille filesystem : {e}", e = e)),
             }
             recu = veilleur.rx.try_recv().ok();
+        }
+        // file pleine : des événements ont été jetés, comme un débordement
+        // du noyau
+        if veilleur.a_deborde() {
+            tracing::warn!(
+                "{}",
+                crate::tr!("veille débordée : événements perdus, rescan complet")
+            );
+            lot.push(watch::Action::Rescan);
         }
         if lot.is_empty() {
             continue;
@@ -597,6 +658,7 @@ fn appliquer_lot(etat: &Arc<Etat>, actions: Vec<watch::Action>) {
     // quelques secondes sur un gros déplacement) ; les requêtes continuent
     // d'être servies entre-temps
     let mut maj: Vec<(String, EntryMeta)> = Vec::new();
+    let mut sous_arbres: Vec<scan::Lot> = Vec::new();
     let mut supprime: Vec<PathBuf> = Vec::new();
     for a in actions {
         match a {
@@ -609,8 +671,8 @@ fn appliquer_lot(etat: &Arc<Etat>, actions: Vec<watch::Action>) {
             watch::Action::Supprime(p) => supprime.push(p),
             watch::Action::SousArbre(p) => {
                 if let Some(vol) = vol_de(&etat.config, &p) {
-                    let (ents, _) = scan::scan_volume(&p, &etat.filtres, vol, None);
-                    maj.extend(ents);
+                    let (lots, _) = scan::scan_lots(&p, &etat.filtres, vol, None);
+                    sous_arbres.extend(lots);
                 }
             }
             watch::Action::Rescan => unreachable!("traité au-dessus"),
@@ -638,12 +700,18 @@ fn appliquer_lot(etat: &Arc<Etat>, actions: Vec<watch::Action>) {
         }
         change |= n > 0;
     }
+    for lot in &sous_arbres {
+        idx.pousser_lot(lot);
+        change |= !lot.is_empty();
+    }
     for (path, meta) in maj {
         idx.push(&path, meta);
         change = true;
     }
     if change {
-        idx.compact();
+        if idx.compact() {
+            crate::memoire::rendre();
+        }
         // sous le verrou : une sauvegarde concurrente ne peut pas effacer
         // ce `dirty` sans avoir écrit ces changements
         if !etat.dirty.swap(true, Ordering::SeqCst) {
@@ -763,6 +831,9 @@ fn decharger(etat: &Etat) {
     let a_jour = !etat.dirty.load(Ordering::SeqCst) || sauvegarder_index(etat, idx);
     *g = None;
     drop(g);
+    // sans ça, glibc garde l'index libéré : le déchargement ne rendait
+    // presque rien (MLG-497)
+    crate::memoire::rendre();
     if !a_jour {
         // snapshot périmé : le prochain chargement repartira d'un rescan
         etat.perte_evenements.store(true, Ordering::SeqCst);

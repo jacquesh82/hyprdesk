@@ -179,38 +179,138 @@ pub fn compile_regexes(motifs: &[String]) -> RegexSet {
 /// Bilan d'un parcours de volume.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct ScanStats {
-    /// Entrées indexées (fichiers, dossiers, liens).
+    /// Entrées vues (fichiers, dossiers, liens).
     pub scanned: usize,
+    /// Entrées retenues pour l'index (les fichiers trop gros sont vus, pas
+    /// retenus).
+    pub retenues: usize,
     /// Entrées illisibles (permissions, E/S) : comptées, jamais fatales.
     pub errors: usize,
 }
 
-/// Parcourt un volume et renvoie ses entrées `(chemin, méta)`, toutes
-/// estampillées du volume `vol`. `progress`, s'il existe, compte les
-/// entrées vues (barre d'état du démon pendant le scan initial).
+/// Entrées d'un parcours, rangées serré : chemins concaténés et
+/// métadonnées côte à côte (MLG-498). Une `String` par entrée coûtait
+/// 1,6 M petites allocations sur un gros home, faites dans les arènes des
+/// fils du parcours et libérées par un autre : la fragmentation qui
+/// gardait le démon au-dessus du Go. Un lot tient [`Lot::CAPACITE`] octets
+/// de chemins, réservés d'un coup : il ne se réalloue jamais.
+#[derive(Debug, Default)]
+pub struct Lot {
+    blob: Vec<u8>,
+    debuts: Vec<u32>,
+    metas: Vec<EntryMeta>,
+}
+
+impl Lot {
+    /// Octets de chemins par lot (~9 000 entrées sur un home).
+    pub const CAPACITE: usize = 1 << 20;
+
+    fn neuf() -> Self {
+        Self {
+            blob: Vec::with_capacity(Self::CAPACITE),
+            ..Default::default()
+        }
+    }
+
+    /// Ajoute une entrée.
+    pub fn pousser(&mut self, path: &str, meta: EntryMeta) {
+        self.debuts.push(self.blob.len() as u32);
+        self.blob.extend_from_slice(path.as_bytes());
+        self.metas.push(meta);
+    }
+
+    /// Le chemin `path` ne tient plus dans la réserve du lot.
+    fn plein_pour(&self, path: &str) -> bool {
+        !self.metas.is_empty() && self.blob.len() + path.len() > self.blob.capacity()
+    }
+
+    /// Nombre d'entrées.
+    pub fn len(&self) -> usize {
+        self.metas.len()
+    }
+
+    /// Aucune entrée.
+    pub fn is_empty(&self) -> bool {
+        self.metas.is_empty()
+    }
+
+    /// Octets de chemins.
+    pub fn octets(&self) -> usize {
+        self.blob.len()
+    }
+
+    /// Les entrées, dans l'ordre d'ajout.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, EntryMeta)> + '_ {
+        (0..self.metas.len()).map(move |i| {
+            let s = self.debuts[i] as usize;
+            let e = self
+                .debuts
+                .get(i + 1)
+                .map_or(self.blob.len(), |&e| e as usize);
+            // poussé depuis un &str, découpé à ses bornes : toujours UTF-8
+            (
+                std::str::from_utf8(&self.blob[s..e]).unwrap_or_default(),
+                self.metas[i],
+            )
+        })
+    }
+}
+
+/// Lot en cours d'un fil du parcours : livré au puits quand il est plein,
+/// et à la fin du fil (le parcours lâche le visiteur de chaque fil avant de
+/// rendre la main).
+struct Collecte<'a> {
+    lot: Lot,
+    puits: &'a (dyn Fn(Lot) + Sync),
+}
+
+impl Collecte<'_> {
+    fn pousser(&mut self, path: &str, meta: EntryMeta) {
+        if self.lot.plein_pour(path) {
+            (self.puits)(std::mem::replace(&mut self.lot, Lot::neuf()));
+        }
+        self.lot.pousser(path, meta);
+    }
+}
+
+impl Drop for Collecte<'_> {
+    fn drop(&mut self) {
+        if !self.lot.is_empty() {
+            (self.puits)(std::mem::take(&mut self.lot));
+        }
+    }
+}
+
+/// Parcourt un volume et livre ses entrées au `puits` par [`Lot`]s, toutes
+/// estampillées du volume `vol`. Le puits est appelé depuis les fils du
+/// parcours, à mesure (le démon y applique chaque lot à l'index vivant,
+/// sans tenir tout le volume en mémoire). `progress`, s'il existe, compte
+/// les entrées vues (barre d'état du démon pendant le scan initial).
 pub fn scan_volume(
     root: &Path,
     filtres: &Filtres,
     vol: u8,
     progress: Option<Arc<AtomicUsize>>,
-) -> (Vec<(String, EntryMeta)>, ScanStats) {
-    let out: Arc<Mutex<Vec<(String, EntryMeta)>>> = Arc::default();
-    let scanned = Arc::new(AtomicUsize::new(0));
-    let errors = Arc::new(AtomicUsize::new(0));
+    puits: &(dyn Fn(Lot) + Sync),
+) -> ScanStats {
+    let scanned = AtomicUsize::new(0);
+    let retenues = AtomicUsize::new(0);
+    let errors = AtomicUsize::new(0);
     let filtres = Arc::new(filtres.clone());
 
     parcours(root, filtres.clone(), false)
         .threads(filtres.ressources.fils_ici())
         .build_parallel()
         .run(|| {
-            // état par fil : compteurs partagés en Arc, collecte via le mutex
-            // commun ; `run` attend une closure FnMut par fil de travail
-            let out = out.clone();
-            let scanned = scanned.clone();
-            let errors = errors.clone();
+            // état par fil : son lot et son rythme ; compteurs communs
+            let (scanned, retenues, errors) = (&scanned, &retenues, &errors);
             let prog = progress.clone();
             let filtres = filtres.clone();
             let mut rythme = crate::ressources::Rythme::new(filtres.ressources);
+            let mut collecte = Collecte {
+                lot: Lot::neuf(),
+                puits,
+            };
             Box::new(move |res: Result<DirEntry, ignore::Error>| match res {
                 Ok(e) => {
                     rythme.tic();
@@ -218,10 +318,9 @@ pub fn scan_volume(
                     if let Some(p) = &prog {
                         p.fetch_add(1, Ordering::Relaxed);
                     }
-                    if let Some(entree) = vers_entree(&e, vol, &filtres)
-                        && let Ok(mut g) = out.lock()
-                    {
-                        g.push(entree);
+                    if let Some(meta) = vers_meta(&e, vol, &filtres) {
+                        collecte.pousser(&e.path().to_string_lossy(), meta);
+                        retenues.fetch_add(1, Ordering::Relaxed);
                     }
                     WalkState::Continue
                 }
@@ -229,23 +328,34 @@ pub fn scan_volume(
                     errors.fetch_add(1, Ordering::Relaxed);
                     WalkState::Continue
                 }
-            }) as Box<dyn FnMut(Result<DirEntry, ignore::Error>) -> WalkState + Send>
+            })
         });
 
-    let entries = Arc::try_unwrap(out)
-        .expect("le parcours est fini, plus de lecteur")
-        .into_inner()
-        .expect("plus de lecteur");
-    let stats = ScanStats {
-        scanned: scanned.load(Ordering::Relaxed),
-        errors: errors.load(Ordering::Relaxed),
-    };
-    (entries, stats)
+    ScanStats {
+        scanned: scanned.into_inner(),
+        retenues: retenues.into_inner(),
+        errors: errors.into_inner(),
+    }
 }
 
-/// DirEntry → entrée indexée (None : rien d'utile à retenir, ou fichier
-/// trop gros pour la limite de taille).
-fn vers_entree(e: &DirEntry, vol: u8, filtres: &Filtres) -> Option<(String, EntryMeta)> {
+/// [`scan_volume`] qui garde les lots : premier scan (l'index est construit
+/// d'un coup, [`crate::index::Index::depuis_lots`]) et sous-arbres apparus.
+pub fn scan_lots(
+    root: &Path,
+    filtres: &Filtres,
+    vol: u8,
+    progress: Option<Arc<AtomicUsize>>,
+) -> (Vec<Lot>, ScanStats) {
+    let lots = Mutex::new(Vec::new());
+    let stats = scan_volume(root, filtres, vol, progress, &|l| {
+        lots.lock().unwrap_or_else(|e| e.into_inner()).push(l);
+    });
+    (lots.into_inner().unwrap_or_else(|e| e.into_inner()), stats)
+}
+
+/// DirEntry → méta de l'entrée indexée (None : rien d'utile à retenir, ou
+/// fichier trop gros pour la limite de taille).
+fn vers_meta(e: &DirEntry, vol: u8, filtres: &Filtres) -> Option<EntryMeta> {
     let ft = e.file_type()?;
     let meta = e.metadata().ok()?;
     let kind = if ft.is_dir() {
@@ -264,15 +374,12 @@ fn vers_entree(e: &DirEntry, vol: u8, filtres: &Filtres) -> Option<(String, Entr
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    Some((
-        e.path().to_string_lossy().into_owned(),
-        EntryMeta {
-            kind,
-            size: meta.len(),
-            mtime,
-            vol,
-        },
-    ))
+    Some(EntryMeta {
+        kind,
+        size: meta.len(),
+        mtime,
+        vol,
+    })
 }
 
 /// L'entrée est-elle écartée ? Par nom de composant (exclusion exacte),
@@ -370,6 +477,45 @@ fn fstype_de_statfs(root: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn chemins_de(lots: &[Lot]) -> HashSet<String> {
+        lots.iter()
+            .flat_map(|l| l.iter().map(|(p, _)| p.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn lot_serre_sans_reallocation() {
+        let meta = EntryMeta {
+            kind: KIND_FILE,
+            size: 1,
+            mtime: 2,
+            vol: 3,
+        };
+        let livres = Mutex::new(Vec::new());
+        let puits = |l: Lot| livres.lock().unwrap().push(l);
+        {
+            let mut c = Collecte {
+                lot: Lot::neuf(),
+                puits: &puits,
+            };
+            // un chemin de 100 Kio : dix tiennent dans un lot, pas onze
+            let long = "é".repeat(50 * 1024);
+            for _ in 0..11 {
+                c.pousser(&long, meta);
+            }
+            c.pousser("/court", meta);
+        }
+        let livres = livres.into_inner().unwrap();
+        assert_eq!(livres.iter().map(Lot::len).collect::<Vec<_>>(), [10, 2]);
+        assert!(livres.iter().all(|l| l.blob.capacity() == Lot::CAPACITE));
+        let (p, m) = livres[1].iter().last().unwrap();
+        assert_eq!((p, m), ("/court", meta));
+        assert_eq!(
+            livres[0].iter().next().unwrap().0.chars().count(),
+            50 * 1024
+        );
+    }
+
     #[test]
     fn dechappement_des_monts() {
         assert_eq!(deechapper("/mnt/un\\040deux"), "/mnt/un deux");
@@ -400,9 +546,9 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let (entries, stats) = scan_volume(&base, &filtres, 0, None);
+        let (lots, stats) = scan_lots(&base, &filtres, 0, None);
 
-        let chemins: HashSet<String> = entries.into_iter().map(|(p, _)| p).collect();
+        let chemins = chemins_de(&lots);
         assert!(chemins.contains(&base.to_string_lossy().to_string()));
         assert!(chemins.contains(&docs.to_string_lossy().to_string()));
         assert!(chemins.contains(&docs.join("a.txt").to_string_lossy().to_string()));
@@ -410,6 +556,7 @@ mod tests {
         assert!(chemins.contains(&base.join(".fichier_cache").to_string_lossy().to_string()));
         assert!(!chemins.iter().any(|p| p.contains("node_modules")));
         assert!(stats.scanned >= 4);
+        assert_eq!(stats.retenues, chemins.len());
         assert_eq!(stats.errors, 0);
 
         let _ = std::fs::remove_dir_all(&base);
@@ -431,8 +578,8 @@ mod tests {
             max_size: 16,
             ..Default::default()
         };
-        let (entries, _) = scan_volume(&base, &filtres, 0, None);
-        let chemins: HashSet<String> = entries.into_iter().map(|(p, _)| p).collect();
+        let (lots, _) = scan_lots(&base, &filtres, 0, None);
+        let chemins = chemins_de(&lots);
 
         assert!(chemins.contains(&base.join("garde.txt").to_string_lossy().to_string()));
         // regex sur le chemin complet
@@ -505,8 +652,8 @@ mod tests {
             chemins_exclus: vec![snap.clone()],
             ..Default::default()
         };
-        let (entries, _) = scan_volume(&base, &filtres, 0, None);
-        let chemins: HashSet<String> = entries.into_iter().map(|(p, _)| p).collect();
+        let (lots, _) = scan_lots(&base, &filtres, 0, None);
+        let chemins = chemins_de(&lots);
         assert!(chemins.contains(&base.join("garde.txt").to_string_lossy().to_string()));
         assert!(!chemins.iter().any(|p| p.contains("snapshot")));
         assert!(!chemins.contains(&snap.to_string_lossy().to_string()));

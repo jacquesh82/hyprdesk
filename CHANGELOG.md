@@ -24,6 +24,21 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprIndex: memory held in check on large homes** — on a home of 1.6
+  million entries the index daemon peaked at 5.3 GB and stayed above 1 GB
+  for an index of about 470 MB. A rescan no longer builds a second index
+  next to the first: it walks the volume onto the live index in batches,
+  which keeps answering, and removes what it did not see again; the walk
+  stores its entries packed instead of one string each; trigram lists are
+  sized exactly; compaction happens in place. The snapshot is written and
+  read as a stream, without a full copy in memory, and freed memory is
+  handed back to the system (glibc arenas and mmap threshold, `malloc_trim`
+  after loading, rescans, saves and unloading). Directory opens reported by
+  inotify — tens of thousands per walk — are dropped before they queue, and
+  the event queue is bounded: an overflow means a rescan, not unbounded
+  memory. Measured: a rescan peaks at 557 MB instead of 1.6 GB and the
+  daemon rests at 515 MB instead of climbing past 1.2 GB (MLG-497, MLG-498).
+
 - **Screens off: the screens no longer turn themselves back on** — Hyprland
   sends a "resumed" to every idle rule that honours inhibitors whenever the
   focus changes or a window opens or closes; the screen saver handing the

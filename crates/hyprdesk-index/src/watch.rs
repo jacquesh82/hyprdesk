@@ -28,6 +28,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 use notify::event::{Flag, ModifyKind};
@@ -136,9 +137,18 @@ impl Perimetre {
 
 /// Un veilleur par démon : émet des `Event` (ou erreurs de veille) sur un
 /// canal std et tient un watch par dossier admis.
+/// Événements en attente au plus entre notify et la boucle de veille
+/// (MLG-497). Au-delà, les suivants sont jetés et le débordement signalé
+/// ([`Veilleur::a_deborde`]) : un rescan plutôt qu'une file qui grossit
+/// sans limite en RAM pendant que la veille applique un gros lot. La file
+/// du noyau (`max_queued_events`) a la même taille par défaut.
+pub const FILE_EVENEMENTS: usize = 16_384;
+
 pub struct Veilleur {
     watcher: RecommendedWatcher,
     pub rx: mpsc::Receiver<Result<Event, notify::Error>>,
+    /// Événements jetés faute de place dans la file.
+    deborde: Arc<AtomicBool>,
     perimetre: Perimetre,
     /// Dossiers sous watch, rangés : un sous-arbre y est contigu (ordre des
     /// composants), retrouvé d'un coup quand il disparaît.
@@ -157,11 +167,23 @@ impl Veilleur {
     /// sans support, limite atteinte) n'empêche pas les autres ; elle est
     /// listée dans [`Veilleur::incompletes`].
     pub fn surveille(perimetre: Perimetre, plafond: usize) -> notify::Result<Self> {
-        let (tx, rx) = mpsc::channel();
-        let watcher = notify::recommended_watcher(tx)?;
+        let (tx, rx) = mpsc::sync_channel(FILE_EVENEMENTS);
+        let deborde = Arc::new(AtomicBool::new(false));
+        let signal = deborde.clone();
+        // jamais d'envoi bloquant : le fil de notify sert aussi les
+        // `watch()` de la veille, qui attendrait sa propre file
+        let watcher = notify::recommended_watcher(move |ev: notify::Result<Event>| {
+            if ev.as_ref().is_ok_and(|e| !utile(e)) {
+                return;
+            }
+            if let Err(mpsc::TrySendError::Full(_)) = tx.try_send(ev) {
+                signal.store(true, Ordering::SeqCst);
+            }
+        })?;
         let mut v = Self {
             watcher,
             rx,
+            deborde,
             perimetre,
             dossiers: BTreeSet::new(),
             incompletes: HashSet::new(),
@@ -172,6 +194,13 @@ impl Veilleur {
             v.couvrir(&racine);
         }
         Ok(v)
+    }
+
+    /// Des événements ont-ils été jetés depuis le dernier appel ? Si oui,
+    /// des changements ont pu échapper : à traiter comme un débordement du
+    /// noyau ([`Action::Rescan`]).
+    pub fn a_deborde(&self) -> bool {
+        self.deborde.swap(false, Ordering::SeqCst)
     }
 
     /// Le périmètre (filtre des événements).
@@ -371,6 +400,22 @@ pub enum Action {
     Rescan,
 }
 
+/// L'événement peut-il agir sur l'index ? notify 8 pose `IN_OPEN` sur
+/// chaque dossier veillé, sans réglage : chaque ouverture d'un fichier du
+/// home par n'importe quelle application, et chaque dossier ouvert par nos
+/// propres parcours (~70 000 par scan), arrive en `Access`. [`actions`] les
+/// ignore ; ils sont jetés dès le fil de notify, avant la file, qu'ils
+/// remplissaient pour rien (MLG-497).
+pub fn utile(e: &Event) -> bool {
+    e.attrs.flag() == Some(Flag::Rescan)
+        || matches!(
+            e.kind,
+            notify::EventKind::Create(_)
+                | notify::EventKind::Modify(_)
+                | notify::EventKind::Remove(_)
+        )
+}
+
 /// Traduit un événement notify en actions d'index. Les renommages arrivent
 /// sans appariement fiable : on stat-ise chaque chemin — existant → maj,
 /// disparu → suppression, dossier → sous-arbre.
@@ -460,6 +505,26 @@ mod tests {
     fn supprime(e: &Path) -> Event {
         Event::new(notify::EventKind::Remove(notify::event::RemoveKind::Any))
             .add_path(e.to_path_buf())
+    }
+
+    #[test]
+    fn evenements_sans_effet_jetes_avant_la_file() {
+        use notify::event::{AccessKind, AccessMode};
+        let p = Path::new("/home/u/a.txt");
+        let ouvert = Event::new(notify::EventKind::Access(AccessKind::Open(AccessMode::Any)))
+            .add_path(p.to_path_buf());
+        assert!(!utile(&ouvert));
+        assert!(actions(&ouvert).is_empty());
+        assert!(!utile(&Event::new(notify::EventKind::Any)));
+        assert!(utile(&cree(p)));
+        assert!(utile(&supprime(p)));
+        assert!(utile(&Event::new(notify::EventKind::Modify(
+            ModifyKind::Any
+        ))));
+        // débordement du noyau : toujours transmis
+        let deborde = Event::new(notify::EventKind::Other).set_flag(Flag::Rescan);
+        assert!(utile(&deborde));
+        assert_eq!(actions(&deborde), [Action::Rescan]);
     }
 
     #[test]

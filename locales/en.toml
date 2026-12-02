@@ -3164,6 +3164,8 @@
 "veille filesystem : {e}" = "filesystem watching: {e}"
 "{n} racine(s) sans veille inotify : rescan périodique" = "{n} root(s) without inotify watching: periodic rescan"
 "{n} entrées purgées sous {p0}" = "{n} entries purged under {p0}"
+"{n} entrées disparues retirées" = "{n} vanished entries removed"
+"veille débordée : événements perdus, rescan complet" = "watch queue overflowed: events lost, full rescan"
 "rescan périodique de l'index" = "periodic index rescan"
 "index déchargé (inactivité) — rechargement à la prochaine requête" = "index unloaded (idle) — reloaded on the next query"
 "index en écoute sur {p0}" = "index listening on {p0}"

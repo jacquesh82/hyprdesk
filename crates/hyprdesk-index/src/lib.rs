@@ -21,6 +21,7 @@
 pub mod daemon;
 pub mod hote;
 pub mod index;
+pub mod memoire;
 pub mod processus;
 pub mod proto;
 pub mod ressources;

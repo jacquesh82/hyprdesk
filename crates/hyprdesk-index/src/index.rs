@@ -10,15 +10,25 @@
 //! Mises à jour incrémentales par ajout en bout (les indices restent
 //! croissants, les postings restent triés pour la recherche dichotomique) ;
 //! les suppressions posent des pierres tombales (entrée marquée morte, ses
-//! postings laissés en place et filtrés à la recherche), compactées quand
-//! elles s'accumulent ou effacées par le rescan suivant.
+//! postings laissés en place et filtrés à la recherche), compactées sur
+//! place quand elles s'accumulent.
+//!
+//! Mémoire (MLG-498) : un rescan ne construit plus un second index à côté
+//! du premier. Il relève le volume sur l'index vivant ([`Index::debut_releve`]) :
+//! chaque entrée revue est marquée, les nouvelles ajoutées, et celles que
+//! le parcours n'a pas revues deviennent des pierres tombales à la fin
+//! ([`Index::fin_releve`]). Les postings d'un index construit d'un coup
+//! (chargement, premier scan) sont comptées avant d'être remplies : chaque
+//! liste a sa taille exacte, sans doublement de capacité ni recopie.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+
+use crate::scan::Lot;
 
 pub const KIND_FILE: u8 = 0;
 pub const KIND_DIR: u8 = 1;
@@ -89,6 +99,9 @@ pub struct Index {
     pub(crate) collisions: HashMap<Box<[u8]>, u32>,
     pub(crate) volumes: Vec<Volume>,
     pub(crate) tombstones: usize,
+    /// Relevé en cours (rescan sur l'index vivant) : vrai pour chaque
+    /// entrée revue ou ajoutée depuis [`Index::debut_releve`].
+    pub(crate) releve: Option<Vec<bool>>,
 }
 
 /// Compacter quand les pierres tombales dépassent un tiers des entrées
@@ -121,15 +134,41 @@ fn borne(b: u8) -> bool {
 /// même à l'indexation et à la requête, donc un trigramme à cheval sur un
 /// caractère multi-octets reste cohérent).
 fn trigrammes(folded: &str) -> Vec<[u8; 3]> {
-    let b = folded.as_bytes();
+    let mut out = Vec::new();
+    trigrammes_dans(folded.as_bytes(), &mut out);
+    out
+}
+
+/// [`trigrammes`] dans un tampon réutilisé : aucune allocation par entrée
+/// à l'indexation.
+fn trigrammes_dans(b: &[u8], out: &mut Vec<[u8; 3]>) {
+    out.clear();
     if b.len() < MIN_TRIGRAM {
-        return Vec::new();
+        return;
     }
-    let mut set = HashSet::with_capacity(b.len());
-    for w in b.windows(MIN_TRIGRAM) {
-        set.insert([w[0], w[1], w[2]]);
+    out.extend(b.windows(MIN_TRIGRAM).map(|w| [w[0], w[1], w[2]]));
+    out.sort_unstable();
+    out.dedup();
+}
+
+/// Nom replié en minuscules dans un tampon réutilisé : copie et repli ASCII
+/// sur place pour l'immense majorité des noms, `to_lowercase` (sigma final
+/// compris, comme à la requête) pour les autres.
+fn replier<'a>(nom: &str, tampon: &'a mut String) -> &'a str {
+    if nom.is_ascii() {
+        tampon.clear();
+        tampon.push_str(nom);
+        tampon.make_ascii_lowercase();
+    } else {
+        *tampon = nom.to_lowercase();
     }
-    set.into_iter().collect()
+    tampon
+}
+
+/// Trigrammes du nom (dernier composant replié) d'un chemin.
+fn trigrammes_du_chemin(path: &str, tampon: &mut String, out: &mut Vec<[u8; 3]>) {
+    let plie = replier(&dernier_composant(path), tampon);
+    trigrammes_dans(plie.as_bytes(), out);
 }
 
 impl Index {
@@ -163,16 +202,97 @@ impl Index {
             collisions: HashMap::new(),
             volumes,
             tombstones: 0,
+            releve: None,
         };
         for i in 0..n {
-            let path = idx.path(i).into_owned();
-            for t in trigrammes(&dernier_composant(&path).to_lowercase()) {
-                idx.postings.entry(t).or_default().push(i as u32);
+            // le chemin est relu dans le blob : copié seulement en cas de
+            // collision (même règle que `inscrire`)
+            let (s, e) = idx.bounds(i);
+            let h = empreinte(&idx.blob[s..e]);
+            match idx.by_path.entry(h) {
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    v.insert(i as u32);
+                }
+                std::collections::hash_map::Entry::Occupied(_) => {
+                    let path = idx.blob[s..e].to_vec().into_boxed_slice();
+                    idx.collisions.insert(path, i as u32);
+                }
             }
-            idx.inscrire(empreinte(path.as_bytes()), path.as_bytes(), i as u32);
         }
-        idx.ajuster();
+        idx.postings_exactes();
         idx
+    }
+
+    /// Construit un index complet depuis les lots d'un parcours (premier
+    /// scan, rescan sans index en mémoire). Chaque lot est recopié dans les
+    /// tableaux définitifs, réservés d'un coup, puis rendu : le volume n'est
+    /// jamais en mémoire deux fois. Un chemin déjà vu (racines imbriquées)
+    /// garde sa première entrée et prend les attributs de la dernière,
+    /// comme [`Index::push`].
+    pub fn depuis_lots(lots: Vec<Lot>, volumes: Vec<Volume>) -> Self {
+        let n: usize = lots.iter().map(Lot::len).sum();
+        let octets: usize = lots.iter().map(Lot::octets).sum();
+        let mut idx = Self {
+            blob: Vec::with_capacity(octets),
+            starts: Vec::with_capacity(n),
+            kinds: Vec::with_capacity(n),
+            sizes: Vec::with_capacity(n),
+            mtimes: Vec::with_capacity(n),
+            vols: Vec::with_capacity(n),
+            alive: Vec::with_capacity(n),
+            by_path: HashMap::with_capacity(n),
+            volumes,
+            ..Self::default()
+        };
+        for lot in lots {
+            for (path, meta) in lot.iter() {
+                let h = empreinte(path.as_bytes());
+                if let Some(i) = idx.chercher(h, path.as_bytes()) {
+                    idx.touch(i, meta);
+                    continue;
+                }
+                let i = idx.ajouter_sans_postings(path, meta);
+                idx.inscrire(h, path.as_bytes(), i);
+            }
+            // `lot` rendu ici : sa place sert aux suivants
+        }
+        idx.postings_exactes();
+        idx
+    }
+
+    /// Postings de toutes les entrées vivantes, en deux passes : compter
+    /// chaque trigramme, puis remplir des listes réservées à leur taille
+    /// exacte (ni doublement de capacité pendant la construction, ni
+    /// recopie par `shrink_to_fit` après).
+    fn postings_exactes(&mut self) {
+        let mut tampon = String::new();
+        let mut tris = Vec::new();
+        let mut comptes: HashMap<[u8; 3], u32> = HashMap::new();
+        for i in 0..self.starts.len() {
+            if !self.alive[i] {
+                continue;
+            }
+            trigrammes_du_chemin(&self.path(i), &mut tampon, &mut tris);
+            for t in &tris {
+                *comptes.entry(*t).or_default() += 1;
+            }
+        }
+        let mut postings: HashMap<[u8; 3], Vec<u32>> = HashMap::with_capacity(comptes.len());
+        for (t, c) in comptes {
+            postings.insert(t, Vec::with_capacity(c as usize));
+        }
+        for i in 0..self.starts.len() {
+            if !self.alive[i] {
+                continue;
+            }
+            trigrammes_du_chemin(&self.path(i), &mut tampon, &mut tris);
+            for t in &tris {
+                if let Some(l) = postings.get_mut(t) {
+                    l.push(i as u32);
+                }
+            }
+        }
+        self.postings = postings;
     }
 
     /// Construit un index complet depuis un scan (une entrée par fichier).
@@ -254,36 +374,133 @@ impl Index {
         self.len() == 0
     }
 
-    /// Faut-il compacter ?
+    /// Faut-il compacter ? Jamais pendant un relevé.
     pub fn needs_compaction(&self) -> bool {
-        self.tombstones > COMPACT_MIN && self.tombstones * COMPACT_RATIO > self.alive.len()
+        self.releve.is_none()
+            && self.tombstones > COMPACT_MIN
+            && self.tombstones * COMPACT_RATIO > self.alive.len()
     }
 
-    /// Compaction : reconstruit les parties vivantes.
-    pub fn compact(&mut self) {
+    /// Compaction sur place : les entrées vivantes glissent vers le début
+    /// de chaque tableau, les postings et la table des chemins sont
+    /// renumérotés. Aucun second index n'est construit à côté (MLG-498) :
+    /// seule une table de renumérotation (4 octets par entrée) s'ajoute le
+    /// temps de l'opération. Renvoie vrai si la compaction a eu lieu.
+    pub fn compact(&mut self) -> bool {
         if !self.needs_compaction() {
-            return;
+            return false;
         }
-        let mut blob = Vec::with_capacity(self.blob.len());
-        let mut starts = Vec::with_capacity(self.len());
-        let mut kinds = Vec::with_capacity(self.len());
-        let mut sizes = Vec::with_capacity(self.len());
-        let mut mtimes = Vec::with_capacity(self.len());
-        let mut vols = Vec::with_capacity(self.len());
-        for i in 0..self.starts.len() {
+        let n = self.starts.len();
+        let mut nouveau = vec![u32::MAX; n];
+        let (mut w, mut wb) = (0usize, 0usize);
+        for i in 0..n {
             if !self.alive[i] {
                 continue;
             }
+            // bornes lues avant d'écrire : les écritures ne touchent que des
+            // positions ≤ i, les bornes de i et des suivants sont intactes
             let (s, e) = self.bounds(i);
-            starts.push(blob.len() as u32);
-            blob.extend_from_slice(&self.blob[s..e]);
-            kinds.push(self.kinds[i]);
-            sizes.push(self.sizes[i]);
-            mtimes.push(self.mtimes[i]);
-            vols.push(self.vols[i]);
+            self.blob.copy_within(s..e, wb);
+            self.starts[w] = wb as u32;
+            self.kinds[w] = self.kinds[i];
+            self.sizes[w] = self.sizes[i];
+            self.mtimes[w] = self.mtimes[i];
+            self.vols[w] = self.vols[i];
+            nouveau[i] = w as u32;
+            wb += e - s;
+            w += 1;
         }
-        let volumes = std::mem::take(&mut self.volumes);
-        *self = Self::from_parts(blob, starts, kinds, sizes, mtimes, vols, volumes);
+        self.blob.truncate(wb);
+        self.starts.truncate(w);
+        self.kinds.truncate(w);
+        self.sizes.truncate(w);
+        self.mtimes.truncate(w);
+        self.vols.truncate(w);
+        self.alive.truncate(w);
+        self.alive.fill(true);
+        self.tombstones = 0;
+        // renumérotation croissante : les listes restent triées
+        self.postings.retain(|_, l| {
+            l.retain_mut(|x| {
+                let m = nouveau[*x as usize];
+                *x = m;
+                m != u32::MAX
+            });
+            if l.capacity() > 2 * l.len() + 16 {
+                l.shrink_to_fit();
+            }
+            !l.is_empty()
+        });
+        for v in self
+            .by_path
+            .values_mut()
+            .chain(self.collisions.values_mut())
+        {
+            *v = nouveau[*v as usize];
+        }
+        self.blob.shrink_to_fit();
+        self.starts.shrink_to_fit();
+        self.kinds.shrink_to_fit();
+        self.sizes.shrink_to_fit();
+        self.mtimes.shrink_to_fit();
+        self.vols.shrink_to_fit();
+        self.alive.shrink_to_fit();
+        true
+    }
+
+    /// Ouvre un relevé : rescan sur l'index vivant. Les entrées poussées
+    /// ensuite (par le parcours, ou par la veille entre-temps) sont
+    /// marquées revues ; [`Index::fin_releve`] enterre les autres. La
+    /// compaction attend la fin du relevé (elle renumérote les entrées).
+    pub fn debut_releve(&mut self) {
+        self.releve = Some(vec![false; self.starts.len()]);
+    }
+
+    /// Ferme le relevé : les entrées vivantes que ni le parcours ni la
+    /// veille n'ont revues sont retirées, les volumes remplacés par ceux du
+    /// parcours. Renvoie le nombre d'entrées retirées.
+    pub fn fin_releve(&mut self, volumes: Vec<Volume>) -> usize {
+        let Some(vus) = self.releve.take() else {
+            return 0;
+        };
+        let mut n = 0;
+        for (i, vu) in vus.into_iter().enumerate() {
+            if !vu && self.alive[i] {
+                self.enterrer(i);
+                n += 1;
+            }
+        }
+        self.volumes = volumes;
+        n
+    }
+
+    /// Un relevé est-il ouvert ?
+    pub fn en_releve(&self) -> bool {
+        self.releve.is_some()
+    }
+
+    /// Pousse toutes les entrées d'un lot ([`Index::push`]).
+    pub fn pousser_lot(&mut self, lot: &Lot) {
+        for (path, meta) in lot.iter() {
+            self.push(path, meta);
+        }
+    }
+
+    /// Ajoute l'entrée en bout de tableaux, sans postings ni table des
+    /// chemins ; renvoie son indice.
+    fn ajouter_sans_postings(&mut self, path: &str, meta: EntryMeta) -> u32 {
+        let i = self.starts.len() as u32;
+        self.starts.push(self.blob.len() as u32);
+        self.blob.extend_from_slice(path.as_bytes());
+        self.kinds.push(meta.kind);
+        self.sizes.push(meta.size);
+        self.mtimes.push(meta.mtime);
+        self.vols.push(meta.vol);
+        self.alive.push(true);
+        if let Some(vus) = &mut self.releve {
+            vus.push(true);
+        }
+        i
     }
 
     /// Ajoute une entrée (append en bout : les postings restent triés).
@@ -292,20 +509,19 @@ impl Index {
         if let Some(i) = self.chercher(h, path.as_bytes()) {
             // déjà présent : mise à jour des attributs suffit
             self.touch(i, meta);
+            if let Some(vus) = &mut self.releve {
+                vus[i as usize] = true;
+            }
             return;
         }
-        let i = self.starts.len();
-        self.starts.push(self.blob.len() as u32);
-        self.blob.extend_from_slice(path.as_bytes());
-        self.kinds.push(meta.kind);
-        self.sizes.push(meta.size);
-        self.mtimes.push(meta.mtime);
-        self.vols.push(meta.vol);
-        self.alive.push(true);
-        for t in trigrammes(&dernier_composant(path).to_lowercase()) {
-            self.postings.entry(t).or_default().push(i as u32);
+        let i = self.ajouter_sans_postings(path, meta);
+        let mut tampon = String::new();
+        let mut tris = Vec::new();
+        trigrammes_du_chemin(path, &mut tampon, &mut tris);
+        for t in tris {
+            self.postings.entry(t).or_default().push(i);
         }
-        self.inscrire(h, path.as_bytes(), i as u32);
+        self.inscrire(h, path.as_bytes(), i);
     }
 
     /// Mise à jour d'attributs sans changement de nom (taille, mtime…).
@@ -888,5 +1104,158 @@ mod tests {
         assert!(idx.search("", 10, None, None).is_empty());
         assert!(idx.search("   ", 10, None, None).is_empty());
         assert_eq!(idx.search("hyprdesk", 1, None, None).len(), 1);
+    }
+
+    fn lot_de(entrees: &[(&str, u8)]) -> Lot {
+        let mut l = Lot::default();
+        for (p, k) in entrees {
+            l.pousser(p, meta(*k));
+        }
+        l
+    }
+
+    fn chemins(idx: &Index, q: &str) -> Vec<String> {
+        let mut v: Vec<String> = idx
+            .search(q, 100, None, None)
+            .into_iter()
+            .map(|h| h.path)
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn releve_sur_place_retire_les_absents_et_garde_la_veille() {
+        let mut idx = index_exemple();
+        idx.debut_releve();
+        // le parcours revoit deux entrées (dont une modifiée) et en trouve
+        // une nouvelle
+        idx.pousser_lot(&lot_de(&[
+            ("/home/test/hyprdesk.lua", KIND_FILE),
+            ("/home/test/docs", KIND_DIR),
+            ("/home/test/nouveau-hyprdesk.txt", KIND_FILE),
+        ]));
+        // la veille crée un fichier pendant le scan : il n'est pas retiré
+        idx.push("/home/test/docs/pendant-le-scan.md", meta(KIND_FILE));
+        // pas de compaction tant que le relevé est ouvert
+        assert!(!idx.needs_compaction());
+        assert!(idx.en_releve());
+        let retirees = idx.fin_releve(vec![Volume {
+            root: "/home/test".into(),
+            fs: "btrfs".into(),
+        }]);
+        // HyprDesk.rs, lisez-moi.md et lien-linux n'ont pas été revus
+        assert_eq!(retirees, 3);
+        assert!(!idx.en_releve());
+        assert_eq!(idx.len(), 4);
+        assert_eq!(
+            chemins(&idx, "hyprdesk"),
+            ["/home/test/hyprdesk.lua", "/home/test/nouveau-hyprdesk.txt"]
+        );
+        assert_eq!(
+            chemins(&idx, "pendant"),
+            ["/home/test/docs/pendant-le-scan.md"]
+        );
+        assert!(chemins(&idx, "lisez").is_empty());
+        assert_eq!(idx.volumes()[0].fs, "btrfs");
+        // sans relevé ouvert, la fin ne retire rien
+        assert_eq!(idx.fin_releve(Vec::new()), 0);
+    }
+
+    #[test]
+    fn compaction_sur_place_renumerote_tout() {
+        let mut idx = Index::new();
+        for i in 0..300 {
+            idx.push(
+                &format!("/v/dossier{}/fichier-{i}.txt", i % 7),
+                EntryMeta {
+                    kind: KIND_FILE,
+                    size: i,
+                    mtime: i as i64,
+                    vol: 0,
+                },
+            );
+        }
+        for i in (0..300).filter(|i| i % 3 != 0) {
+            assert!(idx.remove_path(&format!("/v/dossier{}/fichier-{i}.txt", i % 7)));
+        }
+        assert!(idx.compact());
+        assert!(!idx.compact()); // plus rien à faire
+        assert_eq!(idx.len(), 100);
+        assert_eq!(idx.starts.len(), 100);
+        assert!(idx.alive.iter().all(|&a| a));
+        // postings triées, toutes vers des entrées existantes
+        for l in idx.postings.values() {
+            assert!(!l.is_empty());
+            assert!(l.windows(2).all(|w| w[0] < w[1]));
+            assert!(l.iter().all(|&i| (i as usize) < idx.starts.len()));
+        }
+        for i in (0..300).step_by(3) {
+            let p = format!("/v/dossier{}/fichier-{i}.txt", i % 7);
+            assert_eq!(idx.kind_of(&p), Some(KIND_FILE), "{p}");
+            let hits = idx.search(&format!("fichier-{i}.txt"), 5, None, None);
+            assert_eq!(hits.len(), 1, "{p}");
+            assert_eq!((hits[0].path.as_str(), hits[0].size), (p.as_str(), i));
+        }
+        assert_eq!(idx.kind_of("/v/dossier1/fichier-1.txt"), None);
+        // l'index compacté reste vivant : ajout, retrait
+        idx.push("/v/apres.txt", meta(KIND_FILE));
+        assert_eq!(idx.search("apres", 5, None, None).len(), 1);
+        assert!(idx.remove_path("/v/dossier0/fichier-0.txt"));
+    }
+
+    #[test]
+    fn depuis_lots_comme_par_ajouts() {
+        let entrees = [
+            ("/home/test/hyprdesk.lua", KIND_FILE),
+            ("/home/test/HyprDesk.rs", KIND_FILE),
+            ("/home/test/docs", KIND_DIR),
+            ("/home/test/docs/lisez-moi.md", KIND_FILE),
+            ("/home/test/Ωmega-ΣΑΣ.txt", KIND_FILE),
+        ];
+        let volumes = vec![Volume {
+            root: "/home/test".into(),
+            fs: "ext4".into(),
+        }];
+        let lots = vec![
+            lot_de(&entrees[..2]),
+            lot_de(&entrees[2..]),
+            // racines imbriquées : la même entrée revue, pas de doublon
+            lot_de(&entrees[..1]),
+        ];
+        let idx = Index::depuis_lots(lots, volumes.clone());
+        let reference = Index::build(
+            entrees.iter().map(|(p, k)| (p.to_string(), meta(*k))),
+            volumes,
+        );
+        assert_eq!(idx.len(), 5);
+        for q in ["hyprdesk", "lisez", "docs", "σασ", "ΣΑΣ", "ΩMEGA", "md"] {
+            assert_eq!(chemins(&idx, q), chemins(&reference, q), "{q}");
+        }
+        // « ΣΑΣ.txt » se replie en « σασ.txt » (le point est ignorable, suivi
+        // d'une lettre : pas de sigma final)
+        assert_eq!(chemins(&idx, "σασ").len(), 1);
+    }
+
+    #[test]
+    fn postings_a_taille_exacte_apres_chargement() {
+        let src = index_exemple();
+        let n = src.starts.len();
+        let (s, e) = (src.blob.clone(), src.starts.clone());
+        let idx = Index::from_parts(
+            s,
+            e,
+            src.kinds.clone(),
+            src.sizes.clone(),
+            src.mtimes.clone(),
+            src.vols.clone(),
+            src.volumes.clone(),
+        );
+        assert_eq!(idx.len(), n);
+        for (t, l) in &idx.postings {
+            assert_eq!(l.capacity(), l.len(), "{t:?}");
+            assert_eq!(Some(l), src.postings.get(t));
+        }
+        assert_eq!(idx.postings.len(), src.postings.len());
     }
 }
