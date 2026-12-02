@@ -42,6 +42,22 @@ pub fn wakes(base: &mut Option<(f32, bool)>, now: Option<(f32, bool)>) -> bool {
     }
 }
 
+/// Volume lisible dans le journal : « 60 % », « 60 % muet », « ? ».
+fn volume_text(v: Option<(f32, bool)>) -> String {
+    match v {
+        Some((v, coupe)) => format!(
+            "{:.0} %{}",
+            v * 100.0,
+            if coupe {
+                format!(" {}", crate::tr!("muet"))
+            } else {
+                String::new()
+            }
+        ),
+        None => "?".into(),
+    }
+}
+
 impl App {
     pub(super) fn screens_off(&mut self) -> Task<Msg> {
         // Suivi par PipeWire déjà en cours : le volume connu est le bon ;
@@ -53,6 +69,10 @@ impl App {
         } else {
             Task::perform(bar::read_volume(), Msg::VolumeValue)
         };
+        tracing::info!(
+            "{}",
+            crate::tr!("veille des écrans : écrans éteints à la main")
+        );
         Task::batch([read, dpms("disable")])
     }
 
@@ -61,9 +81,20 @@ impl App {
         let Some(base) = self.screens_off.as_mut() else {
             return Task::none();
         };
+        let avant = *base;
         if !self.cfg.general.idle.wake_volume || !wakes(base, v) {
             return Task::none();
         }
+        // Rallumage tracé : un changement de sortie par défaut (casque éteint)
+        // change aussi le volume relu (MLG-493).
+        tracing::info!(
+            "{}",
+            crate::tr!(
+                "veille des écrans : volume {avant} → {apres}, écrans rallumés",
+                avant = volume_text(avant),
+                apres = volume_text(v)
+            )
+        );
         self.screens_off = None;
         dpms("enable")
     }

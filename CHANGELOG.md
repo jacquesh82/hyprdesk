@@ -8,6 +8,23 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **Screens off: the screens no longer turn themselves back on** — Hyprland
+  sends a "resumed" to every idle rule that honours inhibitors whenever the
+  focus changes or a window opens or closes; the screen saver handing the
+  focus back as the screens went off was enough, every 25 minutes all night.
+  Turning the screens off no longer turns them back on: a sister rule with
+  the same delay, which ignores inhibitors, wakes them on real input only.
+  The screen saver no longer starts when every screen is already off
+  (Panorama → Screens off, `hyprdesk idle screens-on`), and a volume change
+  that wakes the screens is logged with the volume before and after
+  (MLG-493).
+- **Tests no longer rewrite the session's hypridle configuration** — a test
+  applying Settings wrote its own test binary as `lock_cmd` (MLG-494).
+- **Dim on a desktop without a backlight** — `brightnessctl` dimmed the
+  network LED; dimming now targets the backlight only (MLG-495).
+
 ## [0.3.2] - 2026-12-01
 
 Settings fills in six more panes: Printers & Scanners (CUPS, driverless IPP

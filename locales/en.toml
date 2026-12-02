@@ -7023,3 +7023,5 @@
 "{CTX} : idle_screensaver_scene « {s} » invalide (identifiant de scène : minuscules, chiffres, tirets)" = "{CTX}: invalid idle_screensaver_scene “{s}” (scene id: lowercase letters, digits, hyphens)"
 "Économiseur d'écran : jamais (Réglages → Économiseur d'écran)." = "Screen saver: never (Settings → Screen Saver)."
 "Économiseur d'écran après {n} min, scène « {s} » (Réglages → Économiseur d'écran)." = "Screen saver after {n} min, scene “{s}” (Settings → Screen Saver)."
+"veille des écrans : volume {avant} → {apres}, écrans rallumés" = "screens off: volume {avant} → {apres}, screens turned back on"
+"veille des écrans : écrans éteints à la main" = "screens off: screens turned off by hand"

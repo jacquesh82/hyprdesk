@@ -1534,8 +1534,17 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
+        // Un écran est-il allumé ? L'économiseur ne démarre pas sur des
+        // écrans éteints à la main (MLG-493) : sortie 0 si oui, 1 sinon.
+        "idle" if args.get(1).map(String::as_str) == Some("screens-on") => {
+            if hyprdesk::idle::screens_on() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
         "idle" => {
-            eprintln!("hyprdesk idle video-playing");
+            eprintln!("hyprdesk idle video-playing|screens-on");
             ExitCode::from(2)
         }
         // Demande à LYRA (plugins : « régler ce conflit »), affichée aussitôt.

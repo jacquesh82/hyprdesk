@@ -87,10 +87,15 @@ Quand hyprdesk gère la veille (`idle_manage`), il les porte dans la
 configuration de hypridle qu'il écrit : un déclencheur lance
 `hyprdesk-screensaver run <scène>` au délai, `stop` à la reprise ; le
 verrouillage (`lock_cmd`, donc aussi avant une mise en veille) et
-l'extinction des écrans l'arrêtent d'abord. Un délai égal ou supérieur à
-celui du verrouillage ne produit rien (le volet le signale), comme un
-binaire absent. Une vidéo qui joue retient l'économiseur comme les autres
-étapes. Verrouillage → Veille rappelle le délai et la scène.
+l'extinction des écrans l'arrêtent d'abord. Il ne démarre pas quand tous
+les écrans sont déjà éteints (Panorama → Veille des écrans,
+`hyprdesk idle screens-on`). Les écrans éteints par hypridle se rallument
+par une règle sœur qui ignore les inhibiteurs : Hyprland envoie une
+« reprise » aux règles qui les respectent à chaque changement de focus
+(l'économiseur qui rend la main en est un), pas à celle-là. Un délai égal
+ou supérieur à celui du verrouillage ne produit rien (le volet le signale),
+comme un binaire absent. Une vidéo qui joue retient l'économiseur comme les
+autres étapes. Verrouillage → Veille rappelle le délai et la scène.
 
 Avec un hypridle géré à la main (`idle_manage = off`), le même listener
 s'écrit soi-même :

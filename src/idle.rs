@@ -72,20 +72,32 @@ pub fn screensaver_late(c: &IdleCfg) -> bool {
 /// `video` : la retenue « une vidéo joue » pour les étapes de veille
 /// (`idle_video::condition`), `video_lock` : la même pour le verrou
 /// (aucune quand la politique du poste impose le verrouillage) ; `saver` :
-/// le binaire `hyprdesk-screensaver` (chemin cité), s'il est installé.
+/// le binaire `hyprdesk-screensaver` (chemin cité), s'il est installé, et
+/// la commande qui dit si un écran est allumé (`hyprdesk idle screens-on`).
 ///
-/// L'économiseur (MLG-490) démarre à son délai s'il précède le verrou, et
+/// L'économiseur (MLG-490) démarre à son délai s'il précède le verrou et
+/// qu'un écran est allumé (pas sur des écrans éteints à la main, MLG-493), et
 /// s'arrête à la reprise ; le verrouillage (`lock_cmd`, donc aussi avant une
 /// mise en veille) et l'extinction des écrans l'arrêtent d'abord : il ne
 /// tourne ni sous le verrou ni sur des écrans éteints.
+///
+/// Écrans rallumés par une règle sœur de l'extinction, même délai, qui
+/// ignore les inhibiteurs (MLG-493) : Hyprland lui annonce la reprise sur
+/// une vraie saisie seulement. Les règles qui obéissent aux inhibiteurs
+/// reçoivent aussi une « reprise » à chaque changement de focus, fenêtre
+/// ouverte ou fermée, plein écran (`recheckIdleInhibitorStatus` puis
+/// `setInhibit`, Hyprland 0.57) : l'économiseur qui rend le focus, une
+/// fenêtre qui s'ouvre la nuit rallumaient les écrans. L'extinction, elle,
+/// reste retenue par les inhibiteurs et la vidéo.
 pub fn conf(
     c: &IdleCfg,
     lock: &str,
     video: Option<&str>,
     video_lock: Option<&str>,
-    saver: Option<&str>,
+    saver: Option<(&str, &str)>,
 ) -> String {
     let saver = saver.filter(|_| c.screensaver > 0 && !screensaver_late(c));
+    let (saver, screens_on) = (saver.map(|(b, _)| b), saver.map(|(_, on)| on));
     let stop = saver.map(|b| format!("{b} stop; ")).unwrap_or_default();
     let mut out = format!(
         "# Généré par hyprdesk (Réglages → Verrouillage → Veille) : ne pas éditer.\n\
@@ -99,46 +111,71 @@ pub fn conf(
          }}\n",
         on = dpms("enable"),
     );
-    let mut listener =
-        |retien: Option<&str>, timeout: u32, on_timeout: String, on_resume: Option<String>| {
-            if timeout == 0 {
-                return;
-            }
-            out.push_str(&format!("\nlistener {{\n    timeout = {timeout}\n"));
-            if let Some(condition) = retien {
-                out.push_str(&format!(
-                    "    condition_cmd = {condition}\n    condition_retry = {REPRISE}\n"
-                ));
-            }
-            out.push_str(&format!("    on-timeout = {on_timeout}\n"));
-            if let Some(r) = on_resume {
-                out.push_str(&format!("    on-resume = {r}\n"));
-            }
-            out.push_str("}\n");
-        };
-    // Assombrir : luminosité de l'écran réduite (brightnessctl), puis rendue.
-    listener(
+    // `retien` : la retenue vidéo (`condition_cmd`) ; `input` : la règle
+    // ignore les inhibiteurs (notification « input » de Hyprland).
+    let mut rule = |retien: Option<&str>,
+                    input: bool,
+                    timeout: u32,
+                    on_timeout: String,
+                    on_resume: Option<String>| {
+        if timeout == 0 {
+            return;
+        }
+        out.push_str(&format!("\nlistener {{\n    timeout = {timeout}\n"));
+        if input {
+            out.push_str("    ignore_inhibit = true\n");
+        }
+        if let Some(condition) = retien {
+            out.push_str(&format!(
+                "    condition_cmd = {condition}\n    condition_retry = {REPRISE}\n"
+            ));
+        }
+        out.push_str(&format!("    on-timeout = {on_timeout}\n"));
+        if let Some(r) = on_resume {
+            out.push_str(&format!("    on-resume = {r}\n"));
+        }
+        out.push_str("}\n");
+    };
+    // Assombrir : rétroéclairage de l'écran réduit (brightnessctl), puis
+    // rendu ; sans rétroéclairage (poste fixe), rien — pas la première LED
+    // venue (MLG-495).
+    rule(
         video,
+        false,
         c.dim,
-        "brightnessctl -s set 10%".into(),
-        Some("brightnessctl -r".into()),
+        "brightnessctl -c backlight -s set 10%".into(),
+        Some("brightnessctl -c backlight -r".into()),
     );
-    if let Some(b) = saver {
-        listener(
+    if let (Some(b), Some(on)) = (saver, screens_on) {
+        rule(
             video,
+            false,
             c.screensaver,
-            format!("{b} run {}", crate::launch::sh_quote(&c.screensaver_scene)),
+            format!(
+                "{on} && {b} run {}",
+                crate::launch::sh_quote(&c.screensaver_scene)
+            ),
             Some(format!("{b} stop")),
         );
     }
-    listener(video_lock, c.lock, "loginctl lock-session".into(), None);
-    listener(
+    rule(
+        video_lock,
+        false,
+        c.lock,
+        "loginctl lock-session".into(),
+        None,
+    );
+    // Éteindre, retenu comme les autres étapes ; rallumer, à la seule
+    // reprise réelle : règle sœur sans retenue, même délai (MLG-493).
+    rule(
         video,
+        false,
         c.dpms,
         format!("{stop}{}", dpms("disable")),
-        Some(dpms("enable")),
+        None,
     );
-    listener(video, c.suspend, "systemctl suspend".into(), None);
+    rule(None, true, c.dpms, "true".into(), Some(dpms("enable")));
+    rule(video, false, c.suspend, "systemctl suspend".into(), None);
     out
 }
 
@@ -176,6 +213,11 @@ fn component_at(path: &std::path::Path) -> Option<ComponentDef> {
 /// relancé par `session::sync` quand sa définition change ; un changement de
 /// délais seul change le fichier, d'où le `restart` explicite de l'appelant.
 pub fn write(c: &IdleCfg) -> std::io::Result<()> {
+    // Les tests passent par `install_config` : ils réécrivaient le fichier
+    // de la session avec leur propre binaire en `lock_cmd` (MLG-494).
+    if cfg!(test) {
+        return Ok(());
+    }
     let c = effective(c);
     if !c.manage {
         return Ok(());
@@ -192,10 +234,35 @@ pub fn write(c: &IdleCfg) -> std::io::Result<()> {
     // Économiseur d'écran : le binaire autonome posé à côté (MLG-490).
     let saver = crate::companion::path(crate::companion::SCREENSAVER)
         .map(|p| crate::launch::sh_quote(&p.display().to_string()));
+    let screens_on = screens_on_command();
     std::fs::write(
         path,
-        conf(&c, &lock, video.as_deref(), video_lock, saver.as_deref()),
+        conf(
+            &c,
+            &lock,
+            video.as_deref(),
+            video_lock,
+            saver.as_deref().map(|b| (b, screens_on.as_str())),
+        ),
     )
+}
+
+/// `hyprdesk idle screens-on` avec l'exécutable courant : sortie 0 si un
+/// écran au moins est allumé (MLG-493).
+fn screens_on_command() -> String {
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "hyprdesk".into());
+    format!("{} idle screens-on", crate::launch::sh_quote(&exe))
+}
+
+/// Un écran au moins est-il allumé ? Sans réponse de Hyprland : oui (rien
+/// n'est retenu sur un doute).
+pub fn screens_on() -> bool {
+    match crate::hypr::monitors() {
+        Ok(m) if !m.is_empty() => m.iter().any(|m| !m.dpms_off),
+        _ => true,
+    }
 }
 
 /// `foreign_hypridle`, relevé récent (l'écran Réglages se redessine souvent).
@@ -288,9 +355,11 @@ mod tests {
             ..Default::default()
         };
         let b = "'/opt/hd bin/hyprdesk-screensaver'";
-        let s = conf(&c, "'lock'", None, None, Some(b));
+        let on = "'/opt/hd bin/hyprdesk' idle screens-on";
+        let s = conf(&c, "'lock'", None, None, Some((b, on)));
+        // Pas sur des écrans éteints à la main (MLG-493).
         assert!(s.contains(&format!(
-            "timeout = 120\n    on-timeout = {b} run 'nuit-orange'\n    on-resume = {b} stop\n"
+            "timeout = 120\n    on-timeout = {on} && {b} run 'nuit-orange'\n    on-resume = {b} stop\n"
         )));
         // Arrêté avant le verrou (lock_cmd : aussi avant une mise en veille)
         // et avant l'extinction des écrans.
@@ -299,7 +368,7 @@ mod tests {
             "on-timeout = {b} stop; hyprctl dispatch 'hl.dsp.dpms({{ action = \"disable\" }})'"
         )));
         // Retenu par une vidéo comme les autres étapes.
-        let v = conf(&c, "'lock'", Some("! vid"), None, Some(b));
+        let v = conf(&c, "'lock'", Some("! vid"), None, Some((b, on)));
         assert!(v.contains("timeout = 120\n    condition_cmd = ! vid\n"));
         // Binaire absent, délai nul ou verrou d'abord : aucune trace.
         for (cfg, saver) in [
@@ -309,14 +378,14 @@ mod tests {
                     screensaver: 0,
                     ..c.clone()
                 },
-                Some(b),
+                Some((b, on)),
             ),
             (
                 IdleCfg {
                     screensaver: 300,
                     ..c.clone()
                 },
-                Some(b),
+                Some((b, on)),
             ),
         ] {
             let s = conf(&cfg, "'lock'", None, None, saver);
@@ -332,7 +401,13 @@ mod tests {
             ..c.clone()
         }));
         // Sans verrou du tout, l'économiseur garde sa place.
-        let s = conf(&IdleCfg { lock: 0, ..c }, "'lock'", None, None, Some(b));
+        let s = conf(
+            &IdleCfg { lock: 0, ..c },
+            "'lock'",
+            None,
+            None,
+            Some((b, on)),
+        );
         assert!(s.contains("run 'nuit-orange'"));
     }
 
@@ -361,7 +436,8 @@ mod tests {
         assert!(s.contains(
             r#"after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })'"#
         ));
-        assert_eq!(s.matches("listener {").count(), 3, "veille coupée : {s}");
+        // Assombrir, verrouiller, éteindre, rallumer ; veille coupée.
+        assert_eq!(s.matches("listener {").count(), 4, "{s}");
         // Une vidéo qui joue reporte chaque étape (verrou compris, la
         // politique ne parlant pas ici), et la reprend à sa fin.
         assert_eq!(
@@ -372,15 +448,24 @@ mod tests {
         assert_eq!(s.matches("condition_retry = 5").count(), 3);
         assert!(s.contains(&format!(
             "timeout = 240\n    condition_cmd = {video}\n    condition_retry = 5\n    \
-             on-timeout = brightnessctl -s set 10%"
+             on-timeout = brightnessctl -c backlight -s set 10%"
         )));
         assert!(s.contains(&format!(
             "timeout = 300\n    condition_cmd = {video}\n    condition_retry = 5\n    \
              on-timeout = loginctl lock-session"
         )));
-        assert!(
-            s.contains(r#"on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = "disable" })'"#)
-        );
+        // L'extinction, retenue par la vidéo, ne rallume pas : un
+        // changement de focus lui vaut une « reprise » (MLG-493).
+        assert!(s.contains(&format!(
+            "timeout = 360\n    condition_cmd = {video}\n    condition_retry = 5\n    \
+             on-timeout = hyprctl dispatch 'hl.dsp.dpms({{ action = \"disable\" }})'\n}}\n"
+        )));
+        // La règle sœur rallume, sur une vraie saisie seulement.
+        assert!(s.contains(
+            "timeout = 360\n    ignore_inhibit = true\n    on-timeout = true\n    \
+             on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n"
+        ));
+        assert_eq!(s.matches("on-resume = hyprctl").count(), 1, "{s}");
         assert!(!s.contains("systemctl suspend"));
         let all = conf(
             &IdleCfg {
