@@ -26,7 +26,13 @@ s'ouvre en quelques dizaines de millisecondes, sans recharger les polices.
 Les onglets tiennent lieu de barre de titre : glisser un onglet le déplace,
 le tirer hors de la barre le détache dans une nouvelle fenêtre, clic du milieu
 le ferme, clic droit ouvre son menu (déplacer, détacher, envoyer dans une autre
-fenêtre). Un point signale une activité dans un onglet caché ; un point rouge,
+fenêtre). Tiré sur une autre fenêtre HyprTerm, il s'y range : près d'un bord
+d'un panneau, il partage ce panneau de ce côté (gauche, droite, haut, bas) avec
+tous ses panneaux à lui ; au milieu d'un panneau ou dans la barre, il devient un
+onglet. La fenêtre visée montre la place qu'il prendra ; ses programmes
+continuent, et la fenêtre qu'il quitte se ferme si elle reste vide. Sous
+Wayland la fenêtre d'origine garde le pointeur pendant le glisser : la fenêtre
+visée est trouvée par l'IPC de Hyprland, et sans lui l'onglet est détaché. Un point signale une activité dans un onglet caché ; un point rouge,
 une sonnerie. Le vide de la barre déplace la fenêtre, un double clic l'agrandit.
 
 Un onglet se partage en panneaux (à la kitty) : séparations déplaçables à la

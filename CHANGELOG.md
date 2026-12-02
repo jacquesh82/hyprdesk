@@ -8,6 +8,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **HyprTerm: drop a tab on another window to split it** — a tab dragged out
+  of its bar and over another HyprTerm window docks there: near a pane's edge
+  it splits that pane on that side (left, right, top, bottom), bringing all
+  its own panes along; in the middle of a pane or in the bar it becomes a
+  tab. The target window shows where it will go, the programs keep running,
+  and the window it leaves closes when empty. Wayland keeps the pointer in
+  the source window during the drag, so the target is found through
+  Hyprland's IPC; without it the tab is detached as before (MLG-496).
+
 ### Fixed
 
 - **Screens off: the screens no longer turn themselves back on** — Hyprland

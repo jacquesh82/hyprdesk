@@ -3,6 +3,7 @@
 //! la carte « Fermer quand même ? ».
 
 use crate::app::{App, BAR_HEIGHT, Chrome, Closing, Menu, Message, PANE_SPACING, Win};
+use crate::dock::{self, Drop};
 use crate::shortcuts::{self, Action};
 use hyprdesk_i18n::tr;
 use hyprterm_view::TerminalView;
@@ -42,6 +43,12 @@ pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
         None => Space::new().width(Length::Fill).height(Length::Fill).into(),
     };
     let mut layers = vec![body];
+    if let Some(drop) = win.dropping
+        && let Some(tab) = win.tab()
+        && let Some(r) = dock::preview(drop, &dock::regions(&tab.panes, win.body(), PANE_SPACING))
+    {
+        layers.push(drop_preview(c, drop, r));
+    }
     if let Some(m) = &win.menu {
         layers.push(
             mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
@@ -70,7 +77,28 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
     let c = app.chrome;
     let w = tab_width(win);
     let mut bar = row![].height(BAR_HEIGHT).align_y(Alignment::Center);
+    // Un onglet d'une autre fenêtre irait à cette place de la barre.
+    let insert = match win.dropping {
+        Some(Drop::Tab(k)) => Some(k),
+        Some(Drop::Center(_)) => Some(win.active + 1),
+        _ => None,
+    };
+    let marker = move || {
+        container(Space::new().width(3).height(BAR_HEIGHT - 12.0)).style(move |_| {
+            container::Style {
+                background: Some(c.accent.into()),
+                border: Border {
+                    radius: 2.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        })
+    };
     for (i, tab) in win.tabs.iter().enumerate() {
+        if insert == Some(i) {
+            bar = bar.push(marker());
+        }
         let active = i == win.active;
         let label = tab
             .focused_term()
@@ -137,6 +165,9 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
                 .on_middle_press(Message::CloseTabAt(id, i))
                 .on_right_press(Message::TabMenu(id, i)),
         );
+    }
+    if insert.is_some_and(|k| k >= win.tabs.len()) {
+        bar = bar.push(marker());
     }
     let icon = |s: &'static str, m: Message| {
         button(
@@ -232,6 +263,40 @@ fn panes<'a>(
             ..Default::default()
         })
         .into()
+}
+
+/// Où irait l'onglet relâché ici : la moitié du panneau qu'il prendrait,
+/// ou le panneau entier s'il s'ajoute en onglet.
+fn drop_preview<'a>(c: Chrome, drop: Drop, r: iced::Rectangle) -> Element<'a, Message> {
+    let label = container(text(tr(drop.label())).size(13).color(c.accent_fg))
+        .padding(Padding::from([5, 12]))
+        .style(move |_| container::Style {
+            background: Some(c.accent.into()),
+            border: Border {
+                radius: 6.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    let zone = container(label)
+        .center_x(r.width)
+        .center_y(r.height)
+        .style(move |_| container::Style {
+            background: Some(
+                Color {
+                    a: 0.22,
+                    ..c.accent
+                }
+                .into(),
+            ),
+            border: Border {
+                color: c.accent,
+                width: 2.0,
+                radius: 6.0.into(),
+            },
+            ..Default::default()
+        });
+    pin(zone).x(r.x).y(r.y).into()
 }
 
 enum Item {

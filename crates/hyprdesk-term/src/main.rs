@@ -4,7 +4,9 @@
 
 mod app;
 mod cli;
+mod dock;
 mod env;
+mod hypr;
 mod ipc;
 mod shortcuts;
 mod term;
