@@ -34,6 +34,12 @@ and this project adheres to
   New setting `index.storage` (`auto` by default, `ram`, `disk`), also in
   Settings → Files index → Storage, where the status line says which one is
   in use (MLG-501).
+- **Storage → Cleanup: “Clean all…”** — next to “Reload”, one button cleans
+  everything the tab offers in a row (trash, thumbnails, caches, package
+  cache and journals, coding agents' leftovers, whole build areas), leaving
+  out items whose cleanup is blocked; one failure does not stop the others
+  and the report names them. Confirmed by a second click like every gesture
+  that deletes (MLG-502).
 
 ### Changed
 

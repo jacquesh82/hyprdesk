@@ -70,12 +70,67 @@ pub enum Geste {
     /// Un sous-dossier de l'occupation, mis à la corbeille.
     Corbeille(PathBuf),
     Nettoyer(Genre),
+    /// Tout le ménage proposé (« Tout nettoyer ») : les éléments et zones
+    /// affichés au moment du clic, l'un après l'autre.
+    ToutNettoyer(Vec<Genre>),
 }
 
 impl Geste {
     /// Le geste efface : un second clic le confirme.
     fn à_confirmer(&self) -> bool {
-        matches!(self, Geste::Corbeille(_) | Geste::Nettoyer(_))
+        matches!(
+            self,
+            Geste::Corbeille(_) | Geste::Nettoyer(_) | Geste::ToutNettoyer(_)
+        )
+    }
+}
+
+/// Tout ce que le ménage propose : éléments du relevé et zones de
+/// compilation entières, sans ceux dont le geste est empêché (dépôt Git,
+/// outil absent, zone en service…).
+fn tout_le_ménage(r: &Relevé, zones: Option<&Zones>) -> Vec<Genre> {
+    let mut v: Vec<Genre> = r
+        .éléments
+        .iter()
+        .filter(|e| e.empêché.is_none())
+        .map(|e| e.genre.clone())
+        .collect();
+    if let Some(z) = zones {
+        v.extend(
+            z.zones
+                .iter()
+                .filter(|z| z.empêché.is_none())
+                .map(|z| Genre::Zone {
+                    chemin: z.chemin.clone(),
+                    debug_seul: false,
+                }),
+        );
+    }
+    v
+}
+
+/// Nettoie chaque élément à la suite ; un échec n'arrête pas les autres.
+fn nettoyer_tout(genres: &[Genre]) -> Result<String, String> {
+    let mut faits = 0usize;
+    let mut échecs: Vec<String> = Vec::new();
+    for g in genres {
+        match menage::nettoyer(g) {
+            Ok(_) => faits += 1,
+            Err(e) => échecs.push(e),
+        }
+    }
+    if échecs.is_empty() {
+        Ok(crate::tr!(
+            "Ménage fait : {n} élément(s) nettoyé(s).",
+            n = faits
+        ))
+    } else {
+        Err(crate::tr!(
+            "Ménage : {n} élément(s) nettoyé(s), {e} échec(s) — {m}",
+            n = faits,
+            e = échecs.len(),
+            m = échecs.join(" ; ")
+        ))
     }
 }
 
@@ -219,6 +274,7 @@ fn faire(g: Geste, disques: Option<Vec<Disque>>) -> Task<UiMsg> {
                     .to_string()
                 }),
                 Geste::Nettoyer(genre) => menage::nettoyer(genre),
+                Geste::ToutNettoyer(genres) => nettoyer_tout(genres),
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
@@ -605,6 +661,10 @@ impl App {
                         // leur chiffre daté
                         let zone = matches!(genre, Genre::Zone { .. });
                         t.extend(relever_tout(s, true, zone));
+                        t.push(lire_disques());
+                    }
+                    Geste::ToutNettoyer(_) => {
+                        t.extend(relever_tout(s, true, true));
                         t.push(lire_disques());
                     }
                 }
@@ -1254,7 +1314,25 @@ impl App {
                             .color(ink.dim),
                     )
                 } else {
-                    self.storage_bouton("Relire", Some(wrap(Msg::RelireMénage)))
+                    let tout = tout_le_ménage(r, s.zones.as_ref());
+                    let mut boutons = row![].spacing(6).align_y(Alignment::Center);
+                    if tout.is_empty() {
+                        boutons = boutons.push(self.storage_bouton("Tout nettoyer…", None));
+                    } else {
+                        boutons = boutons.push(self.storage_geste(
+                            s,
+                            "Tout nettoyer…",
+                            Geste::ToutNettoyer(tout),
+                        ));
+                    }
+                    // pendant la confirmation, « Relire » changerait la
+                    // liste à nettoyer
+                    let relire = (s.en_cours.is_none()
+                        && !matches!(s.confirmer, Some(Geste::ToutNettoyer(_))))
+                    .then(|| wrap(Msg::RelireMénage));
+                    boutons
+                        .push(self.storage_bouton("Relire", relire))
+                        .into()
                 },
             ]
             .spacing(10)
