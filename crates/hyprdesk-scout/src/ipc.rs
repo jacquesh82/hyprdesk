@@ -57,6 +57,13 @@ enum Wire {
     Trash,
     Settings,
     Plugins,
+    Drop {
+        paths: Vec<Vec<u8>>,
+        window: Option<String>,
+        copy: bool,
+        #[serde(rename = "move")]
+        cut: bool,
+    },
 }
 
 impl Wire {
@@ -84,6 +91,16 @@ impl Wire {
             Request::Trash => Self::Trash,
             Request::Settings => Self::Settings,
             Request::Plugins => Self::Plugins,
+            Request::Drop {
+                paths,
+                window,
+                keys,
+            } => Self::Drop {
+                paths: paths.iter().map(|p| encode_path(p)).collect(),
+                window: window.clone(),
+                copy: keys.ctrl,
+                cut: keys.shift,
+            },
         }
     }
 
@@ -117,6 +134,22 @@ impl Wire {
             Self::Trash => Some(Request::Trash),
             Self::Settings => Some(Request::Settings),
             Self::Plugins => Some(Request::Plugins),
+            Self::Drop {
+                paths,
+                window,
+                copy,
+                cut,
+            } if paths.len() <= 1024 && window.as_ref().is_none_or(|w| w.len() <= 4096) => {
+                Some(Request::Drop {
+                    paths: paths.into_iter().map(path).collect::<Option<_>>()?,
+                    window,
+                    keys: hyprdesk_files::transfer::Keys {
+                        ctrl: copy,
+                        shift: cut,
+                    },
+                })
+            }
+            Self::Drop { .. } => None,
         }
     }
 }

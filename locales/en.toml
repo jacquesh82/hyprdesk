@@ -662,6 +662,7 @@
 "hyprland.lua" = "hyprland.lua"
 "IA" = "AI"
 "icône déposée : {path}" = "icon dropped: {path}"
+"dépôt dans HyprFiles : {e}" = "drop into HyprFiles: {e}"
 "Icônes" = "Icons"
 "Identifier" = "Identify"
 "Image" = "Image"

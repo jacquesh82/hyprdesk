@@ -247,3 +247,62 @@ fn live_clipboard_round_trip() {
     assert_eq!(clipboard::read().unwrap(), None);
     assert_eq!(clipboard::offers_files(), Some(false));
 }
+
+#[test]
+fn bridge_query_round_trip() {
+    use crate::bridge;
+    let paths = vec![PathBuf::from("/home/u/a b.txt"), PathBuf::from("/x")];
+    let copy = transfer::Keys {
+        ctrl: true,
+        shift: false,
+    };
+    let line = bridge::query_line(&paths, copy).unwrap();
+    assert!(line.starts_with("drop-query copy file:///home/u/a%20b.txt "));
+    let rest = line.strip_prefix("drop-query ").unwrap();
+    assert_eq!(bridge::parse_query(rest), Some((copy, paths)));
+    assert_eq!(bridge::parse_query("auto"), None);
+    assert_eq!(bridge::parse_query("jump file:///a"), None);
+    assert_eq!(bridge::parse_query("auto https://x"), None);
+    assert_eq!(bridge::query_line(&[PathBuf::from("rel")], copy), None);
+}
+
+#[test]
+fn bridge_reply_round_trip() {
+    use crate::bridge::{self, DeskTarget};
+    for target in [
+        DeskTarget::Folder(PathBuf::from("/home/u/Bureau")),
+        DeskTarget::Trash,
+        DeskTarget::Taken,
+    ] {
+        let line = bridge::reply_line(Some(&target));
+        assert_eq!(bridge::parse_reply(&format!("{line}\n")), Some(target));
+    }
+    assert_eq!(bridge::reply_line(None), "none");
+    assert_eq!(bridge::parse_reply("none"), None);
+    assert_eq!(bridge::parse_reply("démon occupé"), None);
+}
+
+#[test]
+fn bridge_drop_args() {
+    use crate::bridge;
+    let args = bridge::drop_args(
+        &[PathBuf::from("/a")],
+        transfer::Keys {
+            ctrl: false,
+            shift: true,
+        },
+        Some("Documents · HyprFiles"),
+    );
+    let args: Vec<String> = args.into_iter().map(|a| a.into_string().unwrap()).collect();
+    assert_eq!(
+        args,
+        [
+            "drop",
+            "--move",
+            "--window",
+            "Documents · HyprFiles",
+            "--",
+            "/a"
+        ]
+    );
+}

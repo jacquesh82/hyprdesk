@@ -232,7 +232,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::ui) mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -246,7 +246,7 @@ mod tests {
     /// Bureau relevé de 1280×720, sans zone réservée, et ses icônes aux
     /// cases données. Grille par défaut : cases de 96, pas de 112, marge
     /// de 32.
-    fn desk(cells: &[(u16, u16)]) -> (App, Id) {
+    pub(in crate::ui) fn desk(cells: &[(u16, u16)]) -> (App, Id) {
         // Un écran par essai : la disposition enregistrée par l'un (dossier
         // d'état commun au processus) ne doit pas placer les icônes d'un autre.
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -292,7 +292,7 @@ mod tests {
     }
 
     /// Centre de la case (c, r), en coordonnées de la surface.
-    fn center(c: u16, r: u16) -> Point {
+    pub(in crate::ui) fn center(c: u16, r: u16) -> Point {
         Point::new(80.0 + 112.0 * c as f32, 80.0 + 112.0 * r as f32)
     }
 
@@ -368,6 +368,17 @@ mod tests {
         assert_eq!(picked(&app, win), vec![0, 2]);
     }
 
+    /// Réponse de Hyprland après un lâcher : aucune fenêtre sous le pointeur.
+    fn lacher(app: &mut App, win: Id, at: Point) {
+        let _ = app.update_inner(Msg::IconDropAt {
+            win,
+            icon: 0,
+            at,
+            window: None,
+            keys: Default::default(),
+        });
+    }
+
     #[test]
     fn glisser_la_selection_garde_les_ecarts() {
         // 0 et 1 l'une sous l'autre, 2 resté en place en (3, 1).
@@ -378,6 +389,9 @@ mod tests {
         let _ = app.update_inner(Msg::IconPress(win, 0));
         let _ = app.update_inner(Msg::Cursor(win, center(3, 0)));
         let _ = app.update_inner(Msg::Released);
+        // Icônes de fichiers : Hyprland est d'abord interrogé (une fenêtre
+        // HyprFiles sous le pointeur ?, MLG-515) ; ici, aucune fenêtre.
+        lacher(&mut app, win, center(3, 0));
         assert_eq!(cell_of(&app, win, 0), (3, 0), "sous le pointeur");
         // Sa case voulue (3, 1) est prise par 2, restée en place : la case
         // libre la plus proche.
@@ -393,6 +407,7 @@ mod tests {
         let _ = app.update_inner(Msg::IconPress(win, 0));
         let _ = app.update_inner(Msg::Cursor(win, center(5, 3)));
         let _ = app.update_inner(Msg::Released);
+        lacher(&mut app, win, center(5, 3));
         assert_eq!(cell_of(&app, win, 0), (5, 3));
         let one_after = cell_of(&app, win, 1);
         assert_eq!(

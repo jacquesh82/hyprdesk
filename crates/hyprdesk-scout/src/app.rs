@@ -78,6 +78,14 @@ pub enum Message {
     Admin(window::Id, u64, crate::admin::Event),
     Feedback(Option<window::Id>, Result<(), String>),
     Drop(window::Id, PathBuf),
+    /// Réponse du bureau hyprdesk à des éléments lâchés hors de la fenêtre
+    /// (MLG-515).
+    DesktopDrop(
+        window::Id,
+        Vec<PathBuf>,
+        hyprdesk_files::transfer::Keys,
+        Result<Option<hyprdesk_files::bridge::DeskTarget>, String>,
+    ),
     /// Le presse-papiers système porte des fichiers (`None` : injoignable).
     ClipboardFiles(Option<bool>),
     /// Fichiers lus du presse-papiers pour « Coller » (MLG-510).
@@ -899,6 +907,20 @@ impl App {
                 }
             }
             Message::ClipboardFiles(files) => self.clipboard_files = files,
+            Message::DesktopDrop(id, paths, keys, result) => {
+                use hyprdesk_files::bridge::DeskTarget;
+                return match result {
+                    Ok(Some(DeskTarget::Folder(destination))) => self
+                        .with_browser(id, |app, browser| {
+                            app.drop_into(browser, paths, destination, keys)
+                        }),
+                    Ok(Some(DeskTarget::Trash)) => self.enqueue(Operation::Trash(paths)),
+                    // Le bureau s'en est chargé, ou n'était pas sous le
+                    // pointeur ; sans hyprdesk, un glissé hors de la fenêtre
+                    // ne mène nulle part.
+                    Ok(Some(DeskTarget::Taken)) | Ok(None) | Err(_) => Task::none(),
+                };
+            }
             Message::Pasted(id, result) => {
                 let files = match result {
                     Ok(files) => files,
@@ -1252,6 +1274,32 @@ impl App {
                     // Après les cibles de dépôt : ce qui reste n'a pas été
                     // déposé. Un appui sans glissé réduit enfin la sélection.
                     PointerEvent::LeftRelease => {
+                        // Lâché hors de la fenêtre : peut-être sur le bureau
+                        // hyprdesk, à qui l'on demande ce qui est sous le
+                        // pointeur (MLG-515).
+                        if let Some(drag) = browser.drag.as_ref()
+                            && drag.active
+                            && outside(browser.size, drag.at)
+                        {
+                            let paths = drag.paths.clone();
+                            let keys = keys_of(browser);
+                            browser.drag = None;
+                            return Task::perform(
+                                async move {
+                                    let asked = paths.clone();
+                                    let result = tokio::task::spawn_blocking(move || {
+                                        hyprdesk_files::bridge::ask_desktop(&asked, keys)
+                                    })
+                                    .await
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|r| r.map_err(|e| e.to_string()));
+                                    (paths, keys, result)
+                                },
+                                move |(paths, keys, result)| {
+                                    Message::DesktopDrop(id, paths, keys, result)
+                                },
+                            );
+                        }
                         if let Some(drag) = browser.drag.take()
                             && !drag.active
                             && let Some((tab, slot, index)) = drag.collapse
@@ -1376,6 +1424,35 @@ impl App {
     }
 
     fn begin(&mut self, request: Request) -> Task<Message> {
+        // Icônes lâchées depuis le bureau hyprdesk sur une fenêtre (MLG-515) :
+        // la fenêtre de ce titre, sinon la dernière active ; dans le dossier
+        // affiché, avec la règle d'un dépôt interne.
+        if let Request::Drop {
+            paths,
+            window,
+            keys,
+        } = request
+        {
+            let target = window
+                .as_deref()
+                .and_then(|title| {
+                    self.browsers
+                        .keys()
+                        .copied()
+                        .find(|&id| self.title(id) == title)
+                })
+                .or_else(|| self.target_window());
+            let Some(id) = target else {
+                return Task::none();
+            };
+            let dropped = self.with_browser(id, |app, browser| {
+                let Some(destination) = local_destination(browser) else {
+                    return app.unavailable_destination(browser);
+                };
+                app.drop_into(browser, paths, destination, keys)
+            });
+            return Task::batch([dropped, window::gain_focus(id)]);
+        }
         if matches!(
             request,
             Request::Restore | Request::Settings | Request::Plugins
@@ -1427,6 +1504,7 @@ impl App {
             Request::Preview(path) => {
                 return self.resolve_request(vec![path], false, true, Inspection::Preview);
             }
+            Request::Drop { .. } => return Task::none(),
         };
         if let Some(id) = self.target_window() {
             return self.with_browser(id, |app, browser| {
@@ -2231,7 +2309,7 @@ impl App {
             }
             Action::DropOn(destination) => {
                 if let Some(drag) = take_drag(browser) {
-                    return self.drop_into(browser, drag.paths, destination);
+                    return self.drop_into(browser, drag.paths, destination, keys_of(browser));
                 }
             }
             Action::DropOnPane(pane) => {
@@ -2241,7 +2319,7 @@ impl App {
                     .map(|pane| pane.tab().place().clone())
                     && let Some(drag) = take_drag(browser)
                 {
-                    return self.drop_into(browser, drag.paths, destination);
+                    return self.drop_into(browser, drag.paths, destination, keys_of(browser));
                 }
             }
             Action::DropTrash => {
@@ -3378,15 +3456,12 @@ impl App {
         browser: &mut Browser,
         paths: Vec<PathBuf>,
         destination: PathBuf,
+        keys: hyprdesk_files::transfer::Keys,
     ) -> Task<Message> {
         use hyprdesk_files::transfer;
         let sources = transfer::droppable(paths, &destination);
         let Some(first) = sources.first() else {
             return Task::none();
-        };
-        let keys = transfer::Keys {
-            ctrl: browser.modifiers.control(),
-            shift: browser.modifiers.shift(),
         };
         let cut = transfer::cut(keys, first, &destination);
         if transfer::conflicts(&sources, &destination) {
@@ -3694,6 +3769,19 @@ fn selected_trash(browser: &Browser) -> Vec<trash::TrashItem> {
         .filter(|entry| slot.selected.contains(&entry.path))
         .filter_map(|entry| entry.trash.clone())
         .collect()
+}
+
+/// Touches tenues : Ctrl copie, Maj déplace.
+fn keys_of(browser: &Browser) -> hyprdesk_files::transfer::Keys {
+    hyprdesk_files::transfer::Keys {
+        ctrl: browser.modifiers.control(),
+        shift: browser.modifiers.shift(),
+    }
+}
+
+/// Point hors de la fenêtre (coordonnées de la fenêtre).
+fn outside(size: iced::Size, at: iced::Point) -> bool {
+    at.x < 0. || at.y < 0. || at.x > size.width || at.y > size.height
 }
 
 fn local_destination(browser: &Browser) -> Option<PathBuf> {

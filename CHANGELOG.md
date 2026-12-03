@@ -23,6 +23,17 @@ and this project adheres to
   for a drag and reduces it to that icon if you release without dragging.
   Enter opens every selected icon. Right-clicking an icon outside the
   selection selects it alone (MLG-511).
+- **Drag files between the desktop and HyprFiles** — dragging file icons
+  from the desktop onto a HyprFiles window now drops them in the folder it
+  shows. Files from the Desktop folder (`desktop_files`) are moved on the
+  same disk and copied to another; desktop shortcuts are copied, so the file
+  stays where the icon points (Shift moves it anyway, Ctrl copies). Items
+  dragged out of HyprFiles and released on the desktop go into the folder
+  icon under the pointer, to the Trash icon, or into the Desktop folder at
+  that spot (with `desktop_files`); otherwise they become desktop shortcuts.
+  HyprFiles does the copy or move itself: same rules, same name-conflict
+  dialog, and Undo. A window over the desktop at the release point takes
+  nothing. HyprFiles alone, without hyprdesk, is unchanged (MLG-515).
 
 ### Changed
 

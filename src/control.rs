@@ -102,6 +102,23 @@ pub enum Command {
     /// Panorama des écrans bandeau : `toggle`, `show`, `hide`, `page <n|id>`,
     /// `detect` (MLG-164).
     Panorama(String),
+    /// HyprFiles demande ce qui est sous le pointeur pour des éléments lâchés
+    /// hors de sa fenêtre (MLG-515) : la suite de la ligne `drop-query`,
+    /// lue par `hyprdesk_files::bridge::parse_query`. L'interface répond
+    /// par `answer_drop`.
+    DropQuery(String),
+}
+
+/// Réponse de l'interface à la `drop-query` en cours.
+static DROP_REPLY: Mutex<Option<tokio::sync::oneshot::Sender<String>>> = Mutex::new(None);
+/// Une `drop-query` à la fois : la réponse va à la bonne connexion.
+static DROP_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// L'interface répond à la `drop-query` en cours (`bridge::reply_line`).
+pub fn answer_drop(line: String) {
+    if let Some(tx) = DROP_REPLY.lock().ok().and_then(|mut g| g.take()) {
+        let _ = tx.send(line);
+    }
 }
 
 impl Command {
@@ -166,6 +183,7 @@ impl Command {
             m if m.starts_with("defaults ") => Command::Defaults(m[9..].trim().to_string()),
             "panorama" => Command::Panorama("toggle".into()),
             m if m.starts_with("panorama ") => Command::Panorama(m[9..].trim().to_string()),
+            m if m.starts_with("drop-query ") => Command::DropQuery(m[11..].trim().to_string()),
             m if m.starts_with("problem-show ") => {
                 Command::ProblemShow(serde_json::from_str(&m[13..]).ok()?)
             }
@@ -191,6 +209,7 @@ impl Command {
             Command::Mymfa(a) => format!("mymfa {a}"),
             Command::Defaults(a) => format!("defaults {a}"),
             Command::Panorama(a) => format!("panorama {a}"),
+            Command::DropQuery(q) => format!("drop-query {q}"),
             Command::Ask(o, t) => format!(
                 "ask {}",
                 serde_json::to_string(&(o, t)).unwrap_or_else(|_| "[\"\",\"\"]".into())
@@ -246,6 +265,7 @@ impl Command {
             Command::ProblemShow(_) => "problem-show",
             Command::Mymfa(_) => "mymfa",
             Command::Panorama(_) => "panorama",
+            Command::DropQuery(_) => "drop-query",
         }
     }
 }
@@ -411,6 +431,28 @@ pub fn server_stream() -> impl Stream<Item = Command> {
                                         }
                                     }
                                     _ => crate::i18n::tr("démon occupé").to_string(),
+                                }
+                            }
+                            // Dépôt venu de HyprFiles : l'interface sait ce
+                            // qui est sous le pointeur, sa réponse est attendue.
+                            Some(c @ Command::DropQuery(_)) => {
+                                let _turn = DROP_TURN.lock().await;
+                                let (tx, rx) = tokio::sync::oneshot::channel();
+                                if let Ok(mut g) = DROP_REPLY.lock() {
+                                    *g = Some(tx);
+                                }
+                                match tokio::time::timeout(Duration::from_secs(2), out.send(c))
+                                    .await
+                                {
+                                    Ok(Ok(())) => {
+                                        match tokio::time::timeout(Duration::from_millis(2500), rx)
+                                            .await
+                                        {
+                                            Ok(Ok(reply)) => reply,
+                                            _ => "none".to_string(),
+                                        }
+                                    }
+                                    _ => "none".to_string(),
                                 }
                             }
                             Some(c) => {

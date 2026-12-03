@@ -13,7 +13,8 @@ Usage: hyprdesk-scout [--detach] [PATH ...]
        hyprdesk-scout search QUERY [PATH]
        hyprdesk-scout search \":f QUERY\" [PATH]
        hyprdesk-scout trash
-       hyprdesk-scout settings | plugins";
+       hyprdesk-scout settings | plugins
+       hyprdesk-scout drop [--copy | --move] [--window TITLE] PATH ...";
 
 #[derive(Debug, Clone)]
 pub enum Request {
@@ -32,6 +33,14 @@ pub enum Request {
     Trash,
     Settings,
     Plugins,
+    /// Fichiers lâchés depuis le bureau hyprdesk sur une fenêtre HyprFiles
+    /// (MLG-515) : déposés dans le dossier qu'elle affiche. `window` : son
+    /// titre, pour choisir la fenêtre ; Ctrl ou Maj tenus au lâcher.
+    Drop {
+        paths: Vec<PathBuf>,
+        window: Option<String>,
+        keys: hyprdesk_files::transfer::Keys,
+    },
 }
 
 pub enum Cli {
@@ -75,6 +84,43 @@ pub fn parse(mut args: Vec<OsString>, roots: &Roots) -> Result<Cli, String> {
                 .into_string()
                 .map_err(|_| "Invalid search text")?;
             Request::Search(query, root)
+        }
+        "drop" => {
+            args.remove(0);
+            let mut keys = hyprdesk_files::transfer::Keys::default();
+            let mut window = None;
+            loop {
+                match args.first().and_then(|arg| arg.to_str()) {
+                    Some("--copy") => keys.ctrl = true,
+                    Some("--move") => keys.shift = true,
+                    Some("--window") if args.len() > 1 => {
+                        args.remove(0);
+                        window = Some(
+                            args[0]
+                                .clone()
+                                .into_string()
+                                .map_err(|_| "Invalid window title")?,
+                        );
+                    }
+                    Some("--") => {
+                        args.remove(0);
+                        break;
+                    }
+                    Some(option) if option.starts_with('-') => {
+                        return Err(format!("Unknown option {option}"));
+                    }
+                    _ => break,
+                }
+                args.remove(0);
+            }
+            if args.is_empty() {
+                return Err(USAGE.into());
+            }
+            Request::Drop {
+                paths: paths(args, roots)?,
+                window,
+                keys,
+            }
         }
         "open" => {
             args.remove(0);

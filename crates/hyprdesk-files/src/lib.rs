@@ -10,8 +10,10 @@
 //! - [`transfer`] : déplacer ou copier un dépôt, et où il peut aller ;
 //! - [`clipboard`] : fichiers coupés ou copiés dans le presse-papiers
 //!   Wayland, lisibles par les autres gestionnaires de fichiers ;
-//! - [`uri`] : chemins en URI `file://` et retour.
+//! - [`uri`] : chemins en URI `file://` et retour ;
+//! - [`bridge`] : glisser de HyprFiles au bureau et retour (MLG-515).
 
+pub mod bridge;
 pub mod clipboard;
 pub mod selection;
 pub mod transfer;

@@ -9,6 +9,7 @@
 //!
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
+mod bridge;
 pub(in crate::ui) mod corners;
 pub(in crate::ui) mod layout;
 mod selection;

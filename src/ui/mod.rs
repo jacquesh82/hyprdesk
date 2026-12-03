@@ -376,6 +376,22 @@ pub enum Msg {
     /// Appui gauche sur le fond du bureau : lasso, ou clic qui vide la
     /// sélection (MLG-511).
     DeskPress(Id),
+    /// Dépôt venu de HyprFiles (MLG-515) : pointeur et fenêtres relevés,
+    /// la réponse peut partir.
+    DeskDropAt {
+        paths: Vec<std::path::PathBuf>,
+        at: Option<(f32, f32)>,
+        clients: Arc<serde_json::Value>,
+    },
+    /// Icônes lâchées : la fenêtre sous le pointeur (classe, titre), s'il y
+    /// en a une (MLG-515).
+    IconDropAt {
+        win: Id,
+        icon: usize,
+        at: Point,
+        window: Option<(String, String)>,
+        keys: hyprdesk_files::transfer::Keys,
+    },
     /// Clic sur un widget, réglages ouverts : sélection et début de glissé.
     WidgetPress(Id, String),
     /// Clic sur le fond d'un widget, réglages fermés : son contenu lié
@@ -4874,6 +4890,7 @@ impl App {
                     Task::none()
                 }
                 control::Command::ScreensOff => self.screens_off(),
+                control::Command::DropQuery(q) => self.desk_drop_query(q),
                 control::Command::ColorTest => {
                     self.colors_update(if self.color_test.wins.is_empty() {
                         plugins::colors::Msg::TestOpen
@@ -6683,10 +6700,8 @@ impl App {
             Msg::Released if self.bar_drag.is_some() => self.update_inner(Msg::BarDragEnd),
             Msg::Released if self.desk_lasso_release() => Task::none(),
             Msg::Released => match self.drag.take() {
-                Some(d) if d.active => {
-                    self.drop_icon(d.win, d.icon);
-                    Task::none()
-                }
+                // Sur une fenêtre HyprFiles, les fichiers lui vont (MLG-515).
+                Some(d) if d.active => self.icon_release(d.win, d.icon),
                 // Ctrl ou Maj : le clic choisit, il n'ouvre rien.
                 Some(d) if d.modified => {
                     self.last_click = None;
@@ -6996,6 +7011,14 @@ impl App {
                 self.desk_press(win);
                 Task::none()
             }
+            Msg::DeskDropAt { paths, at, clients } => self.desk_drop_at(paths, at, &clients),
+            Msg::IconDropAt {
+                win,
+                icon,
+                at,
+                window,
+                keys,
+            } => self.icon_drop_at(win, icon, at, window, keys),
             Msg::WidgetOpen(id) => self.widget_open(&id),
             Msg::WidgetPress(win, wid) => {
                 let Some(from) = self

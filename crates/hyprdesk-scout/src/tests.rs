@@ -1026,3 +1026,37 @@ fn lasso_finds_covered_items() {
     assert_eq!(lasso_hits(list, 10, width, area), vec![2, 3]);
     assert_eq!(lasso_hits(list, 3, width, area), vec![2]);
 }
+
+/// `hyprdesk-scout drop`, lancé par le bureau (MLG-515), avec les arguments
+/// que construit `hyprdesk_files::bridge::drop_args`.
+#[test]
+fn drop_command_from_the_desktop() {
+    use std::path::PathBuf;
+    let roots = crate::config::Roots {
+        home: PathBuf::from("/home/u"),
+        config: PathBuf::from("/home/u/.config"),
+        data: PathBuf::from("/home/u/.local/share/hyprfiles"),
+        state: PathBuf::from("/home/u/.local/state/hyprfiles"),
+    };
+    let args = hyprdesk_files::bridge::drop_args(
+        &[PathBuf::from("/home/u/Bureau/a b.txt")],
+        hyprdesk_files::transfer::Keys {
+            ctrl: true,
+            shift: false,
+        },
+        Some("Documents · HyprFiles"),
+    );
+    let Ok(crate::cli::Cli::Run(crate::cli::Request::Drop {
+        paths,
+        window,
+        keys,
+    })) = crate::cli::parse(args, &roots)
+    else {
+        panic!("drop");
+    };
+    assert_eq!(paths, vec![PathBuf::from("/home/u/Bureau/a b.txt")]);
+    assert_eq!(window.as_deref(), Some("Documents · HyprFiles"));
+    assert!(keys.ctrl && !keys.shift);
+    assert!(crate::cli::parse(vec!["drop".into()], &roots).is_err());
+    assert!(crate::cli::parse(vec!["drop".into(), "--jump".into(), "/a".into()], &roots).is_err());
+}

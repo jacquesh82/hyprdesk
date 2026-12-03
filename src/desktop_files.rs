@@ -14,6 +14,14 @@ use crate::config::{Config, IconDef, IconKind, Origin, Selector};
 
 /// Préfixe des identifiants (disposition mémorisée).
 const ID: &str = "desk:";
+/// Identifiant de l'icône de la Corbeille.
+pub const TRASH_ID: &str = "desk:trash";
+
+/// Identifiant de l'icône d'un fichier du Bureau, d'après son nom.
+pub fn icon_id(name: &str) -> String {
+    format!("{ID}{name}")
+}
+
 /// Au-delà, le bureau deviendrait illisible : les premiers seulement.
 const MAX: usize = 120;
 
@@ -74,7 +82,7 @@ pub fn icons_in(dir: &Path) -> Vec<IconDef> {
         .into_iter()
         .take(MAX)
         .map(|(_, name, path)| {
-            let id = format!("{ID}{name}");
+            let id = icon_id(&name);
             if name.ends_with(".desktop")
                 && let Some(l) = launcher(&path, id.clone())
             {
@@ -127,7 +135,7 @@ pub fn trash_icon(full: bool) -> IconDef {
     IconDef {
         origin: Origin::User,
         sel: Selector::default(),
-        id: format!("{ID}trash"),
+        id: TRASH_ID.into(),
         label: Some(crate::i18n::tr("Corbeille").to_string()),
         kind: IconKind::Exec {
             cmd: "gio open trash:///".into(),

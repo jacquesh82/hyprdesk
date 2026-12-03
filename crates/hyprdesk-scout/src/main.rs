@@ -90,8 +90,14 @@ fn main() -> std::process::ExitCode {
             }
         };
     }
+    let dropping = matches!(request, cli::Request::Drop { .. });
     let server = match ipc::start(&request) {
         Ok(ipc::Endpoint::Forwarded) => return std::process::ExitCode::SUCCESS,
+        // Un dépôt va à une fenêtre ouverte : sans HyprFiles lancé, rien à faire.
+        Ok(_) if dropping => {
+            eprintln!("hyprdesk-scout: no HyprFiles window to drop into");
+            return std::process::ExitCode::FAILURE;
+        }
         Ok(ipc::Endpoint::Server(server)) => Some(server),
         Ok(ipc::Endpoint::Disabled) => None,
         Err(error) => {
