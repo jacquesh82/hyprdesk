@@ -51,6 +51,7 @@ members = [
     "crates/hyprdesk-auth",
     "crates/hyprdesk-theme-client",
     "crates/hyprdesk-preview",
+    "crates/hyprdesk-files",
     "crates/hyprdesk-scout",
     "crates/hyprterm-vt",
     "crates/hyprterm-pty",

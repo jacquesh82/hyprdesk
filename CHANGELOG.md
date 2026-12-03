@@ -8,6 +8,23 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **HyprFiles copies and cuts through the system clipboard** — Cut and
+  Copy used to keep files inside HyprFiles only, so nothing could be pasted
+  on the desktop, in Nautilus or in Dolphin, and files copied there could not
+  be pasted in HyprFiles. Cut and Copy now put the files in the Wayland
+  clipboard as `text/uri-list`, and Paste reads files copied by HyprFiles or
+  by another file manager (`x-special/gnome-copied-files` included, so a
+  Nautilus cut is moved, not copied). After cut files are pasted, the
+  clipboard is emptied so they are not pasted twice. Paste only shows in the
+  menus when the clipboard holds files. If the clipboard cannot be reached,
+  HyprFiles keeps its own copy as before (MLG-510).
+- **Shared rules for file objects** — a new `hyprdesk-files` crate holds the
+  rules HyprFiles uses for selection (click, Ctrl, Shift, lasso), for moving
+  or copying a drop (same volume, Ctrl, Shift) and for the file clipboard, so
+  that the desktop can follow the same rules (MLG-509).
+
 ## [0.3.4] - 2026-12-03
 
 Every administrator action of hyprdesk now goes through `hyprdesk-helper`, a

@@ -5,6 +5,8 @@ depot   jacquesh82/hyprfiles
 paquet  hyprdesk-scout
 membre  crates/hyprdesk-scout
 membre  crates/hyprdesk-theme-client
+# Règles des objets fichiers communes avec le bureau (MLG-509).
+membre  crates/hyprdesk-files
 # Rendus de l'aperçu, communs au Coup d'œil (MLG-463), et leurs textes.
 membre  crates/hyprdesk-preview
 membre  crates/hyprdesk-i18n

@@ -78,6 +78,13 @@ pub enum Message {
     Admin(window::Id, u64, crate::admin::Event),
     Feedback(Option<window::Id>, Result<(), String>),
     Drop(window::Id, PathBuf),
+    /// Le presse-papiers système porte des fichiers (`None` : injoignable).
+    ClipboardFiles(Option<bool>),
+    /// Fichiers lus du presse-papiers pour « Coller » (MLG-510).
+    Pasted(
+        window::Id,
+        Result<Option<hyprdesk_files::clipboard::Files>, String>,
+    ),
     TagsLoaded(
         window::Id,
         u64,
@@ -141,7 +148,15 @@ pub struct App {
     theme: Theme,
     pub thumbnails: Thumbnails,
     pub jobs: VecDeque<Job>,
+    /// Copie interne de Couper/Copier : ne sert que si le presse-papiers
+    /// système est injoignable (MLG-510).
     pub clipboard: Option<Clipboard>,
+    /// Le presse-papiers système porte des fichiers ; `None` : on ne sait
+    /// pas (injoignable, pas encore relevé).
+    pub clipboard_files: Option<bool>,
+    /// Fichiers coupés en train d'être collés : à leur dépôt, le
+    /// presse-papiers est vidé (ils ont changé de place).
+    pending_cut: Option<Vec<PathBuf>>,
     pub undo: Vec<Vec<Undo>>,
     pub next_id: u64,
     pub active_job: Option<u64>,
@@ -206,6 +221,8 @@ impl App {
             thumbnails: Thumbnails::default(),
             jobs: VecDeque::new(),
             clipboard: None,
+            clipboard_files: None,
+            pending_cut: None,
             undo: vec![],
             next_id: 1,
             active_job: None,
@@ -868,7 +885,48 @@ impl App {
             Message::Focused(id) => {
                 if self.browsers.contains_key(&id) {
                     self.focused = Some(id);
+                    // Des fichiers ont pu être copiés ailleurs (bureau,
+                    // autre gestionnaire) : « Coller » suit le presse-papiers.
+                    return Task::perform(
+                        async {
+                            tokio::task::spawn_blocking(hyprdesk_files::clipboard::offers_files)
+                                .await
+                                .ok()
+                                .flatten()
+                        },
+                        Message::ClipboardFiles,
+                    );
                 }
+            }
+            Message::ClipboardFiles(files) => self.clipboard_files = files,
+            Message::Pasted(id, result) => {
+                let files = match result {
+                    Ok(files) => files,
+                    // Presse-papiers injoignable : la copie interne.
+                    Err(_) => self
+                        .clipboard
+                        .as_ref()
+                        .map(|c| hyprdesk_files::clipboard::Files {
+                            paths: c.paths.clone(),
+                            cut: c.cut,
+                        }),
+                };
+                let Some(files) = files else {
+                    self.clipboard_files = Some(false);
+                    return Task::none();
+                };
+                return self.with_browser(id, |app, browser| {
+                    let Some(destination) = local_destination(browser) else {
+                        return app.unavailable_destination(browser);
+                    };
+                    app.pending_cut = files.cut.then(|| files.paths.clone());
+                    browser.dialog = Some(Dialog::Transfer {
+                        sources: files.paths,
+                        destination,
+                        cut: files.cut,
+                    });
+                    Task::none()
+                });
             }
             Message::Resize(id, size) => {
                 if let Some(browser) = self.browsers.get_mut(&id) {
@@ -1427,6 +1485,12 @@ impl App {
             .or_else(|| self.browsers.keys().copied().max())
     }
 
+    /// « Coller » a de quoi coller : des fichiers dans le presse-papiers
+    /// système, ou la copie interne s'il est injoignable.
+    pub fn can_paste(&self) -> bool {
+        self.clipboard_files.unwrap_or(self.clipboard.is_some())
+    }
+
     fn with_browser(
         &mut self,
         id: window::Id,
@@ -1705,7 +1769,11 @@ impl App {
         let plain = !open && !menu && !modifiers.shift() && !modifiers.control();
         // Appui simple sur un élément d'une sélection multiple : on la garde
         // pour la glisser ; relâché sans glisser, elle se réduit à lui.
-        let keep = plain && already && tab.slot().selected.len() > 1;
+        let keep = hyprdesk_files::selection::keeps_for_drag(
+            &tab.slot().selected,
+            &tab.slot().entries[index].path,
+            plain,
+        );
         if !keep && (!menu || !already) {
             tab.slot_mut().select(
                 index,
@@ -2223,9 +2291,10 @@ impl App {
                     })
                     .clone();
                 let hits = lasso_hits(layout, view.entries.len(), view.scroll.width, area);
-                view.selected = base;
-                view.selected
-                    .extend(hits.iter().map(|index| view.entries[*index].path.clone()));
+                view.selected = hyprdesk_files::selection::lasso(
+                    Some(&base),
+                    hits.iter().map(|index| view.entries[*index].path.clone()),
+                );
                 view.cursor = hits.last().copied();
                 view.anchor = hits.first().copied();
                 tab.active = slot;
@@ -2791,20 +2860,46 @@ impl App {
                 browser.dialog = None;
                 let paths = selected_paths(browser);
                 if !paths.is_empty() {
-                    self.clipboard = Some(Clipboard { paths, cut });
+                    // Presse-papiers système (bureau, Nautilus, Dolphin…),
+                    // et une copie interne au cas où il serait injoignable.
+                    self.clipboard = Some(Clipboard {
+                        paths: paths.clone(),
+                        cut,
+                    });
+                    self.clipboard_files = Some(true);
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                hyprdesk_files::clipboard::write(&paths, cut)
+                                    .map_err(|e| e.to_string())
+                            })
+                            .await
+                            .map_err(|e| e.to_string())
+                            .and_then(|r| r)
+                        },
+                        // Une erreur ne se montre pas : la copie interne sert.
+                        |result| {
+                            if let Err(e) = result {
+                                eprintln!("hyprdesk-scout: clipboard: {e}");
+                            }
+                            Message::Noop
+                        },
+                    );
                 }
             }
             Action::Paste => {
-                if let Some(clipboard) = &self.clipboard {
-                    let Some(destination) = local_destination(browser) else {
-                        return self.unavailable_destination(browser);
-                    };
-                    browser.dialog = Some(Dialog::Transfer {
-                        sources: clipboard.paths.clone(),
-                        destination,
-                        cut: clipboard.cut,
-                    });
+                if local_destination(browser).is_none() {
+                    return self.unavailable_destination(browser);
                 }
+                return Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(hyprdesk_files::clipboard::read)
+                            .await
+                            .map_err(|e| e.to_string())
+                            .and_then(|r| r.map_err(|e| e.to_string()))
+                    },
+                    move |result| Message::Pasted(id, result),
+                );
             }
             Action::Duplicate => {
                 browser.dialog = None;
@@ -2948,6 +3043,12 @@ impl App {
                     cut,
                 }) = browser.dialog.take()
                 {
+                    // Fichiers coupés collés : le presse-papiers est vidé.
+                    if cut && self.pending_cut.take().is_some_and(|p| p == sources) {
+                        self.clipboard = None;
+                        self.clipboard_files = Some(false);
+                        std::thread::spawn(hyprdesk_files::clipboard::cut_pasted);
+                    }
                     return self.enqueue(Operation::Transfer {
                         sources,
                         destination,
@@ -3278,29 +3379,17 @@ impl App {
         paths: Vec<PathBuf>,
         destination: PathBuf,
     ) -> Task<Message> {
-        let sources: Vec<PathBuf> = paths
-            .into_iter()
-            .filter(|path| {
-                !destination.starts_with(path) && path.parent() != Some(destination.as_path())
-            })
-            .collect();
+        use hyprdesk_files::transfer;
+        let sources = transfer::droppable(paths, &destination);
         let Some(first) = sources.first() else {
             return Task::none();
         };
-        let modifiers = browser.modifiers;
-        let cut = if modifiers.control() {
-            false
-        } else if modifiers.shift() {
-            true
-        } else {
-            same_volume(first, &destination)
+        let keys = transfer::Keys {
+            ctrl: browser.modifiers.control(),
+            shift: browser.modifiers.shift(),
         };
-        let conflict = sources.iter().any(|source| {
-            source
-                .file_name()
-                .is_some_and(|name| destination.join(name).symlink_metadata().is_ok())
-        });
-        if conflict {
+        let cut = transfer::cut(keys, first, &destination);
+        if transfer::conflicts(&sources, &destination) {
             browser.dialog = Some(Dialog::Transfer {
                 sources,
                 destination,
@@ -3586,14 +3675,6 @@ fn take_drag(browser: &mut Browser) -> Option<Drag> {
         browser.drag.take()
     } else {
         None
-    }
-}
-
-fn same_volume(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (std::fs::symlink_metadata(a), std::fs::metadata(b)) {
-        (Ok(a), Ok(b)) => a.dev() == b.dev(),
-        _ => false,
     }
 }
 

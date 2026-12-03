@@ -1699,6 +1699,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyprdesk-files"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "hyprdesk-helper"
 version = "0.1.0"
 dependencies = [
@@ -1759,6 +1766,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "freedesktop-icons",
+ "hyprdesk-files",
  "hyprdesk-preview",
  "hyprdesk-theme-client",
  "iced",

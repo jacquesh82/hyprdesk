@@ -69,29 +69,19 @@ impl Slot {
     }
 
     pub fn select(&mut self, index: usize, extend: bool, toggle: bool) {
-        let Some(entry) = self.entries.get(index) else {
+        if index >= self.entries.len() {
             return;
-        };
-        if extend {
-            if !toggle {
-                self.selected.clear();
-            }
-            let anchor = self.anchor.unwrap_or(index).min(self.entries.len() - 1);
-            self.selected.extend(
-                self.entries[index.min(anchor)..=index.max(anchor)]
-                    .iter()
-                    .map(|item| item.path.clone()),
-            );
-        } else if toggle {
-            if !self.selected.remove(&entry.path) {
-                self.selected.insert(entry.path.clone());
-            }
-            self.anchor = Some(index);
-        } else {
-            self.selected.clear();
-            self.selected.insert(entry.path.clone());
-            self.anchor = Some(index);
         }
+        // Règle commune avec le bureau hyprdesk (crate hyprdesk-files).
+        hyprdesk_files::selection::click(
+            &self.entries,
+            |entry| entry.path.clone(),
+            index,
+            extend,
+            toggle,
+            &mut self.selected,
+            &mut self.anchor,
+        );
         self.cursor = Some(index);
     }
 }

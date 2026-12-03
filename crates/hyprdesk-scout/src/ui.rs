@@ -2426,7 +2426,7 @@ impl<'a> Ui<'a> {
                 ("Open in terminal", Action::Terminal),
                 ("Add to favorites", Action::AddFavorite),
             ]);
-            if self.app.clipboard.is_some() {
+            if self.app.can_paste() {
                 actions.push(("Paste", Action::Paste));
             }
         }
@@ -2604,7 +2604,7 @@ impl<'a> Ui<'a> {
         let place = tab.place();
         let trash = matches!(place, Place::Trash);
         let local = matches!(place, Place::Local(_));
-        let paste = local && self.app.clipboard.is_some();
+        let paste = local && self.app.can_paste();
         let item = |label, hint, action| (label, hint, action, false);
         match menu {
             Menu::Tab(index) => {

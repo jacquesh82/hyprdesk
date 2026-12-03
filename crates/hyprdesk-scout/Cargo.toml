@@ -11,6 +11,8 @@ publish = false
 chrono = "0.4"
 freedesktop-icons = "0.4"
 hyprdesk-theme-client = { path = "../hyprdesk-theme-client" }
+# Règles des objets fichiers communes avec le bureau hyprdesk (MLG-509).
+hyprdesk-files = { path = "../hyprdesk-files" }
 # Rendus du Coup d'œil de hyprdesk (MLG-463) : Office, pages web, sons et
 # vidéos, occupation des dossiers, caches ; ni iced_layershell ni le démon.
 hyprdesk-preview = { path = "../hyprdesk-preview" }

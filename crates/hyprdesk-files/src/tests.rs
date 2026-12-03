@@ -1,0 +1,249 @@
+use crate::{clipboard, selection, transfer, uri};
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
+
+fn keys() -> Vec<&'static str> {
+    vec!["a", "b", "c", "d", "e"]
+}
+
+fn set(items: &[&'static str]) -> HashSet<&'static str> {
+    items.iter().copied().collect()
+}
+
+#[test]
+fn click_selects_alone_and_sets_anchor() {
+    let mut s = selection::Selection::default();
+    s.click(&keys(), 1, false, false);
+    s.click(&keys(), 3, false, false);
+    assert_eq!(s.selected, set(&["d"]));
+    assert_eq!((s.anchor, s.cursor), (Some(3), Some(3)));
+}
+
+#[test]
+fn ctrl_click_toggles() {
+    let mut s = selection::Selection::default();
+    s.click(&keys(), 0, false, false);
+    s.click(&keys(), 2, false, true);
+    assert_eq!(s.selected, set(&["a", "c"]));
+    s.click(&keys(), 0, false, true);
+    assert_eq!(s.selected, set(&["c"]));
+    assert_eq!(s.anchor, Some(0));
+}
+
+#[test]
+fn shift_click_extends_from_anchor_either_way() {
+    let mut s = selection::Selection::default();
+    s.click(&keys(), 3, false, false);
+    s.click(&keys(), 1, true, false);
+    assert_eq!(s.selected, set(&["b", "c", "d"]));
+    // L'ancre reste : Maj+clic plus loin repart d'elle.
+    s.click(&keys(), 4, true, false);
+    assert_eq!(s.selected, set(&["d", "e"]));
+}
+
+#[test]
+fn ctrl_shift_click_adds_range() {
+    let mut s = selection::Selection::default();
+    s.click(&keys(), 0, false, false);
+    s.click(&keys(), 3, false, true);
+    s.click(&keys(), 4, true, true);
+    assert_eq!(s.selected, set(&["a", "d", "e"]));
+}
+
+#[test]
+fn out_of_range_click_changes_nothing() {
+    let mut s = selection::Selection::default();
+    s.click(&keys(), 1, false, false);
+    s.click(&keys(), 9, false, false);
+    assert_eq!(s.selected, set(&["b"]));
+    assert_eq!(s.cursor, Some(1));
+}
+
+#[test]
+fn retain_drops_vanished_items() {
+    let mut s = selection::Selection::default();
+    s.all(&keys());
+    s.cursor = Some(4);
+    s.retain(&["a", "c"]);
+    assert_eq!(s.selected, set(&["a", "c"]));
+    assert_eq!(s.cursor, None);
+    assert_eq!(s.ordered(&keys()), vec![&"a", &"c"]);
+}
+
+#[test]
+fn lasso_adds_to_base_only_when_given() {
+    let base = set(&["a"]);
+    assert_eq!(
+        selection::lasso(Some(&base), ["c", "d"]),
+        set(&["a", "c", "d"])
+    );
+    assert_eq!(selection::lasso(None, ["c"]), set(&["c"]));
+}
+
+#[test]
+fn keeps_multi_selection_for_drag() {
+    let selected = set(&["a", "b"]);
+    assert!(selection::keeps_for_drag(&selected, &"a", true));
+    assert!(!selection::keeps_for_drag(&selected, &"a", false));
+    assert!(!selection::keeps_for_drag(&set(&["a"]), &"a", true));
+    assert!(!selection::keeps_for_drag(&selected, &"c", true));
+}
+
+#[test]
+fn transfer_keys_override_volume_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f");
+    std::fs::write(&file, b"x").unwrap();
+    let ctrl = transfer::Keys {
+        ctrl: true,
+        shift: false,
+    };
+    let shift = transfer::Keys {
+        ctrl: false,
+        shift: true,
+    };
+    assert!(!transfer::cut(ctrl, &file, dir.path()));
+    assert!(transfer::cut(shift, &file, dir.path()));
+    // Même volume : déplacé.
+    assert!(transfer::cut(transfer::Keys::default(), &file, dir.path()));
+    // Source introuvable : copiée, jamais déplacée à l'aveugle.
+    assert!(!transfer::cut(
+        transfer::Keys::default(),
+        &dir.path().join("absent"),
+        dir.path()
+    ));
+}
+
+#[test]
+fn droppable_rejects_self_descendant_and_same_folder() {
+    let dest = Path::new("/home/u/Docs");
+    let kept = transfer::droppable(
+        [
+            PathBuf::from("/home/u/Docs"),
+            PathBuf::from("/home/u"),
+            PathBuf::from("/home/u/Docs/a"),
+            PathBuf::from("/home/u/Images/b"),
+        ],
+        dest,
+    );
+    assert_eq!(kept, vec![PathBuf::from("/home/u/Images/b")]);
+}
+
+#[test]
+fn conflicts_when_name_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("taken"), b"").unwrap();
+    assert!(transfer::conflicts(
+        &[PathBuf::from("/elsewhere/taken")],
+        dir.path()
+    ));
+    assert!(!transfer::conflicts(
+        &[PathBuf::from("/elsewhere/free")],
+        dir.path()
+    ));
+}
+
+#[test]
+fn uri_round_trip_any_bytes() {
+    let raw = PathBuf::from(OsString::from_vec(
+        b"/tmp/\xe9t\xc3\xa9 100% #1 ?.txt".to_vec(),
+    ));
+    let u = uri::from_path(&raw).unwrap();
+    assert!(u.starts_with("file:///tmp/"));
+    assert!(!u.contains(' ') && !u.contains('#') && !u.contains('?'));
+    assert_eq!(uri::to_path(&u), Some(raw));
+    assert_eq!(uri::from_path(Path::new("relative")), None);
+}
+
+#[test]
+fn uri_rejects_remote_and_broken() {
+    assert_eq!(uri::to_path("sftp://host/x"), None);
+    assert_eq!(uri::to_path("file://host/x"), None);
+    assert_eq!(uri::to_path("file:///x%2"), None);
+    assert_eq!(
+        uri::to_path("file://localhost/a%20b"),
+        Some(PathBuf::from("/a b"))
+    );
+}
+
+#[test]
+fn uri_list_skips_comments_and_remote() {
+    let text = "# commentaire\r\nfile:///a\r\nhttps://x/y\r\n\r\nfile:///b%20c\r\n";
+    assert_eq!(
+        uri::parse_list(text),
+        vec![PathBuf::from("/a"), PathBuf::from("/b c")]
+    );
+    let paths = vec![PathBuf::from("/a"), PathBuf::from("/b c")];
+    assert_eq!(uri::parse_list(&uri::list(&paths)), paths);
+}
+
+#[test]
+fn gnome_copied_files_parsed() {
+    let files = clipboard::parse_gnome("cut\nfile:///a\nfile:///b").unwrap();
+    assert!(files.cut);
+    assert_eq!(files.paths, vec![PathBuf::from("/a"), PathBuf::from("/b")]);
+    assert!(!clipboard::parse_gnome("copy\nfile:///a").unwrap().cut);
+    assert_eq!(clipboard::parse_gnome("move\nfile:///a"), None);
+    assert_eq!(clipboard::parse_gnome("copy\n"), None);
+}
+
+#[test]
+fn cut_mark_only_for_same_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = vec![PathBuf::from("/a"), PathBuf::from("/b")];
+    clipboard::mark(dir.path(), &paths, true).unwrap();
+    assert!(clipboard::marked_cut(dir.path(), &paths));
+    assert!(!clipboard::marked_cut(dir.path(), &paths[..1]));
+    // Une copie efface la marque.
+    clipboard::mark(dir.path(), &paths, false).unwrap();
+    assert!(!clipboard::marked_cut(dir.path(), &paths));
+    clipboard::mark(dir.path(), &paths, false).unwrap();
+}
+
+/// Aller-retour par le vrai presse-papiers : à lancer dans une session
+/// jetable (`cage` sans écran), jamais dans la sienne, qu'il écraserait :
+/// `cargo test -p hyprdesk-files -- --ignored`.
+#[test]
+#[ignore]
+fn live_clipboard_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("un fichier é");
+    let b = dir.path().join("b");
+    std::fs::write(&a, b"").unwrap();
+    std::fs::write(&b, b"").unwrap();
+    let paths = vec![a, b];
+    clipboard::write(&paths, true).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(clipboard::offers_files(), Some(true));
+    let files = clipboard::read().unwrap().unwrap();
+    assert_eq!(files.paths, paths);
+    assert!(files.cut);
+    clipboard::write(&paths, false).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(!clipboard::read().unwrap().unwrap().cut);
+    // Fichiers coupés par Nautilus.
+    let gnome = format!("cut\n{}", uri::from_path(&paths[1]).unwrap());
+    let mut child = std::process::Command::new("wl-copy")
+        .args(["--type", clipboard::GNOME])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(gnome.as_bytes())
+        .unwrap();
+    child.wait().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let files = clipboard::read().unwrap().unwrap();
+    assert_eq!(files.paths, vec![paths[1].clone()]);
+    assert!(files.cut);
+    clipboard::cut_pasted();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(clipboard::read().unwrap(), None);
+    assert_eq!(clipboard::offers_files(), Some(false));
+}
