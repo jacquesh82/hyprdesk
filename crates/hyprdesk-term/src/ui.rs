@@ -185,14 +185,19 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
     };
     bar = bar
         .push(icon("+", Message::Do(id, Action::NewTab)))
-        .push(
+        .push(if cfg!(windows) {
+            Element::from(Space::new().width(Length::Fill).height(Length::Fill))
+        } else {
             mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
                 .on_press(Message::Drag(id))
-                .on_double_click(Message::ToggleMaximize(id)),
-        )
-        .push(icon("≡", Message::AppMenu(id)))
-        .push(icon("×", Message::CloseRequested(id)))
-        .push(Space::new().width(4));
+                .on_double_click(Message::ToggleMaximize(id))
+                .into()
+        })
+        .push(icon("≡", Message::AppMenu(id)));
+    if cfg!(unix) {
+        bar = bar.push(icon("×", Message::CloseRequested(id)));
+    }
+    bar = bar.push(Space::new().width(4));
     mouse_area(bar).on_exit(Message::BarExit(id)).into()
 }
 
@@ -236,7 +241,7 @@ fn panes<'a>(
             },
             ..Default::default()
         });
-        if several && !overlay {
+        if several && !overlay && cfg!(unix) {
             pane_grid::Content::new(stack![framed, grip(c, id, tid, active)])
         } else {
             pane_grid::Content::new(framed)

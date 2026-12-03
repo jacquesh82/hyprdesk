@@ -1,7 +1,7 @@
 # Build this file from a hyprdesk (or hyprterm mirror) checkout, or pass
 # HYPRTERM_SOURCE to makepkg.
 pkgname=hyprdesk-term
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="HyprTerm, an iced terminal emulator with kitty's engine"
 arch=('x86_64' 'aarch64')

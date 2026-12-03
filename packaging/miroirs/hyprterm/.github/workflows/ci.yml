@@ -25,16 +25,46 @@ jobs:
       - run: cargo build --locked --release -p hyprdesk-term
       - run: cargo test --locked --workspace
 
-  # Sur un tag vX.Y.Z : binaire et fichiers d'installation en archive,
-  # attachés à la release GitHub.
+  windows:
+    runs-on: windows-2025
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branche, figée ici)
+        with:
+          toolchain: 1.99.1
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked --workspace --target x86_64-pc-windows-msvc
+      - name: Exécutable Windows x64
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          cargo build --locked --profile dist --target x86_64-pc-windows-msvc -p hyprdesk-term
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = 'hyprterm-windows-x64.exe'
+          Copy-Item target/x86_64-pc-windows-msvc/dist/hyprdesk-term.exe $exe
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  $exe" | Set-Content -Encoding ascii "$exe.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: hyprterm-windows-x64
+          path: hyprterm-windows-x64.exe*
+          if-no-files-found: error
+
+  # Linux et Windows sont attachés à la même release GitHub.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: rust
+    needs: [rust, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branche, figée ici)
@@ -48,7 +78,13 @@ jobs:
           bash packaging/hyprterm/install.sh --prefix "$stage/usr" --binary target/dist/hyprdesk-term
           tar -czf "$stage.tar.gz" "$stage"
           sha256sum "$stage.tar.gz" > "$stage.tar.gz.sha256"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hyprterm-windows-x64
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes hyprterm-*.tar.gz*
+        run: |
+          sha256sum --check hyprterm-windows-x64.exe.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --generate-notes hyprterm-*.tar.gz* hyprterm-windows-x64.exe*

@@ -22,16 +22,27 @@ pub enum Cli {
     Print(String),
 }
 
-pub const USAGE: &str = "\
+const USAGE: &str = "\
 Usage : hyprterm [options] [-e programme [arguments…]]
 
   -e, --                       lance ce programme au lieu du shell
   -d, --working-directory DIR  dossier de départ
-      --hold                   garde la fenêtre ouverte à la fin du programme
+      --hold                   garde la fenêtre ouverte à la fin du programme\n";
+
+#[cfg(unix)]
+const SERVER_OPTIONS: &str = "\
       --tab                    ouvre un onglet dans la dernière fenêtre
-      --standalone             processus à part (sans le serveur commun)
+      --standalone             processus à part (sans le serveur commun)\n";
+#[cfg(windows)]
+const SERVER_OPTIONS: &str = "";
+
+fn usage() -> String {
+    format!(
+        "{USAGE}{SERVER_OPTIONS}\
   -h, --help                   cette aide
-  -V, --version                version";
+  -V, --version                version"
+    )
+}
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let mut a = Args::default();
@@ -52,9 +63,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                 );
             }
             Some("--hold") => a.hold = true,
+            #[cfg(unix)]
             Some("--tab") => a.tab = true,
             Some("--standalone") => a.standalone = true,
-            Some("-h" | "--help") => return Ok(Cli::Print(USAGE.into())),
+            Some("-h" | "--help") => return Ok(Cli::Print(usage())),
             Some("-V" | "--version") => {
                 return Ok(Cli::Print(format!(
                     "hyprterm {}",
@@ -66,8 +78,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
             }
             _ => {
                 return Err(format!(
-                    "{}\n\n{USAGE}",
-                    hyprdesk_i18n::tr!("argument inconnu : {a}", a = arg.to_string_lossy())
+                    "{}\n\n{}",
+                    hyprdesk_i18n::tr!("argument inconnu : {a}", a = arg.to_string_lossy()),
+                    usage()
                 ));
             }
         }
@@ -86,10 +99,10 @@ mod tests {
     #[test]
     fn parsing() {
         assert_eq!(p(&[]), Ok(Cli::Run(Args::default())));
-        let Ok(Cli::Run(a)) = p(&["--tab", "--standalone"]) else {
-            panic!()
-        };
-        assert!(a.tab && a.standalone);
+        #[cfg(unix)]
+        assert!(matches!(p(&["--tab", "--standalone"]), Ok(Cli::Run(a)) if a.tab && a.standalone));
+        #[cfg(windows)]
+        assert!(p(&["--tab"]).is_err());
         let Ok(Cli::Run(a)) = p(&["-d", "/tmp", "--hold", "-e", "htop", "-d"]) else {
             panic!()
         };

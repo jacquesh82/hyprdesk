@@ -2,17 +2,28 @@
 //! (thème en direct). Un serveur unique tient toutes les fenêtres, leurs
 //! onglets et leurs panneaux (MLG-452).
 
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod app;
 mod cli;
 mod dock;
 mod env;
 mod hypr;
+#[cfg(unix)]
 mod ipc;
+mod request;
 mod shortcuts;
 mod term;
 mod ui;
 
 fn main() -> std::process::ExitCode {
+    // Au double-clic, aucune console n'est créée. Depuis un shell, rattache
+    // ses flux pour que --help et les erreurs de lancement y restent lisibles.
+    #[cfg(windows)]
+    let from_console = unsafe {
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        AttachConsole(ATTACH_PARENT_PROCESS) != 0
+    };
     // Langue : HYPRDESK_LANG, sinon le réglage `language` de hyprdesk s'il
     // est installé, sinon l'environnement.
     let config = std::env::var_os("XDG_CONFIG_HOME")
@@ -33,8 +44,18 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
-    let request = ipc::Request::here(args.clone());
-    let server = if args.standalone {
+    let request = request::Request::here(args);
+    #[cfg(windows)]
+    let request = request::Request {
+        cwd: if from_console {
+            request.cwd
+        } else {
+            std::env::home_dir().or(request.cwd)
+        },
+        ..request
+    };
+    #[cfg(unix)]
+    let server = if request.args.standalone {
         None
     } else {
         match ipc::start(&request) {
@@ -55,7 +76,13 @@ fn main() -> std::process::ExitCode {
         }
     };
     let result = iced::daemon(
-        move || app::App::boot(request.clone(), server.clone()),
+        move || {
+            app::App::boot(
+                request.clone(),
+                #[cfg(unix)]
+                server.clone(),
+            )
+        },
         app::App::update,
         app::App::view,
     )

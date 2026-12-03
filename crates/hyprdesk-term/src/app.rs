@@ -4,7 +4,9 @@
 
 use crate::dock::{self, Drop};
 use crate::hypr;
-use crate::ipc::{self, Request, Server};
+#[cfg(unix)]
+use crate::ipc::{self, Server};
+use crate::request::Request;
 use crate::shortcuts::Action;
 use crate::term::{self, Effect, Term, TermId};
 use hyprdesk_theme_client::{Palette, ThemeClient};
@@ -16,6 +18,7 @@ use iced::widget::pane_grid::{self, Axis, Pane};
 use iced::{Color, Element, Point, Size, Subscription, Task, Theme, event, stream, window};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -78,6 +81,7 @@ impl Default for Chrome {
 #[derive(Debug, Clone)]
 pub enum Message {
     /// Demande d'un autre lancement (serveur unique).
+    #[cfg(unix)]
     Request(Box<Request>),
     Output(TermId, Vec<u8>),
     Exited(TermId),
@@ -285,6 +289,7 @@ impl Win {
 }
 
 pub struct App {
+    #[cfg(unix)]
     server: Option<Arc<Server>>,
     pub terms: HashMap<TermId, Term>,
     pub windows: BTreeMap<window::Id, Win>,
@@ -306,8 +311,9 @@ pub fn window_settings() -> window::Settings {
         size: Size::new(900.0, 560.0),
         min_size: Some(Size::new(360.0, 200.0)),
         // Les onglets tiennent lieu de barre de titre.
-        decorations: false,
+        decorations: cfg!(windows),
         exit_on_close_request: false,
+        #[cfg(unix)]
         platform_specific: window::settings::PlatformSpecific {
             application_id: APP_ID.into(),
             ..Default::default()
@@ -317,8 +323,12 @@ pub fn window_settings() -> window::Settings {
 }
 
 impl App {
-    pub fn boot(request: Request, server: Option<Arc<Server>>) -> (App, Task<Message>) {
+    pub fn boot(
+        request: Request,
+        #[cfg(unix)] server: Option<Arc<Server>>,
+    ) -> (App, Task<Message>) {
         let mut app = App {
+            #[cfg(unix)]
             server,
             terms: HashMap::new(),
             windows: BTreeMap::new(),
@@ -330,7 +340,9 @@ impl App {
             scene: None,
             addresses: HashMap::new(),
         };
-        if let Ok(p) = ThemeClient::new().palette() {
+        if cfg!(unix)
+            && let Ok(p) = ThemeClient::new().palette()
+        {
             app.apply_palette(&p);
         }
         let task = app.open(&request);
@@ -870,6 +882,7 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            #[cfg(unix)]
             Message::Request(r) => return self.open(&r),
             Message::Output(id, bytes) => {
                 let Some(t) = self.terms.get_mut(&id) else {
@@ -1252,15 +1265,18 @@ impl App {
 
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
-            Subscription::run(palette),
             window::close_events().map(Message::WindowClosed),
             window::close_requests().map(Message::CloseRequested),
             event::listen_with(events),
         ];
+        if cfg!(unix) {
+            subs.push(Subscription::run(palette));
+        }
         // Un onglet tiré hors de sa barre : le curseur est suivi par Hyprland.
         if self.scene.is_some() && self.dragged_out().is_some() {
             subs.push(iced::time::every(Duration::from_millis(33)).map(|_| Message::DragTick));
         }
+        #[cfg(unix)]
         if let Some(s) = &self.server {
             subs.push(
                 Subscription::run_with(s.clone(), ipc::subscription)
@@ -1335,7 +1351,8 @@ fn configure_colors(screen: &mut Screen, p: &Palette) {
     );
 }
 
-/// Ouvre un lien avec l'application par défaut (`xdg-open`), détachée.
+/// Ouvre un lien avec l'application par défaut, détachée.
+#[cfg(unix)]
 fn open_url(url: &str) {
     use std::process::{Command, Stdio};
     // Seulement des adresses, jamais une option de xdg-open.
@@ -1348,6 +1365,39 @@ fn open_url(url: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+}
+
+#[cfg(windows)]
+fn open_url(url: &str) {
+    use std::ptr::null;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let Some((scheme, _)) = url.split_once(':') else {
+        return;
+    };
+    // Les séquences OSC 8 peuvent venir d'un programme distant.
+    if !["https", "http", "mailto"]
+        .iter()
+        .any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+        || url.chars().any(char::is_control)
+    {
+        return;
+    }
+    let address: Vec<_> = url.encode_utf16().chain([0]).collect();
+    // SAFETY : l'adresse UTF-16 est terminée par NUL et aucun argument
+    // n'est transmis à l'application associée.
+    unsafe {
+        ShellExecuteW(
+            null_mut(),
+            null(),
+            address.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        );
+    }
 }
 
 fn rgb(c: hyprdesk_theme_client::Color) -> u32 {

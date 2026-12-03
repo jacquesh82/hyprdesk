@@ -1,7 +1,7 @@
 //! Un terminal : l'écran, son analyseur et son pseudo-terminal. Un panneau
 //! en montre un ; un onglet en tient un ou plusieurs (MLG-452).
 
-use crate::ipc::Request;
+use crate::request::Request;
 use hyprterm_pty::{Pty, Size, Spawn};
 use hyprterm_view::GridSize;
 use hyprterm_vt::screen::ScreenEvent;
@@ -108,6 +108,11 @@ pub fn spawn_spec(req: &Request, cwd: Option<PathBuf>) -> Spawn {
 
 impl Term {
     pub fn new(id: TermId, spec: Spawn, hold: bool) -> Term {
+        let osc7 = if cfg!(windows) {
+            spec.cwd.clone()
+        } else {
+            None
+        };
         Term {
             id,
             screen: Screen::new(24, 80, SCROLLBACK),
@@ -118,7 +123,7 @@ impl Term {
             title: String::new(),
             hold,
             exited: false,
-            osc7: None,
+            osc7,
             osc52_pending: String::new(),
         }
     }
@@ -225,7 +230,11 @@ impl Term {
                     out.push(Effect::Title);
                 }
                 ScreenEvent::Bell => out.push(Effect::Bell),
-                ScreenEvent::Cwd(url) => self.osc7 = cwd_of_url(&url),
+                ScreenEvent::Cwd(url) => {
+                    if let Some(cwd) = cwd_of_url(&url) {
+                        self.osc7 = Some(cwd);
+                    }
+                }
                 ScreenEvent::Clipboard { code: -52, payload } => {
                     // Morceau d'un long OSC 52 : la suite arrive.
                     let p = String::from_utf8_lossy(&payload);
@@ -292,7 +301,7 @@ impl Term {
         (f.pgid as u32 != p.pid()).then(|| f.name.unwrap_or_else(|| "?".into()))
     }
 
-    /// Fermeture : SIGHUP au programme, comme un terminal qu'on ferme.
+    /// Ferme le pseudo-terminal et signale la fermeture à son programme.
     pub fn hangup(&mut self) {
         if let Some(p) = self.pty.take() {
             let _ = p.hangup();
@@ -314,7 +323,14 @@ fn cwd_of_url(url: &str) -> Option<PathBuf> {
     let rest = url
         .strip_prefix("file://")
         .or_else(|| url.strip_prefix("kitty-shell-cwd://"))?;
-    let path = &rest[rest.find('/')?..];
+    let (host, path) = rest.split_at(rest.find('/')?);
+    if cfg!(windows)
+        && !host.is_empty()
+        && !host.eq_ignore_ascii_case("localhost")
+        && !std::env::var("COMPUTERNAME").is_ok_and(|name| name.eq_ignore_ascii_case(host))
+    {
+        return None;
+    }
     let mut out = Vec::with_capacity(path.len());
     let b = path.as_bytes();
     let mut i = 0;
@@ -332,8 +348,21 @@ fn cwd_of_url(url: &str) -> Option<PathBuf> {
             i += 1;
         }
     }
-    use std::os::unix::ffi::OsStringExt;
-    Some(PathBuf::from(OsString::from_vec(out)))
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Some(PathBuf::from(OsString::from_vec(out)))
+    }
+    #[cfg(windows)]
+    {
+        let path = std::str::from_utf8(&out).ok()?.strip_prefix('/')?;
+        if !matches!(path.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', b'/', ..])
+            || path.contains(['\0', '\\'])
+        {
+            return None;
+        }
+        Some(PathBuf::from(path))
+    }
 }
 
 /// Sortie d'un terminal, lue dans un fil à part.
@@ -385,6 +414,7 @@ mod tests {
     use super::*;
     use crate::cli::Args;
 
+    #[cfg(unix)]
     #[test]
     fn dossier_osc7() {
         assert_eq!(
@@ -394,6 +424,17 @@ mod tests {
         assert_eq!(cwd_of_url("file:///tmp"), Some(PathBuf::from("/tmp")));
         assert_eq!(cwd_of_url("http://x/y"), None);
         assert_eq!(cwd_of_url("file://%"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dossier_osc7_windows() {
+        assert_eq!(
+            cwd_of_url("file://localhost/C:/Mes%20documents/%C3%A9t%C3%A9"),
+            Some(PathBuf::from("C:/Mes documents/été"))
+        );
+        assert_eq!(cwd_of_url("file://remote/C:/Windows"), None);
+        assert_eq!(cwd_of_url("file:///home/moi"), None);
     }
 
     #[test]
