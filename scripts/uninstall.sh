@@ -499,6 +499,9 @@ rm_path "$DATA/applications/$term_id.desktop" "$DATA/icons/hicolor/scalable/apps
 # gestes root), rendues inutiles une fois l'écran de connexion rétabli.
 rm_system /usr/local/bin/hyprdesk "$(t "copie root de hyprdesk" "root copy of hyprdesk")"
 rm_system /usr/local/bin/hyprdesk-greeter "$(t "copie root de l'écran de connexion" "root copy of the login screen")"
+# Helper root de la compilation (MLG-507) et sa politique polkit.
+rm_system /usr/local/bin/hyprdesk-helper "$(t "helper root de hyprdesk" "hyprdesk root helper")"
+rm_system /usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper-local.policy "$(t "politique polkit du helper root" "root helper polkit policy")"
 # Sélecteur du partage d'écran (MLG-428) : le bloc de hyprdesk retiré de
 # xdph.conf (copie d'abord ; un sélecteur choisi par vous reste) et son
 # lanceur, qui appelle hyprdesk-portal --selecteur-partage, retiré ensuite.

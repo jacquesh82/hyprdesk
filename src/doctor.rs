@@ -631,6 +631,38 @@ pub fn report(list: &[Status]) -> String {
     out
 }
 
+/// Le helper root (MLG-507) : celui que hyprdesk lance par pkexec pour ses
+/// gestes d'administration, et les familles qu'il connaît.
+pub fn helper_report() -> String {
+    let installed = hyprdesk_helper::trust::installed();
+    if installed.is_empty() {
+        return crate::tr!(
+            "Helper root : absent ({a} ou {b}) — les gestes d'administration passent par pkexec direct. Installez le paquet hyprdesk, ou relancez scripts/install.sh.",
+            a = hyprdesk_helper::trust::PACKAGED,
+            b = hyprdesk_helper::trust::LOCAL
+        );
+    }
+    let mut out = String::new();
+    for path in installed {
+        let families: Vec<&str> = hyprdesk_helper::Family::ALL
+            .into_iter()
+            .filter(|f| hyprdesk_helper::client::helper_for(*f) == Some(path))
+            .map(hyprdesk_helper::Family::word)
+            .collect();
+        out.push_str(&crate::tr!(
+            "Helper root : {p} — gestes : {f}",
+            p = path,
+            f = if families.is_empty() {
+                "—".to_string()
+            } else {
+                families.join(", ")
+            }
+        ));
+        out.push('\n');
+    }
+    out.trim_end().to_string()
+}
+
 /// Les absentes, une par ligne : nom, paquet (Arch), fonction traduite,
 /// séparés par des tabulations (`hyprdesk doctor --missing`, scripts/install.sh).
 pub fn missing_tsv(list: &[Status]) -> String {

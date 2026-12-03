@@ -481,6 +481,39 @@ else
 fi
 hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
 
+# -- Helper root -----------------------------------------------------------------------
+# MLG-507 : le seul binaire que hyprdesk lance en root, posé par root dans
+# /usr/local/bin (jamais celui de ~/.local/bin, MLG-152), avec sa politique
+# polkit (une action par famille de gestes), en une seule autorisation. Rien à
+# faire s'il est à jour ; sans droits root (installation sans terminal), les
+# gestes d'administration gardent leur ancien chemin (pkexec direct). Paquet :
+# le helper et sa politique sont dans le paquet, pas d'étape.
+if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
+    plan_step helper \
+        "Gestes root (imprimantes, groupes, ménage, langues) : un binaire vérifié, une autorisation polkit par geste." \
+        "Root actions (printers, groups, cleanup, languages): one checked binary, one polkit authorization per action."
+    HELPER_BUILD="${CARGO_TARGET_DIR:-target}/release/hyprdesk-helper"
+    HELPER_DST=/usr/local/bin/hyprdesk-helper
+    HELPER_POLICY=/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper-local.policy
+    if [[ -x "$HELPER_BUILD" ]]; then
+        HELPER_POLICY_NEW="$(mktemp)"
+        "$HELPER_BUILD" policy --path "$HELPER_DST" > "$HELPER_POLICY_NEW"
+        # shellcheck disable=SC2016 # $1…$4 : développés par le sh lancé en root
+        if cmp -s "$HELPER_BUILD" "$HELPER_DST" && cmp -s "$HELPER_POLICY_NEW" "$HELPER_POLICY"; then
+            hd_ok "$(t "helper root à jour" "root helper up to date") ($HELPER_DST)"
+        elif hd_sudo_ready "$(t "poser le helper root de hyprdesk" "install the hyprdesk root helper")" \
+            && hd_run "$(t "helper root et sa politique polkit" "root helper and its polkit policy") ($HELPER_DST)" \
+                hyprdesk_root /bin/sh -c 'install -o root -g root -m0755 "$1" "$2" && install -o root -g root -m0644 "$3" "$4"' \
+                    hyprdesk-helper-install "$HELPER_BUILD" "$HELPER_DST" "$HELPER_POLICY_NEW" "$HELPER_POLICY"; then
+            hd_ok "$(t "helper root posé" "root helper installed") ($HELPER_DST)"
+        else
+            hd_warn "$(t "helper root non posé : les gestes d'administration gardent leur ancien chemin (pkexec direct)" \
+                         "root helper not installed: administrator actions keep their former path (direct pkexec)")"
+        fi
+        rm -f "$HELPER_POLICY_NEW"
+    fi
+fi
+
 # -- Session ----------------------------------------------------------------------------
 # Le bureau se déclare (MLG-381) : une session « hyprdesk » dans wayland-sessions,
 # DesktopNames=hyprdesk;Hyprland — les gestionnaires de connexion et le greeter

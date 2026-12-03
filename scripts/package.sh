@@ -82,6 +82,14 @@ for b in hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk
     install -m755 "$(dirname "$BIN")/$b" "$STAGE/usr/bin/$b"
     strip --strip-unneeded "$STAGE/usr/bin/$b" 2>/dev/null || true
 done
+# Helper root (MLG-507) : seul binaire lancé en root par hyprdesk, et sa
+# politique polkit, générée par lui (une action par famille de verbes).
+[ -x "$(dirname "$BIN")/hyprdesk-helper" ] || { echo "$(dirname "$BIN")/hyprdesk-helper absent : lancer sans --no-build" >&2; exit 1; }
+install -m755 "$(dirname "$BIN")/hyprdesk-helper" "$STAGE/usr/bin/hyprdesk-helper"
+strip --strip-unneeded "$STAGE/usr/bin/hyprdesk-helper" 2>/dev/null || true
+mkdir -p "$STAGE/usr/share/polkit-1/actions"
+"$STAGE/usr/bin/hyprdesk-helper" policy --path /usr/bin/hyprdesk-helper \
+    > "$STAGE/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper.policy"
 bash packaging/hyprfiles/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-scout"
 bash packaging/hyprterm/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-term"
 # Backend de portail (MLG-384) : le .portal du backend, son activation D-Bus

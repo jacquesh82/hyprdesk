@@ -8,6 +8,22 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Security
+
+- **Administrator actions go through a small root helper** — adding,
+  removing or pausing a printer, turning printer discovery on, changing user
+  groups, clearing the package cache or the journals, generating a language
+  and setting the updates password rule no longer run `pkexec` on the system
+  tool (or a shell script) directly: hyprdesk calls `hyprdesk-helper`, a small
+  binary with no interface that checks every argument again as root, never
+  runs a shell and only uses the system's own tools. Each kind of action has
+  its own polkit action, so the password dialog says what it is for (“…to
+  add, remove or configure a printer”) instead of “run a program as root”.
+  The package installs it in `/usr/bin` with its policy; `install.sh`
+  installs it as root in `/usr/local/bin`. Until a root helper is installed
+  that knows an action, hyprdesk keeps the former path. `hyprdesk doctor`
+  shows which helper is used (MLG-507).
+
 ## [0.3.3] - 2026-12-03
 
 hyprdesk installed from a `git clone` now checks GitHub for new releases and

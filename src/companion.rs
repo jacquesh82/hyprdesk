@@ -187,7 +187,40 @@ mod tests {
         let binaires = tableau_bash(deps, "HYPRDESK_BINARIES");
         let compagnons = tableau_bash(deps, "HYPRDESK_COMPANIONS");
         let liens = tableau_bash(deps, "HYPRDESK_BIN_LINKS");
-        let workspace = binaires_du_workspace();
+        let root = tableau_bash(deps, "HYPRDESK_ROOT_BINARIES");
+        let mut workspace = binaires_du_workspace();
+        // Binaires root seulement (MLG-507) : jamais posés pour
+        // l'utilisateur, mais dans chaque paquet et posés en root par
+        // install.sh, avec leur politique polkit.
+        assert_eq!(root, ["hyprdesk-helper"]);
+        for r in &root {
+            assert!(workspace.remove(r), "{r} absent du workspace");
+            for (quoi, texte) in [
+                ("PKGBUILD", include_str!("../packaging/arch/PKGBUILD")),
+                ("scripts/package.sh", include_str!("../scripts/package.sh")),
+                ("scripts/install.sh", include_str!("../scripts/install.sh")),
+            ] {
+                assert!(
+                    texte.contains(&format!("/{r}")) && texte.contains(" policy --path "),
+                    "{quoi} : {r} et sa politique polkit"
+                );
+            }
+            assert!(
+                include_str!("../packaging/nfpm.yaml.in")
+                    .contains(&format!("    dst: /usr/bin/{r}\n")),
+                "nfpm : /usr/bin/{r} absent"
+            );
+        }
+        assert!(include_str!("../scripts/install.sh").contains(&format!(
+            "{}/{}",
+            hyprdesk_helper::policy::ACTIONS_DIR,
+            hyprdesk_helper::policy::file_name(hyprdesk_helper::trust::LOCAL)
+        )));
+        assert!(include_str!("../packaging/nfpm.yaml.in").contains(&format!(
+            "dst: {}/{}",
+            hyprdesk_helper::policy::ACTIONS_DIR,
+            hyprdesk_helper::policy::file_name(hyprdesk_helper::trust::PACKAGED)
+        )));
         assert!(workspace.contains("hyprdesk-scout"), "{workspace:?}");
         assert_eq!(
             binaires

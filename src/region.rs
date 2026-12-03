@@ -164,6 +164,15 @@ pub fn generate_argv(entry: &Entry) -> Vec<String> {
 
 /// Génère `entry` (attend l'agent polkit : hors du fil de l'interface).
 pub fn generate(entry: &Entry) -> Result<(), String> {
+    // Par hyprdesk-helper (MLG-507) : la ligne vérifiée en root, sans shell ;
+    // sinon l'ancien script.
+    let verb = hyprdesk_helper::Verb::LocaleGenerate {
+        line: entry.line.clone(),
+    };
+    match hyprdesk_helper::client::run(&verb) {
+        Err(hyprdesk_helper::client::Error::Unavailable) => {}
+        r => return r.map_err(|e| e.to_string()),
+    }
     let argv = generate_argv(entry);
     let o = std::process::Command::new(&argv[0])
         .args(&argv[1..])

@@ -1,0 +1,24 @@
+[package]
+name = "hyprdesk-helper"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "hyprdesk-helper, the root helper of hyprdesk: one checked verb per administrator action, run through pkexec with its own polkit actions"
+publish = false
+
+# Bibliothèque (les verbes, leur vérification, le client pkexec que hyprdesk
+# appelle, la politique polkit) et binaire root (src/main.rs) : ni iced, ni
+# Lua, ni hyprdesk. C'est tout ce qui tourne en root (MLG-507).
+[lib]
+name = "hyprdesk_helper"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "hyprdesk-helper"
+path = "src/main.rs"
+
+[dependencies]
+hyprdesk-i18n = { path = "../hyprdesk-i18n" }
+libc = "0.2"

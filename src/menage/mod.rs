@@ -39,10 +39,10 @@ pub enum Genre {
 }
 
 /// Ce que gardent les journaux après le ménage.
-pub const JOURNAUX_GARDÉS: &str = "500M";
+pub const JOURNAUX_GARDÉS: &str = hyprdesk_helper::JOURNAL_KEEP;
 
 /// Versions de chaque paquet gardées dans le cache.
-pub const PAQUETS_GARDÉS: u32 = 2;
+pub const PAQUETS_GARDÉS: u32 = hyprdesk_helper::PACKAGE_CACHE_KEEP;
 
 /// Un élément du ménage.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -410,14 +410,19 @@ pub fn nettoyer(g: &Genre) -> Result<String, String> {
             Ok(crate::tr!("Cache « {nom} » effacé.", nom = nom.clone()))
         }
         Genre::Paquets => {
-            pkexec(&["paccache", "-r", &format!("-k{PAQUETS_GARDÉS}")])?;
+            // Par hyprdesk-helper (MLG-507), sinon l'ancien chemin.
+            hyprdesk_helper::client::run_or(&hyprdesk_helper::Verb::CleanupPackageCache, || {
+                pkexec(&["paccache", "-r", &format!("-k{PAQUETS_GARDÉS}")]).map(|_| ())
+            })?;
             Ok(crate::tr!(
                 "Cache des paquets réduit : {k} versions de chaque paquet gardées.",
                 k = PAQUETS_GARDÉS
             ))
         }
         Genre::Journaux => {
-            pkexec(&["journalctl", &format!("--vacuum-size={JOURNAUX_GARDÉS}")])?;
+            hyprdesk_helper::client::run_or(&hyprdesk_helper::Verb::CleanupJournal, || {
+                pkexec(&["journalctl", &format!("--vacuum-size={JOURNAUX_GARDÉS}")]).map(|_| ())
+            })?;
             Ok(crate::i18n::tr("Journaux réduits à 500 Mo.").to_string())
         }
         Genre::Agent(a, p) => {

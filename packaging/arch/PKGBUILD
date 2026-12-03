@@ -158,6 +158,15 @@ package() {
     install -Dm0644 -t "$pkgdir/usr/lib/systemd/user/" hyprdesk-portal.service
   fi
 
+  # Helper root (MLG-507, à partir de la 0.3.4) et sa politique polkit,
+  # générée par lui (comme scripts/package.sh).
+  if [[ -x target/release/hyprdesk-helper ]]; then
+    install -Dm0755 -t "$pkgdir/usr/bin/" target/release/hyprdesk-helper
+    install -dm0755 "$pkgdir/usr/share/polkit-1/actions"
+    target/release/hyprdesk-helper policy --path /usr/bin/hyprdesk-helper \
+      > "$pkgdir/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper.policy"
+  fi
+
   bash packaging/hyprfiles/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-scout
   bash packaging/hyprterm/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-term
 

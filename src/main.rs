@@ -2140,6 +2140,8 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             println!("{}", doctor::report(&list));
+            // gestes d'administration : le helper root (MLG-507)
+            println!("\n{}", doctor::helper_report());
             // index des fichiers : orphelins et part de la limite inotify
             let (constats, usage) = fileindex::processus::constater();
             let imbrique = fileindex::processus::session_imbriquee();

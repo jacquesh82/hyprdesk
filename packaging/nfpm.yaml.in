@@ -50,6 +50,16 @@ contents:
     dst: /usr/bin/hyprdesk-screensaver
     file_info:
       mode: 0755
+  # Helper root (MLG-507) : le seul binaire que hyprdesk lance en root (par
+  # pkexec), et sa politique polkit, une action par famille de verbes.
+  - src: "@STAGE@/usr/bin/hyprdesk-helper"
+    dst: /usr/bin/hyprdesk-helper
+    file_info:
+      mode: 0755
+  - src: "@STAGE@/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper.policy"
+    dst: /usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper.policy
+    file_info:
+      mode: 0644
   - src: "@STAGE@/usr/bin/hyprdesk-scout"
     dst: /usr/bin/hyprdesk-scout
     file_info:

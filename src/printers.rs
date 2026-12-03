@@ -32,7 +32,7 @@ pub const PAGE_DE_TEST: &[&str] = &[
 ];
 
 /// Avahi, qui sert DNS-SD (la découverte des imprimantes du réseau).
-pub const AVAHI: &str = "avahi-daemon.service";
+pub const AVAHI: &str = hyprdesk_helper::AVAHI;
 
 /// Ce que montre le volet.
 #[derive(Debug, Clone, PartialEq)]
@@ -252,29 +252,49 @@ pub fn ajouter(file: &str, uri: &str, description: &str) -> Result<(), String> {
     file_sûre(file)?;
     let uri = adresse_ipp(uri)
         .ok_or_else(|| crate::i18n::tr("adresse ipp:// ou ipps:// attendue").to_string())?;
-    let mut a = vec!["-p", file, "-E", "-v", &uri, "-m", "everywhere"];
     let d = description.trim();
-    if !d.is_empty() {
-        a.push("-D");
-        a.push(d);
-    }
-    crate::users::pkexec("lpadmin", &a)
+    let verb = hyprdesk_helper::Verb::PrinterAdd {
+        queue: file.to_string(),
+        uri: uri.clone(),
+        description: d.to_string(),
+    };
+    // Par hyprdesk-helper (MLG-507), sinon l'ancien chemin tant qu'aucun
+    // helper root ne connaît le verbe.
+    hyprdesk_helper::client::run_or(&verb, || {
+        let mut a = vec!["-p", file, "-E", "-v", &uri, "-m", "everywhere"];
+        if !d.is_empty() {
+            a.push("-D");
+            a.push(d);
+        }
+        crate::users::pkexec("lpadmin", &a)
+    })
 }
 
 pub fn retirer(file: &str) -> Result<(), String> {
     file_sûre(file)?;
-    crate::users::pkexec("lpadmin", &["-x", file])
+    let verb = hyprdesk_helper::Verb::PrinterRemove {
+        queue: file.to_string(),
+    };
+    hyprdesk_helper::client::run_or(&verb, || crate::users::pkexec("lpadmin", &["-x", file]))
 }
 
 /// Suspend (`false`) ou reprend (`true`) une file.
 pub fn activer(file: &str, oui: bool) -> Result<(), String> {
     file_sûre(file)?;
-    crate::users::pkexec(if oui { "cupsenable" } else { "cupsdisable" }, &[file])
+    let verb = hyprdesk_helper::Verb::PrinterEnable {
+        queue: file.to_string(),
+        enable: oui,
+    };
+    hyprdesk_helper::client::run_or(&verb, || {
+        crate::users::pkexec(if oui { "cupsenable" } else { "cupsdisable" }, &[file])
+    })
 }
 
 /// Allume Avahi (et au démarrage) : la découverte DNS-SD.
 pub fn allumer_avahi() -> Result<(), String> {
-    crate::users::pkexec("systemctl", &["enable", "--now", AVAHI])
+    hyprdesk_helper::client::run_or(&hyprdesk_helper::Verb::PrinterDiscovery, || {
+        crate::users::pkexec("systemctl", &["enable", "--now", AVAHI])
+    })
 }
 
 // ─── Scanners (SANE) ─────────────────────────────────────────────────────

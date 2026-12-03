@@ -1641,6 +1641,7 @@ dependencies = [
  "flate2",
  "freedesktop-icons",
  "hyprdesk-auth",
+ "hyprdesk-helper",
  "hyprdesk-i18n",
  "hyprdesk-index",
  "hyprdesk-preview",
@@ -1695,6 +1696,14 @@ dependencies = [
  "tokio",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "hyprdesk-helper"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-i18n",
+ "libc",
 ]
 
 [[package]]

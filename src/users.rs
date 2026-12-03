@@ -935,10 +935,18 @@ pub async fn membre(identifiant: String, groupe: String, ajouter: bool) -> Resul
         return Err(crate::i18n::tr("nom de compte ou de groupe invalide").to_string());
     }
     tokio::task::spawn_blocking(move || {
-        pkexec(
-            "gpasswd",
-            &[if ajouter { "-a" } else { "-d" }, &identifiant, &groupe],
-        )
+        let verb = hyprdesk_helper::Verb::GroupMember {
+            login: identifiant.clone(),
+            group: groupe.clone(),
+            add: ajouter,
+        };
+        // Par hyprdesk-helper (MLG-507), sinon l'ancien chemin.
+        hyprdesk_helper::client::run_or(&verb, || {
+            pkexec(
+                "gpasswd",
+                &[if ajouter { "-a" } else { "-d" }, &identifiant, &groupe],
+            )
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -951,18 +959,24 @@ pub async fn créer_groupe(nom: String) -> Result<(), String> {
             n = nom
         ));
     }
-    tokio::task::spawn_blocking(move || pkexec("groupadd", &[&nom]))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let verb = hyprdesk_helper::Verb::GroupCreate { name: nom.clone() };
+        hyprdesk_helper::client::run_or(&verb, || pkexec("groupadd", &[&nom]))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub async fn supprimer_groupe(nom: String) -> Result<(), String> {
     if !nom_valide(&nom) {
         return Err(crate::i18n::tr("nom de compte ou de groupe invalide").to_string());
     }
-    tokio::task::spawn_blocking(move || pkexec("groupdel", &[&nom]))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let verb = hyprdesk_helper::Verb::GroupDelete { name: nom.clone() };
+        hyprdesk_helper::client::run_or(&verb, || pkexec("groupdel", &[&nom]))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

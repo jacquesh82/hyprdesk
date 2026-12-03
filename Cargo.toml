@@ -58,6 +58,7 @@ members = [
     "crates/hyprdesk-term",
     "crates/hyprdesk-index",
     "crates/hyprdesk-screensaver",
+    "crates/hyprdesk-helper",
 ]
 default-members = [
     ".",
@@ -65,6 +66,7 @@ default-members = [
     "crates/hyprdesk-term",
     "crates/hyprdesk-index",
     "crates/hyprdesk-screensaver",
+    "crates/hyprdesk-helper",
 ]
 exclude = ["vendor"]
 
@@ -73,6 +75,8 @@ exclude = ["vendor"]
 hyprdesk-i18n = { path = "crates/hyprdesk-i18n" }
 hyprdesk-auth = { path = "crates/hyprdesk-auth" }
 hyprdesk-theme-client = { path = "crates/hyprdesk-theme-client" }
+# Gestes root par le helper (verbes vérifiés, pkexec, polkit : MLG-507).
+hyprdesk-helper = { path = "crates/hyprdesk-helper" }
 # Terminal de l'assistant d'installation : install.sh y tourne, sudo y
 # demande le mot de passe (moteur et widget de HyprTerm).
 hyprterm-pty = { path = "crates/hyprterm-pty" }

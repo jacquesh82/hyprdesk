@@ -322,6 +322,7 @@ build|🦀|Compilation|Build
 release|🏷|Release|Release
 font|🔤|Police Mindlog|Mindlog font
 binary|📥|Binaire|Binary
+helper|🛡|Helper root des gestes d'administration|Root helper for administrator actions
 session|🖥|Session|Session
 config|🛠|Configuration|Configuration
 lyra|🤖|LYRA, l'assistante IA|LYRA, the AI assistant
@@ -343,6 +344,8 @@ plan_step_on() {
     case "$1" in
         build) [[ "${FROM_SOURCE:-0}" == 1 ]] ;;
         release) [[ "${FROM_SOURCE:-0}" != 1 ]] ;;
+        # Paquet : le helper et sa politique sont dans le paquet (MLG-507).
+        helper) [[ "${FROM_SOURCE:-0}" == 1 ]] ;;
         session) [[ "$MODE" == full ]] ;;
         lyra) [[ "$LYRA" == 1 ]] ;;
         mymfa) [[ "$MYMFA" == 1 ]] ;;
