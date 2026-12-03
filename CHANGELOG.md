@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-03
+
+Every administrator action of hyprdesk now goes through `hyprdesk-helper`, a
+small root binary that checks each request again as root, with a password
+dialog that says what it is for. The login screen setup reads your files with
+your own rights and no longer decodes images as root. The password dialog
+waits for the screen saver to end instead of showing over it.
+
 ### Security
 
 - **Administrator actions go through a small root helper** — adding,
@@ -16,20 +24,23 @@ and this project adheres to
   setting the updates password rule, switching the passthrough GPU's driver,
   updating the system packages (pacman, APT, DNF, Zypper) and setting up the
   login screen (greetd, its configuration, PAM, switching to it and back) no
-  longer run `pkexec` on the system tool, a shell script or hyprdesk itself: hyprdesk calls `hyprdesk-helper`, a small
-  binary with no interface that checks every argument again as root, never
-  runs a shell and only uses the system's own tools. Each kind of action has
-  its own polkit action, so the password dialog says what it is for (“…to
-  add, remove or configure a printer”) instead of “run a program as root”.
-  The package installs it in `/usr/bin` with its policy; `install.sh`
-  installs it as root in `/usr/local/bin`. The service that applies the GPU
-  driver chosen for boot now starts the helper; a service written by an
-  older hyprdesk keeps working. For the login screen, the files you choose
-  (the prepared profile, a video background) are read with your own rights,
-  never root's, and the background image is decoded and resized by hyprdesk
-  as you: nothing decodes an image as root any more. Until a root helper is installed
-  that knows an action, hyprdesk keeps the former path. `hyprdesk doctor`
-  shows which helper is used (MLG-507).
+  longer run `pkexec` on the system tool, a shell script or hyprdesk itself:
+  hyprdesk calls `hyprdesk-helper`, a small binary with no interface that
+  checks every argument again as root, never runs a shell and only uses the
+  system's own tools. Each kind of action has its own polkit action, so the
+  password dialog says what it is for (“…to add, remove or configure a
+  printer”) instead of “run a program as root”. The package installs it in
+  `/usr/bin` with its policy; `install.sh` installs it as root in
+  `/usr/local/bin`. The service that applies the GPU driver chosen for boot
+  now starts the helper; a service written by an older hyprdesk keeps
+  working. Until a root helper is installed that knows an action, hyprdesk
+  keeps the former path. `hyprdesk doctor` shows which helper is used
+  (MLG-507).
+- **Login screen files are read with your rights** — the prepared profile
+  and a video background are read as you, never as root, with size limits,
+  and the background image is decoded and resized by hyprdesk as you: the
+  helper only copies a checked JPEG, and nothing decodes an image as root
+  any more (MLG-507).
 
 ### Fixed
 
