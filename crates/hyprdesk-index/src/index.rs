@@ -1078,9 +1078,8 @@ impl Index {
         // départage déterministe : score, longueur du nom, ordre alphabétique
         // replié (les ex æquo sont fréquents sur les préfixes courts), puis
         // le chemin (homonymes : même réponse en mémoire et sur fichier)
-        marques.sort_unstable_by(|a, b| {
-            (a.0, a.1, &a.2, &a.3.path).cmp(&(b.0, b.1, &b.2, &b.3.path))
-        });
+        marques
+            .sort_unstable_by(|a, b| (a.0, a.1, &a.2, &a.3.path).cmp(&(b.0, b.1, &b.2, &b.3.path)));
         marques.truncate(limit);
         marques.into_iter().map(|(_, _, _, h)| h).collect()
     }
