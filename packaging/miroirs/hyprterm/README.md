@@ -103,6 +103,42 @@ target window is found through its IPC; elsewhere a dragged tab is detached.
 Shortcuts are kitty's and gnome-terminal's; see
 [docs/hyprterm/README.md](docs/hyprterm/README.md) (in French).
 
+## Code signing policy
+
+For releases carrying a SignPath signature, free code signing is provided by
+[SignPath.io](https://signpath.io/), with a certificate from the
+[SignPath Foundation](https://signpath.org/). The HyprTerm maintainer
+[@jacquesh82](https://github.com/jacquesh82) commits and reviews changes and
+approves each signing request.
+
+HyprTerm processes terminal input and output locally. The app opens links
+through the system handler at the user's request. Programs run in the terminal
+manage their own network connections.
+
+GitHub Actions builds the executable from the tagged source on a GitHub-hosted
+Windows runner. It verifies the timestamped Authenticode signature and
+computes the SHA-256 checksum of the signed file before publishing it.
+
+<details>
+<summary>SignPath setup for maintainers</summary>
+
+- In SignPath, configure the GitHub origin for `jacquesh82/hyprterm`, workflow
+  `.github/workflows/ci.yml`, with origin verification and manual release
+  approval. Use the [artifact configuration](.github/signpath/artifact-configuration.xml)
+  as the project's default. It checks the executable name, product name and
+  version before signing.
+- In the mirror's GitHub Actions settings, set `SIGNPATH_ORGANIZATION_ID`,
+  `SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG` as variables.
+  Store the token for a SignPath CI user with submitter access as the
+  `SIGNPATH_API_TOKEN` Actions secret.
+- Dispatch the workflow manually to build a candidate with Windows metadata.
+  Push a release tag that matches the Cargo package version to request
+  production signing. Approve the request in SignPath within four hours,
+  while the workflow is waiting. The Windows signature is required for the
+  release.
+
+</details>
+
 ## License
 
 GPL-3.0. The engine (`crates/hyprterm-vt`) is ported from kitty, GPL-3.0
