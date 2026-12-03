@@ -27,6 +27,9 @@ jobs:
 
   windows:
     runs-on: windows-2025
+    permissions:
+      actions: read
+      contents: read
     env:
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
@@ -40,20 +43,85 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked --workspace --target x86_64-pc-windows-msvc
       - name: Exécutable Windows x64
-        if: startsWith(github.ref, 'refs/tags/v')
+        id: windows-build
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           cargo build --locked --profile dist --target x86_64-pc-windows-msvc -p hyprdesk-term
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $exe = 'hyprterm-windows-x64.exe'
+
+          New-Item -ItemType Directory -Path unsigned | Out-Null
+          $exe = 'unsigned/hyprterm-windows-x64.exe'
           Copy-Item target/x86_64-pc-windows-msvc/dist/hyprdesk-term.exe $exe
+          $metadata = (Get-Item -LiteralPath $exe).VersionInfo
+          $version = $metadata.ProductVersion
+          if ($metadata.ProductName -cne 'HyprTerm' -or
+              $metadata.OriginalFilename -cne 'hyprterm-windows-x64.exe' -or
+              $metadata.FileVersion -cne $version -or
+              $version -cnotmatch '^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$') {
+            throw 'Métadonnées Windows HyprTerm invalides.'
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Le tag $env:GITHUB_REF_NAME ne correspond pas à la version Windows $version."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Déposer l’exécutable à signer
+        id: upload-unsigned
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hyprterm-windows-x64-unsigned
+          path: unsigned/hyprterm-windows-x64.exe
+          if-no-files-found: error
+      - name: Vérifier la configuration SignPath
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        shell: pwsh
+        run: |
+          $required = 'SIGNPATH_ORGANIZATION_ID', 'SIGNPATH_PROJECT_SLUG', 'SIGNPATH_SIGNING_POLICY_SLUG', 'SIGNPATH_API_TOKEN'
+          foreach ($setting in $required) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($setting))) {
+              throw "Configurer $setting sur le miroir HyprTerm avant de publier une version Windows."
+            }
+          }
+      - name: Signer avec SignPath
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: '14400'
+          output-artifact-directory: signed
+          parameters: |
+            version: ${{ toJSON(steps.windows-build.outputs.version) }}
+      - name: Vérifier la signature et calculer l’empreinte
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        working-directory: signed
+        run: |
+          $exe = 'hyprterm-windows-x64.exe'
+          $signature = Get-AuthenticodeSignature -LiteralPath $exe
+          if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or
+              -not $signature.TimeStamperCertificate) {
+            throw "Signature Authenticode horodatée requise pour $exe. Statut $($signature.Status)."
+          }
           $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$sha  $exe" | Set-Content -Encoding ascii "$exe.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: hyprterm-windows-x64
-          path: hyprterm-windows-x64.exe*
+          path: |
+            signed/hyprterm-windows-x64.exe
+            signed/hyprterm-windows-x64.exe.sha256
           if-no-files-found: error
 
   # Linux et Windows sont attachés à la même release GitHub.
@@ -86,5 +154,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum --check hyprterm-windows-x64.exe.sha256
+          policy="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md#code-signing-policy"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --generate-notes hyprterm-*.tar.gz* hyprterm-windows-x64.exe*
+            --generate-notes --notes "The Windows executable is signed with Authenticode. [Code signing policy]($policy)" \
+            hyprterm-*.tar.gz* hyprterm-windows-x64.exe*
