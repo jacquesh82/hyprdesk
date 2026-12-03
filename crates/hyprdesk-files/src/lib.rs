@@ -11,10 +11,12 @@
 //! - [`clipboard`] : fichiers coupés ou copiés dans le presse-papiers
 //!   Wayland, lisibles par les autres gestionnaires de fichiers ;
 //! - [`uri`] : chemins en URI `file://` et retour ;
+//! - [`icons`] : icône d'un fichier d'après son type MIME (MLG-515) ;
 //! - [`bridge`] : glisser de HyprFiles au bureau et retour (MLG-515).
 
 pub mod bridge;
 pub mod clipboard;
+pub mod icons;
 pub mod selection;
 pub mod transfer;
 pub mod uri;

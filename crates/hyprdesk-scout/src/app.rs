@@ -86,6 +86,8 @@ pub enum Message {
         hyprdesk_files::transfer::Keys,
         Result<Option<hyprdesk_files::bridge::DeskTarget>, String>,
     ),
+    /// Icônes de fichiers trouvées (relevé du bureau, nom, image).
+    IconsResolved(u64, Vec<(String, Option<iced::widget::image::Handle>)>),
     /// Le presse-papiers système porte des fichiers (`None` : injoignable).
     ClipboardFiles(Option<bool>),
     /// Fichiers lus du presse-papiers pour « Coller » (MLG-510).
@@ -767,9 +769,11 @@ impl App {
                     slot.cancel = None;
                     let cursor = slot.current().map(|item| item.path.clone());
                     let reveal = tab.reveal.take();
+                    let mut icons = Task::none();
                     match result {
                         Ok(listing) => {
                             slot.entries = listing.entries;
+                            icons = app.want_entry_icons(&slot.entries);
                             slot.partial = listing.partial;
                             if !slot.selected.is_empty() {
                                 let paths: std::collections::HashSet<_> =
@@ -798,7 +802,7 @@ impl App {
                     }
                     tab.thumbnail_range = 0..0;
                     if !active {
-                        return Task::none();
+                        return icons;
                     }
                     let scroll = if reveal.is_some() {
                         app.reveal_cursor(tab, index)
@@ -810,7 +814,12 @@ impl App {
                         )
                     };
                     let thumbs = app.update_thumbnails(id, tab);
-                    Task::batch([scroll, thumbs, app.update_preview(id, browser, false)])
+                    Task::batch([
+                        scroll,
+                        thumbs,
+                        icons,
+                        app.update_preview(id, browser, false),
+                    ])
                 });
             }
             Message::Player(id, tab_id, number, event) => {
@@ -911,6 +920,9 @@ impl App {
                 }
             }
             Message::ClipboardFiles(files) => self.clipboard_files = files,
+            Message::IconsResolved(generation, found) => {
+                self.desktop.resolved(generation, found);
+            }
             Message::DesktopDrop(id, paths, keys, result) => {
                 use hyprdesk_files::bridge::DeskTarget;
                 return match result {
@@ -1019,6 +1031,17 @@ impl App {
                 } else {
                     self.desktop = desktop;
                 }
+                // Nouveau relevé (thème, design) : les icônes des dossiers
+                // ouverts sont recherchées à nouveau.
+                let entries: Vec<crate::model::Entry> = self
+                    .browsers
+                    .values()
+                    .flat_map(|b| b.panes.iter())
+                    .flat_map(|pane| pane.tabs.iter())
+                    .flat_map(|tab| tab.slots.iter())
+                    .flat_map(|slot| slot.entries.iter().cloned())
+                    .collect();
+                return self.want_entry_icons(&entries);
             }
             Message::Opened(id, result, target) => {
                 return self.with_browser(id, |app, browser| match result {
@@ -3807,6 +3830,28 @@ fn selected_trash(browser: &Browser) -> Vec<trash::TrashItem> {
         .filter(|entry| slot.selected.contains(&entry.path))
         .filter_map(|entry| entry.trash.clone())
         .collect()
+}
+
+impl App {
+    /// Icônes des éléments affichés pas encore cherchées : cherchées hors du
+    /// fil de l'interface, une fois par nom.
+    fn want_entry_icons(&mut self, entries: &[crate::model::Entry]) -> Task<Message> {
+        let names: std::collections::HashSet<String> = entries
+            .iter()
+            .flat_map(|entry| self.desktop.entry_names(entry))
+            .collect();
+        let Some(request) = self.desktop.want(names) else {
+            return Task::none();
+        };
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || crate::desktop::resolve(request))
+                    .await
+                    .unwrap_or_default()
+            },
+            |(generation, found)| Message::IconsResolved(generation, found),
+        )
+    }
 }
 
 /// Touches tenues : Ctrl copie, Maj déplace.

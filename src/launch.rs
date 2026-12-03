@@ -799,138 +799,16 @@ pub fn lookup_icon(name: &str, theme: Option<&str>, size: u16) -> Option<PathBuf
     q.find()
 }
 
-/// Nom d'icône d'un fichier ou d'un dossier (dossier personnel, dossier, type).
+/// Nom d'icône d'un fichier ou d'un dossier (dossier personnel, dossier, type) :
+/// la règle commune avec HyprFiles (`hyprdesk_files::icons::coarse`).
 pub fn path_icon_name(p: &Path) -> &'static str {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    if home.as_deref() == Some(p) {
-        return "user-home";
-    }
-    if p.is_dir() {
-        return "folder";
-    }
-    match p
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_lowercase())
-        .as_deref()
-    {
-        Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "svg") => "image-x-generic",
-        Some("pdf") => "application-pdf",
-        Some("mp3" | "flac" | "ogg" | "oga" | "opus" | "m4a" | "aac" | "wav") => "audio-x-generic",
-        Some("mp4" | "mkv" | "webm" | "mov" | "m4v" | "avi") => "video-x-generic",
-        _ => "text-x-generic",
-    }
-}
-
-/// Base MIME freedesktop (shared-mime-info), réduite à ce que le bureau en
-/// emploie : type d'après l'extension (`globs2`) et icône générique d'un type
-/// (`generic-icons`). HIG ICO-11.
-#[derive(Debug, Default)]
-pub struct MimeDb {
-    /// Extension en minuscules (`tar.gz`, `zip`) → (poids, type).
-    globs: std::collections::HashMap<String, (u32, String)>,
-    /// Motifs à casse respectée (drapeau `cs` : `*.C` est du C++, `*.c` du C).
-    globs_cs: std::collections::HashMap<String, (u32, String)>,
-    /// Type → icône générique (`application/zip` → `package-x-generic`).
-    generic: std::collections::HashMap<String, String>,
-}
-
-impl MimeDb {
-    /// Lit `globs2` et `generic-icons` dans les dossiers donnés, le plus
-    /// prioritaire d'abord : à poids égal, le premier lu l'emporte.
-    pub fn read(dirs: &[PathBuf]) -> Self {
-        let mut db = Self::default();
-        for dir in dirs {
-            if let Ok(src) = std::fs::read_to_string(dir.join("globs2")) {
-                db.add_globs(&src);
-            }
-            if let Ok(src) = std::fs::read_to_string(dir.join("generic-icons")) {
-                db.add_generic(&src);
-            }
-        }
-        db
-    }
-
-    /// Lignes `poids:type:motif[:drapeaux]` ; seuls les motifs `*.ext` sans
-    /// autre joker servent. La casse est ignorée, sauf drapeau `cs`.
-    fn add_globs(&mut self, src: &str) {
-        for line in src.lines().filter(|l| !l.starts_with('#')) {
-            let mut f = line.split(':');
-            let (Some(w), Some(mime), Some(glob)) = (f.next(), f.next(), f.next()) else {
-                continue;
-            };
-            let cs = f
-                .next()
-                .is_some_and(|flags| flags.split(',').any(|x| x == "cs"));
-            let (Ok(w), Some(ext)) = (w.trim().parse::<u32>(), glob.strip_prefix("*.")) else {
-                continue;
-            };
-            if ext.is_empty() || ext.contains(['*', '?', '[']) {
-                continue;
-            }
-            let (map, ext) = if cs {
-                (&mut self.globs_cs, ext.to_string())
-            } else {
-                (&mut self.globs, ext.to_lowercase())
-            };
-            match map.get(&ext) {
-                Some((old, _)) if *old >= w => {}
-                _ => {
-                    map.insert(ext, (w, mime.to_string()));
-                }
-            }
-        }
-    }
-
-    fn add_generic(&mut self, src: &str) {
-        for line in src.lines().filter(|l| !l.starts_with('#')) {
-            if let Some((mime, icon)) = line.split_once(':') {
-                self.generic
-                    .entry(mime.trim().to_string())
-                    .or_insert_with(|| icon.trim().to_string());
-            }
-        }
-    }
-
-    /// Type d'un fichier d'après son nom : l'extension composée la plus
-    /// longue d'abord (`.tar.gz` avant `.gz`).
-    pub fn type_of(&self, path: &Path) -> Option<&str> {
-        let name = path.file_name()?.to_str()?;
-        let lower = name.to_lowercase();
-        // `to_lowercase` garde les positions des points pour un nom ASCII ;
-        // ailleurs, la casse respectée est seulement sautée.
-        let same = lower.len() == name.len();
-        lower
-            .match_indices('.')
-            .filter(|(i, _)| *i > 0)
-            .find_map(|(i, _)| {
-                same.then(|| self.globs_cs.get(&name[i + 1..]))
-                    .flatten()
-                    .or_else(|| self.globs.get(&lower[i + 1..]))
-            })
-            .map(|(_, m)| m.as_str())
-    }
-
-    /// Noms d'icône d'un type, dans l'ordre freedesktop : le type lui-même,
-    /// son icône générique, puis `<média>-x-generic`.
-    pub fn icon_names(&self, mime: &str) -> Vec<String> {
-        let mut out = vec![mime.replace('/', "-")];
-        if let Some(g) = self.generic.get(mime) {
-            out.push(g.clone());
-        }
-        if let Some((media, _)) = mime.split_once('/') {
-            out.push(format!("{media}-x-generic"));
-        }
-        let mut seen = std::collections::HashSet::new();
-        out.retain(|n| seen.insert(n.clone()));
-        out
-    }
+    hyprdesk_files::icons::coarse(p, p.is_dir())
 }
 
 /// Type MIME d'un fichier d'après son nom (base du système), pour le Coup
 /// d'œil (MLG-362).
 pub fn mime_type(p: &Path) -> Option<String> {
-    mime_db().type_of(p).map(String::from)
+    hyprdesk_files::icons::mime_type(p).map(String::from)
 }
 
 /// Image d'un fichier ou d'un dossier telle que le bureau la montre (thème
@@ -940,13 +818,10 @@ pub fn file_image(p: &Path, theme: Option<&str>, size: u16) -> Option<PathBuf> {
     path_image(p, theme, size).0
 }
 
-/// Base MIME du système, lue une fois.
-fn mime_db() -> &'static MimeDb {
-    static DB: std::sync::OnceLock<MimeDb> = std::sync::OnceLock::new();
-    DB.get_or_init(|| {
-        let dirs: Vec<PathBuf> = data_dirs().into_iter().map(|d| d.join("mime")).collect();
-        MimeDb::read(&dirs)
-    })
+/// [`file_image`], et l'extension à poser dessus quand l'image est celle de
+/// l'application par défaut : l'icône d'un fichier sur le bureau.
+pub fn file_look(p: &Path, theme: Option<&str>, size: u16) -> (Option<PathBuf>, Option<String>) {
+    path_image(p, theme, size)
 }
 
 // --- Applications par défaut : la spécification MIME Applications (MLG-383) --
@@ -1090,32 +965,21 @@ pub fn extension_badge(p: &Path) -> Option<String> {
 /// icône du type dans le thème, sinon icône de l'application qui l'ouvre,
 /// sinon `text-x-generic`.
 fn path_image(p: &Path, theme: Option<&str>, size: u16) -> (Option<PathBuf>, Option<String>) {
+    use hyprdesk_files::icons;
     let find = |n: &str| lookup_icon(n, theme, size);
-    let known = path_icon_name(p);
-    // Dossiers, et icônes que SmartUI dessine d'après `path_icon_name` :
-    // inchangés.
-    if matches!(known, "user-home" | "folder") || crate::smartui::themed(known).is_some() {
-        return (find(known).or_else(|| find("folder")), None);
+    // Même règle que HyprFiles : noms du type, le design d'abord s'il
+    // dessine le générique (MLG-515).
+    let names = icons::names(p, p.is_dir(), |n| crate::smartui::themed(n).is_some());
+    if let Some(img) = names.iter().find_map(|n| find(n)) {
+        return (Some(img), None);
     }
-    let db = mime_db();
-    if let Some(mime) = db.type_of(p) {
-        let mut names = db.icon_names(mime);
-        if known != "text-x-generic" && !names.iter().any(|n| n == known) {
-            names.push(known.to_string());
-        }
-        if let Some(img) = names.iter().find_map(|n| find(n)) {
-            return (Some(img), None);
-        }
-        if let Some(img) = default_app_icon(mime).and_then(|n| find(&n)) {
-            return (Some(img), extension_badge(p));
-        }
+    if let Some(img) = icons::mime_type(p)
+        .and_then(default_app_icon)
+        .and_then(|n| find(&n))
+    {
+        return (Some(img), extension_badge(p));
     }
-    (
-        find(known)
-            .or_else(|| find("text-x-generic"))
-            .or_else(|| find("folder")),
-        None,
-    )
+    (find(icons::FALLBACK).or_else(|| find("folder")), None)
 }
 
 /// Résout une icône déclarée : libellé, image et commande. Les fichiers sont
@@ -1371,18 +1235,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Icône générique d'un fichier d'après son extension : les sons Ogg,
-    /// Opus et AAC, et les vidéos QuickTime ou AVI ne sont pas du texte.
-    #[test]
-    fn icone_generique_d_un_fichier() {
-        let n = |f: &str| path_icon_name(Path::new(f));
-        assert_eq!(n("/nulle/part/a.OGA"), "audio-x-generic");
-        assert_eq!(n("/nulle/part/a.opus"), "audio-x-generic");
-        assert_eq!(n("/nulle/part/a.mov"), "video-x-generic");
-        assert_eq!(n("/nulle/part/a.pdf"), "application-pdf");
-        assert_eq!(n("/nulle/part/a.inconnu"), "text-x-generic");
-    }
-
     /// Codes de sortie de `xdg-open` : 0 n'est pas une erreur, les autres
     /// sont nommés (HIG DAT-03).
     #[test]
@@ -1409,60 +1261,6 @@ mod tests {
             parse_desktop_entry(FIREFOX, "en_US.UTF-8").unwrap().name,
             "Firefox"
         );
-    }
-
-    /// HIG ICO-11 : le type d'un fichier se lit dans `globs2` (poids, casse,
-    /// extension composée) et donne ses noms d'icône dans l'ordre freedesktop.
-    #[test]
-    fn type_et_icones_d_un_fichier() {
-        let mut db = MimeDb::default();
-        db.add_globs(
-            "# commentaire\n50:application/gzip:*.gz\n50:application/x-compressed-tar:*.tar.gz\n\
-             50:text/x-csrc:*.c\n10:text/x-c:*.c\n50:application/x-zip:*.ZIP\n\
-             50:text/x-makefile:Makefile\n60:text/x-readme:README*\n\
-             50:text/x-c++src:*.C:cs\n",
-        );
-        db.add_generic("application/x-zip:package-x-generic\n");
-        let t = |n: &str| db.type_of(Path::new(n)).map(str::to_string);
-        assert_eq!(
-            t("/a/b.tar.gz").as_deref(),
-            Some("application/x-compressed-tar")
-        );
-        assert_eq!(t("/a/b.gz").as_deref(), Some("application/gzip"));
-        assert_eq!(
-            t("/a/b.c").as_deref(),
-            Some("text/x-csrc"),
-            "poids le plus fort"
-        );
-        assert_eq!(
-            t("/a/B.Zip").as_deref(),
-            Some("application/x-zip"),
-            "casse ignorée"
-        );
-        assert_eq!(t("/a/Makefile"), None, "motifs sans extension ignorés");
-        assert_eq!(t("/a/b.C").as_deref(), Some("text/x-c++src"), "drapeau cs");
-        assert_eq!(t("/a/.gz"), None, "fichier caché sans extension");
-        assert_eq!(
-            db.icon_names("application/x-zip"),
-            [
-                "application-x-zip",
-                "package-x-generic",
-                "application-x-generic"
-            ]
-        );
-        assert_eq!(
-            db.icon_names("text/x-csrc"),
-            ["text-x-csrc", "text-x-generic"]
-        );
-        assert_eq!(
-            extension_badge(Path::new("/a/notes.md")).as_deref(),
-            Some("MD")
-        );
-        assert_eq!(
-            extension_badge(Path::new("/a/x.markdown")).as_deref(),
-            Some("MARK")
-        );
-        assert_eq!(extension_badge(Path::new("/a/Makefile")), None);
     }
 
     #[test]

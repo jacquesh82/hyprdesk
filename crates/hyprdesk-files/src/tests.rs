@@ -321,3 +321,96 @@ fn bridge_ghost_lines() {
     assert_eq!(bridge::parse_ghost("show https://x"), None);
     assert_eq!(bridge::parse_ghost("jump"), None);
 }
+
+/// HIG ICO-11 : le type d'un fichier se lit dans `globs2` (poids, casse,
+/// extension composée) et donne ses noms d'icône dans l'ordre freedesktop.
+#[test]
+fn mime_type_and_icon_names() {
+    use crate::icons::MimeDb;
+    use std::path::Path;
+    let mut db = MimeDb::default();
+    db.add_globs(
+        "# commentaire\n50:application/gzip:*.gz\n50:application/x-compressed-tar:*.tar.gz\n\
+         50:text/x-csrc:*.c\n10:text/x-c:*.c\n50:application/x-zip:*.ZIP\n\
+         50:text/x-makefile:Makefile\n60:text/x-readme:README*\n\
+         50:text/x-c++src:*.C:cs\n",
+    );
+    db.add_generic("application/x-zip:package-x-generic\n");
+    let t = |n: &str| db.type_of(Path::new(n)).map(str::to_string);
+    assert_eq!(
+        t("/a/b.tar.gz").as_deref(),
+        Some("application/x-compressed-tar")
+    );
+    assert_eq!(t("/a/b.gz").as_deref(), Some("application/gzip"));
+    assert_eq!(
+        t("/a/b.c").as_deref(),
+        Some("text/x-csrc"),
+        "poids le plus fort"
+    );
+    assert_eq!(
+        t("/a/B.Zip").as_deref(),
+        Some("application/x-zip"),
+        "casse ignorée"
+    );
+    assert_eq!(t("/a/Makefile"), None, "motifs sans extension ignorés");
+    assert_eq!(t("/a/b.C").as_deref(), Some("text/x-c++src"), "drapeau cs");
+    assert_eq!(t("/a/.gz"), None, "fichier caché sans extension");
+    assert_eq!(
+        db.icon_names("application/x-zip"),
+        [
+            "application-x-zip",
+            "package-x-generic",
+            "application-x-generic"
+        ]
+    );
+}
+
+/// Icône générique d'un fichier d'après son extension : les sons Ogg,
+/// Opus et AAC, et les vidéos QuickTime ou AVI ne sont pas du texte.
+#[test]
+fn coarse_icon_of_a_file() {
+    use crate::icons::coarse;
+    use std::path::Path;
+    let n = |f: &str| coarse(Path::new(f), false);
+    assert_eq!(n("/nulle/part/a.OGA"), "audio-x-generic");
+    assert_eq!(n("/nulle/part/a.opus"), "audio-x-generic");
+    assert_eq!(n("/nulle/part/a.mov"), "video-x-generic");
+    assert_eq!(n("/nulle/part/a.pdf"), "application-pdf");
+    assert_eq!(n("/nulle/part/a.inconnu"), "text-x-generic");
+    assert_eq!(coarse(Path::new("/nulle/part/d"), true), "folder");
+}
+
+/// Un même fichier, les mêmes noms, dans le même ordre, pour le bureau et
+/// HyprFiles ; le design passe devant le thème quand il dessine le générique.
+#[test]
+fn icon_names_of_a_file() {
+    use crate::icons::{MimeDb, names_in};
+    use std::path::Path;
+    let mut db = MimeDb::default();
+    db.add_globs(
+        "50:application/pdf:*.pdf\n50:image/png:*.png\n50:application/x-blender:*.blend\n",
+    );
+    let none = |_: &str| false;
+    assert_eq!(
+        names_in(&db, Path::new("/a/b.pdf"), false, none),
+        ["application-pdf", "application-x-generic"]
+    );
+    assert_eq!(
+        names_in(&db, Path::new("/a/b.png"), false, none),
+        ["image-png", "image-x-generic"]
+    );
+    // Type inconnu du thème comme du design : le type, puis la famille.
+    assert_eq!(
+        names_in(&db, Path::new("/a/b.blend"), false, none),
+        ["application-x-blender", "application-x-generic"]
+    );
+    // Sans type connu : rien de précis, le dernier recours suit.
+    assert!(names_in(&db, Path::new("/a/b.zzz"), false, none).is_empty());
+    // Le design dessine les images : son générique, seul.
+    let images = |n: &str| n == "image-x-generic";
+    assert_eq!(
+        names_in(&db, Path::new("/a/b.png"), false, images),
+        ["image-x-generic"]
+    );
+    assert_eq!(names_in(&db, Path::new("/a/d"), true, none), ["folder"]);
+}

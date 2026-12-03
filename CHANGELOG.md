@@ -62,6 +62,11 @@ and this project adheres to
   the HyprFiles window, the desktop draws their icon, name and count under
   the pointer, over every window and across screens, until the drop
   (MLG-515).
+- **One icon per file type, on the desktop and in HyprFiles** — a file now
+  shows the same icon on the desktop, in HyprFiles, in Quick Look and while
+  dragged: the icon of its MIME type, then its generic family, from the
+  active design (SmartUI) first, then the icon theme. HyprFiles used to show
+  a dozen broad families only (MLG-515).
 - **Opening HyprFiles from another workspace** — with HyprFiles already open
   on one workspace, launching it (or opening a folder from the desktop) on
   another did nothing visible: the request went to the existing window. It

@@ -387,6 +387,13 @@ pub enum Msg {
     FilesGhostTick,
     /// Pointeur relevé pour le fantôme de HyprFiles (global).
     FilesGhostAt(Option<(f32, f32)>),
+    /// Image de l'élément glissé hors de HyprFiles : chemin glissé, image,
+    /// extension en pastille.
+    FilesGhostImage(
+        std::path::PathBuf,
+        Option<std::path::PathBuf>,
+        Option<String>,
+    ),
     /// Icônes lâchées : la fenêtre sous le pointeur (classe, titre), s'il y
     /// en a une (MLG-515).
     IconDropAt {
@@ -480,7 +487,7 @@ fn builtin_glyph(name: &str) -> Option<&str> {
 
 /// Taille en pixels réels à chercher dans le thème : la taille affichée à
 /// l'échelle entière de l'écran (HIG ICO-01).
-fn icon_px(display: f32, scale: u16) -> u16 {
+pub(in crate::ui) fn icon_px(display: f32, scale: u16) -> u16 {
     (display.max(1.0) * f32::from(scale.max(1)))
         .ceil()
         .min(1024.0) as u16
@@ -7038,6 +7045,10 @@ impl App {
             }
             Msg::FilesGhostTick => self.files_ghost_tick(),
             Msg::FilesGhostAt(at) => self.files_ghost_at(at),
+            Msg::FilesGhostImage(path, image, badge) => {
+                self.files_ghost_image(path, image, badge);
+                Task::none()
+            }
             Msg::DeskDropAt { paths, at, clients } => self.desk_drop_at(paths, at, &clients),
             Msg::IconDropAt {
                 win,

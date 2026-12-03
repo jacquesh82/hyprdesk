@@ -1,0 +1,213 @@
+//! Icône d'un fichier d'après son type MIME (MLG-515) : la même règle pour
+//! les icônes du bureau, le fantôme d'un glissé, le Coup d'œil et HyprFiles.
+//!
+//! Le type vient de la base freedesktop du système (shared-mime-info :
+//! `globs2`, `generic-icons`) ; ses noms d'icône suivent l'ordre freedesktop
+//! (le type, son icône générique, `<média>-x-generic`). Le design actif
+//! (SmartUI) dessine quelques icônes génériques ([`coarse`]) : quand il en a
+//! une, elle passe avant les icônes du thème, pour un bureau d'un seul style.
+//! Chaque application cherche ensuite ces noms dans le même ordre (design,
+//! puis thème d'icônes) ; la première trouvée est l'icône du fichier.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Base MIME freedesktop (shared-mime-info), réduite à ce que le bureau en
+/// emploie : type d'après l'extension (`globs2`) et icône générique d'un type
+/// (`generic-icons`). HIG ICO-11.
+#[derive(Debug, Default)]
+pub struct MimeDb {
+    /// Extension en minuscules (`tar.gz`, `zip`) → (poids, type).
+    globs: HashMap<String, (u32, String)>,
+    /// Motifs à casse respectée (drapeau `cs` : `*.C` est du C++, `*.c` du C).
+    globs_cs: HashMap<String, (u32, String)>,
+    /// Type → icône générique (`application/zip` → `package-x-generic`).
+    generic: HashMap<String, String>,
+}
+
+impl MimeDb {
+    /// Lit `globs2` et `generic-icons` dans les dossiers donnés, le plus
+    /// prioritaire d'abord : à poids égal, le premier lu l'emporte.
+    pub fn read(dirs: &[PathBuf]) -> Self {
+        let mut db = Self::default();
+        for dir in dirs {
+            if let Ok(src) = fs::read_to_string(dir.join("globs2")) {
+                db.add_globs(&src);
+            }
+            if let Ok(src) = fs::read_to_string(dir.join("generic-icons")) {
+                db.add_generic(&src);
+            }
+        }
+        db
+    }
+
+    /// Lignes `poids:type:motif[:drapeaux]` ; seuls les motifs `*.ext` sans
+    /// autre joker servent. La casse est ignorée, sauf drapeau `cs`.
+    pub fn add_globs(&mut self, src: &str) {
+        for line in src.lines().filter(|l| !l.starts_with('#')) {
+            let mut f = line.split(':');
+            let (Some(w), Some(mime), Some(glob)) = (f.next(), f.next(), f.next()) else {
+                continue;
+            };
+            let cs = f
+                .next()
+                .is_some_and(|flags| flags.split(',').any(|x| x == "cs"));
+            let (Ok(w), Some(ext)) = (w.trim().parse::<u32>(), glob.strip_prefix("*.")) else {
+                continue;
+            };
+            if ext.is_empty() || ext.contains(['*', '?', '[']) {
+                continue;
+            }
+            let (map, ext) = if cs {
+                (&mut self.globs_cs, ext.to_string())
+            } else {
+                (&mut self.globs, ext.to_lowercase())
+            };
+            match map.get(&ext) {
+                Some((old, _)) if *old >= w => {}
+                _ => {
+                    map.insert(ext, (w, mime.to_string()));
+                }
+            }
+        }
+    }
+
+    pub fn add_generic(&mut self, src: &str) {
+        for line in src.lines().filter(|l| !l.starts_with('#')) {
+            if let Some((mime, icon)) = line.split_once(':') {
+                self.generic
+                    .entry(mime.trim().to_string())
+                    .or_insert_with(|| icon.trim().to_string());
+            }
+        }
+    }
+
+    /// Type d'un fichier d'après son nom : l'extension composée la plus
+    /// longue d'abord (`.tar.gz` avant `.gz`).
+    pub fn type_of(&self, path: &Path) -> Option<&str> {
+        let name = path.file_name()?.to_str()?;
+        let lower = name.to_lowercase();
+        // `to_lowercase` garde les positions des points pour un nom ASCII ;
+        // ailleurs, la casse respectée est seulement sautée.
+        let same = lower.len() == name.len();
+        lower
+            .match_indices('.')
+            .filter(|(i, _)| *i > 0)
+            .find_map(|(i, _)| {
+                same.then(|| self.globs_cs.get(&name[i + 1..]))
+                    .flatten()
+                    .or_else(|| self.globs.get(&lower[i + 1..]))
+            })
+            .map(|(_, m)| m.as_str())
+    }
+
+    /// Noms d'icône d'un type, dans l'ordre freedesktop : le type lui-même,
+    /// son icône générique, puis `<média>-x-generic`.
+    pub fn icon_names(&self, mime: &str) -> Vec<String> {
+        let mut out = vec![mime.replace('/', "-")];
+        if let Some(g) = self.generic.get(mime) {
+            out.push(g.clone());
+        }
+        if let Some((media, _)) = mime.split_once('/') {
+            out.push(format!("{media}-x-generic"));
+        }
+        let mut seen = HashSet::new();
+        out.retain(|n| seen.insert(n.clone()));
+        out
+    }
+}
+
+/// Base MIME du système, lue une fois (`$XDG_DATA_HOME/mime`, puis
+/// `$XDG_DATA_DIRS/*/mime`).
+pub fn system() -> &'static MimeDb {
+    static DB: OnceLock<MimeDb> = OnceLock::new();
+    DB.get_or_init(|| {
+        MimeDb::read(
+            &data_dirs()
+                .iter()
+                .map(|d| d.join("mime"))
+                .collect::<Vec<_>>(),
+        )
+    })
+}
+
+fn data_dirs() -> Vec<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let mut dirs = vec![
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(".local/share")),
+    ];
+    let sys =
+        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    dirs.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
+    dirs
+}
+
+/// Type MIME d'un fichier d'après son nom (base du système).
+pub fn mime_type(path: &Path) -> Option<&'static str> {
+    system().type_of(path)
+}
+
+/// Icône générique d'un fichier ou d'un dossier (dossier personnel, dossier,
+/// grande famille d'après l'extension) : celles que le design dessine.
+pub fn coarse(path: &Path, is_dir: bool) -> &'static str {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if home.as_deref() == Some(path) {
+        return "user-home";
+    }
+    if is_dir {
+        return "folder";
+    }
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .as_deref()
+    {
+        Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "svg") => "image-x-generic",
+        Some("pdf") => "application-pdf",
+        Some("mp3" | "flac" | "ogg" | "oga" | "opus" | "m4a" | "aac" | "wav") => "audio-x-generic",
+        Some("mp4" | "mkv" | "webm" | "mov" | "m4v" | "avi") => "video-x-generic",
+        _ => "text-x-generic",
+    }
+}
+
+/// Dernier recours, quand aucun nom de [`names`] n'est dans le thème.
+pub const FALLBACK: &str = "text-x-generic";
+
+/// Noms d'icône d'un fichier, à chercher dans cet ordre (design, puis thème,
+/// pour chacun). `styled` : le design actif dessine ce nom générique. Si
+/// aucun n'est trouvé : l'icône de l'application qui ouvre le type, là où on
+/// la connaît (le bureau, avec l'extension en pastille), puis [`FALLBACK`].
+pub fn names(path: &Path, is_dir: bool, styled: impl Fn(&str) -> bool) -> Vec<String> {
+    names_in(system(), path, is_dir, styled)
+}
+
+pub fn names_in(
+    db: &MimeDb,
+    path: &Path,
+    is_dir: bool,
+    styled: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let known = coarse(path, is_dir);
+    // Dossiers, et icônes que le design dessine : les siennes.
+    if matches!(known, "user-home" | "folder") || styled(known) {
+        let mut out = vec![known.to_string()];
+        if known != "folder" && is_dir {
+            out.push("folder".to_string());
+        }
+        return out;
+    }
+    let mut out = db
+        .type_of(path)
+        .map(|m| db.icon_names(m))
+        .unwrap_or_default();
+    if known != FALLBACK && !out.iter().any(|n| n == known) {
+        out.push(known.to_string());
+    }
+    out
+}

@@ -23,7 +23,28 @@ pub const QUICK_LOOK_ID: &str = "io.github.jacquesh82.HyprFiles.QuickLook";
 #[derive(Debug, Clone, Default)]
 pub struct Desktop {
     pub preferences: Option<Preferences>,
-    icons: HashMap<&'static str, Handle>,
+    /// Icônes trouvées, par nom (design ou thème).
+    icons: HashMap<String, Handle>,
+    /// Dossier des icônes du design (SmartUI).
+    apps: PathBuf,
+    /// Noms génériques que le design dessine : ils passent avant le thème
+    /// (règle commune, `hyprdesk_files::icons::names`).
+    styled: HashSet<String>,
+    /// Noms cherchés, absents du design comme du thème.
+    missing: HashSet<String>,
+    /// Noms en cours de recherche.
+    pending: HashSet<String>,
+    /// Relevé du bureau : une réponse d'un relevé précédent est écartée.
+    generation: u64,
+}
+
+/// Noms d'icône à chercher hors du fil de l'interface.
+#[derive(Debug, Clone)]
+pub struct IconRequest {
+    generation: u64,
+    names: Vec<String>,
+    preferences: Preferences,
+    apps: PathBuf,
 }
 
 const ICONS: &[&str] = &[
@@ -47,33 +68,77 @@ impl Desktop {
         self.icons.get(name)
     }
 
+    /// Noms d'icône d'un élément, dans l'ordre où ils sont cherchés : ceux du
+    /// bureau hyprdesk pour le même type MIME (MLG-515), puis le dernier
+    /// recours.
+    pub fn entry_names(&self, entry: &Entry) -> Vec<String> {
+        if entry.kind == Kind::Special {
+            return vec!["application-x-executable".into()];
+        }
+        let mut names =
+            hyprdesk_files::icons::names(&entry.path, entry.kind == Kind::Directory, |name| {
+                self.styled.contains(name)
+            });
+        names.push(hyprdesk_files::icons::FALLBACK.into());
+        names
+    }
+
+    /// Icône d'un élément : le premier de ses noms trouvé.
+    pub fn entry_icon(&self, entry: &Entry) -> Option<&Handle> {
+        self.entry_names(entry)
+            .iter()
+            .find_map(|name| self.icons.get(name))
+    }
+
+    /// Noms encore jamais cherchés parmi `names` : à chercher. Rien sans
+    /// thème publié par le bureau (HyprFiles seul : ses propres images).
+    pub fn want(&mut self, names: impl IntoIterator<Item = String>) -> Option<IconRequest> {
+        let preferences = self.preferences.clone()?;
+        let mut fresh: Vec<String> = names
+            .into_iter()
+            .filter(|n| {
+                !self.icons.contains_key(n)
+                    && !self.missing.contains(n)
+                    && !self.pending.contains(n)
+            })
+            .collect();
+        fresh.sort();
+        fresh.dedup();
+        if fresh.is_empty() {
+            return None;
+        }
+        self.pending.extend(fresh.iter().cloned());
+        Some(IconRequest {
+            generation: self.generation,
+            names: fresh,
+            preferences,
+            apps: self.apps.clone(),
+        })
+    }
+
+    /// Réponse d'une recherche : les icônes trouvées, et les noms absents.
+    pub fn resolved(&mut self, generation: u64, found: Vec<(String, Option<Handle>)>) {
+        if generation != self.generation {
+            return;
+        }
+        for (name, handle) in found {
+            self.pending.remove(&name);
+            match handle {
+                Some(handle) => {
+                    self.icons.insert(name, handle);
+                }
+                None => {
+                    self.missing.insert(name);
+                }
+            }
+        }
+    }
+
     pub fn initial() -> Self {
         Self {
             preferences: Preferences::read(&desktop::published_path()),
             ..Self::default()
         }
-    }
-}
-
-pub fn icon_name(entry: &Entry) -> &'static str {
-    match entry.kind {
-        Kind::Directory => "folder",
-        Kind::Image => "image-x-generic",
-        Kind::Text => "text-x-generic",
-        Kind::Pdf => "application-pdf",
-        Kind::Archive => "application-zip",
-        Kind::Media
-            if entry.path.extension().is_some_and(|ext| {
-                ["mp3", "flac", "ogg", "wav"]
-                    .iter()
-                    .any(|format| ext.eq_ignore_ascii_case(format))
-            }) =>
-        {
-            "audio-x-generic"
-        }
-        Kind::Media => "video-x-generic",
-        Kind::Special => "application-x-executable",
-        Kind::File => "text-x-generic",
     }
 }
 
@@ -113,10 +178,30 @@ fn load_icon(path: &Path) -> Option<Handle> {
     ))
 }
 
+/// Cherche les noms d'une demande (fichiers lus : hors du fil de l'interface).
+pub fn resolve(request: IconRequest) -> (u64, Vec<(String, Option<Handle>)>) {
+    let found = request
+        .names
+        .into_iter()
+        .map(|name| {
+            let handle = resolve_icon(&name, &request.preferences, &request.apps);
+            (name, handle)
+        })
+        .collect();
+    (request.generation, found)
+}
+
+/// Icône dessinée par le design actif (SmartUI), s'il en a une.
+fn design_icon(name: &str, preferences: &Preferences, apps: &Path) -> Option<Handle> {
+    if preferences.smartui {
+        load_icon(&desktop::smartui_icon(apps, name))
+    } else {
+        None
+    }
+}
+
 fn resolve_icon(name: &str, preferences: &Preferences, apps: &Path) -> Option<Handle> {
-    if preferences.smartui
-        && let Some(icon) = load_icon(&desktop::smartui_icon(apps, name))
-    {
+    if let Some(icon) = design_icon(name, preferences, apps) {
         return Some(icon);
     }
     let theme = preferences
@@ -135,13 +220,34 @@ pub fn snapshot(path: &Path, apps: &Path) -> Desktop {
     let Some(preferences) = Preferences::read(path) else {
         return Desktop::default();
     };
-    let icons = ICONS
-        .iter()
-        .filter_map(|name| resolve_icon(name, &preferences, apps).map(|handle| (*name, handle)))
-        .collect();
+    static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let mut icons = HashMap::new();
+    let mut styled = HashSet::new();
+    let mut missing = HashSet::new();
+    for name in ICONS {
+        match design_icon(name, &preferences, apps) {
+            Some(handle) => {
+                styled.insert(name.to_string());
+                icons.insert(name.to_string(), handle);
+            }
+            None => match resolve_icon(name, &preferences, apps) {
+                Some(handle) => {
+                    icons.insert(name.to_string(), handle);
+                }
+                None => {
+                    missing.insert(name.to_string());
+                }
+            },
+        }
+    }
     Desktop {
         preferences: Some(preferences),
         icons,
+        apps: apps.to_path_buf(),
+        styled,
+        missing,
+        pending: HashSet::new(),
+        generation: GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
     }
 }
 
@@ -199,4 +305,85 @@ pub fn watch((path, apps): &(PathBuf, PathBuf)) -> impl Stream<Item = Message> +
             let _ = rx.try_recv();
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(path: &str, kind: Kind) -> Entry {
+        Entry {
+            path: PathBuf::from(path),
+            name: Path::new(path).file_name().unwrap_or_default().to_owned(),
+            label: String::new(),
+            kind,
+            link: false,
+            size: 0,
+            modified: None,
+            mode: 0,
+            uid: 0,
+            gid: 0,
+            trash: None,
+        }
+    }
+
+    fn handle() -> Handle {
+        Handle::from_rgba(1, 1, vec![0; 4])
+    }
+
+    fn desktop() -> Desktop {
+        Desktop {
+            preferences: Some(Preferences {
+                schema: 1,
+                smartui: false,
+                icon_theme: None,
+                font: None,
+                text_scale: 1.0,
+                language: "fr".into(),
+                terminal: Vec::new(),
+                index_socket: None,
+            }),
+            generation: 7,
+            ..Desktop::default()
+        }
+    }
+
+    /// Icône d'un fichier : le premier de ses noms trouvé, dans l'ordre du
+    /// bureau ; chaque nom cherché une seule fois ; réponse d'un relevé
+    /// précédent écartée (MLG-515).
+    #[test]
+    fn icons_follow_the_desktop_rule() {
+        let mut d = desktop();
+        let dir = entry("/nulle/part/d", Kind::Directory);
+        let file = entry("/nulle/part/a.zzz-inconnu", Kind::File);
+        assert_eq!(d.entry_names(&dir), ["folder", "text-x-generic"]);
+        assert_eq!(d.entry_names(&file), ["text-x-generic"]);
+        let names = d.entry_names(&dir).into_iter().chain(d.entry_names(&file));
+        let request = d.want(names).expect("à chercher");
+        assert_eq!(request.names, ["folder", "text-x-generic"]);
+        assert!(d.want(d.entry_names(&dir)).is_none(), "déjà en cours");
+        d.resolved(6, vec![("folder".into(), Some(handle()))]);
+        assert!(d.entry_icon(&dir).is_none(), "relevé périmé");
+        d.resolved(
+            7,
+            vec![
+                ("folder".into(), Some(handle())),
+                ("text-x-generic".into(), None),
+            ],
+        );
+        assert!(d.entry_icon(&dir).is_some());
+        assert!(
+            d.entry_icon(&file).is_none(),
+            "absent du thème : image de HyprFiles"
+        );
+        assert!(
+            d.want(d.entry_names(&file)).is_none(),
+            "absent : plus cherché"
+        );
+        // Le design dessine les dossiers : son icône, pas celle du thème.
+        d.styled.insert("folder".into());
+        assert_eq!(d.entry_names(&dir)[0], "folder");
+        // HyprFiles seul (pas de thème publié) : rien à chercher.
+        assert!(Desktop::default().want(["folder".to_string()]).is_none());
+    }
 }

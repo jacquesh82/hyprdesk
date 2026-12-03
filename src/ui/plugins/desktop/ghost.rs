@@ -121,7 +121,9 @@ impl App {
 #[derive(Debug, Clone)]
 pub(in crate::ui) struct FilesGhost {
     paths: Vec<std::path::PathBuf>,
-    icon: &'static str,
+    /// Image du premier élément, celle de son icône sur le bureau, et
+    /// l'extension en pastille sur l'icône d'une application.
+    image: Option<(std::path::PathBuf, Option<String>)>,
     /// Pointeur, en coordonnées globales.
     at: Option<(f32, f32)>,
     /// Surface et écran où elle est ouverte.
@@ -139,20 +141,52 @@ impl App {
     pub(in crate::ui) fn files_ghost_request(&mut self, rest: &str) -> Task<Msg> {
         match hyprdesk_files::bridge::parse_ghost(rest) {
             Some(paths) if !paths.is_empty() => {
-                let icon = crate::launch::path_icon_name(&paths[0]);
-                let want = self.want_icon(icon);
+                // L'image d'une icône de fichier du bureau : même règle que
+                // HyprFiles (hyprdesk_files::icons), lue hors de l'interface.
+                let first = paths[0].clone();
+                let theme = self.cfg.general.icon_theme.clone();
+                let px = crate::ui::icon_px(
+                    f32::from(self.cfg.general.grid.icon_size),
+                    self.icon_scale(),
+                );
+                let look = Task::perform(
+                    async move {
+                        let asked = first.clone();
+                        let look = tokio::task::spawn_blocking(move || {
+                            crate::launch::file_look(&asked, theme.as_deref(), px)
+                        })
+                        .await
+                        .unwrap_or_default();
+                        (first, look)
+                    },
+                    |(path, (image, badge))| Msg::FilesGhostImage(path, image, badge),
+                );
                 let surface = self.files_ghost.take().and_then(|g| g.surface);
                 self.files_ghost = Some(FilesGhost {
                     paths,
-                    icon,
+                    image: None,
                     at: None,
                     surface,
                     since: std::time::Instant::now(),
                 });
-                Task::batch([want, self.files_ghost_tick()])
+                Task::batch([look, self.files_ghost_tick()])
             }
             Some(_) => self.files_ghost_hide(),
             None => Task::none(),
+        }
+    }
+
+    /// Image du premier élément trouvée (s'il est toujours glissé).
+    pub(in crate::ui) fn files_ghost_image(
+        &mut self,
+        path: std::path::PathBuf,
+        image: Option<std::path::PathBuf>,
+        badge: Option<String>,
+    ) {
+        if let Some(g) = self.files_ghost.as_mut()
+            && g.paths.first() == Some(&path)
+        {
+            g.image = image.map(|i| (i, badge));
         }
     }
 
@@ -239,10 +273,49 @@ impl App {
             let th = &self.cfg.general.theme;
             let size = self.cfg.general.grid.icon_size as f32;
             let (px, py) = (x - m.x, y - m.y);
-            let icon: Element<'_, Msg> = self
-                .icon_named(g.icon, size, color(th.fg, 1.0))
-                .unwrap_or_else(|| iced::widget::Space::new().width(size).height(size).into());
+            let icon: Element<'_, Msg> = match &g.image {
+                Some((path, _)) if path.extension().is_some_and(|e| e == "svg") => {
+                    iced::widget::svg(iced::widget::svg::Handle::from_path(path))
+                        .width(size)
+                        .height(size)
+                        .into()
+                }
+                Some((path, _)) => {
+                    iced::widget::image(iced::widget::image::Handle::from_path(path))
+                        .width(size)
+                        .height(size)
+                        .into()
+                }
+                None => iced::widget::Space::new().width(size).height(size).into(),
+            };
             layers.push(pin(icon).x(px - size / 2.0).y(py - size / 2.0).into());
+            // Icône de l'application qui ouvre le fichier : son extension en
+            // capsule, comme sur le bureau (HIG ICO-11).
+            if let Some((_, Some(badge))) = &g.image {
+                let (bg, ink) = (color(th.bg, 0.85), color(th.fg, 1.0));
+                layers.push(
+                    pin(container(
+                        container(
+                            text(badge.clone())
+                                .font(self.ui_font(iced::font::Weight::Semibold))
+                                .size(crate::ui::tokens::ts(10.0))
+                                .color(ink)
+                                .wrapping(iced::widget::text::Wrapping::None),
+                        )
+                        .padding([1, 6])
+                        .style(move |_| container::Style {
+                            background: Some(bg.into()),
+                            border: Border::default().rounded(10),
+                            ..Default::default()
+                        }),
+                    )
+                    .width(size)
+                    .align_x(iced::Alignment::Center))
+                    .x(px - size / 2.0)
+                    .y(py + size / 2.0 - 16.0)
+                    .into(),
+                );
+            }
             let label = g
                 .paths
                 .first()

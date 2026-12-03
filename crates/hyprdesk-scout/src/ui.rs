@@ -1377,8 +1377,12 @@ impl<'a> Ui<'a> {
     }
 
     fn file_icon(self, entry: Option<&Entry>, edge: f32) -> El<'a> {
-        let name = entry.map_or(crate::desktop::QUICK_LOOK_ID, crate::desktop::icon_name);
-        if let Some(handle) = self.app.desktop.icon(name) {
+        // Même icône que le bureau hyprdesk pour le même type (MLG-515).
+        let found = match entry {
+            Some(entry) => self.app.desktop.entry_icon(entry),
+            None => self.app.desktop.icon(crate::desktop::QUICK_LOOK_ID),
+        };
+        if let Some(handle) = found {
             return widget::image(handle.clone())
                 .width(edge)
                 .height(edge)
