@@ -109,6 +109,14 @@ struct UiPrompter {
 impl Prompter for UiPrompter {
     fn prompt<'a>(&'a self, req: &'a Request, text: &'a str, echo: bool) -> Reply<'a> {
         Box::pin(async move {
+            // Économiseur d'écran en cours (MLG-489) : la carte attend qu'il
+            // s'arrête. Ouverte par-dessus (couche Overlay, la plus récente
+            // devant), elle percerait l'économiseur alors qu'il garde le
+            // clavier ; polkit attend la réponse sans délai, et l'économiseur
+            // s'arrête au premier geste.
+            while hyprdesk_screensaver::running() {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
             let (tx, rx) = oneshot::channel();
             let ev = Event::Prompt {
                 req: req.clone(),

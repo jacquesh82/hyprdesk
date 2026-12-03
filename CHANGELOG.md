@@ -31,6 +31,14 @@ and this project adheres to
   that knows an action, hyprdesk keeps the former path. `hyprdesk doctor`
   shows which helper is used (MLG-507).
 
+### Fixed
+
+- **The administrator password window no longer shows over the screen
+  saver** — a polkit request that arrived while the screen saver was running
+  opened on top of it, visible but unusable (the screen saver keeps the
+  keyboard). The window now waits for the screen saver to stop, and shows as
+  soon as you move (MLG-508).
+
 ## [0.3.3] - 2026-12-03
 
 hyprdesk installed from a `git clone` now checks GitHub for new releases and

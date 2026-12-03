@@ -32,29 +32,9 @@ struct Instance {
     path: PathBuf,
 }
 
-fn socket_path() -> anyhow::Result<PathBuf> {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .ok_or_else(|| anyhow::anyhow!("XDG_RUNTIME_DIR is required"))?;
-    anyhow::ensure!(
-        dir.is_absolute() && dir.is_dir(),
-        "invalid runtime directory"
-    );
-    let session = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland".into());
-    anyhow::ensure!(
-        !session.is_empty()
-            && session.len() <= 32
-            && session
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-        "unsupported WAYLAND_DISPLAY"
-    );
-    Ok(dir.join(format!("hyprscene-{session}.sock")))
-}
-
 impl Instance {
     fn acquire() -> anyhow::Result<Self> {
-        let path = socket_path()?;
+        let path = package::socket_path()?;
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
@@ -210,7 +190,7 @@ fn main() -> anyhow::Result<()> {
             println!("hyprdesk-screensaver {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        [cmd] if cmd == "stop" => match UnixStream::connect(socket_path()?) {
+        [cmd] if cmd == "stop" => match UnixStream::connect(package::socket_path()?) {
             Ok(_) => Ok(()),
             Err(e)
                 if matches!(

@@ -84,6 +84,59 @@ impl Scene {
     }
 }
 
+/// Socket de l'instance pour cette session Wayland
+/// (`$XDG_RUNTIME_DIR/hyprscene-$WAYLAND_DISPLAY.sock`) : une connexion
+/// l'arrête ; son verrou d'instance est le même chemin en `.lock`.
+pub fn socket_path() -> anyhow::Result<PathBuf> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .ok_or_else(|| anyhow::anyhow!("XDG_RUNTIME_DIR is required"))?;
+    anyhow::ensure!(
+        dir.is_absolute() && dir.is_dir(),
+        "invalid runtime directory"
+    );
+    let session = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland".into());
+    anyhow::ensure!(
+        !session.is_empty()
+            && session.len() <= 32
+            && session
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+        "unsupported WAYLAND_DISPLAY"
+    );
+    Ok(dir.join(format!("hyprscene-{session}.sock")))
+}
+
+/// L'économiseur tourne dans cette session : son verrou d'instance est
+/// tenu. Lu dans /proc/locks, sans prendre le verrou (un essai de verrou
+/// pourrait faire échouer un économiseur qui démarre au même instant).
+pub fn running() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(sock) = socket_path() else {
+        return false;
+    };
+    let Ok(m) = std::fs::symlink_metadata(sock.with_extension("lock")) else {
+        return false;
+    };
+    locks_hold(
+        &std::fs::read_to_string("/proc/locks").unwrap_or_default(),
+        m.dev(),
+        m.ino(),
+    )
+}
+
+/// Un verrou FLOCK tenu (pas une attente, `->`) sur le fichier `dev`/`ino`,
+/// d'après le texte de /proc/locks (`1: FLOCK ADVISORY WRITE pid maj:min:ino 0 EOF`).
+pub fn locks_hold(locks: &str, dev: u64, ino: u64) -> bool {
+    let major = ((dev >> 8) & 0xfff) | ((dev >> 32) & !0xfff);
+    let minor = (dev & 0xff) | ((dev >> 12) & !0xff);
+    let want = format!("{major:02x}:{minor:02x}:{ino}");
+    locks.lines().any(|l| {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        w.get(1) == Some(&"FLOCK") && w.get(5) == Some(&want.as_str())
+    })
+}
+
 /// Identifiant de scène : minuscules, chiffres et tirets, 48 octets au plus.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -308,6 +361,25 @@ pub fn pack(src: &Path, dst: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verrou_de_l_economiseur_lu() {
+        let locks = "1: FLOCK  ADVISORY  WRITE 4242 00:2d:123456 0 EOF\n\
+                     1: -> FLOCK  ADVISORY  WRITE 4343 00:2d:777 0 EOF\n\
+                     2: POSIX  ADVISORY  WRITE 99 fd:01:123456 0 EOF\n";
+        // dev 0x2d (00:2d) : majeur 0, mineur 0x2d.
+        assert!(locks_hold(locks, 0x2d, 123456));
+        assert!(!locks_hold(locks, 0x2d, 777), "attente, pas un verrou tenu");
+        assert!(
+            !locks_hold(locks, 0xfd01, 123456),
+            "verrou POSIX d'un autre fichier"
+        );
+        assert!(!locks_hold(locks, 0x2d, 1));
+        // Majeur et mineur de plus d'un octet (encodage de dev_t).
+        let dev = (0x103u64 << 8) | 0x45 | (0x1u64 << 20);
+        let l = "3: FLOCK  ADVISORY  WRITE 1 103:145:9 0 EOF";
+        assert!(locks_hold(l, dev, 9));
+    }
 
     const DREAM: &[u8] = include_bytes!("../assets/hyprdream.json");
 
