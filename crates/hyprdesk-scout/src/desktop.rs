@@ -75,11 +75,10 @@ impl Desktop {
         if entry.kind == Kind::Special {
             return vec!["application-x-executable".into()];
         }
+        let is_dir = entry.kind == Kind::Directory;
         let mut names =
-            hyprdesk_files::icons::names(&entry.path, entry.kind == Kind::Directory, |name| {
-                self.styled.contains(name)
-            });
-        names.push(hyprdesk_files::icons::FALLBACK.into());
+            hyprdesk_files::icons::names(&entry.path, is_dir, |name| self.styled.contains(name));
+        names.extend(hyprdesk_files::icons::fallback(is_dir).map(String::from));
         names
     }
 
@@ -356,7 +355,11 @@ mod tests {
         let mut d = desktop();
         let dir = entry("/nulle/part/d", Kind::Directory);
         let file = entry("/nulle/part/a.zzz-inconnu", Kind::File);
-        assert_eq!(d.entry_names(&dir), ["folder", "text-x-generic"]);
+        assert_eq!(
+            d.entry_names(&dir),
+            ["folder"],
+            "jamais l'icône d'un document"
+        );
         assert_eq!(d.entry_names(&file), ["text-x-generic"]);
         let names = d.entry_names(&dir).into_iter().chain(d.entry_names(&file));
         let request = d.want(names).expect("à chercher");

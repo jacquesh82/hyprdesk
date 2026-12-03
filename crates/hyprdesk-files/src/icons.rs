@@ -176,8 +176,67 @@ pub fn coarse(path: &Path, is_dir: bool) -> &'static str {
     }
 }
 
-/// Dernier recours, quand aucun nom de [`names`] n'est dans le thème.
+/// Dernier recours d'un fichier, quand aucun nom de [`names`] n'est dans le
+/// design ni dans le thème.
 pub const FALLBACK: &str = "text-x-generic";
+
+/// Nom de dernier recours : [`FALLBACK`] pour un fichier ; rien pour un
+/// dossier, qui ne prend jamais l'icône d'un document (le design SmartUI
+/// dessine `text-x-generic` mais pas `folder`) : son image intégrée.
+pub fn fallback(is_dir: bool) -> Option<&'static str> {
+    (!is_dir).then_some(FALLBACK)
+}
+
+/// Image intégrée d'un fichier, quand ni le design ni le thème n'ont rien :
+/// les images de HyprFiles, communes au bureau (SVG).
+pub fn bundled(path: &Path, is_dir: bool) -> &'static [u8] {
+    if is_dir {
+        return include_bytes!("../assets/folder.svg");
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "svg" => include_bytes!("../assets/image.svg"),
+        "txt" | "md" | "json" | "yaml" | "yml" | "toml" | "rs" | "py" | "c" | "h" | "cpp"
+        | "js" | "ts" | "html" | "css" | "lua" | "log" | "sh" | "xml" | "ini" | "csv" => {
+            include_bytes!("../assets/text.svg")
+        }
+        "pdf" => include_bytes!("../assets/pdf.svg"),
+        "mp4" | "mkv" | "webm" | "mov" | "m4v" | "avi" | "mp3" | "flac" | "ogg" | "oga"
+        | "opus" | "m4a" | "aac" | "wav" => include_bytes!("../assets/media.svg"),
+        "zip" | "tar" | "gz" | "xz" | "zst" | "7z" | "rar" | "bz2" => {
+            include_bytes!("../assets/archive.svg")
+        }
+        _ => include_bytes!("../assets/file.svg"),
+    }
+}
+
+/// [`bundled`] posée en fichier (`$XDG_CACHE_HOME/hyprdesk-files/icons/`),
+/// pour qui charge ses images par chemin.
+pub fn bundled_file(path: &Path, is_dir: bool) -> Option<PathBuf> {
+    let data = bundled(path, is_dir);
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?
+        .join("hyprdesk-files/icons");
+    // Nom d'après le contenu : une image changée par une mise à jour ne
+    // reprend pas l'ancienne.
+    let hash = data.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3)
+    });
+    let file = cache.join(format!("{hash:016x}.svg"));
+    if !file.is_file() {
+        fs::create_dir_all(&cache).ok()?;
+        let tmp = cache.join(format!(".{hash:016x}.{}", std::process::id()));
+        fs::write(&tmp, data).ok()?;
+        fs::rename(&tmp, &file).ok()?;
+    }
+    Some(file)
+}
 
 /// Noms d'icône d'un fichier, à chercher dans cet ordre (design, puis thème,
 /// pour chacun). `styled` : le design actif dessine ce nom générique. Si

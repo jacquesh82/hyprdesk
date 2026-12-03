@@ -414,3 +414,30 @@ fn icon_names_of_a_file() {
     );
     assert_eq!(names_in(&db, Path::new("/a/d"), true, none), ["folder"]);
 }
+
+/// Un dossier ne retombe jamais sur l'icône d'un document : son image
+/// intégrée, la même pour le bureau et HyprFiles.
+#[test]
+fn folders_never_fall_back_to_a_document() {
+    use crate::icons::{bundled, bundled_file, fallback};
+    use std::path::Path;
+    assert_eq!(fallback(true), None);
+    assert_eq!(fallback(false), Some("text-x-generic"));
+    let folder = bundled(Path::new("/a/d"), true);
+    assert_ne!(folder, bundled(Path::new("/a/d"), false));
+    assert_eq!(
+        bundled(Path::new("/a/b.PNG"), false),
+        bundled(Path::new("/a/c.jpg"), false)
+    );
+    let cache = tempfile::tempdir().unwrap();
+    // SAFETY : seul test de la crate à toucher XDG_CACHE_HOME.
+    unsafe { std::env::set_var("XDG_CACHE_HOME", cache.path()) };
+    let file = bundled_file(Path::new("/a/d"), true).unwrap();
+    assert!(file.starts_with(cache.path()));
+    assert_eq!(std::fs::read(&file).unwrap(), folder);
+    assert_eq!(
+        bundled_file(Path::new("/a/e"), true),
+        Some(file),
+        "même image, même fichier"
+    );
+}

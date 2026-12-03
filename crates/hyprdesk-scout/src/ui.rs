@@ -1389,7 +1389,17 @@ impl<'a> Ui<'a> {
                 .content_fit(ContentFit::Contain)
                 .into();
         }
-        file_icon(entry.map_or(Kind::File, |entry| entry.kind), edge)
+        // Rien dans le design ni le thème : l'image intégrée, la même que
+        // sur le bureau (hyprdesk_files::icons::bundled).
+        match entry {
+            Some(entry) if entry.kind != Kind::Special => svg(svg::Handle::from_memory(
+                hyprdesk_files::icons::bundled(&entry.path, entry.is_dir()),
+            ))
+            .width(edge)
+            .height(edge)
+            .into(),
+            _ => file_icon(entry.map_or(Kind::File, |entry| entry.kind), edge),
+        }
     }
 
     fn thumbnail(self, entry: &Entry, mode: Mode, edge: f32) -> El<'a> {
@@ -3525,13 +3535,13 @@ fn short(value: &str, limit: usize) -> String {
 
 fn file_icon<'a>(kind: Kind, edge: f32) -> El<'a> {
     let data: &'static [u8] = match kind {
-        Kind::Directory => include_bytes!("../assets/folder.svg"),
-        Kind::Image => include_bytes!("../assets/image.svg"),
-        Kind::Text => include_bytes!("../assets/text.svg"),
-        Kind::Pdf => include_bytes!("../assets/pdf.svg"),
-        Kind::Media => include_bytes!("../assets/media.svg"),
-        Kind::Archive => include_bytes!("../assets/archive.svg"),
-        Kind::Special | Kind::File => include_bytes!("../assets/file.svg"),
+        Kind::Directory => include_bytes!("../../hyprdesk-files/assets/folder.svg"),
+        Kind::Image => include_bytes!("../../hyprdesk-files/assets/image.svg"),
+        Kind::Text => include_bytes!("../../hyprdesk-files/assets/text.svg"),
+        Kind::Pdf => include_bytes!("../../hyprdesk-files/assets/pdf.svg"),
+        Kind::Media => include_bytes!("../../hyprdesk-files/assets/media.svg"),
+        Kind::Archive => include_bytes!("../../hyprdesk-files/assets/archive.svg"),
+        Kind::Special | Kind::File => include_bytes!("../../hyprdesk-files/assets/file.svg"),
     };
     svg(svg::Handle::from_memory(data))
         .width(edge)

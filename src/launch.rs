@@ -973,13 +973,22 @@ fn path_image(p: &Path, theme: Option<&str>, size: u16) -> (Option<PathBuf>, Opt
     if let Some(img) = names.iter().find_map(|n| find(n)) {
         return (Some(img), None);
     }
-    if let Some(img) = icons::mime_type(p)
-        .and_then(default_app_icon)
-        .and_then(|n| find(&n))
+    let is_dir = p.is_dir();
+    if !is_dir
+        && let Some(img) = icons::mime_type(p)
+            .and_then(default_app_icon)
+            .and_then(|n| find(&n))
     {
         return (Some(img), extension_badge(p));
     }
-    (find(icons::FALLBACK).or_else(|| find("folder")), None)
+    // Un dossier ne prend jamais l'icône d'un document ; rien du tout :
+    // l'image intégrée commune avec HyprFiles.
+    (
+        icons::fallback(is_dir)
+            .and_then(find)
+            .or_else(|| icons::bundled_file(p, is_dir)),
+        None,
+    )
 }
 
 /// Résout une icône déclarée : libellé, image et commande. Les fichiers sont
