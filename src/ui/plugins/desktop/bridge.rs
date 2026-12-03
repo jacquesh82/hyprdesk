@@ -28,18 +28,23 @@ use crate::ui::{App, DesktopMode, DropEvent, Msg};
 const HYPRFILES: &str = "io.github.jacquesh82.HyprFiles";
 
 /// Fenêtre visible sous un point global (classe, titre) : la plus récemment
-/// active de celles qui le couvrent, sur l'espace affiché `workspace`.
+/// active de celles qui le couvrent, sur un des espaces affichés de l'écran
+/// (le spécial ouvert et l'espace normal dessous).
 pub(in crate::ui) fn window_at(
     clients: &Value,
     x: f32,
     y: f32,
-    workspace: &str,
+    workspaces: &[String],
 ) -> Option<(String, String)> {
     clients
         .as_array()?
         .iter()
         .filter(|c| c["mapped"].as_bool() != Some(false) && c["hidden"].as_bool() != Some(true))
-        .filter(|c| c["workspace"]["name"].as_str() == Some(workspace))
+        .filter(|c| {
+            c["workspace"]["name"]
+                .as_str()
+                .is_some_and(|w| workspaces.iter().any(|s| s == w))
+        })
         .filter(|c| {
             let (Some(at), Some(size)) = (c["at"].as_array(), c["size"].as_array()) else {
                 return false;
@@ -55,6 +60,15 @@ pub(in crate::ui) fn window_at(
                 c["title"].as_str().unwrap_or_default().to_string(),
             )
         })
+}
+
+/// Espaces affichés sur l'écran : le spécial ouvert, l'espace normal dessous.
+fn shown(m: &crate::hypr::Monitor) -> Vec<String> {
+    [&m.workspace, &m.base]
+        .into_iter()
+        .filter(|w| !w.is_empty())
+        .cloned()
+        .collect()
 }
 
 /// Pointeur et fenêtres, demandés à Hyprland (hors du fil de l'interface).
@@ -134,7 +148,7 @@ impl App {
         };
         // Une fenêtre (HyprFiles lui-même, une autre) couvre le point : le
         // dépôt ne va pas au bureau caché dessous.
-        if window_at(clients, x, y, &m.workspace).is_some() {
+        if window_at(clients, x, y, &shown(&m)).is_some() {
             return (None, Task::none());
         }
         // Icône sous le pointeur : un dossier reçoit, la Corbeille jette.
@@ -203,8 +217,7 @@ impl App {
             self.drop_icon(win, icon);
             return Task::none();
         }
-        let (gx, gy) = (m.x + p.x, m.y + p.y);
-        let workspace = m.workspace.clone();
+        let m = m.clone();
         let keys = Keys {
             ctrl: self.mods.control(),
             shift: self.mods.shift(),
@@ -212,17 +225,30 @@ impl App {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
+                    // Le pointeur au relâchement, demandé à Hyprland : au-dessus
+                    // d'une fenêtre, le bureau ne reçoit pas toujours le dernier
+                    // mouvement. Le point vu par le bureau à défaut.
+                    let (gx, gy) = crate::hypr::cursor_pos()
+                        .filter(|&(x, y)| {
+                            x >= m.x
+                                && y >= m.y
+                                && x < m.x + m.width as f32
+                                && y < m.y + m.height as f32
+                        })
+                        .unwrap_or((m.x + p.x, m.y + p.y));
                     let clients = hyprpanel_core::ipc::query_json("clients").unwrap_or_default();
-                    window_at(&clients, gx, gy, &workspace)
+                    (
+                        window_at(&clients, gx, gy, &shown(&m)),
+                        Point::new(gx - m.x, gy - m.y),
+                    )
                 })
                 .await
-                .ok()
-                .flatten()
+                .unwrap_or((None, p))
             },
-            move |window| Msg::IconDropAt {
+            move |(window, at)| Msg::IconDropAt {
                 win,
                 icon,
-                at: p,
+                at,
                 window,
                 keys,
             },
@@ -238,6 +264,7 @@ impl App {
         window: Option<(String, String)>,
         keys: Keys,
     ) -> Task<Msg> {
+        tracing::debug!(?window, x = at.x, y = at.y, "icônes lâchées");
         if let Some((_, title)) = window.filter(|(class, _)| class == HYPRFILES) {
             let files = self.dragged_files(win, icon);
             // Un raccourci (icône ajoutée, pas un fichier du dossier Bureau)
@@ -359,6 +386,10 @@ mod tests {
         assert_eq!(target_at(&mut app, 0, 0, json!([])), None);
     }
 
+    fn ws(name: &str) -> Vec<String> {
+        vec![name.to_string()]
+    }
+
     #[test]
     fn fenetre_la_plus_recente_sous_le_point() {
         let clients = json!([
@@ -373,19 +404,29 @@ mod tests {
               "workspace": { "name": "1" }, "mapped": true, "hidden": true, "focusHistoryID": 0 }
         ]);
         assert_eq!(
-            window_at(&clients, 150.0, 150.0, "1"),
+            window_at(&clients, 150.0, 150.0, &ws("1")),
             Some((
                 "io.github.jacquesh82.HyprFiles".into(),
                 "Documents · HyprFiles".into()
             ))
         );
         assert_eq!(
-            window_at(&clients, 700.0, 50.0, "1").map(|w| w.0),
+            window_at(&clients, 700.0, 50.0, &ws("1")).map(|w| w.0),
             Some("kitty".into())
         );
-        assert_eq!(window_at(&clients, 900.0, 900.0, "1"), None);
+        assert_eq!(window_at(&clients, 900.0, 900.0, &ws("1")), None);
+        // Un espace spécial ouvert par-dessus l'espace normal : les deux comptent.
+        let both = vec!["special:magic".to_string(), "1".to_string()];
+        let special = json!([{ "class": "io.github.jacquesh82.HyprFiles", "title": "s",
+            "at": [0, 0], "size": [300, 300], "workspace": { "name": "special:magic" },
+            "focusHistoryID": 0 }]);
         assert_eq!(
-            window_at(&clients, 900.0, 900.0, "2").map(|w| w.0),
+            window_at(&special, 10.0, 10.0, &both).map(|w| w.1),
+            Some("s".into())
+        );
+        assert_eq!(window_at(&special, 10.0, 10.0, &ws("1")), None);
+        assert_eq!(
+            window_at(&clients, 900.0, 900.0, &ws("2")).map(|w| w.0),
             Some("firefox".into())
         );
     }

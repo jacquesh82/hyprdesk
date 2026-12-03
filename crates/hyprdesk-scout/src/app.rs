@@ -697,7 +697,7 @@ impl App {
                         self.settings.default_mode,
                     ));
                 }
-                if !windows && let Some(id) = self.target_window() {
+                if !windows && let Some(id) = self.request_window() {
                     return self.with_browser(id, |app, browser| {
                         let index = browser.pane().tabs.len();
                         browser.pane_mut().tabs.append(&mut tabs);
@@ -1456,7 +1456,7 @@ impl App {
         if matches!(
             request,
             Request::Restore | Request::Settings | Request::Plugins
-        ) && let Some(id) = self.target_window()
+        ) && let Some(id) = self.request_window()
         {
             let panel =
                 match request {
@@ -1506,7 +1506,7 @@ impl App {
             }
             Request::Drop { .. } => return Task::none(),
         };
-        if let Some(id) = self.target_window() {
+        if let Some(id) = self.request_window() {
             return self.with_browser(id, |app, browser| {
                 Task::batch([
                     window::gain_focus(id),
@@ -1555,6 +1555,23 @@ impl App {
             },
             move |result| Message::RequestReady(result, windows, inspection),
         )
+    }
+
+    /// Fenêtre qui reçoit une demande venue d'ailleurs (relance, ouverture
+    /// depuis le bureau) : une fenêtre de l'espace affiché, la plus
+    /// récemment active ; aucune → `None`, une nouvelle fenêtre s'ouvre là.
+    /// Hors de Hyprland, la dernière fenêtre active comme avant.
+    fn request_window(&self) -> Option<window::Id> {
+        let Some(titles) = crate::hyprland::titles_here() else {
+            return self.target_window();
+        };
+        let mut recent: Vec<window::Id> = self.browsers.keys().copied().collect();
+        recent.sort_unstable_by(|a, b| b.cmp(a));
+        self.focused
+            .into_iter()
+            .chain(recent)
+            .filter(|id| self.browsers.contains_key(id))
+            .find(|&id| titles.contains(&self.title(id)))
     }
 
     fn target_window(&self) -> Option<window::Id> {

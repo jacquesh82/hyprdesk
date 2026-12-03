@@ -52,6 +52,18 @@ and this project adheres to
   or copying a drop (same volume, Ctrl, Shift) and for the file clipboard, so
   that the desktop can follow the same rules (MLG-509).
 
+### Fixed
+
+- **A dragged desktop icon stays visible over windows** — it used to slide
+  under HyprFiles just as you were about to drop it there. The release over a
+  window is also read from Hyprland, so a drop on HyprFiles no longer misses
+  now and then (MLG-515).
+- **Opening HyprFiles from another workspace** — with HyprFiles already open
+  on one workspace, launching it (or opening a folder from the desktop) on
+  another did nothing visible: the request went to the existing window. It
+  now goes to a HyprFiles window on the workspace you are on, or opens a new
+  one there (MLG-515).
+
 ## [0.3.4] - 2026-12-03
 
 Every administrator action of hyprdesk now goes through `hyprdesk-helper`, a

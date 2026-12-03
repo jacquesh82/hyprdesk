@@ -1060,3 +1060,27 @@ fn drop_command_from_the_desktop() {
     assert!(crate::cli::parse(vec!["drop".into()], &roots).is_err());
     assert!(crate::cli::parse(vec!["drop".into(), "--jump".into(), "/a".into()], &roots).is_err());
 }
+
+/// Relancer HyprFiles sur un autre espace (MLG-515, retour de session) : seules
+/// ses fenêtres de l'espace affiché de l'écran actif comptent.
+#[test]
+fn windows_on_the_shown_workspace() {
+    let monitors = serde_json::json!([
+        { "name": "DP-1", "focused": false, "activeWorkspace": { "id": 4, "name": "4" },
+          "specialWorkspace": { "name": "" } },
+        { "name": "DP-2", "focused": true, "activeWorkspace": { "id": 7, "name": "7" },
+          "specialWorkspace": { "id": -98, "name": "special:magic" } }
+    ]);
+    let clients = serde_json::json!([
+        { "pid": 10, "title": "Home · HyprFiles", "workspace": { "id": 4, "name": "4" } },
+        { "pid": 10, "title": "Docs · HyprFiles", "workspace": { "id": 7, "name": "7" } },
+        { "pid": 10, "title": "Magic · HyprFiles", "workspace": { "name": "special:magic" } },
+        { "pid": 11, "title": "Autre", "workspace": { "id": 7, "name": "7" } }
+    ]);
+    assert_eq!(
+        crate::hyprland::titles_shown(&monitors, &clients, 10),
+        ["Docs · HyprFiles", "Magic · HyprFiles"]
+    );
+    assert!(crate::hyprland::titles_shown(&monitors, &clients, 12).is_empty());
+    assert!(crate::hyprland::titles_shown(&serde_json::json!([]), &clients, 10).is_empty());
+}

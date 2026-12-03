@@ -1126,7 +1126,7 @@ pub fn build_keys_lua(
             names.join("|")
         );
     }
-    lua += "pcall(function() table.insert(__hyprdesk_rules, hl.layer_rule({ match = { namespace = \"^hyprdesk-(popover|launcher|launcher-popup)$\" }, animation = \"none\" })) end)\n";
+    lua += "pcall(function() table.insert(__hyprdesk_rules, hl.layer_rule({ match = { namespace = \"^hyprdesk-(popover|launcher|launcher-popup|drag)$\" }, animation = \"none\" })) end)\n";
     lua
 }
 

@@ -9,6 +9,7 @@ mod dbus;
 mod desktop;
 mod filename;
 mod fs;
+mod hyprland;
 mod ipc;
 mod keyring;
 mod lasso;

@@ -11,10 +11,12 @@
 
 mod bridge;
 pub(in crate::ui) mod corners;
+mod ghost;
 pub(in crate::ui) mod layout;
 mod selection;
 mod surface;
 
+pub(in crate::ui) use ghost::Ghost;
 pub(in crate::ui) use selection::DeskLasso;
 
 use crate::i18n::text;

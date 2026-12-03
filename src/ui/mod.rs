@@ -588,6 +588,8 @@ pub struct App {
     pick_anchor: Option<usize>,
     /// Lasso tracé sur le fond du bureau.
     desk_lasso: Option<plugins::desktop::DeskLasso>,
+    /// Icône glissée dessinée au-dessus des fenêtres (MLG-515).
+    drag_ghost: Option<plugins::desktop::Ghost>,
     /// Dernier clic sur une icône (surface, icône, instant) : double clic.
     last_click: Option<(Id, usize, Instant)>,
     /// Hyprbars chargé par hyprdesk (plein bureau, option `hyprbars`).
@@ -1235,6 +1237,7 @@ impl App {
             picked: HashSet::new(),
             pick_anchor: None,
             desk_lasso: None,
+            drag_ghost: None,
             last_click: None,
             // État réel : une instance précédente a pu le laisser chargé.
             hyprbars_on: !preview && crate::hyprbars::loaded(),
@@ -4697,7 +4700,12 @@ impl App {
             self.a11y_publish();
         }
         self.voice_publish();
-        let t = Task::batch([t, self.sync_hyprbars(), self.sync_desktop_focus()]);
+        let t = Task::batch([
+            t,
+            self.sync_hyprbars(),
+            self.sync_desktop_focus(),
+            self.sync_drag_ghost(),
+        ]);
         tracing::trace!(
             message = name,
             update_us = started.elapsed().as_micros() as u64,
@@ -6646,6 +6654,9 @@ impl App {
                     && p.distance(d.start) > DRAG_THRESHOLD
                 {
                     d.active = true;
+                    // Au-dessus des fenêtres, l'icône reste visible jusqu'à
+                    // HyprFiles (MLG-515).
+                    return self.ghost_open(id);
                 }
                 Task::none()
             }
@@ -7554,6 +7565,9 @@ impl App {
                 return self.view_catcher();
             }
         }
+        if self.is_drag_ghost(id) {
+            return self.view_drag_ghost();
+        }
         // Le bureau de cet écran (plugin « Bureau »).
         self.view_desktop(id)
     }
@@ -7797,7 +7811,10 @@ impl App {
                     .into(),
             );
         }
-        if let (Some(idx), Some(p)) = (dragging, self.cursor.get(&win)) {
+        // L'icône qui suit le pointeur : sur le fantôme au-dessus des
+        // fenêtres quand il est ouvert, ici sinon.
+        let ghosted = self.drag_ghost.is_some_and(|g| g.desk == win);
+        if let (Some(idx), Some(p), false) = (dragging, self.cursor.get(&win), ghosted) {
             let half = g.cell as f32 / 2.0;
             let def = &self.cfg.icons[idx];
             let (rl, rt, _, _) = self.reserved(win);
