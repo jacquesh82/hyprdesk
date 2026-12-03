@@ -4692,6 +4692,18 @@ impl App {
 
     /// Surfaces que `msg` peut changer, avant de le traiter (MLG-131). Tout
     /// message non listé redessine tout : un oubli coûte, il ne casse rien.
+    /// Un glissé est en cours : les mouvements du pointeur passent jusqu'à
+    /// `update` (sinon l'abonnement les écarte, pour ne pas tout redessiner à
+    /// chaque mouvement). Le lasso du bureau en est (MLG-511) : sans lui, son
+    /// rectangle ne suivait pas le pointeur.
+    pub(in crate::ui) fn tracks_pointer(&self) -> bool {
+        self.drag.is_some()
+            || self.wdrag.is_some()
+            || self.desk_lasso.is_some()
+            || self.overview.as_ref().is_some_and(|o| o.press.is_some())
+            || self.expose.as_ref().is_some_and(|e| e.press.is_some())
+    }
+
     fn damage_of(&mut self, msg: &Msg) -> Damage {
         match msg {
             Msg::Noop | Msg::DrawerFullscreen(..) | Msg::DrawerFloats(..) => Damage::None,
@@ -7249,10 +7261,7 @@ impl App {
             }
         }
         if self.listens_to_events() {
-            let tracking = self.drag.is_some()
-                || self.wdrag.is_some()
-                || self.overview.as_ref().is_some_and(|o| o.press.is_some())
-                || self.expose.as_ref().is_some_and(|e| e.press.is_some());
+            let tracking = self.tracks_pointer();
             subs.push(iced::event::listen_with(listen).with(tracking).filter_map(
                 |(tracking, msg)| {
                     if !tracking && matches!(msg, Msg::Cursor(..)) {

@@ -341,11 +341,15 @@ mod tests {
     fn lasso_depuis_le_fond() {
         let (mut app, win) = desk(&[(0, 0), (0, 1), (2, 2)]);
         app.cursor.insert(win, Point::new(10.0, 10.0));
+        assert!(!app.tracks_pointer());
         let _ = app.update_inner(Msg::DeskPress(win));
+        // Sans suivi, l'abonnement écarterait les mouvements du pointeur.
+        assert!(app.tracks_pointer(), "le lasso suit le pointeur");
         let _ = app.update_inner(Msg::Cursor(win, center(0, 1)));
         assert_eq!(picked(&app, win), vec![0, 1]);
         let _ = app.update_inner(Msg::Released);
         assert_eq!(picked(&app, win), vec![0, 1], "gardée au relâchement");
+        assert!(!app.tracks_pointer(), "plus de suivi après le relâchement");
         // Un simple clic sur le fond vide la sélection.
         app.cursor.insert(win, Point::new(1200.0, 700.0));
         let _ = app.update_inner(Msg::DeskPress(win));
