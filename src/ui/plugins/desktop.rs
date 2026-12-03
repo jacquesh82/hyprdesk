@@ -11,7 +11,10 @@
 
 pub(in crate::ui) mod corners;
 pub(in crate::ui) mod layout;
+mod selection;
 mod surface;
+
+pub(in crate::ui) use selection::DeskLasso;
 
 use crate::i18n::text;
 use iced::widget::{Space, button, column, container, pick_list, radio, row};

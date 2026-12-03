@@ -8,6 +8,22 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Select several desktop icons, as in HyprFiles** — the desktop only
+  selected one icon at a time. It now follows the HyprFiles rules: Ctrl+click
+  adds or removes an icon, Shift+click selects from the last clicked icon to
+  this one (in grid order, column by column), Ctrl+A selects every icon,
+  Shift+arrows extend the selection, and dragging from an empty part of the
+  desktop draws a selection rectangle (with Ctrl or Shift held, it adds to
+  the selection). A click on the empty desktop or Escape clears it. Dragging
+  one selected icon moves the whole selection, each icon keeping its place
+  relative to the others; the icon under the pointer shows how many icons
+  move. A plain click on an icon of a multiple selection keeps the selection
+  for a drag and reduces it to that icon if you release without dragging.
+  Enter opens every selected icon. Right-clicking an icon outside the
+  selection selects it alone (MLG-511).
+
 ### Changed
 
 - **HyprFiles copies and cuts through the system clipboard** — Cut and

@@ -373,6 +373,9 @@ pub enum Msg {
     /// Une surface a perdu le clavier (le dock ouvert au clavier le rend).
     KeyboardLeft(Id),
     IconPress(Id, usize),
+    /// Appui gauche sur le fond du bureau : lasso, ou clic qui vide la
+    /// sélection (MLG-511).
+    DeskPress(Id),
     /// Clic sur un widget, réglages ouverts : sélection et début de glissé.
     WidgetPress(Id, String),
     /// Clic sur le fond d'un widget, réglages fermés : son contenu lié
@@ -490,6 +493,12 @@ struct Drag {
     icon: usize,
     start: Point,
     active: bool,
+    /// Appui simple dans une sélection de plusieurs icônes : elle reste
+    /// entière pour être glissée, et se réduit à l'icône si l'on relâche
+    /// sans avoir glissé (règle de HyprFiles, MLG-511).
+    collapse: bool,
+    /// Ctrl ou Maj tenus à l'appui : le relâchement n'ouvre rien.
+    modified: bool,
 }
 
 /// Widget glissé à la souris, réglages ouverts.
@@ -557,6 +566,12 @@ pub struct App {
     widget_generation: u64,
     layout: Layout,
     selected: Option<(Id, usize)>,
+    /// Icônes choisies sur la surface de `selected` (MLG-511), et l'ancre
+    /// de Maj+clic : voir `plugins/desktop/selection.rs`.
+    picked: HashSet<usize>,
+    pick_anchor: Option<usize>,
+    /// Lasso tracé sur le fond du bureau.
+    desk_lasso: Option<plugins::desktop::DeskLasso>,
     /// Dernier clic sur une icône (surface, icône, instant) : double clic.
     last_click: Option<(Id, usize, Instant)>,
     /// Hyprbars chargé par hyprdesk (plein bureau, option `hyprbars`).
@@ -1201,6 +1216,9 @@ impl App {
             widget_generation: 0,
             layout: Layout::load(),
             selected: None,
+            picked: HashSet::new(),
+            pick_anchor: None,
+            desk_lasso: None,
             last_click: None,
             // État réel : une instance précédente a pu le laisser chargé.
             hyprbars_on: !preview && crate::hyprbars::loaded(),
@@ -2488,7 +2506,7 @@ impl App {
                     }
                     if b != No && ws_changed {
                         self.fire(HookEvent::Workspace, "workspace", &m);
-                        self.selected = None;
+                        self.clear_selection();
                     }
                 }
                 (No, b) => {
@@ -2553,7 +2571,7 @@ impl App {
                 dur: self.fade_duration(),
             });
             if now_visible {
-                self.selected = None;
+                self.clear_selection();
                 self.last_poll.clear();
                 tasks.push(Task::done(Msg::Poll));
             } else {
@@ -2946,7 +2964,7 @@ impl App {
     pub(super) fn reload_icons(&mut self) -> Task<Msg> {
         self.icons.clear();
         self.icon_imgs.clear();
-        self.selected = None;
+        self.clear_selection();
         self.icons_gen += 1;
         self.icon_scale_seen = self.icon_scale();
         self.icon_appearance_seen = self.icon_appearance();
@@ -4413,9 +4431,26 @@ impl App {
                 .min()
                 .map(|(_, i)| i)
         };
+        // Ctrl+A : toutes les icônes, comme dans HyprFiles (MLG-511).
+        if self.mods.control()
+            && matches!(key.as_ref(), keyboard::Key::Character(c) if c.eq_ignore_ascii_case("a"))
+        {
+            self.pick_all(id);
+            return Task::none();
+        }
         let next = match (key, cur) {
+            // Entrée ouvre toutes les icônes choisies (HyprFiles : « Ouvrir »).
             (keyboard::Key::Named(Named::Enter), Some((i, _))) => {
-                return self.launch_from(Some(id), i);
+                let mut picked = self.picked_icons(id);
+                if picked.is_empty() {
+                    picked.push(i);
+                }
+                return Task::batch(
+                    picked
+                        .into_iter()
+                        .map(|icon| self.launch_from(Some(id), icon))
+                        .collect::<Vec<_>>(),
+                );
             }
             // Coup d'œil (MLG-362) sur l'icône choisie d'un fichier ; les
             // flèches de la carte passent aux autres fichiers du bureau.
@@ -4444,8 +4479,9 @@ impl App {
             }
             _ => return Task::none(),
         };
+        // Maj+flèche étend la sélection depuis l'ancre (HyprFiles).
         if let Some(i) = next {
-            self.selected = Some((id, i));
+            self.pick(id, i, self.mods.shift(), false);
         }
         Task::none()
     }
@@ -4518,6 +4554,10 @@ impl App {
     }
 
     fn drop_icon(&mut self, win: Id, icon: usize) {
+        let moving = self.moving_icons(win, icon);
+        if moving.len() > 1 {
+            return self.drop_icons(win, icon, &moving);
+        }
         let Some(p) = self.cursor.get(&win).copied() else {
             return;
         };
@@ -4545,6 +4585,71 @@ impl App {
         }
         let k = key_of(icon);
         self.layout.set(k, target);
+        self.layout.save();
+    }
+
+    /// Plusieurs icônes lâchées ensemble (MLG-511) : chacune garde son écart
+    /// à l'icône glissée, qui tombe sous le pointeur ; une case hors de la
+    /// grille ou prise par une icône restée en place cède la place à la case
+    /// libre la plus proche.
+    fn drop_icons(&mut self, win: Id, icon: usize, moving: &[usize]) {
+        let Some(p) = self.cursor.get(&win).copied() else {
+            return;
+        };
+        let g = self.cfg.general.grid.clone();
+        let size = self.size_of(win);
+        let (cols, rows) = layout::grid_dims(size.width, size.height, g.cell, g.gap, g.margin);
+        let (rl, rt, _, _) = self.reserved(win);
+        let Some(target) = layout::cell_at(p.x - rl, p.y - rt, g.cell, g.gap, g.margin, cols, rows)
+        else {
+            return;
+        };
+        let placed = self.placed(win);
+        let from = |i: usize| placed.iter().find(|(x, _)| *x == i).map(|(_, c)| *c);
+        let Some(origin) = from(icon) else {
+            return;
+        };
+        let Some(m) = self.monitor(win).cloned() else {
+            return;
+        };
+        let (dc, dr) = (
+            target.0 as i32 - origin.0 as i32,
+            target.1 as i32 - origin.1 as i32,
+        );
+        let (cols, rows) = (cols as i32, rows as i32);
+        let mut taken: HashSet<(u16, u16)> = placed
+            .iter()
+            .filter(|(i, _)| !moving.contains(i))
+            .map(|(_, c)| *c)
+            .collect();
+        let order = std::iter::once(icon).chain(moving.iter().copied().filter(|&i| i != icon));
+        for i in order {
+            let Some((c, r)) = from(i) else {
+                continue;
+            };
+            let want = (
+                (c as i32 + dc).clamp(0, cols - 1),
+                (r as i32 + dr).clamp(0, rows - 1),
+            );
+            let free = |cell: &(i32, i32)| !taken.contains(&(cell.0 as u16, cell.1 as u16));
+            let cell = if free(&want) {
+                Some(want)
+            } else {
+                (0..cols)
+                    .flat_map(|c| (0..rows).map(move |r| (c, r)))
+                    .filter(free)
+                    .min_by_key(|&(c, r)| ((c - want.0).abs() + (r - want.1).abs(), c, r))
+            };
+            let Some((c, r)) = cell else {
+                continue;
+            };
+            let cell = (c as u16, r as u16);
+            taken.insert(cell);
+            self.layout.set(
+                layout::key(&m.name, &m.workspace, &self.cfg.icons[i].id),
+                cell,
+            );
+        }
         self.layout.save();
     }
 
@@ -5617,6 +5722,13 @@ impl App {
             Msg::Curves(m) => self.curves_update(m),
             Msg::IconContext(win, idx) => {
                 self.drag = None;
+                // HyprFiles : clic droit hors de la sélection, l'icône seule ;
+                // dans la sélection, elle reste entière.
+                if self.is_picked(win, idx) {
+                    self.selected = Some((win, idx));
+                } else {
+                    self.pick(win, idx, false, false);
+                }
                 self.open_icon_menu(win, idx)
             }
             Msg::WidgetContext(win, id) => {
@@ -5625,6 +5737,7 @@ impl App {
             }
             Msg::DeskContext(win) => {
                 self.drag = None;
+                self.desk_lasso = None;
                 self.open_desk_menu(win)
             }
             Msg::IconMenu(m) => self.icon_menu_update(m),
@@ -6495,6 +6608,9 @@ impl App {
                     }
                     return Task::none();
                 }
+                if self.desk_lasso_move(id, p) {
+                    return Task::none();
+                }
                 if let Some(d) = self.drag.as_mut()
                     && d.win == id
                     && !d.active
@@ -6553,14 +6669,23 @@ impl App {
                 self.launcher_keyboard_left(id)
             }
             Msg::Released if self.bar_drag.is_some() => self.update_inner(Msg::BarDragEnd),
+            Msg::Released if self.desk_lasso_release() => Task::none(),
             Msg::Released => match self.drag.take() {
                 Some(d) if d.active => {
                     self.drop_icon(d.win, d.icon);
                     Task::none()
                 }
+                // Ctrl ou Maj : le clic choisit, il n'ouvre rien.
+                Some(d) if d.modified => {
+                    self.last_click = None;
+                    Task::none()
+                }
                 // Comme sur un bureau classique : un clic sélectionne, un
                 // double clic ouvre (ou un clic, selon `icon_double_click`).
                 Some(d) => {
+                    if d.collapse {
+                        self.pick(d.win, d.icon, false, false);
+                    }
                     let now = Instant::now();
                     let double = self.last_click.is_some_and(|(w, i, at)| {
                         w == d.win && i == d.icon && now.duration_since(at) < DOUBLE_CLICK
@@ -6575,7 +6700,7 @@ impl App {
                 }
                 // Clic ailleurs que sur une icône : plus de sélection.
                 None => {
-                    self.selected = None;
+                    self.clear_selection();
                     Task::none()
                 }
             },
@@ -6766,7 +6891,7 @@ impl App {
                         return self.close_chat();
                     }
                     // Échap ne change pas de mode : il retire la sélection.
-                    self.selected = None;
+                    self.clear_selection();
                     return Task::none();
                 }
                 if self
@@ -6827,13 +6952,36 @@ impl App {
             }
             Msg::IconPress(win, icon) => {
                 let start = self.cursor.get(&win).copied().unwrap_or(Point::ORIGIN);
-                self.selected = Some((win, icon));
-                self.drag = Some(Drag {
+                // Règle de HyprFiles (MLG-511) : Ctrl bascule, Maj étend ;
+                // un appui simple dans une sélection de plusieurs la garde
+                // pour la glisser.
+                let (ctrl, shift) = (self.mods.control(), self.mods.shift());
+                let same = self.selected.is_some_and(|(w, _)| w == win);
+                let collapse = same
+                    && hyprdesk_files::selection::keeps_for_drag(
+                        &self.picked,
+                        &icon,
+                        !ctrl && !shift,
+                    );
+                self.desk_lasso = None;
+                if collapse {
+                    self.selected = Some((win, icon));
+                } else {
+                    self.pick(win, icon, shift, ctrl);
+                }
+                // Une icône que Ctrl vient de retirer ne se glisse pas.
+                self.drag = self.picked.contains(&icon).then_some(Drag {
                     win,
                     icon,
                     start,
                     active: false,
+                    collapse,
+                    modified: ctrl || shift,
                 });
+                Task::none()
+            }
+            Msg::DeskPress(win) => {
+                self.desk_press(win);
                 Task::none()
             }
             Msg::WidgetOpen(id) => self.widget_open(&id),
@@ -7525,7 +7673,7 @@ impl App {
             .map(|r| r.label.clone())
             .unwrap_or_else(|| def.label.clone().unwrap_or_default());
         let fg = color(th.fg, alpha);
-        let selected = self.selected == Some((win, idx));
+        let selected = self.is_picked(win, idx);
         let hover = self.hover_value(&format!("desktop:{win:?}:{idx}"));
         let hl = if selected {
             Some(color(th.accent, 0.45 * t))
@@ -7602,10 +7750,14 @@ impl App {
             .as_ref()
             .filter(|d| d.active && d.win == win)
             .map(|d| d.icon);
+        // Toute la sélection part avec l'icône glissée (MLG-511).
+        let moving = dragging
+            .map(|icon| self.moving_icons(win, icon))
+            .unwrap_or_default();
         let mut layers: Vec<Element<'_, Msg>> = Vec::new();
         for (idx, (c, r)) in self.placed(win) {
             let def = &self.cfg.icons[idx];
-            let cell = self.icon_cell(win, idx, def, t, dragging == Some(idx));
+            let cell = self.icon_cell(win, idx, def, t, moving.contains(&idx));
             layers.push(
                 pin(cell)
                     .x(g.margin as f32 + c as f32 * step)
@@ -7623,6 +7775,30 @@ impl App {
                     .y(p.y - rt - half)
                     .into(),
             );
+            // Plusieurs icônes : leur nombre sur celle qui suit le pointeur.
+            if moving.len() > 1 {
+                let accent = color(self.cfg.general.theme.accent, t);
+                layers.push(
+                    pin(container(
+                        text(moving.len().to_string())
+                            .font(self.ui_font(iced::font::Weight::Semibold))
+                            .size(crate::ui::tokens::ts(12.0))
+                            .color(Color::WHITE),
+                    )
+                    .padding([2, 8])
+                    .style(move |_| container::Style {
+                        background: Some(accent.into()),
+                        border: Border::default().rounded(11),
+                        ..Default::default()
+                    }))
+                    .x(p.x - rl + half - 22.0)
+                    .y(p.y - rt - half)
+                    .into(),
+                );
+            }
+        }
+        if let Some(lasso) = self.view_desk_lasso(win) {
+            layers.push(lasso);
         }
         Stack::with_children(layers)
             .width(Length::Fill)

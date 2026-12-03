@@ -1927,7 +1927,7 @@ impl App {
                     None => Task::none(),
                 };
                 self.settings.remove_icon(i);
-                self.selected = None;
+                self.clear_selection();
                 Task::batch([close, self.commit(), undo])
             }
             CMsg::Settings => {

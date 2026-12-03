@@ -86,6 +86,8 @@ hyprterm-vt = { path = "crates/hyprterm-vt" }
 # Aperçus du Coup d'œil sans interface (MLG-462), partagés avec le portail
 # et HyprFiles.
 hyprdesk-preview = { path = "crates/hyprdesk-preview" }
+# Règles des objets fichiers communes avec HyprFiles (MLG-509, MLG-511).
+hyprdesk-files = { path = "crates/hyprdesk-files" }
 # Index de fichiers (MLG-466), repris sous crate::fileindex.
 hyprdesk-index = { path = "crates/hyprdesk-index" }
 # Format .hyprscene et dossier des scènes, sans l'interface du binaire

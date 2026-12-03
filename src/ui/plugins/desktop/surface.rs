@@ -80,8 +80,9 @@ impl App {
             // à côté et montre chaque réglage en direct.
             let (rl, rt, rr, rb) = self.reserved(id);
             let right = rr + if panel_here { self.panel_width() } else { 0.0 };
-            // Clic droit sur le fond (pas sur une icône ni un widget, qui ont
-            // le leur) : menu du bureau.
+            // Sur le fond (pas sur une icône ni un widget, qui ont les
+            // leurs) : clic droit, menu du bureau ; appui gauche, lasso ou
+            // clic qui vide la sélection (MLG-511).
             let content: Element<'_, Msg> = if with_windows {
                 Stack::with_children(content)
                     .width(Length::Fill)
@@ -93,6 +94,7 @@ impl App {
                         .width(Length::Fill)
                         .height(Length::Fill),
                 )
+                .on_press(Msg::DeskPress(id))
                 .on_right_press(Msg::DeskContext(id))
                 .into()
             };
