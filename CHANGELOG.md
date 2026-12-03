@@ -35,6 +35,25 @@ and this project adheres to
   dialog, and Undo. A window over the desktop at the release point takes
   nothing. HyprFiles alone, without hyprdesk, is unchanged (MLG-515).
 
+- **SmartUI icon pack for files and places** — Settings → Theme → Themes
+  has an Icons section. The SmartUI pack draws the icons of file types
+  (generic families and common types: Python, Rust, JSON, Markdown, office
+  documents, archives, images, audio, video…) and places (folder, home,
+  XDG folders, trash…) in the SmartUI style, with the theme's accent colour:
+  one sheet for every file type and one folder for every place, only the
+  emblem changes. The icons are saved in the `hyprdesk-smartui` icon theme
+  in the FreeDesktop.org Icon Theme format (`scalable/mimetypes`,
+  `scalable/places`), which inherits the chosen icon theme, else the
+  system (GTK) one. Drawing runs in the background with live progress and a
+  preview; `hyprdesk smartui pack [--force] [--only <name>,…] [--list]` does
+  the same from a terminal. The desktop, the drag ghost, Quick Look and
+  HyprFiles use the pack, and XDG folders (Music, Documents, Downloads…)
+  now get their own icon (MLG-519).
+- **Import an icon theme** — the same Icons section chooses the icon theme
+  and imports a FreeDesktop.org icon theme from an archive (`.tar.gz`,
+  `.tar.xz`, `.tar.zst`, `.zip`…) or a folder into `~/.local/share/icons`;
+  themes already installed are not overwritten, and a single imported theme
+  becomes the icon theme (MLG-520).
 - **HyprFiles: Refresh button** — the toolbar has a Refresh button next to
   Back, Forward and Parent folder (F5 still works) (MLG-517).
 - **HyprFiles: completion in the address bar** — while typing a path after

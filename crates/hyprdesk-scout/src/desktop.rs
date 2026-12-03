@@ -189,7 +189,7 @@ pub fn resolve(request: IconRequest) -> (u64, Vec<(String, Option<Handle>)>) {
 /// Icône dessinée par le design actif (SmartUI), s'il en a une.
 fn design_icon(name: &str, preferences: &Preferences, apps: &Path) -> Option<Handle> {
     if preferences.smartui {
-        load_icon(&desktop::smartui_icon(apps, name))
+        load_icon(&desktop::smartui_find(apps, name)?)
     } else {
         None
     }
@@ -337,6 +337,7 @@ mod tests {
                 language: "fr".into(),
                 terminal: Vec::new(),
                 index_socket: None,
+                icons_stamp: 0,
             }),
             generation: 7,
             ..Desktop::default()

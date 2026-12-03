@@ -142,9 +142,37 @@ pub fn configure(enabled: bool, inherits: Option<&str>) {
     }
     ENABLED.store(enabled, Ordering::Relaxed);
     migrate_old_cache();
-    if apps_dir().is_dir() {
+    if theme_dir().is_dir() {
         let _ = write_index(inherits);
     }
+}
+
+/// Le thème existe avec son index à jour (avant d'y écrire une icône).
+pub fn ensure_theme(inherits: Option<&str>) -> std::io::Result<()> {
+    std::fs::create_dir_all(theme_dir())?;
+    write_index(inherits)
+}
+
+/// Dossier d'un contexte du pack (`mimetypes`, `places`) : MLG-519.
+pub fn pack_dir(context: &str) -> PathBuf {
+    theme_dir().join("scalable").join(context)
+}
+
+/// Repère des icônes du thème : la date de modification la plus récente
+/// de ses dossiers (une icône écrite ou retirée la change). Publié aux
+/// clients (`desktop.json`) pour qu'ils relisent leurs icônes.
+pub fn stamp() -> u64 {
+    std::iter::once(apps_dir())
+        .chain(
+            hyprdesk_theme_client::desktop::SMARTUI_PACK
+                .iter()
+                .map(|c| pack_dir(c)),
+        )
+        .filter_map(|d| d.metadata().ok()?.modified().ok())
+        .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .max()
+        .unwrap_or(0)
 }
 
 pub fn enabled() -> bool {
@@ -157,8 +185,16 @@ pub fn enabled() -> bool {
 
 /// `index.theme` : un thème freedesktop complet, utilisable aussi par GTK/Qt.
 fn write_index(inherits: Option<&str>) -> std::io::Result<()> {
-    let inherits = match inherits.map(str::trim).filter(|t| !t.is_empty()) {
-        Some(t) if t != THEME_NAME => format!("{t},hicolor"),
+    // Le thème choisi, sinon celui du système (GTK) : les icônes que
+    // SmartUI n'a pas dessinées en viennent, pour hyprdesk comme pour les
+    // autres applications.
+    let system = system_theme();
+    let inherits = match inherits
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .or(system.as_deref())
+    {
+        Some(t) if t != THEME_NAME && t != "hicolor" => format!("{t},hicolor"),
         _ => "hicolor".into(),
     };
     let index = format!(
@@ -166,14 +202,28 @@ fn write_index(inherits: Option<&str>) -> std::io::Result<()> {
          Name=HyprDesk SmartUI\n\
          Comment=Icônes redessinées par SmartUI design (hyprdesk)\n\
          Inherits={inherits}\n\
-         Directories=scalable/apps\n\
+         Directories=scalable/apps,scalable/mimetypes,scalable/places\n\
          \n\
          [scalable/apps]\n\
          Size=128\n\
          MinSize=8\n\
          MaxSize=1024\n\
          Type=Scalable\n\
-         Context=Applications\n"
+         Context=Applications\n\
+         \n\
+         [scalable/mimetypes]\n\
+         Size=128\n\
+         MinSize=8\n\
+         MaxSize=1024\n\
+         Type=Scalable\n\
+         Context=MimeTypes\n\
+         \n\
+         [scalable/places]\n\
+         Size=128\n\
+         MinSize=8\n\
+         MaxSize=1024\n\
+         Type=Scalable\n\
+         Context=Places\n"
     );
     let path = theme_dir().join("index.theme");
     if std::fs::read_to_string(&path).ok().as_deref() == Some(index.as_str()) {
@@ -210,7 +260,24 @@ pub fn themed(name: &str) -> Option<PathBuf> {
         return None;
     }
     let p = valid_path(&key_of(name));
-    p.is_file().then_some(p)
+    if p.is_file() {
+        return Some(p);
+    }
+    // Pack de fichiers et d'emplacements (MLG-519) : nom exact.
+    let name = hyprdesk_theme_client::desktop::pack_name(name)?;
+    hyprdesk_theme_client::desktop::SMARTUI_PACK
+        .iter()
+        .map(|c| pack_dir(c).join(format!("{name}.svg")))
+        .find(|p| p.is_file())
+}
+
+/// Thème d'icônes du système, sauf en test (le poste ne compte pas).
+fn system_theme() -> Option<String> {
+    #[cfg(test)]
+    if TEST.with(|t| t.borrow().is_some()) {
+        return None;
+    }
+    hyprdesk_files::icons::system_theme()
 }
 
 /// Nom d'icône symbolique (`…-symbolic`) : hors de SmartUI.
@@ -459,7 +526,18 @@ mod tests {
         assert!(
             index.contains("Inherits=Papirus-Dark,hicolor") && index.contains("[scalable/apps]")
         );
+        assert!(
+            index.contains("[scalable/mimetypes]\nSize=128") && index.contains("Context=Places")
+        );
         assert_eq!(themed("kitty"), validated("kitty"));
+        std::fs::create_dir_all(pack_dir("mimetypes")).unwrap();
+        std::fs::write(pack_dir("mimetypes").join("text-x-python3.svg"), "<svg/>").unwrap();
+        assert_eq!(
+            themed("text-x-python3"),
+            Some(pack_dir("mimetypes").join("text-x-python3.svg")),
+            "pack : nom exact"
+        );
+        assert!(themed("../text-x-python3").is_none());
         assert_eq!(themed("/opt/kitty/kitty.png"), validated("kitty"));
         assert!(themed("firefox").is_none());
         std::fs::write(apps_dir().join("audio-volume-high-symbolic.svg"), "<svg/>").unwrap();

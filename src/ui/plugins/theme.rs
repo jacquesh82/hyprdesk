@@ -228,6 +228,8 @@ pub struct State {
     pub pending_delete: Option<PathBuf>,
     /// Onglet interne de Thème → Composants (vide : le premier).
     pub components_tab: &'static str,
+    /// Section Icônes de Thème → Thèmes (MLG-519, MLG-520).
+    pub icons: super::theme_icons::State,
 }
 
 #[derive(Debug, Clone)]
@@ -285,6 +287,8 @@ pub enum Msg {
     Commit,
     OpenWallpapers,
     OpenDir,
+    /// Section Icônes de Thème → Thèmes.
+    Icons(super::theme_icons::Msg),
 }
 
 /// Relit « Thèmes personnels » et les packs du moteur.
@@ -1232,6 +1236,7 @@ impl App {
             .font(font)
             .size(crate::ui::tokens::ts(12.0))
             .color(dim),
+            self.theme_icons_section(&st.icons),
             self.section("Fonds d'écran"),
             wallpapers,
         ]
@@ -1671,6 +1676,7 @@ impl App {
             Msg::OpenWallpapers => {
                 Task::done(UiMsg::Panel(PanelMsg::Tab(super::wallpaper::INFO.id)))
             }
+            Msg::Icons(m) => self.theme_icons_update(m),
             Msg::OpenDir => {
                 let dir = crate::theme::themes_dir(&self.config_path);
                 let _ = std::fs::create_dir_all(&dir);

@@ -1,0 +1,434 @@
+//! Thème → Thèmes, section Icônes : le thème d'icônes, l'import d'un thème
+//! FreeDesktop.org (MLG-520) et le pack d'icônes SmartUI des fichiers et
+//! emplacements (MLG-519).
+//!
+//! Le pack se dessine en arrière-plan par `hyprdesk smartui pack`, dont
+//! chaque ligne de sortie avance la progression ; à la fin, le bureau relit
+//! ses icônes et `desktop.json` est republié (HyprFiles relit les siennes).
+
+use std::path::PathBuf;
+
+use crate::i18n::text;
+use iced::widget::{button, column, pick_list, row, svg};
+use iced::{Alignment, Element, Length, Task};
+
+use super::super::{App, Msg as UiMsg};
+use super::theme;
+
+/// Icônes du pack montrées en aperçu.
+const PREVIEW: usize = 18;
+
+/// État de la section, porté par celui du paquet Thème.
+#[derive(Default)]
+pub struct State {
+    pub themes: Vec<String>,
+    /// Thème du système (GTK), montré quand hyprdesk n'en impose pas.
+    pub system: Option<String>,
+    pub drawn: usize,
+    pub total: usize,
+    pub preview: Vec<svg::Handle>,
+    /// Dessin du pack en cours : dernière ligne de progression.
+    pub job: Option<String>,
+    pub report: Option<Result<String, String>>,
+    pub importing: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum Msg {
+    /// Thèmes installés, thème du système, état du pack et aperçu.
+    Loaded {
+        themes: Vec<String>,
+        system: Option<String>,
+        drawn: usize,
+        total: usize,
+        preview: Vec<Vec<u8>>,
+    },
+    Theme(String),
+    /// Revenir au thème du système.
+    SystemTheme,
+    SmartUi(bool),
+    /// Dessine le pack : les icônes manquantes, ou toutes.
+    Draw(bool),
+    Line(String),
+    Drawn(Result<String, String>),
+    Import(bool),
+    Picked(Option<PathBuf>),
+    Imported(Result<(Vec<String>, Vec<String>), String>),
+}
+
+fn wrap(m: Msg) -> UiMsg {
+    theme::wrap(theme::Msg::Icons(m))
+}
+
+/// Relit les thèmes installés et l'état du pack.
+pub fn load() -> Task<UiMsg> {
+    Task::perform(
+        async {
+            tokio::task::spawn_blocking(|| {
+                let (drawn, total, files) = crate::smartui_pack::status(PREVIEW);
+                Msg::Loaded {
+                    themes: crate::launch::icon_themes()
+                        .into_iter()
+                        .filter(|t| t != crate::smartui::THEME_NAME)
+                        .collect(),
+                    system: hyprdesk_files::icons::system_theme(),
+                    drawn,
+                    total,
+                    preview: files.iter().filter_map(|p| std::fs::read(p).ok()).collect(),
+                }
+            })
+            .await
+            .ok()
+        },
+        |m| m.map_or(UiMsg::Noop, wrap),
+    )
+}
+
+/// `hyprdesk smartui pack [--force]`, sa sortie ligne à ligne.
+fn draw(config: PathBuf, force: bool) -> Task<UiMsg> {
+    let (tx, rx) = iced::futures::channel::mpsc::unbounded::<Msg>();
+    std::thread::spawn(move || {
+        let result = (|| -> Result<String, String> {
+            use std::io::{BufRead, Read};
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let mut cmd = std::process::Command::new(exe);
+            cmd.arg("--config")
+                .arg(&config)
+                .args(["smartui", "pack"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            if force {
+                cmd.arg("--force");
+            }
+            let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+            let mut last = String::new();
+            if let Some(out) = child.stdout.take() {
+                for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                    last.clone_from(&line);
+                    let _ = tx.unbounded_send(Msg::Line(line));
+                }
+            }
+            let mut errors = String::new();
+            if let Some(mut err) = child.stderr.take() {
+                let _ = err.read_to_string(&mut errors);
+            }
+            let status = child.wait().map_err(|e| e.to_string())?;
+            if status.success() {
+                Ok(last)
+            } else {
+                Err(format!("{last}\n{}", errors.trim()).trim().to_string())
+            }
+        })();
+        let _ = tx.unbounded_send(Msg::Drawn(result));
+    });
+    Task::stream(rx).map(wrap)
+}
+
+impl App {
+    pub(in crate::ui) fn theme_icons_section(&self, st: &State) -> Element<'_, UiMsg> {
+        let g = &self.cfg.general;
+        let font = self.font;
+        let dim = self.ink().dim;
+        let accent = super::super::color(g.theme.accent, 1.0);
+        let warn = crate::ui::tone::warning();
+        let small = |s: String| {
+            text(s)
+                .font(font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim)
+        };
+        let report = |r: &Option<Result<String, String>>| -> Option<Element<'_, UiMsg>> {
+            r.as_ref().map(|r| match r {
+                Ok(m) => text(m.clone())
+                    .font(font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(accent)
+                    .into(),
+                Err(e) => text(e.clone())
+                    .font(font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(warn)
+                    .into(),
+            })
+        };
+        let action = |label: &'static str, msg: Option<Msg>, primary: bool| {
+            let on = msg.is_some();
+            self.focusable_when(
+                button(text(label).font(font).size(crate::ui::tokens::ts(12.0)))
+                    .padding([4, 10])
+                    .style(if primary {
+                        button::primary
+                    } else {
+                        button::secondary
+                    })
+                    .on_press_maybe(msg.map(wrap)),
+                on,
+            )
+        };
+
+        // Thème d'icônes : choisi, sinon celui du système.
+        let placeholder = match &st.system {
+            Some(s) => crate::tr!("Thème du système ({s})", s = s.as_str()),
+            None => crate::i18n::tr("Thème du système").to_string(),
+        };
+        let mut chooser = row![
+            self.choosable(
+                pick_list(st.themes.clone(), g.icon_theme.clone(), |t| wrap(
+                    Msg::Theme(t)
+                ))
+                .font(font)
+                .placeholder(placeholder)
+                .width(440)
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        if g.icon_theme.is_some() {
+            chooser = chooser.push(action("Thème du système", Some(Msg::SystemTheme), false));
+        }
+        let importing = st.importing;
+        let import = row![
+            action(
+                "Importer un thème d'icônes…",
+                (!importing).then_some(Msg::Import(false)),
+                false
+            ),
+            action(
+                "Importer un dossier…",
+                (!importing).then_some(Msg::Import(true)),
+                false
+            ),
+        ]
+        .spacing(8);
+
+        // Pack SmartUI.
+        let running = st.job.is_some();
+        let missing = st.drawn < st.total;
+        let mut pack = column![
+            row![
+                text(crate::tr!(
+                    "Pack SmartUI : {n} icônes de fichiers et d'emplacements dessinées sur {t}",
+                    n = st.drawn,
+                    t = st.total
+                ))
+                .font(font)
+                .size(crate::ui::tokens::ts(13.0))
+                .width(Length::Fill),
+                action(
+                    "Dessiner les icônes manquantes",
+                    (!running && missing).then_some(Msg::Draw(false)),
+                    true
+                ),
+                action(
+                    "Tout redessiner",
+                    (!running && st.drawn > 0).then_some(Msg::Draw(true)),
+                    false
+                ),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(8);
+        if let Some(line) = &st.job {
+            pack = pack.push(small(if line.is_empty() {
+                crate::i18n::tr("Préparation…").to_string()
+            } else {
+                crate::tr!("Dessin en cours : {l}", l = line.as_str())
+            }));
+        }
+        if !st.preview.is_empty() {
+            pack = pack.push(
+                row(st
+                    .preview
+                    .iter()
+                    .map(|h| svg(h.clone()).width(40).height(40).into()))
+                .spacing(8)
+                .wrap()
+                .vertical_spacing(8),
+            );
+        }
+        if !g.launcher.smartui {
+            pack = pack.push(
+                row![
+                    small(
+                        crate::i18n::tr(
+                            "Les icônes SmartUI (applications et pack) ne s'affichent que si \
+                             l'option est active."
+                        )
+                        .to_string()
+                    )
+                    .width(Length::Fill),
+                    self.focusable(
+                        self.toggle(false)
+                            .label(crate::i18n::tr("Utiliser les icônes SmartUI"))
+                            .font(font)
+                            .on_toggle(|v| wrap(Msg::SmartUi(v)))
+                    ),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
+
+        let mut out = column![
+            self.section("Icônes"),
+            small(
+                crate::i18n::tr(
+                    "Thèmes au format FreeDesktop.org Icon Theme. Le pack SmartUI dessine les \
+                     icônes des types de fichiers et des emplacements dans le style SmartUI ; \
+                     ce qu'il ne dessine pas vient du thème choisi ici."
+                )
+                .to_string()
+            ),
+            chooser,
+            import,
+            pack,
+        ]
+        .spacing(10);
+        // Compte rendu du dernier import ou du dernier dessin du pack.
+        if let Some(r) = report(&st.report) {
+            out = out.push(r);
+        }
+        out.into()
+    }
+
+    pub(in crate::ui) fn theme_icons_update(&mut self, msg: Msg) -> Task<UiMsg> {
+        let Some(panel) = self.panel.as_mut() else {
+            return Task::none();
+        };
+        let st = &mut panel.theme.icons;
+        match msg {
+            Msg::Loaded {
+                themes,
+                system,
+                drawn,
+                total,
+                preview,
+            } => {
+                st.themes = themes;
+                st.system = system;
+                st.drawn = drawn;
+                st.total = total;
+                st.preview = preview.into_iter().map(svg::Handle::from_memory).collect();
+                Task::none()
+            }
+            Msg::Theme(t) => {
+                self.settings.icon_theme = Some(t);
+                self.commit()
+            }
+            Msg::SystemTheme => {
+                self.settings.icon_theme = None;
+                self.commit()
+            }
+            Msg::SmartUi(v) => {
+                self.settings.launcher_smartui = Some(v);
+                self.commit()
+            }
+            Msg::Draw(force) => {
+                if st.job.is_some() {
+                    return Task::none();
+                }
+                st.job = Some(String::new());
+                st.report = None;
+                draw(self.config_path.clone(), force)
+            }
+            Msg::Line(line) => {
+                st.job = Some(line);
+                // L'icône d'avant est faite : compte et aperçu à jour.
+                load()
+            }
+            Msg::Drawn(r) => {
+                st.job = None;
+                st.report = Some(r);
+                // Le bureau relit ses icônes ; HyprFiles, à la republication.
+                let cfg = self.cfg.clone();
+                let change = crate::desktop_context::next_change();
+                let publish = Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            crate::desktop_context::publish_change(change, &cfg.general)
+                        })
+                        .await
+                    },
+                    |_| UiMsg::Noop,
+                );
+                Task::batch([load(), self.reload_icons(), publish])
+            }
+            Msg::Import(folder) => {
+                st.importing = true;
+                st.report = None;
+                let start = std::env::var_os("HOME").map(PathBuf::from);
+                if folder {
+                    Task::perform(
+                        crate::portal::pick_folder(
+                            crate::i18n::tr("Importer un dossier de thème d'icônes").into(),
+                            start,
+                        ),
+                        |p| wrap(Msg::Picked(p)),
+                    )
+                } else {
+                    Task::perform(
+                        crate::portal::pick_file_of(
+                            crate::i18n::tr("Importer un thème d'icônes").into(),
+                            start,
+                            crate::i18n::tr("Thèmes d'icônes (archives)").into(),
+                            crate::icon_import::GLOBS
+                                .iter()
+                                .map(|g| g.to_string())
+                                .collect(),
+                        ),
+                        |p| wrap(Msg::Picked(p)),
+                    )
+                }
+            }
+            Msg::Picked(None) => {
+                st.importing = false;
+                Task::none()
+            }
+            Msg::Picked(Some(source)) => Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        let dest = crate::icon_import::user_icons_dir()
+                            .ok_or_else(|| "HOME".to_string())?;
+                        crate::icon_import::import(&source, &dest)
+                            .map(|r| (r.installed, r.existing))
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+                },
+                |r| wrap(Msg::Imported(r)),
+            ),
+            Msg::Imported(r) => {
+                st.importing = false;
+                let mut tasks = vec![load()];
+                let report = match r {
+                    Err(e) => Err(crate::tr!("Import refusé : {e}", e = e)),
+                    Ok((installed, existing)) => {
+                        let mut parts = Vec::new();
+                        if !installed.is_empty() {
+                            parts.push(crate::tr!("installé : {l}", l = installed.join(", ")));
+                        }
+                        if !existing.is_empty() {
+                            parts.push(crate::tr!("déjà présent : {l}", l = existing.join(", ")));
+                        }
+                        // Un seul thème apporté : il devient le thème d'icônes.
+                        let only = match (installed.as_slice(), existing.as_slice()) {
+                            ([one], []) | ([], [one]) => Some(one.clone()),
+                            _ => None,
+                        };
+                        if let Some(one) = only {
+                            parts.push(crate::tr!("thème d'icônes : {t}", t = one.as_str()));
+                            self.settings.icon_theme = Some(one);
+                            tasks.push(self.commit());
+                        }
+                        Ok(parts.join(" ; "))
+                    }
+                };
+                if let Some(p) = self.panel.as_mut() {
+                    p.theme.icons.report = Some(report);
+                }
+                Task::batch(tasks)
+            }
+        }
+    }
+}

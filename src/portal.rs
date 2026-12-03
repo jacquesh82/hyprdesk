@@ -60,6 +60,23 @@ pub async fn pick_file(
     }
 }
 
+/// Fichier choisi parmi plusieurs motifs glob (un même filtre).
+pub async fn pick_file_of(
+    title: String,
+    start: Option<PathBuf>,
+    filter: String,
+    globs: Vec<String>,
+) -> Option<PathBuf> {
+    let globs = globs.into_iter().map(|g| (0, g)).collect();
+    match open(&title, start.as_deref(), Want::File(filter, globs)).await {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!("sélecteur de fichier (portail) : {e}");
+            None
+        }
+    }
+}
+
 /// Ce que demande le sélecteur : un dossier, ou un fichier filtré
 /// (nom du filtre, [(0 = motif glob | 1 = type MIME, valeur)]).
 enum Want {

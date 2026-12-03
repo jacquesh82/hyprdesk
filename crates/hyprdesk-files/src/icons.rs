@@ -176,6 +176,56 @@ pub fn coarse(path: &Path, is_dir: bool) -> &'static str {
     }
 }
 
+/// Icône d'un dossier XDG de l'utilisateur (`user-dirs.dirs`) :
+/// `folder-music`, `folder-documents`… ; lu une fois.
+pub fn user_dir_icon(path: &Path) -> Option<&'static str> {
+    static DIRS: OnceLock<Vec<(PathBuf, &'static str)>> = OnceLock::new();
+    DIRS.get_or_init(|| {
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            return Vec::new();
+        };
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(".config"));
+        fs::read_to_string(config.join("user-dirs.dirs"))
+            .map(|s| user_dirs_in(&s, &home))
+            .unwrap_or_default()
+    })
+    .iter()
+    .find(|(dir, _)| dir == path)
+    .map(|(_, icon)| *icon)
+}
+
+/// Dossiers et icônes d'un `user-dirs.dirs` ; le dossier personnel lui-même
+/// (un `XDG_…_DIR="$HOME/"`) est écarté : il garde `user-home`.
+pub fn user_dirs_in(content: &str, home: &Path) -> Vec<(PathBuf, &'static str)> {
+    content
+        .lines()
+        .filter_map(|line| {
+            let (key, value) = line.trim().split_once('=')?;
+            let icon = match key.trim() {
+                "XDG_DESKTOP_DIR" => "user-desktop",
+                "XDG_DOWNLOAD_DIR" => "folder-download",
+                "XDG_TEMPLATES_DIR" => "folder-templates",
+                "XDG_PUBLICSHARE_DIR" => "folder-publicshare",
+                "XDG_DOCUMENTS_DIR" => "folder-documents",
+                "XDG_MUSIC_DIR" => "folder-music",
+                "XDG_PICTURES_DIR" => "folder-pictures",
+                "XDG_VIDEOS_DIR" => "folder-videos",
+                _ => return None,
+            };
+            let value = value.trim().trim_matches('"');
+            let dir = match value.strip_prefix("$HOME") {
+                Some(rest) => home.join(rest.trim_start_matches('/')),
+                None => PathBuf::from(value),
+            };
+            let dir = PathBuf::from(dir.to_string_lossy().trim_end_matches('/'));
+            (dir.is_absolute() && dir != home).then_some((dir, icon))
+        })
+        .collect()
+}
+
 /// Thème d'icônes du système (`gtk-icon-theme-name` de GTK 4, puis 3, sinon
 /// gsettings) : celui des fichiers quand hyprdesk n'en impose pas. Sans lui,
 /// la recherche ne voit que `hicolor`, qui n'a pas d'icônes de types.
@@ -297,7 +347,10 @@ pub fn names(path: &Path, is_dir: bool) -> Vec<String> {
 pub fn names_in(db: &MimeDb, path: &Path, is_dir: bool) -> Vec<String> {
     let known = coarse(path, is_dir);
     if matches!(known, "user-home" | "folder") {
-        let mut out = vec![known.to_string()];
+        // Dossiers XDG (Musique, Documents…) : leur icône, puis le dossier.
+        let special = (known == "folder").then(|| user_dir_icon(path)).flatten();
+        let mut out: Vec<String> = special.into_iter().map(String::from).collect();
+        out.push(known.to_string());
         if known != "folder" {
             out.push("folder".to_string());
         }

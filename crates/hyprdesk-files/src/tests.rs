@@ -410,6 +410,24 @@ fn icon_names_of_a_file() {
 }
 
 #[test]
+fn xdg_folders_have_their_icon() {
+    use crate::icons::user_dirs_in;
+    use std::path::{Path, PathBuf};
+    let dirs = user_dirs_in(
+        "# commentaire\nXDG_MUSIC_DIR=\"$HOME/Musique\"\nXDG_DOWNLOAD_DIR=\"/data/dl/\"\nXDG_PROJECTS_DIR=\"$HOME/\"\nXDG_DESKTOP_DIR=\"$HOME\"\n",
+        Path::new("/home/u"),
+    );
+    assert_eq!(
+        dirs,
+        [
+            (PathBuf::from("/home/u/Musique"), "folder-music"),
+            (PathBuf::from("/data/dl"), "folder-download"),
+        ],
+        "le dossier personnel garde user-home"
+    );
+}
+
+#[test]
 fn system_icon_theme_from_gtk_settings() {
     use crate::icons::theme_in;
     let ini = "[Settings]\ngtk-theme-name=Adwaita\ngtk-icon-theme-name = Tela-dark\n";

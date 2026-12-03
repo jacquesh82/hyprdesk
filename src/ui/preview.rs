@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 252] = [
+const SCENES: [&str; 253] = [
     "desktop",
     "typography",
     "icons",
@@ -361,6 +361,9 @@ const SCENES: [&str; 252] = [
     // Imprimantes et scanners (MLG-488) : une imprimante et ses encres, une
     // découverte, un travail, une recherche sur le réseau, un scanner.
     "reglages-imprimantes",
+    // Thème → Thèmes, section Icônes (MLG-519, MLG-520) : thème d'icônes,
+    // import, pack SmartUI et son aperçu.
+    "reglages-themes-icones",
 ];
 
 pub fn run(output: Option<PathBuf>) -> iced::Result {
@@ -1243,7 +1246,8 @@ impl Preview {
             "reglages-echelle"
             | "reglages-icones"
             | "reglages-composants"
-            | "reglages-surfaces" => Some("theme"),
+            | "reglages-surfaces"
+            | "reglages-themes-icones" => Some("theme"),
             "reglages-notifications" => Some("notifications"),
             "reglages-concentration" => Some("focus"),
             "reglages-temps-ecran" => Some("screentime"),
@@ -2289,6 +2293,25 @@ impl Preview {
             }
             if SCENES[self.scene] == "reglages-icones" {
                 self.app.subtabs.insert("theme", "couleurs");
+            }
+            // État lu tout de suite (la scène ne joue pas les tâches) : le
+            // vrai pack, les vrais thèmes installés.
+            if SCENES[self.scene] == "reglages-themes-icones" {
+                self.app.subtabs.insert("theme", "themes");
+                if let Some(p) = self.app.panel.as_mut() {
+                    let (drawn, total, files) = crate::smartui_pack::status(18);
+                    let st = &mut p.theme.icons;
+                    st.themes = launch::icon_themes();
+                    st.system = hyprdesk_files::icons::system_theme();
+                    st.drawn = drawn;
+                    st.total = total;
+                    st.preview = files
+                        .iter()
+                        .filter_map(|f| std::fs::read(f).ok())
+                        .map(iced::widget::svg::Handle::from_memory)
+                        .collect();
+                    st.job = Some("12/57 text-x-python3…".into());
+                }
             }
             // Ajouter un raccourci (MLG-445) : l'éditeur ouvert, une
             // application cherchée et choisie, une combinaison en conflit.

@@ -735,6 +735,7 @@ fn scout_reads_resolved_typography_and_validated_smartui_icons() {
         language: "fr".into(),
         terminal: vec!["kitty".into()],
         index_socket: None,
+        icons_stamp: 0,
     };
     fs::write(&desktop_file, serde_json::to_vec(&desktop).unwrap()).unwrap();
     fs::write(

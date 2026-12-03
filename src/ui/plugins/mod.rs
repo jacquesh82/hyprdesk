@@ -59,6 +59,7 @@ pub mod share;
 pub mod sound;
 pub mod storage;
 pub mod theme;
+pub mod theme_icons;
 pub mod users;
 pub mod wallpaper;
 pub mod widgets;
@@ -990,6 +991,7 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
         "screensaver" => screensaver::load(),
         "theme" => Task::batch([
             theme::load_library(app.config_path.clone()),
+            theme_icons::load(),
             app.text_render_load(),
         ]),
         // Relu à chaque arrivée sur l'onglet : les images ajoutées ou retirées

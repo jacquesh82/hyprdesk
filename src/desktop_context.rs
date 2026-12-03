@@ -18,6 +18,7 @@ pub fn preferences(g: &General) -> Preferences {
         language: g.language.clone(),
         terminal,
         index_socket: Some(crate::fileindex::proto::socket_path()),
+        icons_stamp: crate::smartui::stamp(),
     }
 }
 

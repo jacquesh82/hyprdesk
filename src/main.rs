@@ -1398,6 +1398,53 @@ fn main() -> ExitCode {
                 }
             }
         }
+        // Pack d'icônes SmartUI des fichiers et emplacements (MLG-519).
+        "smartui" if args.get(1).map(String::as_str) == Some("pack") => {
+            // `--list` : les icônes du pack, leur contexte, dessinées ou non.
+            if args.iter().any(|a| a == "--list") {
+                for item in hyprdesk::smartui_pack::items() {
+                    let drawn = hyprdesk::smartui_pack::path(&item).is_file();
+                    println!(
+                        "{} {:<10} {}",
+                        if drawn { "✓" } else { "·" },
+                        item.context.dir(),
+                        item.name
+                    );
+                }
+                return ExitCode::SUCCESS;
+            }
+            let force = args.iter().any(|a| a == "--force");
+            // `--only a,b` : ces icônes seules, redessinées.
+            let only: Vec<String> = args
+                .iter()
+                .position(|a| a == "--only")
+                .and_then(|i| args.get(i + 1))
+                .map(|l| l.split(',').map(|n| n.trim().to_string()).collect())
+                .unwrap_or_default();
+            let mut progress = |i: usize, n: usize, name: &str| {
+                println!("{i}/{n} {name}…");
+            };
+            match hyprdesk::smartui_pack::run(&config_path, force, &only, &mut progress) {
+                Ok((done, errors)) => {
+                    for e in &errors {
+                        eprintln!("{e}");
+                    }
+                    println!(
+                        "{}",
+                        hyprdesk::tr!("{n} icône(s) du pack dessinée(s) par SmartUI", n = done)
+                    );
+                    if errors.is_empty() {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
+                }
+                Err(e) => {
+                    eprintln!("{}", hyprdesk::tr!("hyprdesk smartui pack : {e}", e = e));
+                    ExitCode::FAILURE
+                }
+            }
+        }
         "panorama" if args.get(1).map(String::as_str) == Some("icons") => {
             let force = args.iter().any(|a| a == "--force");
             let what = args
