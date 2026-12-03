@@ -132,6 +132,7 @@ pub mod scaling;
 pub mod screens;
 pub mod screentime;
 pub mod search;
+pub mod self_update;
 pub mod session;
 pub mod session_start;
 pub mod settings;
@@ -304,6 +305,10 @@ Commandes :
   updates [--upgrade | --refresh | --report]
                     paquets à mettre à jour (pacman, AUR, apt, dnf, zypper, flatpak) ;
                     --upgrade : mise à jour non interactive (pkexec), échec confié au démon
+  self-update [--install]
+                    hyprdesk installé depuis un dépôt cloné : dernière release de GitHub
+                    comparée à cette version (code 10 : mise à jour disponible) ;
+                    --install : lance scripts/update.sh
   gpu [status | nvidia | display | vfio | toggle] [--boot | --next-boot] [--device <adresse>]
                     GPU NVIDIA réservé aux VM : bascule à chaud entre vfio-pci et nvidia
                     (pkexec) ; --boot : garde aussi ce pilote aux prochains démarrages

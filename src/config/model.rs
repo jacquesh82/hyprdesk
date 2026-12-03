@@ -2039,6 +2039,12 @@ pub struct General {
     /// Commandes des mises à jour remplacées : source (`pacman`, `aur`…) →
     /// (relevé, mise à jour), en shell ; vide : celle de hyprdesk.
     pub update_commands: std::collections::BTreeMap<String, (String, String)>,
+    /// Mise à jour de hyprdesk lui-même, installé depuis un dépôt cloné :
+    /// releases GitHub relevées à intervalle régulier (`off`, `notify` par
+    /// défaut, `install`) (MLG-506).
+    pub self_update: crate::self_update::Mode,
+    /// Intervalle entre deux relevés des releases, en heures (24 par défaut).
+    pub self_update_hours: u32,
     /// Vue d'ensemble : commande d'un plugin de Hyprland (hyprexpo,
     /// Hyprspace…) ; vide : le sélecteur de fenêtres de hyprdesk.
     pub overview_command: String,
@@ -2180,6 +2186,8 @@ impl Default for General {
             overview_command: String::new(),
             plugin_options: Default::default(),
             update_commands: Default::default(),
+            self_update: crate::self_update::Mode::Notify,
+            self_update_hours: crate::self_update::DEFAULT_HOURS,
             workspace_dedicated: Default::default(),
             primary: None,
             apps: Default::default(),

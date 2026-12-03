@@ -183,6 +183,7 @@ components! {
     ];
     "screensaver" => [idle_screensaver, idle_screensaver_scene];
     "plugins" => [disabled_plugins, update_commands];
+    "about" => [self_update, self_update_hours];
     "hyprconfig" => [];
 }
 

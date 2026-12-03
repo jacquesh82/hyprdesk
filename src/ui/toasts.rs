@@ -973,6 +973,30 @@ pub(super) fn resume_notification(held: &[u32], history: &[Notification]) -> Opt
 /// boutons ont 28 px (HIG ACC-04) et la carte de `CARD` ne suffit plus.
 const CARD_BODY_ACTIONS: f32 = 20.0;
 
+/// Caractères d'une ligne du corps d'une bulle, au plus juste : le texte a
+/// 270 px environ à 12 px de taille. Mieux vaut compter une ligne de trop (un
+/// peu de vide) qu'une de moins (des boutons écrasés).
+const BODY_LINE_CHARS: usize = 40;
+
+/// Lignes du corps d'une bulle (deux au plus), estimées sur ses deux
+/// premières lignes et la largeur de la carte.
+fn body_lines(body: &str) -> f32 {
+    let mut lines = body.lines().take(2);
+    let first = lines.next().unwrap_or_default();
+    if lines.next().is_some() || first.chars().count() > BODY_LINE_CHARS {
+        2.0
+    } else {
+        1.0
+    }
+}
+
+/// Hauteur d'une ligne du corps d'une bulle (12 px de texte).
+fn body_line_height() -> f32 {
+    crate::ui::tokens::line_height()
+        .to_absolute(iced::Pixels(crate::ui::tokens::ts(12.0)))
+        .0
+}
+
 /// Hauteur de la carte d'une bulle : `CARD`, plus 20 px quand elle montre à la
 /// fois un corps et des boutons d'action (HIG ACC-04), plus l'explication du
 /// passage du Silence quand la bulle la porte (HIG PAT-05), plus la demande
@@ -983,7 +1007,10 @@ fn card_height(t: &Toast, explained: bool) -> f32 {
     let actions = n.actions.iter().any(|(k, _)| k != "default");
     let mut h = CARD;
     if actions && !n.body.is_empty() {
-        h += CARD_BODY_ACTIONS;
+        // `CARD_BODY_ACTIONS` compte une ligne de corps : la seconde, quand
+        // le corps la prend, pousserait les boutons hors de la carte et les
+        // écraserait à quelques pixels, libellés effacés.
+        h += CARD_BODY_ACTIONS + (body_lines(&n.body) - 1.0) * body_line_height();
     }
     if explained {
         h += explain_height();
@@ -1876,13 +1903,21 @@ impl App {
             } else {
                 t.n.body.lines().take(2).collect::<Vec<_>>().join("\n")
             };
-            col = col.push(
-                text(body)
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(12.0))
-                    .line_height(crate::ui::tokens::line_height())
-                    .color(dim),
-            );
+            // Avec des boutons, le corps garde la hauteur que la carte lui a
+            // comptée (`card_height`) : les boutons gardent leur place et leurs
+            // 28 px (HIG ACC-04), même si l'estimation des lignes est courte.
+            let lines = if hide { 1.0 } else { body_lines(&t.n.body) };
+            let body = text(body)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .line_height(crate::ui::tokens::line_height())
+                .color(dim);
+            let has_actions = t.n.actions.iter().any(|(k, _)| k != "default");
+            col = col.push(if has_actions {
+                body.height(lines * body_line_height())
+            } else {
+                body
+            });
         }
         if let Some(actions) = self.action_buttons(&t.n, fg) {
             col = col.push(actions);
@@ -2626,6 +2661,39 @@ mod tests {
             height(&deux, &[]),
             (2.0 * CARD + CARD_BODY_ACTIONS + GAP + 2.0 * SHADOW).ceil() as u32
         );
+    }
+
+    /// Un corps de deux lignes avec des boutons : la carte gagne la seconde
+    /// ligne, sinon les boutons sont écrasés et leurs libellés effacés.
+    #[test]
+    fn carte_plus_haute_pour_un_corps_de_deux_lignes_et_des_actions() {
+        let bulle = |body: &str| Toast {
+            n: crate::notifications::build(
+                1,
+                "a",
+                "",
+                "s",
+                body,
+                &["update".into(), "Mettre à jour".into()],
+                &HashMap::new(),
+                -1,
+            ),
+            since: Instant::now(),
+            request: None,
+            alert: false,
+            summary: false,
+        };
+        let court = bulle("Version installée : 0.3.2.");
+        let long = bulle(
+            "Version installée : 0.3.2. « Mettre à jour » lance scripts/update.sh dans un terminal.",
+        );
+        let deux = bulle("une\ndeux");
+        assert_eq!(card_height(&court, false), CARD + CARD_BODY_ACTIONS);
+        assert_eq!(
+            card_height(&long, false),
+            CARD + CARD_BODY_ACTIONS + body_line_height()
+        );
+        assert_eq!(card_height(&deux, false), card_height(&long, false));
     }
 
     /// HIG PAT-05 : la carte qui explique le passage du Silence gagne ses deux

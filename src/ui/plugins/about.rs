@@ -1,11 +1,12 @@
 //! Paquet intégré « À propos » : version de hyprdesk, système, Hyprland,
 //! LYRA, fichiers de configuration, dépendances et thème SmartUI, avec de
-//! quoi copier ces informations (rapport de bogue) ou ouvrir le dépôt.
+//! quoi copier ces informations (rapport de bogue) ou ouvrir le dépôt ; mise
+//! à jour de hyprdesk depuis son dépôt cloné (MLG-506, `crate::self_update`).
 //!
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
 use crate::i18n::text;
-use iced::widget::{Space, button, column, container, row};
+use iced::widget::{Space, button, column, container, pick_list, radio, row};
 use iced::{Alignment, Color, Element, Length, Task};
 
 use super::super::panel::PanelMsg;
@@ -51,6 +52,12 @@ pub struct State {
     pub confirm_reset: bool,
     /// Compte rendu de la remise par défaut.
     pub reset: Option<Result<String, String>>,
+    /// Mise à jour de hyprdesk : dépôt cloné et dernier relevé (MLG-506).
+    pub update: Option<crate::self_update::Status>,
+    /// Relevé des releases en cours.
+    pub checking: bool,
+    /// Échec de l'ouverture du terminal de la mise à jour.
+    pub update_error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +74,74 @@ pub enum Msg {
     Reset,
     ResetCancel,
     ResetDone(Result<String, String>),
+    /// Mise à jour de hyprdesk : état relu, ou relevé terminé.
+    UpdateStatus(crate::self_update::Status),
+    /// Relève la dernière release maintenant.
+    UpdateCheck,
+    /// Ouvre scripts/update.sh dans un terminal.
+    UpdateRun,
+    /// Ouvre la page de la release.
+    UpdateNotes,
+    UpdateMode(crate::self_update::Mode),
+    UpdateHours(Every),
+}
+
+/// Intervalle entre deux relevés, tel que la liste le montre.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Every(pub u32, String);
+
+impl std::fmt::Display for Every {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+impl Every {
+    fn new(h: u32) -> Self {
+        let label = match h {
+            24 => crate::i18n::tr("Chaque jour").to_string(),
+            168 => crate::i18n::tr("Chaque semaine").to_string(),
+            h if h % 24 == 0 => crate::tr!("Tous les {n} jours", n = h / 24),
+            h => crate::tr!("Toutes les {n} heures", n = h),
+        };
+        Every(h, label)
+    }
+}
+
+/// Intervalles proposés, et la valeur réglée si elle n'en est pas.
+fn intervals(current: u32) -> (Vec<Every>, Every) {
+    let mut v = vec![6, 12, 24, 72, 168];
+    if !v.contains(&current) {
+        v.push(current);
+        v.sort_unstable();
+    }
+    (v.into_iter().map(Every::new).collect(), Every::new(current))
+}
+
+/// Nom d'un mode dans Réglages (clé du catalogue).
+fn mode_label(m: crate::self_update::Mode) -> &'static str {
+    use crate::self_update::Mode;
+    match m {
+        Mode::Notify => "Me prévenir (recommandé)",
+        Mode::Install => "Installer d'elle-même",
+        Mode::Off => "Ne pas vérifier",
+    }
+}
+
+/// Ce que fait le mode choisi (clé du catalogue).
+fn mode_detail(m: crate::self_update::Mode) -> &'static str {
+    use crate::self_update::Mode;
+    match m {
+        Mode::Notify => {
+            "Une notification quand une nouvelle version paraît sur GitHub ; « Mettre à jour » ouvre scripts/update.sh dans un terminal, qui montre ce qui change et demande confirmation."
+        }
+        Mode::Install => {
+            "La nouvelle version s'installe seule, en arrière-plan (scripts/update.sh --yes) : le mot de passe administrateur peut être demandé, et hyprdesk redémarre à la fin. Le compte rendu arrive en notification."
+        }
+        Mode::Off => {
+            "Aucun relevé : « Vérifier maintenant » et ./scripts/update.sh restent disponibles."
+        }
+    }
 }
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
@@ -93,6 +168,14 @@ pub fn load(config_path: std::path::PathBuf) -> Task<UiMsg> {
         },
         |f| wrap(Msg::Facts(f)),
     )
+    .chain(Task::perform(
+        async {
+            tokio::task::spawn_blocking(crate::self_update::status)
+                .await
+                .unwrap_or_default()
+        },
+        |s| wrap(Msg::UpdateStatus(s)),
+    ))
 }
 
 fn facts(config_path: &std::path::Path) -> Facts {
@@ -355,6 +438,8 @@ impl App {
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
+            self.section("Mises à jour de hyprdesk"),
+            self.about_updates(p),
             self.section("Fichiers de configuration"),
             text("Dans ~/.config/hypr : les fichiers générés par hyprdesk sont réécrits par les Réglages (ne pas les éditer) ; hyprland.lua et les autres restent à vous. Chaque changement est gardé 30 jours dans l'historique.")
                 .font(self.font)
@@ -411,6 +496,136 @@ impl App {
         ]
         .spacing(14)
         .into()
+    }
+
+    /// Mise à jour de hyprdesk depuis son dépôt cloné (MLG-506).
+    fn about_updates(&self, p: &super::super::panel::Panel) -> Element<'_, UiMsg> {
+        use crate::self_update::Mode;
+        let dim = self.ink().dim;
+        let accent = self.ink().accent;
+        let small = |s: String, c: Color| -> Element<'_, UiMsg> {
+            text(s)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(c)
+                .into()
+        };
+        let mut col = column![].spacing(10);
+        let Some(st) = &p.about.update else {
+            return col
+                .push(small(crate::i18n::tr("Lecture…").to_string(), dim))
+                .into();
+        };
+        let Some(dir) = &st.dir else {
+            return col
+                .push(small(
+                    crate::i18n::tr("hyprdesk n'est pas installé depuis un dépôt cloné : ses mises à jour passent par celles du système. Après un git clone, ./scripts/install.sh active ce relevé.").to_string(),
+                    dim,
+                ))
+                .into();
+        };
+        let s = &st.state;
+        let available = s.available();
+        let line = if let Some(v) = available {
+            Element::from(
+                text(crate::tr!(
+                    "Version {v} disponible (installée : {i})",
+                    v = v,
+                    i = crate::self_update::installed()
+                ))
+                .font(self.font)
+                .size(crate::ui::tokens::ts(13.0))
+                .color(accent),
+            )
+        } else if let Some(latest) = &s.latest {
+            let when = chrono::DateTime::from_timestamp(s.checked as i64, 0)
+                .map(|d| {
+                    d.with_timezone(&chrono::Local)
+                        .format("%d/%m %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            small(
+                crate::tr!(
+                    "À jour : dernière release {v}, relevée le {when}",
+                    v = latest.as_str(),
+                    when = when
+                ),
+                dim,
+            )
+        } else {
+            small(crate::i18n::tr("Pas encore relevé.").to_string(), dim)
+        };
+        col = col.push(line);
+        if let Some(e) = s.error.as_ref().or(p.about.update_error.as_ref()) {
+            col = col.push(small(
+                crate::tr!("Dernier essai impossible : {e}", e = e.as_str()),
+                crate::ui::tone::warning(),
+            ));
+        }
+        col = col.push(small(crate::tr!("Dépôt : {d}", d = tilde(dir)), dim));
+        let btn = |label: &str| {
+            button(
+                text(crate::i18n::tr(label).to_string())
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0)),
+            )
+            .padding([6, 14])
+        };
+        let mut buttons = row![].spacing(10).align_y(Alignment::Center);
+        if available.is_some() {
+            buttons =
+                buttons.push(self.focusable(btn("Mettre à jour…").on_press(wrap(Msg::UpdateRun))));
+            if s.url.is_some() {
+                buttons = buttons.push(
+                    self.focusable(
+                        btn("Nouveautés")
+                            .style(button::secondary)
+                            .on_press(wrap(Msg::UpdateNotes)),
+                    ),
+                );
+            }
+        }
+        let checking = p.about.checking;
+        buttons = buttons.push(
+            self.focusable_when(
+                btn(if checking {
+                    "Vérification…"
+                } else {
+                    "Vérifier maintenant"
+                })
+                .style(button::secondary)
+                .on_press_maybe((!checking).then(|| wrap(Msg::UpdateCheck))),
+                !checking,
+            ),
+        );
+        col = col.push(buttons);
+        let mode = self.cfg.general.self_update;
+        let choice = |m: Mode| {
+            self.focusable(
+                radio(crate::i18n::tr(mode_label(m)), m, Some(mode), |v| {
+                    wrap(Msg::UpdateMode(v))
+                })
+                .font(self.font),
+            )
+        };
+        col = col.push(self.field("", "self_update", column(Mode::ALL.map(choice)).spacing(6)));
+        col = col.push(small(crate::i18n::tr(mode_detail(mode)).to_string(), dim));
+        if mode != Mode::Off {
+            let (list, cur) = intervals(self.cfg.general.self_update_hours);
+            col = col.push(
+                self.field(
+                    "Fréquence du relevé",
+                    "self_update_hours",
+                    self.choosable(
+                        pick_list(list, Some(cur), |e| wrap(Msg::UpdateHours(e)))
+                            .font(self.font)
+                            .width(Length::Fixed(200.0)),
+                    ),
+                ),
+            );
+        }
+        col.into()
     }
 
     /// Fichiers Lua de ~/.config/hypr, généré par hyprdesk ou à vous.
@@ -566,6 +781,68 @@ impl App {
                 } else {
                     Task::done(UiMsg::ConfigChanged)
                 }
+            }
+            Msg::UpdateStatus(s) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.about.update = Some(s);
+                    p.about.checking = false;
+                }
+                Task::none()
+            }
+            Msg::UpdateCheck => {
+                let Some(p) = self.panel.as_mut() else {
+                    return Task::none();
+                };
+                p.about.checking = true;
+                p.about.update_error = None;
+                Task::perform(crate::self_update::check_now(), |s| {
+                    wrap(Msg::UpdateStatus(s))
+                })
+            }
+            Msg::UpdateRun => {
+                let dir = self
+                    .panel
+                    .as_ref()
+                    .and_then(|p| p.about.update.as_ref())
+                    .and_then(|s| s.dir.clone());
+                let Some(dir) = dir else {
+                    return Task::none();
+                };
+                let terminal = self
+                    .cfg
+                    .general
+                    .apps
+                    .get("terminal")
+                    .cloned()
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| self.cfg.general.terminal.clone());
+                let r = crate::self_update::open_in_terminal(&terminal, &dir);
+                if let Some(p) = self.panel.as_mut() {
+                    p.about.update_error = r.err();
+                }
+                Task::none()
+            }
+            Msg::UpdateNotes => {
+                if let Some(url) = self
+                    .panel
+                    .as_ref()
+                    .and_then(|p| p.about.update.as_ref())
+                    .and_then(|s| s.state.url.clone())
+                {
+                    let _ = std::process::Command::new("xdg-open")
+                        .arg(url)
+                        .stdin(std::process::Stdio::null())
+                        .spawn();
+                }
+                Task::none()
+            }
+            Msg::UpdateMode(m) => {
+                self.settings.self_update = Some(m);
+                self.commit()
+            }
+            Msg::UpdateHours(e) => {
+                self.settings.self_update_hours = Some(e.0);
+                self.commit()
             }
             Msg::OpenRepo => {
                 let _ = std::process::Command::new("xdg-open")

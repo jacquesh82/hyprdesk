@@ -792,6 +792,8 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "overview_command",
             "plugin_options",
             "update_commands",
+            "self_update",
+            "self_update_hours",
             "primary",
             "apps",
             "disabled_plugins",
@@ -1538,6 +1540,18 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             g.plugin_options
                 .insert(crate::widgets::plugins::canonical(&plugin).to_string(), m);
         }
+    }
+    if let Some(s) = opt_string(t, "self_update", CTX)? {
+        g.self_update = crate::self_update::Mode::parse(&s).ok_or_else(|| {
+            err(crate::tr!(
+                "{CTX} : self_update « {s} » inconnu (off, notify, install)",
+                CTX = CTX,
+                s = s
+            ))
+        })?;
+    }
+    if let Some(v) = opt_num(t, "self_update_hours", CTX)? {
+        g.self_update_hours = crate::self_update::clamp_hours(v);
     }
     if let Some(uc) = t.get::<Option<Table>>("update_commands")? {
         const C: &str = "hd.config.update_commands";

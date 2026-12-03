@@ -6956,6 +6956,21 @@ impl App {
             iced::window::resize_events().map(|(id, s)| Msg::Resized(id, s)),
             iced::window::close_events().map(Msg::Closed),
         ];
+        // Mise à jour de hyprdesk depuis son dépôt cloné (MLG-506) : relancée
+        // quand le réglage change.
+        if self.cfg.general.self_update != crate::self_update::Mode::Off {
+            subs.push(
+                Subscription::run_with(
+                    (
+                        self.config_path.clone(),
+                        self.cfg.general.self_update,
+                        self.cfg.general.self_update_hours,
+                    ),
+                    crate::self_update::stream,
+                )
+                .map(|()| Msg::Noop),
+            );
+        }
         if let Some(dashboard) = self
             .popover
             .as_ref()

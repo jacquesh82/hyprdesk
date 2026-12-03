@@ -10,6 +10,18 @@ and this project adheres to
 
 ### Added
 
+- **hyprdesk updates itself from its cloned repository** — installed from a
+  `git clone`, hyprdesk checks GitHub for a newer release at a regular
+  interval (once a day by default) and compares it with its own version. By
+  default a notification offers **Update** (opens `scripts/update.sh` in a
+  terminal) and **What's new** (the release page), once per version; the
+  `install` mode runs `update.sh --yes` in the background, outside
+  `hyprdesk.service`, and the next daemon reports the outcome. Settings →
+  About → hyprdesk updates shows the latest release, **Check now** and
+  **Update…**, the mode and the check frequency (`self_update`,
+  `self_update_hours`, `hyprdesk config`); `hyprdesk self-update [--install]`
+  checks by hand. `install.sh` remembers the repository it ran from
+  (MLG-506).
 - **HyprTerm: drop a tab on another window to split it** — a tab dragged out
   of its bar and over another HyprTerm window docks there: near a pane's edge
   it splits that pane on that side (left, right, top, bottom), bringing all
@@ -73,6 +85,11 @@ and this project adheres to
   before (MLG-500).
 
 ### Fixed
+
+- **Notification buttons no longer lose their labels** — a notification
+  bubble with action buttons only made room for one line of body text: a
+  body that wrapped onto a second line squeezed the buttons to a few pixels
+  and their labels vanished. The bubble now counts the second line (MLG-506).
 
 - **HyprIndex: memory held in check on large homes** — on a home of 1.6
   million entries the index daemon peaked at 5.3 GB and stayed above 1 GB

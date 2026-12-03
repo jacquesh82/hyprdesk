@@ -353,6 +353,9 @@ pub struct Settings {
     pub panorama: Option<crate::panorama::Config>,
     pub plugin_options: Option<BTreeMap<String, BTreeMap<String, crate::tiling::OptValue>>>,
     pub update_commands: Option<BTreeMap<String, (String, String)>>,
+    /// Mise à jour de hyprdesk depuis le dépôt cloné (MLG-506).
+    pub self_update: Option<crate::self_update::Mode>,
+    pub self_update_hours: Option<u32>,
     /// Écrans dédiés.
     pub workspace_dedicated: Option<std::collections::BTreeSet<String>>,
     /// Écran principal (`hd.config({ primary = "DP-1" })`).
@@ -657,6 +660,8 @@ impl Settings {
             panorama: has("panorama").then(|| g.panorama.clone()),
             plugin_options: has("plugin_options").then(|| g.plugin_options.clone()),
             update_commands: has("update_commands").then(|| g.update_commands.clone()),
+            self_update: has("self_update").then_some(g.self_update),
+            self_update_hours: has("self_update_hours").then_some(g.self_update_hours),
             workspace_dedicated: has("workspace_dedicated").then(|| g.workspace_dedicated.clone()),
             workspaces: if has("workspaces") {
                 g.workspaces
@@ -924,6 +929,8 @@ impl Settings {
         set!(index_max_watches, "index_max_watches", g.index_max_watches);
         set!(index_resources, "index_resources", g.index_resources);
         set!(index_storage, "index_storage", g.index_storage);
+        set!(self_update, "self_update", g.self_update);
+        set!(self_update_hours, "self_update_hours", g.self_update_hours);
         set!(index_autostart, "index_autostart", g.index_autostart);
         set!(autostart, "autostart", g.autostart);
         set!(desktop_files, "desktop_files", g.desktop_files);
@@ -1838,6 +1845,12 @@ impl Settings {
                 })
                 .collect();
             cfg.push(format!("update_commands = {{ {} }}", f.join(", ")));
+        }
+        if let Some(v) = self.self_update {
+            cfg.push(format!("self_update = {}", q(v.as_str())));
+        }
+        if let Some(v) = self.self_update_hours {
+            cfg.push(format!("self_update_hours = {v}"));
         }
         if let Some(m) = self.screen_colors.as_ref() {
             let f: Vec<String> = m
@@ -3570,7 +3583,8 @@ fn section_of(key: &str) -> usize {
             "app_scaling" => 7,
             "apps" | "file_dialog" | "autostart" | "assistant_mode" | "ai_services" | "ai_use" => 7,
             "clipboard_history" | "advanced_settings" | "tour_seen" | "plugin_options"
-            | "update_commands" | "disabled_plugins" | "install_mode" => 9,
+            | "update_commands" | "disabled_plugins" | "install_mode" | "self_update"
+            | "self_update_hours" => 9,
             _ => 0,
         }
     }

@@ -501,6 +501,14 @@ pub static KEYS: &[Key] = keys![
         |c| on_off(c.general.index_autostart),
         |s, v, c| { s.index_autostart = Some(parse_bool(v)?); Ok(()) },
         |s| s.index_autostart = None;
+    "self_update.mode", "about", "off | notify | install — hyprdesk installé depuis un dépôt cloné : releases GitHub relevées à intervalle régulier ; notify (défaut) : notification avec « Mettre à jour » (scripts/update.sh dans un terminal), install : mise à jour lancée d'elle-même (update.sh --yes), off : aucun relevé",
+        |c| c.general.self_update.as_str().to_string(),
+        |s, v, c| { s.self_update = Some(crate::self_update::Mode::parse(v).ok_or_else(|| crate::i18n::tr("off, notify ou install attendu").to_string())?); Ok(()) },
+        |s| s.self_update = None;
+    "self_update.hours", "about", "1..720 — heures entre deux relevés des releases de hyprdesk (24 par défaut)",
+        |c| c.general.self_update_hours.to_string(),
+        |s, v, c| { s.self_update_hours = Some(number(v.trim(), crate::self_update::MIN_HOURS, crate::self_update::MAX_HOURS)?); Ok(()) },
+        |s| s.self_update_hours = None;
     "autostart", "desktop", "on | off — lancer les applications de ~/.config/autostart et /etc/xdg/autostart (une fois par session, sans doublon ; on par défaut)",
         |c| on_off(c.general.autostart),
         |s, v, c| { s.autostart = Some(parse_bool(v)?); Ok(()) },

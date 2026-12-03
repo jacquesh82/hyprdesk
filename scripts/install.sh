@@ -1511,10 +1511,18 @@ key "SUPER + R" "$(t "lanceur d'applications" "application launcher")"
 key "SUPER + SHIFT + D" "$(t "Réglages" "Settings")"
 [[ "$LOCK_KEY" == 1 ]] && key "SUPER + L" "$(t "verrouiller" "lock")"
 
-# Pour scripts/update.sh : commit installé et options de cette installation.
+# Pour scripts/update.sh : commit installé et options de cette installation ;
+# pour le démon : le dépôt cloné.
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk"
 mkdir -p "$STATE_DIR"
 git rev-parse HEAD > "$STATE_DIR/installed-commit" 2>/dev/null || rm -f "$STATE_DIR/installed-commit"
+# Dépôt cloné d'où vient cette installation : le démon y relève les releases
+# et y lance scripts/update.sh (MLG-506, réglage self_update).
+if HD_CLONE="$(git rev-parse --show-toplevel 2>/dev/null)" && [[ -f "$HD_CLONE/scripts/update.sh" ]]; then
+    printf '%s\n' "$HD_CLONE" > "$STATE_DIR/install-root"
+else
+    rm -f "$STATE_DIR/install-root"
+fi
 printf '%s\n' "${ORIG_ARGS[@]}" > "$STATE_DIR/install-options"
 
 # Verdict.

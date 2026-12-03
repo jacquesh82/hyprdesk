@@ -223,6 +223,17 @@ dépendances facultatives absentes sont dites, puis proposées après la mise
 relance un backend de portail remplacé, puis le portail, sans demande en
 cours, et xdg-desktop-portal-hyprland sans partage d'écran en cours.
 
+Installé depuis un dépôt cloné, hyprdesk relève aussi de lui-même les
+releases publiées sur GitHub, une fois par jour par défaut (Réglages → À
+propos → Mises à jour de hyprdesk, ou `self_update` et `self_update_hours`).
+Par défaut, une notification paraît, dont le bouton **Mettre à jour** ouvre
+`scripts/update.sh` dans un terminal ; `install` lance plutôt
+`update.sh --yes` en arrière-plan (le mot de passe administrateur peut être
+demandé, hyprdesk redémarre à la fin, le compte rendu arrive en
+notification) ; `off` coupe le relevé. `hyprdesk self-update` relève à la
+main (code de sortie `10` : mise à jour disponible), `--install` lance
+`update.sh`.
+
 ## Désinstaller et tout restaurer
 
 ```bash

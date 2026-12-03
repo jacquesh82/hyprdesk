@@ -1882,6 +1882,8 @@ fn main() -> ExitCode {
         }
         // GPU NVIDIA réservé aux VM : bascule vfio-pci ⇄ nvidia (MLG-162).
         "gpu" => gpu::cli(&args[1..]),
+        // hyprdesk lui-même, installé depuis un dépôt cloné (MLG-506).
+        "self-update" => hyprdesk::self_update::cli(&args[1..]),
         // Mises à jour en attente, et mise à jour non interactive.
         "updates" => {
             // Un seul mot de passe par mise à jour (MLG-160) : règle polkit.
