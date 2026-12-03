@@ -4,6 +4,7 @@ mod backend;
 mod backup;
 mod browser;
 mod cli;
+mod complete;
 mod config;
 mod dbus;
 mod desktop;

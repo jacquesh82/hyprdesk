@@ -86,6 +86,8 @@ pub enum Message {
         hyprdesk_files::transfer::Keys,
         Result<Option<hyprdesk_files::bridge::DeskTarget>, String>,
     ),
+    /// Propositions de la barre d'adresse pour une saisie (MLG-518).
+    PathCompletions(window::Id, String, Vec<String>),
     /// Icônes de fichiers trouvées (relevé du bureau, nom, image).
     IconsResolved(u64, Vec<(String, Option<iced::widget::image::Handle>)>),
     /// Le presse-papiers système porte des fichiers (`None` : injoignable).
@@ -920,6 +922,14 @@ impl App {
                 }
             }
             Message::ClipboardFiles(files) => self.clipboard_files = files,
+            Message::PathCompletions(id, value, completions) => {
+                if let Some(browser) = self.browsers.get_mut(&id)
+                    && browser.path_input.as_deref() == Some(value.as_str())
+                {
+                    browser.path_completions = completions;
+                    browser.path_pick = None;
+                }
+            }
             Message::IconsResolved(generation, found) => {
                 self.desktop.resolved(generation, found);
             }
@@ -2248,10 +2258,48 @@ impl App {
                         .to_string_lossy()
                         .into_owned(),
                 );
+                browser.path_completions.clear();
+                browser.path_pick = None;
                 return focus_input(input_id(id, "path"));
             }
-            Action::PathInput(value) => browser.path_input = Some(value),
+            Action::PathInput(value) => {
+                browser.path_input = Some(value.clone());
+                return self.path_completions(id, browser, value);
+            }
+            Action::PathComplete(index) => {
+                let Some(value) = browser.path_input.clone() else {
+                    return Task::none();
+                };
+                let Some(done) = crate::complete::tab(
+                    &value,
+                    &browser.path_completions,
+                    index.or(browser.path_pick),
+                ) else {
+                    return Task::none();
+                };
+                browser.path_input = Some(done.clone());
+                let field = input_id(id, "path");
+                return Task::batch([
+                    operation::focus(field.clone()).chain(operation::move_cursor_to_end(field)),
+                    self.path_completions(id, browser, done),
+                ]);
+            }
+            Action::PathPick(delta) => {
+                browser.path_pick =
+                    crate::complete::step(browser.path_pick, browser.path_completions.len(), delta);
+            }
             Action::SubmitPath => {
+                // Une proposition choisie aux flèches : c'est elle qu'on ouvre.
+                if let (Some(input), Some(chosen)) = (
+                    browser.path_input.as_mut(),
+                    browser
+                        .path_pick
+                        .and_then(|i| browser.path_completions.get(i)),
+                ) {
+                    *input = chosen.clone();
+                }
+                browser.path_completions.clear();
+                browser.path_pick = None;
                 if let Some(value) = browser.path_input.take() {
                     if let Some((scheme, _)) = value.trim().split_once("://")
                         && let Some(protocol) =
@@ -3637,6 +3685,22 @@ impl App {
             if key == Key::Named(Named::Escape) {
                 return app.action(id, browser, Action::Dismiss);
             }
+            // Barre d'adresse : Tab complète, les flèches choisissent parmi
+            // les propositions (MLG-518).
+            if browser.path_input.is_some() && !modifiers.control() && !modifiers.alt() {
+                match key {
+                    Key::Named(Named::Tab) if !modifiers.shift() => {
+                        return app.action(id, browser, Action::PathComplete(None));
+                    }
+                    Key::Named(Named::ArrowDown) if !browser.path_completions.is_empty() => {
+                        return app.action(id, browser, Action::PathPick(1));
+                    }
+                    Key::Named(Named::ArrowUp) if !browser.path_completions.is_empty() => {
+                        return app.action(id, browser, Action::PathPick(-1));
+                    }
+                    _ => {}
+                }
+            }
             if captured {
                 return Task::none();
             }
@@ -3833,6 +3897,25 @@ fn selected_trash(browser: &Browser) -> Vec<trash::TrashItem> {
 }
 
 impl App {
+    /// Propositions pour la saisie `value` de la barre d'adresse, lues hors
+    /// du fil de l'interface (MLG-518).
+    fn path_completions(&self, id: window::Id, browser: &Browser, value: String) -> Task<Message> {
+        let cwd = browser.primary_path(&self.roots.home);
+        let home = self.roots.home.clone();
+        Task::perform(
+            async move {
+                let asked = value.clone();
+                let found = tokio::task::spawn_blocking(move || {
+                    crate::complete::complete(&asked, &cwd, &home)
+                })
+                .await
+                .unwrap_or_default();
+                (value, found)
+            },
+            move |(value, found)| Message::PathCompletions(id, value, found),
+        )
+    }
+
     /// Icônes des éléments affichés pas encore cherchées : cherchées hors du
     /// fil de l'interface, une fois par nom.
     fn want_entry_icons(&mut self, entries: &[crate::model::Entry]) -> Task<Message> {

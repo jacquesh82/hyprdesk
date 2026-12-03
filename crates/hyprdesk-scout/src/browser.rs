@@ -324,6 +324,10 @@ pub struct Browser {
     pub modifiers: iced::keyboard::Modifiers,
     pub dialog: Option<Dialog>,
     pub path_input: Option<String>,
+    /// Dossiers qui complètent la barre d'adresse, et celui choisi aux
+    /// flèches (MLG-518).
+    pub path_completions: Vec<String>,
+    pub path_pick: Option<usize>,
     pub search_input: String,
     pub show_search: bool,
     pub status: Option<String>,
@@ -367,6 +371,8 @@ impl Browser {
             modifiers: iced::keyboard::Modifiers::empty(),
             dialog: None,
             path_input: None,
+            path_completions: Vec::new(),
+            path_pick: None,
             search_input: String::new(),
             show_search: false,
             status: None,
@@ -481,6 +487,10 @@ pub enum Action {
     OpenSelectedWindow,
     EditPath,
     PathInput(String),
+    /// Tab, ou clic sur une proposition (son rang) : la saisie complétée.
+    PathComplete(Option<usize>),
+    /// Flèche haut ou bas dans les propositions.
+    PathPick(isize),
     SubmitPath,
     FocusSearch,
     SearchInput(String),

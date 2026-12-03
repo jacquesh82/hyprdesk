@@ -35,6 +35,14 @@ and this project adheres to
   dialog, and Undo. A window over the desktop at the release point takes
   nothing. HyprFiles alone, without hyprdesk, is unchanged (MLG-515).
 
+- **HyprFiles: Refresh button** — the toolbar has a Refresh button next to
+  Back, Forward and Parent folder (F5 still works) (MLG-517).
+- **HyprFiles: completion in the address bar** — while typing a path after
+  Ctrl+L, the folders that complete it are listed under the field. Tab
+  completes (the common part first, like a shell), the arrows pick one,
+  Enter opens it, a click completes. `~` and paths relative to the shown
+  folder work; hidden folders are offered once you type a dot (MLG-518).
+
 ### Changed
 
 - **HyprFiles copies and cuts through the system clipboard** — Cut and
@@ -67,6 +75,11 @@ and this project adheres to
   dragged: the icon of its MIME type, then its generic family, from the
   active design (SmartUI) first, then the icon theme. HyprFiles used to show
   a dozen broad families only (MLG-515).
+- **Folders keep a folder icon** — without an icon theme, the SmartUI
+  design draws documents but not folders: folders showed a document icon.
+  A folder now never falls back to a document icon; when neither the design
+  nor the theme has one, the desktop and HyprFiles show the same built-in
+  image (MLG-515).
 - **Opening HyprFiles from another workspace** — with HyprFiles already open
   on one workspace, launching it (or opening a folder from the desktop) on
   another did nothing visible: the request went to the existing window. It
