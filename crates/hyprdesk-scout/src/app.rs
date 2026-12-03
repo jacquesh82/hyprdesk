@@ -165,6 +165,9 @@ pub struct App {
     /// Fichiers coupés en train d'être collés : à leur dépôt, le
     /// presse-papiers est vidé (ils ont changé de place).
     pending_cut: Option<Vec<PathBuf>>,
+    /// Le bureau hyprdesk affiche l'icône d'un glissé sorti de la fenêtre
+    /// (MLG-515).
+    desk_ghost: bool,
     pub undo: Vec<Vec<Undo>>,
     pub next_id: u64,
     pub active_job: Option<u64>,
@@ -231,6 +234,7 @@ impl App {
             clipboard: None,
             clipboard_files: None,
             pending_cut: None,
+            desk_ghost: false,
             undo: vec![],
             next_id: 1,
             active_job: None,
@@ -1264,16 +1268,33 @@ impl App {
                     PointerEvent::LeftPress(at) => {
                         browser.press = at;
                         browser.drag = None;
+                        if std::mem::take(&mut self.desk_ghost) {
+                            hyprdesk_files::bridge::show_ghost(&[]);
+                        }
                     }
                     PointerEvent::Move(at) => {
                         if let Some(drag) = &mut browser.drag {
                             drag.at = at;
                             drag.active |= drag.origin.distance(at) >= Drag::THRESHOLD;
+                            // Hors de la fenêtre, l'icône est dessinée par le
+                            // bureau, au-dessus de tout (MLG-515).
+                            let out = drag.active && outside(browser.size, at);
+                            if out != self.desk_ghost {
+                                self.desk_ghost = out;
+                                hyprdesk_files::bridge::show_ghost(if out {
+                                    &drag.paths
+                                } else {
+                                    &[]
+                                });
+                            }
                         }
                     }
                     // Après les cibles de dépôt : ce qui reste n'a pas été
                     // déposé. Un appui sans glissé réduit enfin la sélection.
                     PointerEvent::LeftRelease => {
+                        if std::mem::take(&mut self.desk_ghost) {
+                            hyprdesk_files::bridge::show_ghost(&[]);
+                        }
                         // Lâché hors de la fenêtre : peut-être sur le bureau
                         // hyprdesk, à qui l'on demande ce qui est sous le
                         // pointeur (MLG-515).

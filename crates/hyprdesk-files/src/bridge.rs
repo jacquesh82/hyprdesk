@@ -15,6 +15,10 @@
 //!
 //! Sans hyprdesk, [`ask_desktop`] échoue : HyprFiles reste autonome.
 //!
+//! Hors de sa fenêtre, HyprFiles ne peut rien dessiner : pendant qu'un
+//! glissé en sort, il demande au bureau d'afficher l'icône sous le pointeur
+//! ([`show_ghost`] : `drag-ghost show <uri>…`, puis `drag-ghost hide`).
+//!
 //! Requête sur la socket de hyprdesk (une ligne) :
 //! `drop-query <auto|copy|move> <uri> <uri>…` ; réponse :
 //! `folder <uri>`, `trash`, `taken` ou `none`.
@@ -25,6 +29,8 @@ use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 /// Mot de la requête.
@@ -106,6 +112,61 @@ pub fn parse_reply(line: &str) -> Option<DeskTarget> {
             .strip_prefix("folder ")
             .and_then(uri::to_path)
             .map(DeskTarget::Folder),
+    }
+}
+
+/// Mot des demandes de fantôme.
+pub const GHOST: &str = "drag-ghost";
+
+/// Demande de fantôme reçue : ce qui suit `drag-ghost ` ; `Some(paths)`
+/// pour l'afficher, `Some(vide)` pour le retirer.
+pub fn parse_ghost(rest: &str) -> Option<Vec<PathBuf>> {
+    let mut words = rest.split_whitespace();
+    match words.next()? {
+        "hide" => Some(Vec::new()),
+        "show" => {
+            let paths: Vec<PathBuf> = words.map(uri::to_path).collect::<Option<_>>()?;
+            (!paths.is_empty()).then_some(paths)
+        }
+        _ => None,
+    }
+}
+
+/// Ligne de demande : afficher l'icône de `paths` (vide : la retirer).
+pub fn ghost_line(paths: &[PathBuf]) -> String {
+    let uris: Vec<String> = paths.iter().filter_map(|p| uri::from_path(p)).collect();
+    if uris.is_empty() {
+        format!("{GHOST} hide")
+    } else {
+        format!("{GHOST} show {}", uris.join(" "))
+    }
+}
+
+/// Le bureau affiche (ou retire, `paths` vide) l'icône des éléments glissés
+/// hors de la fenêtre. Sans réponse attendue ; sans hyprdesk, rien.
+pub fn show_ghost(paths: &[PathBuf]) {
+    let Some(socket) = hyprdesk_socket() else {
+        return;
+    };
+    // Un seul fil d'envoi : afficher puis retirer arrivent dans cet ordre.
+    static SENDER: OnceLock<Mutex<Sender<(PathBuf, String)>>> = OnceLock::new();
+    let sender = SENDER.get_or_init(|| {
+        let (tx, rx) = channel::<(PathBuf, String)>();
+        std::thread::spawn(move || {
+            for (socket, line) in rx {
+                if let Ok(mut stream) = UnixStream::connect(socket) {
+                    let _ = stream.set_write_timeout(Some(WAIT));
+                    let _ = stream.set_read_timeout(Some(WAIT));
+                    let _ = stream.write_all(format!("{line}\n").as_bytes());
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                    let _ = stream.read(&mut [0; 64]);
+                }
+            }
+        });
+        Mutex::new(tx)
+    });
+    if let Ok(tx) = sender.lock() {
+        let _ = tx.send((socket, ghost_line(paths)));
     }
 }
 

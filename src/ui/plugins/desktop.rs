@@ -16,7 +16,7 @@ pub(in crate::ui) mod layout;
 mod selection;
 mod surface;
 
-pub(in crate::ui) use ghost::Ghost;
+pub(in crate::ui) use ghost::{FILES_GHOST_TICK, FilesGhost, Ghost};
 pub(in crate::ui) use selection::DeskLasso;
 
 use crate::i18n::text;

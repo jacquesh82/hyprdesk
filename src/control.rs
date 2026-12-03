@@ -107,6 +107,9 @@ pub enum Command {
     /// lue par `hyprdesk_files::bridge::parse_query`. L'interface répond
     /// par `answer_drop`.
     DropQuery(String),
+    /// HyprFiles : icône d'éléments glissés hors de sa fenêtre, à dessiner
+    /// au-dessus de tout (`drag-ghost show <uri>…` / `hide`, MLG-515).
+    DragGhost(String),
 }
 
 /// Réponse de l'interface à la `drop-query` en cours.
@@ -184,6 +187,7 @@ impl Command {
             "panorama" => Command::Panorama("toggle".into()),
             m if m.starts_with("panorama ") => Command::Panorama(m[9..].trim().to_string()),
             m if m.starts_with("drop-query ") => Command::DropQuery(m[11..].trim().to_string()),
+            m if m.starts_with("drag-ghost ") => Command::DragGhost(m[11..].trim().to_string()),
             m if m.starts_with("problem-show ") => {
                 Command::ProblemShow(serde_json::from_str(&m[13..]).ok()?)
             }
@@ -210,6 +214,7 @@ impl Command {
             Command::Defaults(a) => format!("defaults {a}"),
             Command::Panorama(a) => format!("panorama {a}"),
             Command::DropQuery(q) => format!("drop-query {q}"),
+            Command::DragGhost(q) => format!("drag-ghost {q}"),
             Command::Ask(o, t) => format!(
                 "ask {}",
                 serde_json::to_string(&(o, t)).unwrap_or_else(|_| "[\"\",\"\"]".into())
@@ -266,6 +271,7 @@ impl Command {
             Command::Mymfa(_) => "mymfa",
             Command::Panorama(_) => "panorama",
             Command::DropQuery(_) => "drop-query",
+            Command::DragGhost(_) => "drag-ghost",
         }
     }
 }

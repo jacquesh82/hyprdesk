@@ -383,6 +383,10 @@ pub enum Msg {
         at: Option<(f32, f32)>,
         clients: Arc<serde_json::Value>,
     },
+    /// Trame du fantôme de HyprFiles : pointeur à redemander (MLG-515).
+    FilesGhostTick,
+    /// Pointeur relevé pour le fantôme de HyprFiles (global).
+    FilesGhostAt(Option<(f32, f32)>),
     /// Icônes lâchées : la fenêtre sous le pointeur (classe, titre), s'il y
     /// en a une (MLG-515).
     IconDropAt {
@@ -590,6 +594,8 @@ pub struct App {
     desk_lasso: Option<plugins::desktop::DeskLasso>,
     /// Icône glissée dessinée au-dessus des fenêtres (MLG-515).
     drag_ghost: Option<plugins::desktop::Ghost>,
+    /// Éléments glissés hors de HyprFiles, dessinés par le bureau (MLG-515).
+    files_ghost: Option<plugins::desktop::FilesGhost>,
     /// Dernier clic sur une icône (surface, icône, instant) : double clic.
     last_click: Option<(Id, usize, Instant)>,
     /// Hyprbars chargé par hyprdesk (plein bureau, option `hyprbars`).
@@ -1238,6 +1244,7 @@ impl App {
             pick_anchor: None,
             desk_lasso: None,
             drag_ghost: None,
+            files_ghost: None,
             last_click: None,
             // État réel : une instance précédente a pu le laisser chargé.
             hyprbars_on: !preview && crate::hyprbars::loaded(),
@@ -4731,6 +4738,12 @@ impl App {
     fn damage_of(&mut self, msg: &Msg) -> Damage {
         match msg {
             Msg::Noop | Msg::DrawerFullscreen(..) | Msg::DrawerFloats(..) => Damage::None,
+            // Fantôme de HyprFiles : sa surface seule, à chaque trame.
+            Msg::FilesGhostTick => Damage::None,
+            Msg::FilesGhostAt(_) => match self.files_ghost_surface() {
+                Some(id) => Damage::Only(vec![id]),
+                None => Damage::None,
+            },
             // Temps d'écran : des comptes, rien à l'écran (le volet ouvert
             // se relit lui-même).
             Msg::ScreenIdle(_) | Msg::ScreenTick | Msg::ScreenTimeInit(..) => Damage::None,
@@ -4899,6 +4912,7 @@ impl App {
                 }
                 control::Command::ScreensOff => self.screens_off(),
                 control::Command::DropQuery(q) => self.desk_drop_query(q),
+                control::Command::DragGhost(q) => self.files_ghost_request(&q),
                 control::Command::ColorTest => {
                     self.colors_update(if self.color_test.wins.is_empty() {
                         plugins::colors::Msg::TestOpen
@@ -7022,6 +7036,8 @@ impl App {
                 self.desk_press(win);
                 Task::none()
             }
+            Msg::FilesGhostTick => self.files_ghost_tick(),
+            Msg::FilesGhostAt(at) => self.files_ghost_at(at),
             Msg::DeskDropAt { paths, at, clients } => self.desk_drop_at(paths, at, &clients),
             Msg::IconDropAt {
                 win,
@@ -7278,6 +7294,11 @@ impl App {
         }
         if self.osd.is_some() {
             subs.push(iced::time::every(Duration::from_millis(250)).map(|_| Msg::OsdTick));
+        }
+        if self.files_ghost.is_some() {
+            subs.push(
+                iced::time::every(plugins::desktop::FILES_GHOST_TICK).map(|_| Msg::FilesGhostTick),
+            );
         }
         if self.panorama_ticking() {
             subs.push(
@@ -7567,6 +7588,9 @@ impl App {
         }
         if self.is_drag_ghost(id) {
             return self.view_drag_ghost();
+        }
+        if self.is_files_ghost(id) {
+            return self.view_files_ghost();
         }
         // Le bureau de cet écran (plugin « Bureau »).
         self.view_desktop(id)

@@ -58,6 +58,10 @@ and this project adheres to
   under HyprFiles just as you were about to drop it there. The release over a
   window is also read from Hyprland, so a drop on HyprFiles no longer misses
   now and then (MLG-515).
+- **Items dragged out of HyprFiles stay visible** — once the pointer leaves
+  the HyprFiles window, the desktop draws their icon, name and count under
+  the pointer, over every window and across screens, until the drop
+  (MLG-515).
 - **Opening HyprFiles from another workspace** — with HyprFiles already open
   on one workspace, launching it (or opening a folder from the desktop) on
   another did nothing visible: the request went to the existing window. It

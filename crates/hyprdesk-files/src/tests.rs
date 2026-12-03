@@ -306,3 +306,18 @@ fn bridge_drop_args() {
         ]
     );
 }
+
+#[test]
+fn bridge_ghost_lines() {
+    use crate::bridge;
+    let paths = vec![PathBuf::from("/home/u/a b.txt"), PathBuf::from("/x")];
+    let show = bridge::ghost_line(&paths);
+    assert_eq!(show, "drag-ghost show file:///home/u/a%20b.txt file:///x");
+    let rest = show.strip_prefix("drag-ghost ").unwrap();
+    assert_eq!(bridge::parse_ghost(rest), Some(paths));
+    assert_eq!(bridge::ghost_line(&[]), "drag-ghost hide");
+    assert_eq!(bridge::parse_ghost("hide"), Some(Vec::new()));
+    assert_eq!(bridge::parse_ghost("show"), None);
+    assert_eq!(bridge::parse_ghost("show https://x"), None);
+    assert_eq!(bridge::parse_ghost("jump"), None);
+}
