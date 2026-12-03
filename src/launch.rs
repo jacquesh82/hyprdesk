@@ -966,10 +966,14 @@ pub fn extension_badge(p: &Path) -> Option<String> {
 /// sinon `text-x-generic`.
 fn path_image(p: &Path, theme: Option<&str>, size: u16) -> (Option<PathBuf>, Option<String>) {
     use hyprdesk_files::icons;
+    // Sans thème imposé par hyprdesk : celui du système, sinon `hicolor`
+    // seul, sans icônes de types.
+    let system = theme.is_none().then(icons::system_theme).flatten();
+    let theme = theme.or(system.as_deref());
     let find = |n: &str| lookup_icon(n, theme, size);
-    // Même règle que HyprFiles : noms du type, le design d'abord s'il
-    // dessine le générique (MLG-515).
-    let names = icons::names(p, p.is_dir(), |n| crate::smartui::themed(n).is_some());
+    // Même règle que HyprFiles : une icône par type, le design d'abord pour
+    // chaque nom (MLG-515).
+    let names = icons::names(p, p.is_dir());
     if let Some(img) = names.iter().find_map(|n| find(n)) {
         return (Some(img), None);
     }

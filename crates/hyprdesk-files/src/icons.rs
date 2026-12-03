@@ -176,6 +176,52 @@ pub fn coarse(path: &Path, is_dir: bool) -> &'static str {
     }
 }
 
+/// Thème d'icônes du système (`gtk-icon-theme-name` de GTK 4, puis 3, sinon
+/// gsettings) : celui des fichiers quand hyprdesk n'en impose pas. Sans lui,
+/// la recherche ne voit que `hicolor`, qui n'a pas d'icônes de types.
+pub fn system_theme() -> Option<String> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    for gtk in ["gtk-4.0", "gtk-3.0"] {
+        if let Some(theme) = fs::read_to_string(config.join(gtk).join("settings.ini"))
+            .ok()
+            .and_then(|s| theme_in(&s))
+        {
+            return Some(theme);
+        }
+    }
+    static GSETTINGS: OnceLock<Option<String>> = OnceLock::new();
+    GSETTINGS
+        .get_or_init(|| {
+            let out = std::process::Command::new("gsettings")
+                .args(["get", "org.gnome.desktop.interface", "icon-theme"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())?;
+            let name = String::from_utf8(out.stdout).ok()?;
+            let name = name.trim().trim_matches('\'');
+            usable(name).then(|| name.to_string())
+        })
+        .clone()
+}
+
+/// `gtk-icon-theme-name` d'un `settings.ini` de GTK.
+pub fn theme_in(settings: &str) -> Option<String> {
+    settings.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let value = value.trim().trim_matches('"');
+        (key.trim() == "gtk-icon-theme-name" && usable(value)).then(|| value.to_string())
+    })
+}
+
+/// Un thème à suivre : ni vide, ni `hicolor` (déjà le dernier recours), ni
+/// le thème du design SmartUI (cherché à part).
+fn usable(theme: &str) -> bool {
+    !theme.is_empty() && theme != "hicolor" && theme != "hyprdesk-smartui"
+}
+
 /// Dernier recours d'un fichier, quand aucun nom de [`names`] n'est dans le
 /// design ni dans le thème.
 pub const FALLBACK: &str = "text-x-generic";
@@ -239,24 +285,20 @@ pub fn bundled_file(path: &Path, is_dir: bool) -> Option<PathBuf> {
 }
 
 /// Noms d'icône d'un fichier, à chercher dans cet ordre (design, puis thème,
-/// pour chacun). `styled` : le design actif dessine ce nom générique. Si
-/// aucun n'est trouvé : l'icône de l'application qui ouvre le type, là où on
-/// la connaît (le bureau, avec l'extension en pastille), puis [`FALLBACK`].
-pub fn names(path: &Path, is_dir: bool, styled: impl Fn(&str) -> bool) -> Vec<String> {
-    names_in(system(), path, is_dir, styled)
+/// pour chacun) : une icône par type MIME, puis celle de sa famille. Le
+/// générique que dessine le design ne passe jamais avant le type : sinon
+/// tout fichier hors des grandes familles prenait `text-x-generic`. Si aucun
+/// n'est trouvé : l'icône de l'application qui ouvre le type, là où on la
+/// connaît (le bureau, avec l'extension en pastille), puis [`FALLBACK`].
+pub fn names(path: &Path, is_dir: bool) -> Vec<String> {
+    names_in(system(), path, is_dir)
 }
 
-pub fn names_in(
-    db: &MimeDb,
-    path: &Path,
-    is_dir: bool,
-    styled: impl Fn(&str) -> bool,
-) -> Vec<String> {
+pub fn names_in(db: &MimeDb, path: &Path, is_dir: bool) -> Vec<String> {
     let known = coarse(path, is_dir);
-    // Dossiers, et icônes que le design dessine : les siennes.
-    if matches!(known, "user-home" | "folder") || styled(known) {
+    if matches!(known, "user-home" | "folder") {
         let mut out = vec![known.to_string()];
-        if known != "folder" && is_dir {
+        if known != "folder" {
             out.push("folder".to_string());
         }
         return out;

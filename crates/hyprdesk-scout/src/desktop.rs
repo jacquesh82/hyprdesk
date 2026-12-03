@@ -27,9 +27,6 @@ pub struct Desktop {
     icons: HashMap<String, Handle>,
     /// Dossier des icônes du design (SmartUI).
     apps: PathBuf,
-    /// Noms génériques que le design dessine : ils passent avant le thème
-    /// (règle commune, `hyprdesk_files::icons::names`).
-    styled: HashSet<String>,
     /// Noms cherchés, absents du design comme du thème.
     missing: HashSet<String>,
     /// Noms en cours de recherche.
@@ -76,8 +73,7 @@ impl Desktop {
             return vec!["application-x-executable".into()];
         }
         let is_dir = entry.kind == Kind::Directory;
-        let mut names =
-            hyprdesk_files::icons::names(&entry.path, is_dir, |name| self.styled.contains(name));
+        let mut names = hyprdesk_files::icons::names(&entry.path, is_dir);
         names.extend(hyprdesk_files::icons::fallback(is_dir).map(String::from));
         names
     }
@@ -203,10 +199,13 @@ fn resolve_icon(name: &str, preferences: &Preferences, apps: &Path) -> Option<Ha
     if let Some(icon) = design_icon(name, preferences, apps) {
         return Some(icon);
     }
+    // Sans thème imposé par hyprdesk : celui du système (comme le bureau).
+    let system = hyprdesk_files::icons::system_theme();
     let theme = preferences
         .icon_theme
         .as_deref()
-        .filter(|name| *name != desktop::SMARTUI_THEME);
+        .filter(|name| *name != desktop::SMARTUI_THEME)
+        .or(system.as_deref());
     let lookup = freedesktop_icons::lookup(name).with_size(192);
     let path = match theme {
         Some(theme) => lookup.with_theme(theme).find()?,
@@ -221,12 +220,10 @@ pub fn snapshot(path: &Path, apps: &Path) -> Desktop {
     };
     static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let mut icons = HashMap::new();
-    let mut styled = HashSet::new();
     let mut missing = HashSet::new();
     for name in ICONS {
         match design_icon(name, &preferences, apps) {
             Some(handle) => {
-                styled.insert(name.to_string());
                 icons.insert(name.to_string(), handle);
             }
             None => match resolve_icon(name, &preferences, apps) {
@@ -243,7 +240,6 @@ pub fn snapshot(path: &Path, apps: &Path) -> Desktop {
         preferences: Some(preferences),
         icons,
         apps: apps.to_path_buf(),
-        styled,
         missing,
         pending: HashSet::new(),
         generation: GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -383,8 +379,6 @@ mod tests {
             d.want(d.entry_names(&file)).is_none(),
             "absent : plus cherché"
         );
-        // Le design dessine les dossiers : son icône, pas celle du thème.
-        d.styled.insert("folder".into());
         assert_eq!(d.entry_names(&dir)[0], "folder");
         // HyprFiles seul (pas de thème publié) : rien à chercher.
         assert!(Desktop::default().want(["folder".to_string()]).is_none());

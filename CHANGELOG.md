@@ -75,6 +75,14 @@ and this project adheres to
   dragged: the icon of its MIME type, then its generic family, from the
   active design (SmartUI) first, then the icon theme. HyprFiles used to show
   a dozen broad families only (MLG-515).
+- **One icon per file type** — files outside a few broad families (scripts,
+  web pages, archives, office documents…) all showed the generic document
+  icon: the design's generic icon came before the file's own type, and
+  without an icon theme set in hyprdesk only `hicolor`, which has no file
+  type icons, was searched. The desktop and HyprFiles now look for the
+  file's MIME type first (design, then theme), then its family, then the
+  generic icon, in the system icon theme (GTK settings, else gsettings)
+  when hyprdesk does not set one (MLG-515).
 - **Folders keep a folder icon** — without an icon theme, the SmartUI
   design draws documents but not folders: folders showed a document icon.
   A folder now never falls back to a document icon; when neither the design

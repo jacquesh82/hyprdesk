@@ -390,29 +390,37 @@ fn icon_names_of_a_file() {
     db.add_globs(
         "50:application/pdf:*.pdf\n50:image/png:*.png\n50:application/x-blender:*.blend\n",
     );
-    let none = |_: &str| false;
     assert_eq!(
-        names_in(&db, Path::new("/a/b.pdf"), false, none),
+        names_in(&db, Path::new("/a/b.pdf"), false),
         ["application-pdf", "application-x-generic"]
     );
     assert_eq!(
-        names_in(&db, Path::new("/a/b.png"), false, none),
-        ["image-png", "image-x-generic"]
+        names_in(&db, Path::new("/a/b.png"), false),
+        ["image-png", "image-x-generic"],
+        "le type d'abord, même si le design dessine le générique"
     );
     // Type inconnu du thème comme du design : le type, puis la famille.
     assert_eq!(
-        names_in(&db, Path::new("/a/b.blend"), false, none),
+        names_in(&db, Path::new("/a/b.blend"), false),
         ["application-x-blender", "application-x-generic"]
     );
     // Sans type connu : rien de précis, le dernier recours suit.
-    assert!(names_in(&db, Path::new("/a/b.zzz"), false, none).is_empty());
-    // Le design dessine les images : son générique, seul.
-    let images = |n: &str| n == "image-x-generic";
+    assert!(names_in(&db, Path::new("/a/b.zzz"), false).is_empty());
+    assert_eq!(names_in(&db, Path::new("/a/d"), true), ["folder"]);
+}
+
+#[test]
+fn system_icon_theme_from_gtk_settings() {
+    use crate::icons::theme_in;
+    let ini = "[Settings]\ngtk-theme-name=Adwaita\ngtk-icon-theme-name = Tela-dark\n";
+    assert_eq!(theme_in(ini).as_deref(), Some("Tela-dark"));
     assert_eq!(
-        names_in(&db, Path::new("/a/b.png"), false, images),
-        ["image-x-generic"]
+        theme_in("gtk-icon-theme-name=\"Papirus\"").as_deref(),
+        Some("Papirus")
     );
-    assert_eq!(names_in(&db, Path::new("/a/d"), true, none), ["folder"]);
+    assert_eq!(theme_in("gtk-icon-theme-name=hicolor"), None);
+    assert_eq!(theme_in("gtk-icon-theme-name=hyprdesk-smartui"), None);
+    assert_eq!(theme_in("[Settings]\ngtk-theme-name=Adwaita\n"), None);
 }
 
 /// Un dossier ne retombe jamais sur l'icône d'un document : son image
