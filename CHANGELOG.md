@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-03
+
+hyprdesk installed from a `git clone` now checks GitHub for new releases and
+offers to update itself. HyprFiles asks for the password when an operation
+needs root, shows transfer progress, and gains rubber-band selection and
+drag-and-drop. HyprTerm tabs dock into another window to split it. HyprIndex
+keeps large homes in a memory-mapped file and in a cgroup of its own, and the
+screens no longer turn themselves back on at night.
+
 ### Added
 
 - **hyprdesk updates itself from its cloned repository** — installed from a
