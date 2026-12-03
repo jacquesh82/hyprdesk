@@ -22,10 +22,14 @@ pub enum Step {
         contents: &'static str,
     },
     /// Un fichier retiré (absent : rien à faire).
-    Remove { path: &'static str },
+    Remove {
+        path: &'static str,
+    },
     /// La ligne ajoutée à `/etc/locale.gen` si elle n'y est pas active ;
     /// refusée si le système ne la connaît pas.
-    LocaleEnable { line: String },
+    LocaleEnable {
+        line: String,
+    },
     /// Bascule du GPU (module [`crate::gpu`]) : pilotes, sysfs, service du
     /// démarrage.
     GpuApply {
@@ -35,6 +39,13 @@ pub enum Step {
     },
     /// Choix du démarrage appliqués (hyprdesk-gpu.service).
     GpuBoot,
+    /// Écran de connexion (module [`crate::greeter`]).
+    GreeterPackages,
+    GreeterInstall {
+        profile: Option<String>,
+    },
+    GreeterEnable,
+    GreeterRestore,
 }
 
 /// Fichier des langues à générer.
@@ -108,6 +119,12 @@ pub fn plan(v: &Verb) -> Vec<Step> {
             persist: *persist,
         }],
         Verb::GpuBoot => vec![Step::GpuBoot],
+        Verb::GreeterPackages => vec![Step::GreeterPackages],
+        Verb::GreeterInstall { profile } => vec![Step::GreeterInstall {
+            profile: profile.clone(),
+        }],
+        Verb::GreeterEnable => vec![Step::GreeterEnable],
+        Verb::GreeterRestore => vec![Step::GreeterRestore],
         // Les commandes de hyprdesk avant le helper (MLG-31), sans question.
         Verb::UpdatesSystem { manager } => match manager {
             Manager::Pacman => vec![run("pacman", &["-Syu", "--noconfirm"])],
@@ -161,6 +178,13 @@ pub fn describe(s: &Step) -> String {
             persist.as_str()
         ),
         Step::GpuBoot => "apply the GPU drivers kept for boot".to_string(),
+        Step::GreeterPackages => "install greetd and cage".to_string(),
+        Step::GreeterInstall { profile } => format!(
+            "configure greetd for the hyprdesk login screen ({})",
+            profile.as_deref().unwrap_or("installed profile")
+        ),
+        Step::GreeterEnable => "switch to greetd at next boot".to_string(),
+        Step::GreeterRestore => "switch back to the previous display manager".to_string(),
     }
 }
 

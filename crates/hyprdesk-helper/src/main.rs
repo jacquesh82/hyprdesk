@@ -9,9 +9,9 @@
 //! hyprdesk-helper --version
 //! ```
 
-use hyprdesk_helper::gpu;
 use hyprdesk_helper::plan::{self, Step};
 use hyprdesk_helper::{Verb, check, client, policy};
+use hyprdesk_helper::{gpu, greeter};
 use hyprdesk_i18n::tr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -176,5 +176,12 @@ fn execute(s: &Step) -> Result<(), String> {
             persist,
         } => gpu::apply(*target, address, *persist),
         Step::GpuBoot => gpu::boot(),
+        Step::GreeterPackages => greeter::packages(),
+        // Images de fond : le JPEG préparé par hyprdesk, jamais décodé ici.
+        Step::GreeterInstall { profile } => {
+            greeter::install(profile.as_deref(), &greeter::staged_jpeg)
+        }
+        Step::GreeterEnable => greeter::enable(),
+        Step::GreeterRestore => greeter::restore(),
     }
 }

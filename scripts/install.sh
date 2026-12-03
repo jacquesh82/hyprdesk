@@ -490,8 +490,8 @@ hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
 # le helper et sa politique sont dans le paquet, pas d'étape.
 if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     plan_step helper \
-        "Gestes root (imprimantes, groupes, ménage, langues, GPU, mises à jour) : un binaire vérifié, une autorisation polkit par geste." \
-        "Root actions (printers, groups, cleanup, languages, GPU, updates): one checked binary, one polkit authorization per action."
+        "Gestes root (imprimantes, groupes, ménage, langues, GPU, mises à jour, écran de connexion) : un binaire vérifié, une autorisation polkit par geste." \
+        "Root actions (printers, groups, cleanup, languages, GPU, updates, login screen): one checked binary, one polkit authorization per action."
     HELPER_BUILD="${CARGO_TARGET_DIR:-target}/release/hyprdesk-helper"
     HELPER_DST=/usr/local/bin/hyprdesk-helper
     HELPER_POLICY=/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper-local.policy
@@ -1230,7 +1230,7 @@ if greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit && "$GREET
     ROOT_BIN="$(hyprdesk_root_bin || true)"
     if [[ -n "$ROOT_BIN" ]] && hd_sudo_ready "$(t "rendre le gestionnaire de connexion d'avant" "give back the previous login manager")" \
         && hd_run "$(t "retour au gestionnaire de connexion d'avant" "back to the previous login manager")" \
-            hyprdesk_root "$ROOT_BIN" greeter setup restore; then
+            hyprdesk_greeter_root "$ROOT_BIN" restore; then
         DM_UNIT=""
         [[ -L /etc/systemd/system/display-manager.service ]] \
             && DM_UNIT="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
@@ -1278,9 +1278,9 @@ if [[ "$GREETER" == yes ]]; then
     [[ -n "$ROOT_BIN" ]] || hd_warn "$(t "aucun binaire hyprdesk appartenant à root : rien n'est lancé en root" "no root-owned hyprdesk binary: nothing is run as root")"
     if [[ -n "$ROOT_BIN" ]] && hd_sudo_ready "$(t "installer l'écran de connexion" "install the login screen")" \
         && { [[ "$GREETER_READY" == 1 ]] \
-            || hd_run "$(t "paquets greetd et cage" "greetd and cage packages")" hyprdesk_root "$ROOT_BIN" greeter setup packages; } \
-        && hd_run "$(t "configuration de greetd" "greetd configuration")" hyprdesk_root "$ROOT_BIN" greeter setup install "$PROFILE" \
-        && hd_run "$(t "bascule vers greetd" "switch to greetd")" hyprdesk_root "$ROOT_BIN" greeter setup enable; then
+            || hd_run "$(t "paquets greetd et cage" "greetd and cage packages")" hyprdesk_greeter_root "$ROOT_BIN" packages; } \
+        && hd_run "$(t "configuration de greetd" "greetd configuration")" hyprdesk_greeter_root "$ROOT_BIN" install "$PROFILE" \
+        && hd_run "$(t "bascule vers greetd" "switch to greetd")" hyprdesk_greeter_root "$ROOT_BIN" enable; then
         DM_UNIT="greetd.service"
         GREETER_NEW=1
         hd_ok "$(t "activé : il s'affichera au prochain démarrage" "enabled: shown at next boot")"

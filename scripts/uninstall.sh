@@ -248,7 +248,7 @@ fi
 # jamais celui de ~/.local/bin, modifiable par l'utilisateur (MLG-152).
 hd_section "🖥" "Écran de connexion" "Login screen"
 ROOT_BIN="$(hyprdesk_root_bin || true)"
-if greeter_ours && [[ -z "$ROOT_BIN" ]]; then
+if greeter_ours && [[ -z "$ROOT_BIN" ]] && ! hyprdesk_root_helper greeter >/dev/null; then
     hd_ko "$(t "aucun binaire hyprdesk appartenant à root (/usr/bin ou /usr/local/bin) : écran de connexion non rétabli, désinstallation arrêtée" "no root-owned hyprdesk binary (/usr/bin or /usr/local/bin): login screen not restored, uninstall stopped")"
     hd_hint "$(t "après avoir vérifié le binaire : sudo install -o root -g root -m0755 <binaire> /usr/local/bin/hyprdesk, puis relancer" "after checking the binary: sudo install -o root -g root -m0755 <binary> /usr/local/bin/hyprdesk, then run again")"
     exit 1
@@ -256,7 +256,7 @@ elif greeter_ours; then
     if [[ "$DRY" == 1 ]]; then
         hd_info "$(t "ferait :" "would:") sudo $ROOT_BIN greeter setup restore"
     elif hd_sudo_ready "$(t "rendre l'écran de connexion d'avant" "restore the previous login screen")" \
-        && hyprdesk_root "$ROOT_BIN" greeter setup restore; then
+        && hyprdesk_greeter_root "$ROOT_BIN" restore; then
         hd_ok "$(t "gestionnaire de connexion d'avant rétabli" "previous display manager restored")"
         TODO+=("$(t "redémarrer pour retrouver l'écran de connexion d'avant : systemctl reboot" "reboot to get the previous login screen back: systemctl reboot")")
     else

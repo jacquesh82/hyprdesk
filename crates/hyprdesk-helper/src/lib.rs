@@ -16,10 +16,12 @@
 //! - [`policy`] : la politique polkit, générée d'après les familles.
 //! - [`gpu`] : la bascule du GPU de passthrough (lecture sans root, bascule
 //!   et choix du démarrage en root).
+//! - [`greeter`] : l'écran de connexion (greetd), configuration et bascule.
 
 pub mod check;
 pub mod client;
 pub mod gpu;
+pub mod greeter;
 pub mod plan;
 pub mod policy;
 pub mod trust;
@@ -54,10 +56,12 @@ pub enum Family {
     Gpu,
     /// Mise à jour du système par son gestionnaire de paquets (phase 2).
     Updates,
+    /// Écran de connexion : greetd, sa configuration, la bascule (phase 3).
+    Greeter,
 }
 
 impl Family {
-    pub const ALL: [Family; 7] = [
+    pub const ALL: [Family; 8] = [
         Family::Printer,
         Family::Group,
         Family::Cleanup,
@@ -65,6 +69,7 @@ impl Family {
         Family::UpdatesRule,
         Family::Gpu,
         Family::Updates,
+        Family::Greeter,
     ];
 
     /// Mot de la ligne de commande.
@@ -77,6 +82,7 @@ impl Family {
             Family::UpdatesRule => "updates-rule",
             Family::Gpu => "gpu",
             Family::Updates => "updates",
+            Family::Greeter => "greeter",
         }
     }
 
@@ -139,6 +145,17 @@ pub enum Verb {
     UpdatesSystem {
         manager: Manager,
     },
+    /// Installe greetd et cage.
+    GreeterPackages,
+    /// Configure greetd pour l'écran de hyprdesk, d'après le profil préparé
+    /// (absent : le profil installé).
+    GreeterInstall {
+        profile: Option<String>,
+    },
+    /// Bascule sur greetd au prochain démarrage.
+    GreeterEnable,
+    /// Revient au gestionnaire de connexion d'avant.
+    GreeterRestore,
 }
 
 /// Gestionnaire de paquets du système (mise à jour par le helper).
@@ -183,6 +200,10 @@ impl Verb {
             Verb::UpdatesRule { .. } => Family::UpdatesRule,
             Verb::GpuApply { .. } | Verb::GpuBoot => Family::Gpu,
             Verb::UpdatesSystem { .. } => Family::Updates,
+            Verb::GreeterPackages
+            | Verb::GreeterInstall { .. }
+            | Verb::GreeterEnable
+            | Verb::GreeterRestore => Family::Greeter,
         }
     }
 
@@ -230,6 +251,13 @@ impl Verb {
             } => v(&["apply", target.as_str(), address, persist.as_str()]),
             Verb::GpuBoot => v(&["boot"]),
             Verb::UpdatesSystem { manager } => v(&["system", manager.word()]),
+            Verb::GreeterPackages => v(&["packages"]),
+            Verb::GreeterInstall { profile: None } => v(&["install"]),
+            Verb::GreeterInstall {
+                profile: Some(path),
+            } => v(&["install", path]),
+            Verb::GreeterEnable => v(&["enable"]),
+            Verb::GreeterRestore => v(&["restore"]),
         }
     }
 
@@ -284,6 +312,13 @@ impl Verb {
                 _ => return Err(unknown(args)),
             },
             ["gpu", "boot"] => Verb::GpuBoot,
+            ["greeter", "packages"] => Verb::GreeterPackages,
+            ["greeter", "install"] => Verb::GreeterInstall { profile: None },
+            ["greeter", "install", path] => Verb::GreeterInstall {
+                profile: Some(s(path)),
+            },
+            ["greeter", "enable"] => Verb::GreeterEnable,
+            ["greeter", "restore"] => Verb::GreeterRestore,
             ["updates", "system", m] => match Manager::from_word(m) {
                 Some(manager) => Verb::UpdatesSystem { manager },
                 None => return Err(unknown(args)),
@@ -317,12 +352,25 @@ impl Verb {
             Verb::GroupCreate { name } | Verb::GroupDelete { name } => check::name(name),
             Verb::LocaleGenerate { line } => check::locale_line(line),
             Verb::GpuApply { address, .. } => check::pci_address(address),
+            Verb::GreeterInstall {
+                profile: Some(path),
+            } => {
+                if greeter::path_ok(path) {
+                    Ok(())
+                } else {
+                    Err(tr("chemin du profil invalide").to_string())
+                }
+            }
             Verb::PrinterDiscovery
             | Verb::CleanupPackageCache
             | Verb::CleanupJournal
             | Verb::UpdatesRule { .. }
             | Verb::GpuBoot
-            | Verb::UpdatesSystem { .. } => Ok(()),
+            | Verb::UpdatesSystem { .. }
+            | Verb::GreeterPackages
+            | Verb::GreeterInstall { profile: None }
+            | Verb::GreeterEnable
+            | Verb::GreeterRestore => Ok(()),
         }
     }
 }
@@ -410,6 +458,13 @@ mod tests {
             Verb::UpdatesSystem {
                 manager: Manager::Apt,
             },
+            Verb::GreeterPackages,
+            Verb::GreeterInstall { profile: None },
+            Verb::GreeterInstall {
+                profile: Some("/run/user/1000/hyprdesk/greeter-profile.json".into()),
+            },
+            Verb::GreeterEnable,
+            Verb::GreeterRestore,
         ]
     }
 
@@ -455,6 +510,10 @@ mod tests {
             &["updates", "system"],
             &["updates", "system", "yay"],
             &["updates", "system", "pacman", "--overwrite=*"],
+            &["greeter", "install", "profil.json"],
+            &["greeter", "install", "/run/user/1000/../../etc/shadow"],
+            &["greeter", "setup", "install"],
+            &["greeter", "enable", "now"],
         ] {
             assert!(p(a).is_err(), "{a:?}");
         }

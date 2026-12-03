@@ -94,6 +94,32 @@ hyprdesk_root() {
     fi
 }
 
+# Helper root de hyprdesk (MLG-507) qui connaît la famille de gestes $1
+# (`hyprdesk-helper verbs`) : son chemin, paquet d'abord ; rien sinon.
+hyprdesk_root_helper() {
+    local h
+    for h in /usr/bin/hyprdesk-helper /usr/local/bin/hyprdesk-helper; do
+        if hyprdesk_root_owned "$h" && "$h" verbs 2>/dev/null | grep -qx "$1"; then
+            echo "$h"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Geste de l'écran de connexion en root (packages, install [profil], enable,
+# restore) : par le helper root s'il le connaît, sinon par le hyprdesk de
+# root $1 (`greeter setup …`, ancien chemin).
+hyprdesk_greeter_root() {
+    local bin="$1" h
+    shift
+    if h="$(hyprdesk_root_helper greeter)"; then
+        hyprdesk_root "$h" greeter "$@"
+    else
+        hyprdesk_root "$bin" greeter setup "$@"
+    fi
+}
+
 # Pile PAM du verrouillage (MLG-153), /etc/pam.d/hyprdesk-lock : celle du
 # dépôt qui suit la pile du système (system-auth : Arch, Fedora ;
 # common-auth et common-account : Debian, Ubuntu, openSUSE). Rien : aucune

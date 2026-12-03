@@ -502,7 +502,7 @@ impl Greeter {
         // Profil posé par Réglages → Écran de connexion (thème de
         // l'utilisateur), et dernière connexion : identifiant et session.
         let profile = crate::greeter_setup::Profile::installed().unwrap_or_default();
-        let theme = profile.theme();
+        let theme = crate::greeter_setup::theme_of(&profile);
         // Fond : le vertical si l'écran de la connexion est pivoté (et qu'il
         // y en a un), sinon le fond ordinaire. Une vidéo joue en boucle, par
         // mpv en GPU derrière le greeter transparent quand une fenêtre

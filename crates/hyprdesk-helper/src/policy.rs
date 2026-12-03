@@ -50,6 +50,7 @@ pub fn description(f: Family) -> &'static str {
         Family::UpdatesRule => "Régler le mot de passe des mises à jour",
         Family::Gpu => "Changer le pilote du GPU",
         Family::Updates => "Mettre à jour le système",
+        Family::Greeter => "Configurer l'écran de connexion",
     }
 }
 
@@ -77,6 +78,9 @@ pub fn message(f: Family) -> &'static str {
         Family::Updates => {
             "Le mot de passe d'un administrateur est demandé pour mettre à jour les paquets du système."
         }
+        Family::Greeter => {
+            "Le mot de passe d'un administrateur est demandé pour configurer l'écran de connexion (greetd)."
+        }
     }
 }
 
@@ -87,7 +91,7 @@ fn active(f: Family) -> &'static str {
         Family::Printer | Family::Cleanup | Family::Locale | Family::Gpu | Family::Updates => {
             "auth_admin_keep"
         }
-        Family::Group | Family::UpdatesRule => "auth_admin",
+        Family::Group | Family::UpdatesRule | Family::Greeter => "auth_admin",
     }
 }
 

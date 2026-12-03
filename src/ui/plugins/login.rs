@@ -103,7 +103,7 @@ pub fn load() -> Task<UiMsg> {
                     true,
                 );
                 let screens = crate::screens::detect()
-                    .map(|l| l.iter().map(MonitorRule::from_screen).collect())
+                    .map(|l| l.iter().map(greeter_setup::monitor_rule).collect())
                     .unwrap_or_default();
                 (
                     greeter_setup::status(),

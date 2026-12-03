@@ -409,7 +409,7 @@ if greeter_stale; then
     # copie root qui est lancée : jamais ~/.local/bin en root (MLG-152).
     if hd_sudo_ready "$(t "mettre à jour l'écran de connexion" "update the login screen")" \
         && hd_run "$(t "copie root du binaire" "root copy of the binary") (/usr/local/bin/hyprdesk)" hyprdesk_root_install_build "$BIN_DIR/hyprdesk" \
-        && hd_run "$(t "profil de l'écran de connexion" "login screen profile")" hyprdesk_root /usr/local/bin/hyprdesk greeter setup install; then
+        && hd_run "$(t "profil de l'écran de connexion" "login screen profile")" hyprdesk_greeter_root /usr/local/bin/hyprdesk install; then
         DONE+=("$(t "écran de connexion" "login screen")")
     else
         hd_warn "$(t "écran de connexion non mis à jour : sudo hyprdesk greeter setup install" "login screen not updated: sudo hyprdesk greeter setup install")"

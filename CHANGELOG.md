@@ -13,9 +13,10 @@ and this project adheres to
 - **Administrator actions go through a small root helper** — adding,
   removing or pausing a printer, turning printer discovery on, changing user
   groups, clearing the package cache or the journals, generating a language,
-  setting the updates password rule, switching the passthrough GPU's driver
-  and updating the system packages (pacman, APT, DNF, Zypper) no longer run
-  `pkexec` on the system tool, a shell script or hyprdesk itself: hyprdesk calls `hyprdesk-helper`, a small
+  setting the updates password rule, switching the passthrough GPU's driver,
+  updating the system packages (pacman, APT, DNF, Zypper) and setting up the
+  login screen (greetd, its configuration, PAM, switching to it and back) no
+  longer run `pkexec` on the system tool, a shell script or hyprdesk itself: hyprdesk calls `hyprdesk-helper`, a small
   binary with no interface that checks every argument again as root, never
   runs a shell and only uses the system's own tools. Each kind of action has
   its own polkit action, so the password dialog says what it is for (“…to
@@ -23,7 +24,10 @@ and this project adheres to
   The package installs it in `/usr/bin` with its policy; `install.sh`
   installs it as root in `/usr/local/bin`. The service that applies the GPU
   driver chosen for boot now starts the helper; a service written by an
-  older hyprdesk keeps working. Until a root helper is installed
+  older hyprdesk keeps working. For the login screen, the files you choose
+  (the prepared profile, a video background) are read with your own rights,
+  never root's, and the background image is decoded and resized by hyprdesk
+  as you: nothing decodes an image as root any more. Until a root helper is installed
   that knows an action, hyprdesk keeps the former path. `hyprdesk doctor`
   shows which helper is used (MLG-507).
 
