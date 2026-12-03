@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "hyprdesk-term"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "hyprdesk-i18n",
@@ -1807,6 +1807,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1837,6 +1838,7 @@ name = "hyprterm-pty"
 version = "0.1.0"
 dependencies = [
  "rustix 1.1.6",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

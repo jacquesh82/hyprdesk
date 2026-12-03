@@ -198,7 +198,6 @@ pub fn encode(
     action: Action,
 ) -> Option<Vec<u8>> {
     let base = match key.as_ref() {
-        keyboard::Key::Named(n) => named(&n, location)?,
         keyboard::Key::Character(_) => {
             let c = single_char(key)?;
             if location == Location::Numpad
@@ -209,6 +208,17 @@ pub fn encode(
                 c.to_lowercase().next().unwrap_or(c) as u32
             }
         }
+        // Sous Windows, une touche peut avoir un nom fonctionnel alors que
+        // l'événement fournit un caractère imprimable (observé sous Wine).
+        _ if cfg!(windows)
+            && !modifiers.intersects(Modifiers::CTRL | Modifiers::ALT | Modifiers::LOGO)
+            && let Some(c) = text
+                .and_then(|s| s.chars().next())
+                .filter(|c| !c.is_control()) =>
+        {
+            c.to_lowercase().next().unwrap_or(c) as u32
+        }
+        keyboard::Key::Named(n) => named(&n, location)?,
         _ => return None,
     };
     let shifted = single_char(modified_key)
@@ -336,6 +346,22 @@ mod tests {
             enc(n(Named::Space), n(Named::Space), Modifiers::CTRL, Some(" ")),
             Some(vec![0])
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn printable_windows_text_with_a_named_key() {
+        for (named, text) in [(Named::AudioVolumeDown, "c"), (Named::F21, "f")] {
+            assert_eq!(
+                enc(
+                    Key::Named(named),
+                    Key::Named(named),
+                    Modifiers::empty(),
+                    Some(text)
+                ),
+                Some(text.as_bytes().to_vec())
+            );
+        }
     }
 
     #[test]

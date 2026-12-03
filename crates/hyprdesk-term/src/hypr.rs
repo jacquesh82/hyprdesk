@@ -7,12 +7,6 @@
 
 use serde::Deserialize;
 use serde_json::Value;
-use std::path::PathBuf;
-use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-/// Au-delà, Hyprland ne répond pas : on fait sans lui.
-const WAIT: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Workspace {
@@ -118,11 +112,12 @@ impl Scene {
     }
 }
 
-fn socket() -> Option<PathBuf> {
+#[cfg(unix)]
+fn socket() -> Option<std::path::PathBuf> {
     let sig = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
     let run = std::env::var_os("XDG_RUNTIME_DIR")?;
     Some(
-        PathBuf::from(run)
+        std::path::PathBuf::from(run)
             .join("hypr")
             .join(sig)
             .join(".socket.sock"),
@@ -130,7 +125,9 @@ fn socket() -> Option<PathBuf> {
 }
 
 /// Une requête JSON (`j/<commande>`) sur la socket de commande.
+#[cfg(unix)]
 async fn ask(command: &str) -> Option<Vec<u8>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let path = socket()?;
     let exchange = async {
         let mut s = tokio::net::UnixStream::connect(path).await.ok()?;
@@ -139,7 +136,14 @@ async fn ask(command: &str) -> Option<Vec<u8>> {
         s.read_to_end(&mut buf).await.ok()?;
         Some(buf)
     };
-    tokio::time::timeout(WAIT, exchange).await.ok()?
+    tokio::time::timeout(std::time::Duration::from_millis(250), exchange)
+        .await
+        .ok()?
+}
+
+#[cfg(windows)]
+async fn ask(_: &str) -> Option<Vec<u8>> {
+    None
 }
 
 pub async fn scene() -> Option<Scene> {

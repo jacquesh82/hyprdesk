@@ -9,6 +9,7 @@
 //! préfixée de sa taille, réponse d'un octet.
 
 use crate::cli::Args;
+use crate::request::Request;
 use iced::futures::{SinkExt, Stream};
 use iced::stream;
 use rustix::fs::{CWD, FlockOperation, Mode, OFlags};
@@ -28,28 +29,6 @@ const VERSION: u16 = 1;
 /// Taille maximale d'une demande (l'environnement y passe).
 const LIMIT: usize = 1 << 20;
 const WAIT: Duration = Duration::from_secs(3);
-
-/// Une demande d'ouverture : la ligne de commande, le dossier et
-/// l'environnement du lanceur, que le terminal ouvert reprend.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Request {
-    pub args: Args,
-    /// Dossier du lanceur (`--working-directory` l'emporte).
-    pub cwd: Option<PathBuf>,
-    /// Environnement du lanceur ; vide : celui du serveur.
-    pub env: Vec<(OsString, OsString)>,
-}
-
-impl Request {
-    /// La demande de ce processus.
-    pub fn here(args: Args) -> Request {
-        Request {
-            args,
-            cwd: std::env::current_dir().ok(),
-            env: std::env::vars_os().collect(),
-        }
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 struct Frame {

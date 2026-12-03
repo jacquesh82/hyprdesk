@@ -3,7 +3,28 @@
 Terminal de hyprdesk : moteur porté de [kitty](https://sw.kovidgoyal.net/kitty/)
 (`crates/hyprterm-vt`), application à la manière de gnome-terminal
 (`crates/hyprdesk-term`). Il marche seul, sur n'importe quel bureau Wayland, et
-suit le thème de hyprdesk quand celui-ci est là.
+suit le thème de hyprdesk quand celui-ci est là. Il fonctionne aussi en
+application autonome sous Windows 11 x64.
+
+## Windows 11 x64
+
+Télécharger [hyprterm-windows-x64.exe](https://github.com/jacquesh82/hyprterm/releases/latest/download/hyprterm-windows-x64.exe)
+sur le miroir HyprTerm, puis ouvrir le fichier. Windows PowerShell s'ouvre
+par défaut. Ctrl+Maj+T ajoute un onglet et Ctrl+Maj+Entrée partage le panneau.
+
+```powershell
+.\hyprterm-windows-x64.exe -d "$env:USERPROFILE\Documents"
+.\hyprterm-windows-x64.exe -e cmd.exe
+.\hyprterm-windows-x64.exe -e pwsh.exe
+.\hyprterm-windows-x64.exe -e wsl.exe
+```
+
+Les deux dernières commandes nécessitent PowerShell 7 et WSL,
+respectivement. Chaque lancement externe ouvre sa propre instance.
+Le serveur commun (`--tab`) et le glisser-déposer entre fenêtres reposent
+sur les intégrations Linux décrites plus bas.
+
+## Linux
 
 ```
 hyprterm                         une fenêtre, le shell de l'utilisateur

@@ -1,18 +1,17 @@
 # HyprTerm
 
-A terminal emulator for Wayland, written in Rust with [iced](https://iced.rs).
+A terminal emulator for Wayland and Windows, written in Rust with [iced](https://iced.rs).
 Its engine is a port of [kitty](https://sw.kovidgoyal.net/kitty/)'s core:
 escape codes, the kitty keyboard protocol, wide characters and emoji,
 scrollback reflowed on resize, hyperlinks, shell integration marks. The
-application around it follows gnome-terminal: one server for every window,
-tabs in the title bar, panes like kitty, a right-click menu.
+application provides tabs, panes like kitty and a right-click menu.
 
 ![HyprTerm: three tabs in the title bar, a shell and vim side by side](screenshots/tabs-and-panes.png)
 
 HyprTerm is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
 complete desktop environment for Hyprland built on the
 [freedesktop.org](https://www.freedesktop.org) standards. It also runs on
-its own, on any Wayland desktop. When
+its own on any Wayland desktop and on Windows 11 x64. When
 hyprdesk is there, HyprTerm follows its theme live (16 ANSI colors, accent,
 font) and its `SUPER + Return` shortcut opens it.
 
@@ -23,7 +22,24 @@ font) and its `SUPER + Return` shortcut opens it.
 > [`HYPRDESK_SYNC`](HYPRDESK_SYNC). Please open issues and pull requests on
 > [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).
 
-## freedesktop.org standards
+## Windows 11 x64
+
+Download [hyprterm-windows-x64.exe](https://github.com/jacquesh82/hyprterm/releases/latest/download/hyprterm-windows-x64.exe) from the
+[latest release](https://github.com/jacquesh82/hyprterm/releases/latest) and open it. HyprTerm starts Windows PowerShell by default and supports tabs, split panes and scrollback.
+
+```powershell
+.\hyprterm-windows-x64.exe -d "$env:USERPROFILE\Documents"
+.\hyprterm-windows-x64.exe -e cmd.exe
+.\hyprterm-windows-x64.exe -e pwsh.exe
+.\hyprterm-windows-x64.exe -e wsl.exe
+```
+
+`pwsh.exe` and `wsl.exe` require PowerShell 7 or WSL respectively. Use the
+`+` button or Ctrl+Shift+T to open a tab. Each launch from a shortcut or
+shell opens its own HyprTerm instance. Moving tabs and panes between
+windows by dragging is available on Hyprland.
+
+## Linux integration
 
 HyprTerm follows the freedesktop.org conventions, like the desktop around it:
 
@@ -35,7 +51,7 @@ HyprTerm follows the freedesktop.org conventions, like the desktop around it:
 - hyperlinks (OSC 8) open with your default app through `xdg-open`, and the
   folder the shell announces (OSC 7) is where new tabs and panes start.
 
-## Install
+## Install on Linux
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jacquesh82/hyprterm/main/install.sh | bash
@@ -65,7 +81,7 @@ cd packaging/hyprterm && makepkg -si
 `kitty-terminfo` is recommended: with it, programs see `TERM=xterm-kitty` and
 use kitty's protocols.
 
-## Use
+## Use on Linux
 
 ```
 hyprterm                  a window with your shell
