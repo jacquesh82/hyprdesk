@@ -88,6 +88,6 @@ pkgbase = hyprdesk
 	options = !lto
 	backup = etc/pam.d/hyprdesk-lock
 	source = hyprdesk-0.3.4.tar.gz::https://github.com/jacquesh82/hyprdesk/archive/refs/tags/v0.3.4.tar.gz
-	sha256sums = 641e34ad23598eab513a7bb9e06de56a69f7300ac41b513499248f364d06c9d6
+	sha256sums = c7df14169a82b5ee5f152a15a9b508fe9180052f849c801683ddad8ee3d4da21
 
 pkgname = hyprdesk
