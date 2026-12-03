@@ -10,6 +10,10 @@
 //!
 //! Les droits d'administration passent par `pkexec` : la mise à jour se fait
 //! en un clic, le mot de passe est demandé par l'agent polkit de la session.
+//! Dépôts du système par `pkexec hyprdesk-helper updates system <source>`
+//! quand le helper root le sait (MLG-507), sinon `pkexec` sur le
+//! gestionnaire de paquets ; l'AUR garde `--sudo pkexec` (yay et paru
+//! appellent pacman eux-mêmes).
 
 use std::time::Duration;
 
@@ -122,7 +126,24 @@ fn aur_upgrade(helper: &str) -> Vec<String> {
 
 /// Sources de cette machine.
 pub fn sources() -> Vec<Source> {
-    detect(crate::launch::executable)
+    with_helper(
+        detect(crate::launch::executable),
+        hyprdesk_helper::client::helper_for(hyprdesk_helper::Family::Updates),
+    )
+}
+
+/// Dépôts du système mis à jour par le helper root `helper` (MLG-507) :
+/// action polkit « mettre à jour le système », même commande en root.
+pub fn with_helper(mut list: Vec<Source>, helper: Option<&str>) -> Vec<Source> {
+    let Some(helper) = helper else { return list };
+    for s in list.iter_mut() {
+        if let Some(manager) = hyprdesk_helper::Manager::from_word(s.id) {
+            let mut a = argv(&["pkexec", helper]);
+            a.extend(hyprdesk_helper::Verb::UpdatesSystem { manager }.args());
+            s.upgrade = a;
+        }
+    }
+    list
 }
 
 /// Commandes remplacées (Réglages → Plugins → Mises à jour → Configurer) :
@@ -850,6 +871,41 @@ mod tests {
         assert_eq!(debian[0].id, "apt");
         assert!(debian[0].upgrade[0] == "pkexec");
         assert!(detect(|_| false).is_empty());
+    }
+
+    #[test]
+    fn depots_par_le_helper() {
+        let h = "/usr/bin/hyprdesk-helper";
+        let arch = with_helper(
+            detect(|p| ["pacman", "checkupdates", "yay", "flatpak"].contains(&p)),
+            Some(h),
+        );
+        assert_eq!(
+            arch[0].upgrade.join(" "),
+            "pkexec /usr/bin/hyprdesk-helper updates system pacman"
+        );
+        // L'AUR et Flatpak gardent leur commande.
+        assert!(arch[1].upgrade[0] == "yay");
+        assert!(arch[2].upgrade[0] == "flatpak");
+        let debian = with_helper(detect(|p| p == "apt-get"), Some(h));
+        assert_eq!(
+            debian[0].upgrade.join(" "),
+            "pkexec /usr/bin/hyprdesk-helper updates system apt"
+        );
+        // Sans helper : l'ancien chemin.
+        let seul = with_helper(detect(|p| ["pacman", "checkupdates"].contains(&p)), None);
+        assert_eq!(seul[0].upgrade.join(" "), "pkexec pacman -Syu --noconfirm");
+        // Une commande réglée dans Réglages l'emporte toujours.
+        let mut over = std::collections::BTreeMap::new();
+        over.insert(
+            "pacman".to_string(),
+            (String::new(), "pkexec pacman -Syu".to_string()),
+        );
+        let r = with_overrides(
+            with_helper(detect(|p| ["pacman", "checkupdates"].contains(&p)), Some(h)),
+            &over,
+        );
+        assert_eq!(r[0].upgrade, ["sh", "-c", "pkexec pacman -Syu"]);
     }
 
     #[test]

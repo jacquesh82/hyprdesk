@@ -675,7 +675,7 @@ pub fn install(lua: &Lua, hd: &Table) -> mlua::Result<()> {
             let busy = crate::gpu::busy();
             let gpus = crate::gpu::list();
             // Sondé seulement s'il y a un GPU à basculer (puis gardé en cache).
-            let ready = !gpus.is_empty() && crate::gpu::switch_bin().is_some();
+            let ready = !gpus.is_empty() && crate::gpu::can_switch();
             let t = lua.create_table()?;
             for (i, g) in gpus.iter().enumerate() {
                 let e = lua.create_table()?;

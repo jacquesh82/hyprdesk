@@ -9,6 +9,7 @@
 //! hyprdesk-helper --version
 //! ```
 
+use hyprdesk_helper::gpu;
 use hyprdesk_helper::plan::{self, Step};
 use hyprdesk_helper::{Verb, check, client, policy};
 use hyprdesk_i18n::tr;
@@ -94,10 +95,7 @@ fn program(name: &str) -> Option<PathBuf> {
 /// Environnement réduit pour les outils : PATH du système, et la langue.
 fn command(path: &Path) -> Command {
     let mut c = Command::new(path);
-    c.env_clear().env(
-        "PATH",
-        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    );
+    c.env_clear().env("PATH", plan::SYSTEM_PATH);
     for k in ["LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES"] {
         if let Some(v) = std::env::var_os(k) {
             c.env(k, v);
@@ -133,11 +131,13 @@ fn execute(s: &Step) -> Result<(), String> {
         Step::Run {
             program: name,
             args,
+            env,
         } => {
             let p = program(name)
                 .ok_or_else(|| hyprdesk_i18n::tr!("{o} introuvable", o = name.to_string()))?;
             let st = command(&p)
                 .args(args)
+                .envs(env.iter().copied())
                 .status()
                 .map_err(|e| format!("{name} : {e}"))?;
             if st.success() {
@@ -170,5 +170,11 @@ fn execute(s: &Step) -> Result<(), String> {
                 None => Ok(()),
             }
         }
+        Step::GpuApply {
+            target,
+            address,
+            persist,
+        } => gpu::apply(*target, address, *persist),
+        Step::GpuBoot => gpu::boot(),
     }
 }

@@ -490,8 +490,8 @@ hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
 # le helper et sa politique sont dans le paquet, pas d'étape.
 if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     plan_step helper \
-        "Gestes root (imprimantes, groupes, ménage, langues) : un binaire vérifié, une autorisation polkit par geste." \
-        "Root actions (printers, groups, cleanup, languages): one checked binary, one polkit authorization per action."
+        "Gestes root (imprimantes, groupes, ménage, langues, GPU, mises à jour) : un binaire vérifié, une autorisation polkit par geste." \
+        "Root actions (printers, groups, cleanup, languages, GPU, updates): one checked binary, one polkit authorization per action."
     HELPER_BUILD="${CARGO_TARGET_DIR:-target}/release/hyprdesk-helper"
     HELPER_DST=/usr/local/bin/hyprdesk-helper
     HELPER_POLICY=/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper-local.policy

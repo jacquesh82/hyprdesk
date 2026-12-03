@@ -14,9 +14,12 @@
 //! - [`trust`] : le helper à lancer, appartenant à root.
 //! - [`client`] : l'appel par pkexec, côté hyprdesk.
 //! - [`policy`] : la politique polkit, générée d'après les familles.
+//! - [`gpu`] : la bascule du GPU de passthrough (lecture sans root, bascule
+//!   et choix du démarrage en root).
 
 pub mod check;
 pub mod client;
+pub mod gpu;
 pub mod plan;
 pub mod policy;
 pub mod trust;
@@ -47,15 +50,21 @@ pub enum Family {
     Cleanup,
     Locale,
     UpdatesRule,
+    /// Bascule du GPU de passthrough et choix du démarrage (phase 2).
+    Gpu,
+    /// Mise à jour du système par son gestionnaire de paquets (phase 2).
+    Updates,
 }
 
 impl Family {
-    pub const ALL: [Family; 5] = [
+    pub const ALL: [Family; 7] = [
         Family::Printer,
         Family::Group,
         Family::Cleanup,
         Family::Locale,
         Family::UpdatesRule,
+        Family::Gpu,
+        Family::Updates,
     ];
 
     /// Mot de la ligne de commande.
@@ -66,6 +75,8 @@ impl Family {
             Family::Cleanup => "cleanup",
             Family::Locale => "locale",
             Family::UpdatesRule => "updates-rule",
+            Family::Gpu => "gpu",
+            Family::Updates => "updates",
         }
     }
 
@@ -114,6 +125,47 @@ pub enum Verb {
     UpdatesRule {
         on: bool,
     },
+    /// Bascule le GPU `address` vers `target`, maintenant et/ou aux prochains
+    /// démarrages (`persist`).
+    GpuApply {
+        target: gpu::Target,
+        address: String,
+        persist: gpu::Persist,
+    },
+    /// Applique les choix gardés pour le démarrage (hyprdesk-gpu.service :
+    /// lancé par systemd, pas par pkexec).
+    GpuBoot,
+    /// Met à jour les paquets du système, sans question.
+    UpdatesSystem {
+        manager: Manager,
+    },
+}
+
+/// Gestionnaire de paquets du système (mise à jour par le helper).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Manager {
+    Pacman,
+    Apt,
+    Dnf,
+    Zypper,
+}
+
+impl Manager {
+    pub const ALL: [Manager; 4] = [Manager::Pacman, Manager::Apt, Manager::Dnf, Manager::Zypper];
+
+    /// Identifiant, celui de la source des mises à jour de hyprdesk.
+    pub fn word(self) -> &'static str {
+        match self {
+            Manager::Pacman => "pacman",
+            Manager::Apt => "apt",
+            Manager::Dnf => "dnf",
+            Manager::Zypper => "zypper",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<Manager> {
+        Manager::ALL.into_iter().find(|m| m.word() == w)
+    }
 }
 
 impl Verb {
@@ -129,6 +181,8 @@ impl Verb {
             Verb::CleanupPackageCache | Verb::CleanupJournal => Family::Cleanup,
             Verb::LocaleGenerate { .. } => Family::Locale,
             Verb::UpdatesRule { .. } => Family::UpdatesRule,
+            Verb::GpuApply { .. } | Verb::GpuBoot => Family::Gpu,
+            Verb::UpdatesSystem { .. } => Family::Updates,
         }
     }
 
@@ -169,6 +223,13 @@ impl Verb {
             Verb::CleanupJournal => v(&["journal"]),
             Verb::LocaleGenerate { line } => v(&["generate", line]),
             Verb::UpdatesRule { on } => v(&[if *on { "on" } else { "off" }]),
+            Verb::GpuApply {
+                target,
+                address,
+                persist,
+            } => v(&["apply", target.as_str(), address, persist.as_str()]),
+            Verb::GpuBoot => v(&["boot"]),
+            Verb::UpdatesSystem { manager } => v(&["system", manager.word()]),
         }
     }
 
@@ -214,12 +275,20 @@ impl Verb {
             ["locale", "generate", l] => Verb::LocaleGenerate { line: s(l) },
             ["updates-rule", "on"] => Verb::UpdatesRule { on: true },
             ["updates-rule", "off"] => Verb::UpdatesRule { on: false },
-            _ => {
-                return Err(hyprdesk_i18n::tr!(
-                    "commande inconnue : {c}",
-                    c = args.join(" ")
-                ));
-            }
+            ["gpu", "apply", t, a, p] => match (gpu::Target::parse(t), gpu::Persist::parse(p)) {
+                (Some(target), Some(persist)) => Verb::GpuApply {
+                    target,
+                    address: s(a),
+                    persist,
+                },
+                _ => return Err(unknown(args)),
+            },
+            ["gpu", "boot"] => Verb::GpuBoot,
+            ["updates", "system", m] => match Manager::from_word(m) {
+                Some(manager) => Verb::UpdatesSystem { manager },
+                None => return Err(unknown(args)),
+            },
+            _ => return Err(unknown(args)),
         };
         v.validate()?;
         Ok(v)
@@ -247,12 +316,19 @@ impl Verb {
             }
             Verb::GroupCreate { name } | Verb::GroupDelete { name } => check::name(name),
             Verb::LocaleGenerate { line } => check::locale_line(line),
+            Verb::GpuApply { address, .. } => check::pci_address(address),
             Verb::PrinterDiscovery
             | Verb::CleanupPackageCache
             | Verb::CleanupJournal
-            | Verb::UpdatesRule { .. } => Ok(()),
+            | Verb::UpdatesRule { .. }
+            | Verb::GpuBoot
+            | Verb::UpdatesSystem { .. } => Ok(()),
         }
     }
+}
+
+fn unknown(args: &[String]) -> String {
+    hyprdesk_i18n::tr!("commande inconnue : {c}", c = args.join(" "))
 }
 
 /// Le helper ne tourne qu'en root.
@@ -317,6 +393,23 @@ mod tests {
             },
             Verb::UpdatesRule { on: true },
             Verb::UpdatesRule { on: false },
+            Verb::GpuApply {
+                target: gpu::Target::Display,
+                address: "0000:01:00.0".into(),
+                persist: gpu::Persist::Next,
+            },
+            Verb::GpuApply {
+                target: gpu::Target::Vfio,
+                address: "0000:0a:00.0".into(),
+                persist: gpu::Persist::Session,
+            },
+            Verb::GpuBoot,
+            Verb::UpdatesSystem {
+                manager: Manager::Pacman,
+            },
+            Verb::UpdatesSystem {
+                manager: Manager::Apt,
+            },
         ]
     }
 
@@ -354,6 +447,14 @@ mod tests {
             &["updates-rule", "maybe"],
             &["cleanup", "journal", "1K"],
             &["sh", "-c", "id"],
+            &["gpu", "apply", "nvidia", "01:00.0", "session"],
+            &["gpu", "apply", "nvidia", "0000:01:00.0/../x", "session"],
+            &["gpu", "apply", "amdgpu", "0000:01:00.0", "session"],
+            &["gpu", "apply", "nvidia", "0000:01:00.0", "forever"],
+            &["gpu", "boot", "now"],
+            &["updates", "system"],
+            &["updates", "system", "yay"],
+            &["updates", "system", "pacman", "--overwrite=*"],
         ] {
             assert!(p(a).is_err(), "{a:?}");
         }

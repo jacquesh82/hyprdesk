@@ -99,9 +99,48 @@ pub fn locale_known(line: &str, locale_gen: &str, supported: &str) -> bool {
     locale_gen.lines().any(entry) || supported.lines().any(entry)
 }
 
+/// Adresse PCI complète (`0000:01:00.0`) : domaine, bus, emplacement,
+/// fonction, en hexadécimal minuscule comme dans sysfs.
+pub fn pci_address(a: &str) -> Result<(), String> {
+    let hex = |s: &str, n: usize| {
+        s.len() == n && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let ok = match a.split(':').collect::<Vec<_>>().as_slice() {
+        [d, b, sf] => {
+            hex(d, 4)
+                && hex(b, 2)
+                && sf.split_once('.').is_some_and(|(s, f)| {
+                    hex(s, 2) && matches!(f, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7")
+                })
+        }
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(hyprdesk_i18n::tr("adresse PCI invalide").to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adresses_pci() {
+        assert!(pci_address("0000:01:00.0").is_ok());
+        assert!(pci_address("0000:0a:1f.7").is_ok());
+        for a in [
+            "01:00.0",
+            "0000:01:00.8",
+            "0000:01:00",
+            "0000:0A:00.0",
+            "0000:01:00.0 ",
+            "../0000:01:00.0",
+        ] {
+            assert!(pci_address(a).is_err(), "{a:?}");
+        }
+    }
 
     #[test]
     fn langues() {

@@ -48,6 +48,8 @@ pub fn description(f: Family) -> &'static str {
         Family::Cleanup => "Faire le ménage du système",
         Family::Locale => "Ajouter une langue au système",
         Family::UpdatesRule => "Régler le mot de passe des mises à jour",
+        Family::Gpu => "Changer le pilote du GPU",
+        Family::Updates => "Mettre à jour le système",
     }
 }
 
@@ -69,6 +71,12 @@ pub fn message(f: Family) -> &'static str {
         Family::UpdatesRule => {
             "Le mot de passe d'un administrateur est demandé pour régler la demande de mot de passe des mises à jour."
         }
+        Family::Gpu => {
+            "Le mot de passe d'un administrateur est demandé pour changer le pilote du GPU (machines virtuelles ou calcul)."
+        }
+        Family::Updates => {
+            "Le mot de passe d'un administrateur est demandé pour mettre à jour les paquets du système."
+        }
     }
 }
 
@@ -76,7 +84,9 @@ pub fn message(f: Family) -> &'static str {
 /// redemandée à chaque fois (comptes et règles polkit).
 fn active(f: Family) -> &'static str {
     match f {
-        Family::Printer | Family::Cleanup | Family::Locale => "auth_admin_keep",
+        Family::Printer | Family::Cleanup | Family::Locale | Family::Gpu | Family::Updates => {
+            "auth_admin_keep"
+        }
         Family::Group | Family::UpdatesRule => "auth_admin",
     }
 }

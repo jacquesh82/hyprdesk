@@ -1,7 +1,8 @@
 //! Ce que fait le helper pour un verbe, séparé de l'exécution : les tests et
 //! `hyprdesk-helper --dry-run` le lisent sans root.
 
-use crate::Verb;
+use crate::gpu::{Persist, Target};
+use crate::{Manager, Verb};
 
 /// Une étape, dans l'ordre.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +12,8 @@ pub enum Step {
     Run {
         program: &'static str,
         args: Vec<String>,
+        /// Variables ajoutées à l'environnement réduit.
+        env: &'static [(&'static str, &'static str)],
     },
     /// Un fichier écrit d'un coup (renommage), mode 0644, contenu compilé
     /// dans le helper.
@@ -23,6 +26,15 @@ pub enum Step {
     /// La ligne ajoutée à `/etc/locale.gen` si elle n'y est pas active ;
     /// refusée si le système ne la connaît pas.
     LocaleEnable { line: String },
+    /// Bascule du GPU (module [`crate::gpu`]) : pilotes, sysfs, service du
+    /// démarrage.
+    GpuApply {
+        target: Target,
+        address: String,
+        persist: Persist,
+    },
+    /// Choix du démarrage appliqués (hyprdesk-gpu.service).
+    GpuBoot,
 }
 
 /// Fichier des langues à générer.
@@ -32,11 +44,14 @@ pub const LOCALE_SUPPORTED: &str = "/usr/share/i18n/SUPPORTED";
 
 /// Dossiers où chercher les outils, dans l'ordre.
 pub const SYSTEM_DIRS: [&str; 4] = ["/usr/bin", "/usr/sbin", "/bin", "/sbin"];
+/// PATH des outils lancés en root.
+pub const SYSTEM_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 pub fn plan(v: &Verb) -> Vec<Step> {
     let run = |program: &'static str, args: &[&str]| Step::Run {
         program,
         args: args.iter().map(|s| s.to_string()).collect(),
+        env: &[],
     };
     match v {
         Verb::PrinterAdd {
@@ -65,10 +80,12 @@ pub fn plan(v: &Verb) -> Vec<Step> {
         Verb::CleanupPackageCache => vec![Step::Run {
             program: "paccache",
             args: vec!["-r".into(), format!("-k{}", crate::PACKAGE_CACHE_KEEP)],
+            env: &[],
         }],
         Verb::CleanupJournal => vec![Step::Run {
             program: "journalctl",
             args: vec![format!("--vacuum-size={}", crate::JOURNAL_KEEP)],
+            env: &[],
         }],
         Verb::LocaleGenerate { line } => vec![
             Step::LocaleEnable { line: line.clone() },
@@ -81,6 +98,30 @@ pub fn plan(v: &Verb) -> Vec<Step> {
         Verb::UpdatesRule { on: false } => vec![Step::Remove {
             path: crate::UPDATES_RULE_PATH,
         }],
+        Verb::GpuApply {
+            target,
+            address,
+            persist,
+        } => vec![Step::GpuApply {
+            target: *target,
+            address: address.clone(),
+            persist: *persist,
+        }],
+        Verb::GpuBoot => vec![Step::GpuBoot],
+        // Les commandes de hyprdesk avant le helper (MLG-31), sans question.
+        Verb::UpdatesSystem { manager } => match manager {
+            Manager::Pacman => vec![run("pacman", &["-Syu", "--noconfirm"])],
+            Manager::Apt => vec![
+                run("apt-get", &["update"]),
+                Step::Run {
+                    program: "apt-get",
+                    args: vec!["-y".into(), "upgrade".into()],
+                    env: &[("DEBIAN_FRONTEND", "noninteractive")],
+                },
+            ],
+            Manager::Dnf => vec![run("dnf", &["-y", "upgrade", "--refresh"])],
+            Manager::Zypper => vec![run("zypper", &["--non-interactive", "update"])],
+        },
     }
 }
 
@@ -101,14 +142,25 @@ pub fn locale_gen_with(current: &str, line: &str) -> Option<String> {
 /// Le texte d'une étape, pour `--dry-run`.
 pub fn describe(s: &Step) -> String {
     match s {
-        Step::Run { program, args } => {
-            let mut v = vec![program.to_string()];
+        Step::Run { program, args, env } => {
+            let mut v: Vec<String> = env.iter().map(|(k, x)| format!("{k}={x}")).collect();
+            v.push(program.to_string());
             v.extend(args.iter().cloned());
             v.join(" ")
         }
         Step::Write { path, .. } => format!("write {path}"),
         Step::Remove { path } => format!("remove {path}"),
         Step::LocaleEnable { line } => format!("enable {line:?} in {LOCALE_GEN}"),
+        Step::GpuApply {
+            target,
+            address,
+            persist,
+        } => format!(
+            "switch GPU {address} to {} ({})",
+            target.as_str(),
+            persist.as_str()
+        ),
+        Step::GpuBoot => "apply the GPU drivers kept for boot".to_string(),
     }
 }
 
@@ -140,6 +192,7 @@ mod tests {
                 ]
                 .map(String::from)
                 .to_vec(),
+                env: &[],
             }]
         );
         assert_eq!(
@@ -157,6 +210,26 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn mises_a_jour_du_systeme() {
+        let d = |m| {
+            plan(&Verb::UpdatesSystem { manager: m })
+                .iter()
+                .map(describe)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(d(Manager::Pacman), ["pacman -Syu --noconfirm"]);
+        assert_eq!(
+            d(Manager::Apt),
+            [
+                "apt-get update",
+                "DEBIAN_FRONTEND=noninteractive apt-get -y upgrade"
+            ]
+        );
+        assert_eq!(d(Manager::Dnf), ["dnf -y upgrade --refresh"]);
+        assert_eq!(d(Manager::Zypper), ["zypper --non-interactive update"]);
     }
 
     #[test]
