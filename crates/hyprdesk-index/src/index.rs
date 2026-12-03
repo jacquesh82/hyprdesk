@@ -759,7 +759,7 @@ impl Index {
         let n = self.starts.len();
         let mut nouveau = vec![u32::MAX; n];
         let (mut w, mut wb) = (0usize, 0usize);
-        for i in 0..n {
+        for (i, slot) in nouveau.iter_mut().enumerate() {
             if !self.alive[i] {
                 continue;
             }
@@ -772,7 +772,7 @@ impl Index {
             self.sizes[w] = self.sizes[i];
             self.mtimes[w] = self.mtimes[i];
             self.vols[w] = self.vols[i];
-            nouveau[i] = w as u32;
+            *slot = w as u32;
             wb += e - s;
             w += 1;
         }
