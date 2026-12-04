@@ -439,6 +439,167 @@ pub fn discover(home: &Path) -> Vec<Item> {
         .collect()
 }
 
+/// Accent avec lequel le pack est colorisé (`#rrggbb`), rangé avec le thème.
+fn accent_file() -> PathBuf {
+    crate::smartui::theme_dir().join("pack-accent")
+}
+
+/// `#rrggbb` ou `#rgb` en (teinte en degrés, saturation, luminosité).
+fn hsl(hex: &str) -> Option<(f32, f32, f32)> {
+    let h = hex.strip_prefix('#')?;
+    let (r, g, b) = match h.len() {
+        6 => (
+            u8::from_str_radix(&h[0..2], 16).ok()?,
+            u8::from_str_radix(&h[2..4], 16).ok()?,
+            u8::from_str_radix(&h[4..6], 16).ok()?,
+        ),
+        3 => {
+            let d = |i: usize| u8::from_str_radix(&h[i..=i], 16).ok().map(|v| v * 17);
+            (d(0)?, d(1)?, d(2)?)
+        }
+        _ => return None,
+    };
+    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d < 1e-6 {
+        return Some((0.0, 0.0, l));
+    }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let h = if max == r {
+        60.0 * (((g - b) / d).rem_euclid(6.0))
+    } else if max == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    Some((h, s.clamp(0.0, 1.0), l))
+}
+
+fn to_hex(h: f32, s: f32, l: f32) -> String {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let h = h.rem_euclid(360.0) / 60.0;
+    let x = c * (1.0 - (h.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let v = |f: f32| ((f + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    format!("#{:02x}{:02x}{:02x}", v(r), v(g), v(b))
+}
+
+/// Écart de teinte au-delà duquel une couleur n'est pas de la famille de
+/// l'accent (la teinte propre d'un type, le rouge du PDF, reste).
+const ACCENT_HUE: f32 = 15.0;
+
+/// Clarté remise à l'échelle : celle de l'ancien accent devient celle du
+/// nouveau, le noir et le blanc restent (un papier pâle reste pâle).
+fn stretch(l: f32, from: f32, to: f32) -> f32 {
+    let from = from.clamp(0.01, 0.99);
+    if l <= from {
+        l * to / from
+    } else {
+        to + (l - from) * (1.0 - to) / (1.0 - from)
+    }
+}
+
+/// Recolorise un SVG du pack d'un accent à l'autre : les couleurs de la
+/// famille de l'ancien accent (teinte proche, assez saturées) tournent vers
+/// le nouveau, leur clarté remise à l'échelle ; les autres restent.
+pub fn recolor(svg: &str, from: &str, to: &str) -> String {
+    let (Some(f), Some(t)) = (hsl(from), hsl(to)) else {
+        return svg.to_string();
+    };
+    if f.1 < 0.15 {
+        // Ancien accent gris : aucune famille à reconnaître.
+        return svg.to_string();
+    }
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(i) = rest.find('#') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let len = tail[1..]
+            .chars()
+            .take_while(char::is_ascii_hexdigit)
+            .count();
+        let token = &tail[..1 + len];
+        let replaced = (len == 6 || len == 3)
+            .then(|| hsl(token))
+            .flatten()
+            .filter(|(h, s, _)| {
+                let d = (h - f.0).rem_euclid(360.0);
+                *s >= 0.2 && d.min(360.0 - d) <= ACCENT_HUE
+            })
+            .map(|(h, s, l)| {
+                let s = if f.1 > 0.0 { s * t.1 / f.1 } else { s };
+                to_hex(h + t.0 - f.0, s.clamp(0.0, 1.0), stretch(l, f.2, t.2))
+            });
+        match replaced {
+            Some(hex) => out.push_str(&hex),
+            None => out.push_str(token),
+        }
+        rest = &tail[token.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Aligne le pack sur l'accent du thème : les icônes dessinées sous un autre
+/// accent sont recolorisées sur place (sans le fournisseur IA). Rend `true`
+/// si des icônes ont changé. Un pack sans accent noté est pris pour dessiné
+/// avec celui-ci.
+pub fn sync_accent(accent: &str) -> Result<bool, String> {
+    let accent = accent.get(..7).unwrap_or(accent).to_ascii_lowercase();
+    let file = accent_file();
+    let old = std::fs::read_to_string(&file)
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase());
+    let save = || -> Result<(), String> {
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&file, format!("{accent}\n")).map_err(|e| e.to_string())
+    };
+    let Some(old) = old.filter(|o| *o != accent) else {
+        if !file.is_file() && crate::smartui::theme_dir().is_dir() {
+            save()?;
+        }
+        return Ok(false);
+    };
+    let mut changed = false;
+    for context in [Context::MimeTypes, Context::Places] {
+        let Ok(read) = std::fs::read_dir(crate::smartui::pack_dir(context.dir())) else {
+            continue;
+        };
+        for entry in read.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.extension().is_none_or(|x| x != "svg") {
+                continue;
+            }
+            let Ok(svg) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let new = recolor(&svg, &old, &accent);
+            if new != svg {
+                let tmp = path.with_extension(format!("svg.{}", std::process::id()));
+                std::fs::write(&tmp, new).map_err(|e| e.to_string())?;
+                std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+                changed = true;
+            }
+        }
+    }
+    save()?;
+    Ok(changed)
+}
+
 /// Fichier d'une icône du pack.
 pub fn path(item: &Item) -> PathBuf {
     crate::smartui::pack_dir(item.context.dir()).join(format!("{}.svg", item.name))
@@ -830,6 +991,9 @@ pub fn run(
         .map_err(|e| e.to_string())?
         .config;
     crate::smartui::ensure_theme(cfg.general.icon_theme.as_deref()).map_err(|e| e.to_string())?;
+    // Les icônes déjà là d'abord à l'accent du thème : les nouvelles s'y
+    // accordent, et l'accent noté est celui du dessin.
+    sync_accent(&crate::settings::hex(cfg.general.theme.accent))?;
     let todo: Vec<Item> = items()
         .into_iter()
         .filter(|i| only.is_empty() || only.contains(&i.name))
@@ -979,6 +1143,24 @@ mod tests {
         assert_eq!(items[0].context, Context::MimeTypes);
         assert!(item_for_input("").is_none());
         assert!(item_for_input("a/b.iso").is_none());
+    }
+
+    #[test]
+    fn recolorise_la_famille_de_l_accent() {
+        let svg = r##"<svg><stop stop-color="#ff80bf"/><stop stop-color="#d94d93"/><rect fill="#E53935"/><path fill="#fff"/><path fill="#3776ab"/></svg>"##;
+        let out = recolor(svg, "#ff80bf", "#4caf50");
+        assert!(out.contains("#4caf50"), "l'accent devient l'accent : {out}");
+        assert!(!out.contains("#d94d93"), "sa teinte foncée suit");
+        assert!(out.contains("#E53935"), "rouge du PDF : hors de la famille");
+        assert!(out.contains("#fff\""), "blanc gardé");
+        assert!(out.contains("#3776ab"), "bleu de Python gardé");
+        let (h, _, _) = hsl(&out[out.find("stop-color=\"#").unwrap() + 12..][..7]).unwrap();
+        assert!((h - 122.0).abs() < 3.0, "teinte verte : {h}");
+        assert_eq!(
+            recolor(svg, "#808080", "#4caf50"),
+            svg,
+            "ancien accent gris : rien"
+        );
     }
 
     #[test]

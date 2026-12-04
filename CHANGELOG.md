@@ -70,6 +70,15 @@ and this project adheres to
   Added types are kept with the theme (`pack-extra.tsv`), so « Draw the
   missing icons » and « Redraw all » include them. From a terminal:
   `hyprdesk smartui pack --discover` and `--add iso,blend`.
+  The pack follows the accent colour of the selected theme: when the accent
+  changes, the drawn icons are recoloured in place, without the AI provider
+  (colours of the accent family turn to the new accent, their lightness
+  rescaled so pale paper stays pale; the customary hues of file types, PDF
+  red or Python blue, stay). The Icons section has a « Use SmartUI icons »
+  switch, on or off, next to the HyprDesk SmartUI level. A pack icon now
+  wins over an application icon redrawn under the same name: an old
+  square `application-pdf` tile no longer hides the PDF file icon (also
+  `text-x-generic`, `user-home`, `user-trash`).
 - **Import an icon theme** — the same Icons section chooses the icon theme
   and imports a FreeDesktop.org icon theme from an archive (`.tar.gz`,
   `.tar.xz`, `.tar.zst`, `.zip`…) or a folder into `~/.local/share/icons`;

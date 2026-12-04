@@ -416,6 +416,9 @@ pub enum Msg {
     DrawerFullscreen(Vec<String>, Vec<String>),
     /// Fenêtres flottantes retenues hors des tiroirs (`hypr::fit_drawer_floats`).
     DrawerFloats(hypr::FloatHeld),
+    /// Pack d'icônes SmartUI recolorisé à l'accent du thème : icônes à
+    /// relire, `desktop.json` à republier (HyprFiles).
+    PackRecolored,
     Noop,
     /// Le lecteur d'écran active un nœud (`DoAction`, HIG ACC-01) : sa clé.
     A11yAction(String),
@@ -1555,6 +1558,25 @@ impl App {
                         Err(error) => tracing::warn!(%error, "desktop.json"),
                     }
                     Msg::Noop
+                },
+            ));
+        }
+        // Accent du thème changé : le pack d'icônes SmartUI le suit
+        // (recolorisé sur place, sans le fournisseur IA).
+        if !self.preview && o.theme.accent != n.theme.accent {
+            let accent = crate::settings::hex(n.theme.accent);
+            tasks.push(Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || crate::smartui_pack::sync_accent(&accent))
+                        .await
+                },
+                |r| match r {
+                    Ok(Ok(true)) => Msg::PackRecolored,
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, "pack SmartUI : accent");
+                        Msg::Noop
+                    }
+                    _ => Msg::Noop,
                 },
             ));
         }
@@ -7144,6 +7166,24 @@ impl App {
             Msg::DrawerFloats(held) => {
                 self.float_held = held;
                 Task::none()
+            }
+            Msg::PackRecolored => {
+                let cfg = self.cfg.clone();
+                let change = crate::desktop_context::next_change();
+                let publish = Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            crate::desktop_context::publish_change(change, &cfg.general)
+                        })
+                        .await
+                    },
+                    |_| Msg::Noop,
+                );
+                let mut tasks = vec![self.reload_icons(), publish];
+                if self.panel.is_some() {
+                    tasks.push(plugins::theme_icons::load());
+                }
+                Task::batch(tasks)
             }
             Msg::Noop => Task::none(),
             Msg::A11yAction(key) => self.a11y_action(&key),

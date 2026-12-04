@@ -300,21 +300,6 @@ impl App {
                 .vertical_spacing(8),
             );
         }
-        if !g.launcher.smartui {
-            pack = pack.push(
-                row![
-                    iced::widget::Space::new().width(Length::Fill),
-                    self.focusable(
-                        self.toggle(false)
-                            .label(crate::i18n::tr("Utiliser les icônes SmartUI"))
-                            .font(font)
-                            .on_toggle(|v| wrap(Msg::SmartUi(v)))
-                    ),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
-            );
-        }
 
         // Les trois étages de la recherche d'une icône, dans leur ordre : le
         // thème SmartUI (absent de la liste : l'option le pose par-dessus),
@@ -359,23 +344,34 @@ impl App {
                 )
                 .to_string()
             ),
-            step(
-                1,
-                crate::i18n::tr("HyprDesk SmartUI").to_string(),
-                if g.launcher.smartui {
-                    crate::tr!(
-                        "Les icônes dessinées par SmartUI : applications (IA → SmartUI design) \
-                         et ce pack de fichiers et d'emplacements. Dossier {d}.",
-                        d = dir
-                    )
-                } else {
-                    crate::tr!(
-                        "Inactif : l'option SmartUI est coupée. Les icônes dessinées restent \
-                         dans {d}.",
-                        d = dir
-                    )
-                }
-            ),
+            row![
+                step(
+                    1,
+                    crate::i18n::tr("HyprDesk SmartUI").to_string(),
+                    if g.launcher.smartui {
+                        crate::tr!(
+                            "Les icônes dessinées par SmartUI : applications (IA → SmartUI design) \
+                             et ce pack de fichiers et d'emplacements. Dossier {d}.",
+                            d = dir
+                        )
+                    } else {
+                        crate::tr!(
+                            "Inactif : l'option SmartUI est coupée. Les icônes dessinées restent \
+                             dans {d}.",
+                            d = dir
+                        )
+                    }
+                )
+                .width(Length::Fill),
+                self.focusable(
+                    self.toggle(g.launcher.smartui)
+                        .label(crate::i18n::tr("Utiliser les icônes SmartUI"))
+                        .font(font)
+                        .on_toggle(|v| wrap(Msg::SmartUi(v)))
+                ),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
             indent(pack.into()),
             step(
                 2,

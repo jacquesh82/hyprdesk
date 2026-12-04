@@ -91,17 +91,21 @@ pub fn pack_name(name: &str) -> Option<&str> {
     .then_some(name)
 }
 
-/// Icône SmartUI d'un nom : celle d'une application, sinon celle du pack
-/// (types de fichiers, emplacements).
+/// Icône SmartUI d'un nom : celle du pack (types de fichiers, emplacements)
+/// d'abord, sinon celle d'une application. Un nom du pack peut aussi avoir
+/// été redessiné en icône d'application (raccourci du bureau « Dossier
+/// personnel », ancienne icône `application-pdf`) : la tuile carrée ne
+/// doit pas cacher l'icône du type.
 pub fn smartui_find(apps: &Path, name: &str) -> Option<PathBuf> {
-    let app = smartui_icon(apps, name);
-    if app.is_file() {
-        return Some(app);
+    if let Some(name) = pack_name(name)
+        && let Some(scalable) = apps.parent()
+        && let Some(found) = SMARTUI_PACK
+            .iter()
+            .map(|context| scalable.join(context).join(format!("{name}.svg")))
+            .find(|p| p.is_file())
+    {
+        return Some(found);
     }
-    let name = pack_name(name)?;
-    let scalable = apps.parent()?;
-    SMARTUI_PACK
-        .iter()
-        .map(|context| scalable.join(context).join(format!("{name}.svg")))
-        .find(|p| p.is_file())
+    let app = smartui_icon(apps, name);
+    app.is_file().then_some(app)
 }

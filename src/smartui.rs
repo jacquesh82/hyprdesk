@@ -259,16 +259,19 @@ pub fn themed(name: &str) -> Option<PathBuf> {
     if !enabled() || BYPASS.with(Cell::get) || name.is_empty() || is_symbolic(name) {
         return None;
     }
-    let p = valid_path(&key_of(name));
-    if p.is_file() {
-        return Some(p);
+    // Pack de fichiers et d'emplacements (MLG-519), nom exact, d'abord :
+    // une icône d'application redessinée sous un nom du pack (raccourci
+    // « Dossier personnel », ancienne `application-pdf`) ne le cache pas.
+    if let Some(pack) = hyprdesk_theme_client::desktop::pack_name(name)
+        && let Some(found) = hyprdesk_theme_client::desktop::SMARTUI_PACK
+            .iter()
+            .map(|c| pack_dir(c).join(format!("{pack}.svg")))
+            .find(|p| p.is_file())
+    {
+        return Some(found);
     }
-    // Pack de fichiers et d'emplacements (MLG-519) : nom exact.
-    let name = hyprdesk_theme_client::desktop::pack_name(name)?;
-    hyprdesk_theme_client::desktop::SMARTUI_PACK
-        .iter()
-        .map(|c| pack_dir(c).join(format!("{name}.svg")))
-        .find(|p| p.is_file())
+    let p = valid_path(&key_of(name));
+    p.is_file().then_some(p)
 }
 
 /// Thème d'icônes du système, sauf en test (le poste ne compte pas).
@@ -538,6 +541,20 @@ mod tests {
             "pack : nom exact"
         );
         assert!(themed("../text-x-python3").is_none());
+        // Même nom en icône d'application et dans le pack : le pack gagne.
+        std::fs::write(
+            validated("kitty")
+                .unwrap()
+                .with_file_name("application-pdf.svg"),
+            "<svg/>",
+        )
+        .unwrap();
+        std::fs::write(pack_dir("mimetypes").join("application-pdf.svg"), "<svg/>").unwrap();
+        assert_eq!(
+            themed("application-pdf"),
+            Some(pack_dir("mimetypes").join("application-pdf.svg")),
+            "l'icône du type, pas la tuile d'application"
+        );
         assert_eq!(themed("/opt/kitty/kitty.png"), validated("kitty"));
         assert!(themed("firefox").is_none());
         std::fs::write(apps_dir().join("audio-volume-high-symbolic.svg"), "<svg/>").unwrap();
