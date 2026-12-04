@@ -188,11 +188,12 @@ pub fn resolve(request: IconRequest) -> (u64, Vec<(String, Option<Handle>)>) {
 
 /// Icône dessinée par le design actif (SmartUI), s'il en a une.
 fn design_icon(name: &str, preferences: &Preferences, apps: &Path) -> Option<Handle> {
-    if preferences.smartui {
-        load_icon(&desktop::smartui_find(apps, name)?)
-    } else {
-        None
-    }
+    load_icon(&desktop::smartui_find(
+        apps,
+        name,
+        preferences.smartui_pack,
+        preferences.smartui,
+    )?)
 }
 
 fn resolve_icon(name: &str, preferences: &Preferences, apps: &Path) -> Option<Handle> {
@@ -338,6 +339,7 @@ mod tests {
                 terminal: Vec::new(),
                 index_socket: None,
                 icons_stamp: 0,
+                smartui_pack: false,
             }),
             generation: 7,
             ..Desktop::default()

@@ -28,6 +28,14 @@ pub struct Preferences {
     /// les clients relisent leurs icônes.
     #[serde(default)]
     pub icons_stamp: u64,
+    /// Pack SmartUI des fichiers et des emplacements, indépendant des
+    /// icônes d'applications (`smartui`) : actif par défaut.
+    #[serde(default = "yes")]
+    pub smartui_pack: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Preferences {
@@ -91,13 +99,14 @@ pub fn pack_name(name: &str) -> Option<&str> {
     .then_some(name)
 }
 
-/// Icône SmartUI d'un nom : celle du pack (types de fichiers, emplacements)
-/// d'abord, sinon celle d'une application. Un nom du pack peut aussi avoir
-/// été redessiné en icône d'application (raccourci du bureau « Dossier
-/// personnel », ancienne icône `application-pdf`) : la tuile carrée ne
-/// doit pas cacher l'icône du type.
-pub fn smartui_find(apps: &Path, name: &str) -> Option<PathBuf> {
-    if let Some(name) = pack_name(name)
+/// Icône SmartUI d'un nom : celle du pack (types de fichiers, emplacements,
+/// si `pack`) d'abord, sinon celle d'une application (si `app`). Un nom du
+/// pack peut aussi avoir été redessiné en icône d'application (raccourci du
+/// bureau « Dossier personnel », ancienne icône `application-pdf`) : la
+/// tuile carrée ne doit pas cacher l'icône du type.
+pub fn smartui_find(apps: &Path, name: &str, pack: bool, app: bool) -> Option<PathBuf> {
+    if pack
+        && let Some(name) = pack_name(name)
         && let Some(scalable) = apps.parent()
         && let Some(found) = SMARTUI_PACK
             .iter()
@@ -106,6 +115,6 @@ pub fn smartui_find(apps: &Path, name: &str) -> Option<PathBuf> {
     {
         return Some(found);
     }
-    let app = smartui_icon(apps, name);
+    let app = app.then(|| smartui_icon(apps, name))?;
     app.is_file().then_some(app)
 }

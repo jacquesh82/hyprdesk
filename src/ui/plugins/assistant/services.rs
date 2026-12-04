@@ -112,8 +112,12 @@ impl App {
                         .into_iter()
                         // Deux classes, une même icône : une seule ligne.
                         .map(|class| (crate::smartui::key_for(&class, &apps), class))
+                        // Les icônes de fichiers et d'emplacements relèvent du
+                        // pack (Thème → Thèmes), pas des applications.
                         .filter(|(key, _)| {
-                            !crate::smartui::is_symbolic(key) && keys.insert(key.clone())
+                            !crate::smartui::is_symbolic(key)
+                                && !crate::smartui_pack::is_pack_icon(key)
+                                && keys.insert(key.clone())
                         })
                         .map(|(key, class)| {
                             let lc = class.to_lowercase();
@@ -200,9 +204,11 @@ impl App {
             async move {
                 tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
                     let key = crate::smartui::key_for(&class, &apps);
-                    // Déjà dans le thème, ou icône symbolique (jamais remplacée).
+                    // Déjà dans le thème, icône symbolique (jamais remplacée)
+                    // ou icône du pack des fichiers (Thème → Thèmes).
                     if crate::smartui::validated(&key).is_some()
                         || crate::smartui::is_symbolic(&key)
+                        || crate::smartui_pack::is_pack_icon(&key)
                     {
                         return Ok(None);
                     }

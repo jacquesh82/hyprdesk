@@ -1505,6 +1505,7 @@ impl App {
         // Thème SmartUI : avant toute recherche d'icône.
         crate::smartui::configure(
             self.cfg.general.launcher.smartui,
+            self.cfg.general.icon_pack,
             self.cfg.general.icon_theme.as_deref(),
         );
         let n_owned = self.cfg.general.clone();
@@ -1535,6 +1536,7 @@ impl App {
         if !self.preview
             && (self.icons_gen == 0
                 || o.launcher.smartui != n.launcher.smartui
+                || o.icon_pack != n.icon_pack
                 || o.icon_theme != n.icon_theme
                 || o.font != n.font
                 || o.text_scale != n.text_scale
@@ -1561,14 +1563,17 @@ impl App {
                 },
             ));
         }
-        // Accent du thème changé (ou démarrage) : le pack d'icônes SmartUI le suit
-        // (recolorisé sur place, sans le fournisseur IA).
-        if !self.preview && (o.theme.accent != n.theme.accent || self.icons_gen == 0) {
-            let accent = crate::settings::hex(n.theme.accent);
+        // Couleur du pack changée (la sienne ou l'accent du thème qu'il suit),
+        // ou démarrage : le pack livré complète celui de l'utilisateur, puis
+        // tout est recolorisé sur place, sans le fournisseur IA.
+        let pack_accent = crate::smartui_pack::pack_accent(n);
+        if !self.preview
+            && (crate::smartui_pack::pack_accent(o) != pack_accent || self.icons_gen == 0)
+        {
+            let accent = pack_accent;
             tasks.push(Task::perform(
                 async move {
-                    tokio::task::spawn_blocking(move || crate::smartui_pack::sync_accent(&accent))
-                        .await
+                    tokio::task::spawn_blocking(move || crate::smartui_pack::refresh(&accent)).await
                 },
                 |r| match r {
                     Ok(Ok(true)) => Msg::PackRecolored,
@@ -1609,6 +1614,7 @@ impl App {
                 != crate::design_options::num(n, "dock.magnify")
             || o.terminal != n.terminal
             || o.launcher.smartui != n.launcher.smartui
+            || o.icon_pack != n.icon_pack
             || self.icon_appearance() != self.icon_appearance_seen
             || self.icons_gen == 0;
         if icons_changed {
@@ -2980,9 +2986,9 @@ impl App {
 
     /// Relit toutes les icônes (bureau, barre, lanceur, notifications) :
     /// thème changé, SmartUI activé, ou une icône SmartUI ajoutée.
-    /// Icônes du bureau, pour SmartUI : identifiant `.desktop` d'une
-    /// application, nom d'icône d'une commande, d'un fichier ou d'un dossier
-    /// (dossier personnel, dossier, type de fichier) : tout le bureau au même style.
+    /// Icônes du bureau, pour SmartUI design : identifiant `.desktop` d'une
+    /// application, nom d'icône d'une commande. Fichiers et dossiers n'en
+    /// sont pas : le pack des fichiers (Thème → Thèmes) les dessine.
     pub(super) fn smartui_desktop_names(&self) -> Vec<String> {
         self.cfg
             .icons
@@ -2993,12 +2999,9 @@ impl App {
                     .icon
                     .clone()
                     .filter(|n| !n.contains('/') && !crate::smartui::is_symbolic(n)),
-                crate::config::IconKind::Path(p) => Some(
-                    d.icon
-                        .clone()
-                        .unwrap_or_else(|| launch::path_icon_name(p).to_string()),
-                )
-                .filter(|n| !n.contains('/') && !crate::smartui::is_symbolic(n)),
+                // Fichiers et dossiers : leurs icônes sont celles du pack
+                // (Thème → Thèmes), jamais des tuiles d'applications.
+                crate::config::IconKind::Path(_) => None,
             })
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()

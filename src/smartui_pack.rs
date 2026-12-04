@@ -12,8 +12,23 @@
 //! `hyprdesk smartui pack [--force] [--only <nom>,…] [--list]` dessine les icônes
 //! manquantes (toutes avec `--force`, ou celles nommées), une ligne de
 //! progression par icône ; le bouton de Thème → Thèmes lance cette commande.
+//!
+//! Un pack par défaut est livré dans le binaire (`assets/icons/smartui-pack`,
+//! régénéré par `scripts/pack-defaut.sh`) : au démarrage, les icônes qui
+//! manquent au thème de l'utilisateur y sont posées, à sa couleur
+//! ([`refresh`]). Le pack a son option (`icon_pack`) et sa couleur
+//! (`icon_pack_accent`, sinon l'accent du thème), à part des icônes
+//! d'applications de SmartUI design.
+//!
+//! La demande faite au modèle est écrite dans [`request_many`] (forme d'un
+//! contexte : [`shape`]) ; le style vient de SmartUI design
+//! (`launcher.smartui_style`, sinon [`crate::smartui::DEFAULT_STYLE`]).
 
 use std::path::{Path, PathBuf};
+
+#[rustfmt::skip]
+#[path = "smartui_pack_default.rs"]
+mod default;
 
 /// Contexte freedesktop d'une icône du pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,10 +266,32 @@ pub fn items() -> Vec<Item> {
             push(Context::MimeTypes, &name, what);
         }
     }
-    for item in extras() {
+    for item in parse_extras(default::EXTRAS).into_iter().chain(extras()) {
         push(item.context, &item.name, &item.what);
     }
     out
+}
+
+/// Nom d'une icône du pack (livrée ou dessinée) : elle relève de Thème →
+/// Thèmes, jamais de SmartUI design (les icônes d'applications).
+pub fn is_pack_icon(name: &str) -> bool {
+    default::ICONS.iter().any(|(_, n, _)| *n == name)
+        || hyprdesk_theme_client::desktop::pack_name(name).is_some_and(|n| {
+            hyprdesk_theme_client::desktop::SMARTUI_PACK
+                .iter()
+                .any(|c| {
+                    crate::smartui::pack_dir(c)
+                        .join(format!("{n}.svg"))
+                        .is_file()
+                })
+        })
+}
+
+/// Couleur du pack : la sienne si l'utilisateur en a choisi une, sinon
+/// l'accent du thème (`#rrggbb`).
+pub fn pack_accent(g: &crate::config::General) -> String {
+    let c = g.icon_pack_accent.unwrap_or(g.theme.accent);
+    crate::settings::hex(crate::config::Rgba(c.0, c.1, c.2, 0xff))
 }
 
 /// Types ajoutés au pack (« Compléter avec mes fichiers », « Ajouter un
@@ -640,6 +677,102 @@ pub fn sync_accent(accent: &str) -> Result<bool, String> {
     Ok(changed)
 }
 
+/// Accent noté du pack, sinon celui du dossier dessiné.
+fn current_accent() -> Option<String> {
+    std::fs::read_to_string(accent_file())
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| hsl(s).is_some())
+        .or_else(|| {
+            let folder =
+                std::fs::read_to_string(crate::smartui::pack_dir("places").join("folder.svg"))
+                    .ok()?;
+            infer_accent(&folder)
+        })
+}
+
+/// Pose les icônes du pack livré qui manquent au thème de l'utilisateur, à
+/// la couleur de son pack (l'accent noté). Rend `true` si des icônes ont
+/// été posées.
+pub fn seed_defaults() -> Result<bool, String> {
+    let missing: Vec<&(&str, &str, &str)> = default::ICONS
+        .iter()
+        .filter(|(c, n, _)| {
+            !crate::smartui::pack_dir(c)
+                .join(format!("{n}.svg"))
+                .exists()
+        })
+        .collect();
+    if missing.is_empty() {
+        return Ok(false);
+    }
+    let current = current_accent().unwrap_or_else(|| default::ACCENT.to_string());
+    if !accent_file().is_file() {
+        let file = accent_file();
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&file, format!("{current}\n")).map_err(|e| e.to_string())?;
+    }
+    for (context, name, svg) in missing {
+        let dir = crate::smartui::pack_dir(context);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let svg = recolor(svg, default::ACCENT, &current);
+        let tmp = dir.join(format!(".{name}.{}", std::process::id()));
+        std::fs::write(&tmp, svg).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, dir.join(format!("{name}.svg"))).map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
+/// Tuiles d'applications dessinées sous un nom du pack (raccourci « Dossier
+/// personnel » du bureau, fichier posé sur le bureau) : écartées du thème,
+/// gardées dans le cache de SmartUI (`retirees/`). Le pack les remplace :
+/// plus de mélange entre les deux. Rend `true` si des tuiles ont bougé.
+fn separate_app_tiles() -> bool {
+    let apps = crate::smartui::theme_dir().join("scalable/apps");
+    let Ok(read) = std::fs::read_dir(&apps) else {
+        return false;
+    };
+    let aside = crate::smartui::dir().join("retirees");
+    let mut moved = false;
+    for entry in read.filter_map(Result::ok) {
+        let path = entry.path();
+        let Some(name) = path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .filter(|_| path.extension().is_some_and(|x| x == "svg"))
+        else {
+            continue;
+        };
+        let in_pack = hyprdesk_theme_client::desktop::SMARTUI_PACK
+            .iter()
+            .any(|c| {
+                crate::smartui::pack_dir(c)
+                    .join(format!("{name}.svg"))
+                    .is_file()
+            });
+        if in_pack
+            && std::fs::create_dir_all(&aside).is_ok()
+            && std::fs::rename(&path, aside.join(entry.file_name())).is_ok()
+        {
+            moved = true;
+        }
+    }
+    moved
+}
+
+/// Au démarrage et quand la couleur du pack change : le pack livré complète
+/// celui de l'utilisateur, les tuiles d'applications sous un nom du pack
+/// sont écartées, puis tout est aligné sur `accent`. Rend `true` si des
+/// icônes ont changé.
+pub fn refresh(accent: &str) -> Result<bool, String> {
+    let seeded = seed_defaults()?;
+    let separated = separate_app_tiles();
+    let recolored = sync_accent(accent)?;
+    Ok(seeded || separated || recolored)
+}
+
 /// Fichier d'une icône du pack.
 pub fn path(item: &Item) -> PathBuf {
     crate::smartui::pack_dir(item.context.dir()).join(format!("{}.svg", item.name))
@@ -916,7 +1049,7 @@ fn draw(
     let Some(first) = items.first() else {
         return Ok(Vec::new());
     };
-    let accent = crate::settings::hex(cfg.general.theme.accent);
+    let accent = pack_accent(&cfg.general);
     let base = first.context.base();
     let reference = items
         .iter()
@@ -1031,9 +1164,9 @@ pub fn run(
         .map_err(|e| e.to_string())?
         .config;
     crate::smartui::ensure_theme(cfg.general.icon_theme.as_deref()).map_err(|e| e.to_string())?;
-    // Les icônes déjà là d'abord à l'accent du thème : les nouvelles s'y
+    // Les icônes déjà là d'abord à la couleur du pack : les nouvelles s'y
     // accordent, et l'accent noté est celui du dessin.
-    sync_accent(&crate::settings::hex(cfg.general.theme.accent))?;
+    refresh(&pack_accent(&cfg.general))?;
     let todo: Vec<Item> = items()
         .into_iter()
         .filter(|i| only.is_empty() || only.contains(&i.name))
@@ -1093,6 +1226,98 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pack livré : des SVG sans rien d'actif, des noms valides et uniques,
+    /// chaque type ajouté avec son icône.
+    #[test]
+    fn pack_livre_sain() {
+        let mut names: Vec<&str> = default::ICONS.iter().map(|(_, n, _)| *n).collect();
+        assert!(names.len() > 100, "pack livré complet");
+        for (context, name, svg) in default::ICONS {
+            assert!(
+                hyprdesk_theme_client::desktop::SMARTUI_PACK.contains(context),
+                "{context}"
+            );
+            assert!(
+                hyprdesk_theme_client::desktop::pack_name(name).is_some(),
+                "{name}"
+            );
+            assert!(
+                crate::smartui::extract_svg(svg).is_ok(),
+                "{name} : SVG refusé"
+            );
+        }
+        names.sort_unstable();
+        let n = names.len();
+        names.dedup();
+        assert_eq!(names.len(), n, "sans doublon");
+        assert!(hsl(default::ACCENT).is_some_and(|(_, s, _)| s > 0.3));
+        for item in parse_extras(default::EXTRAS) {
+            assert!(names.contains(&item.name.as_str()), "{}", item.name);
+        }
+        assert!(names.contains(&"folder") && names.contains(&"text-x-generic"));
+    }
+
+    /// Démarrage : le pack livré est posé à la couleur notée, les tuiles
+    /// d'applications sous un nom du pack sont écartées, puis tout suit la
+    /// couleur demandée.
+    #[test]
+    fn pack_livre_pose_et_separe() {
+        let d = std::env::temp_dir().join(format!("hyprdesk-pack-livre-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        crate::smartui::set_test_root(Some(d.clone()));
+        let apps = crate::smartui::theme_dir().join("scalable/apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(apps.join("user-home.svg"), "<svg/>").unwrap();
+        std::fs::write(apps.join("firefox.svg"), "<svg/>").unwrap();
+        // Un type déjà dessiné par l'utilisateur : gardé tel quel.
+        std::fs::create_dir_all(crate::smartui::pack_dir("mimetypes")).unwrap();
+        let mine = crate::smartui::pack_dir("mimetypes").join("text-x-generic.svg");
+        std::fs::write(&mine, "<svg>le mien</svg>").unwrap();
+
+        assert!(refresh(default::ACCENT).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&mine).unwrap(),
+            "<svg>le mien</svg>"
+        );
+        let folder = crate::smartui::pack_dir("places").join("folder.svg");
+        assert!(folder.is_file(), "pack livré posé");
+        assert!(!apps.join("user-home.svg").exists(), "tuile écartée");
+        assert!(
+            crate::smartui::dir()
+                .join("retirees/user-home.svg")
+                .is_file()
+        );
+        assert!(apps.join("firefox.svg").is_file(), "application gardée");
+        assert!(is_pack_icon("user-home") && is_pack_icon("folder-music"));
+        assert!(!is_pack_icon("firefox"));
+        assert_eq!(
+            std::fs::read_to_string(accent_file()).unwrap().trim(),
+            default::ACCENT
+        );
+
+        // Couleur propre du pack : tout est recolorisé, rien n'est reposé.
+        let before = std::fs::read_to_string(&folder).unwrap();
+        assert!(refresh("#4caf50").unwrap());
+        assert_ne!(std::fs::read_to_string(&folder).unwrap(), before);
+        assert!(!refresh("#4caf50").unwrap(), "rien à refaire");
+        // Une icône livrée retirée revient, à la couleur du pack.
+        std::fs::remove_file(&folder).unwrap();
+        assert!(seed_defaults().unwrap());
+        let back = std::fs::read_to_string(&folder).unwrap();
+        assert_ne!(back, before, "à la couleur notée, pas à celle d'origine");
+        crate::smartui::set_test_root(None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn couleur_du_pack() {
+        let mut g = crate::config::General::default();
+        g.theme.accent = crate::config::Rgba(0xff, 0x80, 0xbf, 0x80);
+        assert_eq!(pack_accent(&g), "#ff80bf", "l'accent du thème, opaque");
+        g.icon_pack_accent = Some(crate::config::Rgba(0x4c, 0xaf, 0x50, 0xff));
+        assert_eq!(pack_accent(&g), "#4caf50", "la sienne d'abord");
+    }
 
     #[test]
     fn pack_complet_et_ordonne() {

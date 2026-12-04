@@ -870,6 +870,14 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.icon_theme.clone().unwrap_or_default(),
         |s, v, c| { s.icon_theme = Some(v.to_string()); Ok(()) },
         |s| s.icon_theme = None;
+    "icon_pack", "icons", "on | off — pack d'icônes SmartUI des fichiers et des emplacements (livré avec hyprdesk)",
+        |c| on_off(c.general.icon_pack),
+        |s, v, c| { s.icon_pack = Some(parse_bool(v)?); Ok(()) },
+        |s| s.icon_pack = None;
+    "icon_pack_accent", "icons", "#rrggbb — couleur du pack d'icônes des fichiers (vide : l'accent du thème)",
+        |c| c.general.icon_pack_accent.map(crate::settings::hex).unwrap_or_default(),
+        |s, v, c| { s.icon_pack_accent = Some(color_value(v)?); Ok(()) },
+        |s| s.icon_pack_accent = None;
     "running_apps", "dock", "off | workspace | all — fenêtres du dock",
         |c| c.general.running_apps.as_str().into(),
         |s, v, c| { s.running_apps = Some(choice(v, RunningApps::parse, "off, workspace, all")?); Ok(()) },

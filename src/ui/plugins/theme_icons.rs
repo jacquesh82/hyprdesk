@@ -1,6 +1,7 @@
 //! Thème → Thèmes, section Icônes : le thème d'icônes, l'import d'un thème
 //! FreeDesktop.org (MLG-520) et le pack d'icônes SmartUI des fichiers et
-//! emplacements (MLG-519).
+//! emplacements (MLG-519), avec son option et sa couleur. Les icônes
+//! d'applications de SmartUI sont dans IA → SmartUI design.
 //!
 //! Le pack se dessine en arrière-plan par `hyprdesk smartui pack`, dont
 //! chaque ligne de sortie avance la progression ; à la fin, le bureau relit
@@ -8,9 +9,11 @@
 
 use std::path::PathBuf;
 
+use crate::config::Rgba;
 use crate::i18n::text;
-use iced::widget::{button, column, pick_list, row, svg};
-use iced::{Alignment, Element, Length, Task};
+use crate::ui::color_picker::{Picker, PickerMsg, well};
+use iced::widget::{Space, button, column, container, pick_list, row, svg};
+use iced::{Alignment, Border, Color, Element, Length, Task};
 
 use super::super::{App, Msg as UiMsg};
 use super::theme;
@@ -33,6 +36,9 @@ pub struct State {
     pub importing: bool,
     /// Saisie de « Ajouter un type » (extensions séparées par des virgules).
     pub add: String,
+    /// Couleur du pack : sélecteur ouvert, saisie `#rrggbb` en cours.
+    pub picker: Option<Picker>,
+    pub hex: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,7 +54,17 @@ pub enum Msg {
     Theme(String),
     /// Revenir au thème du système.
     SystemTheme,
-    SmartUi(bool),
+    /// Pack des fichiers actif.
+    Pack(bool),
+    /// Le pack suit l'accent du thème (sinon : sa couleur à lui).
+    FollowAccent(bool),
+    PackColor(Rgba),
+    OpenPicker,
+    Picker(PickerMsg),
+    PickerApply,
+    PickerCancel,
+    Hex(String),
+    HexSubmit,
     /// Dessine le pack : les icônes manquantes, ou toutes.
     Draw(bool),
     /// Ajoute au pack les types des fichiers de l'utilisateur, puis dessine.
@@ -131,7 +147,7 @@ fn draw(config: PathBuf, args: Vec<String>) -> Task<UiMsg> {
 }
 
 impl App {
-    pub(in crate::ui) fn theme_icons_section(&self, st: &State) -> Element<'_, UiMsg> {
+    pub(in crate::ui) fn theme_icons_section<'a>(&'a self, st: &'a State) -> Element<'a, UiMsg> {
         let g = &self.cfg.general;
         let font = self.font;
         let dim = self.ink().dim;
@@ -289,6 +305,103 @@ impl App {
                 crate::tr!("Dessin en cours : {l}", l = line.as_str())
             }));
         }
+
+        // Couleur du pack : l'accent du thème, ou la sienne.
+        let follow = g.icon_pack_accent.is_none();
+        let current = g.icon_pack_accent.unwrap_or(g.theme.accent);
+        let fg = super::super::color(g.theme.fg, 1.0);
+        let dot = move |c: Rgba, selected: bool| {
+            let col = super::super::color(c, 1.0);
+            container(Space::new().width(22).height(22)).style(move |_| container::Style {
+                background: Some(col.into()),
+                border: Border::default()
+                    .rounded(11.0)
+                    .width(if selected { 3 } else { 1 })
+                    .color(if selected {
+                        accent
+                    } else {
+                        Color { a: 0.3, ..fg }
+                    }),
+                ..Default::default()
+            })
+        };
+        let mut colour = column![
+            row![
+                text(crate::i18n::tr("Couleur des icônes"))
+                    .font(font)
+                    .size(crate::ui::tokens::ts(13.0))
+                    .width(Length::Fill),
+                self.focusable(
+                    self.toggle(follow)
+                        .label(crate::i18n::tr("Suivre l'accent du thème"))
+                        .font(font)
+                        .on_toggle(|v| wrap(Msg::FollowAccent(v)))
+                ),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+        ]
+        .spacing(8);
+        if !follow {
+            let swatches = row(super::super::panel::SWATCHES.iter().map(|&c| {
+                self.focusable(
+                    button(dot(c, c == current))
+                        .padding(0)
+                        .style(|_, _| button::Style::default())
+                        .on_press(wrap(Msg::PackColor(c))),
+                )
+            }))
+            .spacing(8)
+            .wrap()
+            .vertical_spacing(8);
+            let draft = st
+                .hex
+                .clone()
+                .unwrap_or_else(|| crate::settings::hex(current));
+            colour = colour.push(
+                row![
+                    swatches,
+                    Space::new().width(Length::Fill),
+                    well(
+                        current,
+                        22.0,
+                        st.picker.is_some(),
+                        accent,
+                        Color { a: 0.3, ..fg },
+                        wrap(Msg::OpenPicker),
+                    ),
+                    self.focusable(
+                        iced::widget::text_input(crate::i18n::tr("#rrggbb"), &draft)
+                            .font(font)
+                            .size(crate::ui::tokens::ts(13.0))
+                            .on_input(|v| wrap(Msg::Hex(v)))
+                            .on_submit(wrap(Msg::HexSubmit))
+                            .padding(6)
+                            .width(96)
+                    ),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+            if let Some(pk) = &st.picker {
+                colour = colour.push(pk.view(
+                    font,
+                    fg,
+                    dim,
+                    |m| wrap(Msg::Picker(m)),
+                    wrap(Msg::PickerApply),
+                    wrap(Msg::PickerCancel),
+                ));
+            }
+        }
+        colour = colour.push(small(
+            crate::i18n::tr(
+                "Les icônes sont recolorisées sur place, sans redessin : la teinte propre d'un \
+                 type (le rouge du PDF) reste.",
+            )
+            .to_string(),
+        ));
+        pack = pack.push(colour);
         if !st.preview.is_empty() {
             pack = pack.push(
                 row(st
@@ -327,7 +440,7 @@ impl App {
             ]
             .spacing(2)
         };
-        let indent = |e: Element<'static, UiMsg>| -> Element<'static, UiMsg> {
+        let indent = |e: Element<'a, UiMsg>| -> Element<'a, UiMsg> {
             iced::widget::container(e)
                 .padding(iced::Padding {
                     left: 18.0,
@@ -348,26 +461,26 @@ impl App {
                 step(
                     1,
                     crate::i18n::tr("HyprDesk SmartUI").to_string(),
-                    if g.launcher.smartui {
+                    if g.icon_pack {
                         crate::tr!(
-                            "Les icônes dessinées par SmartUI : applications (IA → SmartUI design) \
-                             et ce pack de fichiers et d'emplacements. Dossier {d}.",
+                            "Le pack des fichiers et des emplacements, livré avec hyprdesk et \
+                             complété ici. Les icônes d'applications se règlent dans IA → \
+                             SmartUI design. Dossier {d}.",
                             d = dir
                         )
                     } else {
                         crate::tr!(
-                            "Inactif : l'option SmartUI est coupée. Les icônes dessinées restent \
-                             dans {d}.",
+                            "Inactif : le pack est coupé. Ses icônes restent dans {d}.",
                             d = dir
                         )
                     }
                 )
                 .width(Length::Fill),
                 self.focusable(
-                    self.toggle(g.launcher.smartui)
-                        .label(crate::i18n::tr("Utiliser les icônes SmartUI"))
+                    self.toggle(g.icon_pack)
+                        .label(crate::i18n::tr("Utiliser le pack SmartUI"))
                         .font(font)
-                        .on_toggle(|v| wrap(Msg::SmartUi(v)))
+                        .on_toggle(|v| wrap(Msg::Pack(v)))
                 ),
             ]
             .spacing(10)
@@ -425,10 +538,61 @@ impl App {
                 self.settings.icon_theme = None;
                 self.commit()
             }
-            Msg::SmartUi(v) => {
-                self.settings.launcher_smartui = Some(v);
+            Msg::Pack(v) => {
+                self.settings.icon_pack = Some(v);
                 self.commit()
             }
+            Msg::FollowAccent(v) => {
+                st.picker = None;
+                st.hex = None;
+                // Quitter l'accent : on part de lui, puis on le change.
+                self.settings.icon_pack_accent = (!v).then_some(self.cfg.general.theme.accent);
+                self.commit()
+            }
+            Msg::PackColor(c) => {
+                st.picker = None;
+                st.hex = None;
+                self.settings.icon_pack_accent = Some(Rgba(c.0, c.1, c.2, 0xff));
+                self.commit()
+            }
+            Msg::OpenPicker => {
+                let g = &self.cfg.general;
+                let initial = st
+                    .hex
+                    .as_deref()
+                    .and_then(|v| Rgba::parse(v.trim()))
+                    .unwrap_or(g.icon_pack_accent.unwrap_or(g.theme.accent));
+                st.picker = match st.picker {
+                    Some(_) => None,
+                    None => Some(Picker::new(initial)),
+                };
+                Task::none()
+            }
+            Msg::Picker(m) => {
+                if let Some(pk) = st.picker.as_mut() {
+                    pk.update(m);
+                }
+                Task::none()
+            }
+            Msg::PickerCancel => {
+                st.picker = None;
+                Task::none()
+            }
+            Msg::PickerApply => match st.picker.take() {
+                Some(pk) => self.theme_icons_update(Msg::PackColor(pk.color())),
+                None => Task::none(),
+            },
+            Msg::Hex(v) => {
+                st.hex = Some(v);
+                Task::none()
+            }
+            Msg::HexSubmit => match st.hex.take().and_then(|v| Rgba::parse(v.trim())) {
+                Some(c) => self.theme_icons_update(Msg::PackColor(c)),
+                None => {
+                    st.report = Some(Err(crate::i18n::tr("Couleur illisible (#rrggbb)").into()));
+                    Task::none()
+                }
+            },
             Msg::Draw(force) => {
                 if st.job.is_some() {
                     return Task::none();

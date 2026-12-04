@@ -19,6 +19,7 @@ pub fn preferences(g: &General) -> Preferences {
         terminal,
         index_socket: Some(crate::fileindex::proto::socket_path()),
         icons_stamp: crate::smartui::stamp(),
+        smartui_pack: g.icon_pack,
     }
 }
 

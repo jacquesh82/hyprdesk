@@ -21,6 +21,9 @@ pub use hyprdesk_theme_client::desktop::SMARTUI_THEME as THEME_NAME;
 
 /// Option active : le thème passe avant celui de l'utilisateur.
 static ENABLED: AtomicBool = AtomicBool::new(false);
+/// Pack des fichiers et des emplacements actif (MLG-519) : indépendant des
+/// icônes d'applications.
+static PACK_ENABLED: AtomicBool = AtomicBool::new(true);
 
 thread_local! {
     /// Recherche de l'icône d'origine (envoyée au modèle) : thème ignoré.
@@ -31,12 +34,20 @@ thread_local! {
 thread_local! {
     /// Tests : dossiers et option propres au fil (les variables XDG sont
     /// partagées par les tests en parallèle).
-    static TEST: std::cell::RefCell<Option<(PathBuf, bool)>> = const { std::cell::RefCell::new(None) };
+    /// (racine, icônes d'applications, pack).
+    static TEST: std::cell::RefCell<Option<(PathBuf, bool, bool)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests d'autres modules : dossiers propres au fil (applications et pack
+/// actifs), ou `None` pour revenir aux vrais.
+#[cfg(test)]
+pub(crate) fn set_test_root(root: Option<PathBuf>) {
+    TEST.with(|t| *t.borrow_mut() = root.map(|r| (r, true, true)));
 }
 
 fn home_dir(var: &str, fallback: &str, sub: &str) -> PathBuf {
     #[cfg(test)]
-    if let Some((root, _)) = TEST.with(|t| t.borrow().clone()) {
+    if let Some((root, _, _)) = TEST.with(|t| t.borrow().clone()) {
         return root.join(sub);
     }
     std::env::var_os(var)
@@ -125,13 +136,15 @@ fn proposal_path(key: &str) -> PathBuf {
         .join(format!("{}.svg", slug(key)))
 }
 
-/// Option et thème hérité, à chaque configuration appliquée.
-pub fn configure(enabled: bool, inherits: Option<&str>) {
+/// Options (icônes d'applications, pack des fichiers) et thème hérité, à
+/// chaque configuration appliquée.
+pub fn configure(enabled: bool, pack: bool, inherits: Option<&str>) {
     #[cfg(test)]
     if TEST.with(|t| t.borrow().is_some()) {
         TEST.with(|t| {
-            if let Some((_, on)) = t.borrow_mut().as_mut() {
+            if let Some((_, on, pack_on)) = t.borrow_mut().as_mut() {
                 *on = enabled;
+                *pack_on = pack;
             }
         });
         migrate(dir().join("validees"));
@@ -141,6 +154,7 @@ pub fn configure(enabled: bool, inherits: Option<&str>) {
         return;
     }
     ENABLED.store(enabled, Ordering::Relaxed);
+    PACK_ENABLED.store(pack, Ordering::Relaxed);
     migrate_old_cache();
     if theme_dir().is_dir() {
         let _ = write_index(inherits);
@@ -177,10 +191,19 @@ pub fn stamp() -> u64 {
 
 pub fn enabled() -> bool {
     #[cfg(test)]
-    if let Some((_, on)) = TEST.with(|t| t.borrow().clone()) {
+    if let Some((_, on, _)) = TEST.with(|t| t.borrow().clone()) {
         return on;
     }
     ENABLED.load(Ordering::Relaxed)
+}
+
+/// Pack des fichiers et des emplacements actif (MLG-519).
+pub fn pack_enabled() -> bool {
+    #[cfg(test)]
+    if let Some((_, _, on)) = TEST.with(|t| t.borrow().clone()) {
+        return on;
+    }
+    PACK_ENABLED.load(Ordering::Relaxed)
 }
 
 /// `index.theme` : un thème freedesktop complet, utilisable aussi par GTK/Qt.
@@ -202,7 +225,7 @@ fn write_index(inherits: Option<&str>) -> std::io::Result<()> {
          Name=HyprDesk SmartUI\n\
          Comment=Icônes redessinées par SmartUI design (hyprdesk)\n\
          Inherits={inherits}\n\
-         Directories=scalable/apps,scalable/mimetypes,scalable/places\n\
+         Directories=scalable/mimetypes,scalable/places,scalable/apps\n\
          \n\
          [scalable/apps]\n\
          Size=128\n\
@@ -256,19 +279,24 @@ fn migrate(old: PathBuf) {
 /// hyprdesk, `launch::lookup_icon`).
 pub fn themed(name: &str) -> Option<PathBuf> {
     // Icônes symboliques (monochromes, de barre) : jamais remplacées.
-    if !enabled() || BYPASS.with(Cell::get) || name.is_empty() || is_symbolic(name) {
+    if BYPASS.with(Cell::get) || name.is_empty() || is_symbolic(name) {
         return None;
     }
     // Pack de fichiers et d'emplacements (MLG-519), nom exact, d'abord :
     // une icône d'application redessinée sous un nom du pack (raccourci
     // « Dossier personnel », ancienne `application-pdf`) ne le cache pas.
-    if let Some(pack) = hyprdesk_theme_client::desktop::pack_name(name)
+    // Il a sa propre option, celle de Thème → Thèmes.
+    if pack_enabled()
+        && let Some(pack) = hyprdesk_theme_client::desktop::pack_name(name)
         && let Some(found) = hyprdesk_theme_client::desktop::SMARTUI_PACK
             .iter()
             .map(|c| pack_dir(c).join(format!("{pack}.svg")))
             .find(|p| p.is_file())
     {
         return Some(found);
+    }
+    if !enabled() {
+        return None;
     }
     let p = valid_path(&key_of(name));
     p.is_file().then_some(p)
@@ -520,10 +548,10 @@ mod tests {
     #[test]
     fn theme_d_icones() {
         let d = std::env::temp_dir().join(format!("hyprdesk-smartui-theme-{}", std::process::id()));
-        TEST.with(|t| *t.borrow_mut() = Some((d.clone(), false)));
+        TEST.with(|t| *t.borrow_mut() = Some((d.clone(), false, false)));
         std::fs::create_dir_all(dir().join("validees")).unwrap();
         std::fs::write(dir().join("validees/kitty.svg"), "<svg/>").unwrap();
-        configure(true, Some("Papirus-Dark"));
+        configure(true, true, Some("Papirus-Dark"));
         assert!(validated("kitty").is_some(), "migré dans le thème");
         let index = std::fs::read_to_string(theme_dir().join("index.theme")).unwrap();
         assert!(
@@ -559,8 +587,15 @@ mod tests {
         assert!(themed("firefox").is_none());
         std::fs::write(apps_dir().join("audio-volume-high-symbolic.svg"), "<svg/>").unwrap();
         assert!(themed("audio-volume-high-symbolic").is_none(), "symbolique");
-        configure(false, None);
+        configure(false, true, None);
         assert!(themed("kitty").is_none(), "option coupée");
+        assert!(
+            themed("text-x-python3").is_some(),
+            "le pack a sa propre option"
+        );
+        configure(true, false, None);
+        assert!(themed("text-x-python3").is_none(), "pack coupé");
+        assert!(themed("kitty").is_some(), "applications gardées");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -627,7 +662,7 @@ mod tests {
         unsafe { std::env::set_var("XDG_DATA_HOME", &d) };
         validate("kitty", None).unwrap();
         assert!(validated("kitty").is_some() && proposal("kitty").is_none());
-        configure(true, Some("Papirus"));
+        configure(true, true, Some("Papirus"));
         assert!(themed("kitty").is_some() && themed("/usr/share/pixmaps/kitty.png").is_some());
         assert!(original_icon("kitty", &[], None).is_none_or(|p| !owns(&p)));
         let _ = std::fs::remove_dir_all(&d);

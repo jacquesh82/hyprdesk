@@ -72,6 +72,8 @@
 ---@field icon_double_click? boolean
 ---@field keyboard_access? boolean # full keyboard access: Tab reaches every control in Settings (default: true; keys.keyboard_access, CTRL + F1, toggles it)
 ---@field icon_theme? string
+---@field icon_pack? boolean # SmartUI pack for files and places, shipped with hyprdesk (default: true)
+---@field icon_pack_accent? string # pack colour (#rrggbb); absent: the theme accent
 ---@field font? string # "Mindlog" by default (embedded), or an installed family
 ---@field font_size? number
 ---@field advanced_settings? boolean Settings screen: all the details (otherwise the essentials)

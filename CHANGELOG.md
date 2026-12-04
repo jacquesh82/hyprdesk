@@ -79,6 +79,23 @@ and this project adheres to
   wins over an application icon redrawn under the same name: an old
   square `application-pdf` tile no longer hides the PDF file icon (also
   `text-x-generic`, `user-home`, `user-trash`).
+  The pack now ships with hyprdesk: its 137 icons (14 places, 123 file
+  types) are built into the binary and copied at startup into the
+  `hyprdesk-smartui` theme, only the ones missing there, in the pack's
+  colour, so nobody has to draw the first version. `scripts/pack-defaut.sh`
+  takes the pack drawn on a machine as the new default. The pack is
+  separate from the application icons: it has its own switch in Theme →
+  Themes → Icons (« Use the SmartUI pack », `icon_pack`, on by default),
+  while application icons stay in AI → SmartUI design (`launcher_smartui`).
+  Desktop files and folders no longer appear in SmartUI design, and
+  application tiles drawn earlier under a pack name (`user-home`,
+  `text-x-generic`…) are moved out of the theme to
+  `~/.cache/hyprdesk/smartui/retirees`; the theme lists the pack folders
+  before `scalable/apps`, so GTK and Qt pick the file icon too. The pack
+  can take its own colour instead of the theme accent: « Follow the theme
+  accent » off, then a swatch, the colour picker or `#rrggbb`
+  (`icon_pack_accent`); the icons are recoloured in place, without the AI
+  provider.
 - **Import an icon theme** — the same Icons section chooses the icon theme
   and imports a FreeDesktop.org icon theme from an archive (`.tar.gz`,
   `.tar.xz`, `.tar.zst`, `.zip`…) or a folder into `~/.local/share/icons`;

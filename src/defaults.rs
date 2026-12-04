@@ -132,7 +132,10 @@ components! {
         key_leave, key_media, key_essentials, key_essentials_off,
         key_essential_keys, key_custom, suspend_binds,
     ] + [Binds];
-    "icons" => [icons, icon_scope, icon_double_click, icon_theme, icon_size, cell]
+    "icons" => [
+        icons, icon_scope, icon_double_click, icon_theme, icon_pack, icon_pack_accent, icon_size,
+        cell,
+    ]
         + [IconPositions];
     "dock" => [
         running_apps, launcher_group, launcher_position, launcher_size,

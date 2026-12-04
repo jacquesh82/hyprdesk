@@ -43,6 +43,8 @@
     -- index_autostart = true,      -- démon d'index lancé avec hyprdesk (false : au premier :f)
     -- icon_double_click = true,    -- double clic pour ouvrir (un clic sélectionne)
     -- icon_theme      = "Papirus-Dark",
+    -- icon_pack       = true,        -- pack SmartUI des fichiers et des emplacements (livré)
+    -- icon_pack_accent = "#4caf50",  -- sa couleur (absente : l'accent du thème)
     -- font            = "Mindlog",   -- police embarquée par défaut, ou une famille installée
     -- font_size       = 14,
     -- grid  = { cell = 96, gap = 16, margin = 32, icon_size = 48 },

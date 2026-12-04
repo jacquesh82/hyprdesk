@@ -2003,6 +2003,12 @@ pub struct General {
     /// défaut toutes, vide : aucune.
     pub app_themes: std::collections::BTreeSet<String>,
     pub icon_theme: Option<String>,
+    /// Pack d'icônes SmartUI des fichiers et des emplacements (MLG-519) :
+    /// livré avec hyprdesk, actif par défaut, indépendant des icônes
+    /// d'applications de SmartUI design (`launcher.smartui`).
+    pub icon_pack: bool,
+    /// Couleur du pack ; `None` : il suit l'accent du thème.
+    pub icon_pack_accent: Option<Rgba>,
     pub font: Option<String>,
     pub font_size: f32,
     /// Rendu du texte de toutes les applications (`net`, `doux`, `hidpi`,
@@ -2167,6 +2173,8 @@ impl Default for General {
                 .map(|t| t.id.to_string())
                 .collect(),
             icon_theme: None,
+            icon_pack: true,
+            icon_pack_accent: None,
             font: None,
             font_size: 14.0,
             font_rendering: String::new(),

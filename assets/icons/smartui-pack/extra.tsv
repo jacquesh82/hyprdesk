@@ -1,0 +1,60 @@
+application-x-archive	AR archive (application/x-archive, .a files): one simple emblem that people recognise for this type
+model-stl	STL 3D model (model/stl, .stl files): one simple emblem that people recognise for this type
+text-x-microdvd	MicroDVD subtitles (text/x-microdvd, .sub files): one simple emblem that people recognise for this type
+application-java-archive	Java archive (application/java-archive, .jar files): one simple emblem that people recognise for this type
+text-x-qml	Qt Markup Language file (text/x-qml, .qml files): one simple emblem that people recognise for this type
+application-x-openscad	OpenSCAD Model (application/x-openscad, .scad files): one simple emblem that people recognise for this type
+application-x-pak	PAK archive (application/x-pak, .pak files): one simple emblem that people recognise for this type
+model-3mf	3MF document (model/3mf, .3mf files): one simple emblem that people recognise for this type
+application-x-subrip	SubRip subtitles (application/x-subrip, .srt files): one simple emblem that people recognise for this type
+application-x-kicad-footprint	KiCad Footprint (application/x-kicad-footprint, .kicad_mod files): one simple emblem that people recognise for this type
+application-x-blender	Blender scene (application/x-blender, .blend files): one simple emblem that people recognise for this type
+text-vnd.typst	Typst document (text/vnd.typst, .typ files): one simple emblem that people recognise for this type
+audio-x-mod	Amiga SoundTracker audio (audio/x-mod, .mod files): one simple emblem that people recognise for this type
+application-x-extension-fcstd	FreeCAD document files (application/x-extension-fcstd, .FCStd files): one simple emblem that people recognise for this type
+application-x-kicad-symbol	KiCad Schematic Symbol (application/x-kicad-symbol, .kicad_sym files): one simple emblem that people recognise for this type
+application-vnd.appimage	AppImage application bundle (application/vnd.appimage, .AppImage files): one simple emblem that people recognise for this type
+model-step	STEP 3D model (model/step, .step files): one simple emblem that people recognise for this type
+application-x-msdownload	Windows or DOS program (application/x-msdownload, .exe files): one simple emblem that people recognise for this type
+text-x-nix	Nix source code (text/x-nix, .nix files): one simple emblem that people recognise for this type
+text-x-tex	TeX document (text/x-tex, .tex files): one simple emblem that people recognise for this type
+text-x.gcode	G-CODE (text/x.gcode, .gcode files): one simple emblem that people recognise for this type
+application-x-sharedlib	Shared library (application/x-sharedlib, .so files): one simple emblem that people recognise for this type
+application-x-coff	Windows object code (application/x-coff, .obj files): one simple emblem that people recognise for this type
+application-x-tiled-tsx	Tiled tileset files (application/x-tiled-tsx, .tsx files): one simple emblem that people recognise for this type
+application-x-kicad-pcb	KiCad Printed Circuit Board (application/x-kicad-pcb, .kicad_pcb files): one simple emblem that people recognise for this type
+application-vnd.scribus	Scribus Document (application/vnd.scribus, .sla files): one simple emblem that people recognise for this type
+application-x-bat	DOS/Windows batch file (application/x-bat, .bat files): one simple emblem that people recognise for this type
+application-gpx+xml	GPX geographic data (application/gpx+xml, .gpx files): one simple emblem that people recognise for this type
+application-pkix-cert	X.509 Certificate (application/pkix-cert, .crt files): one simple emblem that people recognise for this type
+application-x-bittorrent	BitTorrent seed file (application/x-bittorrent, .torrent files): one simple emblem that people recognise for this type
+application-x-fishscript	Fish shell script (application/x-fishscript, .fish files): one simple emblem that people recognise for this type
+application-x-powershell	PowerShell script (application/x-powershell, .ps1 files): one simple emblem that people recognise for this type
+image-vnd.microsoft.icon	Windows icon (image/vnd.microsoft.icon, .ico files): one simple emblem that people recognise for this type
+text-tab-separated-values	TSV document (text/tab-separated-values, .tsv files): one simple emblem that people recognise for this type
+audio-vnd.wave	WAV audio (audio/vnd.wave, .wav files): one simple emblem that people recognise for this type
+text-x-rst	ReStructuredText document (text/x-rst, .rst files): one simple emblem that people recognise for this type
+application-gzip	Gzip archive (application/gzip, .gz files): one simple emblem that people recognise for this type
+application-vnd.oasis.opendocument.graphics	OpenDocument Drawing (application/vnd.oasis.opendocument.graphics, .odg files): one simple emblem that people recognise for this type
+application-vnd.rar	RAR archive (application/vnd.rar, .rar files): one simple emblem that people recognise for this type
+application-x-fritzing-fzb	Fritzing Parts Bin (application/x-fritzing-fzb, .fzb files): one simple emblem that people recognise for this type
+text-calendar	VCS/ICS calendar (text/calendar, .ics files): one simple emblem that people recognise for this type
+text-x-c++hdr	C++ header (text/x-c++hdr, .hpp files): one simple emblem that people recognise for this type
+application-vnd.android.package-archive	Android package (application/vnd.android.package-archive, .apk files): one simple emblem that people recognise for this type
+application-vnd.tcpdump.pcap	Packet Capture (PCAP) (application/vnd.tcpdump.pcap, .pcap files): one simple emblem that people recognise for this type
+application-x-netcdf	Unidata NetCDF document (application/x-netcdf, .nc files): one simple emblem that people recognise for this type
+application-x-pcapng	Packet Capture (PCAPNG) (application/x-pcapng, .pcapng files): one simple emblem that people recognise for this type
+application-x-zstd-compressed-tar	Tar archive (Zstandard-compressed) (application/x-zstd-compressed-tar, .zst files): one simple emblem that people recognise for this type
+text-x-opml+xml	OPML syndication feed (text/x-opml+xml, .opml files): one simple emblem that people recognise for this type
+text-x-python3	Python 3 script (text/x-python3, .pyi files): one simple emblem that people recognise for this type
+application-pkcs7-mime	PKCS#7 Message and Certificates (application/pkcs7-mime, .pem files): one simple emblem that people recognise for this type
+application-vnd.ms-powerpoint	Microsoft PowerPoint Presentation (application/vnd.ms-powerpoint, .pot files): one simple emblem that people recognise for this type
+application-x-apple-diskimage	Apple disk image (application/x-apple-diskimage, .dmg files): one simple emblem that people recognise for this type
+application-x-code-workspace	Visual Studio Code Workspace (application/x-code-workspace, .code-workspace files): one simple emblem that people recognise for this type
+application-x-ica	Citrix ICA settings file (application/x-ica, .ica files): one simple emblem that people recognise for this type
+application-x-librepcb-file	LibrePCB File (application/x-librepcb-file, .lp files): one simple emblem that people recognise for this type
+application-x-librepcb-project	LibrePCB Project (application/x-librepcb-project, .lpp files): one simple emblem that people recognise for this type
+application-x-mswinurl	Internet shortcut (application/x-mswinurl, .url files): one simple emblem that people recognise for this type
+application-x-pkcs12	PKCS#12 Personal Key and Certificates (application/x-pkcs12, .p12 files): one simple emblem that people recognise for this type
+audio-mp4	MPEG-4 audio (audio/mp4, .m4a files): one simple emblem that people recognise for this type
+font-woff2	WOFF2 font (font/woff2, .woff2 files): one simple emblem that people recognise for this type

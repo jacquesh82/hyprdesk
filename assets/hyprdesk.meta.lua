@@ -72,6 +72,8 @@
 ---@field icon_double_click? boolean
 ---@field keyboard_access? boolean # accès clavier complet : Tab atteint chaque commande des Réglages (défaut : true ; keys.keyboard_access, CTRL + F1, le bascule)
 ---@field icon_theme? string
+---@field icon_pack? boolean # pack SmartUI des fichiers et des emplacements, livré avec hyprdesk (défaut : true)
+---@field icon_pack_accent? string # couleur du pack (#rrggbb) ; absente : l'accent du thème
 ---@field font? string # "Mindlog" par défaut (embarquée), ou une famille installée
 ---@field font_size? number
 ---@field advanced_settings? boolean Écran Réglages : tous les détails (sinon l'essentiel)

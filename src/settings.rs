@@ -328,6 +328,9 @@ pub struct Settings {
     pub idle_lid_ac: Option<crate::config::LidAction>,
     pub idle_lid_docked: Option<crate::config::LidAction>,
     pub icon_theme: Option<String>,
+    /// Pack d'icônes SmartUI des fichiers (MLG-519) et sa couleur propre.
+    pub icon_pack: Option<bool>,
+    pub icon_pack_accent: Option<Rgba>,
     pub font: Option<String>,
     pub font_size: Option<f32>,
     pub icon_size: Option<u16>,
@@ -635,6 +638,12 @@ impl Settings {
             apps_unified: has("apps_unified").then_some(g.apps_launcher.unified),
             icon_theme: if has("icon_theme") {
                 g.icon_theme.clone()
+            } else {
+                None
+            },
+            icon_pack: has("icon_pack").then_some(g.icon_pack),
+            icon_pack_accent: if has("icon_pack_accent") {
+                g.icon_pack_accent
             } else {
                 None
             },
@@ -1097,6 +1106,12 @@ impl Settings {
             && free("icon_theme")
         {
             g.icon_theme = Some(t.clone());
+        }
+        set!(icon_pack, "icon_pack", g.icon_pack);
+        if let Some(c) = self.icon_pack_accent
+            && free("icon_pack_accent")
+        {
+            g.icon_pack_accent = Some(c);
         }
         // Retirer le réglage rend la main à Hyprland : pas de valeur par défaut à garder.
         if free("workspaces") {
@@ -1758,6 +1773,12 @@ impl Settings {
         }
         if let Some(v) = &self.icon_theme {
             cfg.push(format!("icon_theme = {}", q(v)));
+        }
+        if let Some(v) = self.icon_pack {
+            cfg.push(format!("icon_pack = {v}"));
+        }
+        if let Some(c) = self.icon_pack_accent {
+            cfg.push(format!("icon_pack_accent = {}", q(&hex(c))));
         }
         if let Some(v) = &self.font {
             cfg.push(format!("font = {}", q(v)));
@@ -3575,7 +3596,7 @@ fn section_of(key: &str) -> usize {
     } else {
         match k {
             "theme" | "background" | "font" | "font_size" | "font_rendering" | "icon_theme"
-            | "app_themes" | "screen_colors" | "language" => 1,
+            | "icon_pack" | "icon_pack_accent" | "app_themes" | "screen_colors" | "language" => 1,
             "keys" | "suspend_binds" => 2,
             "fx" | "hypr" | "layout" | "layout_workspaces" | "dwindle" | "master" | "scrolling"
             | "hyprbars" | "hyprbars_path" => 4,

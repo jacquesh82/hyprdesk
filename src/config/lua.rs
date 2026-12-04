@@ -773,6 +773,8 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "tour_seen",
             "app_themes",
             "icon_theme",
+            "icon_pack",
+            "icon_pack_accent",
             "font",
             "font_size",
             "font_rendering",
@@ -1362,6 +1364,12 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
     }
     if let Some(v) = opt_string(t, "icon_theme", CTX)? {
         g.icon_theme = Some(v);
+    }
+    if let Some(v) = opt_bool(t, "icon_pack", CTX)? {
+        g.icon_pack = v;
+    }
+    if let Some(c) = opt_color(t, "icon_pack_accent", CTX)? {
+        g.icon_pack_accent = Some(c);
     }
     if let Some(v) = opt_string(t, "font", CTX)? {
         g.font = Some(v);
