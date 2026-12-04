@@ -99,10 +99,34 @@ release_verify() {
     fi
 }
 
+# Les fichiers du paquet déjà présents sans propriétaire : les copies qu'une
+# installation depuis les sources pose elle-même (pile PAM du verrouillage,
+# session « hyprdesk », install_nightly_build.sh) ou qu'un installeur de
+# miroir a laissées. pacman les refuse (« exists in filesystem ») et
+# l'installation du paquet échoue ; ce sont les nôtres, le paquet les reprend.
+# dpkg et rpm remplacent déjà un fichier sans propriétaire.
+release_pacman_orphans() {
+    local file="$1" p
+    { tar -tf "$file" 2>/dev/null || bsdtar -tf "$file" 2>/dev/null; } \
+        | grep -v -e '/$' -e '^\.' \
+        | while IFS= read -r p; do
+            [[ -e "/$p" || -L "/$p" ]] || continue
+            pacman -Qoq "/$p" >/dev/null 2>&1 || echo "/$p"
+        done
+}
+
 release_pkg_install() {
     local file="$1" pm="$2"
     case "$pm" in
-        pacman) hyprdesk_root pacman -U --noconfirm "$file" ;;
+        # --overwrite sur ces chemins seulement. Un fichier de backup= (la
+        # pile PAM) n'est pas écrasé pour autant : pacman garde la copie en
+        # place et pose la sienne en .pacnew si elles diffèrent.
+        pacman) local -a over=() ; local p
+                while IFS= read -r p; do
+                    over+=(--overwrite "$p")
+                    echo "repris par le paquet (fichier sans propriétaire) : $p"
+                done < <(release_pacman_orphans "$file")
+                hyprdesk_root pacman -U --noconfirm "${over[@]}" "$file" ;;
         apt-get) hyprdesk_root apt-get install -y -q "$file" ;;
         dnf) hyprdesk_root dnf install -y "$file" ;;
         # Paquet rpm non signé (pas de clé de signature nfpm) : zypper le
