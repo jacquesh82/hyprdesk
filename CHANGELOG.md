@@ -55,6 +55,14 @@ and this project adheres to
   icon as it arrives, and the section names the theme SmartUI keeps
   (“HyprDesk SmartUI”, `~/.local/share/icons/hyprdesk-smartui`), which is
   not in the list because the SmartUI option lays it over the chosen one.
+  The pack now shares the look of the SmartUI application icons: three of
+  them are sent with each request as rendering examples, folders take a
+  saturated gradient of the accent like an application icon background,
+  and each file type is a white sheet carrying a small application-style
+  badge in the customary hue of the type (Python blue and yellow, PDF red,
+  spreadsheet green…). The Icons section lays out the lookup order:
+  1. HyprDesk SmartUI (applications and pack, when the option is on),
+  2. the base theme (system or chosen, with the import buttons), 3. hicolor.
 - **Import an icon theme** — the same Icons section chooses the icon theme
   and imports a FreeDesktop.org icon theme from an archive (`.tar.gz`,
   `.tar.xz`, `.tar.zst`, `.zip`…) or a folder into `~/.local/share/icons`;

@@ -268,24 +268,72 @@ pub fn status(preview: usize) -> (usize, usize, Vec<PathBuf>) {
     (done, items.len(), drawn.into_iter().take(preview).collect())
 }
 
-/// Forme commune d'un contexte.
+/// Forme commune d'un contexte : la silhouette freedesktop (dossier,
+/// feuille), rendue comme les icônes d'applications SmartUI.
 fn shape(context: Context) -> &'static str {
     match context {
         Context::MimeTypes => {
-            "- A portrait sheet of paper seen from the front, centred, about 76% of the canvas \
-             height and 60% of its width, softly rounded corners, the top-right corner folded \
-             down. Every file type icon of the theme uses this exact same sheet.\n\
-             - The emblem of the file type sits on the lower two thirds of the sheet: one bold, \
-             simple symbol, readable at 32 px."
+            "- A portrait sheet of white paper seen from the front, centred, about 80% of the \
+             canvas height and 62% of its width, softly rounded corners, the top-right corner \
+             folded down, a very subtle light grey gradient. Every file type icon of the theme \
+             uses this exact same sheet.\n\
+             - On its lower two thirds, centred, a rounded square badge about 58% of the sheet \
+             width, corner radius about 22% of its side, drawn exactly like one of the theme's \
+             application icons: its smooth, saturated gradient background (top lighter, bottom \
+             more saturated) in the customary hue of the file type (for example Python blue and \
+             yellow, Rust orange, PDF red, audio orange, video purple, image teal, archive \
+             brown, spreadsheet green, presentation orange, web blue), or the accent colour for a \
+             generic type; and one white glyph on it, drawn like the glyphs of the application \
+             icons, readable at 32 px. Only the badge colours and its glyph change from one \
+             file type to another."
         }
         Context::Places => {
-            "- A folder seen from the front, centred, about 84% of the canvas width and 66% of \
-             its height, with a tab on its top-left and softly rounded corners. Every place \
-             icon of the theme uses this exact same folder.\n\
-             - The emblem of the place, if any, sits on the front of the folder, lighter than \
-             the folder, simple and bold, readable at 32 px."
+            "- A folder seen from the front, centred, about 86% of the canvas width and 70% of \
+             its height, a tab on its top-left, softly rounded corners. Every place icon of the \
+             theme uses this exact same folder.\n\
+             - The folder is filled like the background of the theme's application icons: a \
+             smooth, saturated gradient of the accent colour (top lighter, bottom more \
+             saturated), never pastel; the back panel and tab a little darker than the front.\n\
+             - The emblem of the place, if any, sits centred on the front of the folder, drawn \
+             like the glyphs of the application icons: white, bold, flat or semi-flat, softly \
+             rounded terminals, readable at 32 px."
         }
     }
+}
+
+/// Icônes d'applications déjà redessinées par SmartUI, jointes à la demande
+/// comme exemples de rendu : trois, prises à intervalles réguliers dans
+/// l'ordre des noms (le même choix d'un lot à l'autre), sans les fenêtres
+/// d'essai et les applications web.
+pub fn app_references() -> Vec<String> {
+    let dir = crate::smartui::theme_dir().join("scalable/apps");
+    let Ok(read) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let skip = [
+        "test", "essai", "tmp", "bench", "cmp", "demo", "check", "__", "dialog",
+    ];
+    let mut files: Vec<PathBuf> = read
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "svg"))
+        .filter(|p| {
+            let name = p.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+            !skip.iter().any(|s| name.contains(s))
+        })
+        .filter(|p| std::fs::metadata(p).is_ok_and(|m| (400..=8 * 1024).contains(&m.len())))
+        .collect();
+    files.sort();
+    let n = files.len();
+    let picks: Vec<usize> = match n {
+        0 => Vec::new(),
+        1..=3 => (0..n).collect(),
+        _ => vec![n / 6, n / 2, n * 5 / 6],
+    };
+    picks
+        .into_iter()
+        .filter_map(|i| std::fs::read_to_string(&files[i]).ok())
+        .collect()
 }
 
 /// Icônes demandées en une fois : un seul appel au fournisseur (et un seul
@@ -302,7 +350,7 @@ pub fn request(
     item: &Item,
     reference: Option<&str>,
 ) -> crate::ai_services::Request {
-    request_many(style, accent, std::slice::from_ref(item), reference)
+    request_many(style, accent, std::slice::from_ref(item), reference, &[])
 }
 
 /// Demande au modèle pour plusieurs icônes d'un même contexte : une réponse,
@@ -312,6 +360,7 @@ pub fn request_many(
     accent: &str,
     items: &[Item],
     reference: Option<&str>,
+    apps: &[String],
 ) -> crate::ai_services::Request {
     let style = if style.trim().is_empty() {
         crate::smartui::DEFAULT_STYLE
@@ -331,6 +380,19 @@ pub fn request_many(
             )
         })
         .unwrap_or_default();
+    let apps = if apps.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\nApplication icons of the theme, as rendering examples: match their \
+             gradients, saturation, depth and the drawing of their glyphs; do not copy their \
+             symbols.\n{}",
+            apps.iter()
+                .map(|svg| format!("```svg\n{}\n```", svg.trim()))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    };
     let (task, answer, system) = match items {
         [item] => (
             format!(
@@ -368,20 +430,20 @@ pub fn request_many(
         ),
         prompt: format!(
             "{task}\n\n\
-             Visual language: the style of the theme's application icons below. Keep its \
-             palette, rendering and mood, but ignore its shape rules (square canvas filled \
-             edge to edge, system mask): they are for application icons only.\n\
+             Visual language: exactly that of the theme's application icons, whose style \
+             follows. These icons belong to the same family: same gradients, saturation, \
+             depth and glyph drawing. Only the application icons' shape rules (square canvas \
+             filled edge to edge, system mask) do not apply: the shape is given below.\n\
              {style}\n\n\
              Shape:\n{shape}\n\
-             - Main colour: {accent} and harmonious tints of it; an emblem may keep its \
-             customary colour.\n\
+             - Accent colour of the theme: {accent}.\n\
              - Transparent background around the shape.\n\n\
              Requirements:\n\
              - Root element <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" \
              width=\"256\" height=\"256\">.\n\
              - Vector shapes and gradients only: no <text> (draw letters as paths, or prefer \
              a symbol), no <image>, no external reference, no script, no CSS @import.\n\
-             - {answer}{reference}",
+             - {answer}{reference}{apps}",
             shape = shape(context),
         ),
         attachment: None,
@@ -487,6 +549,7 @@ fn draw(
         &accent,
         items,
         reference.as_deref(),
+        &app_references(),
     );
     let reply = crate::ai_services::ask(cfg, "smartui", &req)?;
     let svgs = if let [_] = items {
@@ -682,7 +745,9 @@ mod tests {
                 what: format!("{n} source"),
             })
             .collect();
-        let r = request_many("", "#e06c9f", &items, Some("<svg>feuille</svg>"));
+        let apps = vec!["<svg>appli</svg>".to_string()];
+        let r = request_many("", "#e06c9f", &items, Some("<svg>feuille</svg>"), &apps);
+        assert!(r.prompt.contains("rendering examples") && r.prompt.contains("appli"));
         assert!(r.prompt.contains("these 2 freedesktop icons"));
         assert!(r.prompt.contains("- \"text-rust\": text-rust source"));
         assert!(r.prompt.contains("\"ICON <name>\""));
@@ -723,7 +788,7 @@ mod tests {
         };
         let r = request("", "#e06c9f", &item, None);
         assert!(r.prompt.contains("\"text-x-python3\"") && r.prompt.contains("#e06c9f"));
-        assert!(r.prompt.contains("sheet of paper") && r.prompt.contains("ignore its shape rules"));
+        assert!(r.prompt.contains("sheet of white paper") && r.prompt.contains("same family"));
         assert!(!r.prompt.contains("Reference:"));
         let r = request("", "#e06c9f", &item, Some("<svg>feuille</svg>"));
         assert!(

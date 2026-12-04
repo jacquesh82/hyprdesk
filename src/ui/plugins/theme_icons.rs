@@ -229,18 +229,6 @@ impl App {
             .align_y(Alignment::Center),
         ]
         .spacing(8);
-        // Le thème que SmartUI tient : nommé, puisqu'il n'est pas dans la liste.
-        let home = std::env::var("HOME").unwrap_or_default();
-        let dir = crate::smartui::theme_dir().display().to_string();
-        let dir = match dir.strip_prefix(&home) {
-            Some(rest) if !home.is_empty() => format!("~{rest}"),
-            _ => dir,
-        };
-        pack = pack.push(small(crate::tr!(
-            "Thème « HyprDesk SmartUI » ({d}) : les icônes d'applications redessinées et ce \
-             pack, posés par-dessus le thème choisi quand l'option SmartUI est active.",
-            d = dir
-        )));
         if let Some(line) = &st.job {
             pack = pack.push(small(if line.is_empty() {
                 crate::i18n::tr("Préparation…").to_string()
@@ -269,14 +257,7 @@ impl App {
         if !g.launcher.smartui {
             pack = pack.push(
                 row![
-                    small(
-                        crate::i18n::tr(
-                            "Les icônes SmartUI (applications et pack) ne s'affichent que si \
-                             l'option est active."
-                        )
-                        .to_string()
-                    )
-                    .width(Length::Fill),
+                    iced::widget::Space::new().width(Length::Fill),
                     self.focusable(
                         self.toggle(false)
                             .label(crate::i18n::tr("Utiliser les icônes SmartUI"))
@@ -289,19 +270,82 @@ impl App {
             );
         }
 
+        // Les trois étages de la recherche d'une icône, dans leur ordre : le
+        // thème SmartUI (absent de la liste : l'option le pose par-dessus),
+        // le thème de base, hicolor.
+        let home = std::env::var("HOME").unwrap_or_default();
+        let dir = crate::smartui::theme_dir().display().to_string();
+        let dir = match dir.strip_prefix(&home) {
+            Some(rest) if !home.is_empty() => format!("~{rest}"),
+            _ => dir,
+        };
+        let base = g
+            .icon_theme
+            .clone()
+            .or_else(|| st.system.clone())
+            .unwrap_or_else(|| "hicolor".into());
+        let step = |n: u8, title: String, note: String| {
+            column![
+                text(format!("{n}. {title}"))
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Semibold,
+                        ..font
+                    })
+                    .size(crate::ui::tokens::ts(13.0)),
+                small(note),
+            ]
+            .spacing(2)
+        };
+        let indent = |e: Element<'static, UiMsg>| -> Element<'static, UiMsg> {
+            iced::widget::container(e)
+                .padding(iced::Padding {
+                    left: 18.0,
+                    ..iced::Padding::ZERO
+                })
+                .into()
+        };
         let mut out = column![
             self.section("Icônes"),
             small(
                 crate::i18n::tr(
-                    "Thèmes au format FreeDesktop.org Icon Theme. Le pack SmartUI dessine les \
-                     icônes des types de fichiers et des emplacements dans le style SmartUI ; \
-                     ce qu'il ne dessine pas vient du thème choisi ici."
+                    "Une icône est cherchée de thème en thème, dans cet ordre : le premier qui \
+                     l'a gagne. Tous suivent le format FreeDesktop.org Icon Theme."
                 )
                 .to_string()
             ),
-            chooser,
-            import,
-            pack,
+            step(
+                1,
+                crate::i18n::tr("HyprDesk SmartUI").to_string(),
+                if g.launcher.smartui {
+                    crate::tr!(
+                        "Les icônes dessinées par SmartUI : applications (IA → SmartUI design) \
+                         et ce pack de fichiers et d'emplacements. Dossier {d}.",
+                        d = dir
+                    )
+                } else {
+                    crate::tr!(
+                        "Inactif : l'option SmartUI est coupée. Les icônes dessinées restent \
+                         dans {d}.",
+                        d = dir
+                    )
+                }
+            ),
+            indent(pack.into()),
+            step(
+                2,
+                crate::tr!("Thème de base : {t}", t = base.as_str()),
+                crate::i18n::tr(
+                    "Tout ce que SmartUI n'a pas dessiné. Le thème du système, sinon un thème \
+                     installé ou importé."
+                )
+                .to_string()
+            ),
+            indent(column![chooser, import].spacing(10).into()),
+            step(
+                3,
+                "hicolor".to_string(),
+                crate::i18n::tr("Le dernier recours commun à toutes les applications.").to_string()
+            ),
         ]
         .spacing(10);
         // Compte rendu du dernier import ou du dernier dessin du pack.
