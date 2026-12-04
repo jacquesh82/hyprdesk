@@ -1561,9 +1561,9 @@ impl App {
                 },
             ));
         }
-        // Accent du thème changé : le pack d'icônes SmartUI le suit
+        // Accent du thème changé (ou démarrage) : le pack d'icônes SmartUI le suit
         // (recolorisé sur place, sans le fournisseur IA).
-        if !self.preview && o.theme.accent != n.theme.accent {
+        if !self.preview && (o.theme.accent != n.theme.accent || self.icons_gen == 0) {
             let accent = crate::settings::hex(n.theme.accent);
             tasks.push(Task::perform(
                 async move {

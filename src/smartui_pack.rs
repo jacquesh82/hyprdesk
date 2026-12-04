@@ -552,6 +552,32 @@ pub fn recolor(svg: &str, from: &str, to: &str) -> String {
     out
 }
 
+/// Accent d'une icône dessinée : la couleur la plus saturée (assez
+/// colorée), à égalité la plus proche d'une clarté moyenne.
+fn infer_accent(svg: &str) -> Option<String> {
+    let mut best: Option<(f32, f32, String)> = None;
+    let mut rest = svg;
+    while let Some(i) = rest.find('#') {
+        let tail = &rest[i + 1..];
+        let len = tail.chars().take_while(char::is_ascii_hexdigit).count();
+        if len == 6 {
+            let token = format!("#{}", &tail[..6]).to_ascii_lowercase();
+            if let Some((_, sat, l)) = hsl(&token)
+                && sat >= 0.3
+            {
+                let gap = (l - 0.6).abs();
+                if best.as_ref().is_none_or(|(bs, bg, _)| {
+                    sat > *bs + 0.01 || ((sat - bs).abs() <= 0.01 && gap < *bg)
+                }) {
+                    best = Some((sat, gap, token));
+                }
+            }
+        }
+        rest = &tail[len..];
+    }
+    best.map(|(_, _, hex)| hex)
+}
+
 /// Aligne le pack sur l'accent du thème : les icônes dessinées sous un autre
 /// accent sont recolorisées sur place (sans le fournisseur IA). Rend `true`
 /// si des icônes ont changé. Un pack sans accent noté est pris pour dessiné
@@ -568,8 +594,22 @@ pub fn sync_accent(accent: &str) -> Result<bool, String> {
         }
         std::fs::write(&file, format!("{accent}\n")).map_err(|e| e.to_string())
     };
-    let Some(old) = old.filter(|o| *o != accent) else {
-        if !file.is_file() && crate::smartui::theme_dir().is_dir() {
+    // Sans accent noté (pack dessiné avant cette règle) : celui du dossier
+    // dessiné, la couleur la plus saturée de `folder`.
+    let old = old.or_else(|| {
+        let folder =
+            std::fs::read_to_string(crate::smartui::pack_dir("places").join("folder.svg")).ok()?;
+        infer_accent(&folder)
+    });
+    let same = |o: &String| {
+        *o == accent
+            || matches!((hsl(o), hsl(&accent)), (Some(a), Some(b)) if {
+                let d = (a.0 - b.0).rem_euclid(360.0);
+                d.min(360.0 - d) < 3.0 && (a.1 - b.1).abs() < 0.05 && (a.2 - b.2).abs() < 0.05
+            })
+    };
+    let Some(old) = old.filter(|o| !same(o)) else {
+        if crate::smartui::theme_dir().is_dir() {
             save()?;
         }
         return Ok(false);
@@ -1160,6 +1200,18 @@ mod tests {
             recolor(svg, "#808080", "#4caf50"),
             svg,
             "ancien accent gris : rien"
+        );
+    }
+
+    #[test]
+    fn accent_deduit_du_dossier() {
+        let folder = r##"<stop stop-color="#f06aaa"/><stop stop-color="#d94d93"/><stop stop-color="#ffa0cf"/><stop stop-color="#ff76b9"/><path fill="#ffffff"/>"##;
+        let a = infer_accent(folder).unwrap();
+        let (h, s, _) = hsl(&a).unwrap();
+        assert!((h - 330.0).abs() < 4.0 && s > 0.9, "rose : {a}");
+        assert!(
+            infer_accent("<path fill=\"#808080\"/>").is_none(),
+            "gris seul : rien"
         );
     }
 
