@@ -31,6 +31,8 @@ pub struct State {
     pub job: Option<String>,
     pub report: Option<Result<String, String>>,
     pub importing: bool,
+    /// Saisie de « Ajouter un type » (extensions séparées par des virgules).
+    pub add: String,
 }
 
 #[derive(Debug, Clone)]
@@ -49,6 +51,11 @@ pub enum Msg {
     SmartUi(bool),
     /// Dessine le pack : les icônes manquantes, ou toutes.
     Draw(bool),
+    /// Ajoute au pack les types des fichiers de l'utilisateur, puis dessine.
+    Complete,
+    AddInput(String),
+    /// Ajoute au pack les types saisis, puis dessine.
+    AddTypes,
     Line(String),
     Drawn(Result<String, String>),
     Import(bool),
@@ -84,8 +91,9 @@ pub fn load() -> Task<UiMsg> {
     )
 }
 
-/// `hyprdesk smartui pack [--force]`, sa sortie ligne à ligne.
-fn draw(config: PathBuf, force: bool) -> Task<UiMsg> {
+/// `hyprdesk smartui pack [--force | --discover | --add <types>]`, sa sortie
+/// ligne à ligne.
+fn draw(config: PathBuf, args: Vec<String>) -> Task<UiMsg> {
     let (tx, rx) = iced::futures::channel::mpsc::unbounded::<Msg>();
     std::thread::spawn(move || {
         let result = (|| -> Result<String, String> {
@@ -97,9 +105,7 @@ fn draw(config: PathBuf, force: bool) -> Task<UiMsg> {
                 .args(["smartui", "pack"])
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped());
-            if force {
-                cmd.arg("--force");
-            }
+            cmd.args(&args);
             let mut child = cmd.spawn().map_err(|e| e.to_string())?;
             let mut last = String::new();
             if let Some(out) = child.stdout.take() {
@@ -227,6 +233,41 @@ impl App {
             ]
             .spacing(10)
             .align_y(Alignment::Center),
+            // Compléter le pack : les types des fichiers de l'utilisateur, ou
+            // ceux qu'il saisit ; gardés, puis dessinés.
+            row![
+                action(
+                    "Compléter avec mes fichiers",
+                    (!running).then_some(Msg::Complete),
+                    false
+                ),
+                self.focusable(
+                    iced::widget::text_input(
+                        crate::i18n::tr("Ajouter un type : .iso, .blend…"),
+                        &st.add
+                    )
+                    .font(font)
+                    .size(crate::ui::tokens::ts(13.0))
+                    .padding(6)
+                    .width(260)
+                    .on_input(|v| wrap(Msg::AddInput(v)))
+                    .on_submit_maybe((!running).then(|| wrap(Msg::AddTypes)))
+                ),
+                action(
+                    "Ajouter",
+                    (!running && !st.add.trim().is_empty()).then_some(Msg::AddTypes),
+                    false
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            small(
+                crate::i18n::tr(
+                    "Compléter : cherche dans votre dossier personnel les types de fichiers que \
+                     le pack ne dessine pas encore, les ajoute au pack et les dessine."
+                )
+                .to_string()
+            ),
         ]
         .spacing(8);
         if let Some(line) = &st.job {
@@ -234,7 +275,12 @@ impl App {
                 crate::i18n::tr("Préparation…").to_string()
             } else {
                 // « 12/77 folder-music » : le compte, puis la dernière écrite.
-                let line = match line.split_once(' ') {
+                let progress = line.split_once(' ').filter(|(count, _)| {
+                    count.split_once('/').is_some_and(|(a, b)| {
+                        a.parse::<usize>().is_ok() && b.parse::<usize>().is_ok()
+                    })
+                });
+                let line = match progress {
                     Some((count, name)) => {
                         crate::tr!("{c} dessinées, dernière : {n}", c = count, n = name)
                     }
@@ -393,7 +439,34 @@ impl App {
                 }
                 st.job = Some(String::new());
                 st.report = None;
-                draw(self.config_path.clone(), force)
+                let args = if force {
+                    vec!["--force".into()]
+                } else {
+                    Vec::new()
+                };
+                draw(self.config_path.clone(), args)
+            }
+            Msg::Complete => {
+                if st.job.is_some() {
+                    return Task::none();
+                }
+                st.job = Some(String::new());
+                st.report = None;
+                draw(self.config_path.clone(), vec!["--discover".into()])
+            }
+            Msg::AddInput(v) => {
+                st.add = v;
+                Task::none()
+            }
+            Msg::AddTypes => {
+                let types = st.add.trim().to_string();
+                if st.job.is_some() || types.is_empty() {
+                    return Task::none();
+                }
+                st.add.clear();
+                st.job = Some(String::new());
+                st.report = None;
+                draw(self.config_path.clone(), vec!["--add".into(), types])
             }
             Msg::Line(line) => {
                 st.job = Some(line);

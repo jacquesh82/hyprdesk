@@ -1413,6 +1413,51 @@ fn main() -> ExitCode {
                 }
                 return ExitCode::SUCCESS;
             }
+            // `--discover` : les types des fichiers de l'utilisateur que le pack
+            // n'a pas encore ; `--add iso,blend` : ces types. Ajoutés au pack
+            // (gardés), puis dessinés avec les autres manquantes.
+            let mut added = Vec::new();
+            if args.iter().any(|a| a == "--discover")
+                && let Some(home) = std::env::var_os("HOME")
+            {
+                added.extend(hyprdesk::smartui_pack::discover(std::path::Path::new(
+                    &home,
+                )));
+            }
+            if let Some(list) = args
+                .iter()
+                .position(|a| a == "--add")
+                .and_then(|i| args.get(i + 1))
+            {
+                for input in list.split(',') {
+                    match hyprdesk::smartui_pack::item_for_input(input) {
+                        Some(item) => added.push(item),
+                        None => {
+                            eprintln!("{}", hyprdesk::tr!("type inconnu : {t}", t = input.trim()))
+                        }
+                    }
+                }
+            }
+            if args.iter().any(|a| a == "--discover" || a == "--add") {
+                match hyprdesk::smartui_pack::add_extras(added) {
+                    Ok(new) => println!(
+                        "{}",
+                        hyprdesk::tr!(
+                            "{n} type(s) ajouté(s) au pack : {l}",
+                            n = new.len(),
+                            l = new
+                                .iter()
+                                .map(|i| i.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    ),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
             let force = args.iter().any(|a| a == "--force");
             // `--only a,b` : ces icônes seules, redessinées.
             let only: Vec<String> = args

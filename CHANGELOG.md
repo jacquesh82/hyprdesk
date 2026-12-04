@@ -63,6 +63,13 @@ and this project adheres to
   spreadsheet green…). The Icons section lays out the lookup order:
   1. HyprDesk SmartUI (applications and pack, when the option is on),
   2. the base theme (system or chosen, with the import buttons), 3. hicolor.
+  The pack can be completed beyond its 77 icons: « Complete from my files »
+  looks in the home folder (four levels, no hidden or build folders) for
+  the file types the pack does not draw yet, up to the 60 most frequent,
+  adds them and draws them; « Add a type » takes extensions (`.iso, blend`).
+  Added types are kept with the theme (`pack-extra.tsv`), so « Draw the
+  missing icons » and « Redraw all » include them. From a terminal:
+  `hyprdesk smartui pack --discover` and `--add iso,blend`.
 - **Import an icon theme** — the same Icons section chooses the icon theme
   and imports a FreeDesktop.org icon theme from an archive (`.tar.gz`,
   `.tar.xz`, `.tar.zst`, `.zip`…) or a folder into `~/.local/share/icons`;

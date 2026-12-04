@@ -251,7 +251,192 @@ pub fn items() -> Vec<Item> {
             push(Context::MimeTypes, &name, what);
         }
     }
+    for item in extras() {
+        push(item.context, &item.name, &item.what);
+    }
     out
+}
+
+/// Types ajoutés au pack (« Compléter avec mes fichiers », « Ajouter un
+/// type »), rangés avec le thème : une ligne `nom<TAB>description`.
+fn extras_file() -> PathBuf {
+    crate::smartui::theme_dir().join("pack-extra.tsv")
+}
+
+/// Types ajoutés au pack.
+pub fn extras() -> Vec<Item> {
+    std::fs::read_to_string(extras_file())
+        .map(|s| parse_extras(&s))
+        .unwrap_or_default()
+}
+
+fn parse_extras(src: &str) -> Vec<Item> {
+    src.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(name, _)| hyprdesk_theme_client::desktop::pack_name(name).is_some())
+        .map(|(name, what)| Item {
+            context: Context::MimeTypes,
+            name: name.to_string(),
+            what: what.trim().to_string(),
+        })
+        .collect()
+}
+
+/// Ajoute des types au pack (ceux qu'il a déjà sont écartés) ; rend ceux
+/// qui sont vraiment nouveaux.
+pub fn add_extras(new: Vec<Item>) -> Result<Vec<Item>, String> {
+    let known: Vec<String> = items().into_iter().map(|i| i.name).collect();
+    let mut added: Vec<Item> = Vec::new();
+    for item in new {
+        if !known.contains(&item.name) && !added.iter().any(|a| a.name == item.name) {
+            added.push(item);
+        }
+    }
+    if added.is_empty() {
+        return Ok(added);
+    }
+    let file = extras_file();
+    let mut all = std::fs::read_to_string(&file).unwrap_or_default();
+    if !all.is_empty() && !all.ends_with('\n') {
+        all.push('\n');
+    }
+    for item in &added {
+        all.push_str(&format!(
+            "{}\t{}\n",
+            item.name,
+            item.what.replace(['\t', '\n'], " ")
+        ));
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&file, all).map_err(|e| e.to_string())?;
+    Ok(added)
+}
+
+/// Libellé anglais d'un type MIME (`<comment>` de shared-mime-info).
+fn mime_comment(mime: &str) -> Option<String> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(h) = std::env::var_os("XDG_DATA_HOME") {
+        dirs.push(PathBuf::from(h));
+    } else if let Some(h) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(h).join(".local/share"));
+    }
+    let sys =
+        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    dirs.extend(sys.split(':').filter(|d| !d.is_empty()).map(PathBuf::from));
+    dirs.iter().find_map(|d| {
+        let xml = std::fs::read_to_string(d.join("mime").join(format!("{mime}.xml"))).ok()?;
+        let start = xml.find("<comment>")? + "<comment>".len();
+        let end = xml[start..].find("</comment>")? + start;
+        Some(xml[start..end].trim().to_string()).filter(|c| !c.is_empty())
+    })
+}
+
+/// Le type d'un fichier, prêt pour le pack : le nom d'icône du type exact
+/// et ce qu'elle montre. `None` sans type connu ou pour un type générique.
+pub fn item_for(file: &Path) -> Option<Item> {
+    let mime = hyprdesk_files::icons::mime_type(file)?;
+    let name = hyprdesk_files::icons::names(file, false)
+        .into_iter()
+        .next()?;
+    hyprdesk_theme_client::desktop::pack_name(&name)?;
+    // Types de passage, pas de contenu : la règle commune suffit.
+    if ["application-x-trash", "application-x-partial-download"].contains(&name.as_str()) {
+        return None;
+    }
+    let ext = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(", .{e} files"))
+        .unwrap_or_default();
+    let label = mime_comment(mime).unwrap_or_else(|| mime.to_string());
+    Some(Item {
+        context: Context::MimeTypes,
+        name,
+        what: format!(
+            "{label} ({mime}{ext}): one simple emblem that people recognise for this type"
+        ),
+    })
+}
+
+/// Type à ajouter d'après une saisie : extension (`iso`, `.iso`, `*.iso`)
+/// ou nom de fichier (`archive.tar.zst`).
+pub fn item_for_input(input: &str) -> Option<Item> {
+    let input = input.trim().trim_start_matches('*');
+    if input.is_empty() || input.contains('/') {
+        return None;
+    }
+    let name = if input.starts_with('.') {
+        format!("a{input}")
+    } else if input.contains('.') {
+        input.to_string()
+    } else {
+        format!("a.{input}")
+    };
+    item_for(Path::new(&name))
+}
+
+/// Fichiers lus au plus par une recherche des types.
+const DISCOVER_MAX: usize = 60_000;
+/// Types ajoutés au plus par une recherche (les plus fréquents).
+pub const DISCOVER_TYPES: usize = 60;
+
+/// Types des fichiers de l'utilisateur que le pack n'a pas encore, du plus
+/// fréquent au plus rare : le dossier personnel sur quatre niveaux, sans
+/// dossiers cachés ni dossiers de construction.
+pub fn discover(home: &Path) -> Vec<Item> {
+    let known: Vec<String> = items().into_iter().map(|i| i.name).collect();
+    let skip = [
+        "node_modules",
+        "target",
+        "__pycache__",
+        "venv",
+        "build",
+        "dist",
+    ];
+    let mut count: std::collections::HashMap<String, (usize, Item)> = Default::default();
+    let mut stack = vec![(home.to_path_buf(), 0usize)];
+    let mut seen = 0;
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read.filter_map(Result::ok) {
+            seen += 1;
+            if seen > DISCOVER_MAX {
+                stack.clear();
+                break;
+            }
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if depth < 4 && !skip.contains(&name) {
+                    stack.push((entry.path(), depth + 1));
+                }
+            } else if kind.is_file()
+                && let Some(item) = item_for(&entry.path())
+                && !known.contains(&item.name)
+            {
+                count.entry(item.name.clone()).or_insert((0, item)).0 += 1;
+            }
+        }
+    }
+    let mut found: Vec<(usize, Item)> = count.into_values().collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    found
+        .into_iter()
+        .take(DISCOVER_TYPES)
+        .map(|(_, i)| i)
+        .collect()
 }
 
 /// Fichier d'une icône du pack.
@@ -777,6 +962,23 @@ mod tests {
                 .iter()
                 .all(Result::is_err)
         );
+    }
+
+    #[test]
+    fn types_ajoutes() {
+        let items = parse_extras(
+            "application-x-cd-image\tISO image (application/x-cd-image, .iso files)\n\
+             ../evil\tx\nsans-tab\n",
+        );
+        assert_eq!(
+            items.len(),
+            1,
+            "nom invalide et ligne sans tabulation écartés"
+        );
+        assert_eq!(items[0].name, "application-x-cd-image");
+        assert_eq!(items[0].context, Context::MimeTypes);
+        assert!(item_for_input("").is_none());
+        assert!(item_for_input("a/b.iso").is_none());
     }
 
     #[test]
