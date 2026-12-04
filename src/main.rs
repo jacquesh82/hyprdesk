@@ -1421,8 +1421,13 @@ fn main() -> ExitCode {
                 .and_then(|i| args.get(i + 1))
                 .map(|l| l.split(',').map(|n| n.trim().to_string()).collect())
                 .unwrap_or_default();
+            // « 0/77… » au départ, puis « 3/77 folder-music » par icône écrite.
             let mut progress = |i: usize, n: usize, name: &str| {
-                println!("{i}/{n} {name}…");
+                if name.is_empty() {
+                    println!("{i}/{n}…");
+                } else {
+                    println!("{i}/{n} {name}");
+                }
             };
             match hyprdesk::smartui_pack::run(&config_path, force, &only, &mut progress) {
                 Ok((done, errors)) => {
@@ -1462,8 +1467,13 @@ fn main() -> ExitCode {
                 );
                 return ExitCode::FAILURE;
             };
+            // « 0/77… » au départ, puis « 3/77 folder-music » par icône écrite.
             let mut progress = |i: usize, n: usize, name: &str| {
-                println!("{i}/{n} {name}…");
+                if name.is_empty() {
+                    println!("{i}/{n}…");
+                } else {
+                    println!("{i}/{n} {name}");
+                }
             };
             match hyprdesk::panorama::icons::run(&config_path, &kinds, force, &mut progress) {
                 Ok((done, errors)) => {

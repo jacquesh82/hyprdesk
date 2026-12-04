@@ -48,7 +48,13 @@ and this project adheres to
   preview; `hyprdesk smartui pack [--force] [--only <name>,…] [--list]` does
   the same from a terminal. The desktop, the drag ghost, Quick Look and
   HyprFiles use the pack, and XDG folders (Music, Documents, Downloads…)
-  now get their own icon (MLG-519).
+  now get their own icon (MLG-519). The pack is drawn about four times
+  faster: icons are asked four at a time in one request (the reference
+  shape sent once), four requests run together, and an icon missing from a
+  grouped reply is asked again on its own. The preview shows every drawn
+  icon as it arrives, and the section names the theme SmartUI keeps
+  (“HyprDesk SmartUI”, `~/.local/share/icons/hyprdesk-smartui`), which is
+  not in the list because the SmartUI option lays it over the chosen one.
 - **Import an icon theme** — the same Icons section chooses the icon theme
   and imports a FreeDesktop.org icon theme from an archive (`.tar.gz`,
   `.tar.xz`, `.tar.zst`, `.zip`…) or a folder into `~/.local/share/icons`;

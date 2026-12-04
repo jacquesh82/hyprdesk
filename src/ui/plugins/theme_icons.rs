@@ -15,8 +15,8 @@ use iced::{Alignment, Element, Length, Task};
 use super::super::{App, Msg as UiMsg};
 use super::theme;
 
-/// Icônes du pack montrées en aperçu.
-const PREVIEW: usize = 18;
+/// Icônes du pack montrées en aperçu : toutes celles dessinées.
+const PREVIEW: usize = usize::MAX;
 
 /// État de la section, porté par celui du paquet Thème.
 #[derive(Default)]
@@ -229,10 +229,29 @@ impl App {
             .align_y(Alignment::Center),
         ]
         .spacing(8);
+        // Le thème que SmartUI tient : nommé, puisqu'il n'est pas dans la liste.
+        let home = std::env::var("HOME").unwrap_or_default();
+        let dir = crate::smartui::theme_dir().display().to_string();
+        let dir = match dir.strip_prefix(&home) {
+            Some(rest) if !home.is_empty() => format!("~{rest}"),
+            _ => dir,
+        };
+        pack = pack.push(small(crate::tr!(
+            "Thème « HyprDesk SmartUI » ({d}) : les icônes d'applications redessinées et ce \
+             pack, posés par-dessus le thème choisi quand l'option SmartUI est active.",
+            d = dir
+        )));
         if let Some(line) = &st.job {
             pack = pack.push(small(if line.is_empty() {
                 crate::i18n::tr("Préparation…").to_string()
             } else {
+                // « 12/77 folder-music » : le compte, puis la dernière écrite.
+                let line = match line.split_once(' ') {
+                    Some((count, name)) => {
+                        crate::tr!("{c} dessinées, dernière : {n}", c = count, n = name)
+                    }
+                    None => line.clone(),
+                };
                 crate::tr!("Dessin en cours : {l}", l = line.as_str())
             }));
         }

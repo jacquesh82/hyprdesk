@@ -259,7 +259,8 @@ pub fn path(item: &Item) -> PathBuf {
     crate::smartui::pack_dir(item.context.dir()).join(format!("{}.svg", item.name))
 }
 
-/// Icônes dessinées et total du pack, et les premières dessinées (aperçu).
+/// Icônes dessinées et total du pack, et les `preview` premières dessinées
+/// (aperçu).
 pub fn status(preview: usize) -> (usize, usize, Vec<PathBuf>) {
     let items = items();
     let drawn: Vec<PathBuf> = items.iter().map(path).filter(|p| p.is_file()).collect();
@@ -287,6 +288,12 @@ fn shape(context: Context) -> &'static str {
     }
 }
 
+/// Icônes demandées en une fois : un seul appel au fournisseur (et un seul
+/// lancement de LYRA) pour plusieurs icônes, la référence envoyée une fois.
+pub const BATCH: usize = 4;
+/// Demandes menées en même temps.
+pub const WORKERS: usize = 4;
+
 /// Demande au modèle pour une icône du pack. `reference` : le SVG de
 /// l'icône de référence du contexte, déjà dessinée, dont on reprend la forme.
 pub fn request(
@@ -295,11 +302,23 @@ pub fn request(
     item: &Item,
     reference: Option<&str>,
 ) -> crate::ai_services::Request {
+    request_many(style, accent, std::slice::from_ref(item), reference)
+}
+
+/// Demande au modèle pour plusieurs icônes d'un même contexte : une réponse,
+/// un SVG par icône, chacun précédé de la ligne `ICON <nom>`.
+pub fn request_many(
+    style: &str,
+    accent: &str,
+    items: &[Item],
+    reference: Option<&str>,
+) -> crate::ai_services::Request {
     let style = if style.trim().is_empty() {
         crate::smartui::DEFAULT_STYLE
     } else {
         style.trim()
     };
+    let context = items.first().map_or(Context::MimeTypes, |i| i.context);
     let reference = reference
         .filter(|svg| svg.len() <= 64 * 1024)
         .map(|svg| {
@@ -307,19 +326,48 @@ pub fn request(
                 "\n\nReference: the theme's \"{}\" icon, already drawn. Reuse exactly its \
                  shape, proportions, colours, gradients and lighting; change only the \
                  emblem.\n```svg\n{}\n```",
-                item.context.base(),
+                context.base(),
                 svg.trim()
             )
         })
         .unwrap_or_default();
+    let (task, answer, system) = match items {
+        [item] => (
+            format!(
+                "Draw the freedesktop icon \"{}\": {}.",
+                item.name, item.what
+            ),
+            "Answer with the SVG document only: no explanation, no Markdown fence.".to_string(),
+            "You answer with one standalone SVG document and nothing else.",
+        ),
+        _ => (
+            format!(
+                "Draw these {} freedesktop icons of the same theme, all on the same shape:\n{}",
+                items.len(),
+                items
+                    .iter()
+                    .map(|i| format!("- \"{}\": {}", i.name, i.what))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
+            format!(
+                "Answer with the {} SVG documents only, in this order, each one preceded by \
+                 its own line \"ICON <name>\" (for example \"ICON {}\"): no explanation, no \
+                 Markdown fence.",
+                items.len(),
+                items[0].name
+            ),
+            "You answer with standalone SVG documents and nothing else.",
+        ),
+    };
     crate::ai_services::Request {
-        system: "You are an icon designer for a Linux desktop. You draw the file type and \
-                 place icons of a freedesktop icon theme, so that they share one consistent \
-                 visual style with its application icons. You answer with one standalone \
-                 SVG document and nothing else."
-            .into(),
+        system: format!(
+            "You are an icon designer for a Linux desktop. You draw the file type and place \
+             icons of a freedesktop icon theme, so that they share one consistent visual \
+             style with its application icons. {system}"
+        ),
         prompt: format!(
-            "Draw the freedesktop icon \"{name}\": {what}.\n\n\
+            "{task}\n\n\
              Visual language: the style of the theme's application icons below. Keep its \
              palette, rendering and mood, but ignore its shape rules (square canvas filled \
              edge to edge, system mask): they are for application icons only.\n\
@@ -333,57 +381,197 @@ pub fn request(
              width=\"256\" height=\"256\">.\n\
              - Vector shapes and gradients only: no <text> (draw letters as paths, or prefer \
              a symbol), no <image>, no external reference, no script, no CSS @import.\n\
-             - Answer with the SVG document only: no explanation, no Markdown fence.{reference}",
-            name = item.name,
-            what = item.what,
-            shape = shape(item.context),
+             - {answer}{reference}",
+            shape = shape(context),
         ),
         attachment: None,
     }
 }
 
-/// Dessine une icône du pack et l'écrit dans le thème (bloquant : un appel
-/// au fournisseur IA).
-fn draw(cfg: &crate::config::Config, item: &Item) -> Result<PathBuf, String> {
-    let accent = crate::settings::hex(cfg.general.theme.accent);
-    let reference = (item.name != item.context.base())
-        .then(|| {
-            let base = Item {
-                context: item.context,
-                name: item.context.base().into(),
-                what: String::new(),
+/// Nom d'une ligne `ICON <nom>` (tolère gras, titre ou code Markdown).
+fn marker(line: &str) -> Option<&str> {
+    let deco = |c: char| matches!(c, '#' | '*' | '`' | '_' | ':' | '"' | ' ');
+    let line = line.trim().trim_matches(deco);
+    let rest = line
+        .strip_prefix("ICON ")
+        .or_else(|| line.strip_prefix("icon "))?;
+    Some(rest.trim().trim_matches(deco)).filter(|n| !n.is_empty())
+}
+
+/// Découpe la réponse à une demande groupée : le SVG de chaque nom, ou
+/// l'erreur qui l'en prive. Sans aucune ligne `ICON`, les SVG sont pris
+/// dans l'ordre s'il y en a autant que de noms.
+pub fn split_reply(reply: &str, names: &[&str]) -> Vec<Result<String, String>> {
+    // (début de la ligne, fin de la ligne, nom) de chaque marque.
+    let mut marks = Vec::new();
+    let mut at = 0;
+    for line in reply.split_inclusive('\n') {
+        if let Some(name) = marker(line) {
+            marks.push((at, at + line.len(), name));
+        }
+        at += line.len();
+    }
+    if marks.is_empty() {
+        let lower = reply.to_ascii_lowercase();
+        let mut parts = Vec::new();
+        let mut from = 0;
+        while let Some(s) = lower[from..].find("<svg").map(|s| s + from) {
+            let Some(e) = lower[s..].find("</svg>").map(|e| s + e + "</svg>".len()) else {
+                break;
             };
-            std::fs::read_to_string(path(&base)).ok()
+            parts.push(&reply[s..e]);
+            from = e;
+        }
+        if parts.len() == names.len() {
+            return parts.into_iter().map(crate::smartui::extract_svg).collect();
+        }
+    }
+    names
+        .iter()
+        .map(|name| {
+            let i = marks
+                .iter()
+                .position(|(_, _, n)| n == name)
+                .ok_or_else(|| crate::i18n::tr("absente de la réponse").to_string())?;
+            let end = marks.get(i + 1).map_or(reply.len(), |m| m.0);
+            crate::smartui::extract_svg(&reply[marks[i].1..end])
         })
-        .flatten();
-    let req = request(
-        &cfg.general.launcher.smartui_style,
-        &accent,
-        item,
-        reference.as_deref(),
-    );
-    let reply = crate::ai_services::ask(cfg, "smartui", &req)?;
-    let svg = crate::smartui::extract_svg(&reply)?;
+        .collect()
+}
+
+/// Écrit une icône du pack dans le thème (atomique).
+fn write(item: &Item, svg: &str) -> Result<PathBuf, String> {
     let file = path(item);
     let dir = file
         .parent()
         .ok_or_else(|| "pack".to_string())?
         .to_path_buf();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!(".{}.{}", item.name, std::process::id()));
+    let tmp = dir.join(format!(
+        ".{}.{}.{:?}",
+        item.name,
+        std::process::id(),
+        std::thread::current().id()
+    ));
     std::fs::write(&tmp, svg).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &file).map_err(|e| e.to_string())?;
     Ok(file)
 }
 
-/// Ligne de progression : « 3/74 text-x-python3 ».
+/// Dessine un lot d'icônes d'un même contexte (bloquant : un appel au
+/// fournisseur IA). `Err` : la demande elle-même a échoué ; sinon le sort de
+/// chaque icône.
+fn draw(
+    cfg: &crate::config::Config,
+    items: &[Item],
+) -> Result<Vec<Result<PathBuf, String>>, String> {
+    let Some(first) = items.first() else {
+        return Ok(Vec::new());
+    };
+    let accent = crate::settings::hex(cfg.general.theme.accent);
+    let base = first.context.base();
+    let reference = items
+        .iter()
+        .all(|i| i.name != base)
+        .then(|| {
+            std::fs::read_to_string(path(&Item {
+                context: first.context,
+                name: base.into(),
+                what: String::new(),
+            }))
+            .ok()
+        })
+        .flatten();
+    let req = request_many(
+        &cfg.general.launcher.smartui_style,
+        &accent,
+        items,
+        reference.as_deref(),
+    );
+    let reply = crate::ai_services::ask(cfg, "smartui", &req)?;
+    let svgs = if let [_] = items {
+        vec![crate::smartui::extract_svg(&reply)]
+    } else {
+        let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        split_reply(&reply, &names)
+    };
+    Ok(items
+        .iter()
+        .zip(svgs)
+        .map(|(item, svg)| write(item, &svg?))
+        .collect())
+}
+
+/// Ligne de progression : « 3/74 text-x-python3 », une fois l'icône écrite
+/// (« 0/74 » et un nom vide au départ).
 pub type Progress<'a> = &'a mut dyn FnMut(usize, usize, &str);
 
-/// Erreurs d'affilée avant d'abandonner (fournisseur absent, quota…).
+/// Demandes en échec d'affilée avant d'abandonner (fournisseur absent,
+/// quota…).
 const MAX_FAILURES: usize = 3;
 
-/// Dessine les icônes manquantes du pack (toutes avec `force`), les
-/// références d'abord. Rend le nombre d'icônes dessinées et les erreurs.
+/// Sort d'une icône, du fil qui la dessine au fil qui compte.
+enum Event {
+    Drawn(String),
+    Failed(Item, String),
+}
+
+/// Mène `jobs` (des lots) sur `WORKERS` fils ; chaque icône écrite ou
+/// manquée passe par `on_event`. Rend `false` si la série s'est arrêtée
+/// après trop d'échecs d'affilée.
+fn pool(
+    cfg: &crate::config::Config,
+    jobs: Vec<Vec<Item>>,
+    mut on_event: impl FnMut(Event),
+) -> bool {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let queue = std::sync::Mutex::new(std::collections::VecDeque::from(jobs));
+    let failures = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let (tx, rx) = std::sync::mpsc::channel::<Event>();
+    std::thread::scope(|s| {
+        for _ in 0..WORKERS {
+            let tx = tx.clone();
+            let (queue, failures, stop) = (&queue, &failures, &stop);
+            s.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let Some(job) = queue.lock().ok().and_then(|mut q| q.pop_front()) else {
+                        break;
+                    };
+                    match draw(cfg, &job) {
+                        Ok(results) => {
+                            failures.store(0, Ordering::Relaxed);
+                            for (item, r) in job.into_iter().zip(results) {
+                                let _ = tx.send(match r {
+                                    Ok(_) => Event::Drawn(item.name),
+                                    Err(e) => Event::Failed(item, e),
+                                });
+                            }
+                        }
+                        Err(e) => {
+                            if failures.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_FAILURES {
+                                stop.store(true, Ordering::Relaxed);
+                            }
+                            for item in job {
+                                let _ = tx.send(Event::Failed(item, e.clone()));
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        drop(tx);
+        for event in rx {
+            on_event(event);
+        }
+    });
+    !stop.load(Ordering::Relaxed)
+}
+
+/// Dessine les icônes manquantes du pack (toutes avec `force`) : les
+/// références d'abord, puis les autres par lots de `BATCH`, `WORKERS`
+/// demandes à la fois ; une icône absente d'une réponse groupée est
+/// redemandée seule. Rend le nombre d'icônes dessinées et les erreurs.
 pub fn run(
     config_path: &Path,
     force: bool,
@@ -399,23 +587,53 @@ pub fn run(
         .filter(|i| only.is_empty() || only.contains(&i.name))
         .filter(|i| force || !only.is_empty() || !path(i).is_file())
         .collect();
-    let (mut done, mut errors, mut failures) = (0, Vec::new(), 0);
-    for (n, item) in todo.iter().enumerate() {
-        progress(n + 1, todo.len(), &item.name);
-        match draw(&cfg, item) {
-            Ok(_) => {
-                done += 1;
-                failures = 0;
-            }
-            Err(e) => {
-                errors.push(format!("{} : {e}", item.name));
-                failures += 1;
-                if failures >= MAX_FAILURES {
-                    errors.push(crate::i18n::tr("arrêt après trois erreurs d'affilée").into());
-                    break;
-                }
-            }
+    let total = todo.len();
+    let mut done = 0;
+    let mut errors = Vec::new();
+    progress(0, total, "");
+    let (bases, rest): (Vec<Item>, Vec<Item>) =
+        todo.into_iter().partition(|i| i.name == i.context.base());
+    let mut retry = Vec::new();
+    let mut on_event = |event: Event, retry: Option<&mut Vec<Item>>| match event {
+        Event::Drawn(name) => {
+            done += 1;
+            progress(done, total, &name);
         }
+        Event::Failed(item, e) => match retry {
+            Some(retry) => retry.push(item),
+            None => errors.push(format!("{} : {e}", item.name)),
+        },
+    };
+    let mut alive = pool(&cfg, bases.into_iter().map(|i| vec![i]).collect(), |e| {
+        on_event(e, None)
+    });
+    if alive {
+        let mut jobs = Vec::new();
+        for context in [Context::Places, Context::MimeTypes] {
+            let group: Vec<Item> = rest
+                .iter()
+                .filter(|i| i.context == context)
+                .cloned()
+                .collect();
+            jobs.extend(group.chunks(BATCH).map(<[Item]>::to_vec));
+        }
+        alive = pool(&cfg, jobs, |e| on_event(e, Some(&mut retry)));
+    }
+    if alive {
+        alive = pool(&cfg, retry.into_iter().map(|i| vec![i]).collect(), |e| {
+            on_event(e, None)
+        });
+    } else {
+        for item in retry {
+            errors.push(format!(
+                "{} : {}",
+                item.name,
+                crate::i18n::tr("non dessinée")
+            ));
+        }
+    }
+    if !alive {
+        errors.push(crate::i18n::tr("arrêt après trois erreurs d'affilée").into());
     }
     Ok((done, errors))
 }
@@ -451,6 +669,48 @@ mod tests {
             items
                 .iter()
                 .all(|i| hyprdesk_theme_client::desktop::pack_name(&i.name).is_some())
+        );
+    }
+
+    #[test]
+    fn demande_groupee() {
+        let items: Vec<Item> = ["text-x-python", "text-rust"]
+            .iter()
+            .map(|n| Item {
+                context: Context::MimeTypes,
+                name: (*n).into(),
+                what: format!("{n} source"),
+            })
+            .collect();
+        let r = request_many("", "#e06c9f", &items, Some("<svg>feuille</svg>"));
+        assert!(r.prompt.contains("these 2 freedesktop icons"));
+        assert!(r.prompt.contains("- \"text-rust\": text-rust source"));
+        assert!(r.prompt.contains("\"ICON <name>\""));
+        assert!(r.prompt.contains("feuille"), "référence envoyée une fois");
+        assert_eq!(r.prompt.matches("feuille").count(), 1);
+        assert!(r.system.contains("standalone SVG documents"));
+    }
+
+    #[test]
+    fn decoupe_une_reponse_groupee() {
+        let svg = |c: &str| format!("<svg viewBox=\"0 0 256 256\"><path d=\"{c}\"/></svg>");
+        let reply = format!(
+            "Voici :\n**ICON b**\n{}\n\nICON a\n```svg\n{}\n```\n",
+            svg("B"),
+            svg("A")
+        );
+        let r = split_reply(&reply, &["a", "b", "c"]);
+        assert!(r[0].as_ref().unwrap().contains("\"A\""));
+        assert!(r[1].as_ref().unwrap().contains("\"B\""));
+        assert!(r[2].is_err(), "absente de la réponse");
+        // Sans marque : dans l'ordre, s'il y a le compte.
+        let bare = format!("{}\n{}", svg("1"), svg("2"));
+        let r = split_reply(&bare, &["x", "y"]);
+        assert!(r[1].as_ref().unwrap().contains("\"2\""));
+        assert!(
+            split_reply(&bare, &["x", "y", "z"])
+                .iter()
+                .all(Result::is_err)
         );
     }
 

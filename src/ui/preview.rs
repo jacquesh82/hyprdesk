@@ -2299,7 +2299,7 @@ impl Preview {
             if SCENES[self.scene] == "reglages-themes-icones" {
                 self.app.subtabs.insert("theme", "themes");
                 if let Some(p) = self.app.panel.as_mut() {
-                    let (drawn, total, files) = crate::smartui_pack::status(18);
+                    let (drawn, total, files) = crate::smartui_pack::status(usize::MAX);
                     let st = &mut p.theme.icons;
                     st.themes = launch::icon_themes();
                     st.system = hyprdesk_files::icons::system_theme();
