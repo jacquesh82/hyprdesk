@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-04
+
+The desktop and HyprFiles now share their file rules: select several desktop
+icons the HyprFiles way, drag files between the two, copy and paste through
+the system clipboard, and get the same icon for a file everywhere. hyprdesk
+ships the SmartUI icon pack for file types and places, drawn in the SmartUI
+style and coloured with the theme accent or a colour of its own, and can
+import an icon theme from an archive.
+
 ### Added
 
 - **Select several desktop icons, as in HyprFiles** — the desktop only
@@ -34,68 +43,41 @@ and this project adheres to
   HyprFiles does the copy or move itself: same rules, same name-conflict
   dialog, and Undo. A window over the desktop at the release point takes
   nothing. HyprFiles alone, without hyprdesk, is unchanged (MLG-515).
-
-- **SmartUI icon pack for files and places** — Settings → Theme → Themes
-  has an Icons section. The SmartUI pack draws the icons of file types
-  (generic families and common types: Python, Rust, JSON, Markdown, office
-  documents, archives, images, audio, video…) and places (folder, home,
-  XDG folders, trash…) in the SmartUI style, with the theme's accent colour:
-  one sheet for every file type and one folder for every place, only the
-  emblem changes. The icons are saved in the `hyprdesk-smartui` icon theme
-  in the FreeDesktop.org Icon Theme format (`scalable/mimetypes`,
-  `scalable/places`), which inherits the chosen icon theme, else the
-  system (GTK) one. Drawing runs in the background with live progress and a
-  preview; `hyprdesk smartui pack [--force] [--only <name>,…] [--list]` does
-  the same from a terminal. The desktop, the drag ghost, Quick Look and
-  HyprFiles use the pack, and XDG folders (Music, Documents, Downloads…)
-  now get their own icon (MLG-519). The pack is drawn about four times
-  faster: icons are asked four at a time in one request (the reference
-  shape sent once), four requests run together, and an icon missing from a
-  grouped reply is asked again on its own. The preview shows every drawn
-  icon as it arrives, and the section names the theme SmartUI keeps
-  (“HyprDesk SmartUI”, `~/.local/share/icons/hyprdesk-smartui`), which is
-  not in the list because the SmartUI option lays it over the chosen one.
-  The pack now shares the look of the SmartUI application icons: three of
-  them are sent with each request as rendering examples, folders take a
-  saturated gradient of the accent like an application icon background,
-  and each file type is a white sheet carrying a small application-style
-  badge in the customary hue of the type (Python blue and yellow, PDF red,
-  spreadsheet green…). The Icons section lays out the lookup order:
-  1. HyprDesk SmartUI (applications and pack, when the option is on),
-  2. the base theme (system or chosen, with the import buttons), 3. hicolor.
-  The pack can be completed beyond its 77 icons: « Complete from my files »
-  looks in the home folder (four levels, no hidden or build folders) for
-  the file types the pack does not draw yet, up to the 60 most frequent,
-  adds them and draws them; « Add a type » takes extensions (`.iso, blend`).
-  Added types are kept with the theme (`pack-extra.tsv`), so « Draw the
-  missing icons » and « Redraw all » include them. From a terminal:
-  `hyprdesk smartui pack --discover` and `--add iso,blend`.
-  The pack follows the accent colour of the selected theme: when the accent
-  changes, the drawn icons are recoloured in place, without the AI provider
-  (colours of the accent family turn to the new accent, their lightness
-  rescaled so pale paper stays pale; the customary hues of file types, PDF
-  red or Python blue, stay). The Icons section has a « Use SmartUI icons »
-  switch, on or off, next to the HyprDesk SmartUI level. A pack icon now
-  wins over an application icon redrawn under the same name: an old
-  square `application-pdf` tile no longer hides the PDF file icon (also
-  `text-x-generic`, `user-home`, `user-trash`).
-  The pack now ships with hyprdesk: its 137 icons (14 places, 123 file
-  types) are built into the binary and copied at startup into the
-  `hyprdesk-smartui` theme, only the ones missing there, in the pack's
-  colour, so nobody has to draw the first version. `scripts/pack-defaut.sh`
-  takes the pack drawn on a machine as the new default. The pack is
-  separate from the application icons: it has its own switch in Theme →
-  Themes → Icons (« Use the SmartUI pack », `icon_pack`, on by default),
-  while application icons stay in AI → SmartUI design (`launcher_smartui`).
-  Desktop files and folders no longer appear in SmartUI design, and
-  application tiles drawn earlier under a pack name (`user-home`,
-  `text-x-generic`…) are moved out of the theme to
-  `~/.cache/hyprdesk/smartui/retirees`; the theme lists the pack folders
-  before `scalable/apps`, so GTK and Qt pick the file icon too. The pack
-  can take its own colour instead of the theme accent: « Follow the theme
-  accent » off, then a swatch, the colour picker or `#rrggbb`
-  (`icon_pack_accent`); the icons are recoloured in place, without the AI
-  provider.
+- **SmartUI icon pack for files and places** — hyprdesk now ships icons for
+  file types and places in the SmartUI style: 123 file types (generic
+  families and common types: Python, Rust, JSON, Markdown, office
+  documents, archives, images, audio, video…) and 14 places (folder, home,
+  XDG folders, trash…). Each file type is a white sheet with a small
+  application-style badge in the type's usual hue (Python blue and yellow,
+  PDF red, spreadsheet green…); each place is a folder in a gradient of the
+  accent with its own emblem. The icons are built into the binary and
+  copied at startup into the `hyprdesk-smartui` icon theme
+  (`~/.local/share/icons/hyprdesk-smartui`, FreeDesktop.org format,
+  `scalable/mimetypes` and `scalable/places`), only the ones missing there,
+  so nobody has to draw the first version. The desktop, the drag ghost,
+  Quick Look and HyprFiles use them, GTK and Qt applications too, and XDG
+  folders (Music, Documents, Downloads…) get their own icon.
+  Settings → Theme → Themes has a new Icons section. It shows the lookup
+  order (1. HyprDesk SmartUI, 2. the base theme, system or chosen, 3.
+  hicolor) and has a « Use the SmartUI pack » switch (`icon_pack`, on by
+  default). The pack follows the theme accent: when the accent changes, the
+  icons are recoloured in place without the AI provider, and the usual hues
+  of file types stay. « Follow the theme accent » off gives the pack its
+  own colour: a swatch, the colour picker or `#rrggbb` (`icon_pack_accent`).
+  The pack can be redrawn or completed with the AI provider, in the
+  background with live progress and a preview: « Complete from my files »
+  looks in the home folder for file types the pack does not draw yet (up to
+  the 60 most frequent), « Add a type » takes extensions (`.iso, blend`),
+  and « Draw the missing icons » or « Redraw all » include them. From a
+  terminal: `hyprdesk smartui pack [--force] [--only <name>,…] [--list]
+  [--discover] [--add iso,blend]`. `scripts/pack-defaut.sh` takes the pack
+  drawn on a machine as the new default.
+  The pack stays separate from the SmartUI application icons, which remain
+  in AI → SmartUI design (`launcher_smartui`): file types and folders no
+  longer appear there, and application tiles drawn earlier under a pack
+  name (`user-home`, `text-x-generic`, an old `application-pdf` tile…) are
+  moved to `~/.cache/hyprdesk/smartui/retirees` so they stop hiding the
+  file icon (MLG-519).
 - **Import an icon theme** — the same Icons section chooses the icon theme
   and imports a FreeDesktop.org icon theme from an archive (`.tar.gz`,
   `.tar.xz`, `.tar.zst`, `.zip`…) or a folder into `~/.local/share/icons`;
@@ -138,17 +120,12 @@ and this project adheres to
   (MLG-515).
 - **One icon per file type, on the desktop and in HyprFiles** — a file now
   shows the same icon on the desktop, in HyprFiles, in Quick Look and while
-  dragged: the icon of its MIME type, then its generic family, from the
-  active design (SmartUI) first, then the icon theme. HyprFiles used to show
-  a dozen broad families only (MLG-515).
-- **One icon per file type** — files outside a few broad families (scripts,
-  web pages, archives, office documents…) all showed the generic document
-  icon: the design's generic icon came before the file's own type, and
-  without an icon theme set in hyprdesk only `hicolor`, which has no file
-  type icons, was searched. The desktop and HyprFiles now look for the
-  file's MIME type first (design, then theme), then its family, then the
-  generic icon, in the system icon theme (GTK settings, else gsettings)
-  when hyprdesk does not set one (MLG-515).
+  dragged. Files outside a few broad families (scripts, web pages, archives,
+  office documents…) all showed the generic document icon, and HyprFiles
+  only knew a dozen families. Both now look for the file's MIME type first
+  (SmartUI design, then the icon theme), then its generic family, then the
+  generic icon, in the system icon theme (GTK settings, else gsettings) when
+  hyprdesk does not set one (MLG-515).
 - **Folders keep a folder icon** — without an icon theme, the SmartUI
   design draws documents but not folders: folders showed a document icon.
   A folder now never falls back to a document icon; when neither the design
