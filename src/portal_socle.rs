@@ -537,6 +537,14 @@ pub async fn service() -> ExitCode {
     tokio::select! {
         _ = sigterm.recv() => {}
         _ = sigint.recv() => {}
+        // Le bus parti (un bus privé de `dbus-run-session` qui s'arrête, la
+        // session fermée) : dbus-daemon ne tue pas les services qu'il a
+        // activés, il ferme seulement la connexion. Sans cette branche, le
+        // socle restait en vie, branché sur la socket2 de Hyprland (MLG-555).
+        _ = conn.closed() => {
+            tracing::info!("portail : bus de session fermé : sortie");
+            return ExitCode::SUCCESS;
+        }
     }
     tracing::info!("portail : {BUS_NAME} rendu");
     let _ = conn.release_name(BUS_NAME).await;

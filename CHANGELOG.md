@@ -69,6 +69,12 @@ and this project adheres to
 
 ### Fixed
 
+- **The portal backend no longer outlives its bus** — `hyprdesk-portal`
+  only stopped on SIGTERM or SIGINT. A D-Bus daemon that goes away (a
+  private bus from `dbus-run-session`, a closed session) does not kill the
+  services it activated, so each one stayed alive, still connected to
+  Hyprland's event socket: 51 of them had piled up on one machine. The
+  backend now exits when its bus connection closes (MLG-555).
 - **The desktop Trash opens HyprFiles' trash** — clicking the Trash icon
   on the desktop opened Thunar even with HyprFiles as the file manager:
   HyprFiles only takes local paths, so GIO handed `trash:///` to another
