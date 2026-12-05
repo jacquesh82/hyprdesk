@@ -88,8 +88,10 @@ and this project adheres to
   files with the `minimal` resources profile. It now searches what the scan
   has already seen; `:f` shows those results under « Indexing… », and
   `hyprdesk index query` warns on stderr that results may be incomplete. A
-  search with no match still answers « being built », never « no result »
-  (MLG-550).
+  search with no match still answers « being built », never « no result »;
+  a search that finds the index held by the scan (merge to disk, a dozen
+  seconds) answers « being built » after one second instead of failing as
+  « index daemon unreachable » (MLG-550).
 - **An interrupted file index scan picks up where it stopped** — stopping
   the index daemon mid-scan (reinstall, reboot, hyprdesk restarted,
   resources profile changed) used to throw the whole scan away: hours on a

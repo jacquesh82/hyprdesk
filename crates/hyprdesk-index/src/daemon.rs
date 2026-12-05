@@ -79,6 +79,12 @@ const REPRISE_SECS: u64 = 600;
 /// de [`processus::DELAI_ARRET`], avant le SIGKILL de qui l'arrête.
 const ATTENTE_POINT: Duration = Duration::from_secs(25);
 /// Relecture du propriétaire suivi (reprise par un autre hyprdesk).
+/// Attente du verrou de l'index par une recherche pendant un scan : le
+/// parcours le tient en écriture le temps d'un lot, et d'une fusion sur
+/// disque (une dizaine de secondes sur quelques millions d'entrées).
+/// Au-delà, la recherche répond « en construction » et le client
+/// redemande, plutôt que de dépasser son propre délai.
+const ATTENTE_VERROU: Duration = Duration::from_secs(1);
 const SUIVI_PROPRIETAIRE: Duration = Duration::from_secs(30);
 
 /// État partagé du démon.
@@ -1410,7 +1416,14 @@ async fn gerer(stream: UnixStream, etat: &Arc<Etat>) -> std::io::Result<()> {
         _ => return Ok(()),
     }
     let rep = match serde_json::from_str::<Request>(ligne.trim()) {
-        Ok(req) => traiter(etat, req),
+        // hors des fils de tokio : une recherche peut attendre le verrou
+        // de l'index tenu par le scan
+        Ok(req) => {
+            let etat = etat.clone();
+            tokio::task::spawn_blocking(move || traiter(&etat, req))
+                .await
+                .unwrap_or_else(|e| Reply::Err(e.to_string()))
+        }
         Err(e) => Reply::Err(format!("{} : {e}", crate::tr!("requête illisible"))),
     };
     let mut out = serde_json::to_string(&rep).unwrap_or_default();
@@ -1445,7 +1458,14 @@ fn traiter(etat: &Arc<Etat>, req: Request) -> Reply {
             }
             let partiel = scanning && etat.premier_scan.load(Ordering::SeqCst);
             let t0 = Instant::now();
-            let g = etat.index.read().unwrap_or_else(|e| e.into_inner());
+            let g = if scanning {
+                match lire_index_borne(etat, ATTENTE_VERROU) {
+                    Some(g) => g,
+                    None => return en_scan(etat),
+                }
+            } else {
+                etat.index.read().unwrap_or_else(|e| e.into_inner())
+            };
             let Some(idx) = g.as_ref() else {
                 drop(g);
                 if scanning {
@@ -1503,6 +1523,25 @@ fn traiter(etat: &Arc<Etat>, req: Request) -> Reply {
 }
 
 /// Réponse « scan en cours » avec la progression.
+/// Le verrou de l'index en lecture, attendu au plus `delai` : `None` si
+/// le scan le garde plus longtemps.
+fn lire_index_borne(
+    etat: &Etat,
+    delai: Duration,
+) -> Option<std::sync::RwLockReadGuard<'_, Option<Index>>> {
+    let fin = Instant::now() + delai;
+    loop {
+        match etat.index.try_read() {
+            Ok(g) => return Some(g),
+            Err(std::sync::TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) if Instant::now() < fin => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        }
+    }
+}
+
 fn en_scan(etat: &Arc<Etat>) -> Reply {
     Reply::Hits {
         hits: Vec::new(),
@@ -1802,6 +1841,26 @@ mod tests {
         etat.scanning.store(false, Ordering::SeqCst);
         etat.premier_scan.store(false, Ordering::SeqCst);
         let rep = traiter(&etat, requete("introuvable-pour-l-instant"));
+        assert!(rep.pas_prete().is_none());
+    }
+
+    /// MLG-550 : pendant un scan, une recherche n'attend pas plus
+    /// d'`ATTENTE_VERROU` le verrou tenu par le parcours (fusion sur disque) :
+    /// elle répond « en construction », le client redemande.
+    #[test]
+    fn recherche_pendant_un_scan_n_attend_pas_le_verrou() {
+        let etat = Arc::new(etat_test());
+        *etat.index.write().unwrap() = Some(index_video());
+        etat.scanning.store(true, Ordering::SeqCst);
+        etat.progress.store(3, Ordering::SeqCst);
+        let g = etat.index.write().unwrap();
+        let t0 = Instant::now();
+        let rep = traiter(&etat, requete("not-a-shell"));
+        assert!(t0.elapsed() < ATTENTE_VERROU * 3);
+        assert!(rep.pas_prete().is_some());
+        drop(g);
+        // verrou libre : l'index est servi
+        let rep = traiter(&etat, requete("not-a-shell"));
         assert!(rep.pas_prete().is_none());
     }
 
