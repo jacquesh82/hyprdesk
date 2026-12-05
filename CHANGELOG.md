@@ -46,7 +46,8 @@ and this project adheres to
 - **HyprPerf's Processes tab by application** — one entry per window with
   its child processes, then background processes grouped by unit, as in
   GNOME's and Windows' task managers; « Go to window » and « End
-  application ». List and Tree views are still there. A selected process
+  application ». List and Tree views are still there; outside Hyprland,
+  where there are no windows to gather, the List comes first. A selected process
   shows its executable, folder, age, open files and, on demand, its
   environment (MLG-527).
 - **Automatic resource care by the hyprdesk daemon** (Rules tab, each one

@@ -381,7 +381,12 @@ impl App {
             tous: false,
             pid: None,
             kill: None,
-            vue_procs: VueProcs::default(),
+            // Hors Hyprland, pas de fenêtres à réunir : la liste d'abord.
+            vue_procs: if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+                VueProcs::Applications
+            } else {
+                VueProcs::Liste
+            },
             fenetres: Vec::new(),
             detail: None,
             environnement: None,

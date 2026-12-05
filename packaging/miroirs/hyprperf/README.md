@@ -3,6 +3,8 @@
 A system monitor and task manager for Linux, written in Rust with iced, that
 also manages **cgroups** through your systemd user manager.
 
+![Performance: CPU curve, speed, load, temperature, one curve per core; memory, disks, network and GPU on the left](screenshots/performance.png)
+
 - **Performance**: processor (per core, frequency, temperature, pressure),
   memory and swap, every disk and network interface, graphics card (NVIDIA,
   AMD, Intel), with 60-second curves and the last 24 hours when the history
@@ -21,6 +23,12 @@ also manages **cgroups** through your systemd user manager.
   virtual machines…), checked before anything is created.
 - **One window**: opening HyprPerf again raises the open window on the tab
   asked for.
+
+![Processes: list sorted by CPU, with user, memory, disk, priority and systemd group of each process](screenshots/processes.png)
+
+![Groups: the cgroup tree of the session with CPU, memory, tasks and limits, and a new group from a preset](screenshots/groups.png)
+
+![Rules: one scope per application, program → group rules, and what the hyprdesk daemon does on its own](screenshots/rules.png)
 
 HyprPerf is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
 desktop for Hyprland, where `SUPER + ALT + Delete` opens it and its daemon
