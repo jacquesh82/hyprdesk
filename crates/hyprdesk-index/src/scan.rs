@@ -7,10 +7,16 @@
 //! ripgrep/fd) : multithreadé, respecte `.gitignore`/`.ignore`, et les
 //! exclusions par nom (`.git`, `node_modules`, `target`…) sont posées en
 //! filtre d'entrée pour ne pas descendre du tout.
+//!
+//! Le scan complet du démon parcourt chaque volume par tranches
+//! ([`scan_tranches`], MLG-551) : des tours de sous-arbres peu profonds,
+//! les dossiers plus profonds rejoignant une frontière. Entre deux tours,
+//! la frontière dit exactement ce qui reste : un scan interrompu reprend de
+//! là ([`crate::reprise`]).
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ignore::{DirEntry, WalkBuilder, WalkState};
@@ -97,6 +103,27 @@ impl Filtres {
         false
     }
 
+    /// Empreinte de ce qui décide du contenu de l'index (exclusions,
+    /// taille max, sous-arbres exclus) : un point de reprise pris avec
+    /// d'autres filtres n'est pas repris (MLG-551). Le profil de
+    /// ressources n'en fait pas partie.
+    pub fn empreinte(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        fn trie<T: Ord + Clone>(s: &std::collections::HashSet<T>) -> Vec<T> {
+            let mut v: Vec<T> = s.iter().cloned().collect();
+            v.sort();
+            v
+        }
+        let mut h = std::hash::DefaultHasher::new();
+        trie(&self.excludes).hash(&mut h);
+        self.regexes.patterns().hash(&mut h);
+        trie(&self.ext_excl).hash(&mut h);
+        trie(&self.cat_excl).hash(&mut h);
+        self.max_size.hash(&mut h);
+        self.chemins_exclus.hash(&mut h);
+        h.finish()
+    }
+
     /// Fichier au-delà de la taille maximale (non indexé).
     pub fn trop_gros(&self, kind: u8, taille: u64) -> bool {
         self.max_size > 0 && kind == KIND_FILE && taille > self.max_size
@@ -127,8 +154,29 @@ impl Filtres {
 /// la veille), sans stat des fichiers.
 pub fn parcours(root: &Path, filtres: Arc<Filtres>, dossiers_seuls: bool) -> WalkBuilder {
     let mut builder = WalkBuilder::new(root);
-    // fichiers cachés inclus (tout ce qui n'est pas exclu sert la
-    // recherche) ; les caches massifs sont dans la liste d'exclusions
+    options(&mut builder).filter_entry(move |e: &DirEntry| {
+        if e.depth() == 0 {
+            return true;
+        }
+        if dossiers_seuls && !e.file_type().is_some_and(|t| t.is_dir()) {
+            return false;
+        }
+        // parcours de la veille : magasins de paquets et profils
+        // d'applications indexés mais pas veillés
+        if dossiers_seuls && e.file_name().to_str().is_some_and(crate::watch::non_veille) {
+            return false;
+        }
+        !ecarte(e, &filtres)
+    });
+    builder
+}
+
+/// Options communes des parcours : fichiers cachés inclus (tout ce qui
+/// n'est pas exclu sert la recherche ; les caches massifs sont dans la
+/// liste d'exclusions), `.gitignore` et `.ignore` respectés, y compris
+/// ceux des dossiers parents de la racine, ni montage traversé ni lien
+/// suivi.
+fn options(builder: &mut WalkBuilder) -> &mut WalkBuilder {
     builder
         .hidden(false)
         .git_ignore(true)
@@ -136,21 +184,172 @@ pub fn parcours(root: &Path, filtres: Arc<Filtres>, dossiers_seuls: bool) -> Wal
         .parents(true)
         .same_file_system(true)
         .follow_links(false)
-        .filter_entry(move |e: &DirEntry| {
+}
+
+/// Profondeur d'une tranche : un parcours par tranches descend d'autant
+/// sous chaque dossier de la frontière ; les dossiers plus profonds
+/// deviennent des tranches à leur tour (MLG-551).
+pub const PROFONDEUR_TRANCHE: usize = 2;
+/// Tranches parcourues ensemble (un tour) : le parcours parallèle les
+/// prend comme autant de racines ; la frontière n'est cohérente qu'entre
+/// deux tours.
+const TRANCHES_PAR_TOUR: usize = 64;
+
+/// Ce qui reste à parcourir d'un volume : des dossiers dont tout le
+/// sous-arbre reste à voir (MLG-551). Pile : le dernier ajouté passe
+/// d'abord, la frontière reste courte (parcours en profondeur).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Frontiere {
+    pub a_faire: Vec<PathBuf>,
+}
+
+impl Frontiere {
+    /// Tout un volume à parcourir.
+    pub fn depuis(racine: &Path) -> Self {
+        Self {
+            a_faire: vec![racine.to_path_buf()],
+        }
+    }
+}
+
+/// Fin d'un parcours par tranches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FinParcours {
+    /// Frontière vide : tout le volume a été vu.
+    Fini,
+    /// Arrêt demandé : la frontière dit ce qui reste (les tranches du tour
+    /// interrompu y sont remises, à revoir en entier).
+    Interrompu,
+}
+
+/// Conduite d'un parcours par tranches ([`scan_tranches`]).
+pub struct Pilote<'a> {
+    /// Arrête le tour en cours au plus vite.
+    pub interrompre: &'a AtomicBool,
+    /// Appelé après chaque tour complet avec la frontière : tout ce qu'elle
+    /// ne contient plus est dans le puits, c'est un point de reprise.
+    pub apres_tour: &'a mut dyn FnMut(&Frontiere),
+}
+
+/// Parcourt ce qui reste d'un volume (`frontiere`), par tours de
+/// tranches, et livre ses entrées au `puits` comme [`scan_volume`] ; le
+/// `pilote` l'interrompt et reçoit les points de reprise (MLG-551).
+///
+/// Mêmes entrées qu'un parcours d'une traite : chaque tranche relit les
+/// `.gitignore` de ses parents, ne sort pas du système de fichiers de
+/// `racine`, et le dossier d'une tranche est livré par sa propre tranche.
+pub fn scan_tranches(
+    racine: &Path,
+    frontiere: &mut Frontiere,
+    filtres: &Filtres,
+    vol: u8,
+    progress: Option<Arc<AtomicUsize>>,
+    puits: &(dyn Fn(Lot) + Sync),
+    pilote: Pilote<'_>,
+) -> (ScanStats, FinParcours) {
+    let Pilote {
+        interrompre,
+        apres_tour,
+    } = pilote;
+    use std::os::unix::fs::MetadataExt;
+    let scanned = AtomicUsize::new(0);
+    let retenues = AtomicUsize::new(0);
+    let errors = AtomicUsize::new(0);
+    let filtres = Arc::new(filtres.clone());
+    let appareil = std::fs::metadata(racine).ok().map(|m| m.dev());
+    let stats = |fin| {
+        (
+            ScanStats {
+                scanned: scanned.load(Ordering::Relaxed),
+                retenues: retenues.load(Ordering::Relaxed),
+                errors: errors.load(Ordering::Relaxed),
+            },
+            fin,
+        )
+    };
+    while !frontiere.a_faire.is_empty() {
+        if interrompre.load(Ordering::Relaxed) {
+            return stats(FinParcours::Interrompu);
+        }
+        let reste = frontiere.a_faire.len().saturating_sub(TRANCHES_PAR_TOUR);
+        let tour = frontiere.a_faire.split_off(reste);
+        let nouvelles = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+        let mut builder = WalkBuilder::new(&tour[0]);
+        for t in &tour[1..] {
+            builder.add(t);
+        }
+        let (f, n) = (filtres.clone(), nouvelles.clone());
+        options(&mut builder).filter_entry(move |e: &DirEntry| {
             if e.depth() == 0 {
                 return true;
             }
-            if dossiers_seuls && !e.file_type().is_some_and(|t| t.is_dir()) {
+            if ecarte(e, &f) {
                 return false;
             }
-            // parcours de la veille : magasins de paquets et profils
-            // d'applications indexés mais pas veillés
-            if dossiers_seuls && e.file_name().to_str().is_some_and(crate::watch::non_veille) {
+            if e.depth() >= PROFONDEUR_TRANCHE && e.file_type().is_some_and(|t| t.is_dir()) {
+                // un point de montage reste livré sans être parcouru, comme
+                // dans un parcours d'une traite (`same_file_system`)
+                let meme_fs = match (appareil, e.metadata()) {
+                    (Some(a), Ok(m)) => m.dev() == a,
+                    _ => true,
+                };
+                if !meme_fs {
+                    return true;
+                }
+                // tranche suivante : livrée par son propre parcours
+                n.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(e.path().to_path_buf());
                 return false;
             }
-            !ecarte(e, &filtres)
+            true
         });
-    builder
+        builder
+            .threads(filtres.ressources.fils_ici())
+            .build_parallel()
+            .run(|| {
+                let (scanned, retenues, errors) = (&scanned, &retenues, &errors);
+                let prog = progress.clone();
+                let filtres = filtres.clone();
+                let mut rythme = crate::ressources::Rythme::new(filtres.ressources);
+                let mut collecte = Collecte {
+                    lot: Lot::neuf(),
+                    puits,
+                };
+                Box::new(move |res: Result<DirEntry, ignore::Error>| {
+                    if interrompre.load(Ordering::Relaxed) {
+                        return WalkState::Quit;
+                    }
+                    match res {
+                        Ok(e) => {
+                            rythme.tic();
+                            scanned.fetch_add(1, Ordering::Relaxed);
+                            if let Some(p) = &prog {
+                                p.fetch_add(1, Ordering::Relaxed);
+                            }
+                            if let Some(meta) = vers_meta(&e, vol, &filtres) {
+                                collecte.pousser(&e.path().to_string_lossy(), meta);
+                                retenues.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        Err(_) => {
+                            errors.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    WalkState::Continue
+                })
+            });
+        if interrompre.load(Ordering::Relaxed) {
+            // tour inachevé : ses tranches seront revues en entier (pousser
+            // une entrée déjà là ne fait que la mettre à jour)
+            frontiere.a_faire.extend(tour);
+            return stats(FinParcours::Interrompu);
+        }
+        let nouvelles = std::mem::take(&mut *nouvelles.lock().unwrap_or_else(|e| e.into_inner()));
+        frontiere.a_faire.extend(nouvelles);
+        apres_tour(frontiere);
+    }
+    stats(FinParcours::Fini)
 }
 
 /// Compile les motifs utilisateur ; une regex invalide est signalée puis
@@ -514,6 +713,103 @@ mod tests {
             livres[0].iter().next().unwrap().0.chars().count(),
             50 * 1024
         );
+    }
+
+    /// MLG-551 : le parcours par tranches livre les mêmes entrées qu'un
+    /// parcours d'une traite, `.gitignore` d'un parent de tranche compris,
+    /// et un parcours interrompu puis repris aussi.
+    #[test]
+    fn tranches_comme_d_une_traite_et_reprise() {
+        let base = std::env::temp_dir().join(format!("hyprdesk-tranches-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let profond = base.join("a/b/c/d/e/f/g/h/i");
+        std::fs::create_dir_all(&profond).unwrap();
+        std::fs::write(profond.join("tout-au-fond.txt"), b"x").unwrap();
+        for d in ["a", "a/b/c/d", "a/b/c/d/e/f", "x/y/z/w/v"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+            std::fs::write(base.join(d).join("f.txt"), b"x").unwrap();
+        }
+        // dépôt git : son .gitignore vaut sous une tranche profonde
+        std::fs::create_dir_all(base.join(".git")).unwrap();
+        std::fs::write(base.join(".gitignore"), b"cache/\n").unwrap();
+        let cache = base.join("a/b/c/d/e/cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("jete.bin"), b"x").unwrap();
+        std::fs::create_dir_all(base.join("node_modules/p/q/r/s/t")).unwrap();
+
+        let filtres = Filtres {
+            excludes: crate::DEFAULT_EXCLUDES
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            ..Default::default()
+        };
+        let (lots, _) = scan_lots(&base, &filtres, 0, None);
+        let attendu = chemins_de(&lots);
+        assert!(attendu.contains(&profond.join("tout-au-fond.txt").display().to_string()));
+        assert!(!attendu.iter().any(|p| p.contains("/cache")), "{attendu:?}");
+        assert!(!attendu.iter().any(|p| p.contains("node_modules")));
+
+        let vus = Mutex::new(HashSet::new());
+        let puits = |l: Lot| {
+            vus.lock()
+                .unwrap()
+                .extend(l.iter().map(|(p, _)| p.to_string()))
+        };
+        // d'une traite, par tranches
+        let mut fr = Frontiere::depuis(&base);
+        let non = AtomicBool::new(false);
+        let mut tours = 0;
+        let (_, fin) = scan_tranches(
+            &base,
+            &mut fr,
+            &filtres,
+            0,
+            None,
+            &puits,
+            Pilote {
+                interrompre: &non,
+                apres_tour: &mut |_| tours += 1,
+            },
+        );
+        assert_eq!(fin, FinParcours::Fini);
+        assert!(tours >= 2, "{tours} tours");
+        assert_eq!(*vus.lock().unwrap(), attendu);
+
+        // interrompu après le premier tour, puis repris
+        vus.lock().unwrap().clear();
+        let mut fr = Frontiere::depuis(&base);
+        let stop = AtomicBool::new(false);
+        let (_, fin) = scan_tranches(
+            &base,
+            &mut fr,
+            &filtres,
+            0,
+            None,
+            &puits,
+            Pilote {
+                interrompre: &stop,
+                apres_tour: &mut |_| stop.store(true, Ordering::SeqCst),
+            },
+        );
+        assert_eq!(fin, FinParcours::Interrompu);
+        assert!(!fr.a_faire.is_empty());
+        assert!(vus.lock().unwrap().len() < attendu.len());
+        let (_, fin) = scan_tranches(
+            &base,
+            &mut fr,
+            &filtres,
+            0,
+            None,
+            &puits,
+            Pilote {
+                interrompre: &non,
+                apres_tour: &mut |_| {},
+            },
+        );
+        assert_eq!(fin, FinParcours::Fini);
+        assert_eq!(*vus.lock().unwrap(), attendu);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

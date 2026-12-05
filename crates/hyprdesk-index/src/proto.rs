@@ -323,10 +323,10 @@ fn reprendre(rep: &Reply) -> bool {
                 "{}",
                 crate::tr!("démon d'index d'un ancien binaire : remplacé")
             );
-            // SIGTERM plutôt que `Stop` : il sauvegarde et sort aussitôt,
-            // même au milieu d'un scan (`Stop` attendrait la fin du scan)
+            // SIGTERM : il sauvegarde et sort aussitôt, un scan en cours
+            // écrit son point de reprise (MLG-551)
             match pid {
-                Some(p) if processus::arreter_demon(p, Duration::from_secs(10)) => false,
+                Some(p) if processus::arreter_demon(p, processus::DELAI_ARRET) => false,
                 // pas un démon d'index de notre utilisateur : on le garde
                 _ => true,
             }
@@ -503,7 +503,7 @@ pub fn relancer(config: &crate::IndexConfig) -> Result<bool, String> {
     let Some(pid) = pid_servi() else {
         return Ok(false);
     };
-    if !crate::processus::arreter_demon(pid, Duration::from_secs(10)) {
+    if !crate::processus::arreter_demon(pid, crate::processus::DELAI_ARRET) {
         return Err(crate::tr!(
             "démon d'index (pid {pid}) : arrêt impossible, réglages pris au prochain démarrage",
             pid = pid

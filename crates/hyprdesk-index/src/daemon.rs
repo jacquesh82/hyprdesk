@@ -14,10 +14,14 @@
 //! les requêtes y trouvent ce que le parcours a déjà vu, avec sa
 //! progression, et une recherche sans résultat y répond « en construction »
 //! (MLG-550). Cet index partiel ne remplace jamais la sauvegarde avant
-//! d'être complet. Un client ne lit jamais une réponse « chargement » ou
+//! d'être complet. Un scan interrompu (réinstallation, redémarrage,
+//! hyprdesk relancé) reprend de son dernier point de reprise au démarrage
+//! suivant, au lieu de tout reparcourir (MLG-551, [`crate::reprise`]).
+//! Un client ne lit jamais une réponse « chargement » ou
 //! « scan » sans index comme « aucun résultat » : voir
 //! [`crate::proto::Reply::pas_prete`]. SIGTERM/SIGINT sauvegardent avant de sortir
-//! (unité systemd, Ctrl+C).
+//! (unité systemd, Ctrl+C), ou écrivent le point de reprise d'un scan en
+//! cours.
 //!
 //! Lancé par hyprdesk, le démon suit son propriétaire (`--owner <pid>`) et
 //! sort avec lui, snapshot sauvegardé ; le hyprdesk suivant le reprend
@@ -44,6 +48,7 @@ use tokio::net::{UnixListener, UnixStream};
 
 use crate::index::{EntryMeta, Index, KIND_DIR, KIND_FILE, KIND_LINK, Volume};
 use crate::proto::{Reply, Request, socket_path};
+use crate::reprise::{self, Mode};
 use crate::{IndexConfig, processus, scan, store, watch};
 
 /// Déchargement de l'index après autant de secondes sans requête.
@@ -67,9 +72,12 @@ const MAX_ATTENTE_SECS: u64 = 900;
 /// Actions distinctes gardées pendant le déchargement ; au-delà, un rescan
 /// complet coûte moins que de les rejouer.
 const MAX_EN_ATTENTE: usize = 20_000;
-/// Attente d'un autre démon d'index arrêté au démarrage (il sauvegarde
-/// son snapshot) avant SIGKILL.
-const DELAI_DOUBLON: Duration = Duration::from_secs(10);
+/// Point de reprise d'un scan complet au plus toutes ces secondes : un
+/// arrêt brutal (SIGKILL, panne) ne perd pas plus de parcours (MLG-551).
+const REPRISE_SECS: u64 = 600;
+/// Attente, à l'arrêt, du point de reprise d'un scan interrompu : en deçà
+/// de [`processus::DELAI_ARRET`], avant le SIGKILL de qui l'arrête.
+const ATTENTE_POINT: Duration = Duration::from_secs(25);
 /// Relecture du propriétaire suivi (reprise par un autre hyprdesk).
 const SUIVI_PROPRIETAIRE: Duration = Duration::from_secs(30);
 
@@ -138,6 +146,16 @@ struct Etat {
     /// La sauvegarde a été écartée (absente, illisible, incomplète, autres
     /// racines) : un scan ne la relit pas avant d'en avoir écrit une neuve.
     sauvegarde_ecartee: AtomicBool,
+    /// Arrêt demandé pendant un scan : le parcours s'arrête au plus vite et
+    /// écrit son point de reprise (MLG-551).
+    interrompre: AtomicBool,
+    /// Le point de reprise de l'arrêt est écrit : l'index qui va avec est
+    /// sauvegardé, rien d'autre à écrire avant de sortir.
+    point_final: AtomicBool,
+    /// Point de reprise lu au chargement, pris par le scan suivant.
+    reprise: Mutex<Option<reprise::Reprise>>,
+    /// Le scan en cours reprend un scan interrompu.
+    repris: AtomicBool,
 }
 
 impl Etat {
@@ -170,6 +188,10 @@ impl Etat {
             sur_disque: AtomicBool::new(false),
             premier_scan: AtomicBool::new(false),
             sauvegarde_ecartee: AtomicBool::new(false),
+            interrompre: AtomicBool::new(false),
+            point_final: AtomicBool::new(false),
+            reprise: Mutex::new(None),
+            repris: AtomicBool::new(false),
         }
     }
 
@@ -349,6 +371,81 @@ fn charger_snapshot(etat: &Arc<Etat>) -> bool {
     charge
 }
 
+/// Chargement (démarrage, requête après déchargement) : un scan
+/// interrompu qui a laissé un point de reprise valable est repris, son
+/// index servi tout de suite (MLG-551) ; sinon, la sauvegarde.
+fn charger(etat: &Arc<Etat>) -> bool {
+    let point = match reprise::lire(&store::chemin_reprise()) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(
+                "{}",
+                crate::tr!("point de reprise de l'index illisible : {e}", e = e)
+            );
+            store::retirer_reprise();
+            None
+        }
+    };
+    let Some(point) = point else {
+        return charger_snapshot(etat);
+    };
+    if !point.compatible(&etat.config.roots, etat.filtres.empreinte()) {
+        tracing::info!(
+            "{}",
+            crate::tr!("racines ou filtres changés : point de reprise de l'index écarté")
+        );
+        store::retirer_reprise();
+        return charger_snapshot(etat);
+    }
+    match point.mode {
+        Mode::Zero => match store::load_construction() {
+            Ok(mut idx) => {
+                // index partiel : servi, jamais pris pour la sauvegarde
+                etat.premier_scan.store(true, Ordering::SeqCst);
+                etat.sauvegarde_ecartee.store(true, Ordering::SeqCst);
+                regler_stockage(etat, &mut idx);
+                etat.retenir(&idx);
+                tracing::info!(
+                    "{}",
+                    crate::tr!(
+                        "index partiel rechargé : {n} fichiers, scan repris",
+                        n = idx.len()
+                    )
+                );
+                *etat.index.write().unwrap_or_else(|e| e.into_inner()) = Some(idx);
+                *etat.reprise.lock().unwrap_or_else(|e| e.into_inner()) = Some(point);
+                crate::memoire::rendre();
+                etat.rescan.store(true, Ordering::SeqCst);
+                true
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "{}",
+                    crate::tr!("index partiel illisible, scan repris de zéro : {e}", e = e)
+                );
+                store::retirer_reprise();
+                charger_snapshot(etat)
+            }
+        },
+        Mode::Releve => {
+            let charge = charger_snapshot(etat);
+            // le point ne vaut que pour la sauvegarde écrite avec lui
+            let fichier = if etat.sur_disque.load(Ordering::SeqCst) {
+                store::chemin_recouvrement()
+            } else {
+                store::snapshot_path()
+            };
+            if charge && point.fichier_est(&fichier) {
+                *etat.reprise.lock().unwrap_or_else(|e| e.into_inner()) = Some(point);
+                etat.rescan.store(true, Ordering::SeqCst);
+            } else {
+                store::retirer_reprise();
+            }
+            charge
+        }
+    }
+}
+
 /// Sert l'index lu de la sauvegarde s'il est utilisable ; une racine
 /// présente qu'il ne couvre pas (ajoutée, disque rebranché) réclame un
 /// relevé, l'index restant servi pendant ce temps.
@@ -435,35 +532,84 @@ fn racines_a_rattraper(idx: &Index, racines: &[PathBuf]) -> bool {
     })
 }
 
-/// Rescan complet. Index en mémoire : relevé sur place (MLG-498) — chaque
-/// lot du parcours est appliqué à l'index vivant dès qu'il est plein, sous
-/// le verrou d'écriture le temps du lot, et ce que le parcours n'a pas revu
-/// est retiré à la fin. L'index reste servi pendant tout le scan, et le
-/// volume n'est jamais en mémoire deux fois. Sans index (premier scan,
-/// index déchargé) : construit d'un coup depuis les lots.
+/// Rescan complet, relevé sur l'index vivant (MLG-498) : chaque lot du
+/// parcours y est appliqué dès qu'il est plein, sous le verrou d'écriture
+/// le temps du lot, et ce que le parcours n'a pas revu est retiré à la fin.
+/// L'index reste servi pendant tout le scan, et le volume n'est jamais en
+/// mémoire deux fois. Sans index, le scan part d'un index vide : servi en
+/// partie (MLG-550), il peut basculer sur fichier en route (la taille n'est
+/// connue qu'au fil du parcours) et ne remplace la sauvegarde qu'une fois
+/// complet (MLG-523).
+///
+/// Le parcours avance par tranches (MLG-551) : toutes les
+/// [`REPRISE_SECS`] secondes, et à l'arrêt du démon, un point de reprise
+/// est écrit ; un scan interrompu reprend de ce point au démarrage suivant
+/// ([`charger`]) au lieu de tout reparcourir.
 fn scan_complet(etat: &Arc<Etat>) {
+    if etat.interrompre.load(Ordering::SeqCst) {
+        return; // le démon s'arrête
+    }
     if etat.scanning.swap(true, Ordering::SeqCst) {
         return; // un scan est déjà en route
     }
     let t0 = Instant::now();
-    etat.progress.store(0, Ordering::Relaxed);
+    let mut point = etat
+        .reprise
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
     // seule la maintenance (ce fil) charge et décharge : l'index présent
     // ici le reste jusqu'à la fin du scan
-    // Hors mode RAM, le premier scan passe aussi par le relevé, sur un
-    // index vide : il peut basculer sur fichier en cours de route (la taille
-    // n'est connue qu'au fil du parcours) au lieu de tout tenir en mémoire.
-    let sur_place = {
+    {
         let mut g = etat.index.write().unwrap_or_else(|e| e.into_inner());
-        if g.is_none() && etat.config.stockage != crate::Stockage::Ram {
+        if g.is_none() {
             *g = Some(Index::new());
             etat.premier_scan.store(true, Ordering::SeqCst);
         }
-        match g.as_mut() {
-            Some(idx) => {
-                idx.debut_releve();
-                true
+        let idx = g.as_mut().expect("index posé ci-dessus");
+        let zero = etat.premier_scan.load(Ordering::SeqCst);
+        let repris = match &point {
+            Some(p) if p.mode == Mode::Zero && zero => idx.reprendre_releve(None),
+            Some(p) if p.mode == Mode::Releve && !zero => idx.reprendre_releve(p.marques.as_ref()),
+            _ => false,
+        };
+        if !repris {
+            if point.take().is_some() {
+                // index changé depuis le point (réglage de stockage…)
+                tracing::info!(
+                    "{}",
+                    crate::tr!("point de reprise de l'index caduc : scan complet")
+                );
+                let _ = std::fs::remove_file(store::chemin_reprise());
             }
-            None => false,
+            idx.debut_releve();
+        }
+    }
+    let mode = if etat.premier_scan.load(Ordering::SeqCst) {
+        Mode::Zero
+    } else {
+        Mode::Releve
+    };
+    let (debut, mut vols, mut frontiere) = match point {
+        Some(p) => {
+            tracing::info!(
+                "{}",
+                crate::tr!(
+                    "scan de l'index repris : {n} entrées déjà vues, {d} dossiers à parcourir sur {p0}",
+                    n = p.progression,
+                    d = p.frontiere.a_faire.len(),
+                    p0 = etat.config.roots[p.volume].display()
+                )
+            );
+            etat.progress
+                .store(p.progression as usize, Ordering::Relaxed);
+            etat.repris.store(true, Ordering::SeqCst);
+            (p.volume, p.volumes, Some(p.frontiere))
+        }
+        None => {
+            etat.progress.store(0, Ordering::Relaxed);
+            etat.repris.store(false, Ordering::SeqCst);
+            (0, Vec::new(), None)
         }
     };
     let appliquer = |lot: scan::Lot| {
@@ -479,9 +625,8 @@ fn scan_complet(etat: &Arc<Etat>) {
             regler_stockage(etat, idx);
         }
     };
-    let mut lots: Vec<scan::Lot> = Vec::new();
-    let mut vols: Vec<Volume> = Vec::new();
-    for (i, racine) in etat.config.roots.iter().enumerate() {
+    let mut dernier_point = Instant::now();
+    for (i, racine) in etat.config.roots.iter().enumerate().skip(debut) {
         if !racine.exists() {
             tracing::warn!(
                 "{}",
@@ -497,18 +642,45 @@ fn scan_complet(etat: &Arc<Etat>) {
                 root: racine.to_string_lossy().into_owned(),
                 fs: String::new(),
             });
+            frontiere = None;
             continue;
         }
         let fs = scan::fs_type(racine);
         let vol = i.min(255) as u8;
-        let progres = Some(etat.progress.clone());
-        let st = if sur_place {
-            scan::scan_volume(racine, &etat.filtres, vol, progres, &appliquer)
-        } else {
-            let (l, st) = scan::scan_lots(racine, &etat.filtres, vol, progres);
-            lots.extend(l);
-            st
-        };
+        let mut fr = frontiere
+            .take()
+            .unwrap_or_else(|| scan::Frontiere::depuis(racine));
+        let (st, fin) = scan::scan_tranches(
+            racine,
+            &mut fr,
+            &etat.filtres,
+            vol,
+            Some(etat.progress.clone()),
+            &appliquer,
+            scan::Pilote {
+                interrompre: &etat.interrompre,
+                apres_tour: &mut |fr| {
+                    if dernier_point.elapsed() >= Duration::from_secs(REPRISE_SECS) {
+                        ecrire_point(etat, mode, i, &vols, fr);
+                        dernier_point = Instant::now();
+                    }
+                },
+            },
+        );
+        if fin == scan::FinParcours::Interrompu {
+            let ecrit = ecrire_point(etat, mode, i, &vols, &fr);
+            etat.point_final.store(ecrit, Ordering::SeqCst);
+            etat.scanning.store(false, Ordering::SeqCst);
+            tracing::info!(
+                "{}",
+                crate::tr!(
+                    "scan de l'index interrompu : {d} dossiers restent sur {p0}, repris au prochain démarrage",
+                    d = fr.a_faire.len(),
+                    p0 = racine.display()
+                )
+            );
+            return;
+        }
         tracing::info!(
             "{}",
             crate::tr!(
@@ -529,40 +701,33 @@ fn scan_complet(etat: &Arc<Etat>) {
         // veille : file, puis index)
         let mut file = etat.attente.lock().unwrap_or_else(|e| e.into_inner());
         let mut g = etat.index.write().unwrap_or_else(|e| e.into_inner());
-        match g.as_mut().filter(|_| sur_place) {
-            Some(idx) => {
-                let retirees = idx.fin_releve(vols);
-                if retirees > 0 {
-                    tracing::debug!(
-                        "{}",
-                        crate::tr!("{n} entrées disparues retirées", n = retirees)
-                    );
-                }
-                idx.compact();
-                let mut complete = false;
-                if idx.fusion_utile() {
-                    // le recouvrement d'un scan rendu à la base : la mémoire
-                    // retombe au minimum
-                    match idx.fusionner() {
-                        Ok(()) => complete = true,
-                        Err(e) => {
-                            tracing::warn!("{}", crate::tr!("index sur fichier : {e}", e = e))
-                        }
-                    }
-                }
-                if regler_stockage(etat, idx) {
-                    complete = true;
-                } else if !idx.sur_disque() {
-                    // listes de postings grandies par doublement
-                    idx.ajuster();
-                }
-                if etat.premier_scan.load(Ordering::SeqCst) && idx.sur_disque() {
-                    promouvoir_base(idx, complete);
-                }
-            }
-            None => *g = Some(Index::depuis_lots(lots, vols)),
+        let idx = g.as_mut().expect("index posé au début du scan");
+        let retirees = idx.fin_releve(vols);
+        if retirees > 0 {
+            tracing::debug!(
+                "{}",
+                crate::tr!("{n} entrées disparues retirées", n = retirees)
+            );
         }
-        let idx = g.as_ref().expect("index posé ci-dessus");
+        idx.compact();
+        let mut complete = false;
+        if idx.fusion_utile() {
+            // le recouvrement d'un scan rendu à la base : la mémoire
+            // retombe au minimum
+            match idx.fusionner() {
+                Ok(()) => complete = true,
+                Err(e) => tracing::warn!("{}", crate::tr!("index sur fichier : {e}", e = e)),
+            }
+        }
+        if regler_stockage(etat, idx) {
+            complete = true;
+        } else if !idx.sur_disque() {
+            // listes de postings grandies par doublement
+            idx.ajuster();
+        }
+        if etat.premier_scan.load(Ordering::SeqCst) && idx.sur_disque() {
+            promouvoir_base(idx, complete);
+        }
         etat.retenir(idx);
         file.clear();
         idx.len()
@@ -572,12 +737,16 @@ fn scan_complet(etat: &Arc<Etat>) {
     // l'index neuf sera sauvegardé : celle d'avant n'est plus à écarter
     etat.sauvegarde_ecartee.store(false, Ordering::SeqCst);
     etat.scanning.store(false, Ordering::SeqCst);
+    etat.repris.store(false, Ordering::SeqCst);
     etat.dernier_scan.store(epoque(), Ordering::SeqCst);
     etat.rescan.store(false, Ordering::SeqCst);
     etat.perte_evenements.store(false, Ordering::SeqCst);
-    // à sauvegarder ; si l'écriture échoue, la maintenance réessaiera
+    // à sauvegarder ; si l'écriture échoue, la maintenance réessaiera, et
+    // le point de reprise reste pour un arrêt d'ici là
     etat.dirty.store(true, Ordering::SeqCst);
-    sauvegarder(etat);
+    if sauvegarder(etat) {
+        store::retirer_reprise();
+    }
     tracing::info!(
         "{}",
         crate::tr!(
@@ -586,6 +755,76 @@ fn scan_complet(etat: &Arc<Etat>) {
             s = format!("{:.1}", t0.elapsed().as_secs_f32())
         )
     );
+}
+
+/// Écrit un point de reprise (MLG-551) : l'index d'abord — la sauvegarde
+/// elle-même pour un relevé, l'index partiel à côté pour un scan parti de
+/// zéro —, puis le point qui le désigne. Sous le verrou de lecture : les
+/// recherches continuent, la veille attend la fin de l'écriture. Vrai si
+/// tout est écrit.
+fn ecrire_point(
+    etat: &Etat,
+    mode: Mode,
+    volume: usize,
+    vols: &[Volume],
+    frontiere: &scan::Frontiere,
+) -> bool {
+    let g = etat.index.read().unwrap_or_else(|e| e.into_inner());
+    let Some(idx) = g.as_ref() else { return false };
+    let ecrit = match mode {
+        Mode::Zero => store::save_construction(idx),
+        Mode::Releve => {
+            if sauvegarder_index(etat, idx) {
+                Ok(if idx.sur_disque() {
+                    store::chemin_recouvrement()
+                } else {
+                    store::snapshot_path()
+                })
+            } else {
+                Err(std::io::Error::other(crate::tr!("sauvegarde de l'index")))
+            }
+        }
+    };
+    crate::memoire::rendre();
+    let r = ecrit.and_then(|fichier| {
+        let fichier = reprise::empreinte(&fichier).ok_or_else(|| {
+            std::io::Error::other(crate::tr!("fichier de l'index introuvable après écriture"))
+        })?;
+        reprise::ecrire(
+            &store::chemin_reprise(),
+            &reprise::Reprise {
+                mode,
+                racines: etat.config.roots.clone(),
+                filtres: etat.filtres.empreinte(),
+                volume,
+                volumes: vols.to_vec(),
+                frontiere: frontiere.clone(),
+                progression: etat.progress.load(Ordering::Relaxed) as u64,
+                fichier,
+                marques: match mode {
+                    Mode::Zero => None,
+                    Mode::Releve => idx.marques_releve(),
+                },
+            },
+        )
+    });
+    match r {
+        Ok(()) => {
+            tracing::debug!(
+                "{}",
+                crate::tr!(
+                    "point de reprise de l'index : {n} entrées, {d} dossiers à parcourir",
+                    n = idx.len(),
+                    d = frontiere.a_faire.len()
+                )
+            );
+            true
+        }
+        Err(e) => {
+            tracing::warn!("{}", crate::tr!("point de reprise de l'index : {e}", e = e));
+            false
+        }
+    }
 }
 
 /// Fin d'un scan parti de zéro sur fichier : sa base, complétée du
@@ -813,8 +1052,36 @@ fn suivre_proprietaire(etat: &Arc<Etat>) {
                 pid = pid
             )
         );
+        sortir(etat);
+    }
+}
+
+/// Sortie du démon (signal, propriétaire parti) : un scan en cours
+/// s'interrompt et écrit son point de reprise (MLG-551), sinon l'index est
+/// sauvegardé.
+fn sortir(etat: &Arc<Etat>) {
+    interrompre_scan(etat);
+    sauvegarde_finale(etat);
+    std::process::exit(0);
+}
+
+/// Arrête le scan en cours au plus vite et attend son point de reprise, au
+/// plus [`ATTENTE_POINT`] (un scan dans sa phase finale, fusion comprise,
+/// peut la dépasser : le point précédent reste).
+fn interrompre_scan(etat: &Etat) {
+    etat.interrompre.store(true, Ordering::SeqCst);
+    let fin = Instant::now() + ATTENTE_POINT;
+    while etat.scanning.load(Ordering::SeqCst) && Instant::now() < fin {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Dernière sauvegarde avant de sortir, sauf si le point de reprise de
+/// l'arrêt vient d'écrire l'index qui va avec : une écriture de plus le
+/// rendrait caduc.
+fn sauvegarde_finale(etat: &Arc<Etat>) {
+    if !etat.point_final.load(Ordering::SeqCst) {
         sauvegarder(etat);
-        std::process::exit(0);
     }
 }
 
@@ -963,7 +1230,7 @@ fn boucle_maintenance(etat: &Arc<Etat>) {
     // un seul index par session : les vrais doublons (orphelin, ancien
     // binaire, même session) s'arrêtent, snapshot sauvegardé, avant que
     // celui-ci ne charge le sien ; ceux des autres sessions restent
-    let n = processus::ecarter_doublons(std::process::id(), DELAI_DOUBLON);
+    let n = processus::ecarter_doublons(std::process::id(), processus::DELAI_ARRET);
     if n > 0 {
         tracing::info!(
             "{}",
@@ -971,11 +1238,16 @@ fn boucle_maintenance(etat: &Arc<Etat>) {
         );
     }
     while !etat.stop.load(Ordering::SeqCst) {
+        if etat.interrompre.load(Ordering::SeqCst) {
+            // le démon sort (signal, propriétaire parti) : plus rien à faire
+            etat.attendre(Duration::from_secs(MAX_ATTENTE_SECS));
+            continue;
+        }
         // snapshot à charger : démarrage, ou requête après déchargement
         if etat.a_charger.swap(false, Ordering::SeqCst) {
             if !etat.index_charge() && !etat.scanning.load(Ordering::SeqCst) {
                 etat.chargement.store(true, Ordering::SeqCst);
-                let charge = charger_snapshot(etat);
+                let charge = charger(etat);
                 etat.chargement.store(false, Ordering::SeqCst);
                 // changements perdus : la sauvegarde, en retard, reste
                 // servie pendant le relevé qui la remet à jour (MLG-523)
@@ -1015,9 +1287,10 @@ fn boucle_maintenance(etat: &Arc<Etat>) {
 
         etat.attendre(prochaine_echeance(etat, epoque()));
     }
-    // arrêt propre (Stop) : dernière sauvegarde ; la marque dit à
-    // hyprdesk que cette fin est voulue (pas de relance)
-    sauvegarder(etat);
+    // arrêt propre (Stop) : dernière sauvegarde (le scan interrompu a écrit
+    // son point de reprise) ; la marque dit à hyprdesk que cette fin est
+    // voulue (pas de relance)
+    sauvegarde_finale(etat);
     let _ = std::fs::write(crate::proto::marque_arret(), b"");
     std::process::exit(0);
 }
@@ -1103,8 +1376,8 @@ async fn servir(etat: Arc<Etat>, listener: UnixListener) -> anyhow::Result<()> {
             _ = int.recv() => {},
         }
         tracing::info!("{}", crate::tr!("signal reçu : sauvegarde de l'index"));
-        sauvegarder(&sig_etat);
-        std::process::exit(0);
+        // attente du point de reprise hors des fils du service
+        let _ = tokio::task::spawn_blocking(move || sortir(&sig_etat)).await;
     });
 
     let places = Arc::new(tokio::sync::Semaphore::new(MAX_CONNEXIONS));
@@ -1214,6 +1487,8 @@ fn traiter(etat: &Arc<Etat>, req: Request) -> Reply {
         }
         Request::Stop => {
             etat.stop.store(true, Ordering::SeqCst);
+            // un scan en cours s'arrête au point de reprise (MLG-551)
+            etat.interrompre.store(true, Ordering::SeqCst);
             etat.reveiller();
             Reply::Ok
         }
@@ -1298,6 +1573,8 @@ fn statut_json(etat: &Arc<Etat>) -> String {
         "volumes": volumes.iter().filter(|v| !v.fs.is_empty()).collect::<Vec<_>>(),
         "veilles": veilles,
         "dernier_scan": etat.dernier_scan.load(Ordering::Relaxed),
+        // scan repris d'un point de reprise (MLG-551)
+        "repris": etat.repris.load(Ordering::Relaxed),
         "interval_s": etat.config.interval,
         "ressources": etat.config.ressources.as_str(),
         "stockage": if sur_disque { "disk" } else { "ram" },

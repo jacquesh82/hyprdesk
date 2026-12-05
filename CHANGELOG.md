@@ -90,6 +90,16 @@ and this project adheres to
   `hyprdesk index query` warns on stderr that results may be incomplete. A
   search with no match still answers « being built », never « no result »
   (MLG-550).
+- **An interrupted file index scan picks up where it stopped** — stopping
+  the index daemon mid-scan (reinstall, reboot, hyprdesk restarted,
+  resources profile changed) used to throw the whole scan away: hours on a
+  home of millions of files with an external hard disk, and a periodic
+  rescan that never got to the end. The scan now walks each root in small
+  slices and keeps a resume point, written every ten minutes and whenever
+  the daemon stops. At the next start, the partial index is served at once
+  and the scan goes on from that point; a rescan of the saved index also
+  keeps what it had already checked. A resume point taken with other
+  roots or filters is dropped (MLG-551).
 
 ### Changed
 

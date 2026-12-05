@@ -26,6 +26,7 @@ pub mod index;
 pub mod memoire;
 pub mod processus;
 pub mod proto;
+pub mod reprise;
 pub mod ressources;
 pub mod scan;
 pub mod store;

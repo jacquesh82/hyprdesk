@@ -380,6 +380,10 @@ pub fn ecarter_doublons(moi: u32, delai: Duration) -> usize {
     autres.len()
 }
 
+/// Attente d'un démon d'index arrêté (SIGTERM) avant SIGKILL : il écrit sa
+/// sauvegarde, ou le point de reprise d'un scan en cours (MLG-551).
+pub const DELAI_ARRET: Duration = Duration::from_secs(30);
+
 /// Arrête le démon d'index `pid` (SIGTERM : sauvegarde puis sortie) et
 /// attend sa fin au plus `delai`. Faux si `pid` n'est pas un démon d'index
 /// de l'utilisateur (rien n'est envoyé).

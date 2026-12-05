@@ -72,6 +72,20 @@ pub struct Volume {
     pub fs: String,
 }
 
+/// Marques d'un relevé interrompu (MLG-551, [`Index::marques_releve`]) :
+/// liées à une sauvegarde précise (identifiant et taille de la base,
+/// entrées du recouvrement).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Marques {
+    pub ident: u64,
+    pub n_base: usize,
+    /// Entrées de la base revues (bits), s'il y a une base.
+    pub base: Option<Vec<u64>>,
+    pub n_rec: usize,
+    /// Entrées du recouvrement revues, dans l'ordre de la sauvegarde.
+    pub rec: Vec<u64>,
+}
+
 /// Méta d'une entrée à pousser dans l'index.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EntryMeta {
@@ -855,6 +869,71 @@ impl Index {
     /// Un relevé est-il ouvert ?
     pub fn en_releve(&self) -> bool {
         self.releve.is_some()
+    }
+
+    /// Marques du relevé en cours, pour un point de reprise (MLG-551) :
+    /// celles du recouvrement dans l'ordre où la sauvegarde écrit ses
+    /// entrées (vivantes seulement), celles de la base par indice.
+    pub fn marques_releve(&self) -> Option<Marques> {
+        let vus = self.releve.as_ref()?;
+        let vivantes = self.alive.iter().filter(|&&a| a).count();
+        let mut rec = bits(vivantes);
+        let mut k = 0;
+        for (i, &vu) in vus.iter().enumerate() {
+            if self.alive[i] {
+                if vu {
+                    poser_bit(&mut rec, k);
+                }
+                k += 1;
+            }
+        }
+        let (ident, n_base, base) = match &self.base {
+            Some(b) => (b.base.ident, b.base.len(), b.revues.clone()),
+            None => (0, 0, None),
+        };
+        Some(Marques {
+            ident,
+            n_base,
+            base,
+            n_rec: k,
+            rec,
+        })
+    }
+
+    /// Rouvre un relevé interrompu (MLG-551) sur l'index relu de la
+    /// sauvegarde qui accompagne `marques` ; `None` : tout ce que l'index
+    /// contient compte comme revu (scan parti de zéro, rien à retirer).
+    /// Faux, et rien d'ouvert, si les marques ne sont pas celles de cet
+    /// index (autre base, autre nombre d'entrées).
+    pub fn reprendre_releve(&mut self, marques: Option<&Marques>) -> bool {
+        let n = self.starts.len();
+        let Some(m) = marques else {
+            self.releve = Some(vec![true; n]);
+            if let Some(b) = &mut self.base {
+                b.revues = Some(vec![u64::MAX; b.base.len().div_ceil(64)]);
+            }
+            return true;
+        };
+        let (ident, n_base) = self
+            .base
+            .as_ref()
+            .map_or((0, 0), |b| (b.base.ident, b.base.len()));
+        if m.ident != ident
+            || m.n_base != n_base
+            || m.n_rec != n
+            || self.alive.iter().any(|&a| !a)
+            || m.rec.len() != n.div_ceil(64)
+            || m.base
+                .as_ref()
+                .is_some_and(|r| r.len() != n_base.div_ceil(64))
+        {
+            return false;
+        }
+        self.releve = Some((0..n).map(|i| bit(&m.rec, i)).collect());
+        if let Some(b) = &mut self.base {
+            b.revues = Some(m.base.clone().unwrap_or_else(|| bits(n_base)));
+        }
+        true
     }
 
     /// Pousse toutes les entrées d'un lot ([`Index::push`]).

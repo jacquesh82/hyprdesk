@@ -92,6 +92,74 @@ pub fn chemin_construction() -> PathBuf {
 
 const NOM_CONSTRUCTION: &str = "base-construction.hdb";
 
+/// Recouvrement de la base d'un scan parti de zéro, écrit à chaque point
+/// de reprise (MLG-551).
+pub fn chemin_recouvrement_construction() -> PathBuf {
+    snapshot_dir().join("overlay-construction.bin")
+}
+
+/// Index partiel d'un scan parti de zéro encore tenu en mémoire, écrit à
+/// chaque point de reprise (MLG-551).
+pub fn chemin_snapshot_construction() -> PathBuf {
+    snapshot_dir().join("snapshot-construction.bin")
+}
+
+/// Point de reprise d'un scan interrompu (MLG-551, [`crate::reprise`]).
+pub fn chemin_reprise() -> PathBuf {
+    snapshot_dir().join("reprise.bin")
+}
+
+/// Sauvegarde l'index partiel d'un scan parti de zéro, à côté de la
+/// sauvegarde (qu'il ne remplace pas avant d'être complet) : le
+/// recouvrement de sa base sur fichier, ou tout l'index s'il est en
+/// mémoire. Renvoie le fichier écrit.
+pub fn save_construction(index: &Index) -> std::io::Result<PathBuf> {
+    preparer_dossier()?;
+    if index.sur_disque() {
+        let p = chemin_recouvrement_construction();
+        save_recouvrement_to(&p, index)?;
+        let _ = fs::remove_file(chemin_snapshot_construction());
+        Ok(p)
+    } else {
+        let p = chemin_snapshot_construction();
+        save_to(&p, index)?;
+        let _ = fs::remove_file(chemin_recouvrement_construction());
+        let _ = fs::remove_file(chemin_construction());
+        Ok(p)
+    }
+}
+
+/// Relit l'index partiel d'un scan parti de zéro ([`save_construction`]).
+pub fn load_construction() -> Result<Index, StoreError> {
+    let base = chemin_construction();
+    if base.exists() {
+        return load_disque(&base, &chemin_recouvrement_construction());
+    }
+    load_from(&chemin_snapshot_construction())
+}
+
+/// Retire le point de reprise et l'index partiel d'un scan parti de zéro
+/// (scan fini, ou point inutilisable). La base de construction promue
+/// en `base.hdb` n'est plus là.
+pub fn retirer_reprise() {
+    for p in [
+        chemin_reprise(),
+        chemin_construction(),
+        chemin_recouvrement_construction(),
+        chemin_snapshot_construction(),
+    ] {
+        let _ = fs::remove_file(p);
+    }
+}
+
+/// Fichiers d'un scan parti de zéro, retirés au démarrage faute de point
+/// de reprise pour les reprendre.
+const NOMS_CONSTRUCTION: [&str; 3] = [
+    NOM_CONSTRUCTION,
+    "overlay-construction.bin",
+    "snapshot-construction.bin",
+];
+
 /// Recouvrement d'un index sur fichier : ce que la veille a changé depuis
 /// l'écriture de la base.
 pub fn chemin_recouvrement() -> PathBuf {
@@ -285,9 +353,10 @@ pub fn save_to(path: &std::path::Path, index: &Index) -> std::io::Result<()> {
 /// Retire les snapshots à demi écrits (`snapshot.tmp<pid>`) laissés par un
 /// démon mort pendant son écriture (arrêté comme doublon, tué par une
 /// réinstallation) : plusieurs centaines de Mo que rien d'autre ne reprend
-/// (MLG-477). Celui d'un processus vivant reste. La base d'un scan parti de
-/// zéro et interrompu part aussi : appelé par le seul démon de la session,
-/// au démarrage, aucun scan n'est en cours (MLG-523). Renvoie le nombre
+/// (MLG-477). Celui d'un processus vivant reste. L'index partiel d'un scan
+/// parti de zéro et interrompu part aussi, sauf s'il a un point de reprise
+/// : il sera repris (MLG-523, MLG-551). Appelé par le seul démon de la
+/// session, au démarrage, aucun scan n'est en cours. Renvoie le nombre
 /// retiré.
 pub fn nettoyer_temporaires() -> usize {
     nettoyer_temporaires_dans(&snapshot_dir(), |pid| {
@@ -302,11 +371,13 @@ fn nettoyer_temporaires_dans(dir: &std::path::Path, vivant: impl Fn(u32) -> bool
         return 0;
     };
     let moi = std::process::id();
+    let reprise = dir.join("reprise.bin").exists();
     let mut n = 0;
     for e in lecture.flatten() {
         let nom = e.file_name();
-        if nom == NOM_CONSTRUCTION {
-            if fs::remove_file(e.path()).is_ok() {
+        if NOMS_CONSTRUCTION.iter().any(|c| nom == *c) {
+            // repris par le scan qui reprend, s'il y a un point (MLG-551)
+            if !reprise && fs::remove_file(e.path()).is_ok() {
                 n += 1;
             }
             continue;
@@ -314,9 +385,17 @@ fn nettoyer_temporaires_dans(dir: &std::path::Path, vivant: impl Fn(u32) -> bool
         let Some(pid) = nom
             .to_str()
             .and_then(|n| {
-                ["snapshot.tmp", "base.tmp", "overlay.tmp"]
-                    .iter()
-                    .find_map(|p| n.strip_prefix(p))
+                [
+                    "snapshot.tmp",
+                    "base.tmp",
+                    "overlay.tmp",
+                    "base-construction.tmp",
+                    "overlay-construction.tmp",
+                    "snapshot-construction.tmp",
+                    "reprise.tmp",
+                ]
+                .iter()
+                .find_map(|p| n.strip_prefix(p))
             })
             .and_then(|p| p.parse::<u32>().ok())
         else {
@@ -563,6 +642,30 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// MLG-551 : l'index partiel d'un scan interrompu reste s'il a un
+    /// point de reprise ; ses fichiers à demi écrits partent.
+    #[test]
+    fn construction_gardee_avec_son_point_de_reprise() {
+        let dir = std::env::temp_dir().join(format!("hd-index-rep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for nom in NOMS_CONSTRUCTION.iter().copied().chain([
+            "reprise.bin",
+            "reprise.tmp111",
+            "base-construction.tmp111",
+        ]) {
+            fs::write(dir.join(nom), b"x").unwrap();
+        }
+        assert_eq!(nettoyer_temporaires_dans(&dir, |_| false), 2);
+        for reste in NOMS_CONSTRUCTION.iter().copied().chain(["reprise.bin"]) {
+            assert!(dir.join(reste).exists(), "{reste}");
+        }
+        // sans point de reprise : plus rien à reprendre
+        fs::remove_file(dir.join("reprise.bin")).unwrap();
+        assert_eq!(nettoyer_temporaires_dans(&dir, |_| false), 3);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     fn index_exemple() -> Index {
         let mut idx = Index::new();
         idx.volumes = vec![Volume {
@@ -706,6 +809,85 @@ mod tests {
                     .join("snapshot.bin")
             )
         );
+    }
+
+    /// MLG-551 : un relevé interrompu reprend sur l'index relu de sa
+    /// sauvegarde (base, recouvrement avec pierre tombale), et retire à la
+    /// fin exactement ce que le parcours n'a revu ni avant ni après.
+    #[test]
+    fn releve_repris_apres_sauvegarde() {
+        let dir = std::env::temp_dir().join(format!("hd-index-releve-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (base, rec) = (dir.join("base.hdb"), dir.join("overlay.bin"));
+        let m = EntryMeta {
+            kind: KIND_FILE,
+            size: 1,
+            mtime: 3,
+            vol: 0,
+        };
+        let vols = || {
+            vec![Volume {
+                root: "/r".into(),
+                fs: "ext4".into(),
+            }]
+        };
+        let mut idx = Index::new();
+        idx.volumes = vols();
+        for n in ["alpha", "bravo", "charlie", "delta"] {
+            idx.push(&format!("/r/{n}.txt"), m);
+        }
+        idx.passer_sur_disque(base.clone()).unwrap();
+        for n in ["echo", "foxtrot"] {
+            idx.push(&format!("/r/{n}.txt"), m);
+        }
+        idx.remove_path("/r/echo.txt");
+        idx.push("/r/golf.txt", m);
+
+        idx.debut_releve();
+        // avant l'arrêt : le parcours a revu alpha, foxtrot, trouvé hotel
+        for n in ["alpha", "foxtrot", "hotel"] {
+            idx.push(&format!("/r/{n}.txt"), m);
+        }
+        let marques = idx.marques_releve().unwrap();
+        save_recouvrement_to(&rec, &idx).unwrap();
+
+        let mut relu = load_disque(&base, &rec).unwrap();
+        // marques d'un autre index : refusées
+        let mut autres = marques.clone();
+        autres.n_rec += 1;
+        assert!(!relu.reprendre_releve(Some(&autres)));
+        assert!(!relu.en_releve());
+        assert!(relu.reprendre_releve(Some(&marques)));
+        // après la reprise : charlie
+        relu.push("/r/charlie.txt", m);
+        assert_eq!(relu.fin_releve(vols()), 3);
+        let noms: Vec<&str> = [
+            "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel",
+        ]
+        .into_iter()
+        .filter(|n| !relu.search(n, 5, None, None).is_empty())
+        .collect();
+        assert_eq!(noms, ["alpha", "charlie", "foxtrot", "hotel"]);
+
+        // en mémoire, sans base : même chose
+        let snap = dir.join("snapshot.bin");
+        let mut idx = Index::new();
+        idx.volumes = vols();
+        for n in ["alpha", "bravo", "charlie"] {
+            idx.push(&format!("/r/{n}.txt"), m);
+        }
+        idx.remove_path("/r/alpha.txt");
+        idx.debut_releve();
+        idx.push("/r/charlie.txt", m);
+        let marques = idx.marques_releve().unwrap();
+        save_to(&snap, &idx).unwrap();
+        let mut relu = load_from(&snap).unwrap();
+        assert!(relu.reprendre_releve(Some(&marques)));
+        assert_eq!(relu.fin_releve(vols()), 1);
+        assert!(relu.search("bravo", 5, None, None).is_empty());
+        assert!(!relu.search("charlie", 5, None, None).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
