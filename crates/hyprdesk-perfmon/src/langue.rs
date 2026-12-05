@@ -96,6 +96,10 @@ const EN: &[(&str, &str)] = &[
     ("Tâches max", "Max tasks"),
     ("vide : sans plafond", "empty: no limit"),
     ("Garder après redémarrage", "Keep after reboot"),
+    (
+        "Le temps de ce programme : une scope ne passe pas le redémarrage",
+        "For this program's lifetime: a scope does not survive a reboot",
+    ),
     ("Appliquer", "Apply"),
     ("Geler", "Freeze"),
     ("Dégeler", "Thaw"),

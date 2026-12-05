@@ -242,9 +242,22 @@ fn detail(app: &App) -> Element<'_, Message> {
         )
         .push(
             row![
-                checkbox(e.garder)
-                    .label(t("Garder après redémarrage"))
-                    .on_toggle(Message::Garder),
+                if e.transitoire {
+                    // Scope d'un programme : systemd range ses réglages sous
+                    // /run, et elle disparaît avec lui.
+                    Element::from(
+                        text(t(
+                            "Le temps de ce programme : une scope ne passe pas le redémarrage",
+                        ))
+                        .size(12)
+                        .color(app.design.discret),
+                    )
+                } else {
+                    checkbox(e.garder)
+                        .label(t("Garder après redémarrage"))
+                        .on_toggle(Message::Garder)
+                        .into()
+                },
                 Space::new().width(Fill),
                 button(text(t("Appliquer")).size(13))
                     .padding([6, 14])

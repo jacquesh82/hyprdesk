@@ -108,7 +108,12 @@ pub struct Edition {
     pub haute: String,
     pub max: String,
     pub taches: String,
+    /// Case « Garder après redémarrage ».
     pub garder: bool,
+    /// Réglages déjà gardés pour cette unité (état de la case à l'ouverture).
+    pub deja_garde: bool,
+    /// Unité transitoire : rien ne passe le redémarrage, pas de case.
+    pub transitoire: bool,
 }
 
 /// Propositions de groupes de LYRA.
@@ -447,11 +452,11 @@ impl App {
                 };
                 match changements(&self.edition, n) {
                     Err(e) => self.message = Some((false, e)),
-                    Ok(props) if props.is_empty() => {}
+                    Ok(props) if props.is_empty() && !self.bascule() => {}
                     Ok(props) => {
                         let unite = n.unite().to_string();
-                        let session = !self.edition.garder;
-                        return geste(move || cgroup::regler(&unite, &props, session));
+                        let garder = self.edition.garder && !self.edition.transitoire;
+                        return geste(move || cgroup::regler(&unite, &props, garder));
                     }
                 }
             }
@@ -512,6 +517,9 @@ impl App {
             }
             Message::FermerLyra => self.lyra = Lyra::Repos,
             Message::Resultat(r) => {
+                if r.is_ok() {
+                    self.edition.deja_garde = self.edition.garder && !self.edition.transitoire;
+                }
                 self.message = Some(match r {
                     Ok(s) if s.is_empty() => (true, t("Fait.").into()),
                     Ok(s) => {
@@ -575,12 +583,23 @@ impl App {
     fn choisir_groupe(&mut self, chemin: String) {
         self.groupe = Some(chemin);
         self.message = None;
-        let garder = self.edition.garder;
         self.edition = match self.groupe_choisi() {
-            Some(n) => edition_de(n),
+            Some(n) => {
+                let unite = n.unite().to_string();
+                let mut e = edition_de(n);
+                e.transitoire = cgroup::transitoire(&unite);
+                e.deja_garde = !e.transitoire && !cgroup::gardees(&unite).is_empty();
+                e.garder = e.deja_garde;
+                e
+            }
             None => Edition::default(),
         };
-        self.edition.garder = garder;
+    }
+
+    /// La case a changé depuis l'ouverture : les valeurs affichées passent
+    /// toutes, même inchangées (gardées, ou rendues à la seule session).
+    fn bascule(&self) -> bool {
+        !self.edition.transitoire && self.edition.garder != self.edition.deja_garde
     }
 }
 
@@ -602,7 +621,7 @@ fn edition_de(n: &Noeud) -> Edition {
         haute: taille(p.mem_haute),
         max: taille(p.mem_max),
         taches: p.taches_max.map(|v| v.to_string()).unwrap_or_default(),
-        garder: false,
+        ..Default::default()
     }
 }
 
@@ -610,8 +629,11 @@ fn edition_de(n: &Noeud) -> Edition {
 fn changements(e: &Edition, n: &Noeud) -> Result<Vec<Propriete>, String> {
     let illisible = |s: &str| format!("{} : « {s} »", t("valeur illisible"));
     let avant = edition_de(n);
+    // Case basculée : chaque valeur affichée part, même inchangée.
+    let bascule = !e.transitoire && e.garder != e.deja_garde;
+    let part = |v: &str, a: &str| v.trim() != a.trim() || (bascule && !v.trim().is_empty());
     let mut out = Vec::new();
-    if e.quota.trim() != avant.quota.trim() {
+    if part(&e.quota, &avant.quota) {
         let v = e.quota.trim().replace(',', ".");
         out.push(Propriete::QuotaCpu(if v.is_empty() {
             None
@@ -624,7 +646,7 @@ fn changements(e: &Edition, n: &Noeud) -> Result<Vec<Propriete>, String> {
             )
         }));
     }
-    if e.poids.trim() != avant.poids.trim() {
+    if part(&e.poids, &avant.poids) {
         let v = e.poids.trim();
         out.push(Propriete::PoidsCpu(if v.is_empty() {
             None
@@ -639,16 +661,16 @@ fn changements(e: &Edition, n: &Noeud) -> Result<Vec<Propriete>, String> {
             format::lire_taille(s).map(Some).ok_or_else(|| illisible(s))
         }
     };
-    if e.basse.trim() != avant.basse.trim() {
+    if part(&e.basse, &avant.basse) {
         out.push(Propriete::MemoireBasse(taille(&e.basse)?));
     }
-    if e.haute.trim() != avant.haute.trim() {
+    if part(&e.haute, &avant.haute) {
         out.push(Propriete::MemoireHaute(taille(&e.haute)?));
     }
-    if e.max.trim() != avant.max.trim() {
+    if part(&e.max, &avant.max) {
         out.push(Propriete::MemoireMax(taille(&e.max)?));
     }
-    if e.taches.trim() != avant.taches.trim() {
+    if part(&e.taches, &avant.taches) {
         let v = e.taches.trim();
         out.push(Propriete::TachesMax(if v.is_empty() {
             None
@@ -721,6 +743,37 @@ mod tests {
         assert_eq!(changements(&e, &n).unwrap()[0], Propriete::QuotaCpu(None));
         e.poids = "beaucoup".into();
         assert!(changements(&e, &n).is_err());
+    }
+
+    #[test]
+    fn case_basculee_toutes_les_valeurs_partent() {
+        let n = Noeud {
+            plafonds: cgroup::Plafonds {
+                cpu_max: Some(2.0),
+                taches_max: Some(512),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut e = edition_de(&n);
+        // Cochée sans rien changer : les deux valeurs en place partent.
+        e.garder = true;
+        assert_eq!(
+            changements(&e, &n).unwrap(),
+            vec![
+                Propriete::QuotaCpu(Some(2.0)),
+                Propriete::TachesMax(Some(512))
+            ]
+        );
+        // Déjà gardée, laissée cochée : rien.
+        e.deja_garde = true;
+        assert!(changements(&e, &n).unwrap().is_empty());
+        // Décochée : les valeurs repartent pour la session.
+        e.garder = false;
+        assert_eq!(changements(&e, &n).unwrap().len(), 2);
+        // Scope : la case ne compte pas.
+        e.transitoire = true;
+        assert!(changements(&e, &n).unwrap().is_empty());
     }
 
     #[test]

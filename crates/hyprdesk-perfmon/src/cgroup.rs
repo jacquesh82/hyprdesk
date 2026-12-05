@@ -289,16 +289,91 @@ fn systemctl(args: &[&str]) -> Result<(), String> {
     }
 }
 
-/// Règle une unité du gestionnaire de la personne ; `session` : pour cette
-/// session seulement (`--runtime`), sinon gardé (fichier de dépôt de
-/// systemd, `~/.config/systemd/user.control/`).
-pub fn regler(unite: &str, proprietes: &[Propriete], session: bool) -> Result<(), String> {
+/// Propriétés que HyprPerf règle (noms de systemd, et de leurs fichiers de
+/// dépôt `50-<nom>.conf`).
+pub const PROPRIETES: [&str; 6] = [
+    "CPUQuota",
+    "CPUWeight",
+    "MemoryLow",
+    "MemoryHigh",
+    "MemoryMax",
+    "TasksMax",
+];
+
+/// Dossier des réglages gardés de `systemctl --user set-property`
+/// (`~/.config/systemd/user.control`) ; ceux de `--runtime` vont sous
+/// `$XDG_RUNTIME_DIR/systemd/user.control`, effacé au redémarrage.
+pub fn dossier_reglages() -> Option<PathBuf> {
+    Some(dossier_unites()?.with_file_name("user.control"))
+}
+
+/// Propriétés gardées après redémarrage pour `unite` (fichiers de dépôt
+/// `50-<nom>.conf` du dossier des réglages gardés).
+pub fn gardees(unite: &str) -> Vec<&'static str> {
+    let Some(d) = dossier_reglages() else {
+        return Vec::new();
+    };
+    gardees_sous(&d, unite)
+}
+
+fn gardees_sous(dossier: &Path, unite: &str) -> Vec<&'static str> {
+    let d = dossier.join(format!("{unite}.d"));
+    PROPRIETES
+        .into_iter()
+        .filter(|p| d.join(format!("50-{p}.conf")).is_file())
+        .collect()
+}
+
+/// Unité transitoire (scope d'un programme, `systemd-run`) : systemd range
+/// ses réglages sous `/run`, gardés ou non, et elle disparaît avec son
+/// programme ; rien ne passe le redémarrage.
+pub fn transitoire(unite: &str) -> bool {
+    if unite.ends_with(".scope") {
+        return true;
+    }
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .is_some_and(|r| r.join("systemd/transient").join(unite).exists())
+}
+
+/// Retire les réglages gardés de `unite` : ils ne repasseront pas le
+/// redémarrage ; les valeurs en place ne changent pas (pas de rechargement).
+pub fn oublier(unite: &str) -> Result<(), String> {
+    let Some(d) = dossier_reglages() else {
+        return Ok(());
+    };
+    oublier_sous(&d, unite)
+}
+
+fn oublier_sous(dossier: &Path, unite: &str) -> Result<(), String> {
+    let d = dossier.join(format!("{unite}.d"));
+    for p in PROPRIETES {
+        match std::fs::remove_file(d.join(format!("50-{p}.conf"))) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{} : {e}", d.display())),
+        }
+    }
+    let _ = std::fs::remove_dir(&d);
+    Ok(())
+}
+
+/// Règle une unité du gestionnaire de la personne. `garder` : réglage
+/// gardé après redémarrage (fichier de dépôt sous
+/// `~/.config/systemd/user.control/`) ; sinon pour cette session seulement
+/// (`--runtime`), et les réglages gardés de l'unité sont retirés d'abord —
+/// sans quoi ils reprendraient la main au prochain rechargement de systemd,
+/// car ils passent avant ceux de la session.
+pub fn regler(unite: &str, proprietes: &[Propriete], garder: bool) -> Result<(), String> {
+    if !garder && !transitoire(unite) {
+        oublier(unite)?;
+    }
     if proprietes.is_empty() {
         return Ok(());
     }
     let props: Vec<String> = proprietes.iter().map(Propriete::systemd).collect();
     let mut args = vec!["set-property"];
-    if session {
+    if !garder {
         args.push("--runtime");
     }
     args.push("--");
@@ -578,5 +653,27 @@ mod tests {
         assert_eq!(a[1].plafonds.cpu_max, Some(2.0));
         assert_eq!(a[1].plafonds.mem_haute, None);
         assert!(a[1].gele && a[1].enfants && !a[2].enfants);
+    }
+
+    #[test]
+    fn reglages_gardes_lus_et_oublies() {
+        let racine = std::env::temp_dir().join(format!("hyprperf-garde-{}", std::process::id()));
+        let d = racine.join("essai.slice.d");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("50-CPUQuota.conf"), "[Slice]\nCPUQuota=150%\n").unwrap();
+        std::fs::write(d.join("50-TasksMax.conf"), "[Slice]\nTasksMax=512\n").unwrap();
+        // Un fichier qui n'est pas de HyprPerf reste.
+        std::fs::write(d.join("10-perso.conf"), "[Slice]\n").unwrap();
+        assert_eq!(
+            gardees_sous(&racine, "essai.slice"),
+            ["CPUQuota", "TasksMax"]
+        );
+        assert!(gardees_sous(&racine, "autre.slice").is_empty());
+        oublier_sous(&racine, "essai.slice").unwrap();
+        assert!(gardees_sous(&racine, "essai.slice").is_empty());
+        assert!(d.join("10-perso.conf").is_file());
+        oublier_sous(&racine, "absente.slice").unwrap();
+        std::fs::remove_dir_all(&racine).unwrap();
+        assert!(transitoire("app-kitty-12.scope"));
     }
 }
