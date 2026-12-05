@@ -8,6 +8,22 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **File search keeps answering during a rescan** — the index daemon drops
+  its index from memory after ten idle minutes. When the periodic rescan
+  (every six hours) started in that state, it rebuilt the index from
+  scratch and refused every search until the end: tens of minutes without
+  `:f` results on a home of millions of files. A rescan now reloads the
+  saved index first, which keeps answering while the scan brings it up to
+  date. An index rebuilt from scratch no longer overwrites the saved one
+  before it is complete, even when the daemon is stopped mid-scan
+  (reinstall, restart), so the next daemon no longer starts over. An
+  external disk unplugged during a scan, or plugged back since, no longer
+  makes the saved index obsolete: it is reloaded and the disk is added by a
+  survey. The file system shown for the files of a root that follows an
+  absent disk was also wrong (MLG-523).
+
 ### Changed
 
 - **The file index daemon is capped by its cgroup** — the `index.resources`

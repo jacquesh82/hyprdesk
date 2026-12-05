@@ -7,10 +7,12 @@
 //! déchargement après 10 minutes d'inactivité — rechargé depuis le
 //! snapshot en moins de deux secondes à la requête suivante).
 //!
-//! Pendant un scan sans index en mémoire (premier parcours, snapshot
-//! périmé), les requêtes renvoient la progression au lieu de résultats ;
-//! un index chargé reste servi pendant le rescan, qui ne le remplace qu'à
-//! la fin (MLG-477). Un client ne lit jamais une réponse « chargement » ou
+//! Un rescan relève l'index sur place : il reste servi pendant tout le
+//! scan (MLG-477, MLG-498). Un index déchargé est d'abord rechargé de sa
+//! sauvegarde, même un peu en retard (MLG-523). Seul un scan sans
+//! sauvegarde utilisable (premier parcours, autres racines) part de zéro ;
+//! les requêtes renvoient alors la progression au lieu de résultats, et cet
+//! index partiel ne remplace jamais la sauvegarde avant d'être complet. Un client ne lit jamais une réponse « chargement » ou
 //! « scan » sans index comme « aucun résultat » : voir
 //! [`crate::proto::Reply::pas_prete`]. SIGTERM/SIGINT sauvegardent avant de sortir
 //! (unité systemd, Ctrl+C).
@@ -128,8 +130,12 @@ struct Etat {
     sur_disque: AtomicBool,
     /// Premier scan sur un index vide (hors mode RAM) : l'index partiel
     /// n'est pas servi, les requêtes répondent « en construction »
-    /// (MLG-477).
+    /// (MLG-477). Il n'est pas sauvegardé, et sa base sur fichier s'écrit à
+    /// part jusqu'à la fin du scan (MLG-523).
     premier_scan: AtomicBool,
+    /// La sauvegarde a été écartée (absente, illisible, incomplète, autres
+    /// racines) : un scan ne la relit pas avant d'en avoir écrit une neuve.
+    sauvegarde_ecartee: AtomicBool,
 }
 
 impl Etat {
@@ -161,6 +167,7 @@ impl Etat {
             connus: Mutex::new((0, Vec::new())),
             sur_disque: AtomicBool::new(false),
             premier_scan: AtomicBool::new(false),
+            sauvegarde_ecartee: AtomicBool::new(false),
         }
     }
 
@@ -335,38 +342,63 @@ fn lier_socket() -> anyhow::Result<(std::os::unix::net::UnixListener, std::fs::F
 /// Charge le snapshot s'il existe et couvre les racines configurées.
 /// Renvoie vrai si un index est chargé.
 fn charger_snapshot(etat: &Arc<Etat>) -> bool {
-    match store::load() {
+    let charge = adopter_snapshot(etat, store::load());
+    etat.sauvegarde_ecartee.store(!charge, Ordering::SeqCst);
+    charge
+}
+
+/// Sert l'index lu de la sauvegarde s'il est utilisable ; une racine
+/// présente qu'il ne couvre pas (ajoutée, disque rebranché) réclame un
+/// relevé, l'index restant servi pendant ce temps.
+fn adopter_snapshot(etat: &Arc<Etat>, lu: Result<Index, store::StoreError>) -> bool {
+    match lu {
         Ok(idx) => {
-            if racines_compatibles(&idx, &etat.config.roots) {
-                let mut idx = idx;
-                if regler_stockage(etat, &mut idx) {
-                    etat.dirty.store(true, Ordering::SeqCst);
-                }
-                let n = idx.len();
-                etat.retenir(&idx);
-                let attente = {
-                    let mut file = etat.attente.lock().unwrap_or_else(|e| e.into_inner());
-                    *etat.index.write().unwrap_or_else(|e| e.into_inner()) = Some(idx);
-                    std::mem::take(&mut *file)
-                };
-                etat.dernier_scan.store(epoque(), Ordering::SeqCst);
-                etat.derniere_sauvegarde.store(epoque(), Ordering::SeqCst);
-                // tampons de décompression et de construction rendus
-                crate::memoire::rendre();
-                tracing::info!("{}", crate::tr!("index rechargé : {n} fichiers", n = n));
-                // ce qui a changé pendant le déchargement
-                appliquer_lot(etat, attente.into_iter().collect());
-                // nouvelle échéance : le déchargement après inactivité
-                etat.reveiller();
-                true
-            } else {
-                // racines configurées ≠ snapshot : périmé, on reprend tout
+            if idx.volumes().is_empty() && !idx.is_empty() {
+                // écrit en plein scan parti de zéro, avant MLG-523
+                tracing::info!(
+                    "{}",
+                    crate::tr!("sauvegarde de l'index incomplète : rescan complet")
+                );
+                return false;
+            }
+            if !racines_compatibles(&idx, &etat.config.roots) {
+                // racine retirée des réglages : ses chemins ne sont plus
+                // servis, pas même le temps d'un relevé
                 tracing::info!(
                     "{}",
                     crate::tr!("racines de l'index changées : rescan complet")
                 );
-                false
+                return false;
             }
+            let rattraper = racines_a_rattraper(&idx, &etat.config.roots);
+            let mut idx = idx;
+            if regler_stockage(etat, &mut idx) {
+                etat.dirty.store(true, Ordering::SeqCst);
+            }
+            let n = idx.len();
+            etat.retenir(&idx);
+            let attente = {
+                let mut file = etat.attente.lock().unwrap_or_else(|e| e.into_inner());
+                *etat.index.write().unwrap_or_else(|e| e.into_inner()) = Some(idx);
+                std::mem::take(&mut *file)
+            };
+            etat.dernier_scan.store(epoque(), Ordering::SeqCst);
+            etat.derniere_sauvegarde.store(epoque(), Ordering::SeqCst);
+            // tampons de décompression et de construction rendus
+            crate::memoire::rendre();
+            tracing::info!("{}", crate::tr!("index rechargé : {n} fichiers", n = n));
+            // ce qui a changé pendant le déchargement
+            appliquer_lot(etat, attente.into_iter().collect());
+            if rattraper {
+                tracing::info!(
+                    "{}",
+                    crate::tr!("racine non couverte par la sauvegarde : relevé de l'index")
+                );
+                etat.rescan.store(true, Ordering::SeqCst);
+            }
+            // nouvelle échéance : le déchargement après inactivité
+            etat.reveiller();
+            true
         }
         Err(e) => {
             if !e.is_absent() {
@@ -377,11 +409,28 @@ fn charger_snapshot(etat: &Arc<Etat>) -> bool {
     }
 }
 
-/// Le snapshot couvre-t-il exactement les racines configurées ?
+/// Le snapshot ne couvre-t-il que des racines configurées ? Une racine
+/// absente de son scan (disque externe débranché) ne le rend pas périmé :
+/// voir [`racines_a_rattraper`] (MLG-523). La place d'une racine absente
+/// au scan (volume sans type) ne couvre rien : la retirer des réglages ne
+/// rend pas le snapshot périmé.
 fn racines_compatibles(idx: &Index, racines: &[PathBuf]) -> bool {
-    let a: HashSet<&str> = idx.volumes().iter().map(|v| v.root.as_str()).collect();
-    let b: HashSet<&str> = racines.iter().map(|r| r.to_str().unwrap_or("")).collect();
-    a == b
+    let conf: HashSet<&str> = racines.iter().map(|r| r.to_str().unwrap_or("")).collect();
+    idx.volumes()
+        .iter()
+        .filter(|v| !v.fs.is_empty())
+        .all(|v| conf.contains(v.root.as_str()))
+}
+
+/// Une racine présente n'est-elle pas couverte par le snapshot (ajoutée
+/// aux réglages, ou absente lors de son scan : volume sans type) ?
+fn racines_a_rattraper(idx: &Index, racines: &[PathBuf]) -> bool {
+    racines.iter().filter(|r| r.exists()).any(|r| {
+        let r = r.to_str().unwrap_or("");
+        !idx.volumes()
+            .iter()
+            .any(|v| v.root == r && !v.fs.is_empty())
+    })
 }
 
 /// Rescan complet. Index en mémoire : relevé sur place (MLG-498) — chaque
@@ -439,6 +488,13 @@ fn scan_complet(etat: &Arc<Etat>) {
                     p0 = racine.display()
                 )
             );
+            // sa place reste, sans type : le volume d'une entrée est la
+            // position de sa racine dans les réglages (`vol_de`), la
+            // racine suivante ne prend pas son numéro (MLG-523)
+            vols.push(Volume {
+                root: racine.to_string_lossy().into_owned(),
+                fs: String::new(),
+            });
             continue;
         }
         let fs = scan::fs_type(racine);
@@ -481,16 +537,25 @@ fn scan_complet(etat: &Arc<Etat>) {
                     );
                 }
                 idx.compact();
+                let mut complete = false;
                 if idx.fusion_utile() {
                     // le recouvrement d'un scan rendu à la base : la mémoire
                     // retombe au minimum
-                    if let Err(e) = idx.fusionner() {
-                        tracing::warn!("{}", crate::tr!("index sur fichier : {e}", e = e));
+                    match idx.fusionner() {
+                        Ok(()) => complete = true,
+                        Err(e) => {
+                            tracing::warn!("{}", crate::tr!("index sur fichier : {e}", e = e))
+                        }
                     }
                 }
-                if !regler_stockage(etat, idx) && !idx.sur_disque() {
+                if regler_stockage(etat, idx) {
+                    complete = true;
+                } else if !idx.sur_disque() {
                     // listes de postings grandies par doublement
                     idx.ajuster();
+                }
+                if etat.premier_scan.load(Ordering::SeqCst) && idx.sur_disque() {
+                    promouvoir_base(idx, complete);
                 }
             }
             None => *g = Some(Index::depuis_lots(lots, vols)),
@@ -502,6 +567,8 @@ fn scan_complet(etat: &Arc<Etat>) {
     };
     crate::memoire::rendre();
     etat.premier_scan.store(false, Ordering::SeqCst);
+    // l'index neuf sera sauvegardé : celle d'avant n'est plus à écarter
+    etat.sauvegarde_ecartee.store(false, Ordering::SeqCst);
     etat.scanning.store(false, Ordering::SeqCst);
     etat.dernier_scan.store(epoque(), Ordering::SeqCst);
     etat.rescan.store(false, Ordering::SeqCst);
@@ -517,6 +584,17 @@ fn scan_complet(etat: &Arc<Etat>) {
             s = format!("{:.1}", t0.elapsed().as_secs_f32())
         )
     );
+}
+
+/// Fin d'un scan parti de zéro sur fichier : sa base, complétée du
+/// recouvrement et des volumes du parcours (`complete` : une fusion vient
+/// de l'écrire), remplace la sauvegarde précédente (MLG-523).
+fn promouvoir_base(idx: &mut Index, complete: bool) {
+    let r = if complete { Ok(()) } else { idx.fusionner() }
+        .and_then(|()| idx.deplacer_fichier(store::chemin_base()));
+    if let Err(e) = r {
+        tracing::warn!("{}", crate::tr!("index sur fichier : {e}", e = e));
+    }
 }
 
 /// Mémoire au-delà de laquelle l'index passe sur fichier en mode `auto` :
@@ -545,8 +623,14 @@ fn regler_stockage(etat: &Etat, idx: &mut Index) -> bool {
     };
     let r = match (idx.sur_disque(), vers_disque) {
         (false, true) => {
-            let r = store::preparer_dossier()
-                .and_then(|()| idx.passer_sur_disque(store::chemin_base()));
+            // scan parti de zéro : à part, la sauvegarde reste intacte
+            // jusqu'à la fin du scan (MLG-523)
+            let chemin = if etat.premier_scan.load(Ordering::SeqCst) {
+                store::chemin_construction()
+            } else {
+                store::chemin_base()
+            };
+            let r = store::preparer_dossier().and_then(|()| idx.passer_sur_disque(chemin));
             if r.is_ok() {
                 tracing::info!(
                     "{}",
@@ -585,11 +669,20 @@ fn regler_stockage(etat: &Etat, idx: &mut Index) -> bool {
 }
 
 /// Sauvegarde l'index chargé ; vrai si le snapshot est à jour (écrit, ou
-/// rien à écrire faute d'index).
+/// rien à écrire faute d'index). L'index partiel d'un scan parti de zéro
+/// n'est pas écrit : la sauvegarde précédente, s'il y en a une, vaut mieux
+/// qu'un index qui ne couvre qu'une partie du disque (MLG-523).
 fn sauvegarder(etat: &Arc<Etat>) -> bool {
+    if !sauvegarde_permise(etat) {
+        return false;
+    }
     let g = etat.index.read().unwrap_or_else(|e| e.into_inner());
     let Some(idx) = g.as_ref() else { return true };
     sauvegarder_index(etat, idx)
+}
+
+fn sauvegarde_permise(etat: &Etat) -> bool {
+    !etat.premier_scan.load(Ordering::SeqCst)
 }
 
 /// Écrit `idx` (verrou tenu par l'appelant : la veille ne peut rien y
@@ -880,10 +973,11 @@ fn boucle_maintenance(etat: &Arc<Etat>) {
         if etat.a_charger.swap(false, Ordering::SeqCst) {
             if !etat.index_charge() && !etat.scanning.load(Ordering::SeqCst) {
                 etat.chargement.store(true, Ordering::SeqCst);
-                let charge =
-                    !etat.perte_evenements.load(Ordering::SeqCst) && charger_snapshot(etat);
+                let charge = charger_snapshot(etat);
                 etat.chargement.store(false, Ordering::SeqCst);
-                if !charge {
+                // changements perdus : la sauvegarde, en retard, reste
+                // servie pendant le relevé qui la remet à jour (MLG-523)
+                if !charge || etat.perte_evenements.load(Ordering::SeqCst) {
                     etat.rescan.store(true, Ordering::SeqCst);
                 }
             }
@@ -893,6 +987,7 @@ fn boucle_maintenance(etat: &Arc<Etat>) {
 
         // rescan demandé ou requis (premier lancement sans snapshot)
         if etat.rescan.load(Ordering::SeqCst) {
+            recharger_avant_scan(etat);
             scan_complet(etat);
             continue;
         }
@@ -900,6 +995,7 @@ fn boucle_maintenance(etat: &Arc<Etat>) {
         let dernier = etat.dernier_scan.load(Ordering::SeqCst);
         if dernier > 0 && maintenant - dernier >= etat.intervalle() {
             tracing::info!("{}", crate::tr!("rescan périodique de l'index"));
+            recharger_avant_scan(etat);
             scan_complet(etat);
             continue;
         }
@@ -922,6 +1018,24 @@ fn boucle_maintenance(etat: &Arc<Etat>) {
     sauvegarder(etat);
     let _ = std::fs::write(crate::proto::marque_arret(), b"");
     std::process::exit(0);
+}
+
+/// Avant un scan complet : un index déchargé (inactivité) est d'abord
+/// rechargé de sa sauvegarde, pour être servi et relevé sur place pendant
+/// le scan, au lieu d'un index reconstruit de zéro qui ne sert rien tant
+/// qu'il n'est pas fini (MLG-523). Une sauvegarde déjà écartée n'est pas
+/// relue.
+fn recharger_avant_scan(etat: &Arc<Etat>) {
+    if !doit_recharger_avant_scan(etat) {
+        return;
+    }
+    etat.chargement.store(true, Ordering::SeqCst);
+    charger_snapshot(etat);
+    etat.chargement.store(false, Ordering::SeqCst);
+}
+
+fn doit_recharger_avant_scan(etat: &Etat) -> bool {
+    !etat.index_charge() && !etat.sauvegarde_ecartee.load(Ordering::SeqCst)
 }
 
 /// Décharge l'index, sauvegardé d'abord s'il a changé. Tout se passe sous
@@ -1175,7 +1289,8 @@ fn statut_json(etat: &Arc<Etat>) -> String {
         "charge": charge,
         "progression": etat.progress.load(Ordering::Relaxed),
         "fichiers": fichiers,
-        "volumes": volumes,
+        // racines absentes au dernier scan (sans type) : pas des volumes
+        "volumes": volumes.iter().filter(|v| !v.fs.is_empty()).collect::<Vec<_>>(),
         "veilles": veilles,
         "dernier_scan": etat.dernier_scan.load(Ordering::Relaxed),
         "interval_s": etat.config.interval,
@@ -1362,6 +1477,142 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// MLG-523 : un scan sur un index déchargé recharge d'abord la
+    /// sauvegarde, sauf si elle vient d'être écartée.
+    #[test]
+    fn scan_d_un_index_decharge_recharge_d_abord() {
+        let etat = etat_test();
+        assert!(doit_recharger_avant_scan(&etat));
+        etat.sauvegarde_ecartee.store(true, Ordering::SeqCst);
+        assert!(!doit_recharger_avant_scan(&etat));
+        etat.sauvegarde_ecartee.store(false, Ordering::SeqCst);
+        *etat.index.write().unwrap() = Some(Index::new());
+        assert!(!doit_recharger_avant_scan(&etat));
+    }
+
+    /// MLG-523 : l'index partiel d'un scan parti de zéro ne remplace pas
+    /// la sauvegarde.
+    #[test]
+    fn index_partiel_jamais_sauvegarde() {
+        let etat = etat_test();
+        assert!(sauvegarde_permise(&etat));
+        etat.premier_scan.store(true, Ordering::SeqCst);
+        assert!(!sauvegarde_permise(&etat));
+        *etat.index.write().unwrap() = Some(index_video());
+        etat.dirty.store(true, Ordering::SeqCst);
+        // rien d'écrit : le snapshot n'est pas à jour, l'index reste à écrire
+        assert!(!sauvegarder(&Arc::new(etat)));
+    }
+
+    fn index_sur(volumes: &[(&str, &str)], vide: bool) -> Index {
+        let entrees = if vide {
+            Vec::new()
+        } else {
+            vec![(
+                format!("{}/lisez-moi.md", volumes.first().map_or("/x", |v| v.0)),
+                crate::index::EntryMeta {
+                    kind: KIND_FILE,
+                    size: 1,
+                    mtime: 0,
+                    vol: 0,
+                },
+            )]
+        };
+        Index::build(
+            entrees,
+            volumes
+                .iter()
+                .map(|(r, fs)| Volume {
+                    root: (*r).into(),
+                    fs: (*fs).into(),
+                })
+                .collect(),
+        )
+    }
+
+    /// MLG-523 : sauvegarde incomplète, racine retirée, racine à rattraper.
+    #[test]
+    fn sauvegarde_adoptee_selon_ses_racines() {
+        let base = std::env::temp_dir().join(format!("hd-adopter-{}", std::process::id()));
+        let (a, b) = (base.join("a"), base.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        let absent = base.join("disque-debranche");
+        let (sa, sb, sabs) = (
+            a.to_str().unwrap(),
+            b.to_str().unwrap(),
+            absent.to_str().unwrap(),
+        );
+        let etat = |racines: Vec<PathBuf>| {
+            Arc::new(Etat::new(IndexConfig {
+                roots: racines,
+                ..Default::default()
+            }))
+        };
+
+        // écrite en plein scan parti de zéro (avant MLG-523) : écartée
+        let e = etat(vec![a.clone()]);
+        assert!(!adopter_snapshot(&e, Ok(index_sur(&[], false))));
+        assert!(!e.index_charge());
+        // un index vide, lui, n'a rien d'incomplet
+        assert!(adopter_snapshot(&e, Ok(index_sur(&[], true))));
+
+        // racine retirée des réglages : écartée
+        let e = etat(vec![a.clone()]);
+        assert!(!adopter_snapshot(
+            &e,
+            Ok(index_sur(&[(sa, "ext4"), ("/ailleurs", "ext4")], false))
+        ));
+
+        // disque absent au scan puis retiré des réglages : rien de lui dans
+        // la sauvegarde, servie
+        let e = etat(vec![a.clone()]);
+        assert!(adopter_snapshot(
+            &e,
+            Ok(index_sur(&[(sa, "ext4"), (sabs, "")], false))
+        ));
+        assert!(!e.rescan.load(Ordering::SeqCst));
+
+        // disque débranché, absent au scan comme maintenant : servie, sans
+        // relevé à faire
+        let e = etat(vec![a.clone(), absent.clone()]);
+        assert!(adopter_snapshot(
+            &e,
+            Ok(index_sur(&[(sa, "ext4"), (sabs, "")], false))
+        ));
+        assert!(e.index_charge());
+        assert!(!e.rescan.load(Ordering::SeqCst));
+        // sauvegarde d'avant MLG-523, sans la place du disque absent : aussi
+        let e = etat(vec![a.clone(), absent.clone()]);
+        assert!(adopter_snapshot(&e, Ok(index_sur(&[(sa, "ext4")], false))));
+        assert!(!e.rescan.load(Ordering::SeqCst));
+
+        // racine présente non couverte (disque rebranché, ajoutée) : servie,
+        // et un relevé la rattrape
+        std::fs::create_dir_all(&b).unwrap();
+        let e = etat(vec![a.clone(), b.clone()]);
+        assert!(adopter_snapshot(
+            &e,
+            Ok(index_sur(&[(sa, "ext4"), (sb, "")], false))
+        ));
+        assert!(e.index_charge());
+        assert!(e.rescan.load(Ordering::SeqCst));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Une racine absente au scan n'est pas annoncée comme volume.
+    #[test]
+    fn racine_absente_hors_des_volumes_du_statut() {
+        let etat = Arc::new(etat_test());
+        *etat.index.write().unwrap() = Some(index_sur(
+            &[("/tmp/hyprdesk-demon-test", "ext4"), ("/run/media/x", "")],
+            false,
+        ));
+        let v: serde_json::Value = serde_json::from_str(&statut_json(&etat)).unwrap();
+        let vols = v["volumes"].as_array().unwrap();
+        assert_eq!(vols.len(), 1);
+        assert_eq!(vols[0]["root"], "/tmp/hyprdesk-demon-test");
     }
 
     /// MLG-477 : déchargé, l'index n'est pas annoncé vide.

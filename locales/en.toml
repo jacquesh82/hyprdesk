@@ -6581,6 +6581,8 @@
 "index : profil de ressources {r} ({n} fils de parcours, nice {nice})" = "index: resource profile {r} ({n} scan threads, nice {nice})"
 "index : plafonds posés sur {u} ({p})" = "index: limits set on {u} ({p})"
 "index : plafonds non posés sur {u}" = "index: limits not set on {u}"
+"sauvegarde de l'index incomplète : rescan complet" = "incomplete index backup: full rescan"
+"racine non couverte par la sauvegarde : relevé de l'index" = "root not covered by the backup: index survey"
 "Sans cgroup à lui ({u}) : priorité processeur et disque seulement" = "No cgroup of its own ({u}): CPU and disk priority only"
 "Plafonds du cgroup : {q} % d'un cœur, mémoire reprise au-delà de {m}" = "cgroup limits: {q}% of a core, memory reclaimed above {m}"
 "Plafond du cgroup : {q} % d'un cœur" = "cgroup limit: {q}% of a core"

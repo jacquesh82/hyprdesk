@@ -1186,6 +1186,20 @@ impl Index {
         self.fusionner()
     }
 
+    /// Déplace la base d'un index sur fichier (renommage, la projection
+    /// reste valable) : la base d'un scan parti de zéro remplace la
+    /// sauvegarde une fois complète (MLG-523). Sans effet en mémoire.
+    pub fn deplacer_fichier(&mut self, vers: PathBuf) -> std::io::Result<()> {
+        let Some(de) = &self.fichier else {
+            return Ok(());
+        };
+        if *de != vers {
+            std::fs::rename(de, &vers)?;
+            self.fichier = Some(vers);
+        }
+        Ok(())
+    }
+
     /// Ramène un index sur fichier tout en mémoire (la base est relue une
     /// fois, dans l'ordre). Hors relevé seulement.
     pub fn passer_en_ram(&mut self) {
@@ -1744,6 +1758,23 @@ mod tests {
             1
         );
         let _ = std::fs::remove_file(f);
+    }
+
+    #[test]
+    fn base_deplacee_reste_servie() {
+        let ram = index_exemple();
+        let mut idx = index_exemple();
+        let (de, vers) = (fichier_test("construction"), fichier_test("promue"));
+        idx.passer_sur_disque(de.clone()).expect("bascule");
+        idx.deplacer_fichier(vers.clone()).expect("déplacement");
+        assert!(!de.exists() && vers.exists());
+        assert_eq!(toutes_requetes(&idx), toutes_requetes(&ram));
+        // la fusion suivante écrit au nouvel emplacement
+        idx.push("/home/test/docs/apres-hyprdesk.md", meta(KIND_FILE));
+        idx.fusionner().expect("fusion");
+        assert!(!de.exists() && vers.exists());
+        assert_eq!(chemins(&idx, "apres-hyprdesk").len(), 1);
+        let _ = std::fs::remove_file(vers);
     }
 
     #[test]

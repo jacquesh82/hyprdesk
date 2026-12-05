@@ -83,6 +83,15 @@ pub fn chemin_base() -> PathBuf {
     snapshot_dir().join("base.hdb")
 }
 
+/// Base d'un scan parti de zéro (aucune sauvegarde utilisable), tant qu'il
+/// n'est pas fini : la sauvegarde précédente reste intacte jusqu'à ce que
+/// la nouvelle base, complète, la remplace (MLG-523).
+pub fn chemin_construction() -> PathBuf {
+    snapshot_dir().join(NOM_CONSTRUCTION)
+}
+
+const NOM_CONSTRUCTION: &str = "base-construction.hdb";
+
 /// Recouvrement d'un index sur fichier : ce que la veille a changé depuis
 /// l'écriture de la base.
 pub fn chemin_recouvrement() -> PathBuf {
@@ -276,7 +285,10 @@ pub fn save_to(path: &std::path::Path, index: &Index) -> std::io::Result<()> {
 /// Retire les snapshots à demi écrits (`snapshot.tmp<pid>`) laissés par un
 /// démon mort pendant son écriture (arrêté comme doublon, tué par une
 /// réinstallation) : plusieurs centaines de Mo que rien d'autre ne reprend
-/// (MLG-477). Celui d'un processus vivant reste. Renvoie le nombre retiré.
+/// (MLG-477). Celui d'un processus vivant reste. La base d'un scan parti de
+/// zéro et interrompu part aussi : appelé par le seul démon de la session,
+/// au démarrage, aucun scan n'est en cours (MLG-523). Renvoie le nombre
+/// retiré.
 pub fn nettoyer_temporaires() -> usize {
     nettoyer_temporaires_dans(&snapshot_dir(), |pid| {
         // SAFETY : signal 0, aucun effet ; ESRCH = processus absent
@@ -293,6 +305,12 @@ fn nettoyer_temporaires_dans(dir: &std::path::Path, vivant: impl Fn(u32) -> bool
     let mut n = 0;
     for e in lecture.flatten() {
         let nom = e.file_name();
+        if nom == NOM_CONSTRUCTION {
+            if fs::remove_file(e.path()).is_ok() {
+                n += 1;
+            }
+            continue;
+        }
         let Some(pid) = nom
             .to_str()
             .and_then(|n| {
@@ -523,14 +541,17 @@ mod tests {
             "snapshot.tmp111",
             "snapshot.tmp222",
             "snapshot.tmpx",
+            NOM_CONSTRUCTION,
         ] {
             fs::write(dir.join(nom), b"x").unwrap();
         }
         let moi = format!("snapshot.tmp{}", std::process::id());
         fs::write(dir.join(&moi), b"x").unwrap();
-        // 222 vit encore : son écriture est peut-être en cours
-        assert_eq!(nettoyer_temporaires_dans(&dir, |pid| pid == 222), 1);
+        // 222 vit encore : son écriture est peut-être en cours ; la base
+        // d'un scan interrompu part (MLG-523)
+        assert_eq!(nettoyer_temporaires_dans(&dir, |pid| pid == 222), 2);
         assert!(!dir.join("snapshot.tmp111").exists());
+        assert!(!dir.join(NOM_CONSTRUCTION).exists());
         for reste in [
             "snapshot.bin",
             "snapshot.tmp222",
