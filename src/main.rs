@@ -786,7 +786,17 @@ fn index_cli(args: &[String]) -> ExitCode {
                 root: None,
             };
             match fileindex::proto::request_prete(&req, fileindex::proto::ATTENTE_CLI) {
-                Ok(Reply::Hits { hits, .. }) => {
+                Ok(Reply::Hits { hits, scanning, .. }) => {
+                    if let Some(n) = scanning {
+                        // index servi pendant son parcours (MLG-550)
+                        eprintln!(
+                            "{}",
+                            hyprdesk::tr!(
+                                "indexation en cours ({n} entrées vues) : résultats peut-être incomplets",
+                                n = n
+                            )
+                        );
+                    }
                     if json {
                         println!(
                             "{}",

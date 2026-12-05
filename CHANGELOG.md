@@ -82,6 +82,14 @@ and this project adheres to
   makes the saved index obsolete: it is reloaded and the disk is added by a
   survey. The file system shown for the files of a root that follows an
   absent disk was also wrong (MLG-523).
+- **File search works while the index is first built** — during a scan
+  from scratch (first run, saved index unusable), the daemon refused every
+  search until the end: more than seven hours on a home of millions of
+  files with the `minimal` resources profile. It now searches what the scan
+  has already seen; `:f` shows those results under « Indexing… », and
+  `hyprdesk index query` warns on stderr that results may be incomplete. A
+  search with no match still answers « being built », never « no result »
+  (MLG-550).
 
 ### Changed
 

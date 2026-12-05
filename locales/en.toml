@@ -3272,6 +3272,7 @@
 "Recherche de fichiers — index en veille ({n} fichiers, rechargé à la recherche)" = "File search — index asleep ({n} files, reloaded on search)"
 "l'index se charge en mémoire : recherche non faite, réessayer dans un instant" = "the index is loading into memory: search not run, try again in a moment"
 "l'index se construit ({n} entrées vues) : recherche non faite, réessayer plus tard" = "the index is being built ({n} entries seen): search not run, try again later"
+"indexation en cours ({n} entrées vues) : résultats peut-être incomplets" = "indexing in progress ({n} entries seen): results may be incomplete"
 "{n} snapshot(s) à demi écrit(s) retiré(s)" = "{n} half-written snapshot(s) removed"
 "Sans veille inotify sur {n} racine(s) : le rescan périodique les couvre." = "No inotify watching on {n} root(s): the periodic rescan covers them."
 "Réindexer maintenant" = "Reindex now"

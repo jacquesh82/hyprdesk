@@ -11,8 +11,10 @@
 //! scan (MLG-477, MLG-498). Un index déchargé est d'abord rechargé de sa
 //! sauvegarde, même un peu en retard (MLG-523). Seul un scan sans
 //! sauvegarde utilisable (premier parcours, autres racines) part de zéro ;
-//! les requêtes renvoient alors la progression au lieu de résultats, et cet
-//! index partiel ne remplace jamais la sauvegarde avant d'être complet. Un client ne lit jamais une réponse « chargement » ou
+//! les requêtes y trouvent ce que le parcours a déjà vu, avec sa
+//! progression, et une recherche sans résultat y répond « en construction »
+//! (MLG-550). Cet index partiel ne remplace jamais la sauvegarde avant
+//! d'être complet. Un client ne lit jamais une réponse « chargement » ou
 //! « scan » sans index comme « aucun résultat » : voir
 //! [`crate::proto::Reply::pas_prete`]. SIGTERM/SIGINT sauvegardent avant de sortir
 //! (unité systemd, Ctrl+C).
@@ -129,9 +131,9 @@ struct Etat {
     /// (MLG-501).
     sur_disque: AtomicBool,
     /// Premier scan sur un index vide (hors mode RAM) : l'index partiel
-    /// n'est pas servi, les requêtes répondent « en construction »
-    /// (MLG-477). Il n'est pas sauvegardé, et sa base sur fichier s'écrit à
-    /// part jusqu'à la fin du scan (MLG-523).
+    /// est servi avec la progression, une recherche sans résultat répond
+    /// « en construction » (MLG-477, MLG-550). Il n'est pas sauvegardé, et
+    /// sa base sur fichier s'écrit à part jusqu'à la fin du scan (MLG-523).
     premier_scan: AtomicBool,
     /// La sauvegarde a été écartée (absente, illisible, incomplète, autres
     /// racines) : un scan ne la relit pas avant d'en avoir écrit une neuve.
@@ -1159,17 +1161,16 @@ fn traiter(etat: &Arc<Etat>, req: Request) -> Reply {
             etat.dernier_usage.store(epoque(), Ordering::SeqCst);
             // Pendant un rescan, l'index en mémoire reste servi (le scan ne
             // le remplace qu'à la fin) : répondre « scan » avec une liste
-            // vide le ferait passer pour vide (MLG-477). Seul un scan sans
-            // index (premier parcours, snapshot périmé) n'a rien à servir.
+            // vide le ferait passer pour vide (MLG-477). Un scan parti de
+            // zéro sert son index partiel (MLG-550) : ce qu'il a trouvé
+            // existe, mais une recherche sans résultat n'y prouve rien.
             let scanning = etat.scanning.load(Ordering::SeqCst);
             if !scanning
                 && (etat.chargement.load(Ordering::SeqCst) || etat.a_charger.load(Ordering::SeqCst))
             {
                 return en_chargement();
             }
-            if scanning && etat.premier_scan.load(Ordering::SeqCst) {
-                return en_scan(etat);
-            }
+            let partiel = scanning && etat.premier_scan.load(Ordering::SeqCst);
             let t0 = Instant::now();
             let g = etat.index.read().unwrap_or_else(|e| e.into_inner());
             let Some(idx) = g.as_ref() else {
@@ -1193,6 +1194,10 @@ fn traiter(etat: &Arc<Etat>, req: Request) -> Reply {
             } else {
                 idx.search(&q, limit, kinds.as_deref(), cat)
             };
+            if partiel && hits.is_empty() {
+                // pas encore vu n'est pas absent : « en construction »
+                return en_scan(etat);
+            }
             Reply::Hits {
                 hits,
                 total: idx.len(),
@@ -1477,6 +1482,50 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// MLG-550 : un scan parti de zéro sert ce qu'il a déjà vu ; une
+    /// recherche sans résultat y reste « en construction » (MLG-477).
+    #[test]
+    fn index_partiel_servi_pendant_un_premier_scan() {
+        let etat = Arc::new(etat_test());
+        *etat.index.write().unwrap() = Some(index_video());
+        etat.scanning.store(true, Ordering::SeqCst);
+        etat.premier_scan.store(true, Ordering::SeqCst);
+        etat.progress.store(7, Ordering::SeqCst);
+        let rep = traiter(&etat, requete("not-a-shell"));
+        assert!(rep.pas_prete().is_none());
+        match rep {
+            Reply::Hits {
+                hits,
+                total,
+                scanning,
+                loading,
+                ..
+            } => {
+                assert_eq!(hits.len(), 1);
+                assert_eq!(total, 1);
+                assert_eq!(scanning, Some(7));
+                assert!(!loading);
+            }
+            r => panic!("{r:?}"),
+        }
+        // pas encore vu : pas de faux « aucun résultat »
+        let rep = traiter(&etat, requete("introuvable-pour-l-instant"));
+        assert!(rep.pas_prete().is_some());
+        assert!(matches!(
+            rep,
+            Reply::Hits {
+                scanning: Some(7),
+                total: 0,
+                ..
+            }
+        ));
+        // scan fini : une recherche vide dit « aucun résultat »
+        etat.scanning.store(false, Ordering::SeqCst);
+        etat.premier_scan.store(false, Ordering::SeqCst);
+        let rep = traiter(&etat, requete("introuvable-pour-l-instant"));
+        assert!(rep.pas_prete().is_none());
     }
 
     /// MLG-523 : un scan sur un index déchargé recharge d'abord la
