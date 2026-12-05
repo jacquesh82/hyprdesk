@@ -349,61 +349,6 @@ fn nouveau(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-/// Onglet Règles (lot 2) : l'état des lieux et le geste possible aujourd'hui.
-pub fn regles(app: &App) -> Element<'_, Message> {
-    let d = &app.design;
-    let groupes: Vec<&Noeud> = app
-        .noeuds
-        .iter()
-        .filter(|n| n.reglable && n.genre() == "slice")
-        .collect();
-    let liste = column(groupes.into_iter().map(|n| {
-        row![
-            text(n.nom()).size(14).width(Length::FillPortion(2)),
-            text(plafonds(n))
-                .size(12)
-                .color(d.discret)
-                .width(Length::FillPortion(3)),
-            text(format!(
-                "systemd-run --user --scope --slice={} -- …",
-                n.unite()
-            ))
-            .size(11)
-            .font(iced::Font::MONOSPACE)
-            .width(Length::FillPortion(4)),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center)
-        .into()
-    }))
-    .spacing(6);
-    container(
-        scrollable(
-            column![
-                text(t("Règles")).size(22),
-                text(t(
-                    "Les règles d'affectation (application → groupe) arrivent avec le lot 2 : le lanceur de hyprdesk posera chaque application dans sa scope, puis dans le groupe choisi."
-                ))
-                .size(14),
-                text(t(
-                    "Aujourd'hui, Hyprland lance les applications dans la scope de la session : elles ne peuvent pas en être sorties sans droits. Pour placer un programme dans un groupe, lancez-le ainsi :"
-                ))
-                .size(14)
-                .color(d.discret),
-                text(t("Groupes")).size(16),
-                liste,
-            ]
-            .spacing(12),
-        )
-        .height(Fill),
-    )
-    .padding(16)
-    .width(Fill)
-    .height(Fill)
-    .style(d.carte())
-    .into()
-}
-
 /// Propositions de LYRA : chacune se crée ou s'ignore, rien n'est posé seul.
 fn lyra(app: &App) -> Element<'_, Message> {
     let d = &app.design;

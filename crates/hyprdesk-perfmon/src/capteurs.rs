@@ -95,9 +95,63 @@ pub fn amdgpu() -> Option<Gpu> {
     None
 }
 
-/// La carte graphique du poste : NVIDIA d'abord, AMD sinon.
+/// Carte Intel (i915 ou xe, MLG-529). Le noyau ne publie pas d'occupation
+/// sans droits (compteurs perf) : la charge est estimée par la fréquence
+/// active rapportée à la fréquence maximale ; la mémoire est celle du
+/// système (pas de VRAM à part).
+pub fn intel() -> Option<Gpu> {
+    intel_sous(std::path::Path::new("/sys/class/drm"))
+}
+
+fn intel_sous(drm: &std::path::Path) -> Option<Gpu> {
+    let mut cartes: Vec<_> = std::fs::read_dir(drm).ok()?.flatten().collect();
+    cartes.sort_by_key(|e| e.file_name());
+    for e in cartes {
+        let nom = e.file_name();
+        let nom = nom.to_string_lossy();
+        if !nom.starts_with("card") || nom.contains('-') {
+            continue;
+        }
+        let carte = e.path();
+        let vendeur = std::fs::read_to_string(carte.join("device/vendor")).unwrap_or_default();
+        if vendeur.trim() != "0x8086" {
+            continue;
+        }
+        let lire = |f: &str| -> Option<f32> {
+            std::fs::read_to_string(carte.join(f))
+                .ok()?
+                .trim()
+                .parse()
+                .ok()
+        };
+        // i915, puis xe (tuile 0, gt 0).
+        let (act, max) = match (lire("gt_act_freq_mhz"), lire("gt_RP0_freq_mhz")) {
+            (Some(a), Some(m)) => (a, m),
+            _ => match (
+                lire("device/tile0/gt0/freq0/act_freq"),
+                lire("device/tile0/gt0/freq0/max_freq"),
+            ) {
+                (Some(a), Some(m)) => (a, m),
+                _ => continue,
+            },
+        };
+        return Some(Gpu {
+            temperature: temperature(true),
+            charge: if max > 0.0 {
+                (act / max * 100.0).clamp(0.0, 100.0)
+            } else {
+                0.0
+            },
+            vram_utilisee: 0.0,
+            vram_totale: 0.0,
+        });
+    }
+    None
+}
+
+/// La carte graphique du poste : NVIDIA d'abord, AMD, puis Intel.
 pub fn gpu() -> Option<Gpu> {
-    nvidia().or_else(amdgpu)
+    nvidia().or_else(amdgpu).or_else(intel)
 }
 
 /// Température la plus haute du processeur (`gpu = false`) ou de la carte
@@ -157,5 +211,21 @@ mod tests {
         );
         assert_eq!(lire_nvidia("[N/A], 3, 1, 2"), None);
         assert_eq!(lire_nvidia(""), None);
+    }
+
+    #[test]
+    fn intel_par_la_frequence() {
+        let d = std::env::temp_dir().join(format!("hyprperf-drm-{}", std::process::id()));
+        let c = d.join("card0");
+        std::fs::create_dir_all(c.join("device")).unwrap();
+        std::fs::write(c.join("device/vendor"), "0x8086\n").unwrap();
+        std::fs::write(c.join("gt_act_freq_mhz"), "600\n").unwrap();
+        std::fs::write(c.join("gt_RP0_freq_mhz"), "1200\n").unwrap();
+        std::fs::create_dir_all(d.join("card0-DP-1")).unwrap();
+        let g = intel_sous(&d).unwrap();
+        assert!((g.charge - 50.0).abs() < 0.01);
+        std::fs::write(c.join("device/vendor"), "0x10de\n").unwrap();
+        assert!(intel_sous(&d).is_none());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

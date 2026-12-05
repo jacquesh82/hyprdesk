@@ -4441,10 +4441,15 @@ impl App {
         tracing::info!("{}", crate::tr!("lancement : {cmd}", cmd = cmd));
         Task::perform(
             async move {
-                let r = tokio::task::spawn_blocking(move || match (size, ws) {
-                    (Some((w, h)), ws) => hypr::exec_floating(&cmd, w, h, ws.as_deref()),
-                    (None, Some(ws)) => hypr::exec_on(&cmd, &ws),
-                    (None, None) => hypr::exec(&cmd),
+                let r = tokio::task::spawn_blocking(move || {
+                    // Une scope par application (HyprPerf, MLG-526) : le
+                    // groupe de sa règle, sinon app.slice.
+                    let cmd = hyprdesk_perfmon::regles::commande_de_lancement(&cmd, None);
+                    match (size, ws) {
+                        (Some((w, h)), ws) => hypr::exec_floating(&cmd, w, h, ws.as_deref()),
+                        (None, Some(ws)) => hypr::exec_on(&cmd, &ws),
+                        (None, None) => hypr::exec(&cmd),
+                    }
                 })
                 .await;
                 match r {
@@ -5124,8 +5129,25 @@ impl App {
                     );
                 }
                 self.active_window = w;
-                // Menu global : celui de la nouvelle fenêtre active (MLG-367).
-                let global = self.global_menu_refresh();
+                // Menu global : celui de la nouvelle fenêtre active (MLG-367),
+                // et le coup de pouce de HyprPerf à sa scope (MLG-528).
+                let global = if self.preview {
+                    self.global_menu_refresh()
+                } else {
+                    Task::batch([
+                        self.global_menu_refresh(),
+                        Task::perform(
+                            async {
+                                let pid = hypr::active_window_pid_async().await.map(|(_, p)| p);
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    crate::perfmon_veille::premier_plan(pid)
+                                })
+                                .await;
+                            },
+                            |_| Msg::Noop,
+                        ),
+                    ])
+                };
                 // Focus qui suit la souris en plein bureau : Hyprland ne met au
                 // premier plan qu'au clic ; la fenêtre survolée qui prend le
                 // focus passe devant ici. Chaque événement compte : deux
@@ -7351,6 +7373,9 @@ impl App {
         if !self.preview {
             subs.push(Subscription::run(crate::screentime::idle_stream).map(Msg::ScreenIdle));
             subs.push(iced::time::every(Duration::from_secs(30)).map(|_| Msg::ScreenTick));
+            // Veille de HyprPerf (MLG-528, MLG-529) : groupes, emballements,
+            // historique ; n'émet rien.
+            subs.push(Subscription::run(crate::perfmon_veille::boucle).map(|()| Msg::Noop));
         }
         // Confidentialité et sécurité ouvert (MLG-485) : qui se sert de la
         // caméra, du micro ou de l'écran, relevé toutes les 3 s.

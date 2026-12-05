@@ -86,6 +86,7 @@ pub mod ocr;
 pub mod osd;
 pub mod panorama;
 pub mod perf;
+pub mod perfmon_veille;
 pub mod permission_store;
 pub mod policy;
 pub mod polkit;

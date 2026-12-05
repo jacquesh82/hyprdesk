@@ -1,0 +1,67 @@
+# HyprPerf
+
+A system monitor and task manager for Linux, written in Rust with iced, that
+also manages **cgroups** through your systemd user manager.
+
+- **Performance**: processor (per core, frequency, temperature, pressure),
+  memory and swap, every disk and network interface, graphics card (NVIDIA,
+  AMD, Intel), with 60-second curves and the last 24 hours when the history
+  is kept.
+- **Processes**: by application (one entry per window, with its child
+  processes, *Go to window* under Hyprland), as a list or as a tree; end,
+  stop, resume, change priority; details (executable, folder, age, open
+  files, environment).
+- **Groups**: your systemd user slices and scopes, their CPU weight and
+  quota, memory floor and ceiling, task limit; freeze, thaw, stop. *Keep
+  after restart* writes a persistent drop-in; otherwise a change lasts until
+  the next login.
+- **Rules**: run a program in a group (`hyprperf run <group> -- <command>`),
+  and program → group rules applied by hyprdesk's launcher.
+- **Suggestions**: groups proposed from what is running (builds, browsers,
+  virtual machines…), checked before anything is created.
+- **One window**: opening HyprPerf again raises the open window on the tab
+  asked for.
+
+HyprPerf is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
+desktop for Hyprland, where `SUPER + ALT + Delete` opens it and its daemon
+adds a foreground boost, runaway warnings, a memory guard for the desktop and
+the 24-hour history. It also runs on its own, in any Linux session with
+systemd.
+
+> **This repository is a mirror.** HyprPerf is developed in the hyprdesk
+> repository (`crates/hyprdesk-perfmon`), which is the source of truth. Every
+> push to hyprdesk's `main` that touches HyprPerf is synced here by
+> `scripts/miroir.sh`; the synced commit is in [`HYPRDESK_SYNC`](HYPRDESK_SYNC).
+> Please open issues and pull requests on
+> [hyprdesk](https://github.com/jacquesh82/hyprdesk/issues).
+
+## Install
+
+From source, with Rust 1.99 or later:
+
+```sh
+cargo build --release --locked -p hyprdesk-perfmon
+bash packaging/hyprperf/install.sh        # ~/.local: binary, hyprperf link, menu entry, icon
+```
+
+`bash packaging/hyprperf/uninstall.sh` removes it.
+
+## Use
+
+```sh
+hyprperf                                  # the window
+hyprperf --tab groupes                    # performances, processus, groupes, regles
+hyprperf --sort ram                       # cpu, ram, disk, gpu
+hyprperf snapshot                         # the machine and what runs on it, as text
+hyprperf propose                          # suggested groups, nothing created
+hyprperf run compilation -- cargo build   # run a command in a group
+```
+
+Settings live in `~/.config/hyprperf/config.json`, the history in
+`~/.local/state/hyprperf/historique.jsonl`. The interface follows
+`HYPRDESK_LANG` (`fr` or `en`), or the system language.
+
+## License
+
+GPL-3.0-or-later. The Mindlog font is under the SIL Open Font License
+(`assets/fonts/mindlog/OFL.txt`).

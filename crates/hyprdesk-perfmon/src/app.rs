@@ -4,11 +4,13 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hyprdesk_perfmon::applications::{self, Detail, Fenetre};
 use hyprdesk_perfmon::cgroup::{self, Noeud, Prereglage, Propriete};
 use hyprdesk_perfmon::conseil::{self, Reponse};
 use hyprdesk_perfmon::format;
 use hyprdesk_perfmon::historique::Anneau;
 use hyprdesk_perfmon::processus::{self, Proc, Signal};
+use hyprdesk_perfmon::regles::Config;
 use hyprdesk_perfmon::systeme::{self, Releve};
 use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
@@ -54,6 +56,16 @@ impl Onglet {
             _ => return None,
         })
     }
+
+    /// Nom lu par [`Onglet::lire`].
+    pub fn id(self) -> &'static str {
+        match self {
+            Onglet::Performances => "performances",
+            Onglet::Processus => "processus",
+            Onglet::Groupes => "groupes",
+            Onglet::Regles => "regles",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +75,16 @@ pub enum Capteur {
     Disque(String),
     Reseau(String),
     Gpu,
+}
+
+/// Présentation de l'onglet Processus (MLG-527).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VueProcs {
+    /// Applications à fenêtres, puis arrière-plan par unité.
+    #[default]
+    Applications,
+    Liste,
+    Arbre,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +108,17 @@ impl Tri {
             _ if s == "cpu" => Tri::Cpu,
             _ => return None,
         })
+    }
+
+    /// Nom lu par [`Tri::lire`] ; vide pour un tri sans nom.
+    pub fn id(self) -> &'static str {
+        match self {
+            Tri::Cpu => "cpu",
+            Tri::Memoire => "ram",
+            Tri::Disque => "disk",
+            Tri::Gpu => "gpu",
+            _ => "",
+        }
     }
 }
 
@@ -192,12 +225,43 @@ impl Historiques {
     }
 }
 
+/// Les dernières 24 h, relevées par le démon hyprdesk (MLG-529).
+#[derive(Debug, Clone)]
+pub struct Jour {
+    pub cpu: Anneau,
+    pub memoire: Anneau,
+    /// Groupes les plus gourmands : (nom, moyenne en % d'un cœur, mémoire max).
+    pub gourmands: Vec<(String, f32, u64)>,
+    /// Minutes relevées.
+    pub minutes: usize,
+}
+
+impl Jour {
+    fn lire() -> Jour {
+        let points = hyprdesk_perfmon::journal::lire();
+        let mut cpu = Anneau::new(hyprdesk_perfmon::journal::MINUTES);
+        let mut memoire = Anneau::new(hyprdesk_perfmon::journal::MINUTES);
+        for p in &points {
+            cpu.pousser(p.cpu);
+            memoire.pousser(p.mem);
+        }
+        Jour {
+            cpu,
+            memoire,
+            gourmands: hyprdesk_perfmon::journal::plus_gourmands(&points, 6),
+            minutes: points.len(),
+        }
+    }
+}
+
 /// Ce que rend un relevé fait hors du fil de l'interface.
 #[derive(Debug)]
 pub struct Lot {
     releve: Releve,
     procs: Option<Vec<Proc>>,
     noeuds: Option<Vec<Noeud>>,
+    fenetres: Option<Vec<Fenetre>>,
+    jour: Option<Jour>,
 }
 
 #[derive(Default)]
@@ -218,6 +282,14 @@ pub enum Message {
     Filtre(String),
     Tous(bool),
     ChoisirPid(i32),
+    VueProcs(VueProcs),
+    /// Focus à une fenêtre (adresse Hyprland).
+    AllerFenetre(String),
+    /// Terminer une application : SIGTERM à chacun de ses processus.
+    TerminerApp(Vec<i32>),
+    Environnement(bool),
+    /// Une autre ouverture de HyprPerf passe sa demande (instance unique).
+    Demande(Demande),
     Signal(i32, Signal),
     DemanderKill(i32),
     AnnulerKill,
@@ -239,6 +311,12 @@ pub enum Message {
     CreerProposition(usize),
     IgnorerProposition(usize),
     FermerLyra,
+    /// Réglages de HyprPerf modifiés depuis l'onglet Règles (écrits aussitôt).
+    Reglages(Box<Config>),
+    RegleProgramme(String),
+    RegleGroupe(String),
+    AjouterRegle,
+    RetirerRegle(usize),
 }
 
 pub struct App {
@@ -254,6 +332,14 @@ pub struct App {
     pub tous: bool,
     pub pid: Option<i32>,
     pub kill: Option<i32>,
+    pub vue_procs: VueProcs,
+    /// Fenêtres de Hyprland (vue Applications, « Aller à la fenêtre »).
+    pub fenetres: Vec<Fenetre>,
+    /// Détail du processus choisi, et son environnement s'il est déplié.
+    pub detail: Option<(i32, Detail)>,
+    pub environnement: Option<Vec<String>>,
+    pub jour: Option<Jour>,
+    jour_lu: Option<std::time::Instant>,
     pub noeuds: Vec<Noeud>,
     pub systeme_entier: bool,
     pub groupe: Option<String>,
@@ -263,6 +349,11 @@ pub struct App {
     /// Dernier geste : réussi ou non, et son message.
     pub message: Option<(bool, String)>,
     pub lyra: Lyra,
+    /// Réglages de HyprPerf (`~/.config/hyprperf/config.json`).
+    pub config: Config,
+    /// Règle en cours d'écriture : programme, groupe.
+    pub regle_programme: String,
+    pub regle_groupe: Option<String>,
     echantillons: Arc<Mutex<Echantillons>>,
     en_cours: bool,
 }
@@ -290,6 +381,12 @@ impl App {
             tous: false,
             pid: None,
             kill: None,
+            vue_procs: VueProcs::default(),
+            fenetres: Vec::new(),
+            detail: None,
+            environnement: None,
+            jour: None,
+            jour_lu: None,
             noeuds: Vec::new(),
             systeme_entier: false,
             groupe: None,
@@ -298,6 +395,9 @@ impl App {
             prereglage: Prereglage::ArrierePlan,
             message: None,
             lyra: Lyra::Repos,
+            config: Config::lire(),
+            regle_programme: String::new(),
+            regle_groupe: None,
             echantillons: Arc::default(),
             en_cours: false,
         };
@@ -320,6 +420,7 @@ impl App {
         Subscription::batch([
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             Subscription::run(palette),
+            Subscription::run(crate::instance::demandes),
         ])
     }
 
@@ -332,6 +433,14 @@ impl App {
         self.en_cours = true;
         let e = self.echantillons.clone();
         let onglet = self.onglet;
+        // L'historique de 24 h se relit une fois par minute.
+        let lire_jour = onglet == Onglet::Performances
+            && self
+                .jour_lu
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+        if lire_jour {
+            self.jour_lu = Some(std::time::Instant::now());
+        }
         let gpu_par_processus = onglet == Onglet::Processus && self.tri == Tri::Gpu;
         let racine = if self.systeme_entier {
             String::new()
@@ -347,10 +456,14 @@ impl App {
                         .then(|| processus::sample(&mut e.processus, gpu_par_processus));
                     let noeuds = matches!(onglet, Onglet::Groupes | Onglet::Regles)
                         .then(|| cgroup::arbre(&mut e.cgroups, &racine));
+                    let fenetres = (onglet == Onglet::Processus).then(applications::fenetres);
+                    let jour = lire_jour.then(Jour::lire);
                     Lot {
                         releve,
                         procs,
                         noeuds,
+                        fenetres,
+                        jour,
                     }
                 })
                 .await
@@ -383,6 +496,12 @@ impl App {
                 if let Some(n) = lot.noeuds {
                     self.noeuds = n;
                 }
+                if let Some(f) = lot.fenetres {
+                    self.fenetres = f;
+                }
+                if let Some(j) = lot.jour {
+                    self.jour = Some(j);
+                }
             }
             Message::Palette(p) => self.design = Design::new(Some(&p)),
             Message::Onglet(o) => {
@@ -405,6 +524,40 @@ impl App {
             Message::ChoisirPid(pid) => {
                 self.pid = Some(pid);
                 self.kill = None;
+                self.detail = Some((pid, applications::detail(pid)));
+                self.environnement = None;
+            }
+            Message::VueProcs(v) => self.vue_procs = v,
+            Message::Demande(d) => {
+                if let Some(t) = d.tri {
+                    self.tri = t;
+                    self.descendant = true;
+                    self.trier();
+                }
+                if let Some(o) = d.onglet {
+                    return self.update(Message::Onglet(o));
+                }
+            }
+            Message::AllerFenetre(a) => {
+                if let Err(e) = applications::aller_a(&a) {
+                    self.message = Some((false, e));
+                }
+            }
+            Message::TerminerApp(pids) => {
+                let echecs: Vec<String> = pids
+                    .iter()
+                    .filter_map(|p| processus::signal(*p, Signal::Terminate).err())
+                    .collect();
+                self.message = Some(match echecs.first() {
+                    None => (true, t("Fait.").into()),
+                    Some(e) => (false, e.clone()),
+                });
+                return self.relever();
+            }
+            Message::Environnement(b) => {
+                self.environnement = b
+                    .then(|| self.pid.and_then(applications::environnement))
+                    .flatten();
             }
             Message::DemanderKill(pid) => self.kill = Some(pid),
             Message::AnnulerKill => self.kill = None,
@@ -500,9 +653,21 @@ impl App {
                     let p = r.propositions.remove(i);
                     return Task::perform(
                         async move {
-                            tokio::task::spawn_blocking(move || p.creer())
-                                .await
-                                .unwrap_or_else(|e| Err(e.to_string()))
+                            // Le groupe, puis ses programmes en règles : hyprdesk
+                            // les y lancera (MLG-526).
+                            tokio::task::spawn_blocking(move || {
+                                let s = p.creer()?;
+                                if !p.programmes.is_empty() {
+                                    let mut c = Config::lire();
+                                    for prog in &p.programmes {
+                                        c.poser_regle(prog, &p.unite);
+                                    }
+                                    c.ecrire()?;
+                                }
+                                Ok(s)
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
                         },
                         Message::Resultat,
                     );
@@ -516,7 +681,31 @@ impl App {
                 }
             }
             Message::FermerLyra => self.lyra = Lyra::Repos,
+            Message::Reglages(c) => {
+                self.config = *c;
+                if let Err(e) = self.config.ecrire() {
+                    self.message = Some((false, e));
+                }
+            }
+            Message::RegleProgramme(p) => self.regle_programme = p,
+            Message::RegleGroupe(g) => self.regle_groupe = Some(g),
+            Message::AjouterRegle => {
+                if let Some(g) = self.regle_groupe.clone() {
+                    let mut c = self.config.clone();
+                    c.poser_regle(&self.regle_programme, &g);
+                    self.regle_programme.clear();
+                    return self.update(Message::Reglages(Box::new(c)));
+                }
+            }
+            Message::RetirerRegle(i) => {
+                let mut c = self.config.clone();
+                if i < c.regles.len() {
+                    c.regles.remove(i);
+                    return self.update(Message::Reglages(Box::new(c)));
+                }
+            }
             Message::Resultat(r) => {
+                self.config = Config::lire();
                 if r.is_ok() {
                     self.edition.deja_garde = self.edition.garder && !self.edition.transitoire;
                 }

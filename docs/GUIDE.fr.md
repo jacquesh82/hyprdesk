@@ -585,7 +585,17 @@ signalée par `hyprdesk hyprland-check` comme pour `SUPER + E`.
 **Moniteur système.** `SUPER + ALT + Suppr` ouvre HyprPerf (`hyprdesk
 perfmon`, ou `hyprperf`) : performances, processus, groupes de ressources.
 Le raccourci se règle dans **Réglages → Raccourcis** (`keys.perfmon`, `none`
-le coupe).
+le coupe). Le rouvrir lève la fenêtre déjà ouverte.
+
+Chaque application lancée par hyprdesk (Lanceur, Dock, bureau, Panorama)
+tourne dans sa propre scope systemd, que HyprPerf plafonne, gèle ou arrête
+d'un bloc. L'onglet **Règles** de HyprPerf envoie un programme dans un
+groupe (`firefox → navigateurs.slice`) et dit ce que le démon fait seul :
+plus de processeur pour la fenêtre active, une alerte quand une application
+d'arrière-plan tient plusieurs cœurs pendant des minutes, une garde mémoire
+pour le bureau, les groupes Arrière-plan freinés en économie d'énergie, et
+24 h d'historique montrées dans Performances. Depuis un terminal :
+`hyprperf run <groupe> -- <commande>`.
 
 **Ajouter ses propres raccourcis.** En tête de **Réglages → Raccourcis**, le
 bouton **Ajouter un raccourci** (la recherche des Réglages le trouve aussi)

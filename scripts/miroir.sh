@@ -41,7 +41,7 @@ while (($#)); do
         *) names+=("$1"); shift ;;
     esac
 done
-((${#names[@]})) || { echo "usage : scripts/miroir.sh [--push] [--check] <hyprterm|hyprfiles|hyprindex>…" >&2; exit 2; }
+((${#names[@]})) || { echo "usage : scripts/miroir.sh [--push] [--check] <hyprterm|hyprfiles|hyprindex|hyprperf>…" >&2; exit 2; }
 if ((${#names[@]} > 1)) && [[ -n "$remote" ]]; then
     echo "--remote ne vaut que pour un seul miroir" >&2
     exit 2

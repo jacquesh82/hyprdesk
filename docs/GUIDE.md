@@ -567,7 +567,16 @@ reported by `hyprdesk hyprland-check`, as for `SUPER + E`.
 **System monitor.** `SUPER + ALT + Delete` opens HyprPerf (`hyprdesk
 perfmon`, or `hyprperf`): performance, processes, resource groups. The
 shortcut is set in **Settings → Shortcuts** (`keys.perfmon`, `none` turns it
-off).
+off). Opening it again raises the open window.
+
+Each application started by hyprdesk (Launcher, Dock, desktop, Panorama)
+runs in its own systemd scope, which HyprPerf caps, freezes or stops as a
+whole. HyprPerf's **Rules** tab sends a program to a group
+(`firefox → browsers.slice`) and sets what the daemon does on its own: more
+CPU for the focused window, a warning when a background application holds
+several cores for minutes, a memory guard for the desktop, Background
+groups slowed down in power-saver mode, and 24 hours of history shown in
+Performance. From a terminal: `hyprperf run <group> -- <command>`.
 
 **Adding your own shortcuts.** At the top of **Settings → Shortcuts**, the
 **Add a shortcut** button (the Settings search finds it too) first captures

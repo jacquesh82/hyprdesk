@@ -2,6 +2,7 @@
 //! performances, gestionnaire de tâches, groupes (cgroups systemd).
 
 mod app;
+mod instance;
 mod langue;
 mod ui;
 
@@ -13,6 +14,9 @@ hyprdesk-perfmon (HyprPerf) — moniteur système : performances, processus, gro
 Usage : hyprdesk-perfmon [--tab performances|processus|groupes|regles] [--sort cpu|ram|disk|gpu]
         hyprdesk-perfmon snapshot   la machine et ce qui y tourne (texte, pour LYRA)
         hyprdesk-perfmon propose    groupes proposés par LYRA, vérifiés, sans rien créer
+        hyprdesk-perfmon run <groupe> -- <commande>…
+                                    lance une commande dans un groupe (compilation,
+                                    hyprperf_compilation, claude.slice…)
 
   --tab   onglet ouvert au départ (performances par défaut)
   --sort  tri de la liste des processus (cpu par défaut)
@@ -61,6 +65,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::SUCCESS;
         }
         Some("propose") => return propose(),
+        Some("run") => return lancer(&args[1..]),
         _ => {}
     }
     let demande = match lire_demande(&args) {
@@ -74,6 +79,11 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
+    // Une seule fenêtre (MLG-529) : une seconde ouverture lui passe la
+    // demande et s'arrête.
+    if let instance::Role::Transmis = instance::prendre(&demande) {
+        return std::process::ExitCode::SUCCESS;
+    }
     let result = iced::application(
         move || app::App::boot(demande.clone()),
         app::App::update,
@@ -139,6 +149,28 @@ fn propose() -> std::process::ExitCode {
             std::process::ExitCode::FAILURE
         }
     }
+}
+
+/// `run <groupe> -- <commande>…` : la commande dans sa scope, sous le groupe.
+fn lancer(args: &[String]) -> std::process::ExitCode {
+    use std::os::unix::process::CommandExt;
+    let (groupe, commande) = match args.iter().position(|a| a == "--") {
+        Some(i) => (args[..i].first(), &args[i + 1..]),
+        None => (args.first(), args.get(1..).unwrap_or_default()),
+    };
+    let (Some(groupe), false) = (groupe, commande.is_empty()) else {
+        eprintln!("usage : hyprperf run <groupe> -- <commande>…");
+        return std::process::ExitCode::from(2);
+    };
+    let slice = hyprdesk_perfmon::regles::unite_de_groupe(groupe);
+    let err = std::process::Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "--collect"])
+        .arg(format!("--slice={slice}"))
+        .arg("--")
+        .args(commande)
+        .exec();
+    eprintln!("hyprdesk-perfmon : systemd-run : {err}");
+    std::process::ExitCode::FAILURE
 }
 
 #[cfg(test)]

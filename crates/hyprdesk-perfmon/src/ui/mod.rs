@@ -4,6 +4,7 @@ pub mod courbe;
 mod groupes;
 mod perf;
 mod procs;
+mod regles;
 pub mod style;
 
 use hyprdesk_perfmon::psi::Sante;
@@ -52,7 +53,7 @@ pub fn vue(app: &App) -> Element<'_, Message> {
         Onglet::Performances => perf::vue(app),
         Onglet::Processus => procs::vue(app),
         Onglet::Groupes => groupes::vue(app),
-        Onglet::Regles => groupes::regles(app),
+        Onglet::Regles => regles::vue(app),
     };
     container(column![entete, corps].spacing(12))
         .padding(14)

@@ -1,0 +1,15 @@
+# Miroir public de HyprPerf (scripts/miroir.sh) : ce qui part de hyprdesk
+# vers github.com/jacquesh82/hyprperf, aux mêmes chemins. Clés : voir
+# hyprterm.liste. Pas encore d'installeur en une ligne ni de workflow : le
+# dépôt GitHub et sa clé de déploiement (MIROIR_HYPRPERF_KEY) restent à créer.
+depot   jacquesh82/hyprperf
+paquet  hyprdesk-perfmon
+membre  crates/hyprdesk-perfmon
+membre  crates/hyprdesk-theme-client
+patch   iced_wgpu
+patch   iced_graphics
+patch   iced_tiny_skia
+chemin  assets/fonts/mindlog
+chemin  packaging/hyprperf
+chemin  LICENSE
+modele  hyprperf

@@ -14,13 +14,16 @@
 //!
 //! Conception : `design-plans/perfmon/CONCEPTION.md` du dépôt hyprdesk.
 
+pub mod applications;
 pub mod capteurs;
 pub mod cgroup;
 pub mod conseil;
 pub mod format;
 pub mod historique;
+pub mod journal;
 pub mod processus;
 pub mod psi;
+pub mod regles;
 pub mod systeme;
 
 /// Nom du binaire (lancé par hyprdesk depuis la barre, le bureau, le Panorama).
@@ -48,4 +51,17 @@ pub fn coeurs() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1)
+}
+
+/// Mot protégé pour `sh` : entre apostrophes, les apostrophes échappées.
+pub fn sh_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '_' | '-' | '.' | '/' | ':' | '=' | '@' | '%' | '+' | ',')
+        })
+    {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', r"'\''"))
 }

@@ -113,7 +113,9 @@ fn launch(config_path: &Path, args: &[String]) -> Result<String, String> {
     } else {
         cmd
     };
-    crate::hypr::exec(&cmd)
+    // Une scope par application (HyprPerf, MLG-526).
+    let lance = hyprdesk_perfmon::regles::commande_de_lancement(&cmd, Some(&id));
+    crate::hypr::exec(&lance)
         .map_err(|e| crate::tr!("lancement de « {cmd} » : {e}", cmd = cmd.as_str(), e = e))?;
     Ok(String::new())
 }

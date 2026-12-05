@@ -230,9 +230,75 @@ fn cpu(app: &App) -> Element<'_, Message> {
         ]),
         grille,
         pression(app),
+        jour(app, true),
     ]
     .spacing(16)
     .into()
+}
+
+/// Les dernières 24 h (MLG-529) : courbe d'une mesure par minute ; sous le
+/// processeur, les groupes qui ont le plus consommé.
+fn jour(app: &App, processeur: bool) -> Element<'_, Message> {
+    let d = &app.design;
+    let Some(j) = app.jour.as_ref().filter(|j| j.minutes >= 2) else {
+        return column![
+            text(t("Dernières 24 h")).size(16),
+            text(t(
+                "L'historique se remplit : un relevé par minute, tenu par hyprdesk (Règles → Garder 24 h d'historique)."
+            ))
+            .size(12)
+            .color(d.discret),
+        ]
+        .spacing(6)
+        .into();
+    };
+    let heures = j.minutes as f32 / 60.0;
+    let mut c = column![
+        row![
+            text(t("Dernières 24 h")).size(16),
+            Space::new().width(Fill),
+            text(if heures >= 1.0 {
+                format!("{heures:.0} h {}", t("relevées"))
+            } else {
+                format!("{} min {}", j.minutes, t("relevées"))
+            })
+            .size(12)
+            .color(d.discret),
+        ]
+        .align_y(Alignment::Center),
+        canvas(Courbe {
+            series: vec![(
+                if processeur { &j.cpu } else { &j.memoire },
+                if processeur { d.accent } else { d.succes },
+            )],
+            echelle: Some(100.0),
+            grille: d.trait_,
+        })
+        .width(Fill)
+        .height(120),
+    ]
+    .spacing(8);
+    if processeur && !j.gourmands.is_empty() {
+        c = c.push(text(t("Les plus gourmands")).size(13).color(d.discret));
+        for (nom, cpu, mem) in &j.gourmands {
+            c = c.push(
+                row![
+                    text(hyprdesk_perfmon::cgroup::desechapper(nom))
+                        .size(13)
+                        .width(Length::FillPortion(4)),
+                    text(format!("{:.2} {}", cpu / 100.0, t("cœur(s) en moyenne")))
+                        .size(12)
+                        .width(Length::FillPortion(2)),
+                    text(format!("{} {}", t("jusqu'à"), octets(*mem, fr())))
+                        .size(12)
+                        .color(d.discret)
+                        .width(Length::FillPortion(2)),
+                ]
+                .spacing(8),
+            );
+        }
+    }
+    c.into()
 }
 
 fn memoire(app: &App) -> Element<'_, Message> {
@@ -295,6 +361,7 @@ fn memoire(app: &App) -> Element<'_, Message> {
         text(t("Volumes")).size(16),
         volumes,
         pression(app),
+        jour(app, false),
     ]
     .spacing(16)
     .into()

@@ -35,6 +35,36 @@ and this project adheres to
   correction stated) and is created or dismissed by a click; nothing is
   applied on its own. `hyprdesk-perfmon snapshot` and `propose` give the
   same to LYRA in a conversation (MLG-525).
+- **One scope per application, and rules** — the Launcher, the Dock, the
+  desktop, the Panorama and `hyprdesk launch` start each application in its
+  own systemd scope (`app-hyprdesk-<name>-<n>.scope`), so HyprPerf caps,
+  freezes or stops it as a whole. HyprPerf's new Rules tab sends a program
+  to a group (`firefox → browsers.slice`); groups created from LYRA's
+  suggestions add their programs there. `hyprperf run <group> -- <command>`
+  does the same from a terminal or a script. Rules live in
+  `~/.config/hyprperf/config.json` (MLG-526).
+- **HyprPerf's Processes tab by application** — one entry per window with
+  its child processes, then background processes grouped by unit, as in
+  GNOME's and Windows' task managers; « Go to window » and « End
+  application ». List and Tree views are still there. A selected process
+  shows its executable, folder, age, open files and, on demand, its
+  environment (MLG-527).
+- **Automatic resource care by the hyprdesk daemon** (Rules tab, each one
+  can be turned off) — the focused window gets more CPU (weight 300,
+  restored when the focus leaves); an application holding more than two
+  cores for five minutes in the background raises a notification with Cap,
+  Freeze, End and Ignore; applications (`app.slice`) are kept below the
+  memory the desktop needs (`MemoryHigh`); in the power-saver profile,
+  Background groups are capped at one core. Putting forgotten applications
+  to sleep (lowest CPU weight, never frozen) is available, off by default
+  (MLG-528).
+- **24 hours of history in HyprPerf** — the daemon records CPU, memory and
+  the heaviest groups once a minute; Performance shows the curve of the
+  last 24 hours and what weighed most. HyprPerf now keeps one window:
+  opening it again (shortcut, `--tab`) raises it on the tab asked for.
+  Intel graphics cards (i915, xe) are shown too, their load estimated from
+  their frequency. LYRA gets `hyprdesk_perf_snapshot`,
+  `hyprdesk_perf_propose` and `hyprdesk_perf_open` (MLG-529).
 
 ### Fixed
 
