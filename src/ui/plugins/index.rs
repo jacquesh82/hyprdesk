@@ -54,6 +54,22 @@ pub struct StatusView {
     /// Où vit l'index chargé : « ram », « disk » (vide : démon antérieur à
     /// MLG-501).
     pub stockage: String,
+    /// Cgroup du démon (`None` : démon antérieur à MLG-522, ou hors cgroup
+    /// v2) ; en boîte, le message qui porte l'état reste petit.
+    pub cgroup: Option<Box<CgroupView>>,
+}
+
+/// Plafonds du cgroup du démon (MLG-522).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CgroupView {
+    /// Unité systemd du cgroup.
+    pub unite: String,
+    /// Le cgroup est une unité au démon (sa scope), pas celle de la session.
+    pub a_lui: bool,
+    /// Plafond processeur, en % d'un cœur.
+    pub quota_cpu: Option<u64>,
+    /// Seuil mémoire haut, en octets.
+    pub memoire_haute: Option<u64>,
 }
 
 pub fn parse_status(json: &str) -> Option<StatusView> {
@@ -82,6 +98,14 @@ pub fn parse_status(json: &str) -> Option<StatusView> {
         watch_cap: v["plafond_surveillances"].as_u64().unwrap_or(0),
         ressources: v["ressources"].as_str().unwrap_or_default().to_string(),
         stockage: v["stockage"].as_str().unwrap_or_default().to_string(),
+        cgroup: v["cgroup"]["unite"].as_str().map(|u| {
+            Box::new(CgroupView {
+                unite: u.to_string(),
+                a_lui: v["cgroup"]["a_lui"].as_bool().unwrap_or(false),
+                quota_cpu: v["cgroup"]["quota_cpu"].as_u64(),
+                memoire_haute: v["cgroup"]["memoire_haute"].as_u64(),
+            })
+        }),
     })
 }
 
@@ -377,6 +401,15 @@ impl App {
                         .font(self.font)
                         .size(crate::ui::tokens::ts(12.0))
                         .color(dim),
+                    );
+                }
+                // Plafonds tenus par le noyau sur le cgroup du démon (MLG-522).
+                if let Some(l) = ligne_cgroup(st) {
+                    col = col.push(
+                        text(l)
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(12.0))
+                            .color(dim),
                     );
                 }
                 // Localisation et taille de l'index.
@@ -1096,6 +1129,35 @@ impl App {
     }
 }
 
+/// Plafonds du cgroup du démon, en une ligne ; `None` pour un démon
+/// antérieur qui ne les annonce pas.
+fn ligne_cgroup(st: &StatusView) -> Option<String> {
+    let c = st.cgroup.as_deref()?;
+    if !c.a_lui {
+        return Some(
+            crate::tr!(
+                "Sans cgroup à lui ({u}) : priorité processeur et disque seulement",
+                u = c.unite
+            )
+            .to_string(),
+        );
+    }
+    let memoire = c.memoire_haute.map(crate::fileindex::fmt_taille);
+    Some(match (c.quota_cpu, memoire) {
+        (Some(q), Some(m)) => crate::tr!(
+            "Plafonds du cgroup : {q} % d'un cœur, mémoire reprise au-delà de {m}",
+            q = q,
+            m = m
+        ),
+        (Some(q), None) => crate::tr!("Plafond du cgroup : {q} % d'un cœur", q = q),
+        (None, Some(m)) => crate::tr!(
+            "Cgroup sans plafond processeur, mémoire reprise au-delà de {m}",
+            m = m
+        ),
+        (None, None) => crate::tr!("Cgroup à lui, sans plafond").to_string(),
+    })
+}
+
 /// Nom d'un profil de ressources dans Réglages (clé du catalogue).
 fn libelle_ressources(r: crate::fileindex::Ressources) -> &'static str {
     use crate::fileindex::Ressources;
@@ -1137,10 +1199,10 @@ fn detail_ressources(r: crate::fileindex::Ressources) -> &'static str {
     use crate::fileindex::Ressources;
     match r {
         Ressources::Minimal => {
-            "Un seul fil, priorité la plus basse, disque seulement quand il est libre, et des pauses : le parcours prend au plus un quart d'un cœur. Changer de profil relance le démon."
+            "Un seul fil, priorité la plus basse, disque seulement quand il est libre, et des pauses ; le noyau plafonne le démon entier à un quart d'un cœur. Changer de profil relance le démon."
         }
         Ressources::Low => {
-            "La moitié des cœurs (4 au plus), priorité processeur et disque basse : le reste de la session passe devant. Changer de profil relance le démon."
+            "La moitié des cœurs (4 au plus), plafonnée par le noyau, priorité processeur et disque basse : le reste de la session passe devant. Changer de profil relance le démon."
         }
         Ressources::Normal => {
             "Tous les fils du moteur, priorité normale : le scan le plus court, au prix de la machine pendant qu'il tourne. Changer de profil relance le démon."
@@ -1168,6 +1230,25 @@ mod tests {
         let j2 = r#"{"phase":"pret","surveillances":1200,"plafond_surveillances":262144}"#;
         let st2 = parse_status(j2).expect("statut");
         assert_eq!((st2.watches, st2.watch_cap), (1200, 262_144));
+        // démon antérieur à MLG-522 : pas de ligne de cgroup
+        assert_eq!(ligne_cgroup(&st2), None);
+    }
+
+    #[test]
+    fn plafonds_du_cgroup_lus() {
+        let j = r#"{"phase":"scan","cgroup":{"unite":"hyprdesk-index-1-2.scope","a_lui":true,"quota_cpu":25,"poids_cpu":1,"memoire_haute":536870912}}"#;
+        let st = parse_status(j).expect("statut");
+        let c = st.cgroup.as_deref().expect("cgroup");
+        assert_eq!(c.unite, "hyprdesk-index-1-2.scope");
+        assert!(c.a_lui);
+        assert_eq!(
+            (c.quota_cpu, c.memoire_haute),
+            (Some(25), Some(536_870_912))
+        );
+        assert!(ligne_cgroup(&st).is_some_and(|l| l.contains("25")));
+        let session = r#"{"phase":"pret","cgroup":{"unite":"session-4.scope","a_lui":false,"quota_cpu":null,"poids_cpu":100,"memoire_haute":null}}"#;
+        let st = parse_status(session).expect("statut");
+        assert!(ligne_cgroup(&st).is_some_and(|l| l.contains("session-4.scope")));
     }
 
     #[test]

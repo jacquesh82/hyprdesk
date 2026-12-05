@@ -14,6 +14,10 @@
 //! avant de lancer ses fils (sous Linux, nice et ioprio sont par fil et se
 //! transmettent aux fils créés ensuite) : un `hyprdesk-index` lancé à la
 //! main suit donc le même réglage que celui lancé par hyprdesk.
+//!
+//! Ces priorités ne bornent pas la consommation : le cgroup du démon porte
+//! en plus un plafond processeur tenu par le noyau ([`crate::cgroup`],
+//! MLG-522).
 
 use std::time::{Duration, Instant};
 

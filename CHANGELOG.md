@@ -8,6 +8,21 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **The file index daemon is capped by its cgroup** — the `index.resources`
+  profile only set priorities (nice, disk class, pauses in the scan), and
+  only the scan was paced: on a home of 3.7 million files, the daemon still
+  used 40 % of a core during a rescan in the `minimal` profile, which
+  promises a quarter. The daemon's systemd scope now carries a CPU limit
+  enforced by the kernel for the whole process, next to its memory
+  threshold: 25 % of a core and the lowest CPU weight for `minimal`, as many
+  cores as scan threads and a low weight for `low`, nothing more for
+  `normal`. A daemon started from a unit of its own (a hand-installed
+  `hyprdesk-index.service` or `hyprindex.service`) sets the missing limits
+  on that unit itself, leaving any value written in the unit alone.
+  Settings → Index shows the limits in force (MLG-522).
+
 ## [0.3.5] - 2026-12-04
 
 The desktop and HyprFiles now share their file rules: select several desktop

@@ -11,8 +11,9 @@ After=graphical-session.target
 Type=simple
 # Racines par défaut : le home et les volumes montés. Pour resserrer :
 #   --paths %h/Documents,%h/Images
-# Consommation : --resources minimal | low | normal. Pour une borne stricte
-# en plus : CPUQuota=25%, MemoryMax=1G.
+# Consommation : --resources minimal | low | normal. Le démon pose lui-même
+# sur cette unité les plafonds du profil qu'elle ne porte pas (CPUQuota,
+# CPUWeight, MemoryHigh) ; une valeur écrite ici garde le dernier mot.
 ExecStart=%h/.local/bin/hyprdesk-index --resources low
 Restart=on-failure
 RestartSec=5

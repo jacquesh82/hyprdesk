@@ -244,6 +244,9 @@ pub fn run(config: IndexConfig, proprietaire: Option<u32>) -> anyhow::Result<()>
         )
     );
     let (socket, _verrou) = lier_socket()?;
+    // plafonds du profil sur une unité à lui qui ne les porte pas encore
+    // (unité posée à la main, scope d'un ancien lanceur) : MLG-522
+    crate::cgroup::completer_le_mien(ressources);
     // seule instance désormais : les demi-snapshots des démons morts partent
     let n = store::nettoyer_temporaires();
     if n > 0 {
@@ -1188,6 +1191,7 @@ fn statut_json(etat: &Arc<Etat>) -> String {
         },
         "surveillances": etat.nb_veilles.load(Ordering::Relaxed),
         "plafond_surveillances": etat.plafond_veilles.load(Ordering::Relaxed),
+        "cgroup": crate::cgroup::json(crate::cgroup::les_miens().as_ref()),
     })
     .to_string()
 }

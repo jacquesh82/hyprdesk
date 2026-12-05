@@ -18,6 +18,7 @@
 //! `hyprpanel-core`, et ce que seul hyprdesk sait (la
 //! politique du poste) lui est fourni par [`hote`].
 
+pub mod cgroup;
 pub mod daemon;
 pub mod disque;
 pub mod hote;

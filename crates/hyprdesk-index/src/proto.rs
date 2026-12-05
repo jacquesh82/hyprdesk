@@ -344,7 +344,9 @@ fn reprendre(rep: &Reply) -> bool {
 /// cgroup (MLG-500) : `systemd-run --scope` crée l'unité puis exécute le
 /// démon à sa place (même pid, suivi inchangé), `MemoryHigh` au budget du
 /// démon ([`crate::memoire::budget`]). Sa mémoire n'est plus comptée avec
-/// celle du bureau, et c'est la sienne que le noyau reprend d'abord.
+/// celle du bureau, et c'est la sienne que le noyau reprend d'abord. Le
+/// profil `index.resources` y ajoute un plafond et un poids processeur
+/// (MLG-522, [`crate::cgroup`]).
 fn commande(config: &crate::IndexConfig, imbrique: bool) -> std::process::Command {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -360,7 +362,7 @@ fn commande(config: &crate::IndexConfig, imbrique: bool) -> std::process::Comman
             let mut c = Command::new(run);
             c.args(args_scope(
                 &format!("hyprdesk-index-{}", std::process::id()),
-                crate::memoire::budget(),
+                &crate::cgroup::proprietes_ici(config.ressources),
             ));
             c.arg(&prog);
             c
@@ -401,23 +403,26 @@ fn systemd_run() -> Option<PathBuf> {
 
 /// Arguments de `systemd-run` avant le programme : unité transitoire
 /// `<nom>-<horodatage>.scope` (deux lancements successifs ne se gênent
-/// pas), effacée même en échec, mémoire plafonnée en douceur.
-fn args_scope(nom: &str, memoire_haute: u64) -> Vec<String> {
+/// pas), effacée même en échec, plafonds du profil ([`crate::cgroup`]).
+fn args_scope(nom: &str, proprietes: &[String]) -> Vec<String> {
     let t = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    vec![
+    let mut a: Vec<String> = vec![
         "--user".into(),
         "--scope".into(),
         "--quiet".into(),
         "--collect".into(),
         format!("--unit={nom}-{t}"),
         "--description=HyprIndex".into(),
-        "-p".into(),
-        format!("MemoryHigh={memoire_haute}"),
-        "--".into(),
-    ]
+    ];
+    for p in proprietes {
+        a.push("-p".into());
+        a.push(p.clone());
+    }
+    a.push("--".into());
+    a
 }
 
 /// Marque posée par le démon arrêté à la demande (`Stop` : `hyprdesk index
@@ -573,10 +578,14 @@ mod tests {
 
     #[test]
     fn lancement_dans_un_scope_a_lui() {
-        let a = args_scope("hyprdesk-index-42", 512 * 1024 * 1024);
+        let props = crate::cgroup::proprietes(crate::Ressources::Minimal, 8, 512 * 1024 * 1024);
+        let a = args_scope("hyprdesk-index-42", &props);
         assert_eq!(&a[..4], ["--user", "--scope", "--quiet", "--collect"]);
         assert!(a[4].starts_with("--unit=hyprdesk-index-42-"));
-        assert!(a.contains(&"MemoryHigh=536870912".to_string()));
+        for p in ["MemoryHigh=536870912", "CPUQuota=25%", "CPUWeight=1"] {
+            let i = a.iter().position(|x| x == p).expect(p);
+            assert_eq!(a[i - 1], "-p", "{p} passé par -p");
+        }
         // le programme suit « -- » : ses propres options ne sont pas lues
         // par systemd-run
         assert_eq!(a.last().map(String::as_str), Some("--"));

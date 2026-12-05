@@ -16,7 +16,9 @@ file?" from the first letter, across your home and your mounted drives
   at nice 19, uses the disk only when it is idle, and pauses so the scan
   stays under about a quarter of a core; `low`, the default, uses half the
   cores (4 at most) at nice 10 and low disk priority; `normal` uses every
-  thread at normal priority.
+  thread at normal priority. Under systemd, the daemon's cgroup also gets a
+  kernel-enforced CPU limit: a quarter of a core for `minimal`, as many cores
+  as scan threads for `low`.
 - **One daemon per session**, on a private unix socket (JSON lines).
 
 HyprIndex is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
