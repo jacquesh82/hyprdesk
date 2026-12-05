@@ -2240,6 +2240,8 @@ impl App {
             BarItem::Widget(id) => match &self.cfg.widgets.iter().find(|w| &w.id == id)?.kind {
                 WidgetKind::Controls => open(id, Request::Widget(id.clone())),
                 WidgetKind::Calendar => open(id, Request::Calendar),
+                // Mesures du système : HyprPerf (Performances).
+                WidgetKind::System { .. } => Some(Msg::WidgetOpen(id.clone())),
                 WidgetKind::Clock { .. } => {
                     let style = self.cfg.bar.as_ref().map(|b| b.style).unwrap_or_default();
                     let toast = (style == crate::config::BarStyle::Island)
@@ -2698,7 +2700,7 @@ impl App {
                                 bar,
                                 alpha,
                                 row(parts).spacing(10).align_y(Alignment::Center).into(),
-                                None,
+                                self.bar_item_press(bar_id, item),
                                 None,
                                 None,
                                 None,

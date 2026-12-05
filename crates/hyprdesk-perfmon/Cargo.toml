@@ -1,0 +1,36 @@
+[package]
+name = "hyprdesk-perfmon"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "HyprPerf, the system monitor of hyprdesk: performance, task manager and cgroups (systemd user slices) on Linux"
+publish = false
+
+# Crate autonome : ni hyprdesk, ni Lua, ni l'index. La bibliothèque (relevés
+# de /proc et /sys, cgroups, actions, propositions de LYRA) ne dépend que de
+# libc et serde : la barre, les
+# widgets et le Panorama de hyprdesk la reprennent sans la fonction « ui ».
+# Le binaire (src/main.rs) demande « ui » (iced, tokio, theme-client).
+[lib]
+name = "hyprdesk_perfmon"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "hyprdesk-perfmon"
+path = "src/main.rs"
+required-features = ["ui"]
+
+[features]
+default = ["ui"]
+ui = ["dep:iced", "dep:tokio", "dep:hyprdesk-theme-client"]
+
+[dependencies]
+libc = "0.2"
+# Propositions de groupes de LYRA (module conseil), déjà au graphe.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
+iced = { version = "0.14", features = ["canvas", "tokio"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "process", "macros"], optional = true }

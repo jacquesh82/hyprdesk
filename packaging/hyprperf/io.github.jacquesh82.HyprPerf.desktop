@@ -1,0 +1,27 @@
+[Desktop Entry]
+Type=Application
+Name=HyprPerf
+GenericName=System Monitor
+GenericName[fr]=Moniteur système
+Comment=Performance, task manager and resource groups (cgroups), integrated with hyprdesk
+Comment[fr]=Performances, gestionnaire de tâches et groupes de ressources (cgroups), intégré à hyprdesk
+Keywords=task;process;cpu;memory;cgroup;monitor;performance;
+Keywords[fr]=tâches;processus;processeur;mémoire;cgroup;moniteur;performances;
+Exec=hyprperf
+TryExec=hyprdesk-perfmon
+Icon=io.github.jacquesh82.HyprPerf
+Terminal=false
+Categories=System;Monitor;
+StartupNotify=true
+StartupWMClass=io.github.jacquesh82.HyprPerf
+Actions=processes;groups;
+
+[Desktop Action processes]
+Name=Processes
+Name[fr]=Processus
+Exec=hyprperf --tab processus
+
+[Desktop Action groups]
+Name=Groups
+Name[fr]=Groupes
+Exec=hyprperf --tab groupes

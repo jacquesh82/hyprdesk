@@ -362,6 +362,13 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
           - `hyprdesk open <rôle>` : lance l'application par défaut d'un rôle\n\
           - `hyprdesk status`, `hyprdesk check` : état du démon, vérification de la config\n",
     );
+    // HyprPerf (crates/hyprdesk-perfmon) : LYRA peut lire la machine et
+    // proposer des groupes depuis une conversation.
+    if crate::companion::perfmon_installed() {
+        o += crate::i18n::tr(
+            "\n## HyprPerf (moniteur système, cgroups)\n\n- `hyprdesk-perfmon snapshot` : la machine et ce qui y tourne (processeur, mémoire, pression, groupes systemd utilisateur et leurs plafonds, programmes les plus gourmands)\n- `hyprdesk-perfmon propose` : groupes de ressources (slices systemd utilisateur) proposés pour cette machine, vérifiés, sans rien créer\n- `hyprdesk-perfmon --tab performances|processus|groupes|regles` : ouvre la fenêtre ; la création d'un groupe se fait dans l'onglet Groupes\n- placer un programme dans un groupe : `systemd-run --user --scope --slice=<groupe>.slice -- <commande>` ; régler un groupe : `systemctl --user set-property [--runtime] <unité> CPUQuota=… MemoryHigh=…`\n",
+        );
+    }
     o += &panorama_context(cfg);
     o
 }

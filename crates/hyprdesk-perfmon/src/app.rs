@@ -1,0 +1,734 @@
+//! État et mises à jour de la fenêtre HyprPerf.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use hyprdesk_perfmon::cgroup::{self, Noeud, Prereglage, Propriete};
+use hyprdesk_perfmon::conseil::{self, Reponse};
+use hyprdesk_perfmon::format;
+use hyprdesk_perfmon::historique::Anneau;
+use hyprdesk_perfmon::processus::{self, Proc, Signal};
+use hyprdesk_perfmon::systeme::{self, Releve};
+use hyprdesk_theme_client::{Palette, ThemeClient};
+use iced::futures::{SinkExt, Stream};
+use iced::{Element, Subscription, Task, Theme, stream};
+
+use crate::langue::t;
+use crate::ui::style::Design;
+
+/// Points gardés par courbe (deux minutes à une mesure par seconde).
+pub const POINTS: usize = 120;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Onglet {
+    Performances,
+    Processus,
+    Groupes,
+    Regles,
+}
+
+impl Onglet {
+    pub const TOUS: [Onglet; 4] = [
+        Onglet::Performances,
+        Onglet::Processus,
+        Onglet::Groupes,
+        Onglet::Regles,
+    ];
+
+    pub fn titre(self) -> &'static str {
+        match self {
+            Onglet::Performances => t("Performances"),
+            Onglet::Processus => t("Processus"),
+            Onglet::Groupes => t("Groupes"),
+            Onglet::Regles => t("Règles"),
+        }
+    }
+
+    pub fn lire(s: &str) -> Option<Self> {
+        Some(match s {
+            "performances" | "performance" | "perf" => Onglet::Performances,
+            "processus" | "processes" | "tasks" | "taches" => Onglet::Processus,
+            "groupes" | "groups" | "cgroups" => Onglet::Groupes,
+            "regles" | "règles" | "rules" => Onglet::Regles,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Capteur {
+    Cpu,
+    Memoire,
+    Disque(String),
+    Reseau(String),
+    Gpu,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tri {
+    Nom,
+    Pid,
+    Utilisateur,
+    Cpu,
+    Memoire,
+    Disque,
+    Gpu,
+    Priorite,
+}
+
+impl Tri {
+    pub fn lire(s: &str) -> Option<Self> {
+        Some(match processus::sort_key(s) {
+            "mem" => Tri::Memoire,
+            "io" => Tri::Disque,
+            "gpu" | "vram" => Tri::Gpu,
+            _ if s == "cpu" => Tri::Cpu,
+            _ => return None,
+        })
+    }
+}
+
+/// Champs du formulaire des plafonds d'un groupe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Champ {
+    Quota,
+    Poids,
+    Basse,
+    Haute,
+    Max,
+    Taches,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Edition {
+    pub quota: String,
+    pub poids: String,
+    pub basse: String,
+    pub haute: String,
+    pub max: String,
+    pub taches: String,
+    pub garder: bool,
+}
+
+/// Propositions de groupes de LYRA.
+#[derive(Debug, Clone, Default)]
+pub enum Lyra {
+    #[default]
+    Repos,
+    EnCours,
+    Pret(Reponse),
+    Erreur(String),
+}
+
+#[derive(Debug, Default)]
+pub struct Historiques {
+    pub cpu: Anneau,
+    pub coeurs: Vec<Anneau>,
+    pub memoire: Anneau,
+    pub swap: Anneau,
+    pub disques: BTreeMap<String, (Anneau, Anneau)>,
+    pub reseau: BTreeMap<String, (Anneau, Anneau)>,
+    pub gpu: Anneau,
+    pub vram: Anneau,
+    /// Pression processeur, mémoire, disque.
+    pub psi: [Anneau; 3],
+}
+
+impl Historiques {
+    fn pousser(&mut self, r: &Releve) {
+        let a = || Anneau::new(POINTS);
+        if self.cpu.capacite() != POINTS {
+            *self = Historiques {
+                cpu: a(),
+                memoire: a(),
+                swap: a(),
+                gpu: a(),
+                vram: a(),
+                psi: [a(), a(), a()],
+                ..Default::default()
+            };
+        }
+        self.cpu.pousser(r.cpu.total);
+        self.coeurs.resize_with(r.cpu.coeurs.len(), a);
+        for (h, v) in self.coeurs.iter_mut().zip(&r.cpu.coeurs) {
+            h.pousser(*v);
+        }
+        let m = &r.memoire;
+        self.memoire
+            .pousser(m.utilisee() as f32 / m.totale.max(1) as f32 * 100.0);
+        self.swap
+            .pousser(m.swap_utilise() as f32 / m.swap_total.max(1) as f32 * 100.0);
+        for d in &r.disques {
+            let h = self
+                .disques
+                .entry(d.nom.clone())
+                .or_insert_with(|| (a(), a()));
+            h.0.pousser(d.lecture as f32);
+            h.1.pousser(d.ecriture as f32);
+        }
+        for i in &r.interfaces {
+            let h = self
+                .reseau
+                .entry(i.nom.clone())
+                .or_insert_with(|| (a(), a()));
+            h.0.pousser(i.recu as f32);
+            h.1.pousser(i.envoye as f32);
+        }
+        if let Some(g) = r.gpu {
+            self.gpu.pousser(g.charge);
+            self.vram
+                .pousser(g.vram_utilisee / g.vram_totale.max(1.0) * 100.0);
+        }
+        let p = &r.pression;
+        for (h, v) in self.psi.iter_mut().zip([p.cpu, p.memoire, p.io]) {
+            h.pousser(v.map_or(0.0, |v| v.some));
+        }
+    }
+}
+
+/// Ce que rend un relevé fait hors du fil de l'interface.
+#[derive(Debug)]
+pub struct Lot {
+    releve: Releve,
+    procs: Option<Vec<Proc>>,
+    noeuds: Option<Vec<Noeud>>,
+}
+
+#[derive(Default)]
+struct Echantillons {
+    systeme: systeme::Echantillonneur,
+    processus: processus::Sampler,
+    cgroups: cgroup::Sampler,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Tick,
+    Lot(Arc<Mutex<Option<Lot>>>),
+    Palette(Box<Palette>),
+    Onglet(Onglet),
+    Capteur(Capteur),
+    Tri(Tri),
+    Filtre(String),
+    Tous(bool),
+    ChoisirPid(i32),
+    Signal(i32, Signal),
+    DemanderKill(i32),
+    AnnulerKill,
+    Nice(i32, i32),
+    VoirGroupe(String),
+    SystemeEntier(bool),
+    ChoisirGroupe(String),
+    Champ(Champ, String),
+    Garder(bool),
+    Appliquer,
+    Geler(String, bool),
+    Arreter(String),
+    NomGroupe(String),
+    Prereglage(Prereglage),
+    Creer,
+    Resultat(Result<String, String>),
+    DemanderLyra,
+    ReponseLyra(Result<Reponse, String>),
+    CreerProposition(usize),
+    IgnorerProposition(usize),
+    FermerLyra,
+}
+
+pub struct App {
+    pub onglet: Onglet,
+    pub design: Design,
+    pub releve: Option<Releve>,
+    pub hist: Historiques,
+    pub capteur: Capteur,
+    pub procs: Vec<Proc>,
+    pub tri: Tri,
+    pub descendant: bool,
+    pub filtre: String,
+    pub tous: bool,
+    pub pid: Option<i32>,
+    pub kill: Option<i32>,
+    pub noeuds: Vec<Noeud>,
+    pub systeme_entier: bool,
+    pub groupe: Option<String>,
+    pub edition: Edition,
+    pub nom_groupe: String,
+    pub prereglage: Prereglage,
+    /// Dernier geste : réussi ou non, et son message.
+    pub message: Option<(bool, String)>,
+    pub lyra: Lyra,
+    echantillons: Arc<Mutex<Echantillons>>,
+    en_cours: bool,
+}
+
+/// Options de la ligne de commande.
+#[derive(Debug, Clone, Default)]
+pub struct Demande {
+    pub onglet: Option<Onglet>,
+    pub tri: Option<Tri>,
+}
+
+impl App {
+    pub fn boot(d: Demande) -> (Self, Task<Message>) {
+        let palette = ThemeClient::new().palette().ok();
+        let app = App {
+            onglet: d.onglet.unwrap_or(Onglet::Performances),
+            design: Design::new(palette.as_ref()),
+            releve: None,
+            hist: Historiques::default(),
+            capteur: Capteur::Cpu,
+            procs: Vec::new(),
+            tri: d.tri.unwrap_or(Tri::Cpu),
+            descendant: true,
+            filtre: String::new(),
+            tous: false,
+            pid: None,
+            kill: None,
+            noeuds: Vec::new(),
+            systeme_entier: false,
+            groupe: None,
+            edition: Edition::default(),
+            nom_groupe: String::new(),
+            prereglage: Prereglage::ArrierePlan,
+            message: None,
+            lyra: Lyra::Repos,
+            echantillons: Arc::default(),
+            en_cours: false,
+        };
+        (app, Task::done(Message::Tick))
+    }
+
+    pub fn title(&self) -> String {
+        format!("HyprPerf — {}", self.onglet.titre())
+    }
+
+    pub fn theme(&self) -> Theme {
+        self.design.theme()
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        crate::ui::vue(self)
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        Subscription::batch([
+            iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
+            Subscription::run(palette),
+        ])
+    }
+
+    /// Le relevé : système toujours (barre de santé), processus et groupes
+    /// selon l'onglet ; la carte graphique seulement là où elle se montre.
+    fn relever(&mut self) -> Task<Message> {
+        if self.en_cours {
+            return Task::none();
+        }
+        self.en_cours = true;
+        let e = self.echantillons.clone();
+        let onglet = self.onglet;
+        let gpu_par_processus = onglet == Onglet::Processus && self.tri == Tri::Gpu;
+        let racine = if self.systeme_entier {
+            String::new()
+        } else {
+            cgroup::slice_utilisateur()
+        };
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let mut e = e.lock().unwrap_or_else(|p| p.into_inner());
+                    let releve = e.systeme.relever(onglet == Onglet::Performances);
+                    let procs = (onglet == Onglet::Processus)
+                        .then(|| processus::sample(&mut e.processus, gpu_par_processus));
+                    let noeuds = matches!(onglet, Onglet::Groupes | Onglet::Regles)
+                        .then(|| cgroup::arbre(&mut e.cgroups, &racine));
+                    Lot {
+                        releve,
+                        procs,
+                        noeuds,
+                    }
+                })
+                .await
+                .ok()
+            },
+            |lot| Message::Lot(Arc::new(Mutex::new(lot))),
+        )
+    }
+
+    pub fn update(&mut self, m: Message) -> Task<Message> {
+        match m {
+            Message::Tick => return self.relever(),
+            Message::Lot(lot) => {
+                self.en_cours = false;
+                let Some(lot) = lot.lock().ok().and_then(|mut l| l.take()) else {
+                    return Task::none();
+                };
+                self.hist.pousser(&lot.releve);
+                self.releve = Some(lot.releve);
+                if let Some(p) = lot.procs {
+                    self.procs = p;
+                    self.trier();
+                    if self
+                        .pid
+                        .is_some_and(|pid| !self.procs.iter().any(|p| p.pid == pid))
+                    {
+                        self.pid = None;
+                    }
+                }
+                if let Some(n) = lot.noeuds {
+                    self.noeuds = n;
+                }
+            }
+            Message::Palette(p) => self.design = Design::new(Some(&p)),
+            Message::Onglet(o) => {
+                self.onglet = o;
+                self.message = None;
+                return self.relever();
+            }
+            Message::Capteur(c) => self.capteur = c,
+            Message::Tri(t) => {
+                if self.tri == t {
+                    self.descendant = !self.descendant;
+                } else {
+                    self.tri = t;
+                    self.descendant = !matches!(t, Tri::Nom | Tri::Pid | Tri::Utilisateur);
+                }
+                self.trier();
+            }
+            Message::Filtre(f) => self.filtre = f,
+            Message::Tous(b) => self.tous = b,
+            Message::ChoisirPid(pid) => {
+                self.pid = Some(pid);
+                self.kill = None;
+            }
+            Message::DemanderKill(pid) => self.kill = Some(pid),
+            Message::AnnulerKill => self.kill = None,
+            Message::Signal(pid, s) => {
+                self.kill = None;
+                self.message = Some(match processus::signal(pid, s) {
+                    Ok(()) => (true, t("Fait.").into()),
+                    Err(e) => (false, e),
+                });
+                return self.relever();
+            }
+            Message::Nice(pid, n) => {
+                self.message = Some(match processus::renice(pid, n) {
+                    Ok(()) => (true, t("Fait.").into()),
+                    Err(e) => (false, e),
+                });
+                return self.relever();
+            }
+            Message::VoirGroupe(chemin) => {
+                self.systeme_entier = !chemin.starts_with(&cgroup::slice_utilisateur());
+                self.onglet = Onglet::Groupes;
+                self.choisir_groupe(chemin);
+                return self.relever();
+            }
+            Message::SystemeEntier(b) => {
+                self.systeme_entier = b;
+                return self.relever();
+            }
+            Message::ChoisirGroupe(c) => self.choisir_groupe(c),
+            Message::Champ(c, v) => {
+                let e = &mut self.edition;
+                *match c {
+                    Champ::Quota => &mut e.quota,
+                    Champ::Poids => &mut e.poids,
+                    Champ::Basse => &mut e.basse,
+                    Champ::Haute => &mut e.haute,
+                    Champ::Max => &mut e.max,
+                    Champ::Taches => &mut e.taches,
+                } = v;
+            }
+            Message::Garder(b) => self.edition.garder = b,
+            Message::Appliquer => {
+                let Some(n) = self.groupe_choisi() else {
+                    return Task::none();
+                };
+                match changements(&self.edition, n) {
+                    Err(e) => self.message = Some((false, e)),
+                    Ok(props) if props.is_empty() => {}
+                    Ok(props) => {
+                        let unite = n.unite().to_string();
+                        let session = !self.edition.garder;
+                        return geste(move || cgroup::regler(&unite, &props, session));
+                    }
+                }
+            }
+            Message::Geler(u, g) => return geste(move || cgroup::geler(&u, g)),
+            Message::Arreter(u) => return geste(move || cgroup::arreter(&u)),
+            Message::NomGroupe(n) => self.nom_groupe = n,
+            Message::Prereglage(p) => self.prereglage = p,
+            Message::Creer => {
+                let (nom, p) = (self.nom_groupe.clone(), self.prereglage);
+                let memoire = self.releve.as_ref().map_or(0, |r| r.memoire.totale);
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || cgroup::creer_groupe(&nom, p, memoire))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    Message::Resultat,
+                );
+            }
+            Message::DemanderLyra => {
+                self.lyra = Lyra::EnCours;
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(conseil::proposer)
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    Message::ReponseLyra,
+                );
+            }
+            Message::ReponseLyra(r) => {
+                self.lyra = match r {
+                    Ok(r) => Lyra::Pret(r),
+                    Err(e) => Lyra::Erreur(e),
+                }
+            }
+            Message::CreerProposition(i) => {
+                if let Lyra::Pret(r) = &mut self.lyra
+                    && i < r.propositions.len()
+                {
+                    let p = r.propositions.remove(i);
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || p.creer())
+                                .await
+                                .unwrap_or_else(|e| Err(e.to_string()))
+                        },
+                        Message::Resultat,
+                    );
+                }
+            }
+            Message::IgnorerProposition(i) => {
+                if let Lyra::Pret(r) = &mut self.lyra
+                    && i < r.propositions.len()
+                {
+                    r.propositions.remove(i);
+                }
+            }
+            Message::FermerLyra => self.lyra = Lyra::Repos,
+            Message::Resultat(r) => {
+                self.message = Some(match r {
+                    Ok(s) if s.is_empty() => (true, t("Fait.").into()),
+                    Ok(s) => {
+                        // Un groupe créé : on le choisit.
+                        let chemin = format!("{}/{s}", cgroup::gestionnaire());
+                        self.nom_groupe.clear();
+                        self.choisir_groupe(chemin);
+                        (true, format!("{} {s}", t("Fait.")))
+                    }
+                    Err(e) => (false, e),
+                });
+                return self.relever();
+            }
+        }
+        Task::none()
+    }
+
+    fn trier(&mut self) {
+        let k = |p: &Proc| -> f64 {
+            match self.tri {
+                Tri::Pid => p.pid as f64,
+                Tri::Cpu => p.cpu as f64,
+                Tri::Memoire => p.mem as f64,
+                Tri::Disque => p.io,
+                Tri::Gpu => p.gpu.unwrap_or(-1.0) as f64 + p.vram.unwrap_or(0) as f64 / 1e6,
+                Tri::Priorite => p.nice as f64,
+                Tri::Nom | Tri::Utilisateur => 0.0,
+            }
+        };
+        let tri = self.tri;
+        self.procs.sort_by(|a, b| {
+            let o = match tri {
+                Tri::Nom => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                Tri::Utilisateur => a.user.cmp(&b.user),
+                _ => k(a).total_cmp(&k(b)),
+            };
+            o.then(a.pid.cmp(&b.pid))
+        });
+        if self.descendant {
+            self.procs.reverse();
+        }
+    }
+
+    /// Processus montrés : filtre et propriétaire.
+    pub fn procs_visibles(&self) -> impl Iterator<Item = &Proc> {
+        let f = self.filtre.to_lowercase();
+        self.procs.iter().filter(move |p| {
+            (self.tous || p.own)
+                && (f.is_empty()
+                    || p.name.to_lowercase().contains(&f)
+                    || p.pid.to_string() == f
+                    || p.unit().to_lowercase().contains(&f))
+        })
+    }
+
+    pub fn groupe_choisi(&self) -> Option<&Noeud> {
+        let c = self.groupe.as_ref()?;
+        self.noeuds.iter().find(|n| &n.chemin == c)
+    }
+
+    fn choisir_groupe(&mut self, chemin: String) {
+        self.groupe = Some(chemin);
+        self.message = None;
+        let garder = self.edition.garder;
+        self.edition = match self.groupe_choisi() {
+            Some(n) => edition_de(n),
+            None => Edition::default(),
+        };
+        self.edition.garder = garder;
+    }
+}
+
+/// Formulaire rempli d'après les plafonds en place.
+fn edition_de(n: &Noeud) -> Edition {
+    let p = &n.plafonds;
+    let taille = |v: Option<u64>| {
+        v.map(|v| format::octets(v, crate::langue::fr()))
+            .unwrap_or_default()
+    };
+    Edition {
+        quota: p.cpu_max.map(|c| format!("{c:.2}")).unwrap_or_default(),
+        poids: p
+            .cpu_poids
+            .filter(|w| *w != 100)
+            .map(|w| w.to_string())
+            .unwrap_or_default(),
+        basse: taille(p.mem_basse),
+        haute: taille(p.mem_haute),
+        max: taille(p.mem_max),
+        taches: p.taches_max.map(|v| v.to_string()).unwrap_or_default(),
+        garder: false,
+    }
+}
+
+/// Propriétés à poser : celles que le formulaire change.
+fn changements(e: &Edition, n: &Noeud) -> Result<Vec<Propriete>, String> {
+    let illisible = |s: &str| format!("{} : « {s} »", t("valeur illisible"));
+    let avant = edition_de(n);
+    let mut out = Vec::new();
+    if e.quota.trim() != avant.quota.trim() {
+        let v = e.quota.trim().replace(',', ".");
+        out.push(Propriete::QuotaCpu(if v.is_empty() {
+            None
+        } else {
+            Some(
+                v.parse::<f32>()
+                    .ok()
+                    .filter(|c| *c > 0.0)
+                    .ok_or_else(|| illisible(&e.quota))?,
+            )
+        }));
+    }
+    if e.poids.trim() != avant.poids.trim() {
+        let v = e.poids.trim();
+        out.push(Propriete::PoidsCpu(if v.is_empty() {
+            None
+        } else {
+            Some(v.parse::<u32>().map_err(|_| illisible(v))?)
+        }));
+    }
+    let taille = |s: &str| -> Result<Option<u64>, String> {
+        if s.trim().is_empty() {
+            Ok(None)
+        } else {
+            format::lire_taille(s).map(Some).ok_or_else(|| illisible(s))
+        }
+    };
+    if e.basse.trim() != avant.basse.trim() {
+        out.push(Propriete::MemoireBasse(taille(&e.basse)?));
+    }
+    if e.haute.trim() != avant.haute.trim() {
+        out.push(Propriete::MemoireHaute(taille(&e.haute)?));
+    }
+    if e.max.trim() != avant.max.trim() {
+        out.push(Propriete::MemoireMax(taille(&e.max)?));
+    }
+    if e.taches.trim() != avant.taches.trim() {
+        let v = e.taches.trim();
+        out.push(Propriete::TachesMax(if v.is_empty() {
+            None
+        } else {
+            Some(v.parse::<u64>().map_err(|_| illisible(v))?)
+        }));
+    }
+    Ok(out)
+}
+
+/// Un geste systemd hors du fil de l'interface.
+fn geste(f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(f)
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+                .map(|()| String::new())
+        },
+        Message::Resultat,
+    )
+}
+
+/// Suit la palette publiée par le moteur de thème.
+fn palette() -> impl Stream<Item = Message> {
+    stream::channel(4, async |mut out| {
+        let client = ThemeClient::new();
+        let (tx, mut rx) = tokio::sync::watch::channel(None);
+        let _watcher = client.subscribe(move |p| {
+            let _ = tx.send(Some(p.clone()));
+        });
+        while rx.changed().await.is_ok() {
+            let p = rx.borrow_and_update().clone();
+            if let Some(p) = p
+                && out.send(Message::Palette(Box::new(p))).await.is_err()
+            {
+                break;
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seuls_les_champs_changes_partent() {
+        let n = Noeud {
+            plafonds: cgroup::Plafonds {
+                cpu_max: Some(2.0),
+                cpu_poids: Some(100),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut e = edition_de(&n);
+        assert_eq!(e.quota, "2.00");
+        assert!(changements(&e, &n).unwrap().is_empty());
+        e.quota = "1,5".into();
+        e.haute = "2G".into();
+        assert_eq!(
+            changements(&e, &n).unwrap(),
+            vec![
+                Propriete::QuotaCpu(Some(1.5)),
+                Propriete::MemoireHaute(Some(2 << 30))
+            ]
+        );
+        e.quota = String::new();
+        assert_eq!(changements(&e, &n).unwrap()[0], Propriete::QuotaCpu(None));
+        e.poids = "beaucoup".into();
+        assert!(changements(&e, &n).is_err());
+    }
+
+    #[test]
+    fn options_lues() {
+        assert_eq!(Onglet::lire("groupes"), Some(Onglet::Groupes));
+        assert_eq!(Onglet::lire("x"), None);
+        assert_eq!(Tri::lire("ram"), Some(Tri::Memoire));
+        assert_eq!(Tri::lire("cpu"), Some(Tri::Cpu));
+        assert_eq!(Tri::lire("disk"), Some(Tri::Disque));
+    }
+}

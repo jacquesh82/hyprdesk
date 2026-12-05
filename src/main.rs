@@ -2339,19 +2339,18 @@ fn main() -> ExitCode {
             }
         }
         c @ ("autostart" | "lid" | "window" | "hyprland-check" | "hyprland-fix"
-        | "hyprland-adopt" | "window-places" | "icons" | "app-theme" | "colors" | "launch") => {
-            match cli_tools::run(c, &config_path, &args[1..]) {
-                Some(Ok(out)) => {
-                    println!("{}", out.trim_end());
-                    ExitCode::SUCCESS
-                }
-                Some(Err(e)) => {
-                    eprintln!("hyprdesk {c} : {}", e.trim_end());
-                    ExitCode::FAILURE
-                }
-                None => ExitCode::FAILURE,
+        | "hyprland-adopt" | "window-places" | "icons" | "app-theme" | "colors" | "launch"
+        | "ai-ask") => match cli_tools::run(c, &config_path, &args[1..]) {
+            Some(Ok(out)) => {
+                println!("{}", out.trim_end());
+                ExitCode::SUCCESS
             }
-        }
+            Some(Err(e)) => {
+                eprintln!("hyprdesk {c} : {}", e.trim_end());
+                ExitCode::FAILURE
+            }
+            None => ExitCode::FAILURE,
+        },
         "snippet" => {
             println!("{}", i18n::tr_lines(SNIPPET));
             ExitCode::SUCCESS

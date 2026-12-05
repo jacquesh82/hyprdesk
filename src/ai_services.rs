@@ -237,11 +237,19 @@ pub struct Consumer {
 }
 
 /// Fonctions servies par un fournisseur, dans l'ordre des Réglages.
-pub const CONSUMERS: &[Consumer] = &[Consumer {
-    id: "smartui",
-    label: "SmartUI design",
-    summary: "Icônes du lanceur redessinées dans un même style",
-}];
+pub const CONSUMERS: &[Consumer] = &[
+    Consumer {
+        id: "smartui",
+        label: "SmartUI design",
+        summary: "Icônes du lanceur redessinées dans un même style",
+    },
+    // HyprPerf (crates/hyprdesk-perfmon) par `hyprdesk ai-ask perfmon`.
+    Consumer {
+        id: "perfmon",
+        label: "Groupes HyprPerf",
+        summary: "Groupes de ressources (cgroups) proposés d'après la machine et son usage",
+    },
+];
 
 /// D'où vient la clé du fournisseur.
 #[derive(Debug, Clone, PartialEq, Eq)]

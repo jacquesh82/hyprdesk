@@ -175,6 +175,21 @@ impl App {
                 ),
             );
         }
+        // Le gestionnaire complet (HyprPerf), s'il est installé.
+        if crate::companion::perfmon_installed() {
+            head = head.push(
+                self.panorama_feedback(
+                    button(
+                        text(crate::i18n::tr("Ouvrir HyprPerf"))
+                            .size(crate::ui::tokens::ts(size))
+                            .color(fg),
+                    )
+                    .padding([5, 12])
+                    .on_press(wrap(PMsg::TasksPerfmon))
+                    .style(pill(false)),
+                ),
+            );
+        }
         head = head.push(
             self.panorama_feedback(
                 // Fermeture : le glyphe du jeu (HIG ICO-07). Le remplissage garde à la

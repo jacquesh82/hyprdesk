@@ -92,6 +92,7 @@ mkdir -p "$STAGE/usr/share/polkit-1/actions"
     > "$STAGE/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper.policy"
 bash packaging/hyprfiles/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-scout"
 bash packaging/hyprterm/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-term"
+bash packaging/hyprperf/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-perfmon"
 # Backend de portail (MLG-384) : le .portal du backend, son activation D-Bus
 # et son unité systemd utilisateur, Exec sur /usr/bin.
 install -m644 assets/hyprdesk.portal "$STAGE/usr/share/xdg-desktop-portal/portals/hyprdesk.portal"

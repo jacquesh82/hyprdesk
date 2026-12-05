@@ -8,6 +8,32 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **HyprPerf, the system monitor of hyprdesk** — a new standalone binary,
+  `hyprdesk-perfmon` (link `hyprperf`, launcher entry), next to HyprFiles
+  and HyprTerm. Performance shows CPU (total, per core, speed,
+  temperature), memory, disks, network, GPU and the kernel's pressure
+  (PSI), summed up as Smooth / Under pressure / Saturated. Processes is a
+  task manager: sort, filter, end, kill, suspend, resume, change priority,
+  and see the group of each process. Groups shows the cgroup tree of the
+  session with CPU, memory and pressure per unit, and tunes systemd user
+  units for real: CPU limit and weight, memory high / max / protected,
+  task limit, for this session or kept, freeze and thaw, stop, and new
+  groups (slices) from presets. The system widget of the desktop and of
+  the bar now opens HyprPerf, and the Panorama's task list gains « Open
+  HyprPerf »; both read the same code as HyprPerf (MLG-524).
+- **LYRA suggests resource groups for this machine** — in HyprPerf's
+  Groups tab, « Suggest groups with LYRA » sends a snapshot of the machine
+  and of what runs on it (heaviest programs, pressure, existing groups and
+  limits, delegated controllers) to the AI service chosen for « HyprPerf
+  groups » in Settings → AI (LYRA by default, through the new
+  `hyprdesk ai-ask`). Each suggestion is checked against the machine
+  before it is shown (allowed properties only, limits bounded, every
+  correction stated) and is created or dismissed by a click; nothing is
+  applied on its own. `hyprdesk-perfmon snapshot` and `propose` give the
+  same to LYRA in a conversation (MLG-525).
+
 ### Fixed
 
 - **File search keeps answering during a rescan** — the index daemon drops

@@ -2838,9 +2838,14 @@ impl App {
                 let key = self.bar_clock_key().unwrap_or_else(|| "clock".into());
                 Task::done(Msg::OpenPopover(bar, key, popover::Request::Calendar))
             }
-            WidgetKind::System { .. } => Task::done(Msg::Control(control::Command::Settings(
-                "performance".into(),
-            ))),
+            // HyprPerf s'il est là ; sinon Réglages → Performances.
+            WidgetKind::System { .. } => self
+                .open_perfmon(&["--tab", "performances"])
+                .unwrap_or_else(|| {
+                    Task::done(Msg::Control(control::Command::Settings(
+                        "performance".into(),
+                    )))
+                }),
             WidgetKind::Media { .. } => match self.values.get(id) {
                 Some(widgets::Value::Media(Some(mi))) => {
                     Task::perform(widgets::media_raise(mi.bus.clone()), |_| Msg::Noop)
@@ -2849,6 +2854,23 @@ impl App {
             },
             _ => Task::none(),
         }
+    }
+
+    /// Ouvre HyprPerf (`crates/hyprdesk-perfmon`) par Hyprland ; `None` s'il
+    /// n'est pas installé (l'appelant garde son repli).
+    pub(super) fn open_perfmon(&self, args: &[&str]) -> Option<Task<Msg>> {
+        let cmd = crate::companion::perfmon_command(args)?;
+        Some(Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    if let Err(e) = crate::hypr::exec(&cmd) {
+                        tracing::warn!("HyprPerf : {e}");
+                    }
+                })
+                .await
+            },
+            |_| Msg::Noop,
+        ))
     }
 
     /// `hyprdesk menu <type>` : ouvre le menu du premier module de ce type sur la

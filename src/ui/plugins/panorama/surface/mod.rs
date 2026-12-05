@@ -512,6 +512,8 @@ pub enum PMsg {
     TasksOpen(String, String),
     TasksSort(&'static str),
     TasksClose,
+    /// Ouvre HyprPerf sur la même mesure (gestionnaire complet).
+    TasksPerfmon,
     TasksData(Vec<crate::panorama::tasks::Proc>),
     /// Terminer : premier appui arme, second envoie SIGTERM.
     TaskKill(i32),
@@ -1738,6 +1740,16 @@ impl App {
             PMsg::TasksClose => {
                 self.panorama.tasks = None;
                 Task::none()
+            }
+            PMsg::TasksPerfmon => {
+                let sort = self
+                    .panorama
+                    .tasks
+                    .as_ref()
+                    .map_or("cpu", |t| t.metric.as_str());
+                let open = self.open_perfmon(&["--tab", "processus", "--sort", sort]);
+                self.panorama.tasks = None;
+                open.unwrap_or_else(Task::none)
             }
             PMsg::TasksData(mut l) => {
                 if let Some(t) = self.panorama.tasks.as_mut() {

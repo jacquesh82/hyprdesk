@@ -24,10 +24,33 @@ pub const INDEX: &str = hyprdesk_index::BINAIRE;
 /// Économiseur d'écran HyprScene (`crates/hyprdesk-screensaver`, MLG-489) :
 /// lancé par hypridle avant le verrouillage, et par Réglages pour l'aperçu.
 pub const SCREENSAVER: &str = "hyprdesk-screensaver";
+/// Moniteur système HyprPerf (`crates/hyprdesk-perfmon`) : ouvert par le
+/// widget « system » (bureau, barre) et le volet des tâches du Panorama.
+pub const PERFMON: &str = hyprdesk_perfmon::BINAIRE;
 /// Le contrôle « une vidéo joue-t-elle ? » de la veille
 /// (`hyprdesk-idle-video` : repli sur `hyprdesk idle video-playing`,
 /// `crate::idle_video`).
 pub const IDLE_VIDEO: &str = "hyprdesk-idle-video";
+
+/// Commande shell ouvrant HyprPerf avec `args` (`--tab processus --sort
+/// ram`), s'il est installé (à côté de hyprdesk ou dans le PATH).
+pub fn perfmon_command(args: &[&str]) -> Option<String> {
+    let bin = path(PERFMON)
+        .map(|p| p.display().to_string())
+        .or_else(|| crate::launch::executable(PERFMON).then(|| PERFMON.to_string()))?;
+    let mut cmd = crate::launch::sh_quote(&bin);
+    for a in args {
+        cmd.push(' ');
+        cmd.push_str(&crate::launch::sh_quote(a));
+    }
+    Some(cmd)
+}
+
+/// HyprPerf installé (vérifié une fois : sert au rendu du Panorama).
+pub fn perfmon_installed() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| perfmon_command(&[]).is_some())
+}
 
 /// Le binaire dédié `name` posé à côté de `exe`, s'il est exécutable.
 pub fn beside(exe: &Path, name: &str) -> Option<PathBuf> {
@@ -233,11 +256,13 @@ mod tests {
         assert_eq!(binaires.len(), workspace.len(), "binaire en double");
         // hyprdesk en dernier : il ne lance les autres que s'ils sont là.
         assert_eq!(binaires.last().map(String::as_str), Some("hyprdesk"));
-        // Les dédiés : tous sauf hyprdesk, HyprFiles et HyprTerm (posés par
-        // leur script).
+        // Les dédiés : tous sauf hyprdesk, HyprFiles, HyprTerm et HyprPerf
+        // (posés par leur script).
         let attendus: Vec<String> = binaires
             .iter()
-            .filter(|b| !["hyprdesk", "hyprdesk-scout", "hyprdesk-term"].contains(&b.as_str()))
+            .filter(|b| {
+                !["hyprdesk", "hyprdesk-scout", "hyprdesk-term", PERFMON].contains(&b.as_str())
+            })
             .cloned()
             .collect();
         assert_eq!(compagnons, attendus, "HYPRDESK_COMPANIONS");
@@ -249,12 +274,18 @@ mod tests {
         }
         assert_eq!(
             liens,
-            ["hyprfiles:hyprdesk-scout", "hyprterm:hyprdesk-term"]
+            [
+                "hyprfiles:hyprdesk-scout",
+                "hyprterm:hyprdesk-term",
+                "hyprperf:hyprdesk-perfmon"
+            ]
         );
         let hyprfiles = include_str!("../packaging/hyprfiles/install.sh");
         assert!(hyprfiles.contains(r#"ln -snf -- hyprdesk-scout "$bin_dir/hyprfiles""#));
         let hyprterm = include_str!("../packaging/hyprterm/install.sh");
         assert!(hyprterm.contains(r#"ln -snf -- hyprdesk-term "$bin_dir/hyprterm""#));
+        let hyprperf = include_str!("../packaging/hyprperf/install.sh");
+        assert!(hyprperf.contains(r#"ln -snf -- hyprdesk-perfmon "$bin_dir/hyprperf""#));
 
         // Les paquets posent les mêmes : PKGBUILD et scripts/package.sh par
         // leur boucle des dédiés et le script de HyprFiles, nfpm par ses
@@ -273,12 +304,16 @@ mod tests {
                 texte.contains("bash packaging/hyprterm/install.sh --prefix"),
                 "{quoi} : HyprTerm"
             );
+            assert!(
+                texte.contains("bash packaging/hyprperf/install.sh --prefix"),
+                "{quoi} : HyprPerf"
+            );
         }
         let nfpm = include_str!("../packaging/nfpm.yaml.in");
         for b in binaires
             .iter()
             .map(String::as_str)
-            .chain(["hyprfiles", "hyprterm"])
+            .chain(["hyprfiles", "hyprterm", "hyprperf"])
         {
             assert!(
                 nfpm.contains(&format!("    dst: /usr/bin/{b}\n")),

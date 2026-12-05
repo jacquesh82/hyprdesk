@@ -1645,6 +1645,7 @@ dependencies = [
  "hyprdesk-helper",
  "hyprdesk-i18n",
  "hyprdesk-index",
+ "hyprdesk-perfmon",
  "hyprdesk-preview",
  "hyprdesk-screensaver",
  "hyprdesk-theme-client",
@@ -1745,6 +1746,18 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "hyprdesk-perfmon"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-theme-client",
+ "iced",
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

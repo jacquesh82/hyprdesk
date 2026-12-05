@@ -10,6 +10,8 @@
 //! - `hyprdesk icons [list | add app <id> | add path <chemin> | add exec <commande> | remove <id>]`
 //! - `hyprdesk app-theme [status | apply | remove [--dry-run]]`
 //! - `hyprdesk colors [list | set <écran> <réglage> <valeur> | reset <écran> | calibration <écran> <fichier>|none]`
+//! - `hyprdesk ai-ask <fonction>` : `{"system", "prompt"}` (JSON) sur l'entrée
+//!   standard, réponse du fournisseur choisi pour cette fonction (HyprPerf)
 //!
 //! Chacune rend un texte (sortie standard) ou une erreur ; rien n'est
 //! imprimé ailleurs (le serveur MCP lit la sortie).
@@ -33,10 +35,56 @@ pub fn run(cmd: &str, config_path: &Path, args: &[String]) -> Option<Result<Stri
         "colors" => colors(config_path, args),
         "window" => window(args),
         "launch" => launch(config_path, args),
+        "ai-ask" => ai_ask(config_path, args),
         "lid" => crate::config::lua::load_file(config_path)
             .and_then(|l| crate::lid::run(&l.config.general.idle, args)),
         _ => return None,
     })
+}
+
+/// `hyprdesk ai-ask <fonction>` : une demande ponctuelle d'un programme
+/// compagnon (HyprPerf : groupes proposés par LYRA), envoyée au fournisseur
+/// choisi pour cette fonction dans Réglages → IA → Autres services IA
+/// (LYRA par défaut). Consignes et message arrivent en JSON sur l'entrée
+/// standard (`{"system": …, "prompt": …}`), jamais dans la ligne de
+/// commande.
+fn ai_ask(config_path: &Path, args: &[String]) -> Result<String, String> {
+    use std::io::Read as _;
+    let consumer = args
+        .first()
+        .filter(|c| {
+            crate::ai_services::CONSUMERS
+                .iter()
+                .any(|k| k.id == c.as_str())
+        })
+        .ok_or_else(|| {
+            let ids: Vec<&str> = crate::ai_services::CONSUMERS.iter().map(|c| c.id).collect();
+            crate::tr!("hyprdesk ai-ask <fonction> ({ids})", ids = ids.join(" | "))
+        })?;
+    let mut input = String::new();
+    std::io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&input)
+        .map_err(|e| crate::tr!("entrée JSON illisible : {e}", e = e))?;
+    let field = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let req = crate::ai_services::Request {
+        system: field("system"),
+        prompt: field("prompt"),
+        attachment: None,
+    };
+    if req.prompt.trim().is_empty() {
+        return Err(crate::i18n::tr("message vide").to_string());
+    }
+    let cfg = crate::config::lua::load_file(config_path)
+        .map(|l| l.config)
+        .unwrap_or_default();
+    crate::ai_services::ask(&cfg, consumer, &req)
 }
 
 /// `hyprdesk launch <application>` (MLG-445) : lance une application par
