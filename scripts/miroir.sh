@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Miroirs publics des applications autonomes de hyprdesk (HyprTerm,
-# HyprFiles, HyprIndex) : chacune a son dépôt GitHub, tenu à jour depuis ce dépôt-ci,
+# HyprFiles, HyprIndex, HyprPerf) : chacune a son dépôt GitHub, tenu à jour depuis ce dépôt-ci,
 # qui fait foi. Le manifeste packaging/miroirs/<nom>.liste dit ce qui part ;
 # les fichiers gardent leurs chemins, si bien que les include_bytes! vers
 # assets/ ou locales/ marchent tels quels. Le Cargo.toml racine du miroir est
