@@ -325,6 +325,20 @@ LYRA_SRC="${HYPRDESK_LYRA_SRC:-${XDG_DATA_HOME:-$HOME/.local/share}/hyprdesk/src
 lyra_bin() {
     command -v hyprpanel-chat 2>/dev/null || { [[ -x "$BIN_DIR/hyprpanel-chat" ]] && echo "$BIN_DIR/hyprpanel-chat"; } || true
 }
+# Le serveur de LYRA : celui posé dans $BIN_DIR, sinon celui qui accompagne
+# hyprpanel-chat. Jamais un « hyprpanel » pris au PATH : la barre HyprPanel
+# d'AGS (ags-hyprpanel-git) pose /usr/bin/hyprpanel, dont « init » échoue
+# et arrêtait l'installation (MLG-552).
+lyra_serveur() {
+    local chat
+    if [[ -x "$BIN_DIR/hyprpanel" ]]; then
+        echo "$BIN_DIR/hyprpanel"
+        return 0
+    fi
+    chat="$(lyra_bin)"
+    [[ -n "$chat" && -x "$(dirname "$chat")/hyprpanel" ]] && echo "$(dirname "$chat")/hyprpanel"
+    return 0
+}
 if [[ "$LYRA" == 1 ]] && [[ -z "$(lyra_bin)" ]]; then
     export HYPRDESK_DISK_MIN=8
 fi
@@ -641,8 +655,8 @@ if [[ "$LYRA" == 1 ]]; then
         hd_ok "$(t "installée :" "installed:") $BIN_DIR/hyprpanel-chat"
     fi
     # Configuration (jamais écrasée) et service d'intégration (hyprpanel).
-    if [[ -x "$BIN_DIR/hyprpanel" ]] || command -v hyprpanel >/dev/null 2>&1; then
-        HP="$(command -v hyprpanel 2>/dev/null || echo "$BIN_DIR/hyprpanel")"
+    HP="$(lyra_serveur)"
+    if [[ -n "$HP" ]]; then
         # Sortie tue : hyprpanel init affiche son jeton d'accès.
         hd_run "$(t "configuration de LYRA" "LYRA configuration")" bash -c "'$HP' init >/dev/null 2>&1 && '$(lyra_bin)' init >/dev/null 2>&1"
         mkdir -p "$UNIT_DIR/hyprdesk.service.d"

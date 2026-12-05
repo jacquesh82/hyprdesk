@@ -102,6 +102,13 @@ and this project adheres to
   and the scan goes on from that point; a rescan of the saved index also
   keeps what it had already checked. A resume point taken with other
   roots or filters is dropped (MLG-551).
+- **Install no longer stops at the LYRA step when the AGS HyprPanel bar is
+  installed** — the `ags-hyprpanel-git` package puts its own `hyprpanel` in
+  `/usr/bin`. With `/usr/bin` ahead of `~/.local/bin` in `PATH`, the
+  installer ran that one's `init`, which failed, and the install stopped
+  at step 9 with the binaries already replaced. It now only runs LYRA's
+  server: the one it installed in `~/.local/bin`, or the one next to
+  `hyprpanel-chat` (MLG-552).
 
 ### Changed
 
