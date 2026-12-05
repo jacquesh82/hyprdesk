@@ -69,6 +69,11 @@ and this project adheres to
 
 ### Fixed
 
+- **The desktop Trash opens HyprFiles' trash** — clicking the Trash icon
+  on the desktop opened Thunar even with HyprFiles as the file manager:
+  HyprFiles only takes local paths, so GIO handed `trash:///` to another
+  manager. When HyprFiles is the chosen file manager, the icon now opens
+  its Trash view; other file managers still get `trash:///` (MLG-553).
 - **File search keeps answering during a rescan** — the index daemon drops
   its index from memory after ten idle minutes. When the periodic rescan
   (every six hours) started in that state, it rebuilt the index from

@@ -130,15 +130,29 @@ pub fn trash_full() -> bool {
         .is_some_and(|mut rd| rd.next().is_some())
 }
 
-/// Icône de la Corbeille (ouverte par le gestionnaire de fichiers).
-pub fn trash_icon(full: bool) -> IconDef {
+/// Commande qui ouvre la Corbeille : la vue Corbeille de HyprFiles quand
+/// il est le gestionnaire choisi (rôle « Fichiers »), sinon `trash:///` par
+/// GIO. Son entrée `.desktop` n'accepte que des chemins (`%F`) : GIO
+/// l'écarte pour `trash:///` et prend un gestionnaire qui accepte les URI
+/// (Thunar, Nautilus…), d'où la sous-commande `trash`.
+pub fn trash_cmd(apps: &std::collections::BTreeMap<String, String>) -> String {
+    match crate::filemanager::chosen(apps) {
+        Some(id) if crate::filemanager::Kind::of(&id) == crate::filemanager::Kind::Scout => {
+            format!("{} trash", crate::filemanager::SCOUT_PROGRAM)
+        }
+        _ => "gio open trash:///".into(),
+    }
+}
+
+/// Icône de la Corbeille (ouverte par le gestionnaire de fichiers choisi).
+pub fn trash_icon(full: bool, cmd: String) -> IconDef {
     IconDef {
         origin: Origin::User,
         sel: Selector::default(),
         id: TRASH_ID.into(),
         label: Some(crate::i18n::tr("Corbeille").to_string()),
         kind: IconKind::Exec {
-            cmd: "gio open trash:///".into(),
+            cmd,
             terminal: false,
         },
         icon: Some(
@@ -162,7 +176,7 @@ pub fn augment(cfg: &mut Config) {
     let mut add = desktop_dir_cached()
         .map(|d| icons_in(&d))
         .unwrap_or_default();
-    add.push(trash_icon(trash_full()));
+    add.push(trash_icon(trash_full(), trash_cmd(&cfg.general.apps)));
     for i in add {
         if !cfg.icons.iter().any(|c| c.id == i.id) {
             cfg.icons.push(i);
@@ -213,6 +227,16 @@ mod tests {
         assert_eq!(outil.label.as_deref(), Some("Outil"));
         assert!(matches!(icons[0].kind, IconKind::Path(_)));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn corbeille_par_le_gestionnaire_choisi() {
+        let apps = |v: &str| [("files".to_string(), v.to_string())].into();
+        assert_eq!(
+            trash_cmd(&apps("io.github.jacquesh82.HyprFiles")),
+            "hyprdesk-scout trash"
+        );
+        assert_eq!(trash_cmd(&apps("thunar")), "gio open trash:///");
     }
 
     #[test]

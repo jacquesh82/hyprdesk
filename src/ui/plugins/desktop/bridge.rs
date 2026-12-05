@@ -360,7 +360,7 @@ mod tests {
         cfg.icons[0].kind = IconKind::Path(dir.clone());
         cfg.icons[1] = IconDef {
             id: crate::desktop_files::TRASH_ID.into(),
-            ..crate::desktop_files::trash_icon(false)
+            ..crate::desktop_files::trash_icon(false, String::new())
         };
         cfg.icons[1].pos = Some((0, 1));
         app.cfg = Arc::new(cfg);
