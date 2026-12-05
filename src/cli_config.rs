@@ -778,6 +778,10 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.keys.terminal.clone(),
         |s, v, c| { s.key_terminal = Some(combo(v)?); Ok(()) },
         |s| s.key_terminal = None;
+    "keys.perfmon", "keys", "raccourci | none — ouvrir HyprPerf, le moniteur système : performances, processus, groupes (SUPER + ALT + Delete, hyprdesk perfmon)",
+        |c| c.general.keys.perfmon.clone(),
+        |s, v, c| { s.key_perfmon = Some(combo(v)?); Ok(()) },
+        |s| s.key_perfmon = None;
     "keys.assistant", "keys", "raccourci | none — ouvrir ou refermer LYRA, l'assistant IA (hyprdesk assistant, SUPER + SHIFT + L)",
         |c| c.general.keys.assistant.clone(),
         |s, v, c| { s.key_assistant = Some(combo(v)?); Ok(()) },

@@ -100,6 +100,9 @@ pub const FILES_LABEL: &str = "Ouvrir les fichiers (HyprFiles)";
 /// Réglages → Applications (HyprTerm, kitty…).
 pub const TERMINAL_LABEL: &str = "Ouvrir un terminal";
 
+/// Libellé du raccourci du moniteur système (MLG-524) : HyprPerf.
+pub const PERFMON_LABEL: &str = "Moniteur système (HyprPerf)";
+
 /// Libellé du raccourci de l'accès clavier complet (HIG ENT-01).
 pub const ACCESS_LABEL: &str = "Accès clavier complet";
 
@@ -185,6 +188,14 @@ pub fn actions(k: &Keys) -> Vec<Action> {
         "keys.terminal",
         TERMINAL_LABEL,
         &k.terminal,
+        Everywhere,
+    );
+    // Le moniteur système (MLG-524) : HyprPerf, partout.
+    push(
+        "perfmon",
+        "keys.perfmon",
+        PERFMON_LABEL,
+        &k.perfmon,
         Everywhere,
     );
     push(

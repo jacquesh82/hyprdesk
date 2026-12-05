@@ -23,6 +23,8 @@ and this project adheres to
   groups (slices) from presets. The system widget of the desktop and of
   the bar now opens HyprPerf, and the Panorama's task list gains « Open
   HyprPerf »; both read the same code as HyprPerf (MLG-524).
+  `SUPER + ALT + Delete` opens it from anywhere (`keys.perfmon`, set in
+  Settings → Shortcuts; `hyprdesk perfmon` on the command line).
 - **LYRA suggests resource groups for this machine** — in HyprPerf's
   Groups tab, « Suggest groups with LYRA » sends a snapshot of the machine
   and of what runs on it (heaviest programs, pressure, existing groups and

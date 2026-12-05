@@ -564,6 +564,11 @@ The shortcut is set in **Settings → Shortcuts** (`keys.terminal`, `none`
 turns it off); a line of `hyprland.lua` already on `SUPER + Return` is
 reported by `hyprdesk hyprland-check`, as for `SUPER + E`.
 
+**System monitor.** `SUPER + ALT + Delete` opens HyprPerf (`hyprdesk
+perfmon`, or `hyprperf`): performance, processes, resource groups. The
+shortcut is set in **Settings → Shortcuts** (`keys.perfmon`, `none` turns it
+off).
+
 **Adding your own shortcuts.** At the top of **Settings → Shortcuts**, the
 **Add a shortcut** button (the Settings search finds it too) first captures
 the key combination, then asks what it does: open an application (searched by

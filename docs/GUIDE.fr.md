@@ -582,6 +582,11 @@ foot. Le raccourci se règle dans **Réglages → Raccourcis** (`keys.terminal`,
 `none` le coupe) ; une ligne de `hyprland.lua` déjà sur `SUPER + Return` est
 signalée par `hyprdesk hyprland-check` comme pour `SUPER + E`.
 
+**Moniteur système.** `SUPER + ALT + Suppr` ouvre HyprPerf (`hyprdesk
+perfmon`, ou `hyprperf`) : performances, processus, groupes de ressources.
+Le raccourci se règle dans **Réglages → Raccourcis** (`keys.perfmon`, `none`
+le coupe).
+
 **Ajouter ses propres raccourcis.** En tête de **Réglages → Raccourcis**, le
 bouton **Ajouter un raccourci** (la recherche des Réglages le trouve aussi)
 capture d'abord la combinaison, puis demande ce qu'elle fait : ouvrir une

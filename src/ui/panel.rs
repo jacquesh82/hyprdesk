@@ -888,6 +888,7 @@ impl App {
             k.characters.clone(),
             k.files.clone(),
             k.terminal.clone(),
+            k.perfmon.clone(),
         ];
         self.panel = Some(p);
         let from = self

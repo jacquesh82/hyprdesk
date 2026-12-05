@@ -1803,6 +1803,8 @@ pub struct Keys {
     /// Ouvrir un terminal (`hyprdesk term`, MLG-454) : le terminal choisi
     /// dans Réglages → Applications (HyprTerm, kitty…).
     pub terminal: String,
+    /// Ouvrir HyprPerf, le moniteur système (`hyprdesk perfmon`, MLG-524).
+    pub perfmon: String,
     /// Ouvrir ou refermer LYRA, l'assistant IA (`hyprdesk assistant`).
     pub assistant: String,
     /// Le clavier va à la barre de l'écran actif (`hyprdesk focus bar`).
@@ -1867,6 +1869,9 @@ impl Default for Keys {
             // Le terminal (MLG-454) : SUPER + Entrée, la touche des terminaux
             // des bureaux en tuiles.
             terminal: "SUPER + Return".into(),
+            // Le moniteur système (MLG-524) : SUPER + ALT + Suppr, choix de
+            // Jacques, sur le modèle de Ctrl + Alt + Suppr.
+            perfmon: "SUPER + ALT + Delete".into(),
             assistant: "SUPER + SHIFT + L".into(),
             // Un raccourci par surface du shell (HIG ENT-02), sur le modèle
             // de macOS : Control-F2, F3, F6 ; F8, libre, pour le centre.

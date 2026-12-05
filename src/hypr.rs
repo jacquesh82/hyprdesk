@@ -868,6 +868,8 @@ pub fn build_keys_lua(
         ("files", &keys.files, "files", "fichiers"),
         // Le terminal (MLG-454) : celui choisi dans Réglages → Applications.
         ("terminal", &keys.terminal, "term", "terminal"),
+        // Le moniteur système (MLG-524) : HyprPerf.
+        ("perfmon", &keys.perfmon, "perfmon", "moniteur système"),
         ("assistant", &keys.assistant, "assistant", "LYRA"),
         // Un raccourci par surface du shell (HIG ENT-02) : barre, dock,
         // centre de notifications, volet des Réglages.
@@ -1032,6 +1034,8 @@ pub fn build_keys_lua(
         ("files", &keys.files, "files", "fichiers"),
         // Le terminal (MLG-454) : celui choisi dans Réglages → Applications.
         ("terminal", &keys.terminal, "term", "terminal"),
+        // Le moniteur système (MLG-524) : HyprPerf.
+        ("perfmon", &keys.perfmon, "perfmon", "moniteur système"),
         ("assistant", &keys.assistant, "assistant", "LYRA"),
         // Le clavier va à chaque surface, bureau affiché aussi (HIG ENT-02).
         (

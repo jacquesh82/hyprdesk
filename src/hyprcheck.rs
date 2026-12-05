@@ -141,6 +141,14 @@ pub fn owned_keys(keys: &crate::config::Keys) -> Vec<Owned> {
             does: "ouvre le terminal choisi (hyprdesk term)",
         });
     }
+    if !keys.perfmon.trim().is_empty() {
+        v.push(Owned {
+            key: "keys.perfmon",
+            label: crate::keymap::PERFMON_LABEL,
+            combo: keys.perfmon.trim().to_string(),
+            does: "ouvre HyprPerf (hyprdesk perfmon)",
+        });
+    }
     v
 }
 
@@ -969,9 +977,10 @@ end)
             b.file = "binds.lua".into();
             b
         }));
-        // Avec le terminal (MLG-454), la ligne SUPER + Return double aussi.
+        // Avec le terminal (MLG-454), la ligne SUPER + Return double aussi ;
+        // le moniteur système (MLG-524) n'a pas de ligne ici.
         let all = owned_keys(&crate::config::Keys::default());
-        assert_eq!(all.len(), 2);
+        assert_eq!(all.len(), 3);
         let both = hyprdesk_doubles(&source, &all, |f: &str| {
             (f == "binds.lua").then(|| binds.to_string())
         });
@@ -980,6 +989,7 @@ end)
         assert_eq!(lines, [2, 3]);
         let keys = crate::config::Keys {
             terminal: String::new(),
+            perfmon: String::new(),
             ..Default::default()
         };
         let owned = owned_keys(&keys);
@@ -1020,6 +1030,7 @@ end)
         let mut k = crate::config::Keys::default();
         k.files.clear();
         k.terminal.clear();
+        k.perfmon.clear();
         assert!(owned_keys(&k).is_empty());
     }
 

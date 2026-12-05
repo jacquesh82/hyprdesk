@@ -2407,6 +2407,32 @@ fn main() -> ExitCode {
                 }
             }
         }
+        // Le moniteur système (MLG-524, raccourci keys.perfmon) : HyprPerf,
+        // les arguments lui sont passés (`hyprdesk perfmon --tab processus`).
+        "perfmon" => {
+            let rest: Vec<&str> = args[1..].iter().map(String::as_str).collect();
+            let Some(cmd) = hyprdesk::companion::perfmon_command(&rest) else {
+                eprintln!(
+                    "{}",
+                    hyprdesk::i18n::tr("hyprdesk : HyprPerf (hyprdesk-perfmon) n'est pas installé")
+                );
+                return ExitCode::FAILURE;
+            };
+            let lance = hyprdesk::hypr::exec(&cmd).or_else(|_| {
+                std::process::Command::new("sh")
+                    .args(["-c", &format!("setsid -f {cmd} >/dev/null 2>&1")])
+                    .status()
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            });
+            match lance {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{}", hyprdesk::tr!("hyprdesk : {e}", e = e));
+                    ExitCode::FAILURE
+                }
+            }
+        }
         "files" if args.len() == 1 => {
             let g = config::lua::load_settings_only(&config_path)
                 .map(|c| c.general)
