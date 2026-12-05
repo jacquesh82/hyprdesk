@@ -78,7 +78,7 @@ pub enum Msg {
     UpdateStatus(crate::self_update::Status),
     /// Relève la dernière release maintenant.
     UpdateCheck,
-    /// Ouvre scripts/update.sh dans un terminal.
+    /// Ouvre la fenêtre de la mise à jour (MLG-554).
     UpdateRun,
     /// Ouvre la page de la release.
     UpdateNotes,
@@ -133,7 +133,7 @@ fn mode_detail(m: crate::self_update::Mode) -> &'static str {
     use crate::self_update::Mode;
     match m {
         Mode::Notify => {
-            "Une notification quand une nouvelle version paraît sur GitHub ; « Mettre à jour » ouvre scripts/update.sh dans un terminal, qui montre ce qui change et demande confirmation."
+            "Une notification quand une nouvelle version paraît sur GitHub ; « Mettre à jour » ouvre la fenêtre de la mise à jour, qui en montre l'avancement et le bilan."
         }
         Mode::Install => {
             "La nouvelle version s'installe seule, en arrière-plan (scripts/update.sh --yes) : le mot de passe administrateur peut être demandé, et hyprdesk redémarre à la fin. Le compte rendu arrive en notification."
@@ -800,12 +800,9 @@ impl App {
                 })
             }
             Msg::UpdateRun => {
-                let dir = self
-                    .panel
-                    .as_ref()
-                    .and_then(|p| p.about.update.as_ref())
-                    .and_then(|s| s.dir.clone());
-                let Some(dir) = dir else {
+                let status = self.panel.as_ref().and_then(|p| p.about.update.as_ref());
+                let version = status.and_then(|s| s.state.available().map(String::from));
+                let Some(dir) = status.and_then(|s| s.dir.clone()) else {
                     return Task::none();
                 };
                 let terminal = self
@@ -816,7 +813,7 @@ impl App {
                     .cloned()
                     .filter(|t| !t.trim().is_empty())
                     .unwrap_or_else(|| self.cfg.general.terminal.clone());
-                let r = crate::self_update::open_in_terminal(&terminal, &dir);
+                let r = crate::self_update::run_update(&dir, version.as_deref(), &terminal);
                 if let Some(p) = self.panel.as_mut() {
                     p.about.update_error = r.err();
                 }

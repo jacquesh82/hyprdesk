@@ -98,6 +98,10 @@ fi
 
 # -- Relevé : hyprdesk --------------------------------------------------------------------
 HD_STEP_TOTAL=0
+# Étapes annoncées à la fenêtre de mise à jour (hyprdesk install-wizard
+# --update, MLG-554), par leur id : relevé, puis ce qu'il y a à appliquer.
+hd_event plan update-check "🔎" "$(t "Ce qui a changé" "What changed")"
+HD_STEP_ID=update-check
 hd_step "🔎" "Ce qui a changé" "What changed"
 PENDING=()   # « libellé » des mises à jour à faire
 UP="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || echo origin/main)"
@@ -294,6 +298,7 @@ fi
 if ((${#PENDING[@]} == 0)); then
     hd_panel "$C_GREEN" "$C_GREEN$C_BOLD$I_OK $(t "Tout est à jour." "Everything is up to date.")$C_RESET"
     echo
+    hd_event end ok
     exit 0
 fi
 if ((CHECK)); then
@@ -314,6 +319,14 @@ fi
 
 # -- Application -----------------------------------------------------------------------------
 DONE=()
+FAILED=()   # ce qui n'a pas pu être mis à jour (bilan, verdict de la fenêtre)
+((BEHIND > 0)) && [[ -z "$DIRTY" ]] && hd_event plan update-pull "⬇" "$(t "Récupération" "Pull")"
+[[ " ${PENDING[*]} " == *" hyprdesk "* ]] && hd_event plan update-hyprdesk "📦" "hyprdesk"
+[[ -n "$LYRA_NEW" ]] && hd_event plan update-lyra "🤖" "LYRA"
+[[ -n "$MYMFA_NEW" ]] && hd_event plan update-mymfa "🔑" "myMFA"
+[[ -n "$HYPRBARS_NEW" ]] && hd_event plan update-hyprbars "🪟" "Hyprbars"
+greeter_stale && hd_event plan update-greeter "🚪" "$(t "Écran de connexion" "Login screen")"
+session_stale && hd_event plan update-session "🖥" "Session"
 if ((BEHIND > 0)) && [[ -z "$DIRTY" ]] && [[ "${HYPRDESK_REQUIRE_SIGNATURE:-0}" == 1 ]]; then
     # Rien n'est tiré ni lancé si le commit distant n'est pas signé par une
     # clé de confiance (gpg.ssh.allowedSignersFile ou trousseau GnuPG).
@@ -324,6 +337,7 @@ if ((BEHIND > 0)) && [[ -z "$DIRTY" ]] && [[ "${HYPRDESK_REQUIRE_SIGNATURE:-0}" 
     hd_ok "$(t "signature du commit $UP_C vérifiée" "commit $UP_C signature verified")"
 fi
 if ((BEHIND > 0)) && [[ -z "$DIRTY" ]]; then
+    HD_STEP_ID=update-pull
     hd_step "⬇" "Récupération" "Pull"
     hd_run "git pull --ff-only" git pull -q --ff-only "${UP%%/*}" "${UP#*/}"
 fi
@@ -339,16 +353,21 @@ if [[ " ${PENDING[*]} " == *" hyprdesk "* ]]; then
     fi
     [[ " ${OPTS[*]:-} " == *" --no-greeter "* ]] || OPTS+=(--no-greeter)
     [[ " ${OPTS[*]:-} " == *" --optional-deps "* ]] || OPTS+=(--optional-deps none)
+    HD_STEP_ID=update-hyprdesk
+    hd_step "📦" "hyprdesk" "hyprdesk"
     hd_note "scripts/install.sh ${OPTS[*]}"
-    # Le script relancé : sa version tirée à l'instant.
-    if scripts/install.sh "${OPTS[@]}"; then
+    # Le script relancé : sa version tirée à l'instant. Ses évènements sont
+    # ceux d'une sous-étape (HYPRDESK_EVENTS_SCOPE=sub).
+    if HYPRDESK_EVENTS_SCOPE=sub scripts/install.sh "${OPTS[@]}"; then
         DONE+=("hyprdesk $(git rev-parse --short HEAD)")
     else
         hd_ko "$(t "installation incomplète : voir le bilan ci-dessus" "install incomplete: see the report above")"
+        FAILED+=("hyprdesk")
     fi
 fi
 HD_STEP_TOTAL=0
 if [[ -n "$LYRA_NEW" ]]; then
+    HD_STEP_ID=update-lyra
     hd_step "🤖" "LYRA" "LYRA"
     if hd_run "$(t "sources" "sources")" git -C "$LYRA_SRC" checkout -q FETCH_HEAD \
         && hd_run "$(t "compilation de LYRA" "building LYRA")" \
@@ -359,9 +378,11 @@ if [[ -n "$LYRA_NEW" ]]; then
         DONE+=("LYRA")
     else
         hd_warn "$(t "LYRA non mise à jour (voir le journal)" "LYRA not updated (see the log)")"
+        FAILED+=("LYRA")
     fi
 fi
 if [[ -n "$MYMFA_NEW" ]]; then
+    HD_STEP_ID=update-mymfa
     hd_step "🔑" "myMFA" "myMFA"
     if hd_run "$(t "sources" "sources")" git -C "$MYMFA_SRC" checkout -q FETCH_HEAD \
         && hd_run "$(t "compilation et installation de myMFA" "building and installing myMFA")" \
@@ -380,9 +401,11 @@ if [[ -n "$MYMFA_NEW" ]]; then
         done
     else
         hd_warn "$(t "myMFA non mis à jour (voir le journal)" "myMFA not updated (see the log)")"
+        FAILED+=("myMFA")
     fi
 fi
 if [[ -n "$HYPRBARS_NEW" ]]; then
+    HD_STEP_ID=update-hyprbars
     hd_step "🪟" "Hyprbars" "Hyprbars"
     # Questions de hyprpm posées à l'utilisateur (plus de « yes | », MLG-154) :
     # au premier plan, entrée reliée au terminal ; sans terminal, sautée.
@@ -393,6 +416,7 @@ if [[ -n "$HYPRBARS_NEW" ]]; then
     }
     if [[ ! -t 0 ]]; then
         hd_warn "$(t "sans terminal : hyprpm pose des questions, Hyprbars non recompilé (hyprpm update au terminal)" "no terminal: hyprpm asks questions, Hyprbars not rebuilt (hyprpm update in a terminal)")"
+        FAILED+=("Hyprbars")
     elif hd_sudo_ready "$(t "recompiler les plugins de Hyprland (hyprpm)" "rebuild the Hyprland plugins (hyprpm)")" \
         && hb_update; then
         printf '%s\n' "$HYPRBARS_NEW" > "$STATE_DIR/hyprbars-hyprland"
@@ -400,10 +424,12 @@ if [[ -n "$HYPRBARS_NEW" ]]; then
         DONE+=("Hyprbars")
     else
         hd_warn "$(t "Hyprbars non recompilé (voir le journal) : hyprpm update" "Hyprbars not rebuilt (see the log): hyprpm update")"
+        FAILED+=("Hyprbars")
     fi
 fi
 # Écran de connexion : copie du binaire rafraîchie (après la réinstallation).
 if greeter_stale; then
+    HD_STEP_ID=update-greeter
     hd_step "🚪" "Écran de connexion" "Login screen"
     # Le binaire compilé est d'abord installé en root, puis c'est cette
     # copie root qui est lancée : jamais ~/.local/bin en root (MLG-152).
@@ -413,11 +439,13 @@ if greeter_stale; then
         DONE+=("$(t "écran de connexion" "login screen")")
     else
         hd_warn "$(t "écran de connexion non mis à jour : sudo hyprdesk greeter setup install" "login screen not updated: sudo hyprdesk greeter setup install")"
+        FAILED+=("$(t "écran de connexion" "login screen")")
     fi
 fi
 # Session « hyprdesk » : la copie du dépôt tiré à l'instant (install.sh l'a
 # peut-être déjà posée).
 if session_stale; then
+    HD_STEP_ID=update-session
     hd_step "🖥" "Session" "Session"
     if hd_sudo_ready "$(t "remettre à jour la session « hyprdesk »" "update the “hyprdesk” session")" \
         && hd_run "$(t "session « hyprdesk »" "“hyprdesk” session") ($HYPRDESK_SESSION_FILE)" hyprdesk_session_install; then
@@ -426,12 +454,14 @@ if session_stale; then
     else
         hd_warn "$(t "session non mise à jour : sudo install -m0644 assets/hyprdesk.desktop $HYPRDESK_SESSION_FILE" \
                      "session not updated: sudo install -m0644 assets/hyprdesk.desktop $HYPRDESK_SESSION_FILE")"
+        FAILED+=("session")
     fi
 fi
 
 # Dépendances facultatives qui manquent après la mise à jour (une version
 # nouvelle peut en demander une) : la table tirée à l'instant.
 if ((${#DONE[@]} > 0)) && [[ -n "$(hyprdesk_optdeps_missing)" ]]; then
+    HD_STEP_ID=update-optional
     hd_step "🩺" "Dépendances facultatives" "Optional dependencies"
     hyprdesk_optdeps_scan
     if ((${#OPT_PKGS[@]} == 0)); then
@@ -440,6 +470,7 @@ if ((${#DONE[@]} > 0)) && [[ -n "$(hyprdesk_optdeps_missing)" ]]; then
         ((${#OPT_CHOSEN[@]} == 0)) || { hd_ok "$(hyprdesk_optdeps_count) $(t "présentes désormais" "present now")"; DONE+=("${OPT_CHOSEN[@]}"); }
     else
         hd_warn "$(t "dépendances facultatives non installées (voir le journal)" "optional dependencies not installed (see the log)")"
+        FAILED+=("$(t "dépendances facultatives" "optional dependencies")")
     fi
 fi
 
@@ -451,3 +482,11 @@ else
     hd_panel "$C_YELLOW" "$C_YELLOW$C_BOLD$I_WARN $(t "Rien n'a pu être mis à jour : voir ci-dessus" "Nothing could be updated: see above")$C_RESET"
 fi
 echo
+# Verdict de la fenêtre : tout fait, fait en partie (bilan), ou rien.
+if ((${#DONE[@]} == 0)); then
+    hd_event end failed
+elif ((${#FAILED[@]} > 0)); then
+    hd_event end todo
+else
+    hd_event end ok
+fi

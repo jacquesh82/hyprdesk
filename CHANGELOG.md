@@ -129,6 +129,18 @@ and this project adheres to
   `hyprdesk-index.service` or `hyprindex.service`) sets the missing limits
   on that unit itself, leaving any value written in the unit alone.
   Settings → Index shows the limits in force (MLG-522).
+- **« Update » opens an update window instead of a terminal** — the
+  « hyprdesk X is available » notification and Settings → About used to
+  run `scripts/update.sh` in the configured terminal. They now open the
+  install window in an update mode (`hyprdesk install-wizard --update`):
+  no questions, the update starts at once, its steps are listed with a
+  progress bar (the reinstall of hyprdesk shows its own steps under it),
+  then the report. The script still runs in the window's built-in
+  terminal, where sudo asks for the password. Hyprland launches the
+  window, outside `hyprdesk.service`, which the update restarts on the
+  way. If Hyprland cannot launch it, the terminal opens as before.
+  « What's new » still opens the release page in the default browser
+  (MLG-554).
 
 ## [0.3.5] - 2026-12-04
 

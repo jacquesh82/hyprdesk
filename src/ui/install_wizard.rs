@@ -18,6 +18,12 @@
 //! `--dry-run` : les mêmes pages, puis une installation simulée (les étapes
 //! des réponses, relues par `install.sh --plan <options>`), sans rien lancer.
 //!
+//! `--update` (MLG-554) : la fenêtre de mise à jour, ouverte par le bouton
+//! « Mettre à jour » de la notification (`self_update`). Pas de questions :
+//! `scripts/update.sh --yes` part aussitôt dans le même terminal, ses étapes
+//! annoncées par ses évènements (`plan`), celles d'install.sh qu'il lance
+//! montrées comme l'avancement de l'étape « hyprdesk » (`sub`).
+//!
 //! Une fenêtre ordinaire, au thème de hyprdesk (couleurs, police) ; aucune
 //! animation (le mouvement réduit n'a rien à retenir), surfaces opaques.
 
@@ -255,6 +261,8 @@ pub struct Wizard {
     plan: Plan,
     script: PathBuf,
     dry_run: bool,
+    /// Fenêtre de mise à jour (`--update`) : la version visée, si connue.
+    update: Option<Option<String>>,
     pages: Vec<(usize, Vec<String>)>,
     answers: BTreeMap<String, String>,
     stage: Stage,
@@ -311,6 +319,7 @@ impl Wizard {
             plan,
             script,
             dry_run,
+            update: None,
             stage: Stage::Page(0),
             steps: None,
             progress: Progress::new(&[]),
@@ -335,6 +344,12 @@ impl Wizard {
             term: None,
             grid: None,
         }
+    }
+
+    /// Fenêtre de mise à jour : sans pages, l'avancement dès l'ouverture.
+    fn set_update(&mut self, target: Option<String>) {
+        self.update = Some(target);
+        self.stage = Stage::Run;
     }
 
     fn answer(&self, id: &str) -> &str {
@@ -485,8 +500,12 @@ impl Wizard {
             WMsg::CloseRequested => {
                 if self.running {
                     self.notice = Some(
-                        crate::tr!("L'installation continue : la fenêtre se ferme à la fin.")
-                            .to_string(),
+                        if self.update.is_some() {
+                            crate::tr!("La mise à jour continue : la fenêtre se ferme à la fin.")
+                        } else {
+                            crate::tr!("L'installation continue : la fenêtre se ferme à la fin.")
+                        }
+                        .to_string(),
                     );
                     Task::none()
                 } else {
@@ -497,6 +516,9 @@ impl Wizard {
     }
 
     fn install(&mut self) -> Task<WMsg> {
+        if self.update.is_some() {
+            return self.start_update();
+        }
         let Some(Ok(steps)) = self.steps.clone() else {
             return Task::none();
         };
@@ -520,6 +542,33 @@ impl Wizard {
             ];
             return Task::none();
         }
+        let mut args_all = vec!["--no-gui".to_string()];
+        args_all.extend(args.iter().cloned());
+        self.launch(args_all, command_line(&args));
+        Task::none()
+    }
+
+    /// Mise à jour (`--update`) : update.sh sans question, ses étapes
+    /// annoncées par lui-même.
+    fn start_update(&mut self) -> Task<WMsg> {
+        self.progress = Progress::new(&[]);
+        self.stage = Stage::Run;
+        self.running = true;
+        self.notice = None;
+        if self.dry_run {
+            self.sim = update_simulation();
+            self.sim_at = 0;
+            self.journal =
+                vec![crate::tr!("Simulation (--dry-run) : update.sh n'est pas lancé.").to_string()];
+            return Task::none();
+        }
+        self.launch(vec!["--yes".into()], "./scripts/update.sh --yes".into());
+        Task::none()
+    }
+
+    /// Lance le script (install.sh ou update.sh) dans le pseudo-terminal,
+    /// ses évènements dans un fichier relu à chaque tour.
+    fn launch(&mut self, args: Vec<String>, shown: String) {
         let dir = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
@@ -527,14 +576,12 @@ impl Wizard {
         if let Err(e) = std::fs::write(&events, b"") {
             self.running = false;
             self.notice = Some(crate::tr!("{p} : {e}", p = events.display(), e = e));
-            return Task::none();
+            return;
         }
         let (rows, cols, cw, ch) = self.grid.unwrap_or((24, 90, 8.0, 17.0));
-        let mut args_all = vec![std::ffi::OsString::from("--no-gui")];
-        args_all.extend(args.iter().map(std::ffi::OsString::from));
         let spec = hyprterm_pty::Spawn {
             program: Some(self.script.clone()),
-            args: args_all,
+            args: args.into_iter().map(std::ffi::OsString::from).collect(),
             login: false,
             cwd: None,
             env: vec![
@@ -559,8 +606,16 @@ impl Wizard {
             Ok(p) => p,
             Err(e) => {
                 self.running = false;
-                self.notice = Some(crate::tr!("install.sh ne démarre pas : {e}", e = e));
-                return Task::none();
+                self.notice = Some(crate::tr!(
+                    "{s} ne démarre pas : {e}",
+                    s = self
+                        .script
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    e = e
+                ));
+                return;
             }
         };
         if let Ok(r) = pty.reader() {
@@ -592,8 +647,7 @@ impl Wizard {
         });
         LAUNCHED.store(true, Ordering::Relaxed);
         self.events = Some(events);
-        self.journal = vec![command_line(&args)];
-        Task::none()
+        self.journal = vec![shown];
     }
 
     /// install.sh a-t-il fini ? Son code de sortie, sans attendre.
@@ -612,6 +666,12 @@ impl Wizard {
             }
             if let Some(e) = self.sim.get(self.sim_at).cloned() {
                 if let Event::Step { title, .. } = &e {
+                    self.journal
+                        .push(crate::tr!("simulé : {t}", t = title.clone()).to_string());
+                }
+                if let Event::Sub(sub) = &e
+                    && let Event::Step { title, .. } = sub.as_ref()
+                {
                     self.journal
                         .push(crate::tr!("simulé : {t}", t = title.clone()).to_string());
                 }
@@ -733,7 +793,14 @@ impl Wizard {
                     .on_resize(WMsg::TermResize)
                     .on_scroll(WMsg::TermScroll);
                 column![
-                    title(crate::tr!("Terminal de l'installation").to_string()),
+                    title(
+                        if self.update.is_some() {
+                            crate::tr!("Terminal de la mise à jour")
+                        } else {
+                            crate::tr!("Terminal de l'installation")
+                        }
+                        .to_string(),
+                    ),
                     container(view)
                         .width(Length::Fill)
                         .height(Length::Fill)
@@ -751,9 +818,13 @@ impl Wizard {
                 .into()
             }
             None => {
-                let cmd = match self.args() {
-                    Ok(a) => command_line(&a),
-                    Err(e) => e,
+                let cmd = if self.update.is_some() {
+                    "./scripts/update.sh --yes".to_string()
+                } else {
+                    match self.args() {
+                        Ok(a) => command_line(&a),
+                        Err(e) => e,
+                    }
                 };
                 let root = match self.root {
                     ip::Root::Pkexec(_) => {
@@ -772,9 +843,15 @@ impl Wizard {
                                 .font(Font::MONOSPACE)
                                 .color(self.fg),
                             Space::new().height(Length::Fill),
-                            text(crate::tr!(
-                                "Le terminal de l'installation s'affichera ici : chaque étape, puis le bilan."
-                            ))
+                            text(if self.update.is_some() {
+                                crate::tr!(
+                                    "Le terminal de la mise à jour s'affichera ici : chaque étape, puis le bilan."
+                                )
+                            } else {
+                                crate::tr!(
+                                    "Le terminal de l'installation s'affichera ici : chaque étape, puis le bilan."
+                                )
+                            })
                             .size(12)
                             .font(self.font)
                             .color(dim),
@@ -806,6 +883,9 @@ impl Wizard {
     }
 
     fn view_header(&self) -> Element<'_, WMsg> {
+        if let Some(target) = &self.update {
+            return self.view_update_header(target.as_deref());
+        }
         let mut names: Vec<&'static str> =
             self.pages.iter().map(|(d, _)| PAGES[*d].label).collect();
         names.push("Récapitulatif");
@@ -865,6 +945,40 @@ impl Wizard {
             );
         }
         column![title, chips.wrap()].spacing(12).into()
+    }
+
+    /// En-tête de la fenêtre de mise à jour : son titre, la version visée.
+    fn view_update_header(&self, target: Option<&str>) -> Element<'_, WMsg> {
+        let mut title = row![
+            text(crate::tr!("Mise à jour de hyprdesk"))
+                .size(24)
+                .font(self.title_font),
+            Space::new().width(Length::Fill),
+        ]
+        .align_y(Alignment::Center);
+        if self.dry_run {
+            title = title.push(
+                text(crate::tr!("Simulation : rien ne sera modifié"))
+                    .size(12)
+                    .font(self.font)
+                    .color(crate::ui::tone::warning()),
+            );
+        }
+        let installed = env!("CARGO_PKG_VERSION");
+        let detail = match target {
+            Some(v) => crate::tr!(
+                "Version installée : {i} ; version disponible : {v}.",
+                i = installed,
+                v = v
+            ),
+            None => crate::tr!("Version installée : {i}.", i = installed),
+        };
+        column![
+            title,
+            text(detail).size(13).font(self.font).color(self.dim()),
+        ]
+        .spacing(8)
+        .into()
     }
 
     fn view_footer(&self) -> Element<'_, WMsg> {
@@ -1212,7 +1326,26 @@ impl Wizard {
     fn view_run(&self) -> Element<'_, WMsg> {
         let dim = self.dim();
         let p = &self.progress;
+        let update = self.update.is_some();
         let (headline, color) = match p.verdict {
+            Some(Verdict::Ok) if update && self.dry_run => (
+                crate::tr!("Simulation terminée : rien n'a été modifié.").to_string(),
+                crate::ui::tone::success(),
+            ),
+            Some(Verdict::Ok) if update => (
+                crate::tr!("hyprdesk est à jour.").to_string(),
+                crate::ui::tone::success(),
+            ),
+            Some(Verdict::Todo) if update => (
+                crate::tr!("Mise à jour faite en partie : le terminal dit ce qui n'a pas pu l'être.")
+                    .to_string(),
+                crate::ui::tone::warning(),
+            ),
+            Some(Verdict::Failed) if update => (
+                crate::tr!("Mise à jour arrêtée : le terminal dit pourquoi ; relancez après correction.")
+                    .to_string(),
+                crate::ui::tone::danger(),
+            ),
             None => (
                 match p.current() {
                     Some(i) => crate::tr!(
@@ -1287,6 +1420,28 @@ impl Wizard {
                 ]
                 .spacing(8),
             );
+            if *st == StepState::Running
+                && let Some(sub) = &p.sub
+                && !sub.title.is_empty()
+            {
+                let at = if sub.total > 0 {
+                    crate::tr!(
+                        "étape {n} sur {t} : {s}",
+                        n = sub.n,
+                        t = sub.total,
+                        s = sub.title.clone()
+                    )
+                } else {
+                    sub.title.clone()
+                };
+                list = list.push(
+                    row![
+                        Space::new().width(18),
+                        text(at).size(12).font(self.font).color(dim),
+                    ]
+                    .spacing(8),
+                );
+            }
         }
         let mut col = column![
             text(headline).size(18).font(self.title_font).color(color),
@@ -1376,6 +1531,30 @@ fn pty_output() -> impl iced::futures::Stream<Item = WMsg> {
             }
         }
     })
+}
+
+/// Évènements d'une mise à jour simulée (`--update --dry-run`) : relevé,
+/// récupération, hyprdesk (install.sh et ses étapes), LYRA, puis une fin
+/// réussie ; rien n'est lancé.
+pub fn update_simulation() -> Vec<Event> {
+    let mut lines: Vec<String> = vec![
+        "plan\tupdate-check\t🔎\tCe qui a changé".into(),
+        "step\tupdate-check\t1\t0\tCe qui a changé".into(),
+        "plan\tupdate-pull\t⬇\tRécupération".into(),
+        "plan\tupdate-hyprdesk\t📦\thyprdesk".into(),
+        "plan\tupdate-lyra\t🤖\tLYRA".into(),
+        "step\tupdate-pull\t2\t0\tRécupération".into(),
+        "step\tupdate-hyprdesk\t3\t0\thyprdesk".into(),
+    ];
+    let sub = sample_plan().steps;
+    let total = sub.len();
+    for (i, st) in sub.iter().enumerate() {
+        lines.push(format!("sub\tstep\t\t{}\t{total}\t{}", i + 1, st.label));
+    }
+    lines.push("sub\tend\tok".into());
+    lines.push("step\tupdate-lyra\t4\t0\tLYRA".into());
+    lines.push("end\tok".into());
+    lines.iter().filter_map(|l| ip::parse_event(l)).collect()
 }
 
 // -- Aperçu --------------------------------------------------------------------------
@@ -1475,10 +1654,12 @@ pub fn preview_view(running: bool) -> Element<'static, WMsg> {
 
 // -- Point d'entrée ------------------------------------------------------------------
 
-/// `hyprdesk install-wizard [--script-dir <dépôt>] [--dry-run] | --probe`.
+/// `hyprdesk install-wizard [--script-dir <dépôt>] [--dry-run] [--update
+/// [--target <version>]] | --probe`.
 pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
     let mut dir: Option<PathBuf> = None;
     let mut dry_run = false;
+    let mut update: Option<Option<String>> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -1487,6 +1668,13 @@ pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
                 return std::process::ExitCode::SUCCESS;
             }
             "--dry-run" => dry_run = true,
+            "--update" => {
+                update.get_or_insert(None);
+            }
+            "--target" => match it.next() {
+                Some(v) => update = Some(Some(v.clone())),
+                None => return usage(),
+            },
             "--script-dir" => match it.next() {
                 Some(d) => dir = Some(PathBuf::from(d)),
                 None => return usage(),
@@ -1495,7 +1683,11 @@ pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
         }
     }
     let dir = dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-    let script = dir.join("scripts/install.sh");
+    let script = dir.join(if update.is_some() {
+        "scripts/update.sh"
+    } else {
+        "scripts/install.sh"
+    });
     if !script.is_file() {
         eprintln!(
             "{}",
@@ -1506,8 +1698,14 @@ pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
         );
         return std::process::ExitCode::from(2);
     }
-    let plan = match read_plan(&script, &[]) {
-        Ok(p) if !p.choices.is_empty() => p,
+    // La mise à jour n'a pas de questions : pas de plan à lire.
+    let plan = if update.is_some() {
+        Ok(Plan::default())
+    } else {
+        read_plan(&script, &[])
+    };
+    let plan = match plan {
+        Ok(p) if update.is_some() || !p.choices.is_empty() => p,
         Ok(_) => {
             eprintln!(
                 "{}",
@@ -1525,11 +1723,20 @@ pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
         .map(|p| std::env::split_paths(&p).any(|d| d.join("pkexec").is_file()))
         .unwrap_or(false);
     let root = ip::root_method(ip::polkit_agent(), has_pkexec);
+    let is_update = update.is_some();
     let r = iced::application(
         move || {
             let mut w = Wizard::new(plan.clone(), script.clone(), dry_run, &cfg);
             w.root = root.clone();
-            (w, Task::none())
+            // La mise à jour part aussitôt (demandée depuis la notification) ;
+            // pas de pages de questions, même au premier dessin.
+            let start = if let Some(target) = update.clone() {
+                w.set_update(target);
+                Task::done(WMsg::Install)
+            } else {
+                Task::none()
+            };
+            (w, start)
         },
         Wizard::update,
         Wizard::view,
@@ -1539,7 +1746,13 @@ pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
         default_font: crate::fonts::DEFAULT,
         ..Default::default()
     })
-    .title(|_: &Wizard| crate::i18n::tr("Installation de hyprdesk").to_string())
+    .title(|w: &Wizard| {
+        if w.update.is_some() {
+            crate::i18n::tr("Mise à jour de hyprdesk").to_string()
+        } else {
+            crate::i18n::tr("Installation de hyprdesk").to_string()
+        }
+    })
     .window(iced::window::Settings {
         size: iced::Size::new(WIDTH, HEIGHT),
         min_size: Some(iced::Size::new(640.0, 480.0)),
@@ -1559,7 +1772,7 @@ pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
             std::process::ExitCode::from(EXIT.load(Ordering::Relaxed).clamp(0, 255) as u8)
         }
         Ok(()) => {
-            if !dry_run {
+            if !dry_run && !is_update {
                 println!(
                     "{}",
                     crate::tr!("Installation annulée : rien n'a été modifié.")
@@ -1577,7 +1790,9 @@ pub fn cli(config_path: &Path, args: &[String]) -> std::process::ExitCode {
 fn usage() -> std::process::ExitCode {
     eprintln!(
         "{}",
-        crate::tr!("usage : hyprdesk install-wizard [--script-dir <dépôt>] [--dry-run] | --probe")
+        crate::tr!(
+            "usage : hyprdesk install-wizard [--script-dir <dépôt>] [--dry-run] [--update [--target <version>]] | --probe"
+        )
     );
     std::process::ExitCode::from(2)
 }
@@ -1711,6 +1926,54 @@ mod tests {
         }
         assert!(!w.running);
         assert_eq!(w.progress.verdict, Some(Verdict::Ok));
+        assert!(!LAUNCHED.load(Ordering::Relaxed), "rien n'est lancé");
+    }
+
+    /// Fenêtre de mise à jour simulée (MLG-554) : pas de pages, l'avancement
+    /// tout de suite ; étapes d'update.sh, celles d'install.sh en sous-étapes.
+    #[test]
+    fn mise_a_jour_simulee() {
+        let mut w = Wizard::new(
+            Plan::default(),
+            PathBuf::from("scripts/update.sh"),
+            true,
+            &crate::config::Config::default(),
+        );
+        w.set_update(Some("9.9.9".into()));
+        // Premier dessin avant le lancement : rien à indexer dans les pages.
+        let _ = w.view();
+        let _ = w.update(WMsg::Install);
+        let _ = w.view();
+        assert_eq!(w.stage, Stage::Run);
+        assert!(w.running);
+        let n = update_simulation().len();
+        for _ in 0..n {
+            let _ = w.update(WMsg::Tick);
+        }
+        assert!(!w.running);
+        assert_eq!(w.progress.verdict, Some(Verdict::Ok));
+        let ids: Vec<&str> = w
+            .progress
+            .steps
+            .iter()
+            .map(|(s, _)| s.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "update-check",
+                "update-pull",
+                "update-hyprdesk",
+                "update-lyra"
+            ]
+        );
+        assert!(
+            w.progress
+                .steps
+                .iter()
+                .all(|(_, st)| *st == StepState::Done)
+        );
+        assert!(w.journal.iter().any(|l| l.contains("Binaire")));
         assert!(!LAUNCHED.load(Ordering::Relaxed), "rien n'est lancé");
     }
 }

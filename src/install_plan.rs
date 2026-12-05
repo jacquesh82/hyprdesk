@@ -643,7 +643,10 @@ fn launch_line(l: &Launch) -> (bool, String) {
 // `install.sh` conduit par l'assistant iced écrit une ligne par évènement dans
 // le fichier `HYPRDESK_INSTALL_EVENTS` (`hd_event` de scripts/ui.sh), champs
 // séparés par une tabulation : `log <journal>`, `step <id> <n> <total>
-// <titre>`, `warn <texte>`, `fail <n> <titre> <ligne>`, `end <verdict>`.
+// <titre>`, `warn <texte>`, `fail <n> <titre> <ligne>`, `end <verdict>`,
+// `plan <id> <icône> <titre>` (étape annoncée). `update.sh` conduit par la
+// fenêtre de mise à jour (MLG-554) écrit les mêmes ; ceux d'`install.sh`
+// qu'il lance sont préfixés de `sub` (avancement de l'étape en cours).
 
 /// Issue de l'installation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -673,12 +676,23 @@ pub enum Event {
         line: String,
     },
     End(Verdict),
+    /// Étape annoncée, à venir (ajoutée si son id manque).
+    Plan(Step),
+    /// Évènement d'un script lancé par l'étape en cours (install.sh dans
+    /// update.sh).
+    Sub(Box<Event>),
 }
 
 /// Une ligne d'évènement ; `None` pour une ligne vide, d'un genre inconnu
 /// ou mal formée (rien ne doit arrêter le suivi).
 pub fn parse_event(line: &str) -> Option<Event> {
-    let f: Vec<&str> = line.trim_end_matches(['\r', '\n']).split('\t').collect();
+    let line = line.trim_end_matches(['\r', '\n']);
+    if let Some(rest) = line.strip_prefix("sub\t") {
+        return parse_event(rest)
+            .filter(|e| !matches!(e, Event::Sub(_)))
+            .map(|e| Event::Sub(Box::new(e)));
+    }
+    let f: Vec<&str> = line.split('\t').collect();
     let num = |i: usize| f.get(i).and_then(|v| v.trim().parse::<usize>().ok());
     let field = |i: usize| f.get(i).map(|s| s.to_string()).unwrap_or_default();
     match f[0] {
@@ -699,6 +713,11 @@ pub fn parse_event(line: &str) -> Option<Event> {
             Some("ok") => Verdict::Ok,
             Some("todo") => Verdict::Todo,
             _ => Verdict::Failed,
+        })),
+        "plan" if f.len() >= 4 && !f[1].is_empty() => Some(Event::Plan(Step {
+            id: field(1),
+            icon: field(2),
+            label: field(3),
         })),
         _ => None,
     }
@@ -734,6 +753,27 @@ pub enum StepState {
     Failed,
 }
 
+/// Avancement d'un script lancé par l'étape en cours (install.sh dans
+/// update.sh) : son étape, son rang, son total.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SubProgress {
+    pub n: usize,
+    pub total: usize,
+    pub title: String,
+    pub verdict: Option<Verdict>,
+}
+
+impl SubProgress {
+    /// Part faite, de 0 à 1 ; `None` sans total connu.
+    pub fn fraction(&self) -> Option<f32> {
+        if self.verdict.is_some() {
+            return Some(1.0);
+        }
+        (self.total > 0)
+            .then(|| ((self.n.saturating_sub(1) as f32 + 0.5) / self.total as f32).clamp(0.0, 1.0))
+    }
+}
+
 /// Avancement de l'installation, d'après ses évènements.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Progress {
@@ -743,6 +783,9 @@ pub struct Progress {
     pub verdict: Option<Verdict>,
     /// Échec : ligne d'install.sh.
     pub failed_at: Option<String>,
+    /// Avancement de l'étape en cours, quand elle lance un script à étapes ;
+    /// remis à zéro à l'étape suivante.
+    pub sub: Option<SubProgress>,
 }
 
 impl Progress {
@@ -757,13 +800,21 @@ impl Progress {
             log: None,
             verdict: None,
             failed_at: None,
+            sub: None,
         }
     }
 
+    /// L'étape en cours : celle qui tourne, sinon celle qui a échoué (une
+    /// mise à jour continue après l'échec d'une étape).
     pub fn current(&self) -> Option<usize> {
         self.steps
             .iter()
-            .position(|(_, st)| matches!(st, StepState::Running | StepState::Failed))
+            .position(|(_, st)| *st == StepState::Running)
+            .or_else(|| {
+                self.steps
+                    .iter()
+                    .position(|(_, st)| *st == StepState::Failed)
+            })
     }
 
     pub fn apply(&mut self, e: &Event) {
@@ -801,7 +852,14 @@ impl Progress {
                     self.steps[i].0.label = title.clone();
                 }
                 self.steps[i].1 = StepState::Running;
+                self.sub = None;
             }
+            Event::Plan(step) => {
+                if !self.steps.iter().any(|(s, _)| s.id == step.id) {
+                    self.steps.push((step.clone(), StepState::Pending));
+                }
+            }
+            Event::Sub(e) => self.apply_sub(e),
             Event::Warn(w) => {
                 if !w.trim().is_empty() {
                     self.warnings.push(w.clone());
@@ -837,6 +895,44 @@ impl Progress {
         }
     }
 
+    /// Évènement du script lancé par l'étape en cours : son avancement, ses
+    /// avertissements ; son échec marque l'étape, pas la fin du tout (le
+    /// script parent continue et dit son verdict).
+    fn apply_sub(&mut self, e: &Event) {
+        let sub = self.sub.get_or_insert_with(SubProgress::default);
+        match e {
+            Event::Step {
+                n, total, title, ..
+            } => {
+                sub.n = *n;
+                sub.total = *total;
+                sub.title = title.clone();
+            }
+            Event::Fail { .. } | Event::End(Verdict::Failed) => {
+                sub.verdict = Some(Verdict::Failed);
+                if let Some(i) = self.current() {
+                    self.steps[i].1 = StepState::Failed;
+                }
+            }
+            Event::End(v) => {
+                if sub.verdict != Some(Verdict::Failed) {
+                    sub.verdict = Some(*v);
+                }
+            }
+            Event::Warn(w) => {
+                if !w.trim().is_empty() {
+                    self.warnings.push(w.clone());
+                }
+            }
+            Event::Log(p) => {
+                if self.log.is_none() {
+                    self.log = Some(p.clone());
+                }
+            }
+            Event::Plan(_) | Event::Sub(_) => {}
+        }
+    }
+
     /// Part faite, de 0 à 1 (1 à la fin réussie).
     pub fn fraction(&self) -> f32 {
         if matches!(self.verdict, Some(Verdict::Ok | Verdict::Todo)) {
@@ -851,7 +947,12 @@ impl Progress {
             .filter(|(_, st)| *st == StepState::Done)
             .count() as f32;
         let running = self.steps.iter().any(|(_, st)| *st == StepState::Running) as u8 as f32;
-        ((done + 0.5 * running) / self.steps.len() as f32).clamp(0.0, 1.0)
+        let part = self
+            .sub
+            .as_ref()
+            .and_then(SubProgress::fraction)
+            .unwrap_or(0.5);
+        ((done + part * running) / self.steps.len() as f32).clamp(0.0, 1.0)
     }
 }
 
@@ -1017,6 +1118,50 @@ choice\tmode\tenum\tinconnu\tfull\t--mode\tMode\t\n";
         );
         assert!(p.args(&[("mode", "hyprland"), ("deps", "oui")]).is_err());
         assert!(p.args(&[("inconnu", "1")]).is_err());
+    }
+
+    /// Mise à jour (MLG-554) : étapes annoncées par update.sh, celles
+    /// d'install.sh lancé dedans comme avancement de l'étape en cours ; son
+    /// échec marque l'étape sans finir le tout.
+    #[test]
+    fn mise_a_jour_etapes_annoncees_et_sous_etapes() {
+        let mut p = Progress::new(&[]);
+        let ev = |l: &str| parse_event(l).unwrap();
+        p.apply(&ev("plan\tupdate-check\t🔎\tCe qui a changé"));
+        p.apply(&ev("step\tupdate-check\t1\t0\tCe qui a changé"));
+        p.apply(&ev("plan\tupdate-hyprdesk\t📦\thyprdesk"));
+        p.apply(&ev("plan\tupdate-lyra\t🤖\tLYRA"));
+        // Annoncée deux fois : une seule ligne.
+        p.apply(&ev("plan\tupdate-lyra\t🤖\tLYRA"));
+        assert_eq!(p.steps.len(), 3);
+        assert_eq!(p.steps[1].0.icon, "📦");
+        p.apply(&ev("step\tupdate-hyprdesk\t2\t0\thyprdesk"));
+        assert_eq!(p.current(), Some(1));
+        assert_eq!(p.steps[0].1, StepState::Done);
+        assert!((p.fraction() - 0.5).abs() < 1e-6);
+        // Étapes d'install.sh : ni ajoutées, ni prises pour celles du tout.
+        p.apply(&ev("sub\tstep\t\t1\t8\tContrôles préalables"));
+        p.apply(&ev("sub\tstep\t\t6\t8\tDépendances facultatives"));
+        assert_eq!(p.steps.len(), 3);
+        let sub = p.sub.clone().unwrap();
+        assert_eq!((sub.n, sub.total), (6, 8));
+        assert!(p.fraction() > 0.5);
+        p.apply(&ev("sub\twarn\tpas de lecteur"));
+        assert_eq!(p.warnings, ["pas de lecteur"]);
+        // install.sh échoue : l'étape aussi, pas la mise à jour.
+        p.apply(&ev("sub\tfail\t6\tDépendances\t412"));
+        p.apply(&ev("sub\tend\tfailed"));
+        assert_eq!(p.steps[1].1, StepState::Failed);
+        assert_eq!(p.verdict, None);
+        p.apply(&ev("step\tupdate-lyra\t3\t0\tLYRA"));
+        assert_eq!(p.current(), Some(2));
+        assert_eq!(p.sub, None);
+        assert_eq!(p.steps[1].1, StepState::Failed);
+        p.apply(&ev("end\ttodo"));
+        assert_eq!(p.verdict, Some(Verdict::Todo));
+        assert_eq!(p.steps[2].1, StepState::Done);
+        // Préfixe « sub » doublé : ignoré.
+        assert_eq!(parse_event("sub\tsub\tend\tok"), None);
     }
 
     fn steps(ids: &[&str]) -> Vec<Step> {

@@ -127,10 +127,14 @@ hd_cmd()  { printf '      %s$%s %s%s%s\n' "$C_GREY" "$C_RESET" "$C_BOLD" "$*" "$
 # ajoutée au fichier HYPRDESK_INSTALL_EVENTS quand l'assistant iced conduit
 # l'installation (MLG-423 ; rien sinon). Genres : log <journal> ; step <id>
 # <n> <total> <titre> ; warn <texte> ; fail <n> <titre> <ligne> ; end <verdict>
-# (ok, todo, failed).
+# (ok, todo, failed) ; plan <id> <icône> <titre> (étape annoncée, à venir).
+# HYPRDESK_EVENTS_SCOPE=sub : script lancé par un autre (install.sh par
+# update.sh, MLG-554), chaque ligne préfixée de « sub » ; la fenêtre en fait
+# l'avancement de l'étape en cours, pas des étapes à elle.
 hd_event() {
     [[ -n "${HYPRDESK_INSTALL_EVENTS:-}" ]] || return 0
     local IFS=$'\t' a out=()
+    [[ "${HYPRDESK_EVENTS_SCOPE:-}" == sub ]] && out+=(sub)
     for a in "$@"; do
         a="${a//$'\t'/ }"
         out+=("${a//$'\n'/ }")

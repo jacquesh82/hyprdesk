@@ -501,7 +501,7 @@ pub static KEYS: &[Key] = keys![
         |c| on_off(c.general.index_autostart),
         |s, v, c| { s.index_autostart = Some(parse_bool(v)?); Ok(()) },
         |s| s.index_autostart = None;
-    "self_update.mode", "about", "off | notify | install — hyprdesk installé depuis un dépôt cloné : releases GitHub relevées à intervalle régulier ; notify (défaut) : notification avec « Mettre à jour » (scripts/update.sh dans un terminal), install : mise à jour lancée d'elle-même (update.sh --yes), off : aucun relevé",
+    "self_update.mode", "about", "off | notify | install — hyprdesk installé depuis un dépôt cloné : releases GitHub relevées à intervalle régulier ; notify (défaut) : notification avec « Mettre à jour » (fenêtre de la mise à jour), install : mise à jour lancée d'elle-même (update.sh --yes), off : aucun relevé",
         |c| c.general.self_update.as_str().to_string(),
         |s, v, c| { s.self_update = Some(crate::self_update::Mode::parse(v).ok_or_else(|| crate::i18n::tr("off, notify ou install attendu").to_string())?); Ok(()) },
         |s| s.self_update = None;

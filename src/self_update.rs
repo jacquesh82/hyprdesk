@@ -8,8 +8,10 @@
 //! `self_update` :
 //!
 //! - `notify` (défaut) : une notification, une fois par version, avec
-//!   « Mettre à jour » (`scripts/update.sh` dans un terminal : relevé,
-//!   confirmation, mot de passe) et « Nouveautés » (la page de la release) ;
+//!   « Mettre à jour » (la fenêtre de mise à jour, `hyprdesk install-wizard
+//!   --update`, MLG-554 : avancement, bilan, mot de passe dans son terminal ;
+//!   le terminal réglé sur `scripts/update.sh` si Hyprland ne la lance pas)
+//!   et « Nouveautés » (la page de la release, navigateur par défaut) ;
 //! - `install` : `scripts/update.sh --yes --optional-deps none` lancé seul,
 //!   une fois par version, par Hyprland (hors du cgroup de hyprdesk.service,
 //!   qu'install.sh relance à la fin), les gestes root par pkexec ; le compte
@@ -360,6 +362,47 @@ pub fn open_in_terminal(terminal: &str, dir: &Path) -> Result<(), String> {
     crate::hypr::exec(&terminal_command(terminal, dir)).map_err(|e| e.to_string())
 }
 
+/// Ce binaire, pour une commande lancée par Hyprland : son chemin sans le
+/// « (deleted) » d'un binaire remplacé depuis son démarrage.
+fn own_exe() -> String {
+    std::env::current_exe()
+        .map(|p| {
+            let s = p.to_string_lossy();
+            s.strip_suffix(" (deleted)").unwrap_or(&s).to_string()
+        })
+        .unwrap_or_else(|_| "hyprdesk".into())
+}
+
+/// Commande de la fenêtre de mise à jour (MLG-554) : update.sh conduit par
+/// l'assistant d'installation, son avancement montré.
+pub fn window_command(exe: &str, dir: &Path, version: Option<&str>) -> String {
+    let q = |s: &str| crate::launch::sh_quote(s);
+    let target = version
+        .map(|v| format!(" --target {}", q(v)))
+        .unwrap_or_default();
+    format!(
+        "{} install-wizard --update{target} --script-dir {}",
+        q(exe),
+        q(&dir.display().to_string())
+    )
+}
+
+/// « Mettre à jour » (notification, À propos) : la fenêtre de mise à jour,
+/// lancée par Hyprland (hors du cgroup de hyprdesk.service, qu'install.sh
+/// relance en route) ; si Hyprland ne la lance pas, update.sh dans le
+/// terminal réglé.
+pub fn run_update(dir: &Path, version: Option<&str>, terminal: &str) -> Result<(), String> {
+    crate::hypr::exec(&window_command(&own_exe(), dir, version))
+        .map_err(|e| e.to_string())
+        .or_else(|e| {
+            tracing::warn!(
+                "{}",
+                crate::tr!("mise à jour de hyprdesk : fenêtre : {e}", e = e)
+            );
+            open_in_terminal(terminal, dir)
+        })
+}
+
 /// Commande shell de la mise à jour lancée seule : journal, puis compte
 /// rendu écrit d'un coup (renommage) pour le démon suivant.
 pub fn background_command(dir: &Path, version: &str) -> String {
@@ -514,7 +557,7 @@ fn terminal(config_path: &Path) -> String {
 fn announce(rel: Release, dir: PathBuf, config_path: PathBuf) {
     let summary = crate::tr!("hyprdesk {v} est disponible", v = rel.version.as_str());
     let body = crate::tr!(
-        "Version installée : {i}. « Mettre à jour » lance scripts/update.sh dans un terminal.",
+        "Version installée : {i}. « Mettre à jour » ouvre la fenêtre de la mise à jour.",
         i = installed()
     );
     let actions = vec![
@@ -522,13 +565,14 @@ fn announce(rel: Release, dir: PathBuf, config_path: PathBuf) {
         ("notes", crate::i18n::tr("Nouveautés").to_string()),
     ];
     let url = rel.url.clone();
+    let version = rel.version.clone();
     tokio::spawn(notify_and_follow(
         summary,
         body,
         actions,
         move |key| match key {
             "update" => {
-                if let Err(e) = open_in_terminal(&terminal(&config_path), &dir) {
+                if let Err(e) = run_update(&dir, Some(&version), &terminal(&config_path)) {
                     tracing::warn!(
                         "{}",
                         crate::tr!("mise à jour de hyprdesk : terminal : {e}", e = e)
@@ -824,6 +868,17 @@ mod tests {
         let t = terminal_command("kitty", dir);
         assert!(t.starts_with("kitty -e sh -c "), "{t}");
         assert!(t.contains("./scripts/update.sh"));
+        let w = window_command(
+            "/usr/bin/hyprdesk",
+            Path::new("/home/a b/hd"),
+            Some("0.3.3"),
+        );
+        assert_eq!(
+            w,
+            "'/usr/bin/hyprdesk' install-wizard --update --target '0.3.3' --script-dir '/home/a b/hd'"
+        );
+        let w = window_command("hyprdesk", Path::new("/hd"), None);
+        assert_eq!(w, "'hyprdesk' install-wizard --update --script-dir '/hd'");
         let b = background_command(dir, "0.3.3");
         assert!(b.starts_with("sh -c "));
         assert!(b.contains("--yes --optional-deps none"));
