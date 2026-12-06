@@ -88,6 +88,12 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprFiles: clicking a tag is instant** — a tag in the sidebar used to
+  walk the whole home folder (capped at 500,000 entries, so it could also
+  miss files). Tagged files are now kept in a register in `tags.sqlite`,
+  updated when a tag is set or removed and when HyprFiles moves a file; a
+  search that requires a tag reads it (0.1 ms instead of seconds). The
+  disk is walked once per root, to pick up tags set before (MLG-560).
 - **The portal backend no longer outlives its bus** — `hyprdesk-portal`
   only stopped on SIGTERM or SIGINT. A D-Bus daemon that goes away (a
   private bus from `dbus-run-session`, a closed session) does not kill the

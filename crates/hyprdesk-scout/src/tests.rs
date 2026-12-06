@@ -383,6 +383,80 @@ fn tags_roundtrip_and_follow_renamed_symlinks() {
 }
 
 #[test]
+fn tag_search_reads_the_register_after_one_scan() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("home");
+    fs::create_dir_all(root.join("deep/er")).unwrap();
+    let first = root.join("deep/er/first.txt");
+    let second = root.join("second.txt");
+    let outsider = root.join("outsider.txt");
+    for path in [&first, &second, &outsider] {
+        fs::write(path, "data").unwrap();
+    }
+    let db = temp.path().join("tags.sqlite");
+    let tag = crate::metadata::Tag::new("Work".into(), 0);
+    let store = crate::metadata::Store::open(&db, true).unwrap();
+    store
+        .toggle(std::slice::from_ref(&first), &tag.id, true)
+        .unwrap();
+    let context = scout_fs::TagSearch {
+        db: db.clone(),
+        tags: vec![tag.clone()],
+    };
+    let place = Place::Search {
+        backend: crate::plugins::SearchBackend::Direct,
+        root: root.clone(),
+        query: "tag:work".into(),
+    };
+    let names = || {
+        let mut names: Vec<_> = scout_fs::list(
+            &place,
+            false,
+            Sort::Name,
+            false,
+            &Cancel::default(),
+            Some(&context),
+        )
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|entry| entry.name.to_string_lossy().into_owned())
+        .collect();
+        names.sort();
+        names
+    };
+    // Premier passage : parcours du disque, la racine est notée.
+    assert_eq!(names(), ["first.txt"]);
+    assert!(
+        crate::metadata::Store::open(&db, false)
+            .unwrap()
+            .tagged_under(&root.canonicalize().unwrap())
+            .is_some()
+    );
+    // Un tag posé par HyprFiles entre au registre ; un attribut écrit par un
+    // autre outil n'y est pas : la preuve que le disque n'est plus parcouru.
+    store
+        .toggle(std::slice::from_ref(&second), &tag.id, true)
+        .unwrap();
+    let raw = format!("[\"{}\"]", tag.id);
+    let foreign = rustix::fs::lsetxattr(
+        &outsider,
+        "user.hyprfiles.tags",
+        raw.as_bytes(),
+        rustix::fs::XattrFlags::empty(),
+    )
+    .is_ok();
+    assert_eq!(names(), ["first.txt", "second.txt"]);
+    // Un fichier disparu sort du registre ; un tag retiré aussi.
+    fs::remove_file(&first).unwrap();
+    store
+        .toggle(std::slice::from_ref(&second), &tag.id, false)
+        .unwrap();
+    assert!(names().is_empty());
+    let _ = foreign;
+}
+
+#[test]
 fn cross_volume_move_preserves_contents_and_xattrs() {
     use std::os::unix::fs::MetadataExt;
     let origin = tempfile::tempdir().unwrap();
@@ -1085,4 +1159,44 @@ fn windows_on_the_shown_workspace() {
     );
     assert!(crate::hyprland::titles_shown(&monitors, &clients, 12).is_empty());
     assert!(crate::hyprland::titles_shown(&serde_json::json!([]), &clients, 10).is_empty());
+}
+
+/// Mesure locale (MLG-560) : `SCOUT_TAG_BENCH=<dossier> cargo test -- --ignored tag_bench --nocapture`.
+#[test]
+#[ignore]
+fn tag_bench() {
+    let Some(root) = std::env::var_os("SCOUT_TAG_BENCH") else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("tags.sqlite");
+    let tag = crate::metadata::Tag::new("Work".into(), 0);
+    crate::metadata::Store::open(&db, true).unwrap();
+    let context = scout_fs::TagSearch {
+        db,
+        tags: vec![tag],
+    };
+    let place = Place::Search {
+        backend: crate::plugins::SearchBackend::Direct,
+        root: root.into(),
+        query: "tag:work".into(),
+    };
+    for pass in ["first scan", "register"] {
+        let start = std::time::Instant::now();
+        let listing = scout_fs::list(
+            &place,
+            false,
+            Sort::Name,
+            false,
+            &Cancel::default(),
+            Some(&context),
+        )
+        .unwrap();
+        eprintln!(
+            "{pass}: {:?}, {} found, partial {}",
+            start.elapsed(),
+            listing.entries.len(),
+            listing.partial
+        );
+    }
 }

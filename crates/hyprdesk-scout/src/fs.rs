@@ -293,6 +293,16 @@ impl Query {
             .any(|(_, rule)| matches!(rule, Criterion::TagName(_) | Criterion::TagId(_)))
     }
 
+    /// Chaque branche de la recherche exige un tag : seuls des fichiers
+    /// étiquetés peuvent répondre, le registre suffit (MLG-560).
+    fn requires_tag(&self) -> bool {
+        self.0.iter().all(|group| {
+            group.iter().any(|(negate, rule)| {
+                !negate && matches!(rule, Criterion::TagName(_) | Criterion::TagId(_))
+            })
+        })
+    }
+
     fn matches(&self, item: &Entry, ids: &[String], tags: &[crate::metadata::Tag]) -> bool {
         self.0.iter().any(|group| {
             group.iter().all(|(negate, condition)| {
@@ -397,8 +407,55 @@ fn search(
                 .into(),
         );
     }
+    if query.requires_tag() {
+        let Some(store) = store.as_ref().filter(|store| store.is_open()) else {
+            // Pas de base : rien n'a jamais été étiqueté.
+            return Ok(Listing {
+                entries: Vec::new(),
+                partial: false,
+            });
+        };
+        if let Some(paths) = store.tagged_under(&root) {
+            let mut entries = Vec::new();
+            for path in paths {
+                cancelled(cancel).map_err(|e| e.to_string())?;
+                let skipped = path.strip_prefix(&root).is_ok_and(|relative| {
+                    relative.components().any(|part| {
+                        let name = part.as_os_str();
+                        (!hidden && is_hidden(name)) || sensitive(name)
+                    })
+                });
+                if skipped {
+                    continue;
+                }
+                let item = match entry(path.clone()) {
+                    Ok(item) => item,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        store.forget(&path);
+                        continue;
+                    }
+                    Err(_) => continue,
+                };
+                let Ok(ids) = store.get(&item.path) else {
+                    continue;
+                };
+                if ids.is_empty() {
+                    store.forget(&path);
+                } else if query.matches(&item, &ids, definitions) {
+                    entries.push(item);
+                }
+            }
+            return Ok(Listing {
+                entries,
+                partial: false,
+            });
+        }
+    }
+    // Le parcours qui remplit le registre des tags (une fois par racine)
+    // va jusqu'au bout : un tag manqué ici ne serait plus jamais trouvé.
+    let limit = if store.is_some() { 5_000_000 } else { 500_000 };
     let device = fs::metadata(&root).map_err(|e| e.to_string())?.dev();
-    let mut stack = vec![fs::read_dir(root).map_err(|e| e.to_string())?];
+    let mut stack = vec![fs::read_dir(&root).map_err(|e| e.to_string())?];
     let mut entries = Vec::new();
     let mut partial = false;
     let mut scanned = 0;
@@ -409,7 +466,7 @@ fn search(
             continue;
         };
         scanned += 1;
-        if scanned > 500_000 || entries.len() == 10_000 {
+        if scanned > limit || entries.len() == 10_000 {
             partial = true;
             break;
         }
@@ -438,9 +495,19 @@ fn search(
             .as_ref()
             .and_then(|store| store.get(&item.path).ok())
             .unwrap_or_default();
+        if !ids.is_empty()
+            && let Some(store) = &store
+        {
+            store.remember(&item.path);
+        }
         if query.matches(&item, &ids, definitions) {
             entries.push(item);
         }
+    }
+    // Parcours mené jusqu'au bout : les recherches par tag sous cette
+    // racine liront désormais le registre.
+    if let Some(store) = &store {
+        store.mark_scanned(&root);
     }
     Ok(Listing { entries, partial })
 }

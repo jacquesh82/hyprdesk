@@ -52,7 +52,7 @@ Coup d’œil ouvre une fenêtre dédiée. Espace et Échap la ferment, les flè
 
 Dans la corbeille, le menu **Actions** propose **Restaurer**, **Supprimer définitivement** et **Vider la corbeille**. Le vidage est aussi accessible depuis l’en-tête. Une confirmation indique le nombre d’éléments avant toute suppression définitive.
 
-Saisissez une recherche puis Entrée pour parcourir le dossier courant et ses sous-dossiers. Les critères disponibles comprennent `type:pdf`, `ext:rs`, `name:rapport`, `tag:travail`, `size:>100MB`, `modified:last-week`, `content:hyprland` et `path:Documents`. Les opérateurs `AND`, `OR`, `NOT` et les guillemets sont disponibles. **Enregistrer la recherche** ajoute un dossier intelligent. Le menu **Tags** crée et assigne des tags à la sélection. Les tags utilisent les xattrs et se replient sur SQLite. Le filtre d’un tag dans la barre latérale parcourt le dossier personnel.
+Saisissez une recherche puis Entrée pour parcourir le dossier courant et ses sous-dossiers. Les critères disponibles comprennent `type:pdf`, `ext:rs`, `name:rapport`, `tag:travail`, `size:>100MB`, `modified:last-week`, `content:hyprland` et `path:Documents`. Les opérateurs `AND`, `OR`, `NOT` et les guillemets sont disponibles. **Enregistrer la recherche** ajoute un dossier intelligent. Le menu **Tags** crée et assigne des tags à la sélection. Les tags utilisent les xattrs et se replient sur SQLite. Le filtre d’un tag dans la barre latérale lit le registre des fichiers étiquetés de `tags.sqlite` (tenu à chaque pose de tag et suivi par les déplacements faits dans HyprFiles) : seul le premier filtre sous une racine parcourt le disque, pour reprendre les tags posés avant le registre.
 
 ## Visite guidée et plugins
 
