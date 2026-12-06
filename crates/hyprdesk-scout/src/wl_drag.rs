@@ -314,12 +314,38 @@ impl Dispatch<WlDataSource, Source> for State {
             // Le dépôt a eu lieu : le fantôme peut partir, même si
             // l'application tarde à dire qu'elle a fini.
             wl_data_source::Event::DndDropPerformed => emit(Outcome::Dropped(data.window)),
-            wl_data_source::Event::DndFinished => source.destroy(),
+            // Hyprland 0.57 n'envoie que celui-ci, sans `dnd_drop_performed`
+            // (relevé le 2026-12-06, dépôt dans Brave).
+            wl_data_source::Event::DndFinished => {
+                source.destroy();
+                emit(Outcome::Dropped(data.window));
+            }
             wl_data_source::Event::Cancelled => {
                 source.destroy();
                 emit(Outcome::Refused(data.window));
             }
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::futures::StreamExt;
+
+    /// La fin d'un glissé, émise par le fil Wayland, arrive à l'abonnement.
+    #[test]
+    fn outcome_reaches_subscription() {
+        let mut stream = Box::pin(outcomes());
+        let waker = iced::futures::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+        assert!(stream.poll_next_unpin(&mut cx).is_pending());
+        let id = window::Id::unique();
+        emit(Outcome::Refused(id));
+        match stream.poll_next_unpin(&mut cx) {
+            std::task::Poll::Ready(Some(Outcome::Refused(got))) => assert_eq!(got, id),
+            other => panic!("{other:?}"),
         }
     }
 }
