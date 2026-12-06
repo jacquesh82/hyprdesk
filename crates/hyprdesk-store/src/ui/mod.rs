@@ -210,6 +210,8 @@ pub struct Carte {
     pub etat: EtatCarte,
     /// Paquet sans application (bibliothèque) : tableau des paquets seul.
     pub technique: bool,
+    /// Application du catalogue portée par ce paquet.
+    pub app_id: Option<String>,
     /// Nom, résumé et identifiant pliés (recherche sans casse ni accents).
     plie: String,
 }
@@ -236,6 +238,7 @@ impl Carte {
             icone: None,
             etat,
             technique: c.metadata.categories.is_empty(),
+            app_id: None,
             plie: plier(&format!(
                 "{} {} {}",
                 c.metadata.name, c.metadata.summary, c.package.native_id
@@ -270,7 +273,10 @@ pub fn plier(s: &str) -> String {
 /// Données lues chez les back-ends.
 #[derive(Debug, Clone, Default)]
 pub struct Donnees {
+    /// Une carte par paquet (tableau des paquets).
     pub cartes: Vec<Carte>,
+    /// Une carte par application (grille), triée par nom.
+    pub apps: Vec<Carte>,
     pub mises_a_jour: Vec<(UpdateCandidate, String)>,
     pub sources: Vec<Source>,
     /// Back-end → erreur de lecture (affichée, jamais tue).
@@ -280,7 +286,7 @@ pub struct Donnees {
 
 impl Donnees {
     pub fn applications(&self) -> impl Iterator<Item = &Carte> {
-        self.cartes.iter().filter(|c| !c.technique)
+        self.apps.iter()
     }
 
     pub fn categories(&self) -> Vec<String> {
@@ -291,6 +297,88 @@ impl Donnees {
         v.sort();
         v.dedup();
         v
+    }
+}
+
+/// Cartes des applications (STORE.4) : une par application du catalogue,
+/// sur le premier de ses paquets connu, avec son nom, son résumé, ses
+/// catégories et son icône. Un paquet qui porte plusieurs applications
+/// (réglages de Xfce…) en donne plusieurs ; il quitte la liste des paquets
+/// techniques. Les cartes que le back-end donne déjà pour des applications
+/// (catégories connues) et qu'aucune fiche ne couvre restent.
+fn cartes_applications(
+    d: &mut Donnees,
+    chemins: &Chemins,
+    icones: &mut icones::Icones,
+) -> Vec<Carte> {
+    let mut out = Vec::new();
+    let mut portes = HashSet::new();
+    if let Ok(cat) = hyprdesk_store::stockage::Catalogue::ouvrir(&chemins.base_catalogue()) {
+        enrichir(d, &cat, icones, &mut out, &mut portes);
+    }
+    out.extend(
+        d.cartes
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| !c.technique && !portes.contains(i))
+            .map(|(_, c)| c.clone()),
+    );
+    out.sort_by_key(|c| plier(&c.nom));
+    out
+}
+
+fn enrichir(
+    d: &mut Donnees,
+    cat: &hyprdesk_store::stockage::Catalogue,
+    icones: &mut icones::Icones,
+    out: &mut Vec<Carte>,
+    portes: &mut HashSet<usize>,
+) {
+    let apps = cat.applications().unwrap_or_default();
+    let index: HashMap<String, usize> = d
+        .cartes
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.cle.clone(), i))
+        .collect();
+    for a in apps.iter().filter(|a| a.est_application()) {
+        let Some(i) = a
+            .identite
+            .variants
+            .iter()
+            .find_map(|(p, _)| index.get(&p.cle()).copied())
+        else {
+            continue;
+        };
+        portes.insert(i);
+        d.cartes[i].technique = false;
+        let mut c = d.cartes[i].clone();
+        c.app_id = Some(a.identite.id.clone());
+        c.nom = a.metadata.name.clone();
+        c.resume = a.metadata.summary.clone();
+        if !a.metadata.categories.is_empty() {
+            c.categories = a.metadata.categories.clone();
+        }
+        if let Some(n) = &a.metadata.icon {
+            let p = std::path::Path::new(n);
+            c.icone = if p.is_absolute() {
+                p.is_file().then(|| p.to_path_buf())
+            } else {
+                icones.resoudre(n)
+            }
+            .or(c.icone.take());
+        }
+        c.technique = false;
+        c.plie = plier(&format!(
+            "{} {} {} {} {} {}",
+            c.nom,
+            c.resume,
+            c.id_natif,
+            a.identite.appstream_ids.join(" "),
+            a.mots_cles.join(" "),
+            c.categories.join(" ")
+        ));
+        out.push(c);
     }
 }
 
@@ -336,6 +424,7 @@ fn lire(registre: &Registre, chemins: &Chemins) -> Donnees {
             d.sources.extend(s);
         }
     }
+    d.apps = cartes_applications(&mut d, chemins, &mut icones);
     d.cartes.sort_by_key(|c| plier(&c.nom));
     d.operations = hyprdesk_store::stockage::Historique::ouvrir(&chemins.base_historique())
         .and_then(|h| h.nombre_operations())
@@ -359,6 +448,8 @@ pub enum Message {
     Categorie(Option<String>),
     Actualiser,
     Donnees(Arc<Donnees>),
+    /// Index du catalogue vérifié ; `true` s'il a été refait.
+    Indexe(bool),
     Detection(Arc<Detection>),
     Diagnostic(Arc<String>),
     Palette(Box<Palette>),
@@ -387,6 +478,8 @@ pub struct App {
     pub taille: Size,
     pub defilement: Defilement,
     generation: u64,
+    /// Indexation du catalogue lancée pour cette lecture.
+    indexation: bool,
 }
 
 impl App {
@@ -415,6 +508,7 @@ impl App {
             taille: Size::new(1200.0, 800.0),
             defilement: Defilement::default(),
             generation: 0,
+            indexation: false,
         };
         let demande = app.appliquer(d);
         let detection = detecter(app.chemins.clone());
@@ -536,13 +630,27 @@ impl App {
             }
             Message::Actualiser => {
                 self.diagnostic = None;
+                self.indexation = false;
                 let mut t = vec![self.actualiser()];
                 if self.page == Page::Diagnostics {
                     t.push(self.diagnostiquer());
                 }
                 return Task::batch(t);
             }
-            Message::Donnees(d) => self.donnees = Some(d),
+            Message::Donnees(d) => {
+                self.donnees = Some(d);
+                // L'index en place sert aussitôt ; vérifié (et refait si
+                // ses entrées ont changé) ensuite, sans bloquer la fenêtre.
+                if !self.indexation && !self.registre.contient_demo() {
+                    self.indexation = true;
+                    return indexer(self.registre.clone(), self.chemins.clone());
+                }
+            }
+            Message::Indexe(refait) => {
+                if refait {
+                    return self.actualiser();
+                }
+            }
             Message::Detection(d) => self.detection = Some(d),
             Message::Diagnostic(s) => self.diagnostic = Some(s),
             Message::Palette(p) => {
@@ -596,6 +704,27 @@ impl App {
             _ => Task::none(),
         }
     }
+}
+
+/// Vérifie l'index du catalogue, le refait si besoin.
+fn indexer(r: Registre, c: Chemins) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let cat = hyprdesk_store::stockage::Catalogue::ouvrir(&c.base_catalogue()).ok()?;
+                hyprdesk_store::catalogue::indexer(
+                    &cat,
+                    &r,
+                    &hyprdesk_store::catalogue::Racines::systeme(),
+                )
+                .ok()
+            })
+            .await
+            .ok()
+            .flatten()
+        },
+        |r| Message::Indexe(r.is_some_and(|r| r.refait)),
+    )
 }
 
 /// Détection du système, une fois au lancement (bandeau d'état).
@@ -687,6 +816,73 @@ mod tests {
         assert_eq!(d.mises_a_jour[0].1, "Demo Editor");
         assert_eq!(d.categories(), ["AudioVideo", "Development", "Graphics"]);
         assert!(d.erreurs.is_empty());
+    }
+
+    #[test]
+    fn catalogue_promeut_le_paquet_de_l_application() {
+        use hyprdesk_store::catalogue::AppCatalogue;
+        use hyprdesk_store::modele::{AppIdentity, AppMetadata, LienProvenance};
+        let r = Registre::demo_seule();
+        let dir = tempfile::tempdir().unwrap();
+        let c = Chemins::sous(dir.path());
+        let paquet = lire(&r, &c)
+            .cartes
+            .into_iter()
+            .find(|c| c.id_natif == "demo-codecs")
+            .unwrap();
+        let fixture = r.tous().next().unwrap();
+        let cand = fixture
+            .search(&hyprdesk_store::backend::SearchQuery::texte(""))
+            .unwrap()
+            .into_iter()
+            .find(|x| x.package.cle() == paquet.cle)
+            .unwrap();
+        let app = AppCatalogue {
+            identite: AppIdentity {
+                id: "org.exemple.Codecs".into(),
+                appstream_ids: vec!["org.exemple.Codecs".into()],
+                aliases: vec![],
+                variants: vec![(
+                    cand.package,
+                    LienProvenance::AppStream {
+                        source_id: "demo".into(),
+                    },
+                )],
+            },
+            kind: "desktop-application".into(),
+            metadata: AppMetadata {
+                name: "Lecteur de codecs".into(),
+                summary: "Lit tout".into(),
+                categories: vec!["AudioVideo".into()],
+                ..Default::default()
+            },
+            developpeur: None,
+            icone_distante: None,
+            mots_cles: vec!["multimédia".into()],
+            lanceurs: vec![],
+        };
+        std::fs::create_dir_all(c.base_catalogue().parent().unwrap()).unwrap();
+        hyprdesk_store::stockage::Catalogue::ouvrir(&c.base_catalogue())
+            .unwrap()
+            .ecrire_index(&[app], &[], "essai")
+            .unwrap();
+        let d = lire(&r, &c);
+        assert!(
+            !d.cartes
+                .iter()
+                .find(|c| c.cle == paquet.cle)
+                .unwrap()
+                .technique,
+            "porte une application : hors des paquets techniques"
+        );
+        let codecs = d.applications().find(|c| c.cle == paquet.cle).unwrap();
+        assert_eq!(codecs.nom, "Lecteur de codecs");
+        assert_eq!(codecs.app_id.as_deref(), Some("org.exemple.Codecs"));
+        assert!(
+            codecs.correspond("multimedia"),
+            "mots-clés AppStream cherchés"
+        );
+        assert_eq!(d.applications().count(), 4);
     }
 
     #[test]

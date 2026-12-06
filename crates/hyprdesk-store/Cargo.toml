@@ -35,6 +35,9 @@ serde_json = "1"
 rusqlite = { version = "0.43", features = ["bundled"] }
 # config.toml.
 toml = "0.9"
+# Catalogues AppStream (XML, souvent compressés).
+flate2 = "1.1.11"
+quick-xml = "0.41"
 hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
 iced = { version = "0.14", features = ["image", "svg", "tokio"], optional = true }
 libc = { version = "0.2", optional = true }

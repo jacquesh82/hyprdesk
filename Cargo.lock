@@ -1818,9 +1818,11 @@ dependencies = [
 name = "hyprdesk-store"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "hyprdesk-theme-client",
  "iced",
  "libc",
+ "quick-xml",
  "rusqlite",
  "serde",
  "serde_json",

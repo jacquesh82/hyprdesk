@@ -17,6 +17,10 @@ pub struct Rapport {
     pub catalogue: Result<EtatCatalogue, String>,
     /// Base du catalogue mise de côté à l'ouverture (illisible).
     pub catalogue_refait: Option<std::path::PathBuf>,
+    /// Collections AppStream indexées : fichier, back-end, composants, erreur.
+    pub collections: Vec<crate::catalogue::CollectionIndexee>,
+    /// pacman actif sans collection AppStream (archlinux-appstream-data).
+    pub appstream_absent: bool,
     pub operations: Result<u64, String>,
     pub erreurs: Vec<ErreurPassee>,
     pub config: Option<String>,
@@ -36,7 +40,21 @@ impl Rapport {
             ),
             Err(e) => (Err(e.to_string()), Vec::new()),
         };
+        let collections = catalogue
+            .as_ref()
+            .ok()
+            .and_then(|c| c.collections().ok())
+            .unwrap_or_default();
+        let pacman = registre.get(crate::modele::BackendId::Pacman).is_some();
+        let appstream_absent = pacman
+            && crate::catalogue::collections(
+                &crate::catalogue::Racines::systeme(),
+                &[crate::modele::BackendId::Pacman],
+            )
+            .is_empty();
         Self {
+            collections,
+            appstream_absent,
             detection: Detection::lancer(chemins),
             backends: registre.diagnostics(),
             catalogue_refait: catalogue
@@ -185,6 +203,24 @@ impl Rapport {
                 ligne(format!("  {}", c.chemin.display()));
             }
             Err(e) => ligne(format!("  {}", tf("catalogue illisible : {}", &[e]))),
+        }
+        for c in &self.collections {
+            let etat = match &c.erreur {
+                Some(e) => e.clone(),
+                None => nombre(c.composants as usize, t("{} composant"), t("{} composants")),
+            };
+            ligne(format!(
+                "  AppStream ({}) {} — {etat}",
+                c.backend, c.fichier
+            ));
+        }
+        if self.appstream_absent {
+            ligne(format!(
+                "  {}",
+                t(
+                    "aucune collection AppStream pour pacman : installer archlinux-appstream-data pour les fiches d'applications des dépôts"
+                )
+            ));
         }
         if let Some(p) = &self.catalogue_refait {
             ligne(format!(

@@ -122,7 +122,7 @@ fn mettre_de_cote(chemin: &Path) -> Result<PathBuf, ErreurStockage> {
 // ---------------------------------------------------------------------------
 // Catalogue
 
-const CATALOGUE: &[Migration] = &[catalogue_v1, catalogue_v2];
+const CATALOGUE: &[Migration] = &[catalogue_v1, catalogue_v2, catalogue_v3];
 
 fn catalogue_v1(tx: &Transaction) -> rusqlite::Result<()> {
     tx.execute_batch(
@@ -189,6 +189,27 @@ fn catalogue_v2(tx: &Transaction) -> rusqlite::Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// Catalogue AppStream (STORE.4) : colonnes de filtre des applications,
+/// collections indexées, rapprochements manuels (traçables, réversibles).
+fn catalogue_v3(tx: &Transaction) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "ALTER TABLE apps ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+         ALTER TABLE apps ADD COLUMN categories TEXT NOT NULL DEFAULT '';
+         ALTER TABLE apps ADD COLUMN licence_connue INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE apps ADD COLUMN backends TEXT NOT NULL DEFAULT '';
+         CREATE INDEX apps_name ON apps(name COLLATE NOCASE);
+         CREATE TABLE collections (
+             fichier TEXT PRIMARY KEY, backend TEXT NOT NULL, source_id TEXT NOT NULL,
+             composants INTEGER NOT NULL, erreur TEXT, indexe_le INTEGER NOT NULL
+         ) WITHOUT ROWID;
+         CREATE TABLE liens_manuels (
+             id INTEGER PRIMARY KEY, action TEXT NOT NULL CHECK (action IN ('lier', 'separer')),
+             app_a TEXT NOT NULL, app_b TEXT NOT NULL,
+             cree_le INTEGER NOT NULL, annule_le INTEGER
+         );",
+    )
 }
 
 /// État du cache, pour les diagnostics.

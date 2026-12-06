@@ -20,8 +20,10 @@
 //! Conception : `design-plans/hyprstore/CONCEPTION.md` du dépôt hyprdesk ;
 //! spécification : `hyprdesk-store.md`.
 
+pub mod appstream;
 pub mod backend;
 pub mod capacites;
+pub mod catalogue;
 pub mod chemins;
 pub mod commande;
 pub mod config;
@@ -30,6 +32,7 @@ pub mod diagnostics;
 pub mod erreur;
 pub mod fixture;
 pub mod langue;
+pub mod medias;
 pub mod modele;
 pub mod operation;
 pub mod pacman;

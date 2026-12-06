@@ -859,6 +859,10 @@ fn parametres(app: &App) -> El<'_> {
             tf("{} h", &[&c.catalog.cache_max_age_hours]),
         ),
         (
+            t("Cache des images"),
+            tf("{} Mio au plus", &[&c.catalog.media_cache_mb]),
+        ),
+        (
             t("Sources préférées"),
             c.preferences.preferred_sources.join(" → "),
         ),

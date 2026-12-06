@@ -53,6 +53,8 @@ impl Default for Ui {
 pub struct Catalogue {
     pub refresh_on_launch: bool,
     pub cache_max_age_hours: u32,
+    /// Plafond du cache des icônes et captures (Mio).
+    pub media_cache_mb: u32,
 }
 
 impl Default for Catalogue {
@@ -60,6 +62,7 @@ impl Default for Catalogue {
         Self {
             refresh_on_launch: true,
             cache_max_age_hours: 24,
+            media_cache_mb: crate::medias::PLAFOND_MIO as u32,
         }
     }
 }

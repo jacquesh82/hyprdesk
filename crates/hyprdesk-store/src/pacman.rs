@@ -538,30 +538,38 @@ impl PacmanBackend {
         let Ok(rd) = std::fs::read_dir(&self.applications) else {
             return HashMap::new();
         };
-        let mut fichiers: Vec<String> = rd
+        let mut fichiers: Vec<PathBuf> = rd
             .flatten()
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|e| e == "desktop"))
-            .filter_map(|p| p.to_str().map(str::to_string))
             .collect();
-        if fichiers.is_empty() {
-            return HashMap::new();
-        }
         fichiers.sort();
-        let mut args = vec!["-Qo", "--"];
-        args.extend(fichiers.iter().map(String::as_str));
-        // Code 1 dès qu'un fichier n'appartient à aucun paquet : la sortie
-        // garde les autres.
-        let Ok(s) = executer_isole(&self.outils.pacman, &args, DELAI) else {
-            return HashMap::new();
-        };
         let mut m = HashMap::new();
-        for (f, paquet) in analyser_qo(&s.stdout) {
-            if let Some(nom) = f.rsplit('/').next() {
+        for (f, paquet) in self.qo(&fichiers) {
+            if let Some(nom) = f.file_name().and_then(|n| n.to_str()) {
                 m.entry(paquet).or_insert_with(|| nom.to_string());
             }
         }
         m
+    }
+
+    /// `pacman -Qo` par lots : (fichier, nom du paquet).
+    fn qo(&self, fichiers: &[PathBuf]) -> Vec<(PathBuf, String)> {
+        let mut out = Vec::new();
+        for lot in fichiers.chunks(500) {
+            let mut args = vec!["-Qo", "--"];
+            args.extend(lot.iter().filter_map(|f| f.to_str()));
+            // Code 1 dès qu'un fichier n'appartient à aucun paquet : la
+            // sortie garde les autres.
+            if let Ok(s) = executer_isole(&self.outils.pacman, &args, DELAI) {
+                out.extend(
+                    analyser_qo(&s.stdout)
+                        .into_iter()
+                        .map(|(f, p)| (PathBuf::from(f), p)),
+                );
+            }
+        }
+        out
     }
 }
 
@@ -716,6 +724,25 @@ impl Backend for PacmanBackend {
                     EtatInstallation::Installe
                 },
                 launcher: lanceurs.get(&nom).cloned(),
+            })
+            .collect())
+    }
+
+    fn proprietaires(
+        &self,
+        fichiers: &[PathBuf],
+    ) -> Result<Vec<(PathBuf, PackageRef)>, BackendError> {
+        let paires = self.qo(fichiers);
+        if paires.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sl = analyser_sl(&self.pacman(&["-Sl"])?);
+        let depots = Self::depots_par_nom(&sl);
+        Ok(paires
+            .into_iter()
+            .map(|(f, nom)| {
+                let depot = depots.get(nom.as_str()).copied().unwrap_or(ETRANGER);
+                (f, Self::reference(depot, &nom))
             })
             .collect())
     }

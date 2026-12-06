@@ -109,6 +109,18 @@ pub trait Backend: Send + Sync {
         })
     }
 
+    /// Paquets propriétaires de fichiers installés (metainfo, Desktop
+    /// Entries) : rattachement d'une application à son paquet, prouvé par
+    /// le gestionnaire. Les fichiers sans propriétaire sont omis.
+    fn proprietaires(
+        &self,
+        _fichiers: &[std::path::PathBuf],
+    ) -> Result<Vec<(std::path::PathBuf, PackageRef)>, BackendError> {
+        Err(BackendError::UnsupportedCapability {
+            capacite: Capability::Inventory,
+        })
+    }
+
     fn updates(&self) -> Result<Vec<UpdateCandidate>, BackendError> {
         Err(BackendError::UnsupportedCapability {
             capacite: Capability::Updates,

@@ -51,6 +51,12 @@ pub fn fr() -> bool {
 }
 
 /// Texte dans la langue de l'interface.
+/// Code de la langue retenue (`fr` ou `en`) : traductions AppStream et
+/// Desktop Entry.
+pub fn code() -> &'static str {
+    if fr() { "fr" } else { "en" }
+}
+
 pub fn t(s: &'static str) -> &'static str {
     if fr() {
         return s;
@@ -447,6 +453,27 @@ pub(crate) const EN: &[(&str, &str)] = &[
     ),
     ("{} paquet", "{} package"),
     ("{} paquets", "{} packages"),
+    // AppStream.
+    ("XML trop profond : ignoré", "XML too deep: ignored"),
+    (
+        "trop de composants : ignoré",
+        "too many components: ignored",
+    ),
+    (
+        "déclaration d'entités refusée",
+        "entity declaration refused",
+    ),
+    ("au-delà de {} : ignoré", "over {}: ignored"),
+    ("XML invalide : {}", "invalid XML: {}"),
+    ("adresse refusée", "address refused"),
+    ("Cache des images", "Image cache"),
+    ("{} Mio au plus", "at most {} MiB"),
+    ("{} composant", "{} component"),
+    ("{} composants", "{} components"),
+    (
+        "aucune collection AppStream pour pacman : installer archlinux-appstream-data pour les fiches d'applications des dépôts",
+        "no AppStream collection for pacman: install archlinux-appstream-data for repository application pages",
+    ),
 ];
 
 #[cfg(test)]
