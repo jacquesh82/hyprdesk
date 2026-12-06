@@ -52,6 +52,7 @@ members = [
     "crates/hyprdesk-theme-client",
     "crates/hyprdesk-preview",
     "crates/hyprdesk-files",
+    "crates/hyprdesk-dnd",
     "crates/hyprdesk-scout",
     "crates/hyprterm-vt",
     "crates/hyprterm-pty",
@@ -163,6 +164,10 @@ percent-encoding = "2.3"
 # « data device » de Wayland. Copies locales complétées (vendor/*/HYPRDESK.md) ;
 # à reporter lors d'une mise à jour d'iced_layershell.
 [patch.crates-io]
+# Fichiers glissés vers les applications iced (HyprFiles, HyprTerm) : le
+# presse-papiers tient le seul « data device » que Hyprland sert, et ignorait
+# les glisser-déposer (MLG-562, vendor/smithay-clipboard/HYPRDESK.md).
+smithay-clipboard = { path = "vendor/smithay-clipboard" }
 layershellev = { path = "vendor/layershellev" }
 iced_layershell = { path = "vendor/iced_layershell" }
 # Ouverture des tiroirs : iced_wgpu et iced_tiny_skia rechargeaient toutes

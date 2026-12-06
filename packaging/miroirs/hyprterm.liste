@@ -15,9 +15,14 @@ membre  crates/hyprterm-pty
 membre  crates/hyprterm-view
 membre  crates/hyprdesk-theme-client
 membre  crates/hyprdesk-i18n
+# Fichiers lâchés sur les fenêtres (MLG-562) ; chemins en URI.
+membre  crates/hyprdesk-dnd
+membre  crates/hyprdesk-files
 patch   iced_wgpu
 patch   iced_graphics
 patch   iced_tiny_skia
+# Fichiers glissés reçus par le presse-papiers de iced (MLG-562).
+patch   smithay-clipboard
 chemin  assets/fonts/mindlog-terminal
 chemin  assets/fonts/mindlog
 chemin  locales/en.toml

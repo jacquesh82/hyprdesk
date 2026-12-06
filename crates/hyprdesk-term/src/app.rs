@@ -135,7 +135,11 @@ pub enum Message {
     ToggleMaximize(window::Id),
     Escape(window::Id),
     Enter(window::Id),
-    Ignore,
+    /// Connexion Wayland d'une fenêtre ouverte, pour les fichiers qu'on y
+    /// lâche (MLG-562).
+    DndReady(window::Id, Option<hyprdesk_dnd::Handles>),
+    /// Glisser-déposer Wayland : fichiers lâchés sur une fenêtre.
+    Dnd(hyprdesk_dnd::Event),
 }
 
 pub struct Tab {
@@ -408,7 +412,11 @@ impl App {
         let (id, task) = window::open(window_settings());
         self.windows.insert(id, Win::new(tab));
         self.last = Some(id);
-        task.map(|_| Message::Ignore)
+        // Dès l'ouverture : les fichiers lâchés sur la fenêtre (MLG-562).
+        task.then(|id| {
+            window::run(id, |w| hyprdesk_dnd::handles(w))
+                .map(move |handles| Message::DndReady(id, handles))
+        })
     }
 
     fn apply_palette(&mut self, p: &Palette) {
@@ -986,6 +994,7 @@ impl App {
             }
             Message::CloseRequested(w) => return self.close(w, Closing::Window, false),
             Message::WindowClosed(w) => {
+                hyprdesk_dnd::unregister(w);
                 self.addresses.remove(&w);
                 if let Some(win) = self.windows.remove(&w) {
                     for id in win.terms() {
@@ -1197,6 +1206,19 @@ impl App {
                 }
             }
             Message::Pasted(_, None) => {}
+            Message::DndReady(w, handles) => {
+                if let Some(handles) = handles {
+                    hyprdesk_dnd::register(w, handles);
+                }
+            }
+            // Fichiers lâchés : leurs chemins, cités pour le shell, collés
+            // dans le terminal sous le pointeur, comme gnome-terminal.
+            Message::Dnd(hyprdesk_dnd::Event::Received { window, at, paths }) => {
+                if let Some(id) = self.term_at(window, at) {
+                    return self.update(Message::Pasted(id, Some(quoted_paths(&paths))));
+                }
+            }
+            Message::Dnd(_) => {}
             Message::OpenUrl(url) => open_url(&url),
             Message::DetachTab(w, i) => {
                 let Some(win) = self.windows.get_mut(&w) else {
@@ -1254,7 +1276,6 @@ impl App {
                     return self.update(Message::Confirm(w, true));
                 }
             }
-            Message::Ignore => {}
         }
         Task::none()
     }
@@ -1272,6 +1293,7 @@ impl App {
         if cfg!(unix) {
             subs.push(Subscription::run(palette));
         }
+        subs.push(Subscription::run(hyprdesk_dnd::events).map(Message::Dnd));
         // Un onglet tiré hors de sa barre : le curseur est suivi par Hyprland.
         if self.scene.is_some() && self.dragged_out().is_some() {
             subs.push(iced::time::every(Duration::from_millis(33)).map(|_| Message::DragTick));
@@ -1292,6 +1314,41 @@ impl App {
                 .map(|t| Subscription::run_with(t.id, term::output)),
         );
         Subscription::batch(subs)
+    }
+}
+
+impl App {
+    /// Terminal sous le point `at` de la fenêtre `w` ; à défaut, celui qui a
+    /// le focus (MLG-562).
+    fn term_at(&self, w: window::Id, at: Point) -> Option<TermId> {
+        let win = self.windows.get(&w)?;
+        let tab = win.tab()?;
+        let inside = Point::new(at.x, at.y - BAR_HEIGHT);
+        tab.panes
+            .layout()
+            .pane_regions(PANE_SPACING, 50.0, win.body())
+            .into_iter()
+            .find(|(_, region)| region.contains(inside))
+            .and_then(|(pane, _)| tab.panes.get(pane).copied())
+            .or_else(|| tab.focused_term())
+    }
+}
+
+/// Chemins collés dans le terminal : cités pour le shell, séparés et suivis
+/// d'une espace.
+pub fn quoted_paths(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| shell_quote(&p.to_string_lossy()) + " ")
+        .collect()
+}
+
+fn shell_quote(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+:,@%=".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
     }
 }
 
@@ -1425,4 +1482,24 @@ fn palette() -> impl Stream<Item = Message> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod dnd_tests {
+    use super::quoted_paths;
+    use std::path::PathBuf;
+
+    /// Fichiers lâchés (MLG-562) : chemins simples tels quels, les autres
+    /// entre apostrophes, l'apostrophe échappée.
+    #[test]
+    fn dropped_paths_are_shell_quoted() {
+        let paths = [
+            PathBuf::from("/home/u/notes.txt"),
+            PathBuf::from("/home/u/Mes documents/l'été.pdf"),
+        ];
+        assert_eq!(
+            quoted_paths(&paths),
+            "/home/u/notes.txt '/home/u/Mes documents/l'\\''été.pdf' "
+        );
+    }
 }

@@ -48,7 +48,10 @@ for dir in vendor/*/; do
     # La copie du dépôt, sans ce que hyprdesk y ajoute pour la traçabilité.
     mod="$TMP/mod-$crate"
     cp -r "$dir" "$mod"
-    rm -rf "$mod/patches" "$mod/HYPRDESK.md" "$mod/LICENSE"
+    rm -rf "$mod/patches" "$mod/HYPRDESK.md"
+    # LICENSE ajouté par hyprdesk quand l'archive n'en a pas ; celui de
+    # l'archive (smithay-clipboard) en fait partie.
+    [[ -f "$orig/LICENSE" ]] || rm -f "$mod/LICENSE"
     if [[ "$REGEN" == 1 ]]; then
         mkdir -p "$dir/patches"
         (cd "$TMP" && diff -ruN "$crate-$version" "mod-$crate" || true) \

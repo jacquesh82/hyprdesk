@@ -104,10 +104,11 @@ pub enum Message {
         Result<std::collections::HashSet<String>, String>,
     ),
     /// Connexion Wayland d'une fenêtre ouverte, pour ses glissés vers les
-    /// autres applications (MLG-561).
-    WlDragReady(window::Id, Option<crate::wl_drag::Handles>),
-    /// Fin d'un glissé Wayland (MLG-561).
-    WlDragEnd(crate::wl_drag::Outcome),
+    /// autres applications et les fichiers qu'on y lâche (MLG-561, MLG-562).
+    WlDragReady(window::Id, Option<hyprdesk_dnd::Handles>),
+    /// Glisser-déposer Wayland : fin d'un glissé parti d'ici, ou fichiers
+    /// reçus.
+    Dnd(hyprdesk_dnd::Event),
     Noop,
 }
 
@@ -178,8 +179,6 @@ pub struct App {
     /// Le bureau hyprdesk affiche l'icône d'un glissé sorti de la fenêtre
     /// (MLG-515).
     desk_ghost: bool,
-    /// Surface Wayland de chaque fenêtre (MLG-561).
-    wl_surfaces: HashMap<window::Id, usize>,
     /// Fenêtres autour du glissé sorti de la fenêtre, relevées à sa sortie
     /// (`Some(None)` : inconnues).
     drag_layout: Option<Option<crate::hyprland::DragLayout>>,
@@ -253,7 +252,6 @@ impl App {
             clipboard_files: None,
             pending_cut: None,
             desk_ghost: false,
-            wl_surfaces: HashMap::new(),
             drag_layout: None,
             wl_drag: None,
             undo: vec![],
@@ -329,7 +327,7 @@ impl App {
         // Dès l'ouverture : le pointeur Wayland de HyprFiles doit avoir vu
         // l'appui qui lancera un glissé (MLG-561).
         let ready = open.then(|id| {
-            window::run(id, |w| crate::wl_drag::handles(w))
+            window::run(id, |w| hyprdesk_dnd::handles(w))
                 .map(move |handles| Message::WlDragReady(id, handles))
         });
         Task::batch([ready, load])
@@ -380,7 +378,7 @@ impl App {
         if self.settings.file_manager_dbus {
             values.push(Subscription::run(crate::dbus::subscription));
         }
-        values.push(Subscription::run(crate::wl_drag::outcomes).map(Message::WlDragEnd));
+        values.push(Subscription::run(hyprdesk_dnd::events).map(Message::Dnd));
         for (id, browser) in &self.browsers {
             let mut paths = browser
                 .panes
@@ -1016,7 +1014,7 @@ impl App {
             Message::Close(id) => return self.close(id),
             Message::Closed(id) => {
                 self.browsers.remove(&id);
-                self.wl_surfaces.remove(&id);
+                hyprdesk_dnd::unregister(id);
                 if let Some(look) = self.looks.remove(&id)
                     && let Some(browser) = self.browsers.get_mut(&look.browser)
                 {
@@ -1358,13 +1356,12 @@ impl App {
                             && drag.active
                             && outside(browser.size, at)
                             && self.wl_drag.is_none()
-                            && let Some(&surface) = self.wl_surfaces.get(&id)
                         {
                             let layout = self
                                 .drag_layout
                                 .get_or_insert_with(crate::hyprland::drag_layout);
                             if layout.as_ref().is_none_or(|l| l.over_window(at))
-                                && crate::wl_drag::start(id, surface, &drag.paths)
+                                && hyprdesk_dnd::start(id, &drag.paths)
                             {
                                 self.wl_drag = Some((id, drag.paths.clone(), keys_of(browser)));
                                 browser.drag = None;
@@ -1510,23 +1507,33 @@ impl App {
             }
             Message::WlDragReady(id, handles) => {
                 if let Some(handles) = handles {
-                    crate::wl_drag::init(handles);
-                    self.wl_surfaces.insert(id, handles.surface);
+                    hyprdesk_dnd::register(id, handles);
                 }
             }
-            Message::WlDragEnd(outcome) => {
+            // Fichiers lâchés sur une fenêtre par une autre application (ou
+            // une autre fenêtre de HyprFiles) : comme un dépôt X11, vers le
+            // dossier affiché (MLG-562).
+            Message::Dnd(hyprdesk_dnd::Event::Received { window, paths, .. }) => {
+                return Task::batch(
+                    paths
+                        .into_iter()
+                        .map(|path| Task::done(Message::Drop(window, path))),
+                );
+            }
+            Message::Dnd(outcome) => {
                 if std::mem::take(&mut self.desk_ghost) {
                     hyprdesk_files::bridge::show_ghost(&[]);
                 }
                 match outcome {
-                    crate::wl_drag::Outcome::Dropped(id) => {
+                    hyprdesk_dnd::Event::Received { .. } => {}
+                    hyprdesk_dnd::Event::Dropped(id) => {
                         if self.wl_drag.as_ref().is_some_and(|(from, ..)| *from == id) {
                             self.wl_drag = None;
                         }
                     }
                     // Personne n'en a voulu : peut-être lâché sur le bureau,
                     // qui ne parle que le pont (MLG-515).
-                    crate::wl_drag::Outcome::Refused(id) => {
+                    hyprdesk_dnd::Event::Refused(id) => {
                         if let Some((from, paths, keys)) = self.wl_drag.take()
                             && from == id
                         {

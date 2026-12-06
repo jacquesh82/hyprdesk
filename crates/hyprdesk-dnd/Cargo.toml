@@ -1,0 +1,21 @@
+[package]
+name = "hyprdesk-dnd"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "Glisser-déposer de fichiers sous Wayland pour les applications iced (HyprFiles, HyprTerm) : glissé vers les autres applications, fichiers reçus"
+publish = false
+
+[dependencies]
+iced = { version = "0.14", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Chemins en URI et liste text/uri-list (MLG-509).
+hyprdesk-files = { path = "../hyprdesk-files" }
+raw-window-handle = "0.6"
+# Copie complétée (vendor/smithay-clipboard) : le presse-papiers de iced tient
+# le seul « data device » que Hyprland sert ; ses glisser y sont reçus.
+smithay-clipboard = "0.7"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"

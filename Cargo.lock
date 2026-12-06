@@ -1701,6 +1701,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyprdesk-dnd"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-files",
+ "iced",
+ "raw-window-handle",
+ "smithay-clipboard",
+ "wayland-backend",
+ "wayland-client",
+]
+
+[[package]]
 name = "hyprdesk-files"
 version = "0.1.0"
 dependencies = [
@@ -1780,6 +1792,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "freedesktop-icons",
+ "hyprdesk-dnd",
  "hyprdesk-files",
  "hyprdesk-preview",
  "hyprdesk-theme-client",
@@ -1788,7 +1801,6 @@ dependencies = [
  "libc",
  "notify",
  "rand",
- "raw-window-handle",
  "resvg",
  "rusqlite",
  "rustix 1.1.6",
@@ -1798,8 +1810,6 @@ dependencies = [
  "tokio",
  "trash",
  "unicode-segmentation",
- "wayland-backend",
- "wayland-client",
  "zbus",
  "zeroize",
 ]
@@ -1839,6 +1849,7 @@ name = "hyprdesk-term"
 version = "0.2.0"
 dependencies = [
  "base64",
+ "hyprdesk-dnd",
  "hyprdesk-i18n",
  "hyprdesk-theme-client",
  "hyprterm-pty",
@@ -4577,8 +4588,6 @@ dependencies = [
 [[package]]
 name = "smithay-clipboard"
 version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71704c03f739f7745053bde45fa203a46c58d25bc5c4efba1d9a60e9dba81226"
 dependencies = [
  "libc",
  "smithay-client-toolkit 0.20.0",
