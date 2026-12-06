@@ -65,3 +65,80 @@ pub fn titles_shown(monitors: &Value, clients: &Value, pid: u32) -> Vec<String> 
         .filter_map(|c| c["title"].as_str().map(str::to_string))
         .collect()
 }
+
+/// Fenêtres affichées autour de celle d'où part un glissé (MLG-561) : un
+/// glissé sorti de HyprFiles au-dessus de l'une d'elles devient un glissé
+/// Wayland ; au-dessus du bureau, il reste au pont de hyprdesk, et revenir
+/// dans la fenêtre le reprend.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragLayout {
+    /// Coin de la fenêtre d'origine, en coordonnées de Hyprland.
+    origin: (f32, f32),
+    /// Les autres fenêtres affichées : x, y, largeur, hauteur.
+    others: Vec<[f32; 4]>,
+}
+
+impl DragLayout {
+    /// `at`, relatif à la fenêtre d'origine, tombe sur une autre fenêtre.
+    pub fn over_window(&self, at: iced::Point) -> bool {
+        let (x, y) = (self.origin.0 + at.x, self.origin.1 + at.y);
+        self.others
+            .iter()
+            .any(|[left, top, w, h]| x >= *left && x < left + w && y >= *top && y < top + h)
+    }
+}
+
+/// `None` hors de Hyprland, ou si la fenêtre active n'est pas à HyprFiles.
+pub fn drag_layout() -> Option<DragLayout> {
+    let monitors = query("monitors")?;
+    let clients = query("clients")?;
+    let active = query("activewindow")?;
+    layout_from(&monitors, &clients, &active, std::process::id())
+}
+
+pub fn layout_from(
+    monitors: &Value,
+    clients: &Value,
+    active: &Value,
+    pid: u32,
+) -> Option<DragLayout> {
+    if active["pid"].as_u64() != Some(u64::from(pid)) {
+        return None;
+    }
+    let point = |v: &Value| Some((v[0].as_f64()? as f32, v[1].as_f64()? as f32));
+    let origin = point(&active["at"])?;
+    let address = active["address"].as_str()?;
+    // Les espaces affichés sur tous les écrans : le glissé peut changer
+    // d'écran.
+    let shown: Vec<&str> = monitors
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|m| {
+            [
+                &m["activeWorkspace"]["name"],
+                &m["specialWorkspace"]["name"],
+            ]
+        })
+        .filter_map(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let others = clients
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["address"].as_str() != Some(address))
+        .filter(|c| c["mapped"].as_bool() != Some(false) && c["hidden"].as_bool() != Some(true))
+        .filter(|c| {
+            c["workspace"]["name"]
+                .as_str()
+                .is_some_and(|w| shown.contains(&w))
+        })
+        .filter_map(|c| {
+            let (x, y) = point(&c["at"])?;
+            let (w, h) = point(&c["size"])?;
+            Some([x, y, w, h])
+        })
+        .collect();
+    Some(DragLayout { origin, others })
+}

@@ -21,6 +21,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 libc = "0.2"
 notify = "8.2"
 rand = "0.9"
+# Glissé Wayland vers les autres applications (MLG-561), sur la connexion
+# de la fenêtre.
+raw-window-handle = "0.6"
 rusqlite = { version = "0.43", features = ["bundled"] }
 resvg = { version = "0.45", default-features = false }
 rustix = { version = "1.1", features = ["fs", "process"] }
@@ -30,5 +33,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "process", "macros"] }
 trash = "5.4"
 unicode-segmentation = "1.13"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 zeroize = "1.9"

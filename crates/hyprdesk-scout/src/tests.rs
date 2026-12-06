@@ -1161,6 +1161,34 @@ fn windows_on_the_shown_workspace() {
     assert!(crate::hyprland::titles_shown(&serde_json::json!([]), &clients, 10).is_empty());
 }
 
+/// Glissé sorti de HyprFiles (MLG-561) : au-dessus d'une autre fenêtre
+/// affichée, il devient un glissé Wayland ; au-dessus du bureau, non.
+#[test]
+fn drag_over_another_window() {
+    let monitors = serde_json::json!([
+        { "activeWorkspace": { "name": "1" }, "specialWorkspace": { "name": "" } },
+        { "activeWorkspace": { "name": "2" }, "specialWorkspace": { "name": "" } }
+    ]);
+    let clients = serde_json::json!([
+        { "address": "0xa", "pid": 10, "at": [100, 100], "size": [800, 600],
+          "workspace": { "name": "1" }, "mapped": true, "hidden": false },
+        { "address": "0xb", "pid": 20, "at": [1000, 100], "size": [800, 600],
+          "workspace": { "name": "1" }, "mapped": true, "hidden": false },
+        { "address": "0xc", "pid": 30, "at": [100, 800], "size": [400, 200],
+          "workspace": { "name": "3" }, "mapped": true, "hidden": false }
+    ]);
+    let active = serde_json::json!({ "address": "0xa", "pid": 10, "at": [100, 100] });
+    let layout = crate::hyprland::layout_from(&monitors, &clients, &active, 10).unwrap();
+    // Sur Brave, à droite.
+    assert!(layout.over_window(iced::Point::new(950., 50.)));
+    // Sur le bureau, entre les deux.
+    assert!(!layout.over_window(iced::Point::new(850., 50.)));
+    // Sur une fenêtre d'un espace caché.
+    assert!(!layout.over_window(iced::Point::new(50., 750.)));
+    // Fenêtre active d'un autre processus : rien de sûr.
+    assert!(crate::hyprland::layout_from(&monitors, &clients, &active, 11).is_none());
+}
+
 /// Mesure locale (MLG-560) : `SCOUT_TAG_BENCH=<dossier> cargo test -- --ignored tag_bench --nocapture`.
 #[test]
 #[ignore]

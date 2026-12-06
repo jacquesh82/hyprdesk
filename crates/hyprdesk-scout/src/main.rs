@@ -30,6 +30,7 @@ mod tour;
 mod udisks;
 mod ui;
 mod watch;
+mod wl_drag;
 
 fn main() -> std::process::ExitCode {
     let mut arguments: Vec<_> = std::env::args_os().skip(1).collect();

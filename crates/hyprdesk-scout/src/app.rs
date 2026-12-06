@@ -103,6 +103,11 @@ pub enum Message {
         u64,
         Result<std::collections::HashSet<String>, String>,
     ),
+    /// Connexion Wayland d'une fenêtre ouverte, pour ses glissés vers les
+    /// autres applications (MLG-561).
+    WlDragReady(window::Id, Option<crate::wl_drag::Handles>),
+    /// Fin d'un glissé Wayland (MLG-561).
+    WlDragEnd(crate::wl_drag::Outcome),
     Noop,
 }
 
@@ -173,6 +178,14 @@ pub struct App {
     /// Le bureau hyprdesk affiche l'icône d'un glissé sorti de la fenêtre
     /// (MLG-515).
     desk_ghost: bool,
+    /// Surface Wayland de chaque fenêtre (MLG-561).
+    wl_surfaces: HashMap<window::Id, usize>,
+    /// Fenêtres autour du glissé sorti de la fenêtre, relevées à sa sortie
+    /// (`Some(None)` : inconnues).
+    drag_layout: Option<Option<crate::hyprland::DragLayout>>,
+    /// Glissé Wayland en cours : fenêtre, éléments et touches, pour retomber
+    /// sur le pont du bureau si personne ne le prend.
+    wl_drag: Option<(window::Id, Vec<PathBuf>, hyprdesk_files::transfer::Keys)>,
     pub undo: Vec<Vec<Undo>>,
     pub next_id: u64,
     pub active_job: Option<u64>,
@@ -240,6 +253,9 @@ impl App {
             clipboard_files: None,
             pending_cut: None,
             desk_ghost: false,
+            wl_surfaces: HashMap::new(),
+            drag_layout: None,
+            wl_drag: None,
             undo: vec![],
             next_id: 1,
             active_job: None,
@@ -310,7 +326,13 @@ impl App {
         let index = browser.tab().slots.len() - 1;
         let load = self.load(id, browser.tab_mut(), index);
         self.browsers.insert(id, browser);
-        Task::batch([open.map(|_| Message::Noop), load])
+        // Dès l'ouverture : le pointeur Wayland de HyprFiles doit avoir vu
+        // l'appui qui lancera un glissé (MLG-561).
+        let ready = open.then(|id| {
+            window::run(id, |w| crate::wl_drag::handles(w))
+                .map(move |handles| Message::WlDragReady(id, handles))
+        });
+        Task::batch([ready, load])
     }
 
     pub fn title(&self, id: window::Id) -> String {
@@ -358,6 +380,7 @@ impl App {
         if self.settings.file_manager_dbus {
             values.push(Subscription::run(crate::dbus::subscription));
         }
+        values.push(Subscription::run(crate::wl_drag::outcomes).map(Message::WlDragEnd));
         for (id, browser) in &self.browsers {
             let mut paths = browser
                 .panes
@@ -993,6 +1016,7 @@ impl App {
             Message::Close(id) => return self.close(id),
             Message::Closed(id) => {
                 self.browsers.remove(&id);
+                self.wl_surfaces.remove(&id);
                 if let Some(look) = self.looks.remove(&id)
                     && let Some(browser) = self.browsers.get_mut(&look.browser)
                 {
@@ -1302,6 +1326,8 @@ impl App {
                     PointerEvent::LeftPress(at) => {
                         browser.press = at;
                         browser.drag = None;
+                        self.drag_layout = None;
+                        self.wl_drag = None;
                         if std::mem::take(&mut self.desk_ghost) {
                             hyprdesk_files::bridge::show_ghost(&[]);
                         }
@@ -1321,6 +1347,28 @@ impl App {
                                     &[]
                                 });
                             }
+                            if !out {
+                                self.drag_layout = None;
+                            }
+                        }
+                        // Sorti au-dessus d'une autre application : un vrai
+                        // glissé Wayland, qu'elle peut prendre (MLG-561).
+                        // Au-dessus du bureau, le glissé reste interne.
+                        if let Some(drag) = browser.drag.as_ref()
+                            && drag.active
+                            && outside(browser.size, at)
+                            && self.wl_drag.is_none()
+                            && let Some(&surface) = self.wl_surfaces.get(&id)
+                        {
+                            let layout = self
+                                .drag_layout
+                                .get_or_insert_with(crate::hyprland::drag_layout);
+                            if layout.as_ref().is_none_or(|l| l.over_window(at))
+                                && crate::wl_drag::start(id, surface, &drag.paths)
+                            {
+                                self.wl_drag = Some((id, drag.paths.clone(), keys_of(browser)));
+                                browser.drag = None;
+                            }
                         }
                     }
                     // Après les cibles de dépôt : ce qui reste n'a pas été
@@ -1332,6 +1380,7 @@ impl App {
                         // Lâché hors de la fenêtre : peut-être sur le bureau
                         // hyprdesk, à qui l'on demande ce qui est sous le
                         // pointeur (MLG-515).
+                        self.drag_layout = None;
                         if let Some(drag) = browser.drag.as_ref()
                             && drag.active
                             && outside(browser.size, drag.at)
@@ -1339,21 +1388,7 @@ impl App {
                             let paths = drag.paths.clone();
                             let keys = keys_of(browser);
                             browser.drag = None;
-                            return Task::perform(
-                                async move {
-                                    let asked = paths.clone();
-                                    let result = tokio::task::spawn_blocking(move || {
-                                        hyprdesk_files::bridge::ask_desktop(&asked, keys)
-                                    })
-                                    .await
-                                    .map_err(|e| e.to_string())
-                                    .and_then(|r| r.map_err(|e| e.to_string()));
-                                    (paths, keys, result)
-                                },
-                                move |(paths, keys, result)| {
-                                    Message::DesktopDrop(id, paths, keys, result)
-                                },
-                            );
+                            return ask_desktop(id, paths, keys);
                         }
                         if let Some(drag) = browser.drag.take()
                             && !drag.active
@@ -1469,6 +1504,33 @@ impl App {
                         Err(error) => {
                             browser.status = Some(error);
                             *common = Some(Default::default());
+                        }
+                    }
+                }
+            }
+            Message::WlDragReady(id, handles) => {
+                if let Some(handles) = handles {
+                    crate::wl_drag::init(handles);
+                    self.wl_surfaces.insert(id, handles.surface);
+                }
+            }
+            Message::WlDragEnd(outcome) => {
+                if std::mem::take(&mut self.desk_ghost) {
+                    hyprdesk_files::bridge::show_ghost(&[]);
+                }
+                match outcome {
+                    crate::wl_drag::Outcome::Dropped(id) => {
+                        if self.wl_drag.as_ref().is_some_and(|(from, ..)| *from == id) {
+                            self.wl_drag = None;
+                        }
+                    }
+                    // Personne n'en a voulu : peut-être lâché sur le bureau,
+                    // qui ne parle que le pont (MLG-515).
+                    crate::wl_drag::Outcome::Refused(id) => {
+                        if let Some((from, paths, keys)) = self.wl_drag.take()
+                            && from == id
+                        {
+                            return ask_desktop(id, paths, keys);
                         }
                     }
                 }
@@ -3943,6 +4005,28 @@ impl App {
 }
 
 /// Touches tenues : Ctrl copie, Maj déplace.
+/// Demande au bureau hyprdesk ce qui est sous le pointeur, pour des éléments
+/// lâchés hors de la fenêtre (MLG-515).
+fn ask_desktop(
+    id: window::Id,
+    paths: Vec<PathBuf>,
+    keys: hyprdesk_files::transfer::Keys,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            let asked = paths.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                hyprdesk_files::bridge::ask_desktop(&asked, keys)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.map_err(|e| e.to_string()));
+            (paths, keys, result)
+        },
+        move |(paths, keys, result)| Message::DesktopDrop(id, paths, keys, result),
+    )
+}
+
 fn keys_of(browser: &Browser) -> hyprdesk_files::transfer::Keys {
     hyprdesk_files::transfer::Keys {
         ctrl: browser.modifiers.control(),

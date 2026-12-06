@@ -1788,6 +1788,7 @@ dependencies = [
  "libc",
  "notify",
  "rand",
+ "raw-window-handle",
  "resvg",
  "rusqlite",
  "rustix 1.1.6",
@@ -1797,6 +1798,8 @@ dependencies = [
  "tokio",
  "trash",
  "unicode-segmentation",
+ "wayland-backend",
+ "wayland-client",
  "zbus",
  "zeroize",
 ]
