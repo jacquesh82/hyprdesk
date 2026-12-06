@@ -32,6 +32,7 @@ pub mod fixture;
 pub mod langue;
 pub mod modele;
 pub mod operation;
+pub mod pacman;
 pub mod registre;
 pub mod stockage;
 

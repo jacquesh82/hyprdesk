@@ -313,6 +313,7 @@ impl Backend for FixtureBackend {
             uri: None,
             enabled: true,
             trust: PolitiqueConfiance::NonApprouvee,
+            synchronise: None,
         }])
     }
 
@@ -357,6 +358,8 @@ impl Backend for FixtureBackend {
             } else {
                 vec![e.appstream.into()]
             },
+            conflicts: Vec::new(),
+            files: None,
         })
     }
 

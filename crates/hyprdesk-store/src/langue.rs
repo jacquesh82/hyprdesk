@@ -424,6 +424,29 @@ pub(crate) const EN: &[(&str, &str)] = &[
         "Change the search, or clear it to see everything.",
     ),
     ("Effacer la recherche", "Clear the search"),
+    // Pacman.
+    ("une autre transaction pacman", "another pacman transaction"),
+    ("vercmp introuvable", "vercmp not found"),
+    (
+        "absent des dépôts configurés : provenance non vérifiable",
+        "not in the configured repositories: origin cannot be verified",
+    ),
+    ("bases jamais synchronisées", "databases never synchronised"),
+    ("bases synchronisées {}", "databases synchronised {}"),
+    ("il y a {} min", "{} min ago"),
+    ("il y a {} h", "{} h ago"),
+    ("il y a {} j", "{} d ago"),
+    ("synchronisée {}", "synchronised {}"),
+    (
+        "… et {} autre : précisez la recherche",
+        "… and {} more: refine the search",
+    ),
+    (
+        "… et {} autres : précisez la recherche",
+        "… and {} more: refine the search",
+    ),
+    ("{} paquet", "{} package"),
+    ("{} paquets", "{} packages"),
 ];
 
 #[cfg(test)]

@@ -37,10 +37,22 @@ impl Registre {
         Self::default()
     }
 
-    /// Back-ends réels de la machine. Aucun pour l'instant : pacman,
-    /// Flatpak et AppImage s'y ajoutent ticket après ticket.
+    /// Back-ends réels de la machine (pacman ; Flatpak et AppImage
+    /// suivent).
     pub fn systeme() -> Self {
-        Self::vide()
+        let mut r = Self::vide();
+        if let Some(p) = crate::pacman::PacmanBackend::detecter() {
+            r.ajouter(Arc::new(p)).expect("registre vide");
+        }
+        r
+    }
+
+    /// La démonstration seule : essais indépendants de la machine.
+    pub fn demo_seule() -> Self {
+        let mut r = Self::vide();
+        r.ajouter(Arc::new(crate::fixture::FixtureBackend::nouveau()))
+            .expect("registre vide");
+        r
     }
 
     /// Back-ends réels plus la démonstration (`--demo`).
@@ -146,14 +158,18 @@ mod tests {
 
     #[test]
     fn systeme_sans_demo() {
-        let r = Registre::systeme();
-        assert!(!r.contient_demo());
-        assert!(r.texte_diagnostics().contains("Aucun back-end disponible."));
+        assert!(!Registre::systeme().contient_demo());
+        assert!(Registre::avec_demo().contient_demo());
+        assert!(
+            Registre::vide()
+                .texte_diagnostics()
+                .contains("Aucun back-end disponible.")
+        );
     }
 
     #[test]
     fn demo_dite_dans_les_diagnostics() {
-        let r = Registre::avec_demo();
+        let r = Registre::demo_seule();
         assert!(r.contient_demo());
         let diags = r.diagnostics();
         assert_eq!(diags.len(), 1);
@@ -165,7 +181,7 @@ mod tests {
 
     #[test]
     fn double_inscription_refusee() {
-        let mut r = Registre::avec_demo();
+        let mut r = Registre::demo_seule();
         let e = r
             .ajouter(Arc::new(crate::fixture::FixtureBackend::nouveau()))
             .unwrap_err();

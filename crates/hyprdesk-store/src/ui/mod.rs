@@ -12,6 +12,7 @@ pub mod instance;
 pub mod style;
 mod vues;
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -21,7 +22,7 @@ use hyprdesk_store::config::Config;
 use hyprdesk_store::detection::Detection;
 use hyprdesk_store::diagnostics::Rapport;
 use hyprdesk_store::langue::t;
-use hyprdesk_store::modele::{InstalledInstance, PackageCandidate, Source, UpdateCandidate};
+use hyprdesk_store::modele::{PackageCandidate, Source, UpdateCandidate};
 use hyprdesk_store::{BackendId, Registre};
 use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
@@ -209,18 +210,16 @@ pub struct Carte {
     pub etat: EtatCarte,
     /// Paquet sans application (bibliothèque) : tableau des paquets seul.
     pub technique: bool,
+    /// Nom, résumé et identifiant pliés (recherche sans casse ni accents).
+    plie: String,
 }
 
 impl Carte {
-    fn depuis(
-        c: &PackageCandidate,
-        installes: &[InstalledInstance],
-        maj: &[UpdateCandidate],
-    ) -> Self {
+    fn depuis(c: &PackageCandidate, installes: &HashSet<String>, maj: &HashSet<String>) -> Self {
         let cle = c.package.cle();
-        let etat = if maj.iter().any(|u| u.package.cle() == cle) {
+        let etat = if maj.contains(&cle) {
             EtatCarte::MiseAJour
-        } else if installes.iter().any(|i| i.package.cle() == cle) {
+        } else if installes.contains(&cle) {
             EtatCarte::Installee
         } else {
             EtatCarte::Disponible
@@ -237,17 +236,18 @@ impl Carte {
             icone: None,
             etat,
             technique: c.metadata.categories.is_empty(),
+            plie: plier(&format!(
+                "{} {} {}",
+                c.metadata.name, c.metadata.summary, c.package.native_id
+            )),
         }
     }
 
     /// Correspond à une recherche (sans casse ni accents).
     pub fn correspond(&self, q: &str) -> bool {
-        let q = plier(q);
-        q.split_whitespace().all(|mot| {
-            [&self.nom, &self.resume, &self.id_natif]
-                .iter()
-                .any(|c| plier(c).contains(mot))
-        })
+        plier(q)
+            .split_whitespace()
+            .all(|mot| self.plie.contains(mot))
     }
 }
 
@@ -306,28 +306,32 @@ fn lire(registre: &Registre, chemins: &Chemins) -> Donnees {
             Vec::new()
         });
         let maj = b.updates().unwrap_or_default();
+        let cles_installes: HashSet<String> = installes.iter().map(|i| i.package.cle()).collect();
+        let cles_maj: HashSet<String> = maj.iter().map(|u| u.package.cle()).collect();
         match b.search(&hyprdesk_store::backend::SearchQuery::texte("")) {
             Ok(cands) => d.cartes.extend(cands.iter().map(|c| {
-                let mut carte = Carte::depuis(c, &installes, &maj);
+                let mut carte = Carte::depuis(c, &cles_installes, &cles_maj);
                 carte.icone = c.metadata.icon.as_deref().and_then(|n| icones.resoudre(n));
                 carte
             })),
             Err(e) => d.erreurs.push((id, e.to_string())),
         }
-        let noms: Vec<(String, String)> = d
+        let noms: HashMap<&str, &str> = d
             .cartes
             .iter()
-            .map(|c| (c.cle.clone(), c.nom.clone()))
+            .map(|c| (c.cle.as_str(), c.nom.as_str()))
             .collect();
-        d.mises_a_jour.extend(maj.into_iter().map(|u| {
-            let k = u.package.cle();
-            let nom = noms
-                .iter()
-                .find(|(c, _)| *c == k)
-                .map(|(_, n)| n.clone())
-                .unwrap_or_else(|| u.package.native_id.clone());
-            (u, nom)
-        }));
+        let maj: Vec<(UpdateCandidate, String)> = maj
+            .into_iter()
+            .map(|u| {
+                let nom = noms
+                    .get(u.package.cle().as_str())
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| u.package.native_id.clone());
+                (u, nom)
+            })
+            .collect();
+        d.mises_a_jour.extend(maj);
         if let Ok(s) = b.sources() {
             d.sources.extend(s);
         }
@@ -660,7 +664,7 @@ mod tests {
 
     #[test]
     fn recherche_sans_casse_ni_accents() {
-        let r = Registre::avec_demo();
+        let r = Registre::demo_seule();
         let c = Chemins::sous(tempfile::tempdir().unwrap().path());
         let d = lire(&r, &c);
         let editeur = d

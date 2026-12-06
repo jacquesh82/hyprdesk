@@ -189,6 +189,12 @@ pub struct PackageDetails {
     /// Identifiants AppStream fournis par ce paquet (il peut en livrer
     /// plusieurs).
     pub appstream_ids: Vec<String>,
+    /// Paquets avec lesquels il ne peut pas coexister.
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+    /// Fichiers livrés, quand le gestionnaire les connaît (paquet installé).
+    #[serde(default)]
+    pub files: Option<Vec<String>>,
 }
 
 /// État réel d'une installation, relu chez le back-end.
@@ -259,6 +265,10 @@ pub struct Source {
     pub uri: Option<String>,
     pub enabled: bool,
     pub trust: PolitiqueConfiance,
+    /// Dernière synchronisation de la base locale (secondes Unix), si le
+    /// back-end la connaît.
+    #[serde(default)]
+    pub synchronise: Option<u64>,
 }
 
 /// Retire `utilisateur:motdepasse@` d'une URI avant de l'afficher ou de la

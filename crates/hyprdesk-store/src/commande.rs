@@ -36,10 +36,34 @@ pub fn trouver_dans(nom: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
         })
 }
 
+/// Dossiers système où chercher les outils d'un gestionnaire : jamais le
+/// `PATH` de l'utilisateur (un `~/.local/bin/pacman` ne passe pas).
+pub const DOSSIERS_SYSTEME: &str = "/usr/bin:/usr/sbin:/bin:/sbin:/usr/local/bin:/usr/local/sbin";
+
+/// Chemin d'un exécutable des dossiers système.
+pub fn trouver_systeme(nom: &str) -> Option<PathBuf> {
+    trouver_dans(nom, std::ffi::OsStr::new(DOSSIERS_SYSTEME))
+}
+
 /// Lance `programme args…`, attend au plus `delai`. Au-delà, le processus
 /// (une lecture) est arrêté et l'appel échoue.
 pub fn executer(programme: &Path, args: &[&str], delai: Duration) -> Result<Sortie, String> {
-    let mut enfant = Command::new(programme)
+    lancer(programme, args, delai, false)
+}
+
+/// Comme [`executer`], dans un environnement réduit : `PATH` des dossiers
+/// système et `LC_ALL=C`, rien d'autre (ni `HOME`, ni variables de
+/// l'utilisateur). Pour les gestionnaires de paquets du système.
+pub fn executer_isole(programme: &Path, args: &[&str], delai: Duration) -> Result<Sortie, String> {
+    lancer(programme, args, delai, true)
+}
+
+fn lancer(programme: &Path, args: &[&str], delai: Duration, isole: bool) -> Result<Sortie, String> {
+    let mut c = Command::new(programme);
+    if isole {
+        c.env_clear().env("PATH", DOSSIERS_SYSTEME);
+    }
+    let mut enfant = c
         .args(args)
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
@@ -110,6 +134,23 @@ mod tests {
         assert_eq!(s.stderr, "e\n");
         assert_eq!(s.code, Some(3));
         assert!(!s.ok());
+    }
+
+    #[test]
+    fn environnement_reduit() {
+        let sh = trouver_systeme("sh").expect("sh");
+        // SAFETY : test seul à lire cette variable.
+        unsafe { std::env::set_var("HYPRSTORE_ESSAI_ENV", "fuite") };
+        let s = executer_isole(
+            &sh,
+            &[
+                "-c",
+                "echo \"$LC_ALL|$PATH|${HYPRSTORE_ESSAI_ENV:-}|${HOME:-}\"",
+            ],
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(s.stdout, format!("C|{DOSSIERS_SYSTEME}||\n"));
     }
 
     #[test]

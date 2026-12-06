@@ -147,6 +147,16 @@ impl Rapport {
                     String::new()
                 }
             ));
+            // Fraîcheur des bases, verrou, panne : ce que dit la sonde.
+            match &b.status {
+                Ok(st) if !st.demo => {
+                    if let Some(d) = &st.detail {
+                        ligne(format!("    {d}"));
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => ligne(format!("    {} ({e})", t("indisponible"))),
+            }
             ligne(format!(
                 "    {}",
                 tf("capacités : {}", &[&b.capabilities.texte()])
@@ -211,7 +221,7 @@ mod tests {
     fn rapport_complet_et_demo_signalee() {
         let d = tempfile::tempdir().unwrap();
         let ch = Chemins::sous(d.path());
-        let r = Rapport::rassembler(&ch, &Registre::avec_demo());
+        let r = Rapport::rassembler(&ch, &Registre::demo_seule());
         let txt = r.texte();
         for attendu in [
             "Système",
@@ -237,7 +247,7 @@ mod tests {
         let ch = Chemins::sous(d.path());
         std::fs::create_dir_all(&ch.config).unwrap();
         std::fs::write(ch.fichier_config(), "[[[").unwrap();
-        let txt = Rapport::rassembler(&ch, &Registre::systeme()).texte();
+        let txt = Rapport::rassembler(&ch, &Registre::vide()).texte();
         assert!(txt.contains("Configuration ignorée"), "{txt}");
         assert!(txt.contains("Aucun back-end disponible."));
     }

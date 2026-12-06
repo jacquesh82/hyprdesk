@@ -17,6 +17,8 @@ const MARGE: f32 = 24.0;
 /// Hauteur estimée de l'en-tête de page, au-dessus d'une grille.
 const ENTETE: f32 = 150.0;
 const RACCOURCI: &str = "Ctrl+K";
+/// Paquets montrés au plus dans les résultats d'une recherche.
+const MAX_LIGNES: usize = 200;
 
 fn gras() -> Font {
     Font {
@@ -134,10 +136,14 @@ fn bandeau(app: &App) -> El<'_> {
         .unwrap_or_default();
     let etat = match &app.donnees {
         None => t("Chargement…").to_string(),
-        Some(x) => nombre(
-            x.applications().count(),
-            t("{} application"),
-            t("{} applications"),
+        Some(x) => format!(
+            "{} · {}",
+            nombre(
+                x.applications().count(),
+                t("{} application"),
+                t("{} applications"),
+            ),
+            nombre(x.cartes.len(), t("{} paquet"), t("{} paquets")),
         ),
     };
     let droite: El<'_> = if app.demo() {
@@ -307,6 +313,15 @@ fn icone<'a>(app: &App, c: &Carte, taille: f32) -> El<'a> {
             })
             .into()
         }
+    }
+}
+
+/// Nom d'un paquet dans un tableau ; l'identifiant seulement s'il diffère.
+fn nom_paquet(c: &Carte) -> String {
+    if c.nom == c.id_natif {
+        c.nom.clone()
+    } else {
+        format!("{} ({})", c.nom, c.id_natif)
     }
 }
 
@@ -740,7 +755,7 @@ fn paquets(app: &App) -> El<'_> {
                 col = col.push(ligne(
                     app,
                     vec![
-                        cellule(format!("{} ({})", c.nom, c.id_natif), None),
+                        cellule(nom_paquet(c), None),
                         cellule(c.version.as_str(), Some(d.discret)),
                         cellule(
                             format!("{} · {}", c.backend.nom(), c.source),
@@ -790,10 +805,16 @@ fn sources(app: &App) -> El<'_> {
                         cellule(s.backend.nom(), Some(d.discret)),
                         cellule(confiance, Some(d.discret)),
                         cellule(
-                            if s.enabled {
-                                t("activée")
-                            } else {
-                                t("désactivée")
+                            match (s.enabled, s.synchronise) {
+                                (false, _) => t("désactivée").to_string(),
+                                (true, Some(quand)) => tf(
+                                    "synchronisée {}",
+                                    &[&hyprdesk_store::pacman::anciennete(
+                                        quand,
+                                        hyprdesk_store::maintenant(),
+                                    )],
+                                ),
+                                (true, None) => t("activée").to_string(),
                             },
                             None,
                         ),
@@ -916,67 +937,85 @@ fn diagnostics(app: &App) -> El<'_> {
 fn recherche(app: &App) -> El<'_> {
     let q = app.recherche.trim();
     let titre = tf("Résultats pour « {} »", &[&q]);
-    let corps: El<'_> =
-        match &app.donnees {
-            None => squelettes(app, 6),
-            Some(x) => {
-                let apps: Vec<&Carte> = x.applications().filter(|c| c.correspond(q)).collect();
-                let paquets: Vec<&Carte> = x
-                    .cartes
-                    .iter()
-                    .filter(|c| c.technique && c.correspond(q))
-                    .collect();
-                if apps.is_empty() && paquets.is_empty() {
-                    column![
-                        rien(
-                            app,
-                            t("Aucun résultat"),
-                            t("Modifiez la recherche ou effacez-la pour tout revoir."),
-                        ),
-                        container(
-                            button(text(t("Effacer la recherche")).size(13))
-                                .padding([6, 14])
-                                .style(app.design.puce(false))
-                                .on_press(Message::Effacer),
-                        )
-                        .center_x(Fill),
-                    ]
-                    .into()
-                } else {
-                    let mut col = column![
-                        text(format!(
-                            "{}, {}",
-                            nombre(apps.len(), t("{} application"), t("{} applications")),
-                            nombre(paquets.len(), t("{} autre paquet"), t("{} autres paquets"))
-                        ))
-                        .size(13)
-                        .color(app.design.discret)
-                    ]
-                    .spacing(14);
-                    if !apps.is_empty() {
-                        col = col.push(grille_cartes(app, apps, ENTETE));
-                    }
-                    if !paquets.is_empty() {
-                        col = col.push(text(t("Paquets")).size(16).font(gras())).push(
-                            tableau_entete(app, [t("Nom"), t("Version"), t("Source"), t("État")]),
-                        );
-                        for c in paquets {
-                            col = col.push(ligne(
-                                app,
-                                vec![
-                                    cellule(format!("{} ({})", c.nom, c.id_natif), None),
-                                    cellule(c.version.as_str(), Some(app.design.discret)),
-                                    cellule(c.backend.nom(), Some(app.design.discret)),
-                                    cellule(c.etat.nom(), None),
-                                ],
-                                false,
-                            ));
-                        }
-                    }
-                    col.into()
+    let corps: El<'_> = match &app.donnees {
+        None => squelettes(app, 6),
+        Some(x) => {
+            let apps: Vec<&Carte> = x.applications().filter(|c| c.correspond(q)).collect();
+            let paquets: Vec<&Carte> = x
+                .cartes
+                .iter()
+                .filter(|c| c.technique && c.correspond(q))
+                .collect();
+            if apps.is_empty() && paquets.is_empty() {
+                column![
+                    rien(
+                        app,
+                        t("Aucun résultat"),
+                        t("Modifiez la recherche ou effacez-la pour tout revoir."),
+                    ),
+                    container(
+                        button(text(t("Effacer la recherche")).size(13))
+                            .padding([6, 14])
+                            .style(app.design.puce(false))
+                            .on_press(Message::Effacer),
+                    )
+                    .center_x(Fill),
+                ]
+                .into()
+            } else {
+                let mut col = column![
+                    text(format!(
+                        "{}, {}",
+                        nombre(apps.len(), t("{} application"), t("{} applications")),
+                        nombre(paquets.len(), t("{} autre paquet"), t("{} autres paquets"))
+                    ))
+                    .size(13)
+                    .color(app.design.discret)
+                ]
+                .spacing(14);
+                if !apps.is_empty() {
+                    col = col.push(grille_cartes(app, apps, ENTETE));
                 }
+                if !paquets.is_empty() {
+                    col = col.push(text(t("Paquets")).size(16).font(gras()));
+                    // Le tableau dans sa propre colonne : lignes serrées.
+                    let mut tab = column![tableau_entete(
+                        app,
+                        [t("Nom"), t("Version"), t("Source"), t("État")]
+                    )];
+                    let reste = paquets.len().saturating_sub(MAX_LIGNES);
+                    for c in paquets.into_iter().take(MAX_LIGNES) {
+                        tab = tab.push(ligne(
+                            app,
+                            vec![
+                                cellule(nom_paquet(c), None),
+                                cellule(c.version.as_str(), Some(app.design.discret)),
+                                cellule(
+                                    format!("{} · {}", c.backend.nom(), c.source),
+                                    Some(app.design.discret),
+                                ),
+                                cellule(c.etat.nom(), None),
+                            ],
+                            false,
+                        ));
+                    }
+                    col = col.push(tab);
+                    if reste > 0 {
+                        col = col.push(
+                            text(nombre(
+                                reste,
+                                t("… et {} autre : précisez la recherche"),
+                                t("… et {} autres : précisez la recherche"),
+                            ))
+                            .size(13)
+                            .color(app.design.discret),
+                        );
+                    }
+                }
+                col.into()
             }
-        };
+        }
+    };
     let mut col = column![text(titre).size(28).font(gras()),].spacing(18);
     if let Some(a) = avis(app) {
         col = col.push(a);
