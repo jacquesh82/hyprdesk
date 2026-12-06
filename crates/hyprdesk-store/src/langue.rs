@@ -171,6 +171,75 @@ pub(crate) const EN: &[(&str, &str)] = &[
     ("Suppression", "Removing"),
     ("Configuration", "Configuring"),
     ("Finalisation", "Finalizing"),
+    // Unités.
+    ("o", "B"),
+    ("Kio", "KiB"),
+    ("Mio", "MiB"),
+    ("Gio", "GiB"),
+    // Détection et diagnostics.
+    (
+        "pacman introuvable dans le PATH",
+        "pacman not found in PATH",
+    ),
+    ("dépôts : {}", "repositories: {}"),
+    (
+        "pacman-conf introuvable : dépôts illisibles",
+        "pacman-conf not found: repositories unreadable",
+    ),
+    (
+        "base verrouillée par une autre transaction",
+        "database locked by another transaction",
+    ),
+    (
+        "flatpak introuvable dans le PATH",
+        "flatpak not found in PATH",
+    ),
+    ("aucun dépôt configuré", "no repository configured"),
+    ("dossier géré : {}", "managed folder: {}"),
+    ("Système", "System"),
+    ("os-release illisible", "os-release unreadable"),
+    ("système immuable ({})", "immutable system ({})"),
+    ("système modifiable", "mutable system"),
+    (
+        "élévation : pkexec et {} (paquets)",
+        "elevation: pkexec and {} (packages)",
+    ),
+    (
+        "élévation : {} sans la famille « packages » : installation système indisponible",
+        "elevation: {} without the “packages” family: system installs unavailable",
+    ),
+    (
+        "élévation : hyprdesk-helper absent : installation système indisponible",
+        "elevation: hyprdesk-helper missing: system installs unavailable",
+    ),
+    (
+        "élévation : pkexec absent : installation système indisponible",
+        "elevation: pkexec missing: system installs unavailable",
+    ),
+    ("Outils détectés", "Detected tools"),
+    ("absent", "missing"),
+    ("outils : {}", "tools: {}"),
+    ("capacités possibles : {}", "possible capabilities: {}"),
+    ("Back-ends actifs", "Active back-ends"),
+    ("Caches", "Caches"),
+    (
+        "catalogue : {} applications, {} sources, {}",
+        "catalogue: {} applications, {} sources, {}",
+    ),
+    ("recherche plein texte (FTS5)", "full-text search (FTS5)"),
+    ("recherche simple (FTS5 absent)", "simple search (no FTS5)"),
+    ("catalogue illisible : {}", "catalogue unreadable: {}"),
+    (
+        "base illisible mise de côté : {}",
+        "unreadable database set aside: {}",
+    ),
+    ("Historique", "History"),
+    ("{} opérations", "{} operations"),
+    ("historique illisible : {}", "history unreadable: {}"),
+    (
+        "Configuration ignorée (valeurs par défaut) : {}",
+        "Configuration ignored (defaults used): {}",
+    ),
 ];
 
 #[cfg(test)]
@@ -209,5 +278,61 @@ mod tests {
                 "trous différents : {fr}"
             );
         }
+    }
+
+    /// Chaque `t("…")` et `tf("…", …)` de la crate a son entrée anglaise.
+    #[test]
+    fn tous_les_textes_ont_leur_anglais() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut manquants = Vec::new();
+        let mut vus = 0;
+        let mut fichiers: Vec<_> = std::fs::read_dir(&src)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        while let Some(f) = fichiers.pop() {
+            if f.is_dir() {
+                fichiers.extend(std::fs::read_dir(&f).unwrap().flatten().map(|e| e.path()));
+                continue;
+            }
+            let tout = std::fs::read_to_string(&f).unwrap();
+            let code = tout.split("#[cfg(test)]").next().unwrap();
+            for appel in ["t(", "tf("] {
+                for (i, _) in code.match_indices(appel) {
+                    let avant = code[..i].chars().next_back();
+                    if avant.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') {
+                        continue;
+                    }
+                    let reste = code[i + appel.len()..].trim_start();
+                    let Some(reste) = reste.strip_prefix('"') else {
+                        continue;
+                    };
+                    let mut lit = String::new();
+                    let mut it = reste.chars();
+                    while let Some(c) = it.next() {
+                        match c {
+                            '"' => break,
+                            '\\' => {
+                                if let Some(n) = it.next() {
+                                    lit.push(n);
+                                }
+                            }
+                            c => lit.push(c),
+                        }
+                    }
+                    vus += 1;
+                    if !EN.iter().any(|(fr, _)| *fr == lit) {
+                        manquants.push(format!("{} : {lit}", f.display()));
+                    }
+                }
+            }
+        }
+        assert!(vus > 60, "lecture des sources : {vus} textes seulement");
+        assert!(
+            manquants.is_empty(),
+            "sans anglais :\n{}",
+            manquants.join("\n")
+        );
     }
 }

@@ -158,17 +158,17 @@ impl BackendError {
 
 /// Taille lisible (octets, Kio, Mio, Gio).
 pub fn taille(octets: u64) -> String {
-    const U: [&str; 4] = ["o", "Kio", "Mio", "Gio"];
+    let u = [t("o"), t("Kio"), t("Mio"), t("Gio")];
     let mut v = octets as f64;
     let mut i = 0;
-    while v >= 1024.0 && i + 1 < U.len() {
+    while v >= 1024.0 && i + 1 < u.len() {
         v /= 1024.0;
         i += 1;
     }
     if i == 0 {
-        format!("{octets} {}", U[0])
+        format!("{octets} {}", u[0])
     } else {
-        format!("{v:.1} {}", U[i])
+        format!("{v:.1} {}", u[i])
     }
 }
 

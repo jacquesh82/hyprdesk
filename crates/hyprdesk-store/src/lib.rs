@@ -11,6 +11,10 @@
 //! - [`operation`] : plans, consentement, machine à états (§8.1), événements ;
 //! - [`backend`] : le contrat [`Backend`] (§7.2, en synchrone) ;
 //! - [`registre`] : back-ends présents et diagnostics ;
+//! - [`chemins`], [`config`] : dossiers XDG et `config.toml` ;
+//! - [`stockage`] : catalogue (cache) et historique, deux bases SQLite ;
+//! - [`detection`], [`commande`] : la machine, lue sans rien modifier ;
+//! - [`diagnostics`] : le rapport de la page Diagnostics ;
 //! - [`fixture`] : back-end de démonstration, réservé aux tests et à `--demo`.
 //!
 //! Conception : `design-plans/hyprstore/CONCEPTION.md` du dépôt hyprdesk ;
@@ -18,12 +22,18 @@
 
 pub mod backend;
 pub mod capacites;
+pub mod chemins;
+pub mod commande;
+pub mod config;
+pub mod detection;
+pub mod diagnostics;
 pub mod erreur;
 pub mod fixture;
 pub mod langue;
 pub mod modele;
 pub mod operation;
 pub mod registre;
+pub mod stockage;
 
 pub use backend::Backend;
 pub use capacites::{Capabilities, Capability};
