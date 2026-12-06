@@ -2020,12 +2020,21 @@ impl App {
         } else if entry.kind == Kind::Special {
             self.quicklook(id, browser)
         } else {
-            external(
-                id,
-                "xdg-open".into(),
-                vec![entry.path.into_os_string()],
-                None,
-            )
+            // L'application par défaut d'après le type que donne le nom
+            // (shared-mime-info), comme « Ouvrir avec » : `xdg-open` hors
+            // bureau connu lit le contenu par `file`, et un .blend compressé
+            // y devient application/zstd, confié au gestionnaire d'archives.
+            // Catalogue pas encore lu ou type sans application : `xdg-open`.
+            let apps = self.apps.clone();
+            match default_app(&apps, &entry.path) {
+                Some(app) => self.launch_app(id, app, &[entry.path]),
+                None => external(
+                    id,
+                    "xdg-open".into(),
+                    vec![entry.path.into_os_string()],
+                    None,
+                ),
+            }
         }
     }
 
@@ -4406,6 +4415,18 @@ fn persist(
         },
         move |result| Message::Feedback(id, result),
     )
+}
+
+/// L'application qui ouvre `path` au double clic : la première pour son
+/// type (mimeapps.list, puis les applications qui le déclarent), hors
+/// HyprFiles lui-même.
+pub fn default_app<'a>(
+    apps: &'a crate::apps::Catalog,
+    path: &Path,
+) -> Option<&'a crate::apps::DesktopApp> {
+    apps.for_mime(&crate::apps::mime_of(path, false))
+        .into_iter()
+        .find(|app| app.id != crate::desktop::APP_ID)
 }
 
 fn external(

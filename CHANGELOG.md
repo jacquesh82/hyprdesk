@@ -108,6 +108,12 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprFiles: a double-clicked file opens in its own application** — a
+  compressed `.blend` opened a file manager instead of Blender: `xdg-open`
+  does not know hyprdesk, so it guesses the type from the content with
+  `file`, which sees `application/zstd`. HyprFiles now picks the default
+  application itself, from the type given by the name (as “Open with”
+  does), and keeps `xdg-open` as a fallback (MLG-565).
 - **HyprFiles: clicking a tag is instant** — a tag in the sidebar used to
   walk the whole home folder (capped at 500,000 entries, so it could also
   miss files). Tagged files are now kept in a register in `tags.sqlite`,

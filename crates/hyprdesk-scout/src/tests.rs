@@ -1332,6 +1332,46 @@ fn open_with_order_follows_mimeapps_then_declared_types() {
 }
 
 #[test]
+fn double_click_opens_the_default_app_of_the_name_not_the_content() {
+    // Base de types du poste sans .blend : rien à vérifier ici.
+    if hyprdesk_files::icons::mime_type(Path::new("scene.blend")) != Some("application/x-blender") {
+        return;
+    }
+    let catalog = crate::apps::Catalog::with(
+        vec![
+            desktop_app(
+                "blender",
+                "Blender",
+                "blender %f",
+                &["application/x-blender"],
+            ),
+            desktop_app("archives", "Archives", "archives %U", &["application/zstd"]),
+            desktop_app(
+                crate::desktop::APP_ID,
+                "HyprFiles",
+                "hyprfiles %U",
+                &["text/plain"],
+            ),
+            desktop_app("editor", "Editor", "editor %F", &["text/plain"]),
+        ],
+        &[
+            "[Default Applications]\ntext/plain=io.github.jacquesh82.HyprFiles.desktop;editor.desktop\n",
+        ],
+    );
+    // Un .blend compressé commence par l'en-tête zstd : `file` y voit
+    // application/zstd, le nom dit application/x-blender.
+    let dir = tempfile::tempdir().unwrap();
+    let scene = dir.path().join("scene.blend");
+    std::fs::write(&scene, [0x28, 0xb5, 0x2f, 0xfd, 0, 0, 0, 0]).unwrap();
+    let id = |path: &Path| crate::app::default_app(&catalog, path).map(|a| a.id.clone());
+    assert_eq!(id(&scene).as_deref(), Some("blender"));
+    // HyprFiles ne s'ouvre pas lui-même un fichier.
+    assert_eq!(id(&dir.path().join("notes.txt")).as_deref(), Some("editor"));
+    // Type sans application : repli sur xdg-open.
+    assert_eq!(id(&dir.path().join("inconnu.zzqq")), None);
+}
+
+#[test]
 fn set_default_rewrites_only_the_wanted_lines() {
     let before = "[Added Associations]\ntext/plain=vim.desktop;code.desktop;\n\n[Default Applications]\ntext/html=brave.desktop\n";
     let after = crate::apps::with_default(before, &["text/plain".into()], "code");
