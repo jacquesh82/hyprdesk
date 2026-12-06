@@ -1842,21 +1842,50 @@ impl<'a> Ui<'a> {
         }
     }
 
+    fn framed(self, handle: &widget::image::Handle, edge: f32) -> El<'a> {
+        self.panel(
+            widget::image(handle.clone())
+                .width(edge)
+                .height(edge)
+                .content_fit(ContentFit::Contain),
+            self.design.background,
+            6.,
+        )
+        .width(edge)
+        .height(edge)
+        .clip(true)
+        .into()
+    }
+
+    /// La vignette de Get Info : l'aperçu de l'élément courant s'il est là
+    /// (celui du Coup d'œil, chargé quelle que soit la vue), sinon celle de
+    /// la grille, que seules les vues Icônes et Galerie produisent.
+    fn inspector_art(self, tab: &'a Tab, entry: &Entry, edge: f32) -> El<'a> {
+        let image = match &tab.preview {
+            Some((path, Ok(preview))) if *path == entry.path => match preview {
+                Preview::Image { handle, .. } | Preview::Document { handle, .. } => Some(handle),
+                Preview::Web {
+                    image: Some((handle, _)),
+                    ..
+                }
+                | Preview::Media {
+                    image: Some((handle, _)),
+                    ..
+                } => Some(handle),
+                _ => None,
+            },
+            _ => None,
+        };
+        match image {
+            Some(handle) => self.framed(handle, edge),
+            None => self.thumbnail(entry, Mode::Icons, edge),
+        }
+    }
+
     fn thumbnail(self, entry: &Entry, mode: Mode, edge: f32) -> El<'a> {
         let key = preview::Key::new(entry, thumb_edge(mode, self.app.settings.icon_size));
         if let Some(handle) = self.app.thumbnails.get(&key) {
-            self.panel(
-                widget::image(handle.clone())
-                    .width(edge)
-                    .height(edge)
-                    .content_fit(ContentFit::Contain),
-                self.design.background,
-                6.,
-            )
-            .width(edge)
-            .height(edge)
-            .clip(true)
-            .into()
+            self.framed(handle, edge)
         } else {
             let art = self.file_icon(Some(entry), edge);
             if entry.link {
@@ -1960,7 +1989,7 @@ impl<'a> Ui<'a> {
         } else if let Some(entry) = slot.current() {
             if !full {
                 fields = fields.push(
-                    container(self.thumbnail(entry, Mode::Icons, 64.))
+                    container(self.inspector_art(tab, entry, 64.))
                         .center_x(Fill)
                         .padding([5, 0]),
                 );

@@ -108,6 +108,11 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprFiles: the Get Info thumbnail shows in every view** — it only read
+  the grid's thumbnails, made in Icons and Gallery views for visible items:
+  in List view it stayed an icon, in Icons view it came late. Get Info now
+  uses the current item's preview (the one Quick Look shows, loaded as soon
+  as the panel is open) and falls back on the grid thumbnail (MLG-566).
 - **HyprFiles: a double-clicked file opens in its own application** — a
   compressed `.blend` opened a file manager instead of Blender: `xdg-open`
   does not know hyprdesk, so it guesses the type from the content with
