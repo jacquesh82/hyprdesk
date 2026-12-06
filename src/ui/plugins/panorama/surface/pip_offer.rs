@@ -36,8 +36,10 @@ impl App {
     /// Relevé des fenêtres (le même que la capture) : propose les
     /// incrustations non reconnues, retire les cartes devenues sans objet.
     pub(super) fn panorama_pip_offers(&mut self, clients: &serde_json::Value) -> Task<Msg> {
-        let c = self.panorama_cfg();
+        let mut c = self.panorama_cfg();
         self.panorama.capture_watch.learn(&c.pip_titles);
+        // Rien n'est relocalisé dans le lecteur : rien à proposer non plus.
+        c.pip_offer &= crate::panorama::capture::relocate(&self.cfg);
         let list = clients.as_array().cloned().unwrap_or_default();
         let mut tasks = Vec::new();
         // Carte sans objet : fenêtre fermée, reconnue, ou propositions coupées.

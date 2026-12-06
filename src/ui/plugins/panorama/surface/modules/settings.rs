@@ -246,6 +246,8 @@ impl App {
     fn panorama_module_read(&mut self, module: &str) -> Task<Msg> {
         match module {
             "meteo" => self.panorama_meteo_refresh(),
+            // Flux changés : `panorama_news_tick` voit la différence.
+            "news" => self.panorama_news_tick(),
             _ => Task::none(),
         }
     }

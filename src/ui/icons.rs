@@ -377,6 +377,10 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "x-office-calendar" | "calendar" => {
             r#"<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>"#
         }
+        // Actualités : un journal plié, sa colonne de titres et sa photo.
+        "hyprdesk-news" | "application-rss+xml" => {
+            r#"<path d="M5 5h12v13a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1z"/><path d="M17 9h2a1 1 0 0 1 1 1v8a2 2 0 0 1-4 0"/><path d="M8 9h5M8 13h5M8 16h3"/>"#
+        }
         // Notes : un crayon.
         "accessories-text-editor" | "document-edit" => {
             r#"<path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M14 8l3 3"/>"#

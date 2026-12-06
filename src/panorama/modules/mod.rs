@@ -5,11 +5,12 @@
 //!
 //! Options des modules : `plugin_options.panorama`, clés `<module>.<option>`
 //! (`hue.hidden`, `notes.command`, `notes.monitor`, `meteo.city`,
-//! `streamdeck.keys`). Celles que la zone de configuration du Panorama montre
+//! `news.feeds`, `streamdeck.keys`). Celles que la zone de configuration du Panorama montre
 //! sont déclarées dans `settings`.
 
 pub mod hue;
 pub mod meteo;
+pub mod news;
 pub mod notes;
 pub mod settings;
 pub mod streamdeck;
@@ -27,6 +28,7 @@ pub const CATALOGUE: &[(&str, &str, &str)] = &[
     ("hue", "Lumières", "lightbulb"),
     ("voice", "LYRA vocale", "audio-input-microphone"),
     ("meteo", "Météo", "weather-clear"),
+    ("news", "Actualités", "hyprdesk-news"),
     ("media", "Musique", "audio-volume-high"),
     ("playlist", "Plateformes vidéo", "video-display"),
     ("clock", "Horloge", "preferences-system-time"),

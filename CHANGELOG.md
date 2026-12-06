@@ -10,6 +10,20 @@ and this project adheres to
 
 ### Added
 
+- **News in the Panorama's central zone** — the video player of the
+  Panorama gets a second page, News: swipe it sideways or tap the dots
+  under it. It lists the latest headlines of RSS or Atom feeds, newest
+  first, re-read every ten minutes; tapping one opens the article in the
+  browser. A video that comes in takes the whole zone back. Feeds are set
+  in Settings → Plugins → Modules → News (each one is read before it is
+  added; Le Monde and franceinfo by default), or by a long press on the
+  tile. News is also a module of the strip, of the side zone and of free
+  compositions (MLG-558).
+- **« Don't relocate a PiP or fullscreen video here »** — a checkbox in the
+  Panorama's video player (and in Settings → Plugins → Modules → Video
+  zone): checked, a browser video switched to Picture-in-Picture or
+  fullscreen stays in the browser instead of moving into the player, and
+  unrecognised PiP windows are no longer offered (MLG-557).
 - **HyprPerf, the system monitor of hyprdesk** — a new standalone binary,
   `hyprdesk-perfmon` (link `hyprperf`, launcher entry), next to HyprFiles
   and HyprTerm. Performance shows CPU (total, per core, speed,

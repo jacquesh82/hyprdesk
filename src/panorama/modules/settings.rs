@@ -66,6 +66,14 @@ pub fn of(module: &str) -> &'static [Setting] {
             },
             verify: Some(super::meteo::check_city),
         }],
+        "news" => &[Setting {
+            key: super::news::FEEDS,
+            label: "Flux RSS ou Atom (adresses séparées par des espaces)",
+            kind: Kind::Text {
+                placeholder: "https://www.lemonde.fr/rss/une.xml",
+            },
+            verify: Some(super::news::check),
+        }],
         "notes" => &[
             Setting {
                 key: "command",

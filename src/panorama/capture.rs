@@ -6,6 +6,14 @@ use std::collections::{HashMap, HashSet};
 
 pub const TAG: &str = "hyprdesk-captured-video";
 
+/// Les vidéos PiP et plein écran des navigateurs viennent-elles se placer
+/// dans le lecteur du Panorama ? Option `video.relocate` du Panorama
+/// (active par défaut ; `off` : case « Ne pas relocaliser… » cochée, la
+/// vidéo reste dans son navigateur).
+pub fn relocate(cfg: &crate::config::Config) -> bool {
+    super::modules::option(cfg, "video", "relocate") != "off"
+}
+
 /// Rectangle de repli (x, y, largeur, hauteur), partagé entre fils.
 type SharedRect = std::sync::Arc<std::sync::Mutex<Option<(i32, i32, i32, i32)>>>;
 

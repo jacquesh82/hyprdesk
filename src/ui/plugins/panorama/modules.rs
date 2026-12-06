@@ -6,7 +6,7 @@
 //! Logique des modules : `crate::panorama::modules`.
 
 use crate::i18n::text;
-use crate::panorama::modules::{self, hue, hue::Bridge, hue::Room, meteo, notes, streamdeck};
+use crate::panorama::modules::{self, hue, hue::Bridge, hue::Room, meteo, news, notes, streamdeck};
 use iced::widget::{button, column, pick_list, row, text_input};
 use iced::{Alignment, Element, Length, Task};
 
@@ -48,6 +48,11 @@ pub struct State {
     pub meteo_draft: Option<String>,
     pub meteo_status: Option<Result<String, String>>,
     pub meteo_busy: bool,
+    /// Actualités : adresse de flux en cours de saisie ; flux ajouté (ou
+    /// raison du refus) ; lecture du flux saisi en cours.
+    pub news_draft: String,
+    pub news_status: Option<Result<String, String>>,
+    pub news_busy: bool,
     /// Touche du Stream Deck en cours d'ajout (aucune : vide).
     pub streamdeck_draft: streamdeck::Key,
 }
@@ -75,8 +80,17 @@ pub enum Msg {
     MeteoDraft(String),
     MeteoSubmit,
     MeteoChecked(String, Result<meteo::Weather, String>),
+    /// Actualités : adresse saisie ; ajout (le flux est lu d'abord) ; flux
+    /// lu : (adresse, flux ou erreur) ; flux n° retiré ; flux par défaut.
+    NewsDraft(String),
+    NewsAdd,
+    NewsChecked(String, Result<news::Feed, String>),
+    NewsRemove(usize),
+    NewsDefaults,
     /// Cast vers la zone vidéo (page du téléphone, récepteur YouTube).
     Cast(bool),
+    /// Case « Ne pas relocaliser une vidéo PiP ou plein écran ici ».
+    NoRelocate(bool),
     /// Stream Deck : un champ de la touche à ajouter (nom, icône, commande).
     DeckDraft(usize, String),
     /// Stream Deck : la touche saisie se pose en première case libre.
@@ -251,6 +265,34 @@ impl App {
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
             );
+        // Capture des vidéos PiP et plein écran dans le lecteur (MLG-557).
+        let relocate = crate::panorama::capture::relocate(&self.cfg);
+        col = col
+            .push(
+                row![
+                    text("Ne pas relocaliser une vidéo PiP ou plein écran ici")
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(13.0))
+                        .color(fg)
+                        .width(Length::Fill),
+                    self.toggle(!relocate)
+                        .named(crate::i18n::tr(
+                            "Ne pas relocaliser une vidéo PiP ou plein écran ici",
+                        ))
+                        .on_toggle(|v| wrap(Msg::NoRelocate(v))),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .push(
+                text(
+                    "Activé : une vidéo passée en Picture-in-Picture ou en plein écran dans un \
+                     navigateur reste dans le navigateur, au lieu de venir dans le lecteur du \
+                     Panorama. La même case est dans le lecteur.",
+                )
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
+            );
         if let Some(p) = cast.then(crate::panorama::cast::problem).flatten() {
             col = col.push(
                 text(p)
@@ -306,6 +348,113 @@ impl App {
             );
         }
         if let Some(st) = m.and_then(|s| s.meteo_status.as_ref()) {
+            let (msg, c) = match st {
+                Ok(m) => (m.clone(), dim),
+                Err(e) => (e.clone(), warn),
+            };
+            col = col.push(
+                text(msg)
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(c),
+            );
+        }
+
+        // Actualités : les flux de la page de la zone centrale (MLG-558).
+        col = col.push(self.section("Actualités")).push(
+            text(
+                "La seconde page de la zone centrale du Panorama (glisser le lecteur vidéo de \
+                 côté, ou toucher ses points) : les derniers titres de ces flux RSS ou Atom, du \
+                 plus récent au plus ancien, relus toutes les dix minutes ; un titre touché \
+                 ouvre l'article dans le navigateur. Aussi module de la bande et de la zone \
+                 d'accueil.",
+            )
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
+        );
+        let feeds = news::feeds(&self.cfg);
+        if feeds.is_empty() {
+            col = col.push(
+                text("Aucun flux.")
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0))
+                    .color(dim),
+            );
+        }
+        for (i, url) in feeds.iter().enumerate() {
+            col = col.push(
+                row![
+                    column![
+                        text(news::host(url))
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(13.0))
+                            .color(fg),
+                        text(url.clone())
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(11.0))
+                            .color(dim),
+                    ]
+                    .width(Length::Fill),
+                    self.focusable(
+                        button(
+                            text("Retirer")
+                                .font(self.font)
+                                .size(crate::ui::tokens::ts(12.0))
+                        )
+                        .padding([3, 8])
+                        .style(button::secondary)
+                        .on_press(wrap(Msg::NewsRemove(i))),
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+        }
+        let m = self.modules_state();
+        let draft = m.map(|s| s.news_draft.clone()).unwrap_or_default();
+        let busy = m.is_some_and(|s| s.news_busy);
+        let defaults = news::DEFAULT_FEEDS
+            .iter()
+            .map(|u| u.to_string())
+            .collect::<Vec<_>>();
+        col = col.push(
+            row![
+                text_input("https://www.lemonde.fr/rss/une.xml", &draft)
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(13.0))
+                    .padding(6)
+                    .width(Length::Fill)
+                    .on_input(|v| wrap(Msg::NewsDraft(v)))
+                    .on_submit(wrap(Msg::NewsAdd)),
+                button(
+                    text("Ajouter")
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0)),
+                )
+                .padding([4, 10])
+                .on_press_maybe((!busy && !draft.trim().is_empty()).then(|| wrap(Msg::NewsAdd))),
+                button(
+                    text("Flux par défaut")
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0)),
+                )
+                .padding([4, 10])
+                .style(button::secondary)
+                .on_press_maybe((feeds != defaults).then(|| wrap(Msg::NewsDefaults))),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+        if busy {
+            col = col.push(
+                text("Lecture…")
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(dim),
+            );
+        }
+        if let Some(st) = m.and_then(|s| s.news_status.as_ref()) {
             let (msg, c) = match st {
                 Ok(m) => (m.clone(), dim),
                 Err(e) => (e.clone(), warn),
@@ -713,6 +862,9 @@ impl App {
                 Task::none()
             }
             Msg::Cast(on) => self.module_option("video", "cast", if on { "" } else { "off" }),
+            Msg::NoRelocate(off) => {
+                self.module_option("video", "relocate", if off { "off" } else { "" })
+            }
             Msg::MeteoDraft(v) => {
                 if let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) {
                     s.meteo_draft = Some(v);
@@ -762,6 +914,79 @@ impl App {
                 self.panorama.meteo_at = Some(std::time::Instant::now());
                 self.panorama_update(crate::ui::plugins::panorama::surface::PMsg::MeteoRead(r))
             }
+            Msg::NewsDraft(v) => {
+                if let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) {
+                    s.news_draft = v;
+                    s.news_status = None;
+                }
+                Task::none()
+            }
+            // Le flux est lu avant d'être ajouté : une adresse qui n'en est
+            // pas un est refusée, avec la raison.
+            Msg::NewsAdd => {
+                let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) else {
+                    return Task::none();
+                };
+                let Some(url) = news::normalize(&s.news_draft) else {
+                    s.news_status = Some(Err(crate::i18n::tr(
+                        "Adresse invalide : celle d'un flux, https://…",
+                    )
+                    .to_string()));
+                    return Task::none();
+                };
+                if news::feeds(&self.cfg).contains(&url) {
+                    s.news_status = Some(Err(
+                        crate::i18n::tr("Ce flux est déjà dans la liste.").to_string()
+                    ));
+                    return Task::none();
+                }
+                s.news_busy = true;
+                s.news_status = None;
+                let read = url.clone();
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || news::fetch(&read))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    move |r| wrap(Msg::NewsChecked(url.clone(), r)),
+                )
+            }
+            Msg::NewsChecked(url, r) => {
+                let Some(s) = self.panel.as_mut().map(|p| &mut p.panorama_modules) else {
+                    return Task::none();
+                };
+                s.news_busy = false;
+                match r {
+                    Ok(f) => {
+                        s.news_status = Some(Ok(crate::tr!(
+                            "« {title} » ajouté : {n} titres.",
+                            title = f.title,
+                            n = f.items.len()
+                        )));
+                        s.news_draft.clear();
+                        let mut l = news::feeds(&self.cfg);
+                        if !l.contains(&url) {
+                            l.push(url);
+                        }
+                        self.module_option(news::ID, news::FEEDS, &news::encode(&l))
+                    }
+                    Err(e) => {
+                        s.news_status = Some(Err(e));
+                        Task::none()
+                    }
+                }
+            }
+            Msg::NewsRemove(i) => {
+                let mut l = news::feeds(&self.cfg);
+                if i >= l.len() {
+                    return Task::none();
+                }
+                l.remove(i);
+                self.module_option(news::ID, news::FEEDS, &news::encode(&l))
+            }
+            // Option retirée : les flux par défaut reviennent.
+            Msg::NewsDefaults => self.module_option(news::ID, news::FEEDS, ""),
             Msg::NotesOpen => {
                 let (command, monitor) = notes::options(&self.cfg);
                 Task::perform(

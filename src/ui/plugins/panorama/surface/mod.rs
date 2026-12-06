@@ -281,6 +281,9 @@ pub struct State {
     pub notifs: Option<String>,
     /// Bloc des raccourcis : 0 les touches, 1 les fenêtres ouvertes.
     pub shortcuts_page: usize,
+    /// Zone centrale (lecteur vidéo) sans vidéo : 0 le lecteur, 1 les
+    /// Actualités (MLG-558).
+    pub player_page: usize,
     /// Tuile Hue : pont appairé, pièces, dernière erreur, dernier relevé.
     pub hue_paired: bool,
     pub hue: Vec<crate::panorama::modules::hue::Room>,
@@ -303,6 +306,14 @@ pub struct State {
     pub meteo_error: Option<String>,
     pub meteo_at: Option<Instant>,
     pub meteo_read: bool,
+    /// Actualités : derniers titres, flux en erreur, dernier relevé demandé,
+    /// flux de ce relevé (un réglage changé relit aussitôt) ; premier
+    /// relevé reçu (avant : « Lecture… »).
+    pub news: Vec<crate::panorama::modules::news::Item>,
+    pub news_errors: Vec<String>,
+    pub news_at: Option<Instant>,
+    pub news_feeds: Vec<String>,
+    pub news_read: bool,
     /// Réglages d'un module ouverts sur un écran (appui long sur une tuile) :
     /// (écran, module).
     pub module_sheet: Option<(String, String)>,
@@ -446,6 +457,16 @@ pub enum PMsg {
     MeteoRead(Result<crate::panorama::modules::meteo::Weather, String>),
     /// Tuile Météo touchée : relevé aussitôt.
     MeteoRefresh,
+    /// Actualités relues : (flux lus, titres, flux en erreur).
+    NewsRead(
+        Vec<String>,
+        Vec<crate::panorama::modules::news::Item>,
+        Vec<String>,
+    ),
+    /// Actualités : relire maintenant.
+    NewsRefresh,
+    /// Actualités : un titre touché, son article s'ouvre dans le navigateur.
+    NewsOpen(String),
     /// Réglages d'un module sur un écran : (écran, module) ; `None` referme.
     ModuleSettings(Option<(String, String)>),
     /// Le panneau des réglages est touché : il reprend le clavier s'il l'a
@@ -484,6 +505,8 @@ pub enum PMsg {
     StreamDeckClear,
     /// Bloc des raccourcis : page des touches (0) ou des fenêtres (1).
     ShortcutsPage(usize),
+    /// Page de la zone centrale : 0 le lecteur, 1 les Actualités.
+    PlayerPage(usize),
     /// Fenêtre (adresse) envoyée sur le workspace actif de cet écran.
     SendWindow(String, String),
     /// Profil du bloc de raccourcis (vidéo, audio, télécommande, système).
@@ -611,6 +634,9 @@ pub enum PMsg {
     VideoClose,
     /// Carte « Téléphone » de la zone vidéo montrée ou non.
     CastCard(bool),
+    /// Case « Ne pas relocaliser une vidéo PiP ou plein écran ici » du
+    /// lecteur : `true` = cochée (option `video.relocate = off`).
+    NoRelocate(bool),
     CaptureScan(Option<(serde_json::Value, Vec<crate::widgets::media::Status>)>),
     CapturePlaced(String, Result<(), String>),
     PreviewAt(Option<(i32, i32)>),
@@ -1513,6 +1539,13 @@ impl App {
                 self.panorama.last_press = Some(Instant::now());
                 Task::none()
             }
+            PMsg::PlayerPage(i) => {
+                self.panorama.player_page = i.min(1);
+                self.panorama.last_press = Some(Instant::now());
+                self.panorama.cast_card = false;
+                // Première visite (ou flux changés) : relevé aussitôt.
+                self.panorama_news_tick()
+            }
             PMsg::SendWindow(address, monitor) => {
                 self.panorama.last_press = Some(Instant::now());
                 let Some(ws) = self
@@ -1895,7 +1928,8 @@ impl App {
             | PMsg::CaptureScan(_)
             | PMsg::CapturePlaced(..)
             | PMsg::VideoClose
-            | PMsg::CastCard(_)) => self.panorama_panes_update(m),
+            | PMsg::CastCard(_)
+            | PMsg::NoRelocate(_)) => self.panorama_panes_update(m),
             PMsg::PreviewAt(at) => {
                 if self.panorama.preview.is_some() && at.is_some() {
                     self.panorama.preview_at = at;
@@ -1936,7 +1970,10 @@ impl App {
             | PMsg::NotesOpen
             | PMsg::NotesOpened(_)
             | PMsg::MeteoRead(_)
-            | PMsg::MeteoRefresh) => self.panorama_modules_update(m),
+            | PMsg::MeteoRefresh
+            | PMsg::NewsRead(..)
+            | PMsg::NewsRefresh
+            | PMsg::NewsOpen(_)) => self.panorama_modules_update(m),
             m @ (PMsg::ModuleSettings(_)
             | PMsg::ModuleSheetTouched
             | PMsg::ModuleSheetFocus
@@ -2084,6 +2121,7 @@ impl App {
                     self.panorama_updates_read(),
                     self.panorama_hue_tick(),
                     self.panorama_meteo_tick(),
+                    self.panorama_news_tick(),
                     self.panorama_module_sheet_tick(),
                 ]);
                 if !self.panorama.orphans_checked {

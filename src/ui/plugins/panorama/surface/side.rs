@@ -335,6 +335,7 @@ impl App {
                 let read = match id.as_str() {
                     "hue" => self.panorama_hue_refresh(),
                     "meteo" if self.panorama_meteo_shown() => self.panorama_meteo_refresh(),
+                    "news" => self.panorama_news_tick(),
                     _ => Task::none(),
                 };
                 Task::batch([remember, read])
@@ -706,6 +707,9 @@ impl App {
         }
         if c.modules.iter().any(|m| m == "meteo") {
             tasks.push(self.panorama_meteo_refresh());
+        }
+        if c.modules.iter().any(|m| m == "news") {
+            tasks.push(self.panorama_news_tick());
         }
         Task::batch(tasks)
     }

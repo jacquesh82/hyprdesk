@@ -1002,6 +1002,10 @@ impl App {
                 self.panorama.last_press = Some(std::time::Instant::now());
                 Task::none()
             }
+            PMsg::NoRelocate(off) => {
+                self.panorama.last_press = Some(std::time::Instant::now());
+                self.module_option("video", "relocate", if off { "off" } else { "" })
+            }
             PMsg::VideoClose => {
                 self.panorama.framing = false;
                 if self.panorama.radio.take().is_some() {
@@ -1272,6 +1276,11 @@ impl App {
         {
             b.return_before_fullscreen();
             return self.panorama_close_video();
+        }
+        // Case « Ne pas relocaliser… » cochée : la vidéo reste dans son
+        // navigateur (une vidéo déjà accueillie, elle, reste là).
+        if !crate::panorama::capture::relocate(&self.cfg) {
+            return Task::none();
         }
         let current = self
             .panorama
@@ -2170,6 +2179,7 @@ impl App {
             "notes" => self.panorama_notes(iced::Size::new(content.w, content.h)),
             "terminal" => self.panorama_terminal(&s.key, iced::Size::new(content.w, content.h)),
             "meteo" => self.panorama_meteo(iced::Size::new(content.w, content.h)),
+            "news" => self.panorama_news(iced::Size::new(content.w, content.h)),
             "streamdeck" => self.panorama_streamdeck(&s.key, iced::Size::new(content.w, content.h)),
             "updates" => self.panorama_updates(iced::Size::new(content.w, content.h)),
             "aside" => self.panorama_aside(&s.key, iced::Size::new(content.w, content.h)),
@@ -2208,7 +2218,38 @@ impl App {
                     _ if listed => VideoState::Guide,
                     _ => VideoState::Tiles,
                 };
-                self.panorama_video(&z, content, state, fg)
+                // Sans vidéo, la zone centrale a deux pages : le lecteur et
+                // les Actualités (MLG-558) ; points dessous, glissé de côté.
+                // Une vidéo qui arrive reprend toute la zone.
+                if !matches!(state, VideoState::Guide | VideoState::Tiles) {
+                    self.panorama_video(&z, content, state, fg)
+                } else {
+                    let page = usize::from(self.panorama_player_news());
+                    let pager_h = 30.0;
+                    let inner = Rect {
+                        h: (content.h - pager_h).max(1.0),
+                        ..content
+                    };
+                    let body = if page == 1 {
+                        self.panorama_news(iced::Size::new(inner.w, inner.h))
+                    } else {
+                        self.panorama_video(&z, inner, state, fg)
+                    };
+                    column![
+                        swipe(body, Axis::Horizontal, move |d| {
+                            wrap(PMsg::PlayerPage((page as i32 + d).clamp(0, 1) as usize))
+                        })
+                        .motion(self.panorama_motion())
+                        .on_press(wrap(PMsg::Pressed)),
+                        container(Self::panorama_pager(2, page, fg, accent, |i| {
+                            wrap(PMsg::PlayerPage(i))
+                        }))
+                        .width(Length::Fill)
+                        .height(pager_h)
+                        .center_x(Length::Fill),
+                    ]
+                    .into()
+                }
             }
             // Musique ou vidéo d'un onglet, logée sous le sélecteur du profil
             // Raccourcis : les commandes, et comment en voir l'image ici.
@@ -2518,6 +2559,45 @@ impl App {
         )
     }
 
+    /// Case « Ne pas relocaliser une vidéo PiP ou plein écran ici » du
+    /// lecteur (option `video.relocate`, MLG-557), à la taille tactile du
+    /// mode d'emploi.
+    fn panorama_no_relocate<'a>(&self, size: f32, fg: Color, accent: Color) -> Element<'a, Msg> {
+        let off = !crate::panorama::capture::relocate(&self.cfg);
+        let ink = crate::ui::design::on_accent(
+            accent,
+            fg,
+            crate::ui::color(self.cfg.general.theme.bg, 1.0),
+        );
+        self.panorama_feedback(
+            iced::widget::checkbox(off)
+                .label(crate::i18n::tr(
+                    "Ne pas relocaliser une vidéo PiP ou plein écran ici",
+                ))
+                .size(size * 1.2)
+                .spacing(size * 0.6)
+                .text_size(crate::ui::tokens::ts(size * 0.85))
+                .font(self.panorama_font())
+                .on_toggle(|v| wrap(PMsg::NoRelocate(v)))
+                .style(move |_, st| {
+                    let checked = match st {
+                        iced::widget::checkbox::Status::Active { is_checked }
+                        | iced::widget::checkbox::Status::Hovered { is_checked }
+                        | iced::widget::checkbox::Status::Disabled { is_checked } => is_checked,
+                    };
+                    iced::widget::checkbox::Style {
+                        background: if checked { accent } else { fx::alpha(fg, 0.08) }.into(),
+                        icon_color: ink,
+                        border: Border::default()
+                            .rounded(size * 0.3)
+                            .width(1.5)
+                            .color(if checked { accent } else { fx::alpha(fg, 0.45) }),
+                        text_color: Some(fx::alpha(fg, 0.65)),
+                    }
+                }),
+        )
+    }
+
     /// Widget Vidéo : tuiles des sources, ouverture, ou trou de la fenêtre.
     fn panorama_video(
         &self,
@@ -2587,6 +2667,12 @@ impl App {
                         "Ou, depuis un navigateur, lancez une vidéo en Picture-in-Picture ou en \
                          plein écran : elle vient se placer ici.",
                     ),
+                    // Sous l'étape 2, alignée sur son texte : la case qui
+                    // la coupe (MLG-557).
+                    row![
+                        Space::new().width(size * 2.4),
+                        self.panorama_no_relocate(size, fg, accent),
+                    ],
                     button(step(
                         "3",
                         "Ou depuis le téléphone : touchez ici pour afficher le code à scanner \

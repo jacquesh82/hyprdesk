@@ -4,6 +4,7 @@
 //! La logique est dans `crate::panorama::modules`.
 mod hue;
 mod meteo;
+mod news;
 mod notes;
 mod settings;
 mod streamdeck;
@@ -30,6 +31,9 @@ impl App {
             | PMsg::HueRelease => self.panorama_hue_update(m),
             PMsg::NotesOpen | PMsg::NotesOpened(_) => self.panorama_notes_update(m),
             PMsg::MeteoRead(_) | PMsg::MeteoRefresh => self.panorama_meteo_update(m),
+            PMsg::NewsRead(..) | PMsg::NewsRefresh | PMsg::NewsOpen(_) => {
+                self.panorama_news_update(m)
+            }
             PMsg::ModulesEdit(on) => {
                 self.panorama.last_press = Some(Instant::now());
                 self.panorama.modules_edit = on;
@@ -42,6 +46,7 @@ impl App {
                 let read = match id.as_str() {
                     "hue" => self.panorama_hue_refresh(),
                     "meteo" if self.panorama_meteo_shown() => self.panorama_meteo_refresh(),
+                    "news" => self.panorama_news_tick(),
                     _ => Task::none(),
                 };
                 Task::batch([save, read])
@@ -66,6 +71,7 @@ impl App {
             "hue" => self.panorama_hue(inner),
             "voice" => self.panorama_voice_module(inner),
             "meteo" => self.panorama_meteo(inner),
+            "news" => self.panorama_news(inner),
             "playlist" => self.panorama_playlist(inner),
             "calendar" => self.panorama_calendar(inner),
             "media" => self.panorama_compact_media(inner),
@@ -236,6 +242,7 @@ impl App {
                     "system" | "playlist" => h * 1.4,
                     "media" | "calendar" => h * 1.15,
                     "meteo" | "streamdeck" => h.min((size.width - gap - plus).max(120.0)),
+                    "news" => (h * 1.6).min((size.width - gap - plus).max(120.0)),
                     _ => h,
                 };
                 let body = self.panorama_module_body(screen, &m, Size::new(w, h));

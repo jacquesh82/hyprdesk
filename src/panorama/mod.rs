@@ -44,6 +44,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("notes", "Notes"),
     ("voice", "LYRA vocale"),
     ("meteo", "Météo"),
+    ("news", "Actualités"),
     ("terminal", "Terminal"),
     ("streamdeck", "StreamDeck"),
 ];
