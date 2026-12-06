@@ -1,0 +1,26 @@
+[package]
+name = "hyprdesk-store"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "HyprStore, the software center of hyprdesk: native packages, Flatpak and AppImage behind one catalogue"
+publish = false
+
+# Crate autonome : ni hyprdesk, ni Lua, ni l'index. La bibliothèque (modèle,
+# contrat des back-ends, cycle de vie des opérations, registre) ne dépend
+# que de serde : hyprdesk et les essais la reprennent sans interface.
+# Le binaire hyprdesk-store (fenêtre iced, fonction « ui ») arrive avec sa
+# pose par scripts/deps.sh : tout binaire du workspace doit être installé
+# (test companion::tous_les_binaires_du_workspace_sont_posés).
+[lib]
+name = "hyprdesk_store"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+# Aller-retour JSON des entités et erreurs (historique).
+serde_json = "1"

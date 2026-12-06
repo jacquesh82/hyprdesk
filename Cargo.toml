@@ -61,6 +61,7 @@ members = [
     "crates/hyprdesk-screensaver",
     "crates/hyprdesk-helper",
     "crates/hyprdesk-perfmon",
+    "crates/hyprdesk-store",
 ]
 default-members = [
     ".",
@@ -70,6 +71,7 @@ default-members = [
     "crates/hyprdesk-screensaver",
     "crates/hyprdesk-helper",
     "crates/hyprdesk-perfmon",
+    "crates/hyprdesk-store",
 ]
 exclude = ["vendor"]
 

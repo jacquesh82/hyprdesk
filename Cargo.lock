@@ -1815,6 +1815,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyprdesk-store"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hyprdesk-term"
 version = "0.2.0"
 dependencies = [
