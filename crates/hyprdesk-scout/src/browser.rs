@@ -266,6 +266,14 @@ pub enum Dialog {
         command: TextCommand,
         value: String,
     },
+    /// « Ouvrir avec… » (MLG-564) : les éléments, leurs types, le filtre
+    /// saisi et « Toujours utiliser pour ce type ».
+    OpenWith {
+        paths: Vec<PathBuf>,
+        mimes: Vec<String>,
+        filter: String,
+        always: bool,
+    },
     Transfer {
         sources: Vec<PathBuf>,
         destination: PathBuf,
@@ -315,6 +323,8 @@ pub enum TextCommand {
     File,
     Rename,
     SaveSearch,
+    /// Nom de l'archive des éléments choisis (MLG-564).
+    Compress,
 }
 
 pub struct Browser {
@@ -488,6 +498,17 @@ pub enum Action {
     OpenSelected,
     OpenSelectedTab,
     OpenSelectedWindow,
+    /// Ouvrir la sélection avec cette application (identifiant `.desktop`,
+    /// MLG-564).
+    OpenWith(String),
+    /// La liste complète des applications.
+    OpenWithDialog,
+    OpenWithFilter(String),
+    OpenWithAlways(bool),
+    /// Format choisi sous le nom de l'archive.
+    ArchiveFormat(&'static str),
+    /// Extraire les archives choisies dans leur dossier.
+    Extract,
     EditPath,
     PathInput(String),
     /// Tab, ou clic sur une proposition (son rang) : la saisie complétée.

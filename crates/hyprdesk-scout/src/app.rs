@@ -78,6 +78,8 @@ pub enum Message {
     Pointer(window::Id, crate::pointer::PointerEvent),
     Admin(window::Id, u64, crate::admin::Event),
     Feedback(Option<window::Id>, Result<(), String>),
+    /// Applications du poste relues (MLG-564).
+    Apps(Arc<crate::apps::Catalog>),
     Drop(window::Id, PathBuf),
     /// Réponse du bureau hyprdesk à des éléments lâchés hors de la fenêtre
     /// (MLG-515).
@@ -159,6 +161,9 @@ pub struct App {
     pub backup_sources: Vec<PathBuf>,
     pub palette: Option<Palette>,
     pub desktop: crate::desktop::Desktop,
+    /// Applications du poste et préférences par type, pour « Ouvrir avec »
+    /// (MLG-564) ; relues à chaque fenêtre et à « Ouvrir avec… ».
+    pub apps: Arc<crate::apps::Catalog>,
     pub mounts: Vec<Mount>,
     pub network_ready: Vec<Protocol>,
     network_job: Option<NetworkJob>,
@@ -241,6 +246,7 @@ impl App {
             )
             .share(),
             desktop,
+            apps: Arc::default(),
             roots,
             settings,
             browsers: HashMap::new(),
@@ -330,7 +336,64 @@ impl App {
             window::run(id, |w| hyprdesk_dnd::handles(w))
                 .map(move |handles| Message::WlDragReady(id, handles))
         });
-        Task::batch([ready, load])
+        Task::batch([ready, load, self.load_apps()])
+    }
+
+    /// Relit les applications du poste hors du fil de l'interface.
+    fn load_apps(&self) -> Task<Message> {
+        let locales = crate::apps::locales(self.lang.french());
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || crate::apps::Catalog::load(&locales))
+                    .await
+                    .unwrap_or_default()
+            },
+            |catalog| Message::Apps(Arc::new(catalog)),
+        )
+    }
+
+    /// Lance `app` sur ces chemins (MLG-564) ; une application en terminal
+    /// passe par le terminal choisi.
+    fn launch_app(
+        &self,
+        id: window::Id,
+        app: &crate::apps::DesktopApp,
+        paths: &[PathBuf],
+    ) -> Task<Message> {
+        let tasks = crate::apps::commands(app, paths)
+            .into_iter()
+            .filter_map(|mut argv| {
+                if app.terminal {
+                    let (program, mut args) = self.terminal_command();
+                    if program != "xdg-terminal-exec" {
+                        args.push("-e".into());
+                    }
+                    args.append(&mut argv);
+                    argv = std::iter::once(program).chain(args).collect();
+                }
+                let mut argv = argv.into_iter();
+                let program = argv.next()?;
+                Some(external(id, program, argv.collect(), None))
+            })
+            .collect::<Vec<_>>();
+        Task::batch(tasks)
+    }
+
+    /// Le terminal choisi (réglage de HyprFiles, puis du bureau), sinon
+    /// `xdg-terminal-exec`.
+    fn terminal_command(&self) -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
+        let terminal = if !self.settings.terminal.is_empty() {
+            self.settings.terminal.as_slice()
+        } else {
+            self.desktop
+                .preferences
+                .as_ref()
+                .map_or(&[] as &[String], |d| d.terminal.as_slice())
+        };
+        terminal.split_first().map_or_else(
+            || ("xdg-terminal-exec".into(), Vec::new()),
+            |(program, args)| (program.into(), args.iter().map(Into::into).collect()),
+        )
     }
 
     pub fn title(&self, id: window::Id) -> String {
@@ -1473,6 +1536,7 @@ impl App {
                     })
                 }));
             }
+            Message::Apps(catalog) => self.apps = catalog,
             Message::Feedback(id, Err(error)) => {
                 let target = id
                     .filter(|id| self.browsers.contains_key(id))
@@ -3163,8 +3227,16 @@ impl App {
                         };
                         entry.name.to_str().unwrap_or_default().to_owned()
                     }
+                    TextCommand::Compress => {
+                        let paths = selected_paths(browser);
+                        if paths.is_empty() || local_destination(browser).is_none() {
+                            return Task::none();
+                        }
+                        crate::archive::suggested_name(&paths)
+                    }
                     _ => String::new(),
                 };
+                browser.status = None;
                 browser.dialog = Some(Dialog::Text { command, value });
                 return focus_input(input_id(id, "form"));
             }
@@ -3305,6 +3377,84 @@ impl App {
                     symbolic,
                 });
             }
+            Action::OpenWith(app_id) => {
+                let (paths, mimes, always) = match browser.dialog.take() {
+                    Some(Dialog::OpenWith {
+                        paths,
+                        mimes,
+                        always,
+                        ..
+                    }) => (paths, mimes, always),
+                    _ => (selected_paths(browser), Vec::new(), false),
+                };
+                let Some(app) = self.apps.get(&app_id).cloned() else {
+                    return Task::none();
+                };
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                let launch = self.launch_app(id, &app, &paths);
+                if always && !mimes.is_empty() {
+                    let save = Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                crate::apps::set_default(&mimes, &app_id).map_err(|e| e.to_string())
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?
+                        },
+                        move |result| Message::Feedback(Some(id), result),
+                    )
+                    .chain(self.load_apps());
+                    return Task::batch([launch, save]);
+                }
+                return launch;
+            }
+            Action::OpenWithDialog => {
+                let paths = selected_paths(browser);
+                if paths.is_empty() {
+                    return Task::none();
+                }
+                let mimes = selection_mimes(browser);
+                browser.dialog = Some(Dialog::OpenWith {
+                    paths,
+                    mimes,
+                    filter: String::new(),
+                    always: false,
+                });
+                return Task::batch([focus_input(input_id(id, "open-with")), self.load_apps()]);
+            }
+            Action::OpenWithFilter(value) => {
+                if let Some(Dialog::OpenWith { filter, .. }) = &mut browser.dialog {
+                    *filter = value;
+                }
+            }
+            Action::OpenWithAlways(value) => {
+                if let Some(Dialog::OpenWith { always, .. }) = &mut browser.dialog {
+                    *always = value;
+                }
+            }
+            Action::ArchiveFormat(format) => {
+                if let Some(Dialog::Text {
+                    command: TextCommand::Compress,
+                    value,
+                }) = &mut browser.dialog
+                {
+                    *value = crate::archive::with_format(value, format);
+                }
+                return focus_input(input_id(id, "form"));
+            }
+            Action::Extract => {
+                browser.dialog = None;
+                let archives: Vec<PathBuf> = selected_paths(browser)
+                    .into_iter()
+                    .filter(|path| crate::archive::is_archive(path) && !path.is_dir())
+                    .collect();
+                if local_destination(browser).is_none() {
+                    return self.unavailable_destination(browser);
+                }
+                return self.enqueue(Operation::Extract(archives));
+            }
             Action::Terminal => {
                 browser.dialog = None;
                 let directory = browser
@@ -3314,18 +3464,7 @@ impl App {
                     .filter(|entry| entry.is_dir() && entry.trash.is_none())
                     .map(|entry| entry.path.clone())
                     .unwrap_or_else(|| browser.primary_path(&self.roots.home));
-                let terminal = if !self.settings.terminal.is_empty() {
-                    self.settings.terminal.as_slice()
-                } else {
-                    self.desktop
-                        .preferences
-                        .as_ref()
-                        .map_or(&[] as &[String], |d| d.terminal.as_slice())
-                };
-                let (program, args) = terminal.split_first().map_or_else(
-                    || ("xdg-terminal-exec".into(), Vec::new()),
-                    |(program, args)| (program.into(), args.iter().map(Into::into).collect()),
-                );
+                let (program, args) = self.terminal_command();
                 return external(id, program, args, Some(directory));
             }
             Action::Trash => {
@@ -3529,6 +3668,21 @@ impl App {
             browser.status = Some(self.lang.get("Invalid file name").into());
             return Task::none();
         }
+        if matches!(command, TextCommand::Compress) {
+            if crate::archive::format_of(&value).is_none() {
+                browser.status = Some(self.lang.get("Unknown archive format").into());
+                return Task::none();
+            }
+            let Some(destination) = local_destination(browser) else {
+                return self.unavailable_destination(browser);
+            };
+            let sources = selected_paths(browser);
+            browser.dialog = None;
+            return self.enqueue(Operation::Compress {
+                sources,
+                archive: destination.join(value),
+            });
+        }
         let operation = match command {
             TextCommand::Folder | TextCommand::File => {
                 let Some(parent) = local_destination(browser) else {
@@ -3554,7 +3708,7 @@ impl App {
                     name: value,
                 }
             }
-            TextCommand::SaveSearch => unreachable!(),
+            TextCommand::SaveSearch | TextCommand::Compress => unreachable!(),
         };
         browser.dialog = None;
         self.enqueue(operation)
@@ -4041,6 +4195,26 @@ fn selected_paths(browser: &Browser) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Types MIME distincts de la sélection, pour « Ouvrir avec » (MLG-564).
+pub fn selection_mimes(browser: &Browser) -> Vec<String> {
+    let slot = browser.tab().slot();
+    let mut mimes: Vec<String> = Vec::new();
+    for entry in slot
+        .entries
+        .iter()
+        .filter(|entry| entry.trash.is_none() && slot.selected.contains(&entry.path))
+    {
+        let mime = crate::apps::mime_of(&entry.path, entry.is_dir());
+        if !mimes.contains(&mime) {
+            mimes.push(mime);
+            if mimes.len() > 16 {
+                break;
+            }
+        }
+    }
+    mimes
+}
+
 fn selected_trash(browser: &Browser) -> Vec<trash::TrashItem> {
     let slot = browser.tab().slot();
     slot.entries
@@ -4270,6 +4444,9 @@ pub fn palette_actions(lang: Lang, query: &str) -> Vec<(&'static str, Action)> {
     let query = query.trim().to_lowercase();
     let actions = [
         ("Open in terminal", Action::Terminal),
+        ("Open with…", Action::OpenWithDialog),
+        ("Compress…", Action::Form(TextCommand::Compress)),
+        ("Extract here", Action::Extract),
         ("New tab", Action::NewTab),
         ("New window", Action::NewWindow),
         ("Create folder", Action::Form(TextCommand::Folder)),

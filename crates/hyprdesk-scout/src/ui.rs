@@ -62,7 +62,9 @@ pub fn view(app: &App, id: window::Id) -> Element<'_, Message> {
 type El<'a> = Element<'a, Message>;
 
 /// Entrée de menu : libellé, raccourci, action, et si elle détruit.
-type MenuItem = (&'static str, Option<&'static str>, Action, bool);
+/// Entrée de menu : libellé (traduit au rendu s'il est fixe, tel quel s'il
+/// est composé, comme « Ouvrir avec Firefox »), raccourci, action, danger.
+type MenuItem = (Cow<'static, str>, Option<&'static str>, Action, bool);
 
 #[derive(Clone, Copy)]
 struct Ui<'a> {
@@ -2607,37 +2609,132 @@ impl<'a> Ui<'a> {
                     TextCommand::File => "Create file",
                     TextCommand::Rename => "Rename",
                     TextCommand::SaveSearch => "Save search",
+                    TextCommand::Compress => "Compress",
                 };
-                let valid = if matches!(command, TextCommand::SaveSearch) {
-                    !value.trim().is_empty()
-                } else {
-                    valid_name(value)
+                let valid = match command {
+                    TextCommand::SaveSearch => !value.trim().is_empty(),
+                    TextCommand::Compress => {
+                        valid_name(value) && crate::archive::format_of(value).is_some()
+                    }
+                    _ => valid_name(value),
                 };
-                content = content
-                    .push(
-                        text_input(self.tr_label("Name"), value)
-                            .id(input_id(self.id, "form"))
-                            .on_input(move |value| self.act(Action::FormInput(value)))
-                            .on_submit(self.act(Action::SubmitForm))
-                            .padding(8)
-                            .size(self.size()),
-                    )
-                    .push(
-                        row![
-                            Space::new().width(Fill),
-                            self.control("Cancel", Action::Dismiss),
-                            self.button(
-                                self.body(self.tr_label("Save")),
-                                valid.then_some(Action::SubmitForm),
-                                true
-                            ),
-                        ]
-                        .spacing(6),
-                    );
+                content = content.push(
+                    text_input(self.tr_label("Name"), value)
+                        .id(input_id(self.id, "form"))
+                        .on_input(move |value| self.act(Action::FormInput(value)))
+                        .on_submit(self.act(Action::SubmitForm))
+                        .padding(8)
+                        .size(self.size()),
+                );
+                if matches!(command, TextCommand::Compress) {
+                    // Le format suit l'extension ; les boutons la changent.
+                    let current = crate::archive::format_of(value);
+                    let mut formats = row![].spacing(4);
+                    for format in crate::archive::writable() {
+                        formats = formats.push(self.button(
+                            self.body(format),
+                            Some(Action::ArchiveFormat(format)),
+                            current == Some(format),
+                        ));
+                    }
+                    content = content.push(formats.wrap());
+                }
+                content = content.push(
+                    row![
+                        Space::new().width(Fill),
+                        self.control("Cancel", Action::Dismiss),
+                        self.button(
+                            self.body(self.tr_label(if matches!(command, TextCommand::Compress) {
+                                "Compress"
+                            } else {
+                                "Save"
+                            })),
+                            valid.then_some(Action::SubmitForm),
+                            true
+                        ),
+                    ]
+                    .spacing(6),
+                );
                 if let Some(status) = &browser.status {
                     content = content.push(self.caption(status.as_str()).color(self.design.danger));
                 }
                 title
+            }
+            Dialog::OpenWith {
+                paths,
+                mimes,
+                filter,
+                always,
+            } => {
+                let what = match paths.as_slice() {
+                    [one] => display_name(one),
+                    many => format!("{} {}", many.len(), self.tr_label("items")),
+                };
+                content = content.push(self.caption(what)).push(
+                    text_input(self.tr_label("Search applications"), filter)
+                        .id(input_id(self.id, "open-with"))
+                        .on_input(move |value| self.act(Action::OpenWithFilter(value)))
+                        .padding(8)
+                        .size(self.size()),
+                );
+                let needle = filter.trim().to_lowercase();
+                let wanted = |app: &crate::apps::DesktopApp| {
+                    needle.is_empty()
+                        || app.name.to_lowercase().contains(&needle)
+                        || app.id.to_lowercase().contains(&needle)
+                };
+                let recommended: Vec<_> = self
+                    .app
+                    .apps
+                    .for_mimes(mimes)
+                    .into_iter()
+                    .filter(|app| wanted(app))
+                    .collect();
+                let others: Vec<_> = self
+                    .app
+                    .apps
+                    .visible()
+                    .filter(|app| wanted(app) && !recommended.iter().any(|r| r.id == app.id))
+                    .collect();
+                let line = |app: &'a crate::apps::DesktopApp, default: bool| {
+                    let mut label = row![self.body(app.name.as_str()), Space::new().width(Fill)]
+                        .spacing(8)
+                        .align_y(Alignment::Center);
+                    if default {
+                        label = label.push(self.caption(self.tr_label("Default")));
+                    }
+                    self.button(label, Some(Action::OpenWith(app.id.clone())), false)
+                        .width(Fill)
+                };
+                if !recommended.is_empty() {
+                    content = content.push(self.caption(self.tr_label("Recommended applications")));
+                    let first = needle
+                        .is_empty()
+                        .then(|| self.app.apps.for_mimes(mimes).first().map(|a| a.id.clone()))
+                        .flatten();
+                    for app in &recommended {
+                        content =
+                            content.push(line(app, first.as_deref() == Some(app.id.as_str())));
+                    }
+                }
+                if !others.is_empty() {
+                    content = content.push(self.caption(self.tr_label("Other applications")));
+                    for app in &others {
+                        content = content.push(line(app, false));
+                    }
+                }
+                if recommended.is_empty() && others.is_empty() {
+                    content = content.push(self.caption(self.tr_label("No application found")));
+                }
+                if !mimes.is_empty() {
+                    content = content.push(self.rule()).push(
+                        toggler(*always)
+                            .label(self.tr_label("Always use for this file type"))
+                            .on_toggle(move |value| self.act(Action::OpenWithAlways(value)))
+                            .text_size(self.size()),
+                    );
+                }
+                "Open with"
             }
             Dialog::Transfer {
                 sources,
@@ -2862,7 +2959,16 @@ impl<'a> Ui<'a> {
                 }
                 if local {
                     actions.push(("Duplicate", Action::Duplicate));
+                    actions.push(("Compress…", Action::Form(TextCommand::Compress)));
+                    if slot.entries.iter().any(|entry| {
+                        slot.selected.contains(&entry.path)
+                            && !entry.is_dir()
+                            && crate::archive::is_archive(&entry.path)
+                    }) {
+                        actions.push(("Extract here", Action::Extract));
+                    }
                 }
+                actions.push(("Open with…", Action::OpenWithDialog));
                 if browser.panes.len() == 2 {
                     actions.extend([
                         ("Copy to other pane", Action::OtherPane(false)),
@@ -2987,8 +3093,12 @@ impl<'a> Ui<'a> {
             }
             for (label, hint, action, danger) in group {
                 rows += 1;
+                let label: Cow<'static, str> = match label {
+                    Cow::Borrowed(label) => Cow::Borrowed(self.tr_label(label)),
+                    owned => owned,
+                };
                 let mut line = row![
-                    text(self.tr_label(label))
+                    text(label)
                         .size(size)
                         .font(d.typography.body)
                         .color(if danger { d.danger } else { d.ink })
@@ -3057,7 +3167,7 @@ impl<'a> Ui<'a> {
         let trash = matches!(place, Place::Trash);
         let local = matches!(place, Place::Local(_));
         let paste = local && self.app.can_paste();
-        let item = |label, hint, action| (label, hint, action, false);
+        let item = |label: &'static str, hint, action| (Cow::Borrowed(label), hint, action, false);
         match menu {
             Menu::Tab(index) => {
                 let pane = browser.pane();
@@ -3108,7 +3218,7 @@ impl<'a> Ui<'a> {
                 vec![
                     item("Restore", None, Action::Restore),
                     (
-                        "Delete permanently",
+                        "Delete permanently".into(),
                         self.keys(Command::Erase),
                         Action::Purge,
                         true,
@@ -3122,6 +3232,29 @@ impl<'a> Ui<'a> {
                 if folder {
                     open.push(item("Open in new tab", None, Action::OpenSelectedTab));
                     open.push(item("Open in new window", None, Action::OpenSelectedWindow));
+                }
+                // Applications qui ouvrent tous les types choisis (MLG-564) :
+                // trois au plus (deux pour un dossier), l'application par défaut écartée pour un
+                // fichier (« Ouvrir » la lance déjà), HyprFiles écarté pour
+                // un dossier.
+                let mimes = crate::app::selection_mimes(browser);
+                let apps = self.app.apps.for_mimes(&mimes);
+                let skip_default = !folder && !apps.is_empty();
+                for app in apps
+                    .iter()
+                    .skip(usize::from(skip_default))
+                    .filter(|app| app.id != crate::desktop::APP_ID)
+                    .take(if folder { 2 } else { 3 })
+                {
+                    open.push((
+                        Cow::Owned(format!("{} {}", self.tr_label("Open with"), app.name)),
+                        None,
+                        Action::OpenWith(app.id.clone()),
+                        false,
+                    ));
+                }
+                if !trash {
+                    open.push(item("Open with…", None, Action::OpenWithDialog));
                 }
                 open.push(item(
                     "Quick Look",
@@ -3161,6 +3294,18 @@ impl<'a> Ui<'a> {
                     more.push(item("Create symbolic link", None, Action::Link(true)));
                     more.push(item("Create hard link", None, Action::Link(false)));
                 }
+                let mut archive = Vec::new();
+                if local {
+                    archive.push(item("Compress…", None, Action::Form(TextCommand::Compress)));
+                    let archives = slot.entries.iter().any(|entry| {
+                        slot.selected.contains(&entry.path)
+                            && !entry.is_dir()
+                            && crate::archive::is_archive(&entry.path)
+                    });
+                    if archives {
+                        archive.push(item("Extract here", None, Action::Extract));
+                    }
+                }
                 let mut backup = Vec::new();
                 if self.app.settings.plugins.backup && self.app.backup_available {
                     backup.push(item("Time Machine (Backup)", None, Action::TimeMachine));
@@ -3169,10 +3314,11 @@ impl<'a> Ui<'a> {
                 vec![
                     open,
                     edit,
+                    archive,
                     more,
                     backup,
                     vec![(
-                        "Move to Trash",
+                        "Move to Trash".into(),
                         self.keys(Command::Trash),
                         Action::Trash,
                         true,
@@ -3217,7 +3363,7 @@ impl<'a> Ui<'a> {
                 }
                 if trash && !self.app.emptying_trash() {
                     place_items.push((
-                        "Empty Trash",
+                        "Empty Trash".into(),
                         self.keys(Command::EmptyTrash),
                         Action::EmptyTrash,
                         true,
@@ -3369,6 +3515,8 @@ impl<'a> Ui<'a> {
                 } => "Create hard link",
                 Operation::Undo(_) => "Undo",
                 Operation::Tags { .. } => "Tags",
+                Operation::Compress { .. } => "Compress",
+                Operation::Extract(_) => "Extract here",
             };
             let (status, count) =
                 job.outcome
@@ -3451,6 +3599,8 @@ impl<'a> Ui<'a> {
             Operation::Erase(_) | Operation::Purge(_) | Operation::EmptyTrash(_) => {
                 "Delete permanently"
             }
+            Operation::Compress { .. } => "Compressing",
+            Operation::Extract(_) => "Extracting",
             _ => "Working…",
         };
         let detail = if job.progress.total_bytes > 0 {

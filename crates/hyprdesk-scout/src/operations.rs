@@ -57,6 +57,13 @@ pub enum Operation {
         tag: String,
         set: bool,
     },
+    /// Archive de ces éléments, format d'après l'extension (MLG-564).
+    Compress {
+        sources: Vec<PathBuf>,
+        archive: PathBuf,
+    },
+    /// Chaque archive extraite dans son dossier (MLG-564).
+    Extract(Vec<PathBuf>),
 }
 
 impl Operation {
@@ -69,6 +76,7 @@ impl Operation {
             Self::EmptyTrash(items) => items.len(),
             Self::Undo(items) => items.len(),
             Self::Tags { paths, .. } => paths.len(),
+            Self::Extract(paths) => paths.len(),
             _ => 1,
         }
     }
@@ -391,6 +399,21 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Pro
                 apply(&db, Err(io::Error::other(error)));
             }
         },
+        Operation::Compress { sources, archive } => {
+            let result = crate::archive::compress(&sources, &archive, cancel)
+                .map(|placed| Undo::capture(placed, None));
+            apply(&archive, result);
+        }
+        Operation::Extract(archives) => {
+            for archive in archives {
+                // Un dossier extrait ne s'annule pas : son contenu peut
+                // changer avant (comme une copie de dossier).
+                let result = crate::archive::extract(&archive, cancel).map(|_| None);
+                if !apply(&archive, result) {
+                    break;
+                }
+            }
+        }
     }
     outcome.relocations.extend(undone);
     outcome
@@ -423,7 +446,7 @@ fn child(parent: &Path, name: &str) -> io::Result<PathBuf> {
     }
 }
 
-fn move_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn move_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
 }
 

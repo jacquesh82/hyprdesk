@@ -1,5 +1,7 @@
 mod admin;
 mod app;
+mod apps;
+mod archive;
 mod backend;
 mod backup;
 mod browser;

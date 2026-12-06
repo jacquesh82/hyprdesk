@@ -10,6 +10,17 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: Open with, Compress and Extract in the context menu** —
+  the menu of selected items offers up to three applications that open
+  all of their types (“Open with Firefox”…), read from the installed
+  `.desktop` files and the `mimeapps.list` chain, and “Open with…”, a
+  searchable list of every application with “Always use for this file
+  type”. “Compress…” asks for the archive name, the format following its
+  extension (.zip, .tar.gz, .tar.xz, .tar.zst, .7z, with buttons to switch);
+  “Extract here” unpacks an archive next to it, into a folder named after
+  it when it holds several items. Both run as tracked operations that can
+  be cancelled and never overwrite an existing name; Undo removes a new
+  archive (MLG-564).
 - **HyprFiles: rearrange the window by dragging its blocks** — Settings →
   Window layout → Arrange blocks… (also in the command palette) turns
   the window into a layout mode: each block shows its name and can be

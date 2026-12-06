@@ -328,6 +328,23 @@ impl Lang {
             "Create symbolic link" => "Créer un lien symbolique",
             "Create hard link" => "Créer un lien physique",
             "Open in terminal" => "Ouvrir dans un terminal",
+            // MLG-564 : applications et archives du menu contextuel.
+            "Open with" => "Ouvrir avec",
+            "Open with…" => "Ouvrir avec…",
+            "Compress…" => "Compresser…",
+            "Compress" => "Compresser",
+            "Extract here" => "Extraire ici",
+            "Compressing" => "Compression",
+            "Extracting" => "Extraction",
+            "Search applications" => "Chercher une application",
+            "Recommended applications" => "Applications recommandées",
+            "Other applications" => "Autres applications",
+            "No application found" => "Aucune application trouvée",
+            "Always use for this file type" => "Toujours utiliser pour ce type de fichier",
+            "Default" => "Par défaut",
+            "Unknown archive format" => {
+                "Format d’archive inconnu : .zip, .tar.gz, .tar.xz, .tar.zst ou .7z"
+            }
             "Move to Trash" => "Mettre à la corbeille",
             "Restore" => "Restaurer",
             "Delete permanently" => "Supprimer définitivement",
