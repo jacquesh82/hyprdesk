@@ -35,7 +35,7 @@ L’association système `inode/directory` s’active au choix avec `bash packag
 | Fermer ou rouvrir un onglet | Ctrl+W, Ctrl+Maj+T |
 | Changer d’onglet | Ctrl+Tab, Ctrl+Maj+Tab |
 | Modifier le chemin, rechercher | Ctrl+L, Ctrl+F |
-| Historique et parent | Alt+←, Alt+→, Alt+↑ |
+| Historique et parent | Alt+←, Alt+→, Alt+↑ ou Retour arrière |
 | Fichiers cachés et favori | Ctrl+H, Ctrl+D |
 | Coup d’œil et propriétés | Espace, Alt+Entrée |
 | Renommer ou créer un dossier | F2, Ctrl+Maj+N |
@@ -43,6 +43,8 @@ L’association système `inode/directory` s’active au choix avec `bash packag
 | Mettre à la corbeille ou supprimer avec confirmation | Suppr, Maj+Suppr |
 | Palette de commandes | Ctrl+P |
 | Relancer la visite guidée | F1 |
+
+Ce tableau est le jeu **HyprFiles**. **Réglages → Raccourcis clavier** propose aussi ceux de l’**Explorateur** Windows (Retour arrière revient au dossier précédent, Alt+D ou F4 pour le chemin, Ctrl+E ou F3 pour rechercher, Ctrl+D met à la corbeille), du **Finder** (⌘ devient Ctrl : Ctrl+↑ parent, Ctrl+↓ ouvrir, Ctrl+[ et Ctrl+] pour l’historique, Entrée renomme, Ctrl+Retour arrière met à la corbeille, Ctrl+I les informations, Ctrl+Maj+. les fichiers cachés) ou de **Nautilus** (Alt+flèches, Alt+Origine pour le dossier personnel, Ctrl+I, F9 pour la barre latérale, Ctrl+1 liste et Ctrl+2 grille ; Retour arrière n’y navigue pas). Les touches du tableau restent valables quand le jeu choisi ne les reprend pas. Les menus, les bulles de la barre d’outils et la visite guidée affichent les touches du jeu choisi.
 
 En vue liste et en vue colonnes, les noms trop longs se terminent par une ellipse. Survolez un nom pour l’afficher en entier ou ouvrez ses propriétés avec Alt+Entrée.
 
@@ -110,6 +112,7 @@ Le fichier `$XDG_CONFIG_HOME/hyprfiles/config.json` utilise le schéma 1. Il est
   "accent": "#b5a9ff",
   "language": "fr",
   "default_mode": "icons",
+  "keymap": "hyprfiles",
   "sidebar_width": 205,
   "inspector_width": 260,
   "icon_size": 56,
@@ -120,6 +123,6 @@ Le fichier `$XDG_CONFIG_HOME/hyprfiles/config.json` utilise le schéma 1. Il est
 }
 ```
 
-Les apparences `dark`, `light` et `hyprdesk` sont disponibles. L’apparence Hyprdesk suit à chaud la palette et la typographie publiées. Les icônes SmartUI validées sont prioritaires quand SmartUI est actif dans Hyprdesk. Scout suit le thème d’icônes du bureau et utilise ses icônes embarquées en dernier recours. Hyprdesk publie aussi la langue, la police utilisateur, l’échelle de texte et le terminal. Les choix explicites de Scout pour la langue et le terminal restent prioritaires. Le fichier de session se trouve sous `$XDG_STATE_HOME/hyprfiles/` et les métadonnées de secours sous `$XDG_DATA_HOME/hyprfiles/`. Lorsque `file_manager_dbus` est activé, l’instance ouverte écoute `org.freedesktop.FileManager1` sur le bus de session si le nom est libre. [Spécification FileManager1](https://wiki.freedesktop.org/Specifications/file-manager-interface/)
+Les apparences `dark`, `light` et `hyprdesk` sont disponibles ; les jeux de raccourcis `hyprfiles`, `explorer`, `finder` et `nautilus`. L’apparence Hyprdesk suit à chaud la palette et la typographie publiées. Les icônes SmartUI validées sont prioritaires quand SmartUI est actif dans Hyprdesk. Scout suit le thème d’icônes du bureau et utilise ses icônes embarquées en dernier recours. Hyprdesk publie aussi la langue, la police utilisateur, l’échelle de texte et le terminal. Les choix explicites de Scout pour la langue et le terminal restent prioritaires. Le fichier de session se trouve sous `$XDG_STATE_HOME/hyprfiles/` et les métadonnées de secours sous `$XDG_DATA_HOME/hyprfiles/`. Lorsque `file_manager_dbus` est activé, l’instance ouverte écoute `org.freedesktop.FileManager1` sur le bus de session si le nom est libre. [Spécification FileManager1](https://wiki.freedesktop.org/Specifications/file-manager-interface/)
 
 Voir la [roadmap](ROADMAP.md) pour les limites actuelles et le périmètre restant.

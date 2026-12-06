@@ -10,6 +10,11 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: Backspace goes up a folder, and keyboard shortcut sets** —
+  Backspace opens the parent folder. Settings → Keyboard shortcuts also
+  offers the shortcuts of Windows Explorer, Finder (⌘ read as Ctrl) or
+  Nautilus; menus, toolbar tooltips and the guided tour show the keys of
+  the chosen set, and Settings sums up its main ones (MLG-559).
 - **News in the Panorama's central zone** — the video player of the
   Panorama gets a second page, News: swipe it sideways or tap the dots
   under it. It lists the latest headlines of RSS or Atom feeds, newest

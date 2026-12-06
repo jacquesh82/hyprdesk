@@ -372,6 +372,8 @@ impl Lang {
             "Inspector width" => "Largeur de l’inspecteur",
             "Restore session" => "Restaurer la session",
             "Default view" => "Vue par défaut",
+            "Keyboard shortcuts" => "Raccourcis clavier",
+            "Explorer" => "Explorateur",
             "Fit" => "Ajuster",
             "Rotate" => "Tourner",
             "Fullscreen" => "Plein écran",

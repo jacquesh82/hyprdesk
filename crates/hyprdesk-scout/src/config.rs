@@ -104,6 +104,8 @@ pub struct Settings {
     pub preview_hex: bool,
     pub file_manager_dbus: bool,
     pub default_mode: Mode,
+    /// Jeu de raccourcis clavier (MLG-559).
+    pub keymap: crate::keymap::Keymap,
     pub terminal: Vec<String>,
     pub favorites: Vec<Vec<u8>>,
     pub smart: Vec<SavedSearch>,
@@ -131,6 +133,7 @@ impl Default for Settings {
             preview_hex: false,
             file_manager_dbus: false,
             default_mode: Mode::Icons,
+            keymap: crate::keymap::Keymap::Hyprfiles,
             terminal: Vec::new(),
             favorites: Vec::new(),
             smart: Vec::new(),

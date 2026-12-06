@@ -1,3 +1,4 @@
+use crate::keymap::Command;
 use crate::{
     backup::{self, Work},
     browser::*,
@@ -2974,6 +2975,10 @@ impl App {
                 self.settings.default_mode = value;
                 return self.save_settings(id);
             }
+            Action::Keymap(value) => {
+                self.settings.keymap = value;
+                return self.save_settings(id);
+            }
             Action::IconSize(value) => {
                 self.settings.icon_size = value;
                 browser.tab_mut().thumbnail_range = 0..0;
@@ -3661,6 +3666,49 @@ impl App {
         Task::batch([task, Task::stream(progress)])
     }
 
+    /// L'action d'un raccourci, selon l'endroit : dans la corbeille,
+    /// supprimer ne peut être que définitif.
+    fn command_action(&self, browser: &Browser, command: Command) -> Action {
+        let trash = matches!(browser.tab().place(), Place::Trash);
+        match command {
+            Command::Back => Action::Back,
+            Command::Forward => Action::Forward,
+            Command::Parent => Action::Parent,
+            Command::Home => Action::Navigate(Route::Local(self.roots.home.clone())),
+            Command::Open => Action::OpenSelected,
+            Command::Rename => Action::Form(TextCommand::Rename),
+            Command::Properties => Action::Properties,
+            Command::Trash | Command::Erase if trash => Action::Purge,
+            Command::Trash => Action::Trash,
+            Command::Erase => Action::Erase,
+            Command::EmptyTrash => Action::EmptyTrash,
+            Command::NewFolder => Action::Form(TextCommand::Folder),
+            Command::NewWindow => Action::NewWindow,
+            Command::NewTab => Action::NewTab,
+            Command::ReopenTab => Action::ReopenTab,
+            Command::CloseTab => Action::CloseTab(browser.pane().active),
+            Command::EditPath => Action::EditPath,
+            Command::Search => Action::FocusSearch,
+            Command::Hidden => Action::Hidden,
+            Command::SelectAll => Action::SelectAll,
+            Command::Copy => Action::Copy(false),
+            Command::Cut => Action::Copy(true),
+            Command::Paste => Action::Paste,
+            Command::Undo => Action::Undo,
+            Command::Duplicate => Action::Duplicate,
+            Command::Reload => Action::Reload,
+            Command::QuickLook => Action::QuickLook,
+            Command::Palette => Action::Palette,
+            Command::Favorite => Action::AddFavorite,
+            Command::Tour => Action::Tour,
+            Command::Actions => Action::Actions,
+            Command::View(mode) => Action::Mode(mode),
+            Command::Split => Action::Split,
+            Command::Sidebar => Action::Sidebar,
+            Command::Inspector => Action::Inspector,
+        }
+    }
+
     fn key(
         &mut self,
         id: window::Id,
@@ -3734,74 +3782,31 @@ impl App {
                 }
                 return Task::none();
             }
+            // Raccourcis du jeu choisi (MLG-559), puis le déplacement.
+            if let Some(command) = app.settings.keymap.resolve(&key, modifiers) {
+                let action = app.command_action(browser, command);
+                return app.action(id, browser, action);
+            }
+            let shift = modifiers.shift();
             let action = if modifiers.control() && !modifiers.alt() {
                 let pane = browser.pane();
-                match key.as_ref() {
-                    Key::Character("n") if modifiers.shift() => Action::Form(TextCommand::Folder),
-                    Key::Character("n") => Action::NewWindow,
-                    Key::Character("t") if modifiers.shift() => Action::ReopenTab,
-                    Key::Character("t") => Action::NewTab,
-                    Key::Character("w") => Action::CloseTab(pane.active),
+                match key {
                     Key::Named(Named::Tab) => {
                         let len = pane.tabs.len();
-                        Action::Tab(
-                            (pane.active + if modifiers.shift() { len - 1 } else { 1 }) % len,
-                        )
+                        Action::Tab((pane.active + if shift { len - 1 } else { 1 }) % len)
                     }
-                    Key::Character("1") => Action::Mode(Mode::Icons),
-                    Key::Character("2") => Action::Mode(Mode::List),
-                    Key::Character("3") => Action::Mode(Mode::Columns),
-                    Key::Character("4") => Action::Mode(Mode::Gallery),
-                    Key::Character("5") => Action::Split,
-                    Key::Character("a") => Action::SelectAll,
-                    Key::Character("c") => Action::Copy(false),
-                    Key::Character("x") => Action::Copy(true),
-                    Key::Character("v") => Action::Paste,
-                    Key::Character("z") => Action::Undo,
-                    Key::Character("l") => Action::EditPath,
-                    Key::Character("f") => Action::FocusSearch,
-                    Key::Character("h") => Action::Hidden,
-                    Key::Character("d") => Action::AddFavorite,
-                    Key::Character("p") => Action::Palette,
                     _ => return Task::none(),
                 }
-            } else if modifiers.alt() {
-                match key {
-                    Key::Named(Named::ArrowLeft) => Action::Back,
-                    Key::Named(Named::ArrowRight) => Action::Forward,
-                    Key::Named(Named::ArrowUp) => Action::Parent,
-                    Key::Named(Named::Enter) => Action::Properties,
-                    _ => return Task::none(),
-                }
+            } else if modifiers.alt() || modifiers.control() {
+                return Task::none();
             } else {
                 let mode = browser.tab().mode;
-                let shift = modifiers.shift();
                 let stride = if mode == Mode::Icons {
                     grid_columns(browser.tab().slot().scroll.width, app.settings.icon_size) as isize
                 } else {
                     1
                 };
                 match key {
-                    Key::Named(Named::Space) => Action::QuickLook,
-                    Key::Named(Named::Enter) => Action::OpenSelected,
-                    Key::Named(Named::Delete) if shift => {
-                        if matches!(browser.tab().place(), Place::Trash) {
-                            Action::Purge
-                        } else {
-                            Action::Erase
-                        }
-                    }
-                    Key::Named(Named::Delete) => {
-                        if matches!(browser.tab().place(), Place::Trash) {
-                            Action::Purge
-                        } else {
-                            Action::Trash
-                        }
-                    }
-                    Key::Named(Named::F1) => Action::Tour,
-                    Key::Named(Named::F2) => Action::Form(TextCommand::Rename),
-                    Key::Named(Named::F5) => Action::Reload,
-                    Key::Named(Named::ContextMenu) => Action::Actions,
                     Key::Named(Named::ArrowUp) => Action::MoveCursor(-stride, shift),
                     Key::Named(Named::ArrowDown) => Action::MoveCursor(stride, shift),
                     Key::Named(Named::ArrowLeft | Named::ArrowRight) if mode == Mode::Columns => {

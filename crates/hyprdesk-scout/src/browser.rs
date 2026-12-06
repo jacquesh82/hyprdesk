@@ -569,6 +569,7 @@ pub enum Action {
     RenameTag(String),
     Appearance(crate::config::Appearance),
     DefaultMode(Mode),
+    Keymap(crate::keymap::Keymap),
     IconSize(f32),
     TextSize(f32),
     SidebarWidth(f32),

@@ -1,3 +1,4 @@
+use crate::keymap::Command;
 use crate::{
     app::{
         App, Message, column_scroll_id, film_id, input_id, location_label, palette_actions,
@@ -71,6 +72,19 @@ impl<'a> Ui<'a> {
 
     fn tr_label(self, label: &'static str) -> &'static str {
         self.lang.get(label)
+    }
+
+    /// Le raccourci d'une commande dans le jeu choisi (MLG-559).
+    fn keys(self, command: Command) -> Option<&'static str> {
+        self.app.settings.keymap.label(command, self.lang)
+    }
+
+    /// Bulle d'un bouton : son nom, et son raccourci s'il en a un.
+    fn hinted(self, label: &'static str, command: Command) -> &'static str {
+        match self.keys(command) {
+            Some(keys) => crate::keymap::intern(format!("{} · {keys}", self.tr_label(label))),
+            None => label,
+        }
     }
 
     fn size(self) -> f32 {
@@ -276,18 +290,28 @@ impl<'a> Ui<'a> {
             self.glyph(
                 "left",
                 (!tab.back.is_empty()).then_some(Action::Back),
-                "Back",
+                self.hinted("Back", Command::Back),
                 false
             ),
             self.glyph(
                 "right",
                 (!tab.forward.is_empty()).then_some(Action::Forward),
-                "Forward",
+                self.hinted("Forward", Command::Forward),
                 false
             ),
-            self.glyph("up", Some(Action::Parent), "Parent folder", false),
+            self.glyph(
+                "up",
+                Some(Action::Parent),
+                self.hinted("Parent folder", Command::Parent),
+                false
+            ),
             // Relire le dossier affiché (F5, MLG-517).
-            self.glyph("reload", Some(Action::Reload), "Refresh", false),
+            self.glyph(
+                "reload",
+                Some(Action::Reload),
+                self.hinted("Refresh", Command::Reload),
+                false
+            ),
         ]
         .spacing(2);
         let mut modes = row![].spacing(2);
@@ -2661,7 +2685,7 @@ impl<'a> Ui<'a> {
             Menu::Tab(index) => {
                 let pane = browser.pane();
                 let mut tabs = vec![
-                    item("New tab", Some("Ctrl+T"), Action::NewTab),
+                    item("New tab", self.keys(Command::NewTab), Action::NewTab),
                     item("Duplicate tab", None, Action::DuplicateTab),
                 ];
                 if pane.tabs.len() > 1 {
@@ -2670,52 +2694,81 @@ impl<'a> Ui<'a> {
                 if !pane.closed.is_empty() {
                     tabs.push(item(
                         "Reopen closed tab",
-                        Some("Ctrl+Shift+T"),
+                        self.keys(Command::ReopenTab),
                         Action::ReopenTab,
                     ));
                 }
                 vec![
                     tabs,
                     vec![
-                        item("New window", Some("Ctrl+N"), Action::NewWindow),
-                        item("Split view", None, Action::Split),
+                        item(
+                            "New window",
+                            self.keys(Command::NewWindow),
+                            Action::NewWindow,
+                        ),
+                        item("Split view", self.keys(Command::Split), Action::Split),
                     ],
-                    vec![item("Close tab", Some("Ctrl+W"), Action::CloseTab(index))],
+                    vec![item(
+                        "Close tab",
+                        self.keys(Command::CloseTab),
+                        Action::CloseTab(index),
+                    )],
                 ]
             }
             Menu::Items if !slot.selected.is_empty() && trash => vec![
                 vec![
-                    item("Quick Look", Some("Space"), Action::QuickLook),
-                    item("Get Info", Some("Alt+Enter"), Action::Properties),
+                    item(
+                        "Quick Look",
+                        self.keys(Command::QuickLook),
+                        Action::QuickLook,
+                    ),
+                    item(
+                        "Get Info",
+                        self.keys(Command::Properties),
+                        Action::Properties,
+                    ),
                 ],
                 vec![
                     item("Restore", None, Action::Restore),
-                    ("Delete permanently", Some("Shift+Del"), Action::Purge, true),
+                    (
+                        "Delete permanently",
+                        self.keys(Command::Erase),
+                        Action::Purge,
+                        true,
+                    ),
                 ],
             ],
             Menu::Items if !slot.selected.is_empty() => {
                 let single = slot.selected.len() == 1;
                 let folder = slot.current().is_some_and(|entry| entry.is_dir());
-                let mut open = vec![item("Open", Some("Enter"), Action::OpenSelected)];
+                let mut open = vec![item("Open", self.keys(Command::Open), Action::OpenSelected)];
                 if folder {
                     open.push(item("Open in new tab", None, Action::OpenSelectedTab));
                     open.push(item("Open in new window", None, Action::OpenSelectedWindow));
                 }
-                open.push(item("Quick Look", Some("Space"), Action::QuickLook));
+                open.push(item(
+                    "Quick Look",
+                    self.keys(Command::QuickLook),
+                    Action::QuickLook,
+                ));
                 let mut edit = vec![
-                    item("Cut", Some("Ctrl+X"), Action::Copy(true)),
-                    item("Copy", Some("Ctrl+C"), Action::Copy(false)),
+                    item("Cut", self.keys(Command::Cut), Action::Copy(true)),
+                    item("Copy", self.keys(Command::Copy), Action::Copy(false)),
                 ];
                 if paste {
-                    edit.push(item("Paste", Some("Ctrl+V"), Action::Paste));
+                    edit.push(item("Paste", self.keys(Command::Paste), Action::Paste));
                 }
                 if local {
-                    edit.push(item("Duplicate", None, Action::Duplicate));
+                    edit.push(item(
+                        "Duplicate",
+                        self.keys(Command::Duplicate),
+                        Action::Duplicate,
+                    ));
                 }
                 if single {
                     edit.push(item(
                         "Rename",
-                        Some("F2"),
+                        self.keys(Command::Rename),
                         Action::Form(TextCommand::Rename),
                     ));
                 }
@@ -2741,8 +2794,17 @@ impl<'a> Ui<'a> {
                     edit,
                     more,
                     backup,
-                    vec![("Move to Trash", Some("Del"), Action::Trash, true)],
-                    vec![item("Get Info", Some("Alt+Enter"), Action::Properties)],
+                    vec![(
+                        "Move to Trash",
+                        self.keys(Command::Trash),
+                        Action::Trash,
+                        true,
+                    )],
+                    vec![item(
+                        "Get Info",
+                        self.keys(Command::Properties),
+                        Action::Properties,
+                    )],
                 ]
             }
             Menu::Items | Menu::Folder => {
@@ -2750,30 +2812,39 @@ impl<'a> Ui<'a> {
                 if local {
                     create.push(item(
                         "Create folder",
-                        Some("Ctrl+Shift+N"),
+                        self.keys(Command::NewFolder),
                         Action::Form(TextCommand::Folder),
                     ));
                     create.push(item("Create file", None, Action::Form(TextCommand::File)));
                 }
                 let mut edit = Vec::new();
                 if paste {
-                    edit.push(item("Paste", Some("Ctrl+V"), Action::Paste));
+                    edit.push(item("Paste", self.keys(Command::Paste), Action::Paste));
                 }
                 if !self.app.undo.is_empty() {
-                    edit.push(item("Undo", Some("Ctrl+Z"), Action::Undo));
+                    edit.push(item("Undo", self.keys(Command::Undo), Action::Undo));
                 }
-                edit.push(item("Select all", Some("Ctrl+A"), Action::SelectAll));
+                edit.push(item(
+                    "Select all",
+                    self.keys(Command::SelectAll),
+                    Action::SelectAll,
+                ));
                 let mut place_items = Vec::new();
                 if local {
                     place_items.push(item("Open in terminal", None, Action::Terminal));
                     place_items.push(item(
                         "Add to favorites",
-                        Some("Ctrl+D"),
+                        self.keys(Command::Favorite),
                         Action::AddFavorite,
                     ));
                 }
                 if trash && !self.app.emptying_trash() {
-                    place_items.push(("Empty Trash", None, Action::EmptyTrash, true));
+                    place_items.push((
+                        "Empty Trash",
+                        self.keys(Command::EmptyTrash),
+                        Action::EmptyTrash,
+                        true,
+                    ));
                 }
                 if matches!(place, Place::Search { .. }) {
                     place_items.push(item("Save search", None, Action::SaveSearch));
@@ -2808,10 +2879,10 @@ impl<'a> Ui<'a> {
                             } else {
                                 "Show hidden files"
                             },
-                            Some("Ctrl+H"),
+                            self.keys(Command::Hidden),
                             Action::Hidden,
                         ),
-                        item("Refresh", Some("F5"), Action::Reload),
+                        item("Refresh", self.keys(Command::Reload), Action::Reload),
                     ],
                 ]
             }
@@ -3422,7 +3493,14 @@ impl<'a> Ui<'a> {
         let steps = crate::tour::STEPS;
         let current = &steps[step];
         let mut keys = column![].spacing(7);
-        for (keys_label, action) in current.shortcuts {
+        for (shortcut, action) in current.shortcuts {
+            let keys_label = match shortcut {
+                crate::tour::Keys::Fixed(label) => self.tr_label(label),
+                crate::tour::Keys::Command(command) => match self.keys(*command) {
+                    Some(label) => label,
+                    None => continue,
+                },
+            };
             keys = keys.push(
                 row![
                     self.panel(
@@ -3491,6 +3569,35 @@ impl<'a> Ui<'a> {
                 settings.default_mode == mode,
             ));
         }
+        // Jeu de raccourcis (MLG-559), et ses touches principales sous les
+        // boutons : le choix se voit avant d'être essayé.
+        let mut keymaps = row![].spacing(5);
+        for keymap in crate::keymap::Keymap::ALL {
+            keymaps = keymaps.push(self.button(
+                self.body(keymap.name(self.lang)),
+                Some(Action::Keymap(keymap)),
+                settings.keymap == keymap,
+            ));
+        }
+        let summary = [
+            ("Parent folder", Command::Parent),
+            ("Back", Command::Back),
+            ("Open", Command::Open),
+            ("Rename", Command::Rename),
+            ("Move to Trash", Command::Trash),
+            ("Get Info", Command::Properties),
+        ]
+        .into_iter()
+        .filter_map(|(label, command)| {
+            let colon = if self.lang.french() { " : " } else { ": " };
+            Some(format!(
+                "{}{colon}{}",
+                self.tr_label(label),
+                self.keys(command)?
+            ))
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
         let setting = |label, range, value, action: fn(f32) -> Action| {
             column![
                 row![
@@ -3507,6 +3614,9 @@ impl<'a> Ui<'a> {
             appearances,
             self.caption(self.tr_label("Default view")),
             modes.wrap(),
+            self.caption(self.tr_label("Keyboard shortcuts")),
+            keymaps.wrap(),
+            self.caption(summary).wrapping(text::Wrapping::WordOrGlyph),
             self.rule(),
             setting(
                 "Icon size",

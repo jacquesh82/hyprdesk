@@ -12,6 +12,7 @@ mod filename;
 mod fs;
 mod hyprland;
 mod ipc;
+mod keymap;
 mod keyring;
 mod lasso;
 mod locale;
