@@ -113,6 +113,13 @@ Le fichier `$XDG_CONFIG_HOME/hyprfiles/config.json` utilise le schéma 1. Il est
   "language": "fr",
   "default_mode": "icons",
   "keymap": "hyprfiles",
+  "layout": {
+    "top": ["toolbar"],
+    "bottom": ["footer"],
+    "left": ["sidebar"],
+    "right": ["inspector"],
+    "sections": [0, 4, 5, 1, 2, 3]
+  },
   "sidebar_width": 205,
   "inspector_width": 260,
   "icon_size": 56,
@@ -124,5 +131,7 @@ Le fichier `$XDG_CONFIG_HOME/hyprfiles/config.json` utilise le schéma 1. Il est
 ```
 
 Les apparences `dark`, `light` et `hyprdesk` sont disponibles ; les jeux de raccourcis `hyprfiles`, `explorer`, `finder` et `nautilus`. L’apparence Hyprdesk suit à chaud la palette et la typographie publiées. Les icônes SmartUI validées sont prioritaires quand SmartUI est actif dans Hyprdesk. Scout suit le thème d’icônes du bureau et utilise ses icônes embarquées en dernier recours. Hyprdesk publie aussi la langue, la police utilisateur, l’échelle de texte et le terminal. Les choix explicites de Scout pour la langue et le terminal restent prioritaires. Le fichier de session se trouve sous `$XDG_STATE_HOME/hyprfiles/` et les métadonnées de secours sous `$XDG_DATA_HOME/hyprfiles/`. Lorsque `file_manager_dbus` est activé, l’instance ouverte écoute `org.freedesktop.FileManager1` sur le bus de session si le nom est libre. [Spécification FileManager1](https://wiki.freedesktop.org/Specifications/file-manager-interface/)
+
+**Réglages → Disposition de la fenêtre → Recomposer les blocs…** (aussi dans la palette de commandes) passe la fenêtre en mode Disposition : chaque bloc porte son nom et se glisse vers un autre bord ou entre deux autres. Les fichiers restent au centre ; la barre d’outils et la barre d’état vont en haut ou en bas, la barre latérale et l’inspecteur à gauche ou à droite, dans l’ordre voulu. Les sections de la barre latérale se réordonnent de la même façon. **Terminé** ou Échap quitte le mode, **Disposition d’origine** revient au départ. La disposition est enregistrée dans `layout` : `top`, `bottom`, `left` et `right` listent les blocs (`toolbar`, `footer`, `sidebar`, `inspector`) de haut en bas ou de gauche à droite ; `sections` ordonne les sections (0 favoris, 1 emplacements, 2 dossiers intelligents, 3 étiquettes, 4 réseau, 5 supports amovibles). Un bloc absent ou sur un bord qui ne lui convient pas reprend sa place d’origine.
 
 Voir la [roadmap](ROADMAP.md) pour les limites actuelles et le périmètre restant.

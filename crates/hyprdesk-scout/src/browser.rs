@@ -339,6 +339,8 @@ pub struct Browser {
     pub press: iced::Point,
     /// Glisser-déposer en cours (ou possible : appui sur un élément).
     pub drag: Option<Drag>,
+    /// Mode Disposition : les blocs se glissent (MLG-563).
+    pub arrange: Option<crate::layout::Arrange>,
 }
 
 /// Éléments glissés depuis la vue.
@@ -381,6 +383,7 @@ impl Browser {
             pointer: iced::Point::ORIGIN,
             press: iced::Point::ORIGIN,
             drag: None,
+            arrange: None,
         }
     }
 
@@ -529,6 +532,17 @@ pub enum Action {
     AdminPassword(crate::backend::Password),
     SubmitAdmin,
     Settings,
+    /// Entrer dans le mode Disposition, ou en sortir (MLG-563).
+    Arrange(bool),
+    /// Appui sur un bloc ou une section en mode Disposition.
+    ArrangeGrab(crate::layout::Piece),
+    /// Emplacement survolé pendant le glissé, puis quitté.
+    ArrangeHover(crate::layout::Spot),
+    ArrangeLeave(crate::layout::Spot),
+    /// Dépôt sur un emplacement.
+    ArrangeDrop(crate::layout::Spot),
+    /// Disposition d'origine.
+    ArrangeReset,
     Plugins,
     IndexEnabled(bool),
     BackupEnabled(bool),

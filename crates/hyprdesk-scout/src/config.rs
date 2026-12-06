@@ -106,6 +106,8 @@ pub struct Settings {
     pub default_mode: Mode,
     /// Jeu de raccourcis clavier (MLG-559).
     pub keymap: crate::keymap::Keymap,
+    /// Place des blocs de la fenêtre et ordre des sections (MLG-563).
+    pub layout: crate::layout::Layout,
     pub terminal: Vec<String>,
     pub favorites: Vec<Vec<u8>>,
     pub smart: Vec<SavedSearch>,
@@ -134,6 +136,7 @@ impl Default for Settings {
             file_manager_dbus: false,
             default_mode: Mode::Icons,
             keymap: crate::keymap::Keymap::Hyprfiles,
+            layout: crate::layout::Layout::default(),
             terminal: Vec::new(),
             favorites: Vec::new(),
             smart: Vec::new(),
@@ -156,6 +159,7 @@ impl Settings {
         settings.inspector_width = settings.inspector_width.clamp(180., 440.);
         settings.icon_size = settings.icon_size.clamp(32., 128.);
         settings.text_size = settings.text_size.clamp(12., 22.);
+        settings.layout.normalize();
         let mut endpoints = std::collections::HashSet::new();
         settings.plugins.connections.retain_mut(|connection| {
             connection.validate() && endpoints.insert(connection.uri.clone())

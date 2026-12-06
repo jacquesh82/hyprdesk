@@ -10,6 +10,7 @@ use crate::{
     },
     config::Appearance,
     filename::Filename,
+    layout::{Block, Edge, Piece, Spot},
     locale::Lang,
     model::{
         Entry, Kind, Mode, Place, Sort, byte_size, date, decode_path, display_name, valid_name,
@@ -43,7 +44,13 @@ pub fn view(app: &App, id: window::Id) -> Element<'_, Message> {
         crate::pointer::pointer(ui.browser(browser), move |event| {
             Message::Pointer(id, event)
         })
-        .tracking(browser.drag.is_some())
+        .tracking(
+            browser.drag.is_some()
+                || browser
+                    .arrange
+                    .as_ref()
+                    .is_some_and(|arrange| arrange.grab.is_some()),
+        )
         .into()
     } else if let Some(look) = app.looks.get(&id) {
         ui.quicklook(look)
@@ -210,11 +217,8 @@ impl<'a> Ui<'a> {
     }
 
     fn browser(self, browser: &'a Browser) -> El<'a> {
-        let toolbar = self.toolbar(browser);
-        let mut panes = row![].height(Fill).spacing(8);
-        if self.app.settings.sidebar && browser.size.width >= 700. {
-            panes = panes.push(self.sidebar(browser));
-        }
+        let arranging = browser.arrange.is_some();
+        let mut files = row![].height(Fill).width(Fill).spacing(8);
         for (index, pane) in browser.panes.iter().enumerate() {
             let tab = pane.tab();
             // Clic droit sur le fond : menu du dossier. Un élément cliqué
@@ -228,30 +232,34 @@ impl<'a> Ui<'a> {
             let content = column![self.pane_header(browser, index, tab), self.rule(), body,]
                 .height(Fill)
                 .width(Fill);
-            panes = panes.push(
+            files = files.push(
                 self.panel(content, self.design.surface, 11.)
                     .clip(true)
                     .width(Fill)
                     .height(Fill),
             );
         }
-        if self.app.settings.inspector && browser.size.width >= 950. {
-            panes = panes.push(
-                self.panel(
-                    self.inspector(browser.tab(), false),
-                    self.design.surface,
-                    11.,
-                )
-                .width(self.app.settings.inspector_width)
-                .height(Fill)
-                .padding(13),
-            );
+        // Les fichiers restent au centre ; les blocs se rangent sur les
+        // quatre bords selon la disposition (MLG-563).
+        let files: El<'a> = if arranging {
+            self.arrange_center(files.into())
+        } else {
+            files.into()
+        };
+        let mut middle = widget::Row::with_children(self.edge(browser, Edge::Left))
+            .height(Fill)
+            .spacing(8);
+        middle = middle.push(files);
+        middle = middle.extend(self.edge(browser, Edge::Right));
+        let mut body = column![].width(Fill).height(Fill).spacing(8);
+        if arranging {
+            body = body.push(self.arrange_banner());
         }
-        let mut body = column![toolbar].width(Fill).height(Fill).spacing(8);
+        body = body.extend(self.edge(browser, Edge::Top));
         if browser.path_input.is_some() || (browser.show_search && browser.size.width < 850.) {
             body = body.push(self.inline_input(browser));
         }
-        body = body.push(panes).push(self.footer(browser));
+        body = body.push(middle).extend(self.edge(browser, Edge::Bottom));
         let base: El<'a> = container(body)
             .padding([9, 10])
             .width(Fill)
@@ -259,6 +267,10 @@ impl<'a> Ui<'a> {
             .into();
         let base = match self.dragging() {
             Some(drag) => stack![base, self.drag_chip(drag)].into(),
+            None => base,
+        };
+        let base = match self.grabbed(browser) {
+            Some(grab) => stack![base, self.arrange_chip(browser, grab)].into(),
             None => base,
         };
         if let Some(Dialog::Context { at, menu }) = &browser.dialog {
@@ -445,184 +457,212 @@ impl<'a> Ui<'a> {
     }
 
     fn sidebar(self, browser: &'a Browser) -> El<'a> {
+        if browser.arrange.is_some() {
+            return self.sidebar_arranged(browser);
+        }
         let tab = browser.tab();
         let mut groups = column![].spacing(5);
-        groups = groups.push(self.group("Favorites", 0, browser.sidebar_sections[0]));
-        if browser.sidebar_sections[0] {
-            groups = groups.push(self.location(
-                self.tr_label("Home").into(),
-                "home",
-                Route::Local(self.app.roots.home.clone()),
-                tab,
-                None,
-            ));
-            for (key, path) in &self.app.user_dirs {
-                let icon = match key.as_str() {
-                    "DOWNLOAD" => "down",
-                    "PICTURES" => "gallery",
-                    "MUSIC" => "music",
-                    "VIDEOS" => "play",
-                    "DOCUMENTS" => "file",
-                    _ => "folder",
-                };
-                groups = groups.push(self.location(
-                    self.lang.user_dir(key).into(),
-                    icon,
-                    Route::Local(path.clone()),
-                    tab,
-                    None,
-                ));
-            }
-            for path in &self.app.settings.favorites {
-                let path = decode_path(path.clone());
-                groups = groups.push(self.location(
-                    display_name(&path),
-                    "star",
-                    Route::Local(path.clone()),
-                    tab,
-                    Some(Action::RemoveFavorite(path)),
-                ));
-            }
-            groups = groups.push(self.control("Add to favorites", Action::AddFavorite));
-        }
-        let plugins = &self.app.settings.plugins;
-        if !plugins.connections.is_empty()
-            || !plugins.network.is_empty()
-            || !self.app.mounts.is_empty()
-        {
-            groups = groups.push(self.group("Network", 4, browser.sidebar_sections[4]));
-            if browser.sidebar_sections[4] {
-                for profile in &plugins.connections {
-                    let path = self
-                        .app
-                        .mounts
-                        .iter()
-                        .find(|mount| mount.server.uri == profile.uri)
-                        .and_then(|mount| mount.path.as_deref());
-                    groups = groups.push(
-                        self.network_location(
-                            profile.display_label(),
-                            &profile.uri,
-                            (!self.app.network_busy())
-                                .then(|| Action::OpenSavedConnection(profile.uri.clone())),
-                            path,
+        // Sections dans l'ordre choisi en mode Disposition (MLG-563).
+        for &section in &self.app.settings.layout.sections {
+            match section {
+                0 => {
+                    groups = groups.push(self.group("Favorites", 0, browser.sidebar_sections[0]));
+                    if browser.sidebar_sections[0] {
+                        groups = groups.push(self.location(
+                            self.tr_label("Home").into(),
+                            "home",
+                            Route::Local(self.app.roots.home.clone()),
                             tab,
-                        ),
-                    );
-                }
-                for mount in &self.app.mounts {
-                    if let Some(path) = &mount.path
-                        && !plugins
-                            .connections
-                            .iter()
-                            .any(|profile| profile.uri == mount.server.uri)
-                    {
-                        groups = groups.push(self.network_location(
-                            mount.server.display_label(),
-                            &mount.server.uri,
-                            Some(Action::Navigate(Route::Local(path.clone()))),
-                            Some(path),
-                            tab,
+                            None,
                         ));
+                        for (key, path) in &self.app.user_dirs {
+                            let icon = match key.as_str() {
+                                "DOWNLOAD" => "down",
+                                "PICTURES" => "gallery",
+                                "MUSIC" => "music",
+                                "VIDEOS" => "play",
+                                "DOCUMENTS" => "file",
+                                _ => "folder",
+                            };
+                            groups = groups.push(self.location(
+                                self.lang.user_dir(key).into(),
+                                icon,
+                                Route::Local(path.clone()),
+                                tab,
+                                None,
+                            ));
+                        }
+                        for path in &self.app.settings.favorites {
+                            let path = decode_path(path.clone());
+                            groups = groups.push(self.location(
+                                display_name(&path),
+                                "star",
+                                Route::Local(path.clone()),
+                                tab,
+                                Some(Action::RemoveFavorite(path)),
+                            ));
+                        }
+                        groups = groups.push(self.control("Add to favorites", Action::AddFavorite));
                     }
                 }
-                groups = groups.push(self.control("Manage connections", Action::Plugins));
-            }
-        }
-        if self.app.disks.iter().any(|volume| volume.removable) {
-            groups = groups.push(self.group("Removable devices", 5, browser.sidebar_sections[5]));
-            if browser.sidebar_sections[5] {
-                for volume in self.app.disks.iter().filter(|volume| volume.removable) {
-                    groups = groups.push(self.volume(volume, tab));
+                4 => {
+                    let plugins = &self.app.settings.plugins;
+                    if !plugins.connections.is_empty()
+                        || !plugins.network.is_empty()
+                        || !self.app.mounts.is_empty()
+                    {
+                        groups = groups.push(self.group("Network", 4, browser.sidebar_sections[4]));
+                        if browser.sidebar_sections[4] {
+                            for profile in &plugins.connections {
+                                let path = self
+                                    .app
+                                    .mounts
+                                    .iter()
+                                    .find(|mount| mount.server.uri == profile.uri)
+                                    .and_then(|mount| mount.path.as_deref());
+                                groups =
+                                    groups.push(self.network_location(
+                                        profile.display_label(),
+                                        &profile.uri,
+                                        (!self.app.network_busy()).then(|| {
+                                            Action::OpenSavedConnection(profile.uri.clone())
+                                        }),
+                                        path,
+                                        tab,
+                                    ));
+                            }
+                            for mount in &self.app.mounts {
+                                if let Some(path) = &mount.path
+                                    && !plugins
+                                        .connections
+                                        .iter()
+                                        .any(|profile| profile.uri == mount.server.uri)
+                                {
+                                    groups = groups.push(self.network_location(
+                                        mount.server.display_label(),
+                                        &mount.server.uri,
+                                        Some(Action::Navigate(Route::Local(path.clone()))),
+                                        Some(path),
+                                        tab,
+                                    ));
+                                }
+                            }
+                            groups =
+                                groups.push(self.control("Manage connections", Action::Plugins));
+                        }
+                    }
                 }
-            }
-        }
-        groups = groups.push(self.group("Locations", 1, browser.sidebar_sections[1]));
-        if browser.sidebar_sections[1] {
-            groups = groups
-                .push(self.location(
-                    self.tr_label("File system").into(),
-                    "disk",
-                    Route::Local(PathBuf::from("/")),
-                    tab,
-                    None,
-                ))
-                .push(self.location(
-                    self.tr_label("Trash").into(),
-                    "trash",
-                    Route::Trash,
-                    tab,
-                    None,
-                ));
-            for volume in self.app.disks.iter().filter(|volume| !volume.removable) {
-                groups = groups.push(self.volume(volume, tab));
-            }
-            for path in &self.app.volumes {
-                if self
-                    .app
-                    .disks
-                    .iter()
-                    .any(|volume| volume.mount_points.contains(path))
-                {
-                    continue;
+                5 => {
+                    if self.app.disks.iter().any(|volume| volume.removable) {
+                        groups = groups.push(self.group(
+                            "Removable devices",
+                            5,
+                            browser.sidebar_sections[5],
+                        ));
+                        if browser.sidebar_sections[5] {
+                            for volume in self.app.disks.iter().filter(|volume| volume.removable) {
+                                groups = groups.push(self.volume(volume, tab));
+                            }
+                        }
+                    }
                 }
-                groups = groups.push(self.location(
-                    display_name(path),
-                    "disk",
-                    Route::Local(path.clone()),
-                    tab,
-                    None,
-                ));
-            }
-        }
-        if !self.app.settings.smart.is_empty() {
-            groups = groups.push(self.group("Smart folders", 2, browser.sidebar_sections[2]));
-            if browser.sidebar_sections[2] {
-                for (index, saved) in self.app.settings.smart.iter().enumerate() {
-                    let route = Route::Search(
-                        decode_path(saved.root.clone()),
-                        saved.query.clone(),
-                        saved.backend,
-                    );
-                    groups = groups.push(self.location(
-                        saved.name.clone(),
-                        "search",
-                        route,
-                        tab,
-                        Some(Action::RemoveSearch(index)),
-                    ));
+                1 => {
+                    groups = groups.push(self.group("Locations", 1, browser.sidebar_sections[1]));
+                    if browser.sidebar_sections[1] {
+                        groups = groups
+                            .push(self.location(
+                                self.tr_label("File system").into(),
+                                "disk",
+                                Route::Local(PathBuf::from("/")),
+                                tab,
+                                None,
+                            ))
+                            .push(self.location(
+                                self.tr_label("Trash").into(),
+                                "trash",
+                                Route::Trash,
+                                tab,
+                                None,
+                            ));
+                        for volume in self.app.disks.iter().filter(|volume| !volume.removable) {
+                            groups = groups.push(self.volume(volume, tab));
+                        }
+                        for path in &self.app.volumes {
+                            if self
+                                .app
+                                .disks
+                                .iter()
+                                .any(|volume| volume.mount_points.contains(path))
+                            {
+                                continue;
+                            }
+                            groups = groups.push(self.location(
+                                display_name(path),
+                                "disk",
+                                Route::Local(path.clone()),
+                                tab,
+                                None,
+                            ));
+                        }
+                    }
                 }
-            }
-        }
-        if !self.app.settings.tags.is_empty() {
-            groups = groups.push(self.group("Tags", 3, browser.sidebar_sections[3]));
-            if browser.sidebar_sections[3] {
-                for tag in &self.app.settings.tags {
-                    let color = tag_color(&tag.color, self.design.accent);
-                    let query = format!("tag:\"{}\"", tag.name);
-                    let route = Route::Search(
-                        self.app.roots.home.clone(),
-                        query.clone(),
-                        SearchBackend::Direct,
-                    );
-                    let active = matches!(tab.place(), Place::Search { query: current, .. } if *current == query);
-                    let item = self
-                        .button(
-                            row![
-                                self.body("●").color(color),
-                                one_line(tag.name.as_str(), self.size()).width(Fill)
-                            ]
-                            .spacing(9)
-                            .align_y(Alignment::Center),
-                            Some(Action::Navigate(route)),
-                            active,
-                        )
-                        .width(Fill);
-                    groups = groups.push(
-                        mouse_area(item)
-                            .on_right_press(self.act(Action::RenameTag(tag.id.clone()))),
-                    );
+                2 => {
+                    if !self.app.settings.smart.is_empty() {
+                        groups = groups.push(self.group(
+                            "Smart folders",
+                            2,
+                            browser.sidebar_sections[2],
+                        ));
+                        if browser.sidebar_sections[2] {
+                            for (index, saved) in self.app.settings.smart.iter().enumerate() {
+                                let route = Route::Search(
+                                    decode_path(saved.root.clone()),
+                                    saved.query.clone(),
+                                    saved.backend,
+                                );
+                                groups = groups.push(self.location(
+                                    saved.name.clone(),
+                                    "search",
+                                    route,
+                                    tab,
+                                    Some(Action::RemoveSearch(index)),
+                                ));
+                            }
+                        }
+                    }
                 }
+                3 if !self.app.settings.tags.is_empty() => {
+                    groups = groups.push(self.group("Tags", 3, browser.sidebar_sections[3]));
+                    if browser.sidebar_sections[3] {
+                        for tag in &self.app.settings.tags {
+                            let color = tag_color(&tag.color, self.design.accent);
+                            let query = format!("tag:\"{}\"", tag.name);
+                            let route = Route::Search(
+                                self.app.roots.home.clone(),
+                                query.clone(),
+                                SearchBackend::Direct,
+                            );
+                            let active = matches!(tab.place(), Place::Search { query: current, .. } if *current == query);
+                            let item = self
+                                .button(
+                                    row![
+                                        self.body("●").color(color),
+                                        one_line(tag.name.as_str(), self.size()).width(Fill)
+                                    ]
+                                    .spacing(9)
+                                    .align_y(Alignment::Center),
+                                    Some(Action::Navigate(route)),
+                                    active,
+                                )
+                                .width(Fill);
+                            groups = groups.push(
+                                mouse_area(item)
+                                    .on_right_press(self.act(Action::RenameTag(tag.id.clone()))),
+                            );
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         let rail = column![
@@ -654,6 +694,343 @@ impl<'a> Ui<'a> {
         self.panel(rail, self.design.background, 11.)
             .padding(8)
             .width(self.app.settings.sidebar_width)
+            .height(Fill)
+            .into()
+    }
+
+    /// Les blocs d'un bord, dans l'ordre de la disposition. En mode
+    /// Disposition, pendant un glissé, un emplacement de dépôt s'intercale
+    /// entre eux s'il peut recevoir ce qui est glissé (MLG-563).
+    fn edge(self, browser: &'a Browser, edge: Edge) -> Vec<El<'a>> {
+        let blocks = self.app.settings.layout.edge(edge);
+        let grab = self
+            .grabbed(browser)
+            .filter(|grab| grab.piece.accepts(Spot::Edge(edge, 0)));
+        let mut items = Vec::new();
+        for (index, block) in blocks.iter().enumerate() {
+            if let Some(grab) = grab {
+                items.push(self.spot(grab, Spot::Edge(edge, index), edge.horizontal()));
+            }
+            if let Some(element) = self.block(browser, *block) {
+                items.push(element);
+            }
+        }
+        if let Some(grab) = grab {
+            items.push(self.spot(grab, Spot::Edge(edge, blocks.len()), edge.horizontal()));
+        }
+        items
+    }
+
+    /// Un bloc de la fenêtre ; rien s'il est masqué (hors mode Disposition,
+    /// qui les montre tous pour qu'on puisse les placer).
+    fn block(self, browser: &'a Browser, block: Block) -> Option<El<'a>> {
+        let settings = &self.app.settings;
+        let arranging = browser.arrange.is_some();
+        let (element, shown) = match block {
+            Block::Toolbar => (self.toolbar(browser), true),
+            Block::Footer => (self.footer(browser), true),
+            // La barre latérale se recompose elle-même en mode Disposition :
+            // ses sections se glissent aussi.
+            Block::Sidebar => {
+                let shown = settings.sidebar && browser.size.width >= 700.;
+                if !shown && !arranging {
+                    return None;
+                }
+                return Some(self.sidebar(browser));
+            }
+            Block::Inspector => {
+                let shown = settings.inspector && browser.size.width >= 950.;
+                if !shown && !arranging {
+                    return None;
+                }
+                let element = self
+                    .panel(
+                        self.inspector(browser.tab(), false),
+                        self.design.surface,
+                        11.,
+                    )
+                    .width(settings.inspector_width)
+                    .height(Fill)
+                    .padding(13)
+                    .into();
+                (element, shown)
+            }
+        };
+        if !arranging {
+            return Some(element);
+        }
+        Some(self.veil(browser, element, block, shown))
+    }
+
+    /// Voile d'un bloc en mode Disposition : son nom, et une prise pour le
+    /// glisser. Il couvre le bloc, dont les commandes ne répondent plus.
+    fn veil(self, browser: &'a Browser, element: El<'a>, block: Block, shown: bool) -> El<'a> {
+        let d = self.design;
+        let held = self
+            .grabbed(browser)
+            .is_some_and(|grab| grab.piece == Piece::Block(block));
+        let label = self.arrange_label(block.glyph(), block.label(), !shown);
+        let veil = container(label)
+            .center_x(Fill)
+            .center_y(Fill)
+            .style(move |_| container::Style {
+                background: fill(Color {
+                    a: if held { 0.32 } else { 0.14 },
+                    ..d.accent
+                }),
+                border: Border {
+                    color: d.accent,
+                    width: if held { 2. } else { 1. },
+                    radius: 11.0.into(),
+                },
+                ..Default::default()
+            });
+        let veil = mouse_area(veil)
+            .on_press(self.act(Action::ArrangeGrab(Piece::Block(block))))
+            .interaction(iced::mouse::Interaction::Grab);
+        stack![element, opaque(veil)].into()
+    }
+
+    /// Nom d'un bloc ou d'une section en mode Disposition.
+    fn arrange_label(self, icon: &'static str, title: &'static str, hidden: bool) -> El<'a> {
+        let mut label = row![
+            glyph("grip", 14., self.design.muted),
+            glyph(icon, 15., self.design.accent),
+            self.body(self.tr_label(title))
+                .font(self.design.typography.title)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(7)
+        .align_y(Alignment::Center);
+        if hidden {
+            label = label.push(self.caption(self.tr_label("hidden")));
+        }
+        self.panel(label, self.design.raised, 8.)
+            .padding([5, 10])
+            .into()
+    }
+
+    /// Les fichiers, au centre, ne se déplacent pas.
+    fn arrange_center(self, files: El<'a>) -> El<'a> {
+        let d = self.design;
+        let label = self
+            .panel(
+                row![
+                    glyph("folder", 15., d.muted),
+                    self.body(self.tr_label("Files")).color(d.muted),
+                ]
+                .spacing(7)
+                .align_y(Alignment::Center),
+                d.raised,
+                8.,
+            )
+            .padding([5, 10]);
+        let veil = container(label)
+            .center_x(Fill)
+            .center_y(Fill)
+            .style(move |_| container::Style {
+                background: fill(Color {
+                    a: if d.dark { 0.45 } else { 0.30 },
+                    ..d.background
+                }),
+                border: d.border(11.),
+                ..Default::default()
+            });
+        stack![files, opaque(veil)].into()
+    }
+
+    /// Emplacement de dépôt : une bande en travers d'un bord (barres), ou
+    /// une colonne étroite (colonnes, sections).
+    fn spot(self, grab: &'a crate::layout::Grab, spot: Spot, horizontal: bool) -> El<'a> {
+        let d = self.design;
+        let hot = grab.target == Some(spot);
+        let mut strip = container(glyph("plus", 13., d.accent))
+            .center_x(Fill)
+            .center_y(Fill)
+            .style(move |_| container::Style {
+                background: fill(Color {
+                    a: if hot { 0.40 } else { 0.10 },
+                    ..d.accent
+                }),
+                border: Border {
+                    color: Color {
+                        a: if hot { 1. } else { 0.55 },
+                        ..d.accent
+                    },
+                    width: if hot { 2. } else { 1. },
+                    radius: 8.0.into(),
+                },
+                ..Default::default()
+            });
+        strip = if horizontal {
+            strip.width(Fill).height(if hot { 40 } else { 26 })
+        } else {
+            strip.width(if hot { 64 } else { 36 }).height(Fill)
+        };
+        mouse_area(strip)
+            .on_enter(self.act(Action::ArrangeHover(spot)))
+            .on_exit(self.act(Action::ArrangeLeave(spot)))
+            .on_release(self.act(Action::ArrangeDrop(spot)))
+            .into()
+    }
+
+    /// Bandeau du mode Disposition : ce qu'on y fait, et comment en sortir.
+    fn arrange_banner(self) -> El<'a> {
+        let reset = self.app.settings.layout != crate::layout::Layout::default();
+        let content = row![
+            glyph("grip", 17., self.design.accent),
+            column![
+                self.body(self.tr_label("Layout")).font(self.design.typography.title),
+                self.caption(self.tr_label(
+                    "Drag a block to another edge or between two others; sidebar sections reorder too. Esc to finish."
+                ))
+                .wrapping(text::Wrapping::WordOrGlyph),
+            ]
+            .spacing(2)
+            .width(Fill),
+            self.button(
+                self.body(self.tr_label("Reset layout")).color(if reset {
+                    self.design.ink
+                } else {
+                    self.design.muted
+                }),
+                reset.then_some(Action::ArrangeReset),
+                false
+            ),
+            self.button(
+                self.body(self.tr_label("Done")),
+                Some(Action::Arrange(false)),
+                true
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let d = self.design;
+        container(content)
+            .padding([7, 12])
+            .width(Fill)
+            .style(move |_| container::Style {
+                background: fill(mix(d.surface, d.accent, 0.12)),
+                border: Border {
+                    color: d.accent,
+                    width: 1.,
+                    radius: 11.0.into(),
+                },
+                text_color: Some(d.ink),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    /// La barre latérale en mode Disposition : une prise pour la déplacer
+    /// tout entière, et ses sections, toutes, à réordonner.
+    fn sidebar_arranged(self, browser: &'a Browser) -> El<'a> {
+        let d = self.design;
+        let settings = &self.app.settings;
+        let shown = settings.sidebar && browser.size.width >= 700.;
+        let held = self
+            .grabbed(browser)
+            .is_some_and(|grab| grab.piece == Piece::Block(Block::Sidebar));
+        let handle = mouse_area(
+            container(self.arrange_label(Block::Sidebar.glyph(), Block::Sidebar.label(), !shown))
+                .center_x(Fill)
+                .padding([4, 0]),
+        )
+        .on_press(self.act(Action::ArrangeGrab(Piece::Block(Block::Sidebar))))
+        .interaction(iced::mouse::Interaction::Grab);
+        let grab = self
+            .grabbed(browser)
+            .filter(|grab| matches!(grab.piece, Piece::Section(_)));
+        let mut sections = column![].spacing(5);
+        for (index, &section) in settings.layout.sections.iter().enumerate() {
+            if let Some(grab) = grab {
+                sections = sections.push(self.spot(grab, Spot::Section(index), true));
+            }
+            let lifted = grab.is_some_and(|grab| grab.piece == Piece::Section(section));
+            let card = container(
+                row![
+                    glyph("grip", 13., d.muted),
+                    self.caption(self.tr_label(crate::layout::section_label(section)))
+                        .font(d.typography.title)
+                        .color(if lifted { d.muted } else { d.ink }),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding([8, 10])
+            .width(Fill)
+            .style(move |_| container::Style {
+                background: fill(if lifted {
+                    mix(d.surface, d.accent, 0.20)
+                } else {
+                    d.surface
+                }),
+                border: d.border(8.),
+                text_color: Some(d.ink),
+                ..Default::default()
+            });
+            sections = sections.push(
+                mouse_area(card)
+                    .on_press(self.act(Action::ArrangeGrab(Piece::Section(section))))
+                    .interaction(iced::mouse::Interaction::Grab),
+            );
+        }
+        if let Some(grab) = grab {
+            sections =
+                sections.push(self.spot(grab, Spot::Section(settings.layout.sections.len()), true));
+        }
+        let rail = column![
+            handle,
+            self.rule(),
+            self.caption(self.tr_label("Sections")),
+            scrollable(sections).height(Fill).width(Fill),
+        ]
+        .spacing(8)
+        .height(Fill);
+        container(rail)
+            .padding(8)
+            .width(settings.sidebar_width)
+            .height(Fill)
+            .style(move |_| container::Style {
+                background: fill(mix(d.background, d.accent, if held { 0.22 } else { 0.07 })),
+                border: Border {
+                    color: d.accent,
+                    width: if held { 2. } else { 1. },
+                    radius: 11.0.into(),
+                },
+                text_color: Some(d.ink),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    /// Ce qui est glissé en mode Disposition, une fois le seuil franchi.
+    fn grabbed(self, browser: &'a Browser) -> Option<&'a crate::layout::Grab> {
+        browser
+            .arrange
+            .as_ref()
+            .and_then(|arrange| arrange.grab.as_ref())
+            .filter(|grab| grab.active)
+    }
+
+    /// Étiquette qui suit le pointeur pendant le glissé d'un bloc.
+    fn arrange_chip(self, browser: &'a Browser, grab: &'a crate::layout::Grab) -> El<'a> {
+        let (icon, title) = match grab.piece {
+            Piece::Block(block) => (block.glyph(), block.label()),
+            Piece::Section(section) => ("grip", crate::layout::section_label(section)),
+        };
+        container(self.arrange_label(icon, title, false))
+            .padding(iced::Padding {
+                // Près du bord droit, l'étiquette passe à gauche du pointeur.
+                left: if grab.at.x + 260. > browser.size.width {
+                    (grab.at.x - 240.).max(0.)
+                } else {
+                    grab.at.x + 16.
+                },
+                top: grab.at.y + 14.,
+                ..iced::Padding::ZERO
+            })
+            .width(Fill)
             .height(Fill)
             .into()
     }
@@ -3553,6 +3930,7 @@ impl<'a> Ui<'a> {
 
     fn settings(self) -> El<'a> {
         let settings = &self.app.settings;
+        let custom = settings.layout != crate::layout::Layout::default();
         let mut appearances = row![].spacing(5);
         for appearance in [Appearance::Hyprdesk, Appearance::Dark, Appearance::Light] {
             appearances = appearances.push(self.button(
@@ -3618,6 +3996,31 @@ impl<'a> Ui<'a> {
             keymaps.wrap(),
             self.caption(summary).wrapping(text::Wrapping::WordOrGlyph),
             self.rule(),
+            // Recomposer la fenêtre par glisser-déposer (MLG-563).
+            self.caption(self.tr_label("Window layout")),
+            row![
+                self.button(
+                    row![
+                        glyph("layout", 15., self.design.accent),
+                        self.body(self.tr_label("Arrange blocks…")),
+                    ]
+                    .spacing(7)
+                    .align_y(Alignment::Center),
+                    Some(Action::Arrange(true)),
+                    true
+                ),
+                self.button(
+                    self.body(self.tr_label("Reset layout")).color(if custom {
+                        self.design.ink
+                    } else {
+                        self.design.muted
+                    }),
+                    custom.then_some(Action::ArrangeReset),
+                    false
+                ),
+            ]
+            .spacing(7),
+            self.rule(),
             setting(
                 "Icon size",
                 32. ..=128.,
@@ -3642,6 +4045,7 @@ impl<'a> Ui<'a> {
                 settings.inspector_width,
                 Action::InspectorWidth
             ),
+            self.rule(),
             self.rule(),
             row![
                 self.control("Plugins", Action::Plugins),
@@ -3729,6 +4133,10 @@ fn glyph<'a>(name: &'static str, edge: f32, color: Color) -> El<'a> {
         }
         "play" => "M4 5h16v14H4zm6 4 5 3-5 3z",
         "activity" => "M3 13h4l3-7 4 12 3-5h4",
+        // Prise de glissé : six points (MLG-563).
+        "grip" => "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
+        // Disposition : une fenêtre découpée en blocs (MLG-563).
+        "layout" => "M4 4h16v16H4zm0 5h16M9 9v11",
         "settings" => {
             "M12 4v3m0 10v3m8-8h-3M7 12H4m2-6 2 2m8 8 2 2m-12 0 2-2m8-8 2-2m-2 4a4 4 0 1 1-8 0 4 4 0 0 1 8 0z"
         }

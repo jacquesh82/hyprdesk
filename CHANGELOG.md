@@ -10,6 +10,15 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: rearrange the window by dragging its blocks** — Settings →
+  Window layout → Arrange blocks… (also in the command palette) turns
+  the window into a layout mode: each block shows its name and can be
+  dragged to another edge or between two others. Files stay in the
+  middle; the toolbar and status bar go to the top or bottom, the sidebar
+  and inspector to the left or right, in any order, and the sidebar
+  sections reorder the same way. Done or Esc leaves the mode, Reset
+  layout goes back to the start; the layout is kept in `config.json`
+  (MLG-563).
 - **HyprFiles: Backspace goes up a folder, and keyboard shortcut sets** —
   Backspace opens the parent folder. Settings → Keyboard shortcuts also
   offers the shortcuts of Windows Explorer, Finder (⌘ read as Ctrl) or

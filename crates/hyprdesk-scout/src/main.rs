@@ -15,6 +15,7 @@ mod ipc;
 mod keymap;
 mod keyring;
 mod lasso;
+mod layout;
 mod locale;
 mod metadata;
 mod model;

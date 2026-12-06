@@ -1324,6 +1324,9 @@ impl App {
                     PointerEvent::LeftPress(at) => {
                         browser.press = at;
                         browser.drag = None;
+                        if let Some(arrange) = &mut browser.arrange {
+                            arrange.grab = None;
+                        }
                         self.drag_layout = None;
                         self.wl_drag = None;
                         if std::mem::take(&mut self.desk_ghost) {
@@ -1331,6 +1334,14 @@ impl App {
                         }
                     }
                     PointerEvent::Move(at) => {
+                        if let Some(grab) = browser
+                            .arrange
+                            .as_mut()
+                            .and_then(|arrange| arrange.grab.as_mut())
+                        {
+                            grab.at = at;
+                            grab.active |= grab.origin.distance(at) >= Drag::THRESHOLD;
+                        }
                         if let Some(drag) = &mut browser.drag {
                             drag.at = at;
                             drag.active |= drag.origin.distance(at) >= Drag::THRESHOLD;
@@ -1371,6 +1382,11 @@ impl App {
                     // Après les cibles de dépôt : ce qui reste n'a pas été
                     // déposé. Un appui sans glissé réduit enfin la sélection.
                     PointerEvent::LeftRelease => {
+                        // Bloc lâché hors de tout emplacement : il reste où
+                        // il était.
+                        if let Some(arrange) = &mut browser.arrange {
+                            arrange.grab = None;
+                        }
                         if std::mem::take(&mut self.desk_ghost) {
                             hyprdesk_files::bridge::show_ghost(&[]);
                         }
@@ -2445,6 +2461,60 @@ impl App {
                     self.update_preview(id, browser, false),
                 ]);
             }
+            Action::Arrange(on) => {
+                browser.dialog = None;
+                browser.drag = None;
+                browser.arrange = on.then(crate::layout::Arrange::default);
+            }
+            Action::ArrangeGrab(piece) => {
+                if let Some(arrange) = &mut browser.arrange {
+                    arrange.grab = Some(crate::layout::Grab {
+                        piece,
+                        origin: browser.press,
+                        at: browser.press,
+                        active: false,
+                        target: None,
+                    });
+                }
+            }
+            Action::ArrangeHover(spot) => {
+                if let Some(grab) = browser
+                    .arrange
+                    .as_mut()
+                    .and_then(|arrange| arrange.grab.as_mut())
+                    .filter(|grab| grab.piece.accepts(spot))
+                {
+                    grab.target = Some(spot);
+                }
+            }
+            Action::ArrangeLeave(spot) => {
+                if let Some(grab) = browser
+                    .arrange
+                    .as_mut()
+                    .and_then(|arrange| arrange.grab.as_mut())
+                    .filter(|grab| grab.target == Some(spot))
+                {
+                    grab.target = None;
+                }
+            }
+            Action::ArrangeDrop(spot) => {
+                let Some(grab) = browser
+                    .arrange
+                    .as_mut()
+                    .and_then(|arrange| arrange.grab.take())
+                else {
+                    return Task::none();
+                };
+                if grab.active && self.settings.layout.place(grab.piece, spot) {
+                    return self.save_settings(id);
+                }
+            }
+            Action::ArrangeReset => {
+                if self.settings.layout != crate::layout::Layout::default() {
+                    self.settings.layout = crate::layout::Layout::default();
+                    return self.save_settings(id);
+                }
+            }
             Action::Section(index) => {
                 if let Some(section) = browser.sidebar_sections.get_mut(index) {
                     *section = !*section;
@@ -3107,6 +3177,16 @@ impl App {
             Action::Dismiss => {
                 if matches!(browser.dialog, Some(Dialog::Tour(_))) {
                     return self.action(id, browser, Action::TourFinish);
+                }
+                // Mode Disposition : Échap lâche le bloc saisi, puis quitte
+                // le mode.
+                if browser.dialog.is_none()
+                    && let Some(arrange) = &mut browser.arrange
+                {
+                    if arrange.grab.take().is_none() {
+                        browser.arrange = None;
+                    }
+                    return Task::none();
                 }
                 if browser.dialog.take().is_none() {
                     if browser.path_input.take().is_some()
@@ -4204,6 +4284,7 @@ pub fn palette_actions(lang: Lang, query: &str) -> Vec<(&'static str, Action)> {
         ("Split view", Action::Split),
         ("Operations", Action::Jobs),
         ("Settings", Action::Settings),
+        ("Arrange blocks…", Action::Arrange(true)),
         ("Icons", Action::Mode(Mode::Icons)),
         ("List", Action::Mode(Mode::List)),
         ("Columns", Action::Mode(Mode::Columns)),

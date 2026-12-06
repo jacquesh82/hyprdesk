@@ -371,6 +371,21 @@ impl Lang {
             "Sidebar width" => "Largeur de la barre latérale",
             "Inspector width" => "Largeur de l’inspecteur",
             "Restore session" => "Restaurer la session",
+            "Window layout" => "Disposition de la fenêtre",
+            "Arrange blocks…" => "Recomposer les blocs…",
+            "Reset layout" => "Disposition d’origine",
+            "Layout" => "Disposition",
+            "Drag a block to another edge or between two others; sidebar sections reorder too. Esc to finish." => {
+                "Glissez un bloc vers un autre bord ou entre deux autres ; les sections de la barre latérale se réordonnent aussi. Échap pour terminer."
+            }
+            "Done" => "Terminé",
+            "Toolbar" => "Barre d’outils",
+            "Sidebar" => "Barre latérale",
+            "Inspector" => "Inspecteur",
+            "Status bar" => "Barre d’état",
+            "Files" => "Fichiers",
+            "Sections" => "Sections",
+            "hidden" => "masqué",
             "Default view" => "Vue par défaut",
             "Keyboard shortcuts" => "Raccourcis clavier",
             "Explorer" => "Explorateur",
