@@ -171,6 +171,8 @@ package() {
   bash packaging/hyprterm/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-term
   # HyprPerf (MLG-524) : moniteur système, gestionnaire de tâches, cgroups.
   bash packaging/hyprperf/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-perfmon
+  # HyprStore (MLG-532) : centre logiciel, lien hyprstore.
+  bash packaging/hyprstore/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-store
 
   # Unit systemd utilisateur : celle du dépôt vise ~/.local/bin (scripts/install.sh).
   sed -e 's#%h/\.local/bin/hyprdesk#/usr/bin/hyprdesk#' \

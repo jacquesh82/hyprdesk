@@ -1,0 +1,27 @@
+[Desktop Entry]
+Type=Application
+Name=HyprStore
+GenericName=Software Center
+GenericName[fr]=Centre logiciel
+Comment=Find, install and update applications: native packages, Flatpak and AppImage
+Comment[fr]=Trouver, installer et mettre à jour des applications : paquets natifs, Flatpak et AppImage
+Keywords=software;store;install;update;package;flatpak;appimage;pacman;
+Keywords[fr]=logiciels;boutique;installer;mise à jour;paquet;flatpak;appimage;pacman;
+Exec=hyprstore
+TryExec=hyprdesk-store
+Icon=io.github.jacquesh82.HyprStore
+Terminal=false
+Categories=System;PackageManager;
+StartupNotify=true
+StartupWMClass=io.github.jacquesh82.HyprStore
+Actions=updates;installed;
+
+[Desktop Action updates]
+Name=Updates
+Name[fr]=Mises à jour
+Exec=hyprstore --page mises-a-jour
+
+[Desktop Action installed]
+Name=Installed
+Name[fr]=Installées
+Exec=hyprstore --page installees

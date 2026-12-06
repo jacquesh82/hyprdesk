@@ -1818,10 +1818,14 @@ dependencies = [
 name = "hyprdesk-store"
 version = "0.1.0"
 dependencies = [
+ "hyprdesk-theme-client",
+ "iced",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "toml 0.9.12+spec-1.1.0",
 ]
 

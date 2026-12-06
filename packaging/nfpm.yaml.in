@@ -105,6 +105,20 @@ contents:
     dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprPerf.svg
   - src: "@STAGE@/usr/share/licenses/hyprdesk-perfmon/OFL-Mindlog.txt"
     dst: /usr/share/licenses/hyprdesk-perfmon/OFL-Mindlog.txt
+  # HyprStore (MLG-532) : binaire, lien hyprstore, entrée .desktop, icône.
+  - src: "@STAGE@/usr/bin/hyprdesk-store"
+    dst: /usr/bin/hyprdesk-store
+    file_info:
+      mode: 0755
+  - src: hyprdesk-store
+    dst: /usr/bin/hyprstore
+    type: symlink
+  - src: "@STAGE@/usr/share/applications/io.github.jacquesh82.HyprStore.desktop"
+    dst: /usr/share/applications/io.github.jacquesh82.HyprStore.desktop
+  - src: "@STAGE@/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprStore.svg"
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprStore.svg
+  - src: "@STAGE@/usr/share/licenses/hyprdesk-store/OFL-Mindlog.txt"
+    dst: /usr/share/licenses/hyprdesk-store/OFL-Mindlog.txt
   # Backend de portail (MLG-384) : le socle tient le nom du backend sur le
   # bus de session, activé par D-Bus ou supervisé par systemd.
   - src: "@STAGE@/usr/bin/hyprdesk-portal"

@@ -256,12 +256,19 @@ mod tests {
         assert_eq!(binaires.len(), workspace.len(), "binaire en double");
         // hyprdesk en dernier : il ne lance les autres que s'ils sont là.
         assert_eq!(binaires.last().map(String::as_str), Some("hyprdesk"));
-        // Les dédiés : tous sauf hyprdesk, HyprFiles, HyprTerm et HyprPerf
-        // (posés par leur script).
+        // Les dédiés : tous sauf hyprdesk, HyprFiles, HyprTerm, HyprPerf et
+        // HyprStore (posés par leur script).
         let attendus: Vec<String> = binaires
             .iter()
             .filter(|b| {
-                !["hyprdesk", "hyprdesk-scout", "hyprdesk-term", PERFMON].contains(&b.as_str())
+                ![
+                    "hyprdesk",
+                    "hyprdesk-scout",
+                    "hyprdesk-term",
+                    PERFMON,
+                    "hyprdesk-store",
+                ]
+                .contains(&b.as_str())
             })
             .cloned()
             .collect();
@@ -277,7 +284,8 @@ mod tests {
             [
                 "hyprfiles:hyprdesk-scout",
                 "hyprterm:hyprdesk-term",
-                "hyprperf:hyprdesk-perfmon"
+                "hyprperf:hyprdesk-perfmon",
+                "hyprstore:hyprdesk-store"
             ]
         );
         let hyprfiles = include_str!("../packaging/hyprfiles/install.sh");
@@ -286,6 +294,8 @@ mod tests {
         assert!(hyprterm.contains(r#"ln -snf -- hyprdesk-term "$bin_dir/hyprterm""#));
         let hyprperf = include_str!("../packaging/hyprperf/install.sh");
         assert!(hyprperf.contains(r#"ln -snf -- hyprdesk-perfmon "$bin_dir/hyprperf""#));
+        let hyprstore = include_str!("../packaging/hyprstore/install.sh");
+        assert!(hyprstore.contains(r#"ln -snf -- hyprdesk-store "$bin_dir/hyprstore""#));
 
         // Les paquets posent les mêmes : PKGBUILD et scripts/package.sh par
         // leur boucle des dédiés et le script de HyprFiles, nfpm par ses
@@ -308,13 +318,18 @@ mod tests {
                 texte.contains("bash packaging/hyprperf/install.sh --prefix"),
                 "{quoi} : HyprPerf"
             );
+            assert!(
+                texte.contains("bash packaging/hyprstore/install.sh --prefix"),
+                "{quoi} : HyprStore"
+            );
         }
         let nfpm = include_str!("../packaging/nfpm.yaml.in");
-        for b in binaires
-            .iter()
-            .map(String::as_str)
-            .chain(["hyprfiles", "hyprterm", "hyprperf"])
-        {
+        for b in binaires.iter().map(String::as_str).chain([
+            "hyprfiles",
+            "hyprterm",
+            "hyprperf",
+            "hyprstore",
+        ]) {
             assert!(
                 nfpm.contains(&format!("    dst: /usr/bin/{b}\n")),
                 "nfpm : /usr/bin/{b} absent"

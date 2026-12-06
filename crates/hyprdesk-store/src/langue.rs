@@ -75,6 +75,13 @@ pub fn tf(modele: &'static str, valeurs: &[&dyn std::fmt::Display]) -> String {
     out
 }
 
+/// Compte accordé : `un` (déjà traduit) au singulier, `plusieurs` au
+/// pluriel. Le français met 0 et 1 au singulier, l'anglais 1 seulement.
+pub fn nombre(n: usize, un: &str, plusieurs: &str) -> String {
+    let singulier = if fr() { n <= 1 } else { n == 1 };
+    (if singulier { un } else { plusieurs }).replacen("{}", &n.to_string(), 1)
+}
+
 pub(crate) const EN: &[(&str, &str)] = &[
     // Back-ends.
     ("Démonstration (fixture)", "Demonstration (fixture)"),
@@ -234,12 +241,189 @@ pub(crate) const EN: &[(&str, &str)] = &[
         "unreadable database set aside: {}",
     ),
     ("Historique", "History"),
+    ("{} opération", "{} operation"),
     ("{} opérations", "{} operations"),
     ("historique illisible : {}", "history unreadable: {}"),
     (
         "Configuration ignorée (valeurs par défaut) : {}",
         "Configuration ignored (defaults used): {}",
     ),
+    // Fenêtre.
+    ("DÉCOUVRIR", "DISCOVER"),
+    ("MA BIBLIOTHÈQUE", "MY LIBRARY"),
+    ("AVANCÉ", "ADVANCED"),
+    ("Accueil", "Home"),
+    ("Applications", "Applications"),
+    ("Catégories", "Categories"),
+    ("Installées", "Installed"),
+    ("Mises à jour", "Updates"),
+    ("Opérations", "Operations"),
+    ("Paquets", "Packages"),
+    ("Sources", "Sources"),
+    ("Paramètres", "Settings"),
+    ("Diagnostics", "Diagnostics"),
+    ("Disponible", "Available"),
+    ("Installée", "Installed"),
+    ("Mise à jour disponible", "Update available"),
+    (
+        "Rechercher applications et paquets…",
+        "Search applications and packages…",
+    ),
+    ("Chargement…", "Loading…"),
+    ("{} application", "{} application"),
+    ("{} applications", "{} applications"),
+    ("{} autre paquet", "{} other package"),
+    ("{} autres paquets", "{} other packages"),
+    ("{} mise à jour", "{} update"),
+    ("Mise à jour", "Update"),
+    (
+        "Démonstration : données fictives",
+        "Demonstration: fictitious data",
+    ),
+    ("Aucun back-end actif", "No active back-end"),
+    (
+        "Aucun back-end n'est actif : pacman, Flatpak et AppImage arrivent l'un après l'autre. La page Diagnostics dit ce qui a été détecté.",
+        "No back-end is active: pacman, Flatpak and AppImage arrive one after another. The Diagnostics page shows what was detected.",
+    ),
+    (
+        "Démonstration : données fictives, aucune opération réelle. Rien n'est installé ni retiré.",
+        "Demonstration: fictitious data, no real operation. Nothing is installed or removed.",
+    ),
+    ("Mises à jour disponibles", "Available updates"),
+    ("Découvrir", "Discover"),
+    (
+        "Trouvez le logiciel adapté à votre environnement.",
+        "Find the right software for your system.",
+    ),
+    ("Aucune application", "No application"),
+    (
+        "Aucun back-end actif ne propose d'application.",
+        "No active back-end offers an application.",
+    ),
+    (
+        "Toutes les applications des sources actives.",
+        "All applications from the active sources.",
+    ),
+    ("Toutes", "All"),
+    (
+        "Les applications par catégorie FreeDesktop.",
+        "Applications by FreeDesktop category.",
+    ),
+    ("Multimédia", "Multimedia"),
+    ("Audio", "Audio"),
+    ("Vidéo", "Video"),
+    ("Développement", "Development"),
+    ("Éducation", "Education"),
+    ("Jeux", "Games"),
+    ("Graphisme", "Graphics"),
+    ("Internet", "Internet"),
+    ("Bureautique", "Office"),
+    ("Sciences", "Science"),
+    ("Réglages", "Settings"),
+    ("Accessoires", "Accessories"),
+    ("Aucune application installée", "No installed application"),
+    (
+        "Aucun back-end actif ne signale d'application installée.",
+        "No active back-end reports an installed application.",
+    ),
+    (
+        "Ce que les back-ends actifs disent installé.",
+        "What the active back-ends report as installed.",
+    ),
+    ("Tout est à jour", "Everything is up to date"),
+    (
+        "Aucune mise à jour signalée par les back-ends actifs.",
+        "No update reported by the active back-ends.",
+    ),
+    ("{} mises à jour", "{} updates"),
+    ("Nom", "Name"),
+    ("Version installée", "Installed version"),
+    ("Version proposée", "Offered version"),
+    ("inconnu", "unknown"),
+    (
+        "Par back-end, versions installées et proposées.",
+        "By back-end, installed and offered versions.",
+    ),
+    ("Aucune opération pour l'instant", "No operation yet"),
+    (
+        "Les installations, suppressions et mises à jour s'afficheront ici.",
+        "Installs, removals and updates will show here.",
+    ),
+    (
+        "Des opérations sont gardées dans l'historique.",
+        "Operations are kept in the history.",
+    ),
+    (
+        "En cours et passées, avec leur issue.",
+        "Running and past, with their outcome.",
+    ),
+    ("Aucun paquet", "No package"),
+    (
+        "Aucun back-end actif ne propose de paquet.",
+        "No active back-end offers a package.",
+    ),
+    ("Version", "Version"),
+    ("Source", "Source"),
+    ("État", "State"),
+    (
+        "Tous les paquets, bibliothèques comprises.",
+        "All packages, libraries included.",
+    ),
+    ("Aucune source", "No source"),
+    (
+        "Aucun back-end actif ne déclare de source.",
+        "No active back-end declares a source.",
+    ),
+    ("Back-end", "Back-end"),
+    ("Confiance", "Trust"),
+    ("officielle", "official"),
+    ("approuvée", "approved"),
+    ("non approuvée", "not approved"),
+    ("activée", "enabled"),
+    ("désactivée", "disabled"),
+    (
+        "Dépôts et catalogues des back-ends actifs.",
+        "Repositories and catalogues of the active back-ends.",
+    ),
+    ("oui", "yes"),
+    ("non", "no"),
+    ("système", "system"),
+    ("clair", "light"),
+    ("sombre", "dark"),
+    ("demander", "ask"),
+    ("utilisateur", "user"),
+    ("Thème", "Theme"),
+    ("Langue", "Language"),
+    (
+        "Actualiser le catalogue au lancement",
+        "Refresh the catalogue at launch",
+    ),
+    ("Fraîcheur du catalogue", "Catalogue freshness"),
+    ("{} h", "{} h"),
+    ("Sources préférées", "Preferred sources"),
+    ("Périmètre par défaut", "Default scope"),
+    ("Constructions communautaires", "Community builds"),
+    ("Téléchargements non vérifiés", "Unverified downloads"),
+    ("Installation automatique", "Automatic install"),
+    ("Télémétrie", "Telemetry"),
+    ("Réglages lus dans {}", "Settings read from {}"),
+    ("Préférences de HyprStore.", "HyprStore preferences."),
+    ("Diagnostic en cours…", "Running diagnostics…"),
+    (
+        "Lecture des outils et des caches.",
+        "Reading tools and caches.",
+    ),
+    (
+        "Capacités détectées, versions, caches, erreurs récentes.",
+        "Detected capabilities, versions, caches, recent errors.",
+    ),
+    ("Résultats pour « {} »", "Results for “{}”"),
+    ("Aucun résultat", "No result"),
+    (
+        "Modifiez la recherche ou effacez-la pour tout revoir.",
+        "Change the search, or clear it to see everything.",
+    ),
+    ("Effacer la recherche", "Clear the search"),
 ];
 
 #[cfg(test)]
@@ -257,6 +441,14 @@ mod tests {
             ),
             "Espace disque insuffisant : 1 nécessaires, 2 disponibles"
         );
+    }
+
+    #[test]
+    fn accords() {
+        // Tests en français (langue par défaut, jamais basculée ici).
+        assert_eq!(nombre(0, "{} paquet", "{} paquets"), "0 paquet");
+        assert_eq!(nombre(1, "{} paquet", "{} paquets"), "1 paquet");
+        assert_eq!(nombre(2, "{} paquet", "{} paquets"), "2 paquets");
     }
 
     #[test]

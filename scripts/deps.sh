@@ -202,21 +202,22 @@ HYPRDESK_COMPANIONS=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-por
 # son entrée .desktop et son icône : packaging/hyprfiles/install.sh), HyprTerm
 # (hyprdesk-term, crates/hyprdesk-term, avec son lien hyprterm :
 # packaging/hyprterm/install.sh), HyprPerf (hyprdesk-perfmon,
-# crates/hyprdesk-perfmon, avec son lien hyprperf : packaging/hyprperf/install.sh), puis
+# crates/hyprdesk-perfmon, avec son lien hyprperf : packaging/hyprperf/install.sh ;
+# HyprStore, crates/hyprdesk-store, lien hyprstore : packaging/hyprstore/install.sh), puis
 # hyprdesk en dernier (il ne lance les autres que s'ils sont là). Posés,
 # mis à jour et retirés de la même façon par install.sh, update.sh et
 # uninstall.sh ; un test (src/companion.rs) compare la liste aux [[bin]] de
 # Cargo.toml et aux crates du workspace. Les sous-commandes qui tournent en
 # processus à part (hyprdesk media-player, hyprdesk-portal
 # --selecteur-partage) sont dans ces binaires : rien d'autre à poser.
-HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver hyprdesk-scout hyprdesk-term hyprdesk-perfmon hyprdesk)
+HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver hyprdesk-scout hyprdesk-term hyprdesk-perfmon hyprdesk-store hyprdesk)
 # Binaires root seulement (MLG-507), jamais posés pour l'utilisateur : le
 # helper des gestes d'administration, posé par root (/usr/bin par le paquet,
 # /usr/local/bin par install.sh) avec sa politique polkit.
 # shellcheck disable=SC2034 # lue par src/companion.rs (test)
 HYPRDESK_ROOT_BINARIES=(hyprdesk-helper)
 # Liens posés avec eux : <lien>:<binaire visé>.
-HYPRDESK_BIN_LINKS=(hyprfiles:hyprdesk-scout hyprterm:hyprdesk-term hyprperf:hyprdesk-perfmon)
+HYPRDESK_BIN_LINKS=(hyprfiles:hyprdesk-scout hyprterm:hyprdesk-term hyprperf:hyprdesk-perfmon hyprstore:hyprdesk-store)
 
 # hyprdesk_bins_place <dossier construit> <dossier cible> : compilation, pose
 # de tous les binaires. Chaque copie remplace l'ancienne d'un coup (mv),
@@ -239,6 +240,11 @@ hyprdesk_bins_place() {
         fi
         if [[ "$b" == hyprdesk-perfmon ]]; then
             bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprperf/install.sh" \
+                --bin-dir "$dst" --binary "$src/$b" || return 1
+            continue
+        fi
+        if [[ "$b" == hyprdesk-store ]]; then
+            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprstore/install.sh" \
                 --bin-dir "$dst" --binary "$src/$b" || return 1
             continue
         fi
@@ -289,6 +295,8 @@ hyprdesk_bins_clear_user() {
             bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprterm/uninstall.sh" --bin-dir "$dir" || continue
         elif [[ "$b" == hyprdesk-perfmon ]]; then
             bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprperf/uninstall.sh" --bin-dir "$dir" || continue
+        elif [[ "$b" == hyprdesk-store ]]; then
+            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprstore/uninstall.sh" --bin-dir "$dir" || continue
         else
             rm -f -- "${dir:?}/$b" || continue
         fi

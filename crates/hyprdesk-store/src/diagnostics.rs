@@ -6,7 +6,7 @@ use crate::chemins::Chemins;
 use crate::config::Config;
 use crate::detection::Detection;
 use crate::erreur::taille;
-use crate::langue::{t, tf};
+use crate::langue::{nombre, t, tf};
 use crate::registre::{DiagnosticBackend, Registre};
 use crate::stockage::{Catalogue, ErreurPassee, EtatCatalogue, Historique};
 
@@ -186,7 +186,10 @@ impl Rapport {
         ligne(String::new());
         ligne(t("Historique").into());
         match &self.operations {
-            Ok(n) => ligne(format!("  {}", tf("{} opérations", &[n]))),
+            Ok(n) => ligne(format!(
+                "  {}",
+                nombre(*n as usize, t("{} opération"), t("{} opérations"))
+            )),
             Err(e) => ligne(format!("  {}", tf("historique illisible : {}", &[e]))),
         }
         for e in &self.erreurs {
@@ -221,7 +224,7 @@ mod tests {
             "Caches",
             "recherche plein texte (FTS5)",
             "Historique",
-            "0 opérations",
+            "0 opération",
         ] {
             assert!(txt.contains(attendu), "« {attendu} » absent :\n{txt}");
         }

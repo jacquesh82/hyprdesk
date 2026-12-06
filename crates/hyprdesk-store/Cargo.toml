@@ -11,13 +11,21 @@ publish = false
 # contrat des back-ends, cycle de vie des opérations, registre) ne dépend
 # que de serde, rusqlite et toml : hyprdesk et les essais la reprennent
 # sans interface.
-# Le binaire hyprdesk-store (fenêtre iced, fonction « ui ») arrive avec sa
-# pose par scripts/deps.sh : tout binaire du workspace doit être installé
-# (test companion::tous_les_binaires_du_workspace_sont_posés).
+# Le binaire hyprdesk-store (src/main.rs, fenêtre iced) demande « ui » ; il
+# est posé par packaging/hyprstore/install.sh avec son lien hyprstore.
 [lib]
 name = "hyprdesk_store"
 path = "src/lib.rs"
 doctest = false
+
+[[bin]]
+name = "hyprdesk-store"
+path = "src/main.rs"
+required-features = ["ui"]
+
+[features]
+default = ["ui"]
+ui = ["dep:iced", "dep:tokio", "dep:hyprdesk-theme-client", "dep:libc"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -27,6 +35,10 @@ serde_json = "1"
 rusqlite = { version = "0.43", features = ["bundled"] }
 # config.toml.
 toml = "0.9"
+hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
+iced = { version = "0.14", features = ["image", "svg", "tokio"], optional = true }
+libc = { version = "0.2", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"
