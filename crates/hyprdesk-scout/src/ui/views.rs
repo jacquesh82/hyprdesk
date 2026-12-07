@@ -14,14 +14,14 @@ impl<'a> Ui<'a> {
         let label = location_label(tab.place(), &self.app.roots.home, self.lang);
         let control = self.button(
             self.heading(label).wrapping(text::Wrapping::None),
-            Some(Action::Pane(pane_index)),
+            Some(Action::Tab(TabAction::Pane(pane_index))),
             browser.panes.len() == 2 && browser.active == pane_index,
         );
         let mut header = row![control, Space::new().width(Fill)];
         if matches!(tab.place(), Place::Trash) {
             header = header.push(self.button(
                 self.body(self.tr_label("Empty Trash")),
-                (!self.app.emptying_trash()).then_some(Action::EmptyTrash),
+                (!self.app.emptying_trash()).then_some(Action::File(FileAction::EmptyTrash)),
                 false,
             ));
         }
@@ -45,9 +45,9 @@ impl<'a> Ui<'a> {
         for (index, item) in pane.tabs.iter().enumerate() {
             let label = location_label(item.place(), &self.app.roots.home, self.lang);
             let action = if browser.active == pane_index {
-                Action::Tab(index)
+                Action::Tab(TabAction::Tab(index))
             } else {
-                Action::Pane(pane_index)
+                Action::Tab(TabAction::Pane(pane_index))
             };
             let target = self.button(
                 one_line(label, self.size() - 1.).width(115),
@@ -56,14 +56,14 @@ impl<'a> Ui<'a> {
             );
             let target =
                 mouse_area(target).on_right_press(self.act(if browser.active == pane_index {
-                    Action::TabMenu(index)
+                    Action::Tab(TabAction::TabMenu(index))
                 } else {
-                    Action::Pane(pane_index)
+                    Action::Tab(TabAction::Pane(pane_index))
                 }));
             let close = if browser.active == pane_index {
-                Action::CloseTab(index)
+                Action::Tab(TabAction::CloseTab(index))
             } else {
-                Action::Pane(pane_index)
+                Action::Tab(TabAction::Pane(pane_index))
             };
             tabs = tabs.push(
                 row![target, self.glyph("close", Some(close), "Close tab", false)]
@@ -156,15 +156,15 @@ impl<'a> Ui<'a> {
         crate::lasso::lasso(body, move |area, done| {
             Message::Act(
                 id,
-                Action::Lasso {
+                Action::Pick(PickAction::Lasso {
                     tab,
                     slot,
                     area,
                     done,
-                },
+                }),
             )
         })
-        .on_click(self.act(Action::BackgroundClick(tab)))
+        .on_click(self.act(Action::Pick(PickAction::BackgroundClick(tab))))
         .color(self.design.accent)
         .into()
     }
@@ -353,7 +353,11 @@ impl<'a> Ui<'a> {
         } else {
             label.into()
         };
-        self.button(self.caption(title), Some(Action::Sort(sort)), false)
+        self.button(
+            self.caption(title),
+            Some(Action::Tab(TabAction::Sort(sort))),
+            false,
+        )
     }
 
     pub(super) fn columns(self, tab: &'a Tab) -> El<'a> {
@@ -472,10 +476,13 @@ impl<'a> Ui<'a> {
                 .height(Fill)
                 .padding(12),
             row![
-                self.control("Previous item", Action::MoveCursor(-1, false)),
+                self.control(
+                    "Previous item",
+                    Action::Pick(PickAction::MoveCursor(-1, false))
+                ),
                 Space::new().width(Fill),
-                self.control("Quick Look", Action::QuickLook),
-                self.control("Next item", Action::MoveCursor(1, false)),
+                self.control("Quick Look", Action::Peek(PeekAction::QuickLook)),
+                self.control("Next item", Action::Pick(PickAction::MoveCursor(1, false))),
             ]
             .padding([2, 8]),
             self.rule(),
@@ -552,14 +559,14 @@ impl<'a> Ui<'a> {
         let item = &tab.slots[slot].entries[index];
         let selected = tab.slots[slot].selected.contains(&item.path);
         let event = |open, menu| {
-            self.act(Action::Entry {
+            self.act(Action::Pick(PickAction::Entry {
                 tab: tab.id,
                 slot,
                 index,
                 path: item.path.clone(),
                 open,
                 menu,
-            })
+            }))
         };
         let mut tile = mouse_area(hit.into())
             .on_press(event(false, false))
@@ -571,9 +578,9 @@ impl<'a> Ui<'a> {
         let target = dragging.and_then(|drag| drag.target.as_ref()) == Some(&item.path);
         if dragging.is_some() && item.is_dir() && matches!(tab.slots[slot].place, Place::Local(_)) {
             tile = tile
-                .on_release(self.act(Action::DropOn(item.path.clone())))
-                .on_enter(self.act(Action::DropHover(item.path.clone())))
-                .on_exit(self.act(Action::DropLeave(item.path.clone())));
+                .on_release(self.act(Action::File(FileAction::DropOn(item.path.clone()))))
+                .on_enter(self.act(Action::File(FileAction::DropHover(item.path.clone()))))
+                .on_exit(self.act(Action::File(FileAction::DropLeave(item.path.clone()))));
         }
         let content: El<'a> = match rest {
             Some(rest) => row![tile, rest].align_y(Alignment::Center).into(),
@@ -718,12 +725,15 @@ impl<'a> Ui<'a> {
                 };
                 crumbs = crumbs.push(self.button(
                     self.caption(label).wrapping(text::Wrapping::None),
-                    Some(Action::Navigate(Route::Local(path.to_path_buf()))),
+                    Some(Action::Nav(NavAction::Navigate(Route::Local(
+                        path.to_path_buf(),
+                    )))),
                     false,
                 ));
             }
         } else {
-            crumbs = crumbs.push(self.control("Trash", Action::Navigate(Route::Trash)));
+            crumbs =
+                crumbs.push(self.control("Trash", Action::Nav(NavAction::Navigate(Route::Trash))));
         }
         let status = if let Some(status) = &browser.status {
             status.clone()
@@ -749,7 +759,7 @@ impl<'a> Ui<'a> {
         let content = row![
             self.glyph(
                 "path",
-                Some(Action::EditPath),
+                Some(Action::Nav(NavAction::EditPath)),
                 "Edit path",
                 browser.path_input.is_some()
             ),

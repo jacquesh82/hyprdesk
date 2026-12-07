@@ -21,18 +21,38 @@ impl<'a> Ui<'a> {
             _ => None,
         };
         let mut controls = row![
-            self.glyph("left", Some(Action::LookStep(-1)), "Previous item", false),
-            self.glyph("right", Some(Action::LookStep(1)), "Next item", false),
+            self.glyph(
+                "left",
+                Some(Action::Peek(PeekAction::LookStep(-1))),
+                "Previous item",
+                false
+            ),
+            self.glyph(
+                "right",
+                Some(Action::Peek(PeekAction::LookStep(1))),
+                "Next item",
+                false
+            ),
             Space::new().width(Fill),
         ]
         .spacing(4)
         .align_y(Alignment::Center);
         if image {
             controls = controls
-                .push(self.glyph("minus", Some(Action::Zoom(-0.25)), "Zoom out", false))
-                .push(self.control("Fit", Action::Zoom(0.)))
-                .push(self.glyph("plus", Some(Action::Zoom(0.25)), "Zoom in", false))
-                .push(self.control("Rotate", Action::Rotate));
+                .push(self.glyph(
+                    "minus",
+                    Some(Action::Peek(PeekAction::Zoom(-0.25))),
+                    "Zoom out",
+                    false,
+                ))
+                .push(self.control("Fit", Action::Peek(PeekAction::Zoom(0.))))
+                .push(self.glyph(
+                    "plus",
+                    Some(Action::Peek(PeekAction::Zoom(0.25))),
+                    "Zoom in",
+                    false,
+                ))
+                .push(self.control("Rotate", Action::Peek(PeekAction::Rotate)));
         }
         if document.is_some() || entry.is_some_and(|entry| entry.kind == Kind::Pdf && !entry.link) {
             let page = document.map_or(tab.preview_page, |(page, _)| page);
@@ -40,19 +60,19 @@ impl<'a> Ui<'a> {
             controls = controls
                 .push(self.glyph(
                     "left",
-                    (page > 1).then_some(Action::PreviewPage(-1)),
+                    (page > 1).then_some(Action::Peek(PeekAction::PreviewPage(-1))),
                     "Previous page",
                     false,
                 ))
                 .push(self.caption(format!("{} {page}", self.tr_label("Page"))))
                 .push(self.glyph(
                     "right",
-                    more.then_some(Action::PreviewPage(1)),
+                    more.then_some(Action::Peek(PeekAction::PreviewPage(1))),
                     "Next page",
                     false,
                 ));
         }
-        controls = controls.push(self.control("Fullscreen", Action::Fullscreen));
+        controls = controls.push(self.control("Fullscreen", Action::Peek(PeekAction::Fullscreen)));
         let header = row![
             self.file_icon(entry, 29.),
             column![
@@ -63,7 +83,7 @@ impl<'a> Ui<'a> {
             ]
             .spacing(3)
             .width(Fill),
-            self.control("Close", Action::Dismiss),
+            self.control("Close", Action::Panel(PanelAction::Dismiss)),
         ]
         .spacing(10)
         .align_y(Alignment::Center)

@@ -47,10 +47,14 @@ impl<'a> Ui<'a> {
                                 "star",
                                 Route::Local(path.clone()),
                                 tab,
-                                Some(Action::RemoveFavorite(path)),
+                                Some(Action::Shell(ShellAction::RemoveFavorite(path))),
                             ));
                         }
-                        groups = groups.push(self.control("Add to favorites", Action::AddFavorite));
+                        groups =
+                            groups.push(self.control(
+                                "Add to favorites",
+                                Action::Shell(ShellAction::AddFavorite),
+                            ));
                     }
                 }
                 4 => {
@@ -68,16 +72,17 @@ impl<'a> Ui<'a> {
                                     .iter()
                                     .find(|mount| mount.server.uri == profile.uri)
                                     .and_then(|mount| mount.path.as_deref());
-                                groups =
-                                    groups.push(self.network_location(
-                                        profile.display_label(),
-                                        &profile.uri,
-                                        (!self.app.network_busy()).then(|| {
-                                            Action::OpenSavedConnection(profile.uri.clone())
-                                        }),
-                                        path,
-                                        tab,
-                                    ));
+                                groups = groups.push(self.network_location(
+                                    profile.display_label(),
+                                    &profile.uri,
+                                    (!self.app.network_busy()).then(|| {
+                                        Action::Net(NetAction::OpenSavedConnection(
+                                            profile.uri.clone(),
+                                        ))
+                                    }),
+                                    path,
+                                    tab,
+                                ));
                             }
                             for mount in &self.app.mounts {
                                 if let Some(path) = &mount.path
@@ -89,14 +94,18 @@ impl<'a> Ui<'a> {
                                     groups = groups.push(self.network_location(
                                         mount.server.display_label(),
                                         &mount.server.uri,
-                                        Some(Action::Navigate(Route::Local(path.clone()))),
+                                        Some(Action::Nav(NavAction::Navigate(Route::Local(
+                                            path.clone(),
+                                        )))),
                                         Some(path),
                                         tab,
                                     ));
                                 }
                             }
-                            groups =
-                                groups.push(self.control("Manage connections", Action::Plugins));
+                            groups = groups.push(self.control(
+                                "Manage connections",
+                                Action::Service(ServiceAction::Plugins),
+                            ));
                         }
                     }
                 }
@@ -173,7 +182,7 @@ impl<'a> Ui<'a> {
                                     "search",
                                     route,
                                     tab,
-                                    Some(Action::RemoveSearch(index)),
+                                    Some(Action::Nav(NavAction::RemoveSearch(index))),
                                 ));
                             }
                         }
@@ -199,14 +208,13 @@ impl<'a> Ui<'a> {
                                     ]
                                     .spacing(9)
                                     .align_y(Alignment::Center),
-                                    Some(Action::Navigate(route)),
+                                    Some(Action::Nav(NavAction::Navigate(route))),
                                     active,
                                 )
                                 .width(Fill);
-                            groups = groups.push(
-                                mouse_area(item)
-                                    .on_right_press(self.act(Action::RenameTag(tag.id.clone()))),
-                            );
+                            groups = groups.push(mouse_area(item).on_right_press(
+                                self.act(Action::Tag(TagAction::RenameTag(tag.id.clone()))),
+                            ));
                         }
                     }
                 }
@@ -227,13 +235,18 @@ impl<'a> Ui<'a> {
             row![
                 self.glyph(
                     "activity",
-                    Some(Action::Jobs),
+                    Some(Action::Panel(PanelAction::Jobs)),
                     "Operations",
                     self.app.jobs.iter().any(|job| job.outcome.is_none())
                 ),
-                self.control("Operations", Action::Jobs),
+                self.control("Operations", Action::Panel(PanelAction::Jobs)),
                 Space::new().width(Fill),
-                self.glyph("settings", Some(Action::Settings), "Settings", false),
+                self.glyph(
+                    "settings",
+                    Some(Action::Panel(PanelAction::Settings)),
+                    "Settings",
+                    false
+                ),
             ]
             .align_y(Alignment::Center),
         ]
@@ -259,7 +272,7 @@ impl<'a> Ui<'a> {
                 ),
             ]
             .align_y(Alignment::Center),
-            Some(Action::Section(index)),
+            Some(Action::Shell(ShellAction::Section(index))),
             false,
         )
         .width(Fill)
@@ -299,7 +312,7 @@ impl<'a> Ui<'a> {
                 .iter()
                 .any(|mount| path.starts_with(mount))
         });
-        let open = (!busy).then(|| Action::OpenVolume(volume.id.clone()));
+        let open = (!busy).then(|| Action::Nav(NavAction::OpenVolume(volume.id.clone())));
         let label = self.ellipsized(
             volume.label.as_str(),
             volume.device.to_str().unwrap_or(&volume.label),
@@ -319,7 +332,7 @@ impl<'a> Ui<'a> {
         let action = if mounted {
             self.glyph(
                 "eject",
-                (!busy).then(|| Action::UnmountVolume(volume.id.clone())),
+                (!busy).then(|| Action::Nav(NavAction::UnmountVolume(volume.id.clone()))),
                 "Unmount",
                 false,
             )
@@ -372,11 +385,11 @@ impl<'a> Ui<'a> {
         let active = tab.place() == &Place::from(route.clone());
         let drop = self.dragging().and_then(|drag| match &route {
             Route::Local(path) => Some((
-                Action::DropOn(path.clone()),
+                Action::File(FileAction::DropOn(path.clone())),
                 Some(path.clone()),
                 drag.target.as_ref() == Some(path),
             )),
-            Route::Trash => Some((Action::DropTrash, None, false)),
+            Route::Trash => Some((Action::File(FileAction::DropTrash), None, false)),
             _ => None,
         });
         let main = self
@@ -384,7 +397,7 @@ impl<'a> Ui<'a> {
                 row![self.location_icon(icon), one_line(label, self.size())]
                     .spacing(9)
                     .align_y(Alignment::Center),
-                Some(Action::Navigate(route)),
+                Some(Action::Nav(NavAction::Navigate(route))),
                 active || drop.as_ref().is_some_and(|(_, _, hovered)| *hovered),
             )
             .width(Fill);
@@ -394,8 +407,8 @@ impl<'a> Ui<'a> {
                 let mut area = mouse_area(main).on_release(self.act(action));
                 if let Some(path) = path {
                     area = area
-                        .on_enter(self.act(Action::DropHover(path.clone())))
-                        .on_exit(self.act(Action::DropLeave(path)));
+                        .on_enter(self.act(Action::File(FileAction::DropHover(path.clone()))))
+                        .on_exit(self.act(Action::File(FileAction::DropLeave(path))));
                 }
                 area.into()
             }
@@ -407,7 +420,7 @@ impl<'a> Ui<'a> {
                 self.glyph(
                     "close",
                     Some(remove.clone()),
-                    if matches!(remove, Action::RemoveSearch(_)) {
+                    if matches!(remove, Action::Nav(NavAction::RemoveSearch(_))) {
                         "Remove saved search"
                     } else {
                         "Remove favorite"

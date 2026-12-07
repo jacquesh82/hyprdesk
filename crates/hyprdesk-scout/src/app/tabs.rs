@@ -1,0 +1,116 @@
+//! Onglets, volets, mode et tri de la vue.
+
+use super::*;
+
+impl App {
+    pub(super) fn tabs_action(
+        &mut self,
+        id: window::Id,
+        browser: &mut Browser,
+        action: TabAction,
+    ) -> Task<Message> {
+        match action {
+            TabAction::NewTab => {
+                return self.push_tab(
+                    id,
+                    browser,
+                    Place::Local(self.roots.home.clone()),
+                    self.settings.default_mode,
+                );
+            }
+            TabAction::NewWindow => {
+                let tab = self.new_tab(browser.tab().place().clone(), browser.tab().mode);
+                return self.new_browser(vec![tab], 0);
+            }
+            TabAction::Tab(index) => return self.switch_tab(id, browser, index),
+            TabAction::TabMenu(index) => {
+                browser.dialog = Some(Dialog::Context {
+                    at: browser.pointer,
+                    menu: Menu::Tab(index),
+                });
+                return self.switch_tab(id, browser, index);
+            }
+            TabAction::CloseTab(index) => return self.remove_tab(id, browser, index),
+            TabAction::ReopenTab => {
+                if let Some((place, mode)) = browser.pane_mut().closed.pop() {
+                    return self.push_tab(id, browser, place, mode);
+                }
+            }
+            TabAction::DuplicateTab => {
+                browser.dialog = None;
+                return self.push_tab(
+                    id,
+                    browser,
+                    browser.tab().place().clone(),
+                    browser.tab().mode,
+                );
+            }
+            TabAction::DetachTab => {
+                browser.dialog = None;
+                let index = browser.pane().active;
+                if browser.pane().tabs.len() < 2 {
+                    return Task::none();
+                }
+                let tab = browser.pane_mut().tabs.remove(index);
+                let active = index.min(browser.pane().tabs.len() - 1);
+                return Task::batch([
+                    self.new_browser(vec![tab], 0),
+                    self.switch_tab(id, browser, active),
+                ]);
+            }
+            TabAction::Pane(index) => {
+                if index < browser.panes.len() {
+                    browser.active = index;
+                    return self.switch_tab(id, browser, browser.pane().active);
+                }
+            }
+            TabAction::Mode(mode) => {
+                browser.dialog = None;
+                let tab = browser.tab_mut();
+                if tab.mode == mode {
+                    return Task::none();
+                }
+                if tab.slots.len() > 1 {
+                    let last = tab.slots.pop().unwrap();
+                    tab.slots.clear();
+                    tab.slots.push(last);
+                    tab.active = 0;
+                }
+                tab.mode = mode;
+                tab.slot_mut().scroll.offset = 0.;
+                if mode == Mode::Gallery && tab.slot().selected.is_empty() {
+                    tab.slot_mut().select(0, false, false);
+                }
+                tab.clear_previews();
+                return self.activate(id, browser);
+            }
+            TabAction::Split => {
+                browser.dialog = None;
+                if browser.panes.len() == 2 {
+                    browser.panes.remove(1 - browser.active);
+                    browser.active = 0;
+                } else {
+                    let tab = self.new_tab(
+                        Place::Local(browser.primary_path(&self.roots.home)),
+                        browser.tab().mode,
+                    );
+                    browser.panes.push(Pane::new(vec![tab], 0));
+                    let second = browser.panes[1].tab_mut();
+                    return self.load(id, second, 0);
+                }
+            }
+            TabAction::Sort(sort) => {
+                let tab = browser.tab_mut();
+                if tab.sort == sort {
+                    tab.descending = !tab.descending;
+                } else {
+                    tab.sort = sort;
+                    tab.descending = false;
+                }
+                browser.dialog = None;
+                return self.refresh(id, browser);
+            }
+        }
+        Task::none()
+    }
+}

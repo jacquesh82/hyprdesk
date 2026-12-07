@@ -12,101 +12,128 @@ impl<'a> Ui<'a> {
         let mut actions: Vec<(&'static str, Action)> = Vec::new();
         if !slot.selected.is_empty() {
             actions.extend([
-                ("Open", Action::OpenSelected),
-                ("Quick Look", Action::QuickLook),
-                ("Get Info", Action::Properties),
-                ("Copy path", Action::CopyPath),
+                ("Open", Action::Pick(PickAction::OpenSelected)),
+                ("Quick Look", Action::Peek(PeekAction::QuickLook)),
+                ("Get Info", Action::Panel(PanelAction::Properties)),
+                ("Copy path", Action::File(FileAction::CopyPath)),
             ]);
             if trash {
                 actions.extend([
-                    ("Restore", Action::Restore),
-                    ("Delete permanently", Action::Purge),
+                    ("Restore", Action::File(FileAction::Restore)),
+                    ("Delete permanently", Action::File(FileAction::Purge)),
                 ]);
             } else {
                 if self.app.settings.plugins.backup && self.app.backup_available {
-                    actions.push(("Time Machine (Backup)", Action::TimeMachine));
-                    actions.push(("Add to Hyprdesk backup", Action::AddToBackup));
+                    actions.push((
+                        "Time Machine (Backup)",
+                        Action::Service(ServiceAction::TimeMachine),
+                    ));
+                    actions.push((
+                        "Add to Hyprdesk backup",
+                        Action::Service(ServiceAction::AddToBackup),
+                    ));
                 }
                 if slot.current().is_some_and(|entry| entry.is_dir()) {
                     actions.extend([
-                        ("Open in new tab", Action::OpenSelectedTab),
-                        ("Open in new window", Action::OpenSelectedWindow),
+                        ("Open in new tab", Action::Pick(PickAction::OpenSelectedTab)),
+                        (
+                            "Open in new window",
+                            Action::Pick(PickAction::OpenSelectedWindow),
+                        ),
                     ]);
                 }
                 actions.extend([
-                    ("Copy", Action::Copy(false)),
-                    ("Cut", Action::Copy(true)),
-                    ("Move to Trash", Action::Trash),
-                    ("Tags", Action::Tags),
+                    ("Copy", Action::File(FileAction::Copy(false))),
+                    ("Cut", Action::File(FileAction::Copy(true))),
+                    ("Move to Trash", Action::File(FileAction::Trash)),
+                    ("Tags", Action::Tag(TagAction::Tags)),
                 ]);
                 if slot.selected.len() == 1 {
-                    actions.push(("Rename", Action::Form(TextCommand::Rename)));
+                    actions.push((
+                        "Rename",
+                        Action::Panel(PanelAction::Form(TextCommand::Rename)),
+                    ));
                     if local {
                         actions.extend([
-                            ("Create symbolic link", Action::Link(true)),
-                            ("Create hard link", Action::Link(false)),
+                            ("Create symbolic link", Action::File(FileAction::Link(true))),
+                            ("Create hard link", Action::File(FileAction::Link(false))),
                         ]);
                     }
                 }
                 if local {
-                    actions.push(("Duplicate", Action::Duplicate));
-                    actions.push(("Compress…", Action::Form(TextCommand::Compress)));
+                    actions.push(("Duplicate", Action::File(FileAction::Duplicate)));
+                    actions.push((
+                        "Compress…",
+                        Action::Panel(PanelAction::Form(TextCommand::Compress)),
+                    ));
                     if slot.entries.iter().any(|entry| {
                         slot.selected.contains(&entry.path)
                             && !entry.is_dir()
                             && crate::archive::is_archive(&entry.path)
                     }) {
-                        actions.push(("Extract here", Action::Extract));
+                        actions.push(("Extract here", Action::File(FileAction::Extract)));
                     }
                 }
-                actions.push(("Open with…", Action::OpenWithDialog));
+                actions.push(("Open with…", Action::File(FileAction::OpenWithDialog)));
                 if browser.panes.len() == 2 {
                     actions.extend([
-                        ("Copy to other pane", Action::OtherPane(false)),
-                        ("Move to other pane", Action::OtherPane(true)),
+                        (
+                            "Copy to other pane",
+                            Action::File(FileAction::OtherPane(false)),
+                        ),
+                        (
+                            "Move to other pane",
+                            Action::File(FileAction::OtherPane(true)),
+                        ),
                     ]);
                 }
             }
         }
         if local {
             actions.extend([
-                ("Create folder", Action::Form(TextCommand::Folder)),
-                ("Create file", Action::Form(TextCommand::File)),
-                ("Open in terminal", Action::Terminal),
-                ("Add to favorites", Action::AddFavorite),
+                (
+                    "Create folder",
+                    Action::Panel(PanelAction::Form(TextCommand::Folder)),
+                ),
+                (
+                    "Create file",
+                    Action::Panel(PanelAction::Form(TextCommand::File)),
+                ),
+                ("Open in terminal", Action::File(FileAction::Terminal)),
+                ("Add to favorites", Action::Shell(ShellAction::AddFavorite)),
             ]);
             if self.app.can_paste() {
-                actions.push(("Paste", Action::Paste));
+                actions.push(("Paste", Action::File(FileAction::Paste)));
             }
         }
         if trash && !self.app.emptying_trash() {
-            actions.push(("Empty Trash", Action::EmptyTrash));
+            actions.push(("Empty Trash", Action::File(FileAction::EmptyTrash)));
         }
         if matches!(tab.place(), Place::Search { .. }) {
-            actions.push(("Save search", Action::SaveSearch));
+            actions.push(("Save search", Action::Nav(NavAction::SaveSearch)));
             if let Some(root) = tab.place().root() {
                 actions.push((
                     "Clear search",
-                    Action::Navigate(Route::Local(root.to_owned())),
+                    Action::Nav(NavAction::Navigate(Route::Local(root.to_owned()))),
                 ));
             }
         }
         if !self.app.undo.is_empty() {
-            actions.push(("Undo", Action::Undo));
+            actions.push(("Undo", Action::File(FileAction::Undo)));
         }
         actions.extend([
-            ("Refresh", Action::Reload),
-            ("New window", Action::NewWindow),
-            ("New tab", Action::NewTab),
-            ("Duplicate tab", Action::DuplicateTab),
-            ("Split view", Action::Split),
+            ("Refresh", Action::Nav(NavAction::Reload)),
+            ("New window", Action::Tab(TabAction::NewWindow)),
+            ("New tab", Action::Tab(TabAction::NewTab)),
+            ("Duplicate tab", Action::Tab(TabAction::DuplicateTab)),
+            ("Split view", Action::Tab(TabAction::Split)),
             (
                 if self.app.settings.show_hidden {
                     "Hide hidden files"
                 } else {
                     "Show hidden files"
                 },
-                Action::Hidden,
+                Action::Nav(NavAction::Hidden),
             ),
             (
                 if self.app.settings.sidebar {
@@ -114,7 +141,7 @@ impl<'a> Ui<'a> {
                 } else {
                     "Show sidebar"
                 },
-                Action::Sidebar,
+                Action::Shell(ShellAction::Sidebar),
             ),
             (
                 if self.app.settings.inspector {
@@ -122,20 +149,20 @@ impl<'a> Ui<'a> {
                 } else {
                     "Show inspector"
                 },
-                Action::Inspector,
+                Action::Shell(ShellAction::Inspector),
             ),
-            ("Operations", Action::Jobs),
-            ("Tags", Action::Tags),
-            ("Command palette", Action::Palette),
-            ("Settings", Action::Settings),
-            ("Plugins", Action::Plugins),
-            ("Guided tour", Action::Tour),
+            ("Operations", Action::Panel(PanelAction::Jobs)),
+            ("Tags", Action::Tag(TagAction::Tags)),
+            ("Command palette", Action::Panel(PanelAction::Palette)),
+            ("Settings", Action::Panel(PanelAction::Settings)),
+            ("Plugins", Action::Service(ServiceAction::Plugins)),
+            ("Guided tour", Action::Panel(PanelAction::Tour)),
         ]);
         if !browser.pane().closed.is_empty() {
-            actions.push(("Reopen closed tab", Action::ReopenTab));
+            actions.push(("Reopen closed tab", Action::Tab(TabAction::ReopenTab)));
         }
         if browser.pane().tabs.len() > 1 {
-            actions.push(("Detach tab", Action::DetachTab));
+            actions.push(("Detach tab", Action::Tab(TabAction::DetachTab)));
         }
         let mut values = column![].spacing(3);
         for entries in actions.chunks(2) {
@@ -245,8 +272,8 @@ impl<'a> Ui<'a> {
             .width(Fill)
             .height(Fill);
         let dismiss = mouse_area(Space::new().width(Fill).height(Fill))
-            .on_press(self.act(Action::Dismiss))
-            .on_right_press(self.act(Action::Dismiss));
+            .on_press(self.act(Action::Panel(PanelAction::Dismiss)))
+            .on_right_press(self.act(Action::Panel(PanelAction::Dismiss)));
         stack![base, opaque(dismiss), placed].into()
     }
 
@@ -263,17 +290,21 @@ impl<'a> Ui<'a> {
             Menu::Tab(index) => {
                 let pane = browser.pane();
                 let mut tabs = vec![
-                    item("New tab", self.keys(Command::NewTab), Action::NewTab),
-                    item("Duplicate tab", None, Action::DuplicateTab),
+                    item(
+                        "New tab",
+                        self.keys(Command::NewTab),
+                        Action::Tab(TabAction::NewTab),
+                    ),
+                    item("Duplicate tab", None, Action::Tab(TabAction::DuplicateTab)),
                 ];
                 if pane.tabs.len() > 1 {
-                    tabs.push(item("Detach tab", None, Action::DetachTab));
+                    tabs.push(item("Detach tab", None, Action::Tab(TabAction::DetachTab)));
                 }
                 if !pane.closed.is_empty() {
                     tabs.push(item(
                         "Reopen closed tab",
                         self.keys(Command::ReopenTab),
-                        Action::ReopenTab,
+                        Action::Tab(TabAction::ReopenTab),
                     ));
                 }
                 vec![
@@ -282,14 +313,18 @@ impl<'a> Ui<'a> {
                         item(
                             "New window",
                             self.keys(Command::NewWindow),
-                            Action::NewWindow,
+                            Action::Tab(TabAction::NewWindow),
                         ),
-                        item("Split view", self.keys(Command::Split), Action::Split),
+                        item(
+                            "Split view",
+                            self.keys(Command::Split),
+                            Action::Tab(TabAction::Split),
+                        ),
                     ],
                     vec![item(
                         "Close tab",
                         self.keys(Command::CloseTab),
-                        Action::CloseTab(index),
+                        Action::Tab(TabAction::CloseTab(index)),
                     )],
                 ]
             }
@@ -298,20 +333,20 @@ impl<'a> Ui<'a> {
                     item(
                         "Quick Look",
                         self.keys(Command::QuickLook),
-                        Action::QuickLook,
+                        Action::Peek(PeekAction::QuickLook),
                     ),
                     item(
                         "Get Info",
                         self.keys(Command::Properties),
-                        Action::Properties,
+                        Action::Panel(PanelAction::Properties),
                     ),
                 ],
                 vec![
-                    item("Restore", None, Action::Restore),
+                    item("Restore", None, Action::File(FileAction::Restore)),
                     (
                         "Delete permanently".into(),
                         self.keys(Command::Erase),
-                        Action::Purge,
+                        Action::File(FileAction::Purge),
                         true,
                     ),
                 ],
@@ -319,10 +354,22 @@ impl<'a> Ui<'a> {
             Menu::Items if !slot.selected.is_empty() => {
                 let single = slot.selected.len() == 1;
                 let folder = slot.current().is_some_and(|entry| entry.is_dir());
-                let mut open = vec![item("Open", self.keys(Command::Open), Action::OpenSelected)];
+                let mut open = vec![item(
+                    "Open",
+                    self.keys(Command::Open),
+                    Action::Pick(PickAction::OpenSelected),
+                )];
                 if folder {
-                    open.push(item("Open in new tab", None, Action::OpenSelectedTab));
-                    open.push(item("Open in new window", None, Action::OpenSelectedWindow));
+                    open.push(item(
+                        "Open in new tab",
+                        None,
+                        Action::Pick(PickAction::OpenSelectedTab),
+                    ));
+                    open.push(item(
+                        "Open in new window",
+                        None,
+                        Action::Pick(PickAction::OpenSelectedWindow),
+                    ));
                 }
                 // Applications qui ouvrent tous les types choisis (MLG-564) :
                 // trois au plus (deux pour un dossier), l'application par défaut écartée pour un
@@ -340,67 +387,115 @@ impl<'a> Ui<'a> {
                     open.push((
                         Cow::Owned(format!("{} {}", self.tr_label("Open with"), app.name)),
                         None,
-                        Action::OpenWith(app.id.clone()),
+                        Action::File(FileAction::OpenWith(app.id.clone())),
                         false,
                     ));
                 }
                 if !trash {
-                    open.push(item("Open with…", None, Action::OpenWithDialog));
+                    open.push(item(
+                        "Open with…",
+                        None,
+                        Action::File(FileAction::OpenWithDialog),
+                    ));
                 }
                 open.push(item(
                     "Quick Look",
                     self.keys(Command::QuickLook),
-                    Action::QuickLook,
+                    Action::Peek(PeekAction::QuickLook),
                 ));
                 let mut edit = vec![
-                    item("Cut", self.keys(Command::Cut), Action::Copy(true)),
-                    item("Copy", self.keys(Command::Copy), Action::Copy(false)),
+                    item(
+                        "Cut",
+                        self.keys(Command::Cut),
+                        Action::File(FileAction::Copy(true)),
+                    ),
+                    item(
+                        "Copy",
+                        self.keys(Command::Copy),
+                        Action::File(FileAction::Copy(false)),
+                    ),
                 ];
                 if paste {
-                    edit.push(item("Paste", self.keys(Command::Paste), Action::Paste));
+                    edit.push(item(
+                        "Paste",
+                        self.keys(Command::Paste),
+                        Action::File(FileAction::Paste),
+                    ));
                 }
                 if local {
                     edit.push(item(
                         "Duplicate",
                         self.keys(Command::Duplicate),
-                        Action::Duplicate,
+                        Action::File(FileAction::Duplicate),
                     ));
                 }
                 if single {
                     edit.push(item(
                         "Rename",
                         self.keys(Command::Rename),
-                        Action::Form(TextCommand::Rename),
+                        Action::Panel(PanelAction::Form(TextCommand::Rename)),
                     ));
                 }
                 if browser.panes.len() == 2 {
-                    edit.push(item("Copy to other pane", None, Action::OtherPane(false)));
-                    edit.push(item("Move to other pane", None, Action::OtherPane(true)));
+                    edit.push(item(
+                        "Copy to other pane",
+                        None,
+                        Action::File(FileAction::OtherPane(false)),
+                    ));
+                    edit.push(item(
+                        "Move to other pane",
+                        None,
+                        Action::File(FileAction::OtherPane(true)),
+                    ));
                 }
                 let mut more = vec![
-                    item("Tags", None, Action::Tags),
-                    item("Copy path", None, Action::CopyPath),
+                    item("Tags", None, Action::Tag(TagAction::Tags)),
+                    item("Copy path", None, Action::File(FileAction::CopyPath)),
                 ];
                 if single && local {
-                    more.push(item("Create symbolic link", None, Action::Link(true)));
-                    more.push(item("Create hard link", None, Action::Link(false)));
+                    more.push(item(
+                        "Create symbolic link",
+                        None,
+                        Action::File(FileAction::Link(true)),
+                    ));
+                    more.push(item(
+                        "Create hard link",
+                        None,
+                        Action::File(FileAction::Link(false)),
+                    ));
                 }
                 let mut archive = Vec::new();
                 if local {
-                    archive.push(item("Compress…", None, Action::Form(TextCommand::Compress)));
+                    archive.push(item(
+                        "Compress…",
+                        None,
+                        Action::Panel(PanelAction::Form(TextCommand::Compress)),
+                    ));
                     let archives = slot.entries.iter().any(|entry| {
                         slot.selected.contains(&entry.path)
                             && !entry.is_dir()
                             && crate::archive::is_archive(&entry.path)
                     });
                     if archives {
-                        archive.push(item("Extract here", None, Action::Extract));
+                        archive.push(item(
+                            "Extract here",
+                            None,
+                            Action::File(FileAction::Extract),
+                        ));
                     }
                 }
                 let mut backup = Vec::new();
                 if self.app.settings.plugins.backup && self.app.backup_available {
-                    backup.push(item("Time Machine (Backup)", None, Action::TimeMachine));
-                    backup.push(item("Add to Hyprdesk backup", None, Action::AddToBackup));
+                    backup.push(item(
+                        "Time Machine (Backup)",
+                        None,
+                        Action::Service(ServiceAction::TimeMachine),
+                    ));
+                    backup.push(item(
+                        "Add to Hyprdesk backup",
+                        None,
+                        Action::Service(ServiceAction::AddToBackup),
+                    ));
                 }
                 vec![
                     open,
@@ -411,13 +506,13 @@ impl<'a> Ui<'a> {
                     vec![(
                         "Move to Trash".into(),
                         self.keys(Command::Trash),
-                        Action::Trash,
+                        Action::File(FileAction::Trash),
                         true,
                     )],
                     vec![item(
                         "Get Info",
                         self.keys(Command::Properties),
-                        Action::Properties,
+                        Action::Panel(PanelAction::Properties),
                     )],
                 ]
             }
@@ -427,46 +522,66 @@ impl<'a> Ui<'a> {
                     create.push(item(
                         "Create folder",
                         self.keys(Command::NewFolder),
-                        Action::Form(TextCommand::Folder),
+                        Action::Panel(PanelAction::Form(TextCommand::Folder)),
                     ));
-                    create.push(item("Create file", None, Action::Form(TextCommand::File)));
+                    create.push(item(
+                        "Create file",
+                        None,
+                        Action::Panel(PanelAction::Form(TextCommand::File)),
+                    ));
                 }
                 let mut edit = Vec::new();
                 if paste {
-                    edit.push(item("Paste", self.keys(Command::Paste), Action::Paste));
+                    edit.push(item(
+                        "Paste",
+                        self.keys(Command::Paste),
+                        Action::File(FileAction::Paste),
+                    ));
                 }
                 if !self.app.undo.is_empty() {
-                    edit.push(item("Undo", self.keys(Command::Undo), Action::Undo));
+                    edit.push(item(
+                        "Undo",
+                        self.keys(Command::Undo),
+                        Action::File(FileAction::Undo),
+                    ));
                 }
                 edit.push(item(
                     "Select all",
                     self.keys(Command::SelectAll),
-                    Action::SelectAll,
+                    Action::Pick(PickAction::SelectAll),
                 ));
                 let mut place_items = Vec::new();
                 if local {
-                    place_items.push(item("Open in terminal", None, Action::Terminal));
+                    place_items.push(item(
+                        "Open in terminal",
+                        None,
+                        Action::File(FileAction::Terminal),
+                    ));
                     place_items.push(item(
                         "Add to favorites",
                         self.keys(Command::Favorite),
-                        Action::AddFavorite,
+                        Action::Shell(ShellAction::AddFavorite),
                     ));
                 }
                 if trash && !self.app.emptying_trash() {
                     place_items.push((
                         "Empty Trash".into(),
                         self.keys(Command::EmptyTrash),
-                        Action::EmptyTrash,
+                        Action::File(FileAction::EmptyTrash),
                         true,
                     ));
                 }
                 if matches!(place, Place::Search { .. }) {
-                    place_items.push(item("Save search", None, Action::SaveSearch));
+                    place_items.push(item(
+                        "Save search",
+                        None,
+                        Action::Nav(NavAction::SaveSearch),
+                    ));
                     if let Some(root) = place.root() {
                         place_items.push(item(
                             "Clear search",
                             None,
-                            Action::Navigate(Route::Local(root.to_owned())),
+                            Action::Nav(NavAction::Navigate(Route::Local(root.to_owned()))),
                         ));
                     }
                 }
@@ -478,7 +593,7 @@ impl<'a> Ui<'a> {
                             (true, false) => self.sort_label(sort, "↑"),
                             _ => self.lang.sort(sort),
                         };
-                        item(label, None, Action::Sort(sort))
+                        item(label, None, Action::Tab(TabAction::Sort(sort)))
                     })
                     .collect();
                 vec![
@@ -494,9 +609,13 @@ impl<'a> Ui<'a> {
                                 "Show hidden files"
                             },
                             self.keys(Command::Hidden),
-                            Action::Hidden,
+                            Action::Nav(NavAction::Hidden),
                         ),
-                        item("Refresh", self.keys(Command::Reload), Action::Reload),
+                        item(
+                            "Refresh",
+                            self.keys(Command::Reload),
+                            Action::Nav(NavAction::Reload),
+                        ),
                     ],
                 ]
             }

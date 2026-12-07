@@ -98,7 +98,7 @@ impl<'a> Ui<'a> {
                 ..Default::default()
             });
         let veil = mouse_area(veil)
-            .on_press(self.act(Action::ArrangeGrab(Piece::Block(block))))
+            .on_press(self.act(Action::Shell(ShellAction::ArrangeGrab(Piece::Block(block)))))
             .interaction(iced::mouse::Interaction::Grab);
         stack![element, opaque(veil)].into()
     }
@@ -190,9 +190,9 @@ impl<'a> Ui<'a> {
             strip.width(if hot { 64 } else { 36 }).height(Fill)
         };
         mouse_area(strip)
-            .on_enter(self.act(Action::ArrangeHover(spot)))
-            .on_exit(self.act(Action::ArrangeLeave(spot)))
-            .on_release(self.act(Action::ArrangeDrop(spot)))
+            .on_enter(self.act(Action::Shell(ShellAction::ArrangeHover(spot))))
+            .on_exit(self.act(Action::Shell(ShellAction::ArrangeLeave(spot))))
+            .on_release(self.act(Action::Shell(ShellAction::ArrangeDrop(spot))))
             .into()
     }
 
@@ -216,12 +216,12 @@ impl<'a> Ui<'a> {
                 } else {
                     self.design.muted
                 }),
-                reset.then_some(Action::ArrangeReset),
+                reset.then_some(Action::Shell(ShellAction::ArrangeReset)),
                 false
             ),
             self.button(
                 self.body(self.tr_label("Done")),
-                Some(Action::Arrange(false)),
+                Some(Action::Shell(ShellAction::Arrange(false))),
                 true
             ),
         ]
@@ -258,7 +258,11 @@ impl<'a> Ui<'a> {
                 .center_x(Fill)
                 .padding([4, 0]),
         )
-        .on_press(self.act(Action::ArrangeGrab(Piece::Block(Block::Sidebar))))
+        .on_press(
+            self.act(Action::Shell(ShellAction::ArrangeGrab(Piece::Block(
+                Block::Sidebar,
+            )))),
+        )
         .interaction(iced::mouse::Interaction::Grab);
         let grab = self
             .grabbed(browser)
@@ -291,11 +295,14 @@ impl<'a> Ui<'a> {
                 text_color: Some(d.ink),
                 ..Default::default()
             });
-            sections = sections.push(
-                mouse_area(card)
-                    .on_press(self.act(Action::ArrangeGrab(Piece::Section(section))))
-                    .interaction(iced::mouse::Interaction::Grab),
-            );
+            sections =
+                sections.push(
+                    mouse_area(card)
+                        .on_press(self.act(Action::Shell(ShellAction::ArrangeGrab(
+                            Piece::Section(section),
+                        ))))
+                        .interaction(iced::mouse::Interaction::Grab),
+                );
         }
         if let Some(grab) = grab {
             sections =

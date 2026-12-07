@@ -5,8 +5,10 @@ use crate::{
         scroll_id, thumb_edge,
     },
     browser::{
-        Action, Admin, Browser, Dialog, FILM_PITCH, GRID_PADDING, LIST_PADDING, Look, Menu, Route,
-        Slot, Tab, TextCommand, grid_columns, grid_pitch, list_pitch, visible,
+        Action, Admin, Browser, Dialog, FILM_PITCH, FileAction, GRID_PADDING, LIST_PADDING, Look,
+        Menu, NavAction, NetAction, PanelAction, PeekAction, PickAction, PrefAction, Route,
+        ServiceAction, ShellAction, Slot, Tab, TabAction, TagAction, TextCommand, grid_columns,
+        grid_pitch, list_pitch, visible,
     },
     config::Appearance,
     filename::Filename,
@@ -237,10 +239,10 @@ impl<'a> Ui<'a> {
             // Clic droit sur le fond : menu du dossier. Un élément cliqué
             // capture l'appui et ouvre le sien.
             let mut body = mouse_area(self.content(tab))
-                .on_right_press(self.act(Action::BackgroundMenu(index)));
+                .on_right_press(self.act(Action::Pick(PickAction::BackgroundMenu(index))));
             // Déposé sur le fond (ou sur un fichier) : dans le dossier affiché.
             if self.dragging().is_some() {
-                body = body.on_release(self.act(Action::DropOnPane(index)));
+                body = body.on_release(self.act(Action::File(FileAction::DropOnPane(index))));
             }
             let content = column![self.pane_header(browser, index, tab), self.rule(), body,]
                 .height(Fill)

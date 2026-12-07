@@ -23,7 +23,7 @@ impl<'a> Ui<'a> {
                         timeline
                             .busy
                             .is_none()
-                            .then_some(Action::ChooseBackupDate(index)),
+                            .then_some(Action::Service(ServiceAction::ChooseBackupDate(index))),
                         timeline.selected == Some(index),
                     )
                     .width(Fill),
@@ -81,7 +81,7 @@ impl<'a> Ui<'a> {
                     self.body(self.tr_label("Restore available items")),
                     timeline
                         .can_restore()
-                        .then_some(Action::RestoreBackupVersion),
+                        .then_some(Action::Service(ServiceAction::RestoreBackupVersion)),
                     true,
                 ),
             );
@@ -95,20 +95,26 @@ impl<'a> Ui<'a> {
             self.heading(self.tr_label("Search")),
             toggler(plugins.index)
                 .label(self.tr_label("Hyprdesk index (:f)"))
-                .on_toggle(move |value| self.act(Action::IndexEnabled(value)))
+                .on_toggle(
+                    move |value| self.act(Action::Service(ServiceAction::IndexEnabled(value)))
+                )
                 .text_size(self.size()),
             self.caption(self.tr_label("Default search engine")),
             row![
                 self.button(
                     self.body(self.tr_label("Direct search")),
-                    Some(Action::SearchBackend(SearchBackend::Direct)),
+                    Some(Action::Service(ServiceAction::SearchBackend(
+                        SearchBackend::Direct
+                    ))),
                     plugins.search == SearchBackend::Direct || !plugins.index
                 ),
                 self.button(
                     self.body(self.tr_label("Hyprdesk index")),
                     plugins
                         .index
-                        .then_some(Action::SearchBackend(SearchBackend::Indexed)),
+                        .then_some(Action::Service(ServiceAction::SearchBackend(
+                            SearchBackend::Indexed
+                        ))),
                     plugins.index && plugins.search == SearchBackend::Indexed
                 ),
             ]
@@ -121,7 +127,8 @@ impl<'a> Ui<'a> {
                 column![
                     toggler(plugins.backup)
                         .label(self.tr_label("Backup"))
-                        .on_toggle(move |enabled| self.act(Action::BackupEnabled(enabled)))
+                        .on_toggle(move |enabled| self
+                            .act(Action::Service(ServiceAction::BackupEnabled(enabled))))
                         .text_size(self.size()),
                     self.caption(self.tr_label(if self.app.backup_available {
                         "Hyprdesk backup sources"
@@ -134,7 +141,7 @@ impl<'a> Ui<'a> {
                 self.button(
                     self.body(self.tr_label("Manage")),
                     (plugins.backup && self.app.backup_available && !self.app.backup_busy)
-                        .then_some(Action::OpenBackup),
+                        .then_some(Action::Service(ServiceAction::OpenBackup)),
                     false,
                 ),
             ]
@@ -156,14 +163,16 @@ impl<'a> Ui<'a> {
                 row![
                     self.button(
                         self.filename(&profile.uri),
-                        (can_open && !busy)
-                            .then(|| Action::OpenSavedConnection(profile.uri.clone())),
+                        (can_open && !busy).then(|| Action::Net(NetAction::OpenSavedConnection(
+                            profile.uri.clone()
+                        ))),
                         false
                     )
                     .width(Fill),
                     self.button(
                         self.body(self.tr_label("Forget")),
-                        (!busy).then(|| Action::ForgetConnection(profile.uri.clone())),
+                        (!busy)
+                            .then(|| Action::Net(NetAction::ForgetConnection(profile.uri.clone()))),
                         false
                     ),
                 ]
@@ -184,16 +193,16 @@ impl<'a> Ui<'a> {
                     toggler(enabled)
                         .label(protocol.title())
                         .text_size(self.size())
-                        .on_toggle(
-                            move |enabled| self.act(Action::NetworkEnabled(protocol, enabled))
-                        ),
+                        .on_toggle(move |enabled| self
+                            .act(Action::Net(NetAction::NetworkEnabled(protocol, enabled)))),
                     self.caption(state),
                 ]
                 .spacing(3)
                 .width(Fill),
                 self.button(
                     self.body(self.tr_label("Connect")),
-                    (enabled && available && !busy).then_some(Action::Connect(protocol)),
+                    (enabled && available && !busy)
+                        .then_some(Action::Net(NetAction::Connect(protocol))),
                     false
                 ),
             ]
@@ -209,13 +218,13 @@ impl<'a> Ui<'a> {
             let browse = mount
                 .path
                 .as_ref()
-                .map(|path| Action::Navigate(Route::Local(path.clone())));
+                .map(|path| Action::Nav(NavAction::Navigate(Route::Local(path.clone()))));
             let line = row![
                 self.button(self.body(mount.server.uri.as_str()), browse, false)
                     .width(Fill),
                 self.button(
                     self.body(self.tr_label("Disconnect")),
-                    (!busy).then(|| Action::Disconnect(mount.server.uri.clone())),
+                    (!busy).then(|| Action::Net(NetAction::Disconnect(mount.server.uri.clone()))),
                     false
                 ),
             ]
@@ -224,7 +233,10 @@ impl<'a> Ui<'a> {
             controls = controls.push(line);
         }
         if busy {
-            controls = controls.push(self.control("Cancel connection", Action::CancelConnection));
+            controls = controls.push(self.control(
+                "Cancel connection",
+                Action::Net(NetAction::CancelConnection),
+            ));
         }
         if let Some(status) = &browser.status {
             controls = controls.push(self.body(status));
@@ -240,7 +252,7 @@ impl<'a> Ui<'a> {
             self.button(
                 self.body(self.tr_label("Add selected items")),
                 (!busy && !matches!(tab.place(), Place::Trash) && !tab.slot().selected.is_empty())
-                    .then_some(Action::AddToBackup),
+                    .then_some(Action::Service(ServiceAction::AddToBackup)),
                 true,
             ),
         ]
@@ -257,7 +269,9 @@ impl<'a> Ui<'a> {
                     self.ellipsized(display_name(path), path.to_str().unwrap_or_default()),
                     self.button(
                         self.body(self.tr_label("Remove")),
-                        (!busy).then(|| Action::RemoveFromBackup(path.clone())),
+                        (!busy).then(|| Action::Service(ServiceAction::RemoveFromBackup(
+                            path.clone()
+                        ))),
                         false,
                     )
                 ]
@@ -284,10 +298,10 @@ impl<'a> Ui<'a> {
             self.caption(self.tr_label("Server address")),
             text_input(protocol.example(), &form.address)
                 .id(input_id(self.id, "server"))
-                .on_input_maybe(
-                    (!busy).then_some(move |value| self.act(Action::ConnectAddress(value)))
-                )
-                .on_submit(self.act(Action::SubmitConnection))
+                .on_input_maybe((!busy).then_some(move |value| {
+                    self.act(Action::Net(NetAction::ConnectAddress(value)))
+                }))
+                .on_submit(self.act(Action::Net(NetAction::SubmitConnection)))
                 .padding(8)
                 .size(self.size())
                 .font(self.design.typography.body),
@@ -298,17 +312,17 @@ impl<'a> Ui<'a> {
             content = content.push(
                 toggler(form.credentials.anonymous)
                     .label(self.tr_label("Guest"))
-                    .on_toggle_maybe(
-                        (!busy).then_some(move |value| self.act(Action::ConnectGuest(value))),
-                    )
+                    .on_toggle_maybe((!busy).then_some(move |value| {
+                        self.act(Action::Net(NetAction::ConnectGuest(value)))
+                    }))
                     .text_size(self.size()),
             );
             if !form.credentials.anonymous {
                 content = content.push(
                     text_input(self.tr_label("Domain (optional)"), &form.credentials.domain)
-                        .on_input_maybe(
-                            (!busy).then_some(move |value| self.act(Action::ConnectDomain(value))),
-                        )
+                        .on_input_maybe((!busy).then_some(move |value| {
+                            self.act(Action::Net(NetAction::ConnectDomain(value)))
+                        }))
                         .padding(8)
                         .size(self.size())
                         .font(self.design.typography.body),
@@ -322,11 +336,11 @@ impl<'a> Ui<'a> {
                     form.credentials.password.get(),
                 )
                 .on_input_maybe((!busy).then_some(move |password| {
-                    self.act(Action::ConnectPassword(crate::backend::Password::new(
-                        password,
+                    self.act(Action::Net(NetAction::ConnectPassword(
+                        crate::backend::Password::new(password),
                     )))
                 }))
-                .on_submit(self.act(Action::SubmitConnection))
+                .on_submit(self.act(Action::Net(NetAction::SubmitConnection)))
                 .padding(8)
                 .size(self.size())
                 .secure(true)
@@ -344,18 +358,21 @@ impl<'a> Ui<'a> {
         content = content.push(
             toggler(form.remember)
                 .label(self.tr_label("Remember this connection"))
-                .on_toggle_maybe(
-                    (!busy)
-                        .then_some(move |remember| self.act(Action::RememberConnection(remember))),
-                )
+                .on_toggle_maybe((!busy).then_some(move |remember| {
+                    self.act(Action::Net(NetAction::RememberConnection(remember)))
+                }))
                 .text_size(self.size()),
         );
         content = content.push(if busy {
-            self.control("Cancel connection", Action::CancelConnection)
+            self.control(
+                "Cancel connection",
+                Action::Net(NetAction::CancelConnection),
+            )
         } else {
             self.button(
                 self.body(self.tr_label(if browse { "List shares" } else { "Connect" })),
-                (!form.address.trim().is_empty()).then_some(Action::SubmitConnection),
+                (!form.address.trim().is_empty())
+                    .then_some(Action::Net(NetAction::SubmitConnection)),
                 true,
             )
         });
@@ -376,7 +393,7 @@ impl<'a> Ui<'a> {
                     self.button(
                         self.body(display_name(std::path::Path::new(name)))
                             .width(Fill),
-                        (!busy).then(|| Action::ConnectShare(name.clone())),
+                        (!busy).then(|| Action::Net(NetAction::ConnectShare(name.clone()))),
                         false,
                     )
                     .width(Fill)
@@ -436,16 +453,16 @@ impl<'a> Ui<'a> {
             keys,
             self.rule(),
             row![
-                self.control("Skip tour", Action::TourFinish),
+                self.control("Skip tour", Action::Panel(PanelAction::TourFinish)),
                 Space::new().width(Fill),
                 self.button(
                     self.body(self.tr_label("Back")),
-                    (step > 0).then_some(Action::TourBack),
+                    (step > 0).then_some(Action::Panel(PanelAction::TourBack)),
                     false
                 ),
                 self.button(
                     self.body(self.tr_label(if end { "Finish" } else { "Continue" })),
-                    Some(Action::TourNext),
+                    Some(Action::Panel(PanelAction::TourNext)),
                     true
                 ),
             ]

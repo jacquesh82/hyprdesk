@@ -4,7 +4,10 @@
 
 use crate::{
     app::{App, Message},
-    browser::{Action, Browser, Dialog, Drag, Menu, Pane, Tab, TextCommand},
+    browser::{
+        Action, Browser, Dialog, Drag, Menu, NavAction, Pane, PanelAction, PickAction, Tab,
+        TabAction, TextCommand,
+    },
     cli::Request,
     config::Roots,
     fs::{self as scout_fs, Cancel},
@@ -97,14 +100,14 @@ impl Bench {
     fn press(&mut self, name: &str) {
         let index = self.index(name);
         self.pointer(PointerEvent::LeftPress(Point::new(100., 100.)));
-        self.act(Action::Entry {
+        self.act(Action::Pick(PickAction::Entry {
             tab: self.browser().tab().id,
             slot: self.browser().tab().active,
             index,
             path: self.folder.join(name),
             open: false,
             menu: false,
-        });
+        }));
     }
 
     fn click(&mut self, name: &str) {
@@ -115,14 +118,14 @@ impl Bench {
     fn right_click(&mut self, name: &str) {
         let index = self.index(name);
         self.pointer(PointerEvent::RightPress(Point::new(100., 100.)));
-        self.act(Action::Entry {
+        self.act(Action::Pick(PickAction::Entry {
             tab: self.browser().tab().id,
             slot: self.browser().tab().active,
             index,
             path: self.folder.join(name),
             open: false,
             menu: true,
-        });
+        }));
     }
 
     fn selected(&self) -> HashSet<PathBuf> {
@@ -181,9 +184,9 @@ fn shift_click_extends_from_the_anchor_and_control_click_toggles() {
 #[test]
 fn select_all_then_clear_selection() {
     let mut bench = Bench::new();
-    bench.act(Action::SelectAll);
+    bench.act(Action::Pick(PickAction::SelectAll));
     assert_eq!(bench.selected().len(), FILES.len() + 1);
-    bench.act(Action::ClearSelection);
+    bench.act(Action::Pick(PickAction::ClearSelection));
     assert!(bench.selected().is_empty());
     assert_eq!(bench.browser().tab().slot().cursor, None);
 }
@@ -194,23 +197,23 @@ fn a_stale_entry_message_is_ignored() {
     bench.click("a.txt");
     // La liste a changé entre le rendu et le clic : l'index ne désigne plus
     // ce chemin.
-    bench.act(Action::Entry {
+    bench.act(Action::Pick(PickAction::Entry {
         tab: TAB,
         slot: 0,
         index: bench.index("b.txt"),
         path: bench.folder.join("gone.txt"),
         open: false,
         menu: false,
-    });
+    }));
     assert_eq!(bench.selected(), bench.names(&["a.txt"]));
-    bench.act(Action::Entry {
+    bench.act(Action::Pick(PickAction::Entry {
         tab: TAB + 1,
         slot: 0,
         index: 0,
         path: bench.folder.join("a.txt"),
         open: false,
         menu: false,
-    });
+    }));
     assert_eq!(bench.selected(), bench.names(&["a.txt"]));
 }
 
@@ -218,12 +221,12 @@ fn a_stale_entry_message_is_ignored() {
 fn arrows_move_the_cursor_and_shift_extends() {
     let mut bench = Bench::new();
     bench.click("b.txt");
-    bench.act(Action::MoveCursor(1, false));
+    bench.act(Action::Pick(PickAction::MoveCursor(1, false)));
     assert_eq!(bench.selected(), bench.names(&["c.txt"]));
-    bench.act(Action::MoveCursor(2, true));
+    bench.act(Action::Pick(PickAction::MoveCursor(2, true)));
     assert_eq!(bench.selected(), bench.names(&["c.txt", "d.txt", "e.txt"]));
     // Au-delà de la fin : le curseur reste sur le dernier élément.
-    bench.act(Action::MoveCursor(100, false));
+    bench.act(Action::Pick(PickAction::MoveCursor(100, false)));
     let last = bench.browser().tab().slot().entries.len() - 1;
     assert_eq!(bench.browser().tab().slot().cursor, Some(last));
     assert_eq!(bench.selected().len(), 1);
@@ -247,7 +250,7 @@ fn right_click_keeps_a_multiple_selection_and_opens_the_menu() {
     ));
     assert!(bench.browser().drag.is_none());
     // Hors de la sélection : le clic droit choisit l'élément visé.
-    bench.act(Action::Dismiss);
+    bench.act(Action::Panel(PanelAction::Dismiss));
     bench.right_click("e.txt");
     assert_eq!(bench.selected(), bench.names(&["e.txt"]));
 }
@@ -315,39 +318,39 @@ fn a_new_press_forgets_the_previous_drag() {
 fn tabs_open_switch_close_and_reopen() {
     let mut bench = Bench::new();
     let home = bench.app.roots.home.clone();
-    bench.act(Action::NewTab);
+    bench.act(Action::Tab(TabAction::NewTab));
     {
         let pane = bench.browser().pane();
         assert_eq!((pane.tabs.len(), pane.active), (2, 1));
         assert_eq!(pane.tab().place(), &Place::Local(home.clone()));
     }
-    bench.act(Action::Tab(0));
+    bench.act(Action::Tab(TabAction::Tab(0)));
     assert_eq!(bench.browser().pane().active, 0);
     assert_eq!(bench.browser().tab().id, TAB);
     // Un index hors des onglets ne change rien.
-    bench.act(Action::Tab(7));
+    bench.act(Action::Tab(TabAction::Tab(7)));
     assert_eq!(bench.browser().pane().active, 0);
 
-    bench.act(Action::CloseTab(1));
+    bench.act(Action::Tab(TabAction::CloseTab(1)));
     assert_eq!(bench.browser().pane().tabs.len(), 1);
     assert_eq!(bench.browser().tab().id, TAB);
 
-    bench.act(Action::ReopenTab);
+    bench.act(Action::Tab(TabAction::ReopenTab));
     let pane = bench.browser().pane();
     assert_eq!((pane.tabs.len(), pane.active), (2, 1));
     assert_eq!(pane.tab().place(), &Place::Local(home));
     // Plus rien à rouvrir.
-    bench.act(Action::ReopenTab);
+    bench.act(Action::Tab(TabAction::ReopenTab));
     assert_eq!(bench.browser().pane().tabs.len(), 2);
 }
 
 #[test]
 fn closing_a_tab_before_the_active_one_keeps_the_same_tab_active() {
     let mut bench = Bench::new();
-    bench.act(Action::NewTab);
-    bench.act(Action::NewTab);
+    bench.act(Action::Tab(TabAction::NewTab));
+    bench.act(Action::Tab(TabAction::NewTab));
     let active = bench.browser().tab().id;
-    bench.act(Action::CloseTab(0));
+    bench.act(Action::Tab(TabAction::CloseTab(0)));
     let pane = bench.browser().pane();
     assert_eq!((pane.tabs.len(), pane.active), (2, 1));
     assert_eq!(pane.tab().id, active);
@@ -356,7 +359,7 @@ fn closing_a_tab_before_the_active_one_keeps_the_same_tab_active() {
 #[test]
 fn closing_the_last_tab_leaves_the_window_to_close() {
     let mut bench = Bench::new();
-    bench.act(Action::CloseTab(0));
+    bench.act(Action::Tab(TabAction::CloseTab(0)));
     // L'onglet reste : c'est la fenêtre qui se ferme (Message::Close).
     assert_eq!(bench.browser().pane().tabs.len(), 1);
 }
@@ -365,9 +368,9 @@ fn closing_the_last_tab_leaves_the_window_to_close() {
 fn the_selection_belongs_to_its_tab() {
     let mut bench = Bench::new();
     bench.click("a.txt");
-    bench.act(Action::NewTab);
+    bench.act(Action::Tab(TabAction::NewTab));
     assert!(bench.selected().is_empty());
-    bench.act(Action::Tab(0));
+    bench.act(Action::Tab(TabAction::Tab(0)));
     assert_eq!(bench.selected(), bench.names(&["a.txt"]));
 }
 
@@ -377,12 +380,12 @@ fn the_selection_belongs_to_its_tab() {
 fn escape_closes_the_dialog_first_then_clears_the_selection() {
     let mut bench = Bench::new();
     bench.click("a.txt");
-    bench.act(Action::Settings);
+    bench.act(Action::Panel(PanelAction::Settings));
     assert!(matches!(bench.browser().dialog, Some(Dialog::Settings)));
-    bench.act(Action::Dismiss);
+    bench.act(Action::Panel(PanelAction::Dismiss));
     assert!(bench.browser().dialog.is_none());
     assert_eq!(bench.selected(), bench.names(&["a.txt"]));
-    bench.act(Action::Dismiss);
+    bench.act(Action::Panel(PanelAction::Dismiss));
     assert!(bench.selected().is_empty());
 }
 
@@ -390,12 +393,12 @@ fn escape_closes_the_dialog_first_then_clears_the_selection() {
 fn escape_leaves_the_address_bar_before_touching_the_selection() {
     let mut bench = Bench::new();
     bench.click("a.txt");
-    bench.act(Action::EditPath);
+    bench.act(Action::Nav(NavAction::EditPath));
     assert_eq!(
         bench.browser().path_input.as_deref(),
         Some(bench.folder.to_str().unwrap())
     );
-    bench.act(Action::Dismiss);
+    bench.act(Action::Panel(PanelAction::Dismiss));
     assert!(bench.browser().path_input.is_none());
     assert_eq!(bench.selected(), bench.names(&["a.txt"]));
 }
@@ -403,10 +406,10 @@ fn escape_leaves_the_address_bar_before_touching_the_selection() {
 #[test]
 fn rename_needs_a_current_entry_and_starts_from_its_name() {
     let mut bench = Bench::new();
-    bench.act(Action::Form(TextCommand::Rename));
+    bench.act(Action::Panel(PanelAction::Form(TextCommand::Rename)));
     assert!(bench.browser().dialog.is_none());
     bench.click("b.txt");
-    bench.act(Action::Form(TextCommand::Rename));
+    bench.act(Action::Panel(PanelAction::Form(TextCommand::Rename)));
     assert!(matches!(
         &bench.browser().dialog,
         Some(Dialog::Text {
@@ -419,9 +422,9 @@ fn rename_needs_a_current_entry_and_starts_from_its_name() {
 #[test]
 fn an_invalid_name_keeps_the_form_open_with_a_message() {
     let mut bench = Bench::new();
-    bench.act(Action::Form(TextCommand::Folder));
-    bench.act(Action::FormInput("a/b".into()));
-    bench.act(Action::SubmitForm);
+    bench.act(Action::Panel(PanelAction::Form(TextCommand::Folder)));
+    bench.act(Action::Panel(PanelAction::FormInput("a/b".into())));
+    bench.act(Action::Panel(PanelAction::SubmitForm));
     assert!(matches!(
         &bench.browser().dialog,
         Some(Dialog::Text { value, .. }) if value == "a/b"
@@ -434,9 +437,9 @@ fn an_invalid_name_keeps_the_form_open_with_a_message() {
 #[test]
 fn a_cancelled_form_creates_nothing() {
     let mut bench = Bench::new();
-    bench.act(Action::Form(TextCommand::Folder));
-    bench.act(Action::FormInput("new".into()));
-    bench.act(Action::Dismiss);
+    bench.act(Action::Panel(PanelAction::Form(TextCommand::Folder)));
+    bench.act(Action::Panel(PanelAction::FormInput("new".into())));
+    bench.act(Action::Panel(PanelAction::Dismiss));
     assert!(bench.browser().dialog.is_none());
     assert!(bench.app.jobs.is_empty());
     assert!(!bench.folder.join("new").exists());
@@ -445,9 +448,9 @@ fn a_cancelled_form_creates_nothing() {
 #[test]
 fn a_valid_form_closes_and_queues_the_operation() {
     let mut bench = Bench::new();
-    bench.act(Action::Form(TextCommand::Folder));
-    bench.act(Action::FormInput("new".into()));
-    bench.act(Action::SubmitForm);
+    bench.act(Action::Panel(PanelAction::Form(TextCommand::Folder)));
+    bench.act(Action::Panel(PanelAction::FormInput("new".into())));
+    bench.act(Action::Panel(PanelAction::SubmitForm));
     assert!(bench.browser().dialog.is_none());
     assert_eq!(bench.app.jobs.len(), 1);
 }
@@ -457,7 +460,9 @@ fn messages_for_an_unknown_window_change_nothing() {
     let mut bench = Bench::new();
     bench.click("a.txt");
     let other = window::Id::unique();
-    let _ = bench.app.update(Message::Act(other, Action::SelectAll));
+    let _ = bench
+        .app
+        .update(Message::Act(other, Action::Pick(PickAction::SelectAll)));
     let _ = bench.app.update(Message::Pointer(
         other,
         PointerEvent::LeftPress(Point::ORIGIN),

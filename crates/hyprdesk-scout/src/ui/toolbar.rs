@@ -9,26 +9,26 @@ impl<'a> Ui<'a> {
         let navigation = row![
             self.glyph(
                 "left",
-                (!tab.back.is_empty()).then_some(Action::Back),
+                (!tab.back.is_empty()).then_some(Action::Nav(NavAction::Back)),
                 self.hinted("Back", Command::Back),
                 false
             ),
             self.glyph(
                 "right",
-                (!tab.forward.is_empty()).then_some(Action::Forward),
+                (!tab.forward.is_empty()).then_some(Action::Nav(NavAction::Forward)),
                 self.hinted("Forward", Command::Forward),
                 false
             ),
             self.glyph(
                 "up",
-                Some(Action::Parent),
+                Some(Action::Nav(NavAction::Parent)),
                 self.hinted("Parent folder", Command::Parent),
                 false
             ),
             // Relire le dossier affiché (F5, MLG-517).
             self.glyph(
                 "reload",
-                Some(Action::Reload),
+                Some(Action::Nav(NavAction::Reload)),
                 self.hinted("Refresh", Command::Reload),
                 false
             ),
@@ -41,7 +41,12 @@ impl<'a> Ui<'a> {
             (Mode::Columns, "columns", "Columns"),
             (Mode::Gallery, "gallery", "Gallery"),
         ] {
-            modes = modes.push(self.glyph(name, Some(Action::Mode(mode)), hint, tab.mode == mode));
+            modes = modes.push(self.glyph(
+                name,
+                Some(Action::Tab(TabAction::Mode(mode))),
+                hint,
+                tab.mode == mode,
+            ));
         }
         let modes = self.panel(modes, self.design.background, 9.).padding(2);
         let mut tools = row![navigation, modes]
@@ -50,7 +55,7 @@ impl<'a> Ui<'a> {
         if browser.size.width >= 800. {
             tools = tools.push(self.glyph(
                 "split",
-                Some(Action::Split),
+                Some(Action::Tab(TabAction::Split)),
                 "Split view",
                 browser.panes.len() > 1,
             ));
@@ -61,7 +66,7 @@ impl<'a> Ui<'a> {
         } else {
             tools = tools.push(self.glyph(
                 "search",
-                Some(Action::FocusSearch),
+                Some(Action::Nav(NavAction::FocusSearch)),
                 "Search",
                 browser.show_search,
             ));
@@ -70,20 +75,30 @@ impl<'a> Ui<'a> {
             tools = tools
                 .push(self.glyph(
                     "sidebar",
-                    Some(Action::Sidebar),
+                    Some(Action::Shell(ShellAction::Sidebar)),
                     "Show sidebar",
                     self.app.settings.sidebar,
                 ))
                 .push(self.glyph(
                     "info",
-                    Some(Action::Inspector),
+                    Some(Action::Shell(ShellAction::Inspector)),
                     "Show inspector",
                     self.app.settings.inspector,
                 ));
         }
         tools = tools
-            .push(self.glyph("plus", Some(Action::NewTab), "New tab", false))
-            .push(self.glyph("dots", Some(Action::Actions), "Actions", false));
+            .push(self.glyph(
+                "plus",
+                Some(Action::Tab(TabAction::NewTab)),
+                "New tab",
+                false,
+            ))
+            .push(self.glyph(
+                "dots",
+                Some(Action::Shell(ShellAction::Actions)),
+                "Actions",
+                false,
+            ));
         self.panel(tools, self.design.surface, 11.)
             .padding([5, 8])
             .width(Fill)
@@ -96,8 +111,8 @@ impl<'a> Ui<'a> {
             &browser.search_input,
         )
         .id(input_id(self.id, "search"))
-        .on_input(move |value| self.act(Action::SearchInput(value)))
-        .on_submit(self.act(Action::SubmitSearch))
+        .on_input(move |value| self.act(Action::Nav(NavAction::SearchInput(value))))
+        .on_submit(self.act(Action::Nav(NavAction::SubmitSearch)))
         .padding([6, 9])
         .size(self.size())
     }
@@ -108,12 +123,12 @@ impl<'a> Ui<'a> {
                 self.caption(self.tr_label("Path")),
                 text_input(self.tr_label("Edit path"), value)
                     .id(input_id(self.id, "path"))
-                    .on_input(move |value| self.act(Action::PathInput(value)))
-                    .on_submit(self.act(Action::SubmitPath))
+                    .on_input(move |value| self.act(Action::Nav(NavAction::PathInput(value))))
+                    .on_submit(self.act(Action::Nav(NavAction::SubmitPath)))
                     .padding(7)
                     .size(self.size()),
-                self.control("Open", Action::SubmitPath),
-                self.control("Cancel", Action::Dismiss),
+                self.control("Open", Action::Nav(NavAction::SubmitPath)),
+                self.control("Cancel", Action::Panel(PanelAction::Dismiss)),
             ]
             .spacing(10)
             .align_y(Alignment::Center);
@@ -139,7 +154,7 @@ impl<'a> Ui<'a> {
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
-                        Some(Action::PathComplete(Some(index))),
+                        Some(Action::Nav(NavAction::PathComplete(Some(index)))),
                         browser.path_pick == Some(index),
                     )
                     .width(Fill),
@@ -156,7 +171,7 @@ impl<'a> Ui<'a> {
         } else {
             row![
                 self.search(browser),
-                self.control("Search", Action::SubmitSearch)
+                self.control("Search", Action::Nav(NavAction::SubmitSearch))
             ]
             .spacing(8)
             .align_y(Alignment::Center)

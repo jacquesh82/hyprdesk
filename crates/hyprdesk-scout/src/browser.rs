@@ -464,14 +464,50 @@ impl From<Route> for Place {
     }
 }
 
+/// Ce que l'on demande à une fenêtre, rangé par domaine (MLG-569).
 #[derive(Debug, Clone)]
 pub enum Action {
+    Nav(NavAction),
+    Tab(TabAction),
+    Pick(PickAction),
+    Shell(ShellAction),
+    Service(ServiceAction),
+    Net(NetAction),
+    Panel(PanelAction),
+    Tag(TagAction),
+    Pref(PrefAction),
+    File(FileAction),
+    Peek(PeekAction),
+}
+
+/// Navigation, barre d'adresse et recherche.
+#[derive(Debug, Clone)]
+pub enum NavAction {
     Navigate(Route),
     Back,
     Forward,
     Parent,
     Reload,
     Hidden,
+    EditPath,
+    PathInput(String),
+    /// Tab, ou clic sur une proposition (son rang) : la saisie complétée.
+    PathComplete(Option<usize>),
+    /// Flèche haut ou bas dans les propositions.
+    PathPick(isize),
+    SubmitPath,
+    FocusSearch,
+    SearchInput(String),
+    SubmitSearch,
+    SaveSearch,
+    RemoveSearch(usize),
+    OpenVolume(crate::udisks::VolumeId),
+    UnmountVolume(crate::udisks::VolumeId),
+}
+
+/// Onglets, volets, mode et tri de la vue.
+#[derive(Debug, Clone)]
+pub enum TabAction {
     NewTab,
     NewWindow,
     Tab(usize),
@@ -484,6 +520,11 @@ pub enum Action {
     Mode(Mode),
     Split,
     Sort(Sort),
+}
+
+/// Sélection : clics, curseur, lasso, ouverture des éléments choisis.
+#[derive(Debug, Clone)]
+pub enum PickAction {
     SelectAll,
     ClearSelection,
     Entry {
@@ -498,37 +539,6 @@ pub enum Action {
     OpenSelected,
     OpenSelectedTab,
     OpenSelectedWindow,
-    /// Ouvrir la sélection avec cette application (identifiant `.desktop`,
-    /// MLG-564).
-    OpenWith(String),
-    /// La liste complète des applications.
-    OpenWithDialog,
-    OpenWithFilter(String),
-    OpenWithAlways(bool),
-    /// Format choisi sous le nom de l'archive.
-    ArchiveFormat(&'static str),
-    /// Extraire les archives choisies dans leur dossier.
-    Extract,
-    EditPath,
-    PathInput(String),
-    /// Tab, ou clic sur une proposition (son rang) : la saisie complétée.
-    PathComplete(Option<usize>),
-    /// Flèche haut ou bas dans les propositions.
-    PathPick(isize),
-    SubmitPath,
-    FocusSearch,
-    SearchInput(String),
-    SubmitSearch,
-    SaveSearch,
-    RemoveSearch(usize),
-    Sidebar,
-    Inspector,
-    Section(usize),
-    OpenVolume(crate::udisks::VolumeId),
-    UnmountVolume(crate::udisks::VolumeId),
-    AddFavorite,
-    RemoveFavorite(PathBuf),
-    Actions,
     /// Rectangle de sélection sur la vue `slot` d'un onglet ; `done` au
     /// relâchement.
     Lasso {
@@ -539,20 +549,19 @@ pub enum Action {
     },
     /// Clic sur le fond d'une vue : la sélection se vide.
     BackgroundClick(u64),
-    /// Dépôt des éléments glissés dans un dossier.
-    DropOn(PathBuf),
-    /// Dépôt sur le fond d'un panneau : dans son dossier.
-    DropOnPane(usize),
-    /// Dépôt sur la corbeille.
-    DropTrash,
-    /// Dossier survolé pendant un glissé, puis quitté.
-    DropHover(PathBuf),
-    DropLeave(PathBuf),
     /// Clic droit sur le fond d'un panneau : menu contextuel du dossier.
     BackgroundMenu(usize),
-    AdminPassword(crate::backend::Password),
-    SubmitAdmin,
-    Settings,
+}
+
+/// Habillage de la fenêtre : barre latérale, inspecteur, mode Disposition, favoris.
+#[derive(Debug, Clone)]
+pub enum ShellAction {
+    Sidebar,
+    Inspector,
+    Section(usize),
+    AddFavorite,
+    RemoveFavorite(PathBuf),
+    Actions,
     /// Entrer dans le mode Disposition, ou en sortir (MLG-563).
     Arrange(bool),
     /// Appui sur un bloc ou une section en mode Disposition.
@@ -564,6 +573,11 @@ pub enum Action {
     ArrangeDrop(crate::layout::Spot),
     /// Disposition d'origine.
     ArrangeReset,
+}
+
+/// Extensions, recherche indexée et sauvegardes.
+#[derive(Debug, Clone)]
+pub enum ServiceAction {
     Plugins,
     IndexEnabled(bool),
     BackupEnabled(bool),
@@ -574,6 +588,11 @@ pub enum Action {
     RestoreBackupVersion,
     RemoveFromBackup(PathBuf),
     SearchBackend(crate::plugins::SearchBackend),
+}
+
+/// Connexions réseau.
+#[derive(Debug, Clone)]
+pub enum NetAction {
     NetworkEnabled(crate::plugins::Protocol, bool),
     Connect(crate::plugins::Protocol),
     OpenSavedConnection(String),
@@ -587,6 +606,12 @@ pub enum Action {
     ConnectShare(String),
     Disconnect(String),
     CancelConnection,
+}
+
+/// Dialogues : réglages, visite, palette, propriétés, formulaires, Échap.
+#[derive(Debug, Clone)]
+pub enum PanelAction {
+    Settings,
     Tour,
     TourNext,
     TourBack,
@@ -596,12 +621,26 @@ pub enum Action {
     PaletteInput(String),
     PaletteSubmit,
     Properties,
+    Form(TextCommand),
+    FormInput(String),
+    SubmitForm,
+    Dismiss,
+}
+
+/// Étiquettes.
+#[derive(Debug, Clone)]
+pub enum TagAction {
     Tags,
     TagInput(String),
     SaveTag,
     ToggleTag(String),
     RemoveTag(String),
     RenameTag(String),
+}
+
+/// Réglages d'apparence et de comportement.
+#[derive(Debug, Clone)]
+pub enum PrefAction {
     Appearance(crate::config::Appearance),
     DefaultMode(Mode),
     Keymap(crate::keymap::Keymap),
@@ -610,13 +649,34 @@ pub enum Action {
     SidebarWidth(f32),
     InspectorWidth(f32),
     RestoreSession(bool),
-    /// Lire ou mettre en pause le son ou la vidéo de l'aperçu.
-    Play,
     PreviewHex(bool),
-    Form(TextCommand),
-    FormInput(String),
-    SubmitForm,
-    Dismiss,
+}
+
+/// Opérations sur les fichiers : dépôts, presse-papiers, corbeille, archives, reprise en administrateur.
+#[derive(Debug, Clone)]
+pub enum FileAction {
+    /// Ouvrir la sélection avec cette application (identifiant `.desktop`,
+    /// MLG-564).
+    OpenWith(String),
+    /// La liste complète des applications.
+    OpenWithDialog,
+    OpenWithFilter(String),
+    OpenWithAlways(bool),
+    /// Format choisi sous le nom de l'archive.
+    ArchiveFormat(&'static str),
+    /// Extraire les archives choisies dans leur dossier.
+    Extract,
+    /// Dépôt des éléments glissés dans un dossier.
+    DropOn(PathBuf),
+    /// Dépôt sur le fond d'un panneau : dans son dossier.
+    DropOnPane(usize),
+    /// Dépôt sur la corbeille.
+    DropTrash,
+    /// Dossier survolé pendant un glissé, puis quitté.
+    DropHover(PathBuf),
+    DropLeave(PathBuf),
+    AdminPassword(crate::backend::Password),
+    SubmitAdmin,
     Copy(bool),
     Paste,
     Duplicate,
@@ -633,6 +693,13 @@ pub enum Action {
     Transfer(crate::operations::Collision),
     Undo,
     CancelJob,
+}
+
+/// Aperçu et Coup d'œil.
+#[derive(Debug, Clone)]
+pub enum PeekAction {
+    /// Lire ou mettre en pause le son ou la vidéo de l'aperçu.
+    Play,
     QuickLook,
     Zoom(f32),
     /// Recalcule l'occupation du dossier choisi.

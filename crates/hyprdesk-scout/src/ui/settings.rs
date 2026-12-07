@@ -11,7 +11,7 @@ impl<'a> Ui<'a> {
         for appearance in [Appearance::Hyprdesk, Appearance::Dark, Appearance::Light] {
             appearances = appearances.push(self.button(
                 self.body(self.lang.appearance(appearance)),
-                Some(Action::Appearance(appearance)),
+                Some(Action::Pref(PrefAction::Appearance(appearance))),
                 settings.appearance == appearance,
             ));
         }
@@ -19,7 +19,7 @@ impl<'a> Ui<'a> {
         for mode in Mode::ALL {
             modes = modes.push(self.button(
                 self.body(self.lang.mode(mode)),
-                Some(Action::DefaultMode(mode)),
+                Some(Action::Pref(PrefAction::DefaultMode(mode))),
                 settings.default_mode == mode,
             ));
         }
@@ -29,7 +29,7 @@ impl<'a> Ui<'a> {
         for keymap in crate::keymap::Keymap::ALL {
             keymaps = keymaps.push(self.button(
                 self.body(keymap.name(self.lang)),
-                Some(Action::Keymap(keymap)),
+                Some(Action::Pref(PrefAction::Keymap(keymap))),
                 settings.keymap == keymap,
             ));
         }
@@ -82,7 +82,7 @@ impl<'a> Ui<'a> {
                     ]
                     .spacing(7)
                     .align_y(Alignment::Center),
-                    Some(Action::Arrange(true)),
+                    Some(Action::Shell(ShellAction::Arrange(true))),
                     true
                 ),
                 self.button(
@@ -91,50 +91,41 @@ impl<'a> Ui<'a> {
                     } else {
                         self.design.muted
                     }),
-                    custom.then_some(Action::ArrangeReset),
+                    custom.then_some(Action::Shell(ShellAction::ArrangeReset)),
                     false
                 ),
             ]
             .spacing(7),
             self.rule(),
-            setting(
-                "Icon size",
-                32. ..=128.,
-                settings.icon_size,
-                Action::IconSize
-            ),
-            setting(
-                "Text size",
-                12. ..=22.,
-                settings.text_size,
-                Action::TextSize
-            ),
-            setting(
-                "Sidebar width",
-                140. ..=420.,
-                settings.sidebar_width,
-                Action::SidebarWidth
-            ),
+            setting("Icon size", 32. ..=128., settings.icon_size, |v| {
+                Action::Pref(PrefAction::IconSize(v))
+            }),
+            setting("Text size", 12. ..=22., settings.text_size, |v| {
+                Action::Pref(PrefAction::TextSize(v))
+            }),
+            setting("Sidebar width", 140. ..=420., settings.sidebar_width, |v| {
+                Action::Pref(PrefAction::SidebarWidth(v))
+            }),
             setting(
                 "Inspector width",
                 180. ..=440.,
                 settings.inspector_width,
-                Action::InspectorWidth
+                |v| Action::Pref(PrefAction::InspectorWidth(v))
             ),
             self.rule(),
             self.rule(),
             row![
-                self.control("Plugins", Action::Plugins),
-                self.control("Guided tour", Action::Tour)
+                self.control("Plugins", Action::Service(ServiceAction::Plugins)),
+                self.control("Guided tour", Action::Panel(PanelAction::Tour))
             ]
             .spacing(7),
             toggler(settings.restore_session)
                 .label(self.tr_label("Restore session"))
-                .on_toggle(move |value| self.act(Action::RestoreSession(value)))
+                .on_toggle(move |value| self.act(Action::Pref(PrefAction::RestoreSession(value))))
                 .text_size(self.size()),
             toggler(settings.preview_hex)
                 .label(self.tr_label("Show unknown binary files in hexadecimal"))
-                .on_toggle(move |value| self.act(Action::PreviewHex(value)))
+                .on_toggle(move |value| self.act(Action::Pref(PrefAction::PreviewHex(value))))
                 .text_size(self.size()),
         ]
         .spacing(12)

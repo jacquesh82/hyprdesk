@@ -49,8 +49,10 @@ impl<'a> Ui<'a> {
                 content = content.push(
                     text_input(self.tr_label("Search actions"), value)
                         .id(input_id(self.id, "palette"))
-                        .on_input(move |value| self.act(Action::PaletteInput(value)))
-                        .on_submit(self.act(Action::PaletteSubmit))
+                        .on_input(move |value| {
+                            self.act(Action::Panel(PanelAction::PaletteInput(value)))
+                        })
+                        .on_submit(self.act(Action::Panel(PanelAction::PaletteSubmit)))
                         .padding(8)
                         .size(self.size()),
                 );
@@ -80,8 +82,10 @@ impl<'a> Ui<'a> {
                 content = content.push(
                     text_input(self.tr_label("Name"), value)
                         .id(input_id(self.id, "form"))
-                        .on_input(move |value| self.act(Action::FormInput(value)))
-                        .on_submit(self.act(Action::SubmitForm))
+                        .on_input(move |value| {
+                            self.act(Action::Panel(PanelAction::FormInput(value)))
+                        })
+                        .on_submit(self.act(Action::Panel(PanelAction::SubmitForm)))
                         .padding(8)
                         .size(self.size()),
                 );
@@ -92,7 +96,7 @@ impl<'a> Ui<'a> {
                     for format in crate::archive::writable() {
                         formats = formats.push(self.button(
                             self.body(format),
-                            Some(Action::ArchiveFormat(format)),
+                            Some(Action::File(FileAction::ArchiveFormat(format))),
                             current == Some(format),
                         ));
                     }
@@ -101,14 +105,14 @@ impl<'a> Ui<'a> {
                 content = content.push(
                     row![
                         Space::new().width(Fill),
-                        self.control("Cancel", Action::Dismiss),
+                        self.control("Cancel", Action::Panel(PanelAction::Dismiss)),
                         self.button(
                             self.body(self.tr_label(if matches!(command, TextCommand::Compress) {
                                 "Compress"
                             } else {
                                 "Save"
                             })),
-                            valid.then_some(Action::SubmitForm),
+                            valid.then_some(Action::Panel(PanelAction::SubmitForm)),
                             true
                         ),
                     ]
@@ -132,7 +136,9 @@ impl<'a> Ui<'a> {
                 content = content.push(self.caption(what)).push(
                     text_input(self.tr_label("Search applications"), filter)
                         .id(input_id(self.id, "open-with"))
-                        .on_input(move |value| self.act(Action::OpenWithFilter(value)))
+                        .on_input(move |value| {
+                            self.act(Action::File(FileAction::OpenWithFilter(value)))
+                        })
                         .padding(8)
                         .size(self.size()),
                 );
@@ -162,8 +168,12 @@ impl<'a> Ui<'a> {
                     if default {
                         label = label.push(self.caption(self.tr_label("Default")));
                     }
-                    self.button(label, Some(Action::OpenWith(app.id.clone())), false)
-                        .width(Fill)
+                    self.button(
+                        label,
+                        Some(Action::File(FileAction::OpenWith(app.id.clone()))),
+                        false,
+                    )
+                    .width(Fill)
                 };
                 if !recommended.is_empty() {
                     content = content.push(self.caption(self.tr_label("Recommended applications")));
@@ -189,7 +199,9 @@ impl<'a> Ui<'a> {
                     content = content.push(self.rule()).push(
                         toggler(*always)
                             .label(self.tr_label("Always use for this file type"))
-                            .on_toggle(move |value| self.act(Action::OpenWithAlways(value)))
+                            .on_toggle(move |value| {
+                                self.act(Action::File(FileAction::OpenWithAlways(value)))
+                            })
                             .text_size(self.size()),
                     );
                 }
@@ -212,11 +224,17 @@ impl<'a> Ui<'a> {
                     .push(self.caption(self.tr_label("If a name already exists")))
                     .push(
                         row![
-                            self.control("Stop on conflict", Action::Transfer(Collision::Stop)),
-                            self.control("Skip conflicts", Action::Transfer(Collision::Skip)),
+                            self.control(
+                                "Stop on conflict",
+                                Action::File(FileAction::Transfer(Collision::Stop))
+                            ),
+                            self.control(
+                                "Skip conflicts",
+                                Action::File(FileAction::Transfer(Collision::Skip))
+                            ),
                             self.button(
                                 self.body(self.tr_label("Keep both")),
-                                Some(Action::Transfer(Collision::KeepBoth)),
+                                Some(Action::File(FileAction::Transfer(Collision::KeepBoth))),
                                 true
                             ),
                         ]
@@ -260,10 +278,10 @@ impl<'a> Ui<'a> {
                     .push(
                         row![
                             Space::new().width(Fill),
-                            self.control("Cancel", Action::Dismiss),
+                            self.control("Cancel", Action::Panel(PanelAction::Dismiss)),
                             self.button(
                                 self.body(self.tr_label(action)).color(self.design.danger),
-                                Some(Action::ConfirmPurge),
+                                Some(Action::File(FileAction::ConfirmPurge)),
                                 true
                             ),
                         ]
@@ -282,7 +300,7 @@ impl<'a> Ui<'a> {
                             let selected = common.contains(&tag.id);
                             let color = tag_color(&tag.color, self.design.accent);
                             let action = (!tab.slot().selected.is_empty())
-                                .then(|| Action::ToggleTag(tag.id.clone()));
+                                .then(|| Action::Tag(TagAction::ToggleTag(tag.id.clone())));
                             let control = self
                                 .button(
                                     row![
@@ -300,10 +318,13 @@ impl<'a> Ui<'a> {
                             content = content.push(
                                 row![
                                     control,
-                                    self.control("Rename", Action::RenameTag(tag.id.clone())),
+                                    self.control(
+                                        "Rename",
+                                        Action::Tag(TagAction::RenameTag(tag.id.clone()))
+                                    ),
                                     self.glyph(
                                         "close",
-                                        Some(Action::RemoveTag(tag.id.clone())),
+                                        Some(Action::Tag(TagAction::RemoveTag(tag.id.clone()))),
                                         "Remove tag",
                                         false
                                     ),
@@ -316,8 +337,10 @@ impl<'a> Ui<'a> {
                         row![
                             text_input(self.tr_label("Tag name"), value)
                                 .id(input_id(self.id, "tag"))
-                                .on_input(move |value| self.act(Action::TagInput(value)))
-                                .on_submit(self.act(Action::SaveTag))
+                                .on_input(
+                                    move |value| self.act(Action::Tag(TagAction::TagInput(value)))
+                                )
+                                .on_submit(self.act(Action::Tag(TagAction::SaveTag)))
                                 .padding(8)
                                 .size(self.size()),
                             self.control(
@@ -326,7 +349,7 @@ impl<'a> Ui<'a> {
                                 } else {
                                     "Create tag"
                                 },
-                                Action::SaveTag
+                                Action::Tag(TagAction::SaveTag)
                             ),
                         ]
                         .spacing(6)
@@ -352,7 +375,7 @@ impl<'a> Ui<'a> {
             self.glyph(
                 "close",
                 (!matches!(dialog, Dialog::TimeMachine(timeline) if timeline.busy == Some(crate::backup::Work::Restore)))
-                    .then_some(Action::Dismiss),
+                    .then_some(Action::Panel(PanelAction::Dismiss)),
                 "Close",
                 false,
             ),
@@ -398,11 +421,11 @@ impl<'a> Ui<'a> {
             text_input(self.tr_label("Password"), admin.password.get())
                 .id(input_id(self.id, "admin"))
                 .on_input_maybe((!admin.busy).then_some(move |password| {
-                    self.act(Action::AdminPassword(crate::backend::Password::new(
-                        password,
+                    self.act(Action::File(FileAction::AdminPassword(
+                        crate::backend::Password::new(password),
                     )))
                 }))
-                .on_submit(self.act(Action::SubmitAdmin))
+                .on_submit(self.act(Action::File(FileAction::SubmitAdmin)))
                 .secure(true)
                 .padding(8)
                 .size(self.size())
@@ -423,11 +446,11 @@ impl<'a> Ui<'a> {
             .push(
                 row![
                     Space::new().width(Fill),
-                    self.control("Cancel", Action::Dismiss),
+                    self.control("Cancel", Action::Panel(PanelAction::Dismiss)),
                     self.button(
                         self.body(self.tr_label(confirm)),
                         (!admin.busy && !admin.password.get().is_empty())
-                            .then_some(Action::SubmitAdmin),
+                            .then_some(Action::File(FileAction::SubmitAdmin)),
                         true
                     ),
                 ]
@@ -514,7 +537,7 @@ impl<'a> Ui<'a> {
             );
         }
         if self.app.jobs.iter().any(|job| job.outcome.is_none()) {
-            jobs = jobs.push(self.control("Cancel", Action::CancelJob));
+            jobs = jobs.push(self.control("Cancel", Action::File(FileAction::CancelJob)));
         }
         jobs.into()
     }
@@ -573,6 +596,9 @@ impl<'a> Ui<'a> {
         ]
         .spacing(7)
         .align_y(Alignment::Center);
-        Some(self.button(content, Some(Action::Jobs), false).into())
+        Some(
+            self.button(content, Some(Action::Panel(PanelAction::Jobs)), false)
+                .into(),
+        )
     }
 }

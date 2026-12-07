@@ -28,6 +28,18 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
+mod files;
+mod nav;
+mod net;
+mod panel;
+mod peek;
+mod pick;
+mod prefs;
+mod service;
+mod shell;
+mod tabs;
+mod tags;
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Act(window::Id, Action),
@@ -1662,14 +1674,15 @@ impl App {
             Request::Restore | Request::Settings | Request::Plugins
         ) && let Some(id) = self.request_window()
         {
-            let panel =
-                match request {
-                    Request::Settings => self
-                        .with_browser(id, |app, browser| app.action(id, browser, Action::Settings)),
-                    Request::Plugins => self
-                        .with_browser(id, |app, browser| app.action(id, browser, Action::Plugins)),
-                    _ => Task::none(),
-                };
+            let panel = match request {
+                Request::Settings => self.with_browser(id, |app, browser| {
+                    app.action(id, browser, Action::Panel(PanelAction::Settings))
+                }),
+                Request::Plugins => self.with_browser(id, |app, browser| {
+                    app.action(id, browser, Action::Service(ServiceAction::Plugins))
+                }),
+                _ => Task::none(),
+            };
             return Task::batch([panel, window::gain_focus(id)]);
         }
         let (place, dialog) = match request {
@@ -2192,1386 +2205,23 @@ impl App {
         }
         // Un menu contextuel se ferme dès qu'on y choisit quelque chose.
         if matches!(browser.dialog, Some(Dialog::Context { .. }))
-            && !matches!(action, Action::Dismiss)
+            && !matches!(action, Action::Panel(PanelAction::Dismiss))
         {
             browser.dialog = None;
         }
         match action {
-            Action::Navigate(route) => return self.navigate(id, browser, route.into(), true),
-            Action::Back | Action::Forward => {
-                let tab = browser.tab_mut();
-                let reverse = matches!(action, Action::Back);
-                let next = if reverse {
-                    tab.back.pop()
-                } else {
-                    tab.forward.pop()
-                };
-                if let Some(place) = next {
-                    let old = tab.place().clone();
-                    if reverse {
-                        tab.forward.push(old);
-                    } else {
-                        tab.back.push(old);
-                    }
-                    return self.navigate(id, browser, place, false);
-                }
-            }
-            Action::Parent => {
-                let next = match browser.tab().place() {
-                    Place::Local(path) => {
-                        path.parent().map(|path| Place::Local(path.to_path_buf()))
-                    }
-                    Place::Search { root, .. } => Some(Place::Local(root.clone())),
-                    Place::Trash => Some(Place::Local(self.roots.home.clone())),
-                };
-                if let Some(place) = next {
-                    return self.navigate(id, browser, place, true);
-                }
-            }
-            Action::Reload => {
-                self.volumes = fs::mounts();
-                return self.refresh(id, browser);
-            }
-            action @ (Action::OpenVolume(_) | Action::UnmountVolume(_)) => {
-                let (volume, mount) = match action {
-                    Action::OpenVolume(volume) => (volume, true),
-                    Action::UnmountVolume(volume) => (volume, false),
-                    _ => unreachable!(),
-                };
-                if !self.volume_jobs.insert(volume.clone()) {
-                    return Task::none();
-                }
-                browser.status = Some(
-                    self.lang
-                        .get(if mount {
-                            "Opening volume…"
-                        } else {
-                            "Unmounting volume…"
-                        })
-                        .into(),
-                );
-                let missing = self
-                    .lang
-                    .get("This volume is no longer available")
-                    .to_owned();
-                let timeout = self.lang.get("The volume operation timed out").to_owned();
-                let target = volume.clone();
-                return Task::perform(
-                    udisks::change(volume, mount, missing, timeout),
-                    move |result| Message::VolumeReady(id, target.clone(), result),
-                );
-            }
-            Action::Hidden => {
-                self.settings.show_hidden = !self.settings.show_hidden;
-                return Task::batch([self.refresh(id, browser), self.save_settings(id)]);
-            }
-            Action::NewTab => {
-                return self.push_tab(
-                    id,
-                    browser,
-                    Place::Local(self.roots.home.clone()),
-                    self.settings.default_mode,
-                );
-            }
-            Action::NewWindow => {
-                let tab = self.new_tab(browser.tab().place().clone(), browser.tab().mode);
-                return self.new_browser(vec![tab], 0);
-            }
-            Action::Tab(index) => return self.switch_tab(id, browser, index),
-            Action::TabMenu(index) => {
-                browser.dialog = Some(Dialog::Context {
-                    at: browser.pointer,
-                    menu: Menu::Tab(index),
-                });
-                return self.switch_tab(id, browser, index);
-            }
-            Action::CloseTab(index) => return self.remove_tab(id, browser, index),
-            Action::ReopenTab => {
-                if let Some((place, mode)) = browser.pane_mut().closed.pop() {
-                    return self.push_tab(id, browser, place, mode);
-                }
-            }
-            Action::DuplicateTab => {
-                browser.dialog = None;
-                return self.push_tab(
-                    id,
-                    browser,
-                    browser.tab().place().clone(),
-                    browser.tab().mode,
-                );
-            }
-            Action::DetachTab => {
-                browser.dialog = None;
-                let index = browser.pane().active;
-                if browser.pane().tabs.len() < 2 {
-                    return Task::none();
-                }
-                let tab = browser.pane_mut().tabs.remove(index);
-                let active = index.min(browser.pane().tabs.len() - 1);
-                return Task::batch([
-                    self.new_browser(vec![tab], 0),
-                    self.switch_tab(id, browser, active),
-                ]);
-            }
-            Action::Pane(index) => {
-                if index < browser.panes.len() {
-                    browser.active = index;
-                    return self.switch_tab(id, browser, browser.pane().active);
-                }
-            }
-            Action::Mode(mode) => {
-                browser.dialog = None;
-                let tab = browser.tab_mut();
-                if tab.mode == mode {
-                    return Task::none();
-                }
-                if tab.slots.len() > 1 {
-                    let last = tab.slots.pop().unwrap();
-                    tab.slots.clear();
-                    tab.slots.push(last);
-                    tab.active = 0;
-                }
-                tab.mode = mode;
-                tab.slot_mut().scroll.offset = 0.;
-                if mode == Mode::Gallery && tab.slot().selected.is_empty() {
-                    tab.slot_mut().select(0, false, false);
-                }
-                tab.clear_previews();
-                return self.activate(id, browser);
-            }
-            Action::Split => {
-                browser.dialog = None;
-                if browser.panes.len() == 2 {
-                    browser.panes.remove(1 - browser.active);
-                    browser.active = 0;
-                } else {
-                    let tab = self.new_tab(
-                        Place::Local(browser.primary_path(&self.roots.home)),
-                        browser.tab().mode,
-                    );
-                    browser.panes.push(Pane::new(vec![tab], 0));
-                    let second = browser.panes[1].tab_mut();
-                    return self.load(id, second, 0);
-                }
-            }
-            Action::Sort(sort) => {
-                let tab = browser.tab_mut();
-                if tab.sort == sort {
-                    tab.descending = !tab.descending;
-                } else {
-                    tab.sort = sort;
-                    tab.descending = false;
-                }
-                browser.dialog = None;
-                return self.refresh(id, browser);
-            }
-            Action::SelectAll => {
-                let slot = browser.tab_mut().slot_mut();
-                slot.selected = slot.entries.iter().map(|item| item.path.clone()).collect();
-                slot.cursor = (!slot.entries.is_empty()).then_some(0);
-                return self.update_preview(id, browser, false);
-            }
-            Action::ClearSelection => {
-                let slot = browser.tab_mut().slot_mut();
-                slot.selected.clear();
-                slot.cursor = None;
-                slot.anchor = None;
-                return self.update_preview(id, browser, false);
-            }
-            Action::Entry {
-                tab,
-                slot,
-                index,
-                path,
-                open,
-                menu,
-            } => {
-                if browser
-                    .find(tab)
-                    .and_then(|tab| tab.slots.get(slot))
-                    .and_then(|slot| slot.entries.get(index))
-                    .is_some_and(|entry| entry.path == path)
-                {
-                    return self.select_entry(id, browser, tab, slot, index, (open, menu));
-                }
-            }
-            Action::MoveCursor(delta, extend) => {
-                return self.move_cursor(id, browser, delta, extend);
-            }
-            Action::OpenSelected | Action::OpenSelectedTab | Action::OpenSelectedWindow => {
-                browser.dialog = None;
-                if let Some(entry) = browser.tab().slot().current().cloned() {
-                    let target = match action {
-                        Action::OpenSelectedTab => OpenTarget::Tab,
-                        Action::OpenSelectedWindow => OpenTarget::Window,
-                        _ => OpenTarget::Current,
-                    };
-                    return self.open_entry(id, browser, entry, target);
-                }
-            }
-            Action::EditPath => {
-                browser.dialog = None;
-                browser.path_input = Some(
-                    browser
-                        .primary_path(&self.roots.home)
-                        .to_string_lossy()
-                        .into_owned(),
-                );
-                browser.path_completions.clear();
-                browser.path_pick = None;
-                return focus_input(input_id(id, "path"));
-            }
-            Action::PathInput(value) => {
-                browser.path_input = Some(value.clone());
-                return self.path_completions(id, browser, value);
-            }
-            Action::PathComplete(index) => {
-                let Some(value) = browser.path_input.clone() else {
-                    return Task::none();
-                };
-                let Some(done) = crate::complete::tab(
-                    &value,
-                    &browser.path_completions,
-                    index.or(browser.path_pick),
-                ) else {
-                    return Task::none();
-                };
-                browser.path_input = Some(done.clone());
-                let field = input_id(id, "path");
-                return Task::batch([
-                    operation::focus(field.clone()).chain(operation::move_cursor_to_end(field)),
-                    self.path_completions(id, browser, done),
-                ]);
-            }
-            Action::PathPick(delta) => {
-                browser.path_pick =
-                    crate::complete::step(browser.path_pick, browser.path_completions.len(), delta);
-            }
-            Action::SubmitPath => {
-                // Une proposition choisie aux flèches : c'est elle qu'on ouvre.
-                if let (Some(input), Some(chosen)) = (
-                    browser.path_input.as_mut(),
-                    browser
-                        .path_pick
-                        .and_then(|i| browser.path_completions.get(i)),
-                ) {
-                    *input = chosen.clone();
-                }
-                browser.path_completions.clear();
-                browser.path_pick = None;
-                if let Some(value) = browser.path_input.take() {
-                    if let Some((scheme, _)) = value.trim().split_once("://")
-                        && let Some(protocol) =
-                            Protocol::ALL.into_iter().find(|p| p.matches(scheme))
-                    {
-                        if !self.settings.plugins.network.contains(&protocol) {
-                            let task = self.action(id, browser, Action::Plugins);
-                            browser.status = Some(
-                                self.lang
-                                    .get("Enable the corresponding network plugin first")
-                                    .into(),
-                            );
-                            return task;
-                        }
-                        let mut form = NetworkForm::new(protocol);
-                        form.address = value;
-                        browser.status = None;
-                        browser.dialog = Some(Dialog::Connect(form));
-                        return focus_input(input_id(id, "server"));
-                    }
-                    let path = parse_path(
-                        value.as_ref(),
-                        &browser.primary_path(&self.roots.home),
-                        &self.roots.home,
-                    );
-                    return Task::perform(
-                        async move {
-                            tokio::task::spawn_blocking(move || {
-                                fs::entry(path).map_err(|e| e.to_string())
-                            })
-                            .await
-                            .map_err(|e| e.to_string())?
-                        },
-                        move |result| Message::Opened(id, result, OpenTarget::Current),
-                    );
-                }
-            }
-            Action::FocusSearch => {
-                browser.dialog = None;
-                browser.show_search = true;
-                return focus_input(input_id(id, "search"));
-            }
-            Action::SearchInput(value) => browser.search_input = value,
-            Action::SubmitSearch => {
-                let root = browser.primary_path(&self.roots.home);
-                let place = self.search_place(root, &browser.search_input);
-                return self.navigate(id, browser, place, true);
-            }
-            Action::SaveSearch => {
-                if let Place::Search { query, .. } = browser.tab().place() {
-                    browser.dialog = Some(Dialog::Text {
-                        command: TextCommand::SaveSearch,
-                        value: query.clone(),
-                    });
-                    return focus_input(input_id(id, "form"));
-                }
-            }
-            Action::RemoveSearch(index) => {
-                if index < self.settings.smart.len() {
-                    self.settings.smart.remove(index);
-                    return self.save_settings(id);
-                }
-            }
-            Action::Sidebar => {
-                self.settings.sidebar = !self.settings.sidebar;
-                return self.save_settings(id);
-            }
-            Action::Inspector => {
-                browser.dialog = None;
-                self.settings.inspector = !self.settings.inspector;
-                return Task::batch([
-                    self.save_settings(id),
-                    self.update_preview(id, browser, false),
-                ]);
-            }
-            Action::Arrange(on) => {
-                browser.dialog = None;
-                browser.drag = None;
-                browser.arrange = on.then(crate::layout::Arrange::default);
-            }
-            Action::ArrangeGrab(piece) => {
-                if let Some(arrange) = &mut browser.arrange {
-                    arrange.grab = Some(crate::layout::Grab {
-                        piece,
-                        origin: browser.press,
-                        at: browser.press,
-                        active: false,
-                        target: None,
-                    });
-                }
-            }
-            Action::ArrangeHover(spot) => {
-                if let Some(grab) = browser
-                    .arrange
-                    .as_mut()
-                    .and_then(|arrange| arrange.grab.as_mut())
-                    .filter(|grab| grab.piece.accepts(spot))
-                {
-                    grab.target = Some(spot);
-                }
-            }
-            Action::ArrangeLeave(spot) => {
-                if let Some(grab) = browser
-                    .arrange
-                    .as_mut()
-                    .and_then(|arrange| arrange.grab.as_mut())
-                    .filter(|grab| grab.target == Some(spot))
-                {
-                    grab.target = None;
-                }
-            }
-            Action::ArrangeDrop(spot) => {
-                let Some(grab) = browser
-                    .arrange
-                    .as_mut()
-                    .and_then(|arrange| arrange.grab.take())
-                else {
-                    return Task::none();
-                };
-                if grab.active && self.settings.layout.place(grab.piece, spot) {
-                    return self.save_settings(id);
-                }
-            }
-            Action::ArrangeReset => {
-                if self.settings.layout != crate::layout::Layout::default() {
-                    self.settings.layout = crate::layout::Layout::default();
-                    return self.save_settings(id);
-                }
-            }
-            Action::Section(index) => {
-                if let Some(section) = browser.sidebar_sections.get_mut(index) {
-                    *section = !*section;
-                }
-            }
-            Action::AddFavorite => {
-                browser.dialog = None;
-                let location = browser
-                    .tab()
-                    .slot()
-                    .current()
-                    .filter(|entry| entry.is_dir() && entry.trash.is_none())
-                    .map(|entry| entry.path.clone())
-                    .or_else(|| browser.tab().place().root().map(Path::to_path_buf));
-                if let Some(location) = location {
-                    let path = encode_path(&location);
-                    if !self.settings.favorites.contains(&path) {
-                        self.settings.favorites.push(path);
-                        return self.save_settings(id);
-                    }
-                }
-            }
-            Action::RemoveFavorite(path) => {
-                self.settings
-                    .favorites
-                    .retain(|favorite| *favorite != encode_path(&path));
-                return self.save_settings(id);
-            }
-            Action::Actions => browser.dialog = Some(Dialog::Actions),
-            Action::DropHover(path) => {
-                if let Some(drag) = &mut browser.drag {
-                    drag.target = Some(path);
-                }
-            }
-            Action::DropLeave(path) => {
-                if let Some(drag) = &mut browser.drag
-                    && drag.target.as_ref() == Some(&path)
-                {
-                    drag.target = None;
-                }
-            }
-            Action::DropOn(destination) => {
-                if let Some(drag) = take_drag(browser) {
-                    return self.drop_into(browser, drag.paths, destination, keys_of(browser));
-                }
-            }
-            Action::DropOnPane(pane) => {
-                if let Some(Place::Local(destination)) = browser
-                    .panes
-                    .get(pane)
-                    .map(|pane| pane.tab().place().clone())
-                    && let Some(drag) = take_drag(browser)
-                {
-                    return self.drop_into(browser, drag.paths, destination, keys_of(browser));
-                }
-            }
-            Action::DropTrash => {
-                if let Some(drag) = take_drag(browser) {
-                    return self.enqueue(Operation::Trash(drag.paths));
-                }
-            }
-            Action::BackgroundClick(tab) => {
-                if let Some(pane) = browser.panes.iter().position(|pane| pane.tab().id == tab) {
-                    browser.active = pane;
-                }
-                return self.action(id, browser, Action::ClearSelection);
-            }
-            Action::Lasso {
-                tab,
-                slot,
-                area,
-                done,
-            } => {
-                let Some(pane) = browser.panes.iter().position(|pane| pane.tab().id == tab) else {
-                    return Task::none();
-                };
-                browser.active = pane;
-                let add = browser.modifiers.control() || browser.modifiers.shift();
-                let text_size = self.design.typography.body_size;
-                let icon_size = self.settings.icon_size;
-                let tab = browser.tab_mut();
-                let layout = if tab.mode == Mode::Icons {
-                    Layout::Grid {
-                        icon_size,
-                        text_size,
-                    }
-                } else {
-                    Layout::List { text_size }
-                };
-                let Some(view) = tab.slots.get_mut(slot) else {
-                    return Task::none();
-                };
-                let base = view
-                    .lasso_base
-                    .get_or_insert_with(|| {
-                        if add {
-                            view.selected.clone()
-                        } else {
-                            HashSet::new()
-                        }
-                    })
-                    .clone();
-                let hits = lasso_hits(layout, view.entries.len(), view.scroll.width, area);
-                view.selected = hyprdesk_files::selection::lasso(
-                    Some(&base),
-                    hits.iter().map(|index| view.entries[*index].path.clone()),
-                );
-                view.cursor = hits.last().copied();
-                view.anchor = hits.first().copied();
-                tab.active = slot;
-                if !done {
-                    return Task::none();
-                }
-                tab.slots[slot].lasso_base = None;
-                return self.update_preview(id, browser, false);
-            }
-            Action::BackgroundMenu(pane) => {
-                if pane < browser.panes.len() {
-                    browser.active = pane;
-                }
-                let task = self.action(id, browser, Action::ClearSelection);
-                browser.dialog = Some(Dialog::Context {
-                    at: browser.pointer,
-                    menu: Menu::Folder,
-                });
-                return task;
-            }
-            Action::AdminPassword(password) => {
-                if let Some(Dialog::Admin(admin)) = &mut browser.dialog
-                    && !admin.busy
-                {
-                    admin.password = password;
-                }
-            }
-            Action::SubmitAdmin => {
-                let Some(Dialog::Admin(admin)) = &mut browser.dialog else {
-                    return Task::none();
-                };
-                if admin.busy || admin.password.get().is_empty() {
-                    return Task::none();
-                }
-                admin.busy = true;
-                admin.error = None;
-                let operation = admin.retry.operation.clone();
-                let password = std::mem::take(&mut admin.password);
-                let job = self.id();
-                let cancel = Cancel::default();
-                self.jobs.push_back(Job {
-                    id: job,
-                    total: operation.len(),
-                    progress: operations::Progress::default(),
-                    cancel: cancel.clone(),
-                    outcome: None,
-                    operation: operation.operation(),
-                    privileged: true,
-                });
-                return Task::stream(crate::admin::run(operation, password, cancel))
-                    .map(move |event| Message::Admin(id, job, event));
-            }
-            Action::Settings => browser.dialog = Some(Dialog::Settings),
-            Action::Plugins => {
-                self.network_ready = Protocol::ALL
-                    .into_iter()
-                    .filter(|protocol| network::available(*protocol))
-                    .collect();
-                browser.status = None;
-                browser.dialog = Some(Dialog::Plugins);
-            }
-            Action::IndexEnabled(enabled) => {
-                self.settings.plugins.index = enabled;
-                return Task::batch([self.save_settings(id), self.refresh(id, browser)]);
-            }
-            Action::BackupEnabled(enabled) => {
-                self.settings.plugins.backup = enabled;
-                return self.save_settings(id);
-            }
-            Action::OpenBackup => {
-                return self.backup_selection(id, browser, crate::backup::Request::List);
-            }
-            Action::AddToBackup => {
-                let sources = selected_paths(browser);
-                if !sources.is_empty() {
-                    return self.backup_selection(
-                        id,
-                        browser,
-                        crate::backup::Request::Add(sources),
-                    );
-                }
-            }
-            Action::TimeMachine => {
-                let paths = selected_paths(browser);
-                if self.settings.plugins.backup && self.backup_available && !paths.is_empty() {
-                    let request = self.id();
-                    browser.dialog = Some(Dialog::TimeMachine(backup::Timeline::new(
-                        request,
-                        paths.clone(),
-                    )));
-                    return Task::perform(backup::history(paths), move |result| {
-                        Message::BackupHistory(id, request, result)
-                    });
-                }
-            }
-            Action::ChooseBackupDate(index) => {
-                if let Some(Dialog::TimeMachine(timeline)) = &mut browser.dialog
-                    && timeline.busy.is_none()
-                    && let Some(version) = timeline.versions.get(index)
-                {
-                    let request = self.id();
-                    timeline.request = request;
-                    timeline.selected = Some(index);
-                    timeline.found = None;
-                    timeline.error = None;
-                    timeline.results = None;
-                    timeline.busy = Some(Work::Check);
-                    return Task::perform(
-                        backup::check(version.id.clone(), timeline.paths.clone()),
-                        move |result| Message::BackupChecked(id, request, result),
-                    );
-                }
-            }
-            Action::RestoreBackupVersion => {
-                if let Some(Dialog::TimeMachine(timeline)) = &mut browser.dialog
-                    && timeline.can_restore()
-                    && let Some(index) = timeline.selected
-                    && let Some(paths) = &timeline.found
-                {
-                    let request = self.id();
-                    timeline.request = request;
-                    timeline.error = None;
-                    timeline.busy = Some(Work::Restore);
-                    return Task::perform(
-                        backup::restore(timeline.versions[index].id.clone(), paths.clone()),
-                        move |result| Message::BackupRestored(id, request, result),
-                    );
-                }
-            }
-            Action::RemoveFromBackup(path) => {
-                return self.backup_selection(id, browser, crate::backup::Request::Remove(path));
-            }
-            Action::SearchBackend(backend) => {
-                self.settings.plugins.search = backend;
-                browser.search_input = search_input(browser.tab().place(), backend);
-                return self.save_settings(id);
-            }
-            Action::NetworkEnabled(protocol, enabled) => {
-                self.settings
-                    .plugins
-                    .network
-                    .retain(|plugin| *plugin != protocol);
-                if enabled {
-                    self.settings.plugins.network.push(protocol);
-                }
-                return self.save_settings(id);
-            }
-            Action::Connect(protocol) => {
-                if self.settings.plugins.network.contains(&protocol) {
-                    browser.status = None;
-                    browser.dialog = Some(Dialog::Connect(NetworkForm::new(protocol)));
-                    return focus_input(input_id(id, "server"));
-                }
-            }
-            Action::OpenSavedConnection(uri) => {
-                if self.network_busy() {
-                    return Task::none();
-                }
-                let plugins = &self.settings.plugins;
-                let Some(profile) = plugins.connections.iter().find(|saved| saved.uri == uri)
-                else {
-                    return Task::none();
-                };
-                if !plugins.network.contains(&profile.protocol) {
-                    browser.status = Some(
-                        self.lang
-                            .get("Enable the corresponding network plugin first")
-                            .into(),
-                    );
-                    return Task::none();
-                }
-                if let Some(path) = self
-                    .mounts
-                    .iter()
-                    .find(|mount| mount.server.uri == uri)
-                    .and_then(|mount| mount.path.clone())
-                {
-                    browser.dialog = None;
-                    return self.navigate(id, browser, Place::Local(path), true);
-                }
-                browser.dialog = Some(Dialog::Connect(NetworkForm::saved(profile.clone())));
-                return self.action(id, browser, Action::SubmitConnection);
-            }
-            Action::ForgetConnection(uri) => {
-                if self.network_busy() {
-                    return Task::none();
-                }
-                let connections = &mut self.settings.plugins.connections;
-                if connections
-                    .iter()
-                    .any(|saved| saved.uri == uri && saved.password_saved)
-                {
-                    browser.status = None;
-                    let message = self.lang.get("The saved password could not be removed. Unlock the keyring and try again.").to_owned();
-                    return self.network_task(id, async move {
-                        crate::keyring::forget(&uri).await.map_err(|()| message)?;
-                        Ok(NetworkChange::Forgotten(uri))
-                    });
-                }
-                connections.retain(|saved| saved.uri != uri);
-                return self.save_settings(id);
-            }
-            Action::RememberConnection(remember) => {
-                if let Some(Dialog::Connect(form)) = &mut browser.dialog {
-                    form.remember = remember;
-                }
-            }
-            Action::ConnectAddress(value) => {
-                if let Some(Dialog::Connect(form)) = &mut browser.dialog {
-                    form.address = value;
-                    form.shares = None;
-                    form.use_keyring = false;
-                    browser.status = None;
-                }
-            }
-            Action::ConnectPassword(value) => {
-                if let Some(Dialog::Connect(form)) = &mut browser.dialog {
-                    form.credentials.password = value;
-                    form.shares = None;
-                }
-            }
-            Action::ConnectDomain(value) => {
-                if let Some(Dialog::Connect(form)) = &mut browser.dialog {
-                    form.credentials.domain = value;
-                    form.shares = None;
-                }
-            }
-            Action::ConnectGuest(value) => {
-                if let Some(Dialog::Connect(form)) = &mut browser.dialog {
-                    form.credentials.anonymous = value;
-                    form.shares = None;
-                    if value {
-                        form.credentials.password = Default::default();
-                    }
-                }
-            }
-            action @ (Action::SubmitConnection | Action::ConnectShare(_)) => {
-                let Some(Dialog::Connect(form)) = &mut browser.dialog else {
-                    return Task::none();
-                };
-                if self.network_job.is_some()
-                    || !self.settings.plugins.network.contains(&form.protocol)
-                {
-                    return Task::none();
-                }
-                if let Action::ConnectShare(share) = action {
-                    let Some(uri) = form
-                        .shares
-                        .as_ref()
-                        .filter(|shares| shares.contains(&share))
-                        .and_then(|_| network::Server::parse(form.protocol, &form.address).ok())
-                        .and_then(|server| server.smb_share_uri(&share))
-                    else {
-                        return Task::none();
-                    };
-                    form.address = uri;
-                    form.shares = None;
-                }
-                match network::Server::parse(form.protocol, &form.address) {
-                    Ok(server) if server.is_smb_root() => {
-                        browser.status = None;
-                        form.shares = None;
-                        let credentials = form.credentials.clone();
-                        let address = form.address.clone();
-                        return self.network_task(id, async move {
-                            network::list_smb_shares(&server, credentials)
-                                .await
-                                .map(|shares| NetworkChange::SmbShares { address, shares })
-                        });
-                    }
-                    Ok(server) => {
-                        browser.status = None;
-                        let credentials = network::Credentials {
-                            password: std::mem::take(&mut form.credentials.password),
-                            ..form.credentials.clone()
-                        };
-                        let password_saved = self
-                            .settings
-                            .plugins
-                            .connections
-                            .iter()
-                            .any(|saved| saved.uri == server.uri && saved.password_saved);
-                        let remember = form.remember && self.settings_valid;
-                        let use_keyring = std::mem::take(&mut form.use_keyring);
-                        let keyring_error = self.lang
-                            .get("The saved password is unavailable. Unlock the keyring or enter the password.")
-                            .to_owned();
-                        return self.network_task(id, async move {
-                            network::connect(
-                                server,
-                                credentials,
-                                remember,
-                                password_saved,
-                                use_keyring,
-                                &keyring_error,
-                            )
-                            .await
-                            .map(NetworkChange::Mounted)
-                        });
-                    }
-                    Err(error) => browser.status = Some(error),
-                }
-            }
-            Action::Disconnect(uri) => {
-                if self.network_job.is_some() {
-                    return Task::none();
-                }
-                let Some(mount) = self
-                    .mounts
-                    .iter()
-                    .find(|mount| mount.server.uri == uri)
-                    .cloned()
-                else {
-                    return Task::none();
-                };
-                browser.status = None;
-                return self.network_task(id, async move {
-                    network::unmount(&mount)
-                        .await
-                        .map(|()| NetworkChange::Unmounted(uri))
-                });
-            }
-            Action::CancelConnection => {
-                if let Some(cancel) = self.network_job.as_mut().and_then(|job| job.cancel.take()) {
-                    let _ = cancel.send(());
-                }
-            }
-            Action::Tour => browser.dialog = Some(Dialog::Tour(0)),
-            Action::TourNext => {
-                if let Some(Dialog::Tour(step)) = &mut browser.dialog {
-                    if *step + 1 < crate::tour::STEPS.len() {
-                        *step += 1;
-                    } else {
-                        return self.action(id, browser, Action::TourFinish);
-                    }
-                }
-            }
-            Action::TourBack => {
-                if let Some(Dialog::Tour(step)) = &mut browser.dialog {
-                    *step = step.saturating_sub(1);
-                }
-            }
-            Action::TourFinish => {
-                if matches!(browser.dialog, Some(Dialog::Tour(_))) {
-                    browser.dialog = None;
-                    self.settings.tour_seen = true;
-                    return self.save_settings(id);
-                }
-            }
-
-            Action::Jobs => browser.dialog = Some(Dialog::Jobs),
-            Action::Palette => {
-                browser.dialog = Some(Dialog::Palette(String::new()));
-                return focus_input(input_id(id, "palette"));
-            }
-            Action::PaletteInput(value) => browser.dialog = Some(Dialog::Palette(value)),
-            Action::PaletteSubmit => {
-                let Some(Dialog::Palette(query)) = browser.dialog.take() else {
-                    return Task::none();
-                };
-                if let Some((_, action)) = palette_actions(self.lang, &query).into_iter().next() {
-                    return self.action(id, browser, action);
-                }
-            }
-            Action::Properties => {
-                browser.dialog = Some(Dialog::Properties);
-                return self.update_preview(id, browser, true);
-            }
-            Action::Tags => {
-                browser.status = None;
-                let paths = selected_paths(browser);
-                let tab = browser.tab().id;
-                let db = self.roots.data.join("tags.sqlite");
-                browser.dialog = Some(Dialog::Tags {
-                    value: String::new(),
-                    common: None,
-                    rename: None,
-                });
-                return Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            let store = crate::metadata::Store::open(&db, false)?;
-                            let mut common: Option<std::collections::HashSet<String>> = None;
-                            for path in paths {
-                                let tags = store.get(&path)?;
-                                if let Some(common) = &mut common {
-                                    common.retain(|id| tags.contains(id));
-                                } else {
-                                    common = Some(tags.into_iter().collect());
-                                }
-                            }
-                            Ok(common.unwrap_or_default())
-                        })
-                        .await
-                        .map_err(|error| error.to_string())?
-                    },
-                    move |values| Message::TagsLoaded(id, tab, values),
-                );
-            }
-            Action::TagInput(input) => {
-                if let Some(Dialog::Tags { value, .. }) = &mut browser.dialog {
-                    *value = input;
-                }
-            }
-            Action::SaveTag => {
-                let Some(Dialog::Tags {
-                    value,
-                    rename,
-                    common: Some(_),
-                    ..
-                }) = &browser.dialog
-                else {
-                    return Task::none();
-                };
-                let name = value.trim();
-                if name.is_empty()
-                    || name.len() > 64
-                    || name.contains('"')
-                    || name.chars().any(char::is_control)
-                    || self.settings.tags.iter().any(|tag| {
-                        Some(&tag.id) != rename.as_ref() && tag.name.eq_ignore_ascii_case(name)
-                    })
-                {
-                    browser.status = Some(self.lang.get("Choose a unique tag name").into());
-                    return Task::none();
-                }
-                let paths = selected_paths(browser);
-                let job = if let Some(rename) = rename {
-                    if let Some(tag) = self.settings.tags.iter_mut().find(|tag| &tag.id == rename) {
-                        tag.name = name.to_owned();
-                    }
-                    Task::none()
-                } else {
-                    let tag = crate::metadata::Tag::new(name.to_owned(), self.settings.tags.len());
-                    let job = self.enqueue(Operation::Tags {
-                        paths,
-                        db: self.roots.data.join("tags.sqlite"),
-                        tag: tag.id.clone(),
-                        set: true,
-                    });
-                    self.settings.tags.push(tag);
-                    job
-                };
-                browser.dialog = None;
-                return Task::batch([job, self.save_settings(id)]);
-            }
-            Action::ToggleTag(tag) => {
-                if let Some(Dialog::Tags {
-                    common: Some(common),
-                    ..
-                }) = &browser.dialog
-                {
-                    let set = !common.contains(&tag);
-                    let paths = selected_paths(browser);
-                    browser.dialog = None;
-                    return self.enqueue(Operation::Tags {
-                        paths,
-                        db: self.roots.data.join("tags.sqlite"),
-                        tag,
-                        set,
-                    });
-                }
-            }
-            Action::RemoveTag(tag) => {
-                self.settings.tags.retain(|item| item.id != tag);
-                return self.save_settings(id);
-            }
-            Action::RenameTag(tag) => {
-                if let Some(name) = self
-                    .settings
-                    .tags
-                    .iter()
-                    .find(|item| item.id == tag)
-                    .map(|item| item.name.clone())
-                {
-                    browser.dialog = Some(Dialog::Tags {
-                        value: name,
-                        common: Some(Default::default()),
-                        rename: Some(tag),
-                    });
-                    return focus_input(input_id(id, "tag"));
-                }
-            }
-            Action::Appearance(value) => {
-                self.settings.appearance = value;
-                self.refresh_theme();
-                return self.save_settings(id);
-            }
-            Action::DefaultMode(value) => {
-                self.settings.default_mode = value;
-                return self.save_settings(id);
-            }
-            Action::Keymap(value) => {
-                self.settings.keymap = value;
-                return self.save_settings(id);
-            }
-            Action::IconSize(value) => {
-                self.settings.icon_size = value;
-                browser.tab_mut().thumbnail_range = 0..0;
-                return Task::batch([
-                    self.update_thumbnails(id, browser.tab_mut()),
-                    self.save_settings(id),
-                ]);
-            }
-            Action::TextSize(value) => {
-                self.settings.text_size = value;
-                self.refresh_theme();
-                return self.save_settings(id);
-            }
-            Action::SidebarWidth(value) => {
-                self.settings.sidebar_width = value;
-                return self.save_settings(id);
-            }
-            Action::InspectorWidth(value) => {
-                self.settings.inspector_width = value;
-                return self.save_settings(id);
-            }
-            Action::RestoreSession(value) => {
-                self.settings.restore_session = value;
-                return self.save_settings(id);
-            }
-            Action::PreviewHex(value) => {
-                self.settings.preview_hex = value;
-                // L'aperçu en place est refait avec le nouveau choix.
-                browser.tab_mut().clear_previews();
-                let task = self.update_preview(id, browser, false);
-                return Task::batch([self.save_settings(id), task]);
-            }
-            Action::Form(command) => {
-                let value = match command {
-                    TextCommand::Rename => {
-                        let Some(entry) = browser
-                            .tab()
-                            .slot()
-                            .current()
-                            .filter(|entry| entry.trash.is_none())
-                        else {
-                            return Task::none();
-                        };
-                        entry.name.to_str().unwrap_or_default().to_owned()
-                    }
-                    TextCommand::Compress => {
-                        let paths = selected_paths(browser);
-                        if paths.is_empty() || local_destination(browser).is_none() {
-                            return Task::none();
-                        }
-                        crate::archive::suggested_name(&paths)
-                    }
-                    _ => String::new(),
-                };
-                browser.status = None;
-                browser.dialog = Some(Dialog::Text { command, value });
-                return focus_input(input_id(id, "form"));
-            }
-            Action::FormInput(value) => {
-                if let Some(Dialog::Text { value: input, .. }) = &mut browser.dialog {
-                    *input = value;
-                }
-            }
-            Action::SubmitForm => return self.submit_form(id, browser),
-            Action::Dismiss => {
-                if matches!(browser.dialog, Some(Dialog::Tour(_))) {
-                    return self.action(id, browser, Action::TourFinish);
-                }
-                // Mode Disposition : Échap lâche le bloc saisi, puis quitte
-                // le mode.
-                if browser.dialog.is_none()
-                    && let Some(arrange) = &mut browser.arrange
-                {
-                    if arrange.grab.take().is_none() {
-                        browser.arrange = None;
-                    }
-                    return Task::none();
-                }
-                if browser.dialog.take().is_none() {
-                    if browser.path_input.take().is_some()
-                        || std::mem::take(&mut browser.show_search)
-                    {
-                        return Task::none();
-                    }
-                    return self.action(id, browser, Action::ClearSelection);
-                }
-            }
-            Action::Copy(cut) => {
-                browser.dialog = None;
-                let paths = selected_paths(browser);
-                if !paths.is_empty() {
-                    // Presse-papiers système (bureau, Nautilus, Dolphin…),
-                    // et une copie interne au cas où il serait injoignable.
-                    self.clipboard = Some(Clipboard {
-                        paths: paths.clone(),
-                        cut,
-                    });
-                    self.clipboard_files = Some(true);
-                    return Task::perform(
-                        async move {
-                            tokio::task::spawn_blocking(move || {
-                                hyprdesk_files::clipboard::write(&paths, cut)
-                                    .map_err(|e| e.to_string())
-                            })
-                            .await
-                            .map_err(|e| e.to_string())
-                            .and_then(|r| r)
-                        },
-                        // Une erreur ne se montre pas : la copie interne sert.
-                        |result| {
-                            if let Err(e) = result {
-                                eprintln!("hyprdesk-scout: clipboard: {e}");
-                            }
-                            Message::Noop
-                        },
-                    );
-                }
-            }
-            Action::Paste => {
-                if local_destination(browser).is_none() {
-                    return self.unavailable_destination(browser);
-                }
-                return Task::perform(
-                    async {
-                        tokio::task::spawn_blocking(hyprdesk_files::clipboard::read)
-                            .await
-                            .map_err(|e| e.to_string())
-                            .and_then(|r| r.map_err(|e| e.to_string()))
-                    },
-                    move |result| Message::Pasted(id, result),
-                );
-            }
-            Action::Duplicate => {
-                browser.dialog = None;
-                let Some(destination) = local_destination(browser) else {
-                    return self.unavailable_destination(browser);
-                };
-                return self.enqueue(Operation::Transfer {
-                    sources: selected_paths(browser),
-                    destination,
-                    cut: false,
-                    collision: Collision::KeepBoth,
-                });
-            }
-            Action::OtherPane(cut) => {
-                if browser.panes.len() == 2 {
-                    let Place::Local(destination) = browser.panes[1 - browser.active].tab().place()
-                    else {
-                        return self.unavailable_destination(browser);
-                    };
-                    browser.dialog = Some(Dialog::Transfer {
-                        sources: selected_paths(browser),
-                        destination: destination.clone(),
-                        cut,
-                    });
-                }
-            }
-            Action::CopyPath => {
-                browser.dialog = None;
-                let path = browser
-                    .tab()
-                    .slot()
-                    .current()
-                    .map(|entry| {
-                        entry
-                            .trash
-                            .as_ref()
-                            .map_or_else(|| entry.path.clone(), |item| item.original_path())
-                    })
-                    .or_else(|| browser.tab().place().root().map(Path::to_path_buf));
-                if let Some(path) = path {
-                    return iced::clipboard::write(path.to_string_lossy().into_owned());
-                }
-            }
-            Action::Link(symbolic) => {
-                browser.dialog = None;
-                let Some(entry) = browser
-                    .tab()
-                    .slot()
-                    .current()
-                    .filter(|entry| entry.trash.is_none())
-                else {
-                    return Task::none();
-                };
-                let Some(destination) = local_destination(browser) else {
-                    return self.unavailable_destination(browser);
-                };
-                let mut name = entry.name.clone();
-                name.push(".link");
-                return self.enqueue(Operation::Link {
-                    source: entry.path.clone(),
-                    destination: destination.join(name),
-                    symbolic,
-                });
-            }
-            Action::OpenWith(app_id) => {
-                let (paths, mimes, always) = match browser.dialog.take() {
-                    Some(Dialog::OpenWith {
-                        paths,
-                        mimes,
-                        always,
-                        ..
-                    }) => (paths, mimes, always),
-                    _ => (selected_paths(browser), Vec::new(), false),
-                };
-                let Some(app) = self.apps.get(&app_id).cloned() else {
-                    return Task::none();
-                };
-                if paths.is_empty() {
-                    return Task::none();
-                }
-                let launch = self.launch_app(id, &app, &paths);
-                if always && !mimes.is_empty() {
-                    let save = Task::perform(
-                        async move {
-                            tokio::task::spawn_blocking(move || {
-                                crate::apps::set_default(&mimes, &app_id).map_err(|e| e.to_string())
-                            })
-                            .await
-                            .map_err(|e| e.to_string())?
-                        },
-                        move |result| Message::Feedback(Some(id), result),
-                    )
-                    .chain(self.load_apps());
-                    return Task::batch([launch, save]);
-                }
-                return launch;
-            }
-            Action::OpenWithDialog => {
-                let paths = selected_paths(browser);
-                if paths.is_empty() {
-                    return Task::none();
-                }
-                let mimes = selection_mimes(browser);
-                browser.dialog = Some(Dialog::OpenWith {
-                    paths,
-                    mimes,
-                    filter: String::new(),
-                    always: false,
-                });
-                return Task::batch([focus_input(input_id(id, "open-with")), self.load_apps()]);
-            }
-            Action::OpenWithFilter(value) => {
-                if let Some(Dialog::OpenWith { filter, .. }) = &mut browser.dialog {
-                    *filter = value;
-                }
-            }
-            Action::OpenWithAlways(value) => {
-                if let Some(Dialog::OpenWith { always, .. }) = &mut browser.dialog {
-                    *always = value;
-                }
-            }
-            Action::ArchiveFormat(format) => {
-                if let Some(Dialog::Text {
-                    command: TextCommand::Compress,
-                    value,
-                }) = &mut browser.dialog
-                {
-                    *value = crate::archive::with_format(value, format);
-                }
-                return focus_input(input_id(id, "form"));
-            }
-            Action::Extract => {
-                browser.dialog = None;
-                let archives: Vec<PathBuf> = selected_paths(browser)
-                    .into_iter()
-                    .filter(|path| crate::archive::is_archive(path) && !path.is_dir())
-                    .collect();
-                if local_destination(browser).is_none() {
-                    return self.unavailable_destination(browser);
-                }
-                return self.enqueue(Operation::Extract(archives));
-            }
-            Action::Terminal => {
-                browser.dialog = None;
-                let directory = browser
-                    .tab()
-                    .slot()
-                    .current()
-                    .filter(|entry| entry.is_dir() && entry.trash.is_none())
-                    .map(|entry| entry.path.clone())
-                    .unwrap_or_else(|| browser.primary_path(&self.roots.home));
-                let (program, args) = self.terminal_command();
-                return external(id, program, args, Some(directory));
-            }
-            Action::Trash => {
-                browser.dialog = None;
-                return self.enqueue(Operation::Trash(selected_paths(browser)));
-            }
-            Action::Restore => {
-                browser.dialog = None;
-                return self.enqueue(Operation::Restore(selected_trash(browser)));
-            }
-            Action::Purge => {
-                let items = selected_trash(browser);
-                if !items.is_empty() {
-                    browser.dialog = Some(Dialog::Purge(items));
-                }
-            }
-            Action::EmptyTrash => {
-                if self.emptying_trash() {
-                    return Task::none();
-                }
-                let request = self.id();
-                browser.status = None;
-                browser.dialog = Some(Dialog::EmptyTrash {
-                    request,
-                    items: None,
-                });
-                return Task::perform(
-                    async {
-                        tokio::task::spawn_blocking(operations::trash_snapshot)
-                            .await
-                            .map_err(|error| error.to_string())?
-                    },
-                    move |result| Message::TrashSnapshot(id, request, result),
-                );
-            }
-            Action::Erase => {
-                let paths = selected_paths(browser);
-                if !paths.is_empty() {
-                    browser.dialog = Some(Dialog::Erase(paths));
-                }
-            }
-            Action::ConfirmPurge => match browser.dialog.take() {
-                Some(Dialog::Purge(items)) => return self.enqueue(Operation::Purge(items)),
-                Some(Dialog::EmptyTrash {
-                    items: Some(items), ..
-                }) if !self.emptying_trash() => {
-                    return self.enqueue(Operation::EmptyTrash(items));
-                }
-                Some(Dialog::Erase(paths)) => return self.enqueue(Operation::Erase(paths)),
-                _ => {}
-            },
-            Action::Transfer(collision) => {
-                if let Some(Dialog::Transfer {
-                    sources,
-                    destination,
-                    cut,
-                }) = browser.dialog.take()
-                {
-                    // Fichiers coupés collés : le presse-papiers est vidé.
-                    if cut && self.pending_cut.take().is_some_and(|p| p == sources) {
-                        self.clipboard = None;
-                        self.clipboard_files = Some(false);
-                        std::thread::spawn(hyprdesk_files::clipboard::cut_pasted);
-                    }
-                    return self.enqueue(Operation::Transfer {
-                        sources,
-                        destination,
-                        cut,
-                        collision,
-                    });
-                }
-            }
-            Action::Undo => {
-                browser.dialog = None;
-                if let Some(items) = self.undo.pop() {
-                    return self.enqueue(Operation::Undo(items));
-                }
-            }
-            Action::CancelJob => {
-                for job in self.jobs.iter().filter(|job| {
-                    job.outcome.is_none() && (job.privileged || Some(job.id) == self.active_job)
-                }) {
-                    job.cancel.store(true, Ordering::Relaxed);
-                }
-            }
-            Action::QuickLook => return self.quicklook(id, browser),
-            Action::RefreshOccupancy => return self.refresh_occupancy(id, browser),
-            Action::Play => {
-                self.play(id, browser);
-                return Task::none();
-            }
-            Action::Zoom(_)
-            | Action::Rotate
-            | Action::Fullscreen
-            | Action::LookStep(_)
-            | Action::PreviewPage(_) => {}
+            Action::Nav(action) => self.nav_action(id, browser, action),
+            Action::Tab(action) => self.tabs_action(id, browser, action),
+            Action::Pick(action) => self.pick_action(id, browser, action),
+            Action::Shell(action) => self.shell_action(id, browser, action),
+            Action::Service(action) => self.service_action(id, browser, action),
+            Action::Net(action) => self.net_action(id, browser, action),
+            Action::Panel(action) => self.panel_action(id, browser, action),
+            Action::Tag(action) => self.tags_action(id, browser, action),
+            Action::Pref(action) => self.prefs_action(id, browser, action),
+            Action::File(action) => self.files_action(id, browser, action),
+            Action::Peek(action) => self.peek_action(id, browser, action),
         }
-        Task::none()
     }
 
     pub fn network_busy(&self) -> bool {
@@ -3806,16 +2456,18 @@ impl App {
             return Task::none();
         };
         match action {
-            Action::Dismiss | Action::QuickLook => return window::close(id),
-            Action::Zoom(amount) => {
+            Action::Panel(PanelAction::Dismiss) | Action::Peek(PeekAction::QuickLook) => {
+                return window::close(id);
+            }
+            Action::Peek(PeekAction::Zoom(amount)) => {
                 look.zoom = if amount == 0. {
                     1.
                 } else {
                     (look.zoom + amount).clamp(1., 4.)
                 }
             }
-            Action::Rotate => look.turns = (look.turns + 1) % 4,
-            Action::Fullscreen => {
+            Action::Peek(PeekAction::Rotate) => look.turns = (look.turns + 1) % 4,
+            Action::Peek(PeekAction::Fullscreen) => {
                 look.full = !look.full;
                 return window::set_mode(
                     id,
@@ -3826,20 +2478,20 @@ impl App {
                     },
                 );
             }
-            Action::RefreshOccupancy => {
+            Action::Peek(PeekAction::RefreshOccupancy) => {
                 let browser = look.browser;
                 return self.with_browser(browser, |app, browser_state| {
                     app.refresh_occupancy(browser, browser_state)
                 });
             }
-            Action::Play => {
+            Action::Peek(PeekAction::Play) => {
                 let browser = look.browser;
                 return self.with_browser(browser, |app, browser_state| {
                     app.play(browser, browser_state);
                     Task::none()
                 });
             }
-            Action::PreviewPage(delta) => {
+            Action::Peek(PeekAction::PreviewPage(delta)) => {
                 let browser = look.browser;
                 return self.with_browser(browser, |app, browser_state| {
                     let tab = browser_state.tab_mut();
@@ -3855,7 +2507,7 @@ impl App {
                     app.update_preview(browser, browser_state, true)
                 });
             }
-            Action::LookStep(delta) => {
+            Action::Peek(PeekAction::LookStep(delta)) => {
                 let browser_id = look.browser;
                 look.zoom = 1.;
                 look.turns = 0;
@@ -3863,10 +2515,14 @@ impl App {
                     app.move_cursor(browser_id, browser, delta, false)
                 });
             }
-            Action::OpenSelected => {
+            Action::Pick(PickAction::OpenSelected) => {
                 let browser = look.browser;
                 return self.with_browser(browser, |app, browser_state| {
-                    app.action(browser, browser_state, Action::OpenSelected)
+                    app.action(
+                        browser,
+                        browser_state,
+                        Action::Pick(PickAction::OpenSelected),
+                    )
                 });
             }
             _ => {}
@@ -3983,41 +2639,43 @@ impl App {
     fn command_action(&self, browser: &Browser, command: Command) -> Action {
         let trash = matches!(browser.tab().place(), Place::Trash);
         match command {
-            Command::Back => Action::Back,
-            Command::Forward => Action::Forward,
-            Command::Parent => Action::Parent,
-            Command::Home => Action::Navigate(Route::Local(self.roots.home.clone())),
-            Command::Open => Action::OpenSelected,
-            Command::Rename => Action::Form(TextCommand::Rename),
-            Command::Properties => Action::Properties,
-            Command::Trash | Command::Erase if trash => Action::Purge,
-            Command::Trash => Action::Trash,
-            Command::Erase => Action::Erase,
-            Command::EmptyTrash => Action::EmptyTrash,
-            Command::NewFolder => Action::Form(TextCommand::Folder),
-            Command::NewWindow => Action::NewWindow,
-            Command::NewTab => Action::NewTab,
-            Command::ReopenTab => Action::ReopenTab,
-            Command::CloseTab => Action::CloseTab(browser.pane().active),
-            Command::EditPath => Action::EditPath,
-            Command::Search => Action::FocusSearch,
-            Command::Hidden => Action::Hidden,
-            Command::SelectAll => Action::SelectAll,
-            Command::Copy => Action::Copy(false),
-            Command::Cut => Action::Copy(true),
-            Command::Paste => Action::Paste,
-            Command::Undo => Action::Undo,
-            Command::Duplicate => Action::Duplicate,
-            Command::Reload => Action::Reload,
-            Command::QuickLook => Action::QuickLook,
-            Command::Palette => Action::Palette,
-            Command::Favorite => Action::AddFavorite,
-            Command::Tour => Action::Tour,
-            Command::Actions => Action::Actions,
-            Command::View(mode) => Action::Mode(mode),
-            Command::Split => Action::Split,
-            Command::Sidebar => Action::Sidebar,
-            Command::Inspector => Action::Inspector,
+            Command::Back => Action::Nav(NavAction::Back),
+            Command::Forward => Action::Nav(NavAction::Forward),
+            Command::Parent => Action::Nav(NavAction::Parent),
+            Command::Home => {
+                Action::Nav(NavAction::Navigate(Route::Local(self.roots.home.clone())))
+            }
+            Command::Open => Action::Pick(PickAction::OpenSelected),
+            Command::Rename => Action::Panel(PanelAction::Form(TextCommand::Rename)),
+            Command::Properties => Action::Panel(PanelAction::Properties),
+            Command::Trash | Command::Erase if trash => Action::File(FileAction::Purge),
+            Command::Trash => Action::File(FileAction::Trash),
+            Command::Erase => Action::File(FileAction::Erase),
+            Command::EmptyTrash => Action::File(FileAction::EmptyTrash),
+            Command::NewFolder => Action::Panel(PanelAction::Form(TextCommand::Folder)),
+            Command::NewWindow => Action::Tab(TabAction::NewWindow),
+            Command::NewTab => Action::Tab(TabAction::NewTab),
+            Command::ReopenTab => Action::Tab(TabAction::ReopenTab),
+            Command::CloseTab => Action::Tab(TabAction::CloseTab(browser.pane().active)),
+            Command::EditPath => Action::Nav(NavAction::EditPath),
+            Command::Search => Action::Nav(NavAction::FocusSearch),
+            Command::Hidden => Action::Nav(NavAction::Hidden),
+            Command::SelectAll => Action::Pick(PickAction::SelectAll),
+            Command::Copy => Action::File(FileAction::Copy(false)),
+            Command::Cut => Action::File(FileAction::Copy(true)),
+            Command::Paste => Action::File(FileAction::Paste),
+            Command::Undo => Action::File(FileAction::Undo),
+            Command::Duplicate => Action::File(FileAction::Duplicate),
+            Command::Reload => Action::Nav(NavAction::Reload),
+            Command::QuickLook => Action::Peek(PeekAction::QuickLook),
+            Command::Palette => Action::Panel(PanelAction::Palette),
+            Command::Favorite => Action::Shell(ShellAction::AddFavorite),
+            Command::Tour => Action::Panel(PanelAction::Tour),
+            Command::Actions => Action::Shell(ShellAction::Actions),
+            Command::View(mode) => Action::Tab(TabAction::Mode(mode)),
+            Command::Split => Action::Tab(TabAction::Split),
+            Command::Sidebar => Action::Shell(ShellAction::Sidebar),
+            Command::Inspector => Action::Shell(ShellAction::Inspector),
         }
     }
 
@@ -4030,33 +2688,37 @@ impl App {
     ) -> Task<Message> {
         if self.looks.contains_key(&id) {
             return match key {
-                Key::Named(Named::Escape | Named::Space) => self.look_action(id, Action::Dismiss),
+                Key::Named(Named::Escape | Named::Space) => {
+                    self.look_action(id, Action::Panel(PanelAction::Dismiss))
+                }
                 Key::Named(Named::ArrowLeft | Named::ArrowUp) => {
-                    self.look_action(id, Action::LookStep(-1))
+                    self.look_action(id, Action::Peek(PeekAction::LookStep(-1)))
                 }
                 Key::Named(Named::ArrowRight | Named::ArrowDown) => {
-                    self.look_action(id, Action::LookStep(1))
+                    self.look_action(id, Action::Peek(PeekAction::LookStep(1)))
                 }
-                Key::Named(Named::F11) => self.look_action(id, Action::Fullscreen),
+                Key::Named(Named::F11) => {
+                    self.look_action(id, Action::Peek(PeekAction::Fullscreen))
+                }
                 _ => Task::none(),
             };
         }
         self.with_browser(id, |app, browser| {
             if key == Key::Named(Named::Escape) {
-                return app.action(id, browser, Action::Dismiss);
+                return app.action(id, browser, Action::Panel(PanelAction::Dismiss));
             }
             // Barre d'adresse : Tab complète, les flèches choisissent parmi
             // les propositions (MLG-518).
             if browser.path_input.is_some() && !modifiers.control() && !modifiers.alt() {
                 match key {
                     Key::Named(Named::Tab) if !modifiers.shift() => {
-                        return app.action(id, browser, Action::PathComplete(None));
+                        return app.action(id, browser, Action::Nav(NavAction::PathComplete(None)));
                     }
                     Key::Named(Named::ArrowDown) if !browser.path_completions.is_empty() => {
-                        return app.action(id, browser, Action::PathPick(1));
+                        return app.action(id, browser, Action::Nav(NavAction::PathPick(1)));
                     }
                     Key::Named(Named::ArrowUp) if !browser.path_completions.is_empty() => {
-                        return app.action(id, browser, Action::PathPick(-1));
+                        return app.action(id, browser, Action::Nav(NavAction::PathPick(-1)));
                     }
                     _ => {}
                 }
@@ -4074,9 +2736,11 @@ impl App {
             if matches!(browser.dialog, Some(Dialog::Tour(_))) {
                 return match key {
                     Key::Named(Named::Enter | Named::ArrowRight) => {
-                        app.action(id, browser, Action::TourNext)
+                        app.action(id, browser, Action::Panel(PanelAction::TourNext))
                     }
-                    Key::Named(Named::ArrowLeft) => app.action(id, browser, Action::TourBack),
+                    Key::Named(Named::ArrowLeft) => {
+                        app.action(id, browser, Action::Panel(PanelAction::TourBack))
+                    }
                     _ => Task::none(),
                 };
             }
@@ -4084,13 +2748,17 @@ impl App {
                 if key == Key::Named(Named::Enter)
                     && matches!(browser.dialog, Some(Dialog::Text { .. }))
                 {
-                    return app.action(id, browser, Action::SubmitForm);
+                    return app.action(id, browser, Action::Panel(PanelAction::SubmitForm));
                 }
                 // Entrée choisit le bouton mis en avant : « Conserver les deux ».
                 if key == Key::Named(Named::Enter)
                     && matches!(browser.dialog, Some(Dialog::Transfer { .. }))
                 {
-                    return app.action(id, browser, Action::Transfer(Collision::KeepBoth));
+                    return app.action(
+                        id,
+                        browser,
+                        Action::File(FileAction::Transfer(Collision::KeepBoth)),
+                    );
                 }
                 return Task::none();
             }
@@ -4105,7 +2773,9 @@ impl App {
                 match key {
                     Key::Named(Named::Tab) => {
                         let len = pane.tabs.len();
-                        Action::Tab((pane.active + if shift { len - 1 } else { 1 }) % len)
+                        Action::Tab(TabAction::Tab(
+                            (pane.active + if shift { len - 1 } else { 1 }) % len,
+                        ))
                     }
                     _ => return Task::none(),
                 }
@@ -4119,8 +2789,12 @@ impl App {
                     1
                 };
                 match key {
-                    Key::Named(Named::ArrowUp) => Action::MoveCursor(-stride, shift),
-                    Key::Named(Named::ArrowDown) => Action::MoveCursor(stride, shift),
+                    Key::Named(Named::ArrowUp) => {
+                        Action::Pick(PickAction::MoveCursor(-stride, shift))
+                    }
+                    Key::Named(Named::ArrowDown) => {
+                        Action::Pick(PickAction::MoveCursor(stride, shift))
+                    }
                     Key::Named(Named::ArrowLeft | Named::ArrowRight) if mode == Mode::Columns => {
                         let tab = browser.tab_mut();
                         let next = tab.active.saturating_add_signed(
@@ -4139,10 +2813,14 @@ impl App {
                         }
                         return app.update_preview(id, browser, false);
                     }
-                    Key::Named(Named::ArrowLeft) => Action::MoveCursor(-1, shift),
-                    Key::Named(Named::ArrowRight) => Action::MoveCursor(1, shift),
-                    Key::Named(Named::Home) => Action::MoveCursor(isize::MIN, shift),
-                    Key::Named(Named::End) => Action::MoveCursor(isize::MAX, shift),
+                    Key::Named(Named::ArrowLeft) => Action::Pick(PickAction::MoveCursor(-1, shift)),
+                    Key::Named(Named::ArrowRight) => Action::Pick(PickAction::MoveCursor(1, shift)),
+                    Key::Named(Named::Home) => {
+                        Action::Pick(PickAction::MoveCursor(isize::MIN, shift))
+                    }
+                    Key::Named(Named::End) => {
+                        Action::Pick(PickAction::MoveCursor(isize::MAX, shift))
+                    }
                     _ => return Task::none(),
                 }
             };
@@ -4464,29 +3142,38 @@ fn external(
 pub fn palette_actions(lang: Lang, query: &str) -> Vec<(&'static str, Action)> {
     let query = query.trim().to_lowercase();
     let actions = [
-        ("Open in terminal", Action::Terminal),
-        ("Open with…", Action::OpenWithDialog),
-        ("Compress…", Action::Form(TextCommand::Compress)),
-        ("Extract here", Action::Extract),
-        ("New tab", Action::NewTab),
-        ("New window", Action::NewWindow),
-        ("Create folder", Action::Form(TextCommand::Folder)),
-        ("Create file", Action::Form(TextCommand::File)),
-        ("Refresh", Action::Reload),
-        ("Show hidden files", Action::Hidden),
-        ("Add to favorites", Action::AddFavorite),
-        ("Quick Look", Action::QuickLook),
-        ("Get Info", Action::Properties),
-        ("Edit path", Action::EditPath),
-        ("Search", Action::FocusSearch),
-        ("Split view", Action::Split),
-        ("Operations", Action::Jobs),
-        ("Settings", Action::Settings),
-        ("Arrange blocks…", Action::Arrange(true)),
-        ("Icons", Action::Mode(Mode::Icons)),
-        ("List", Action::Mode(Mode::List)),
-        ("Columns", Action::Mode(Mode::Columns)),
-        ("Gallery", Action::Mode(Mode::Gallery)),
+        ("Open in terminal", Action::File(FileAction::Terminal)),
+        ("Open with…", Action::File(FileAction::OpenWithDialog)),
+        (
+            "Compress…",
+            Action::Panel(PanelAction::Form(TextCommand::Compress)),
+        ),
+        ("Extract here", Action::File(FileAction::Extract)),
+        ("New tab", Action::Tab(TabAction::NewTab)),
+        ("New window", Action::Tab(TabAction::NewWindow)),
+        (
+            "Create folder",
+            Action::Panel(PanelAction::Form(TextCommand::Folder)),
+        ),
+        (
+            "Create file",
+            Action::Panel(PanelAction::Form(TextCommand::File)),
+        ),
+        ("Refresh", Action::Nav(NavAction::Reload)),
+        ("Show hidden files", Action::Nav(NavAction::Hidden)),
+        ("Add to favorites", Action::Shell(ShellAction::AddFavorite)),
+        ("Quick Look", Action::Peek(PeekAction::QuickLook)),
+        ("Get Info", Action::Panel(PanelAction::Properties)),
+        ("Edit path", Action::Nav(NavAction::EditPath)),
+        ("Search", Action::Nav(NavAction::FocusSearch)),
+        ("Split view", Action::Tab(TabAction::Split)),
+        ("Operations", Action::Panel(PanelAction::Jobs)),
+        ("Settings", Action::Panel(PanelAction::Settings)),
+        ("Arrange blocks…", Action::Shell(ShellAction::Arrange(true))),
+        ("Icons", Action::Tab(TabAction::Mode(Mode::Icons))),
+        ("List", Action::Tab(TabAction::Mode(Mode::List))),
+        ("Columns", Action::Tab(TabAction::Mode(Mode::Columns))),
+        ("Gallery", Action::Tab(TabAction::Mode(Mode::Gallery))),
     ];
     let mut scored: Vec<_> = actions
         .into_iter()

@@ -59,7 +59,7 @@ impl<'a> Ui<'a> {
                 fields = fields
                     .push(column![self.caption(self.tr_label(label)), self.body(value)].spacing(3));
             }
-            fields = fields.push(self.control("Quick Look", Action::QuickLook));
+            fields = fields.push(self.control("Quick Look", Action::Peek(PeekAction::QuickLook)));
         } else {
             fields = fields.push(self.caption(self.tr_label("No selection")));
         }
@@ -181,10 +181,12 @@ impl<'a> Ui<'a> {
                         .into(),
                 };
                 let playing = player.is_some_and(|p| p.playing());
-                let mut transport =
-                    row![self.control(if playing { "Pause" } else { "Play" }, Action::Play)]
-                        .spacing(10)
-                        .align_y(Alignment::Center);
+                let mut transport = row![self.control(
+                    if playing { "Pause" } else { "Play" },
+                    Action::Peek(PeekAction::Play)
+                )]
+                .spacing(10)
+                .align_y(Alignment::Center);
                 if let Some(position) = player.and_then(|p| p.position()) {
                     transport = transport.push(self.caption(position));
                 }
@@ -434,7 +436,7 @@ impl<'a> Ui<'a> {
         foot = if state.busy {
             foot.push(self.caption(self.tr_label("Updating…")))
         } else {
-            foot.push(self.control("Refresh", Action::RefreshOccupancy))
+            foot.push(self.control("Refresh", Action::Peek(PeekAction::RefreshOccupancy)))
         };
         c = c.push(foot);
         Some(c.into())
