@@ -10,11 +10,17 @@ use std::path::PathBuf;
 pub struct Options {
     /// Complétion à la saisie et Ctrl+clic sur un mot.
     pub completion: bool,
+    /// Script d'intégration chargé dans le shell lancé (MLG-574) ; vaut
+    /// pour les terminaux ouverts ensuite.
+    pub shell_integration: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { completion: true }
+        Options {
+            completion: true,
+            shell_integration: true,
+        }
     }
 }
 
@@ -75,8 +81,8 @@ mod tests {
         // Un fichier d'une autre version : les champs absents gardent leur
         // valeur de départ, les inconnus sont ignorés.
         let o: Options = serde_json::from_str(r#"{"autre": 1}"#).unwrap();
-        assert!(o.completion);
+        assert!(o.completion && o.shell_integration);
         let o: Options = serde_json::from_str(r#"{"completion": false}"#).unwrap();
-        assert!(!o.completion);
+        assert!(!o.completion && o.shell_integration);
     }
 }

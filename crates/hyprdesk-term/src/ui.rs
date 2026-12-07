@@ -615,7 +615,7 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             (*at, v)
         }
         Menu::App { at } => {
-            let v = vec![
+            let mut v = vec![
                 entry("Nouvel onglet", NewTab, id),
                 entry("Nouvelle fenêtre", NewWindow, id),
                 Item::Sep,
@@ -648,6 +648,25 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                 Item::Sep,
                 Item::Entry("Fermer la fenêtre", None, Some(Message::CloseRequested(id))),
             ];
+            // L'intégration ne se charge que dans un shell Unix.
+            if cfg!(unix) {
+                let after = v
+                    .iter()
+                    .position(|i| matches!(i, Item::Entry("Complétion à la saisie", ..)))
+                    .map_or(v.len(), |i| i + 1);
+                v.insert(
+                    after,
+                    Item::Entry(
+                        "Intégration au shell",
+                        Some(if app.options.shell_integration {
+                            "Activée"
+                        } else {
+                            "Désactivée"
+                        }),
+                        Some(Message::ToggleIntegration),
+                    ),
+                );
+            }
             (*at, v)
         }
     };

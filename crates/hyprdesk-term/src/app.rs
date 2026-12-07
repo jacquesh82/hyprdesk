@@ -144,6 +144,8 @@ pub enum Message {
     Dnd(hyprdesk_dnd::Event),
     /// Option « Complétion à la saisie » (MLG-573).
     ToggleCompletion,
+    /// Option « Intégration au shell » (MLG-574).
+    ToggleIntegration,
     /// Ctrl+clic sur un mot de l'écran : il s'insère à l'invite.
     Word(window::Id, TermId, String),
     /// Touche prise par la liste de complétion du terminal.
@@ -446,7 +448,8 @@ impl App {
     fn new_term(&mut self, req: &Request, cwd: Option<PathBuf>) -> TermId {
         let id = self.next_term;
         self.next_term += 1;
-        let mut t = Term::new(id, term::spawn_spec(req, cwd), req.args.hold);
+        let spec = term::spawn_spec(req, cwd, self.options.shell_integration);
+        let mut t = Term::new(id, spec, req.args.hold);
         if let Some(p) = &self.palette {
             configure_colors(&mut t.screen, p);
         }
@@ -983,7 +986,7 @@ impl App {
                                 win.tabs[i].bell = true;
                             }
                         }
-                        Effect::Title => {}
+                        Effect::Title | Effect::Command(_) | Effect::Finished(_) => {}
                     }
                 }
                 if let Some((w, i, _)) = place
@@ -1380,6 +1383,10 @@ impl App {
                 self.options.save();
                 self.popup = None;
                 self.typed = None;
+            }
+            Message::ToggleIntegration => {
+                self.options.shell_integration = !self.options.shell_integration;
+                self.options.save();
             }
             Message::Word(w, id, word) => {
                 // Le panneau cliqué prend le clavier : le mot va chez lui.

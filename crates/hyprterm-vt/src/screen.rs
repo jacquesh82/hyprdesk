@@ -373,6 +373,9 @@ pub struct Screen {
     pub colors: ColorProfile,
     pub hyperlinks: HyperlinkPool,
     command_running: bool,
+    /// OSC 133 ; B : où commence la saisie de la commande (ligne absolue,
+    /// colonne), tant que l'invite est là.
+    input_start: Option<(i64, usize)>,
     /// Lignes de l'écran principal parties vers le haut (numérotation
     /// absolue des lignes, pour la sélection).
     scrolled_total: i64,
@@ -422,6 +425,7 @@ impl Screen {
             colors: ColorProfile::default(),
             hyperlinks: HyperlinkPool::default(),
             command_running: false,
+            input_start: None,
             scrolled_total: 0,
             generation: 0,
             cursor: Cursor::default(),
@@ -604,6 +608,13 @@ impl Screen {
         self.response.extend_from_slice(b"\x1b]");
         self.response.extend_from_slice(s.as_bytes());
         self.response.extend_from_slice(b"\x1b\\");
+    }
+
+    /// Début de la saisie de la commande à l'invite (OSC 133 ; B) : ligne
+    /// absolue et colonne. `None` sans intégration du shell, pendant qu'une
+    /// commande tourne, ou sur l'écran alternatif.
+    pub fn input_start(&self) -> Option<(i64, usize)> {
+        self.input_start.filter(|_| self.is_main_screen())
     }
 
     /// Une commande est en cours (entre OSC 133 ; C et D).
@@ -1246,6 +1257,8 @@ impl Screen {
             return;
         }
         self.bump_generation();
+        // Les lignes se replient : la marque de début de saisie ne vaut plus.
+        self.input_start = None;
         // Écran principal et historique.
         let mut rows: Vec<Row> = (0..self.history.count())
             .rev()
@@ -1659,6 +1672,7 @@ impl Screen {
         }
         self.colors.reset();
         self.command_running = false;
+        self.input_start = None;
         self.modes = Modes::default();
         self.saved_modes = Modes::default();
         self.active_hyperlink = 0;
@@ -1825,6 +1839,27 @@ fn lossy(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
+/// `%XX` → octet ; le reste tel quel.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let hex = |c: u8| (c as char).to_digit(16);
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    lossy(&out)
+}
+
 impl Handler for Screen {
     fn report_error(&mut self, msg: &str) {
         self.events.push(ScreenEvent::ParseError(msg.to_owned()));
@@ -1989,19 +2024,30 @@ impl Handler for Screen {
                 };
                 if !secondary {
                     self.command_running = false;
+                    self.input_start = None;
                 }
                 self.events.push(ScreenEvent::PromptStart { secondary });
+            }
+            b'B' => {
+                if self.is_main_screen() {
+                    self.input_start = Some((self.scrolled_total + y as i64, self.cursor.x));
+                }
             }
             b'C' => {
                 self.lb().attrs_mut(y).prompt_kind = PromptKind::OutputStart;
                 self.command_running = true;
-                let cmdline = rest
-                    .strip_prefix(";cmdline")
-                    .map(|c| c.trim_start_matches(['=', ';']))
-                    .unwrap_or("");
-                self.events.push(ScreenEvent::CommandStart {
-                    cmdline: cmdline.to_owned(),
-                });
+                self.input_start = None;
+                // `cmdline_url=` : encodé en pourcent (fish, HyprTerm) ;
+                // `cmdline=` : tel que le shell l'a cité (kitty).
+                let cmdline = match rest.strip_prefix(";cmdline_url=") {
+                    Some(url) => percent_decode(url),
+                    None => rest
+                        .strip_prefix(";cmdline")
+                        .map(|c| c.trim_start_matches(['=', ';']))
+                        .unwrap_or("")
+                        .to_owned(),
+                };
+                self.events.push(ScreenEvent::CommandStart { cmdline });
             }
             b'D' => {
                 self.command_running = false;

@@ -10,6 +10,16 @@ and this project adheres to
 
 ### Added
 
+- **HyprTerm: automatic shell integration for bash** — the login shell
+  HyprTerm starts loads a small script that marks the prompt, the start of
+  the input, the command being run and its exit status (OSC 133) and reports
+  its directory (OSC 7), so HyprTerm knows exactly what is being typed. No
+  user file is touched: the script lives in the runtime directory and comes
+  through the environment; the usual startup files are still read and
+  prompts rebuilt each time (starship) are handled. A command typed with a
+  leading space is not reported. fish already emits these marks; other
+  shells and `-e` commands get nothing. Window menu → “Shell integration”
+  turns it off (MLG-574).
 - **HyprTerm: completion while typing, and Ctrl+click to insert a word** —
   at the shell prompt, two typed letters open a list under the cursor with
   what can finish the word: files and folders of the current directory (or

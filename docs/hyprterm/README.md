@@ -101,6 +101,26 @@ L'option se coupe dans le menu ≡ → « Complétion à la saisie » (Ctrl+clic
 un mot compris) ; le choix est retenu dans
 `~/.local/state/hyprterm/options.json`.
 
+## Intégration au shell
+
+Quand HyprTerm lance votre shell de connexion et que c'est bash, il y charge
+un petit script qui lui fait marquer l'invite, le début de la saisie, la
+commande lancée et son code de sortie (OSC 133), et annoncer son dossier
+(OSC 7). HyprTerm sait ainsi exactement ce qui est en cours de saisie.
+
+- Aucun de vos fichiers n'est modifié : le script vit dans
+  `$XDG_RUNTIME_DIR/hyprterm/shell-integration/` et arrive par
+  l'environnement (`ENV` et `--posix`, méthode de kitty). Vos fichiers de
+  démarrage (`/etc/profile`, `~/.bash_profile`, `~/.bashrc`…) sont lus comme
+  d'habitude, et une invite recomposée à chaque fois (starship) est gérée.
+- Une commande tapée avec une espace en tête, que bash ne garde pas dans son
+  historique, n'est pas annoncée à HyprTerm.
+- fish (4 et suivants) émet déjà ces marques : rien n'y est chargé. Les
+  autres shells (zsh compris, pour l'instant) et les commandes lancées par
+  `-e` ne reçoivent rien.
+- L'option se coupe dans le menu ≡ → « Intégration au shell » ; elle vaut
+  pour les terminaux ouverts ensuite.
+
 ## Raccourcis
 
 Ceux de kitty (`kitty_mod` = Ctrl+Maj) et de gnome-terminal. Quand ils

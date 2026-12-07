@@ -11,6 +11,8 @@ mod dock;
 mod env;
 mod hypr;
 #[cfg(unix)]
+mod integration;
+#[cfg(unix)]
 mod ipc;
 mod options;
 mod request;

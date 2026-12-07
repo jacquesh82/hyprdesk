@@ -37,6 +37,11 @@ pub enum Effect {
     Bell,
     /// OSC 52 : texte à copier (`true` : sélection primaire).
     Copy(String, bool),
+    /// OSC 133 ; C : le shell lance cette ligne de commande (vide s'il ne
+    /// la donne pas).
+    Command(String),
+    /// OSC 133 ; D : la commande est finie, avec ce code de sortie.
+    Finished(Option<i32>),
 }
 
 pub struct Term {
@@ -60,8 +65,9 @@ pub struct Term {
 }
 
 /// Programme d'une demande : la commande, le dossier, l'environnement du
-/// lanceur quand il est transmis (serveur unique).
-pub fn spawn_spec(req: &Request, cwd: Option<PathBuf>) -> Spawn {
+/// lanceur quand il est transmis (serveur unique). `integrate` : charger
+/// l'intégration dans le shell de connexion (MLG-574).
+pub fn spawn_spec(req: &Request, cwd: Option<PathBuf>, integrate: bool) -> Spawn {
     let (program, rest) = match req.args.command.split_first() {
         Some((p, r)) => (Some(p.into()), r.to_vec()),
         None => (None, Vec::new()),
@@ -85,7 +91,7 @@ pub fn spawn_spec(req: &Request, cwd: Option<PathBuf>) -> Spawn {
         env.extend(ours.iter().cloned());
         (env, remove)
     };
-    Spawn {
+    let mut spec = Spawn {
         login: program.is_none(),
         program,
         args: rest,
@@ -103,7 +109,14 @@ pub fn spawn_spec(req: &Request, cwd: Option<PathBuf>) -> Spawn {
             pixel_width: 0,
             pixel_height: 0,
         },
+    };
+    #[cfg(unix)]
+    if integrate {
+        crate::integration::apply(&mut spec, &hyprterm_pty::user_shell(), crate::ipc::folder());
     }
+    #[cfg(not(unix))]
+    let _ = integrate;
+    spec
 }
 
 impl Term {
@@ -243,6 +256,10 @@ impl Term {
                 }
                 ScreenEvent::Clipboard { code: 52, payload } => {
                     out.extend(self.osc52(&payload));
+                }
+                ScreenEvent::CommandStart { cmdline } => out.push(Effect::Command(cmdline)),
+                ScreenEvent::CommandFinished { status } => {
+                    out.push(Effect::Finished(status.trim().parse().ok()));
                 }
                 _ => {}
             }
@@ -461,7 +478,7 @@ mod tests {
                 ("TERM".into(), "dumb".into()),
             ],
         };
-        let s = spawn_spec(&req, None);
+        let s = spawn_spec(&req, None, false);
         assert_eq!(s.program.as_deref(), Some(std::path::Path::new("htop")));
         assert!(!s.login);
         assert_eq!(s.cwd.as_deref(), Some(std::path::Path::new("/home/moi")));
@@ -476,14 +493,14 @@ mod tests {
         assert_eq!(s.env.iter().filter(|(k, _)| k == "TERM").count(), 1);
         assert!(s.env.iter().any(|(k, v)| k == "TERM" && v != "dumb"));
         // Le dossier d'un voisin l'emporte sur celui du lanceur, pas sur -d.
-        let s = spawn_spec(&req, Some("/srv".into()));
+        let s = spawn_spec(&req, Some("/srv".into()), false);
         assert_eq!(s.cwd.as_deref(), Some(std::path::Path::new("/srv")));
         let mut req = req;
         req.args.working_directory = Some("/opt".into());
-        let s = spawn_spec(&req, Some("/srv".into()));
+        let s = spawn_spec(&req, Some("/srv".into()), false);
         assert_eq!(s.cwd.as_deref(), Some(std::path::Path::new("/opt")));
         // Sans commande : shell de connexion.
         req.args.command.clear();
-        assert!(spawn_spec(&req, None).login);
+        assert!(spawn_spec(&req, None, false).login);
     }
 }

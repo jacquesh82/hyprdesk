@@ -6553,6 +6553,8 @@
 "déjà affiché" = "seen on screen"
 "Entrée : valider · Haut, Bas : choisir · Échap : fermer" = "Enter: accept · Up, Down: choose · Esc: close"
 "Bas : choisir une proposition" = "Down: choose a suggestion"
+# HyprTerm (MLG-574) : intégration du shell
+"Intégration au shell" = "Shell integration"
 "Quitter le plein écran" = "Leave full screen"
 "Ctrl+Maj+C" = "Ctrl+Shift+C"
 "Ctrl+Maj+V" = "Ctrl+Shift+V"

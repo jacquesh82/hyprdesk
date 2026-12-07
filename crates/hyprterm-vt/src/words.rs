@@ -168,6 +168,49 @@ pub fn typing(screen: &Screen) -> Typing {
     Typing { prefix, command }
 }
 
+/// Rangées qu'une ligne de commande peut occuper avant qu'on renonce.
+const MAX_COMMAND_ROWS: i64 = 12;
+
+/// Ligne de commande en cours de saisie, du début marqué par le shell
+/// (OSC 133 ; B) au curseur, rangées repliées jointes. `None` sans marque,
+/// si du texte suit le curseur (curseur au milieu de la ligne, suggestion
+/// du shell lui-même, invite de droite), ou si la commande tient sur
+/// plusieurs lignes (invite secondaire).
+pub fn command_line(screen: &Screen) -> Option<String> {
+    let (start, x0) = screen.input_start()?;
+    let end = cursor_line(screen);
+    if screen.scrolled_by != 0 || end < start || end - start >= MAX_COMMAND_ROWS {
+        return None;
+    }
+    if end == start && screen.cursor.x < x0 {
+        return None;
+    }
+    let mut out = String::new();
+    for y in start..=end {
+        let (chars, cell_of) = line_chars(screen, y)?;
+        let from = if y == start {
+            cell_of.partition_point(|&i| i < x0)
+        } else {
+            0
+        };
+        if y == end {
+            let to = cell_of.partition_point(|&i| i < screen.cursor.x);
+            if chars[to..].iter().any(|c| !c.is_whitespace()) {
+                return None;
+            }
+            out.extend(&chars[from.min(to)..to]);
+        } else {
+            // Une rangée qui ne se poursuit pas : commande sur plusieurs
+            // lignes.
+            if !screen.absolute_line_wraps(y) {
+                return None;
+            }
+            out.extend(&chars[from..]);
+        }
+    }
+    Some(out)
+}
+
 /// Formes d'un mot brut de l'écran : le mot débarrassé de sa ponctuation,
 /// ses morceaux entre séparateurs (`clé=valeur`, `"cité"`), et ce qui
 /// précède `:ligne:colonne` d'un message de compilateur.
@@ -339,6 +382,33 @@ mod tests {
         // L'invite n'est pas un mot.
         let s = screen("moi@poste:~$ ls\r\nmoi@poste:~$ mo", 4, 40);
         assert!(matching(&s, "mo", 100, 10).is_empty());
+    }
+
+    #[test]
+    fn ligne_de_commande() {
+        const A: &str = "\x1b]133;A\x07";
+        const B: &str = "\x1b]133;B\x07";
+        let line = |text: &str, cols| command_line(&screen(text, 4, cols));
+        // Sans marque du shell : inconnue.
+        assert_eq!(line("$ git st", 40), None);
+        assert_eq!(
+            line(&format!("{A}moi ~ $ {B}git st"), 40).as_deref(),
+            Some("git st")
+        );
+        // L'espace finale compte, la ligne vide aussi.
+        assert_eq!(line(&format!("{A}$ {B}git "), 40).as_deref(), Some("git "));
+        assert_eq!(line(&format!("{A}$ {B}"), 40).as_deref(), Some(""));
+        // Invite sur deux lignes, commande repliée sur deux rangées.
+        assert_eq!(
+            line(&format!("{A}~/projet\r\n> {B}cargo build --release"), 12).as_deref(),
+            Some("cargo build --release")
+        );
+        // Du texte après le curseur : on ne propose rien.
+        assert_eq!(line(&format!("{A}$ {B}git status\x1b[3D"), 40), None);
+        // La commande est partie.
+        assert_eq!(line(&format!("{A}$ {B}ls\x1b]133;C\x07\r\n"), 40), None);
+        // Invite secondaire : commande sur plusieurs lignes.
+        assert_eq!(line(&format!("{A}$ {B}for i in a\r\n> do"), 40), None);
     }
 
     #[test]

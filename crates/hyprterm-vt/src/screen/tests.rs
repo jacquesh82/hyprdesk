@@ -1355,3 +1355,41 @@ fn osc_events() {
         ]
     );
 }
+
+#[test]
+fn osc_133_début_de_saisie_et_ligne_encodée() {
+    let mut s = Screen::new(4, 20, 10);
+    assert_eq!(s.input_start(), None);
+    parse(&mut s, "\x1b]133;A\x07moi $ \x1b]133;B\x07ls");
+    let abs = s.absolute_line_of_visible(0);
+    assert_eq!(s.input_start(), Some((abs, 6)));
+    // La commande part : plus de saisie, ligne décodée.
+    s.take_events();
+    parse(
+        &mut s,
+        "\x1b]133;C;cmdline_url=echo%20%C3%A9t%C3%A9%25%0Afin\x07",
+    );
+    assert_eq!(s.input_start(), None);
+    assert!(s.take_events().contains(&ScreenEvent::CommandStart {
+        cmdline: "echo été%\nfin".into()
+    }));
+    // Un « % » qui n'encode rien reste tel quel.
+    parse(&mut s, "\x1b]133;C;cmdline_url=50%\x07");
+    assert!(s.take_events().contains(&ScreenEvent::CommandStart {
+        cmdline: "50%".into()
+    }));
+    // Nouvelle invite après défilement : la marque suit la ligne absolue.
+    parse(
+        &mut s,
+        "\r\na\r\nb\r\nc\r\nd\r\n\x1b]133;A\x07$ \x1b]133;B\x07",
+    );
+    let abs = s.absolute_line_of_visible(s.cursor.y);
+    assert_eq!(s.input_start(), Some((abs, 2)));
+    // Écran alternatif, changement de taille : plus de marque.
+    parse(&mut s, "\x1b[?1049h");
+    assert_eq!(s.input_start(), None);
+    parse(&mut s, "\x1b[?1049l");
+    assert_eq!(s.input_start(), Some((abs, 2)));
+    s.resize(4, 30);
+    assert_eq!(s.input_start(), None);
+}

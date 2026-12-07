@@ -128,7 +128,7 @@ impl std::hash::Hash for Server {
 
 /// Dossier du socket : `$XDG_RUNTIME_DIR/hyprterm`, ou `HYPRTERM_RUNTIME_DIR`
 /// (essais isolés).
-fn folder() -> Option<PathBuf> {
+pub fn folder() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("HYPRTERM_RUNTIME_DIR").map(PathBuf::from) {
         return d.is_absolute().then_some(d);
     }
