@@ -6,21 +6,20 @@
 //! (HIG PRES-05), la marque de hyprdesk le précède (HIG PRES-14), et une
 //! case fait taire les signalements suivants de la même origine jusqu'à la
 //! fin de la session (HIG PRES-13).
+//!
+//! C'est une vraie fenêtre `xdg_toplevel` de la classe des dialogues
+//! (`portal_fenetre::CLASSE`), pas un calque : Hyprland la fait flotter au
+//! centre, la déplace et la ferme comme toute fenêtre (MLG-556).
 
 use crate::ui::tokens::Shown as _;
 use iced::widget::{button, checkbox, column, container, row, scrollable, svg, text};
 use iced::window::Id;
-use iced::{Alignment, Border, Color, Element, Length, Shadow, Task, Vector};
-use iced_layershell::reexport::{
-    Anchor as LsAnchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
-};
+use iced::{Alignment, Border, Color, Element, Length, Task};
 
 use super::{App, Msg, color};
 
-pub const NAMESPACE: &str = "hyprdesk-problem";
 const WIDTH: f32 = 620.0;
 const HEIGHT: f32 = 440.0;
-const SHADOW: f32 = 18.0;
 
 pub struct Problem {
     pub win: Id,
@@ -87,22 +86,29 @@ impl App {
             copied: false,
             origin: origin.to_string(),
         });
-        Task::done(Msg::NewLayerShell {
-            settings: NewLayerShellSettings {
-                size: Some((
-                    (WIDTH + 2.0 * SHADOW) as u32,
-                    (HEIGHT + 2.0 * SHADOW) as u32,
-                )),
-                layer: Layer::Overlay,
-                anchor: LsAnchor::empty(),
-                exclusive_zone: Some(-1),
-                keyboard_interactivity: KeyboardInteractivity::OnDemand,
-                output_option: OutputOption::Active,
-                namespace: Some(NAMESPACE.into()),
-                ..Default::default()
+        // La règle des dialogues (flottante, centrée) d'abord, puis la fenêtre.
+        let settings = crate::portal_fenetre::réglages(
+            &title(origin),
+            (WIDTH as u32, HEIGHT as u32),
+            &crate::portal_fenetre::Parent::Aucun,
+        );
+        Task::perform(
+            async {
+                let _ = tokio::task::spawn_blocking(crate::portal_fenetre::poser_règle).await;
             },
-            id: win,
-        })
+            move |_| Msg::NewBaseWindow {
+                settings: settings.clone(),
+                id: win,
+            },
+        )
+    }
+
+    /// Titre de la fenêtre de l'alerte (ce qui a échoué).
+    pub(super) fn problem_title(&self, id: Id) -> Option<String> {
+        self.problem
+            .as_ref()
+            .filter(|p| p.win == id)
+            .map(|p| title(&p.origin))
     }
 
     pub(super) fn problem_update(&mut self, m: PrMsg) -> Task<Msg> {
@@ -263,25 +269,17 @@ impl App {
             .align_y(Alignment::Center),
         ]
         .spacing(12);
-        let card = container(col)
+        // Bordure, coins et ombre : ceux de Hyprland, comme toute fenêtre.
+        container(col)
             .padding(22)
-            .width(WIDTH)
-            .height(HEIGHT)
+            .width(Length::Fill)
+            .height(Length::Fill)
             .style(move |_| container::Style {
                 background: Some(bg.into()),
-                border: Border::default()
-                    .rounded(super::design::RADIUS)
-                    .width(1)
-                    .color(Color { a: 0.12, ..fg }),
-                shadow: Shadow {
-                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
-                    offset: Vector::new(0.0, 8.0),
-                    blur_radius: 22.0,
-                },
                 text_color: Some(fg),
                 ..Default::default()
-            });
-        container(card).padding(SHADOW).into()
+            })
+            .into()
     }
 }
 
