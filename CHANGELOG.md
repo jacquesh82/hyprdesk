@@ -10,6 +10,18 @@ and this project adheres to
 
 ### Added
 
+- **HyprTerm: completion while typing, and Ctrl+click to insert a word** —
+  at the shell prompt, two typed letters open a list under the cursor with
+  what can finish the word: files and folders of the current directory (or
+  of the path being typed), `PATH` commands at the start of a line, and
+  words already shown in the terminal (branch names, the file of an error
+  message), most recent first. Down enters the list, Enter or Tab accepts,
+  Esc closes; until a suggestion is chosen every key still goes to the
+  shell, so its own completion and history are untouched. Ctrl+Space opens
+  the list on demand. Ctrl+click on any word on screen inserts it at the
+  prompt (links still open). Nothing is offered inside vim, less or a
+  running program. The option lives in the window menu, “Completion while
+  typing”, and is remembered (MLG-573).
 - **HyprFiles: Open with, Compress and Extract in the context menu** —
   the menu of selected items offers up to three applications that open
   all of their types (“Open with Firefox”…), read from the installed

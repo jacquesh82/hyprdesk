@@ -2,10 +2,12 @@
 //! panneaux. Les terminaux sont rangés à part (`terms`) ; un onglet ne tient
 //! que leurs numéros, ce qui permet de le déplacer d'une fenêtre à l'autre.
 
+use crate::complete::{self, Item, Query};
 use crate::dock::{self, Drop};
 use crate::hypr;
 #[cfg(unix)]
 use crate::ipc::{self, Server};
+use crate::options::Options;
 use crate::request::Request;
 use crate::shortcuts::Action;
 use crate::term::{self, Effect, Term, TermId};
@@ -20,7 +22,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 #[cfg(unix)]
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const APP_ID: &str = "io.github.jacquesh82.HyprTerm";
 
@@ -140,7 +142,61 @@ pub enum Message {
     DndReady(window::Id, Option<hyprdesk_dnd::Handles>),
     /// Glisser-déposer Wayland : fichiers lâchés sur une fenêtre.
     Dnd(hyprdesk_dnd::Event),
+    /// Option « Complétion à la saisie » (MLG-573).
+    ToggleCompletion,
+    /// Ctrl+clic sur un mot de l'écran : il s'insère à l'invite.
+    Word(window::Id, TermId, String),
+    /// Touche prise par la liste de complétion du terminal.
+    CompleteKey(TermId, CompleteKey),
+    /// Clic sur une proposition.
+    CompletePick(TermId, usize),
+    /// Propositions calculées pour une demande (son numéro, son préfixe).
+    Candidates(TermId, u64, String, bool, Vec<Item>),
 }
+
+/// Ce que le clavier fait de la liste de complétion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompleteKey {
+    /// Ctrl+Espace : ouvrir la liste, même sans rien de tapé.
+    Open,
+    Next,
+    Prev,
+    Accept,
+    Close,
+}
+
+/// Liste de complétion ouverte sous le curseur d'un terminal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Popup {
+    pub term: TermId,
+    /// Mot en cours quand la liste a été calculée.
+    pub prefix: String,
+    pub items: Vec<Item>,
+    /// Proposition choisie ; aucune tant qu'on tape (les touches restent
+    /// alors au shell).
+    pub selected: Option<usize>,
+    /// Place du curseur (colonne, ligne) quand la liste a été calculée.
+    cursor: (usize, usize),
+}
+
+impl Popup {
+    /// Le curseur et le mot en cours sont ceux de la liste.
+    fn still_at(&self, screen: &Screen) -> bool {
+        (screen.cursor.x, screen.cursor.y) == self.cursor
+            && screen.scrolled_by == 0
+            && hyprterm_vt::words::typing(screen).prefix == self.prefix
+    }
+}
+
+/// Lettres à taper avant que la liste s'ouvre d'elle-même.
+const MIN_PREFIX: usize = 2;
+
+/// Après une frappe, délai pendant lequel la sortie du shell est son écho
+/// (la liste se recalcule) ; au-delà, c'est autre chose qui écrit.
+const ECHO_DELAY: Duration = Duration::from_millis(1000);
+
+/// Lignes d'écran et d'historique où chercher des mots déjà affichés.
+const WORD_LINES: usize = 2000;
 
 pub struct Tab {
     pub panes: pane_grid::State<TermId>,
@@ -308,6 +364,15 @@ pub struct App {
     scene: Option<hypr::Scene>,
     /// Adresse Hyprland de chaque fenêtre, apprise quand elle prend la main.
     addresses: HashMap<window::Id, String>,
+    pub options: Options,
+    /// Liste de complétion ouverte (une seule à la fois).
+    pub popup: Option<Popup>,
+    /// Dernière frappe de texte : le terminal, l'instant, et si la liste
+    /// a été demandée (Ctrl+Espace : elle suit alors la frappe dès la
+    /// première lettre, une proposition choisie).
+    typed: Option<(TermId, Instant, bool)>,
+    /// Numéro de la dernière demande de propositions.
+    complete_seq: u64,
 }
 
 pub fn window_settings() -> window::Settings {
@@ -343,6 +408,10 @@ impl App {
             last: None,
             scene: None,
             addresses: HashMap::new(),
+            options: Options::load(),
+            popup: None,
+            typed: None,
+            complete_seq: 0,
         };
         if cfg!(unix)
             && let Ok(p) = ThemeClient::new().palette()
@@ -778,6 +847,7 @@ impl App {
             return Task::none();
         };
         win.menu = None;
+        self.popup = None;
         let n = win.tabs.len();
         let focused = win.tab().and_then(Tab::focused_term);
         match a {
@@ -922,6 +992,20 @@ impl App {
                 {
                     win.tabs[i].activity = true;
                 }
+                // L'écho d'une frappe : le mot en cours a changé. Une autre
+                // sortie périme la liste si elle a touché à la ligne en cours.
+                match self.typed {
+                    Some((t, at, forced)) if t == id && at.elapsed() < ECHO_DELAY => {
+                        tasks.push(self.refresh_completion(id, forced));
+                    }
+                    _ => {
+                        if let Some(p) = self.popup.as_ref().filter(|p| p.term == id)
+                            && self.terms.get(&id).is_none_or(|t| !p.still_at(&t.screen))
+                        {
+                            self.popup = None;
+                        }
+                    }
+                }
                 return Task::batch(tasks);
             }
             Message::Exited(id) => {
@@ -947,19 +1031,31 @@ impl App {
                 if let Some(t) = self.terms.get_mut(&id) {
                     t.input(&bytes);
                 }
+                if self.options.completion && complete::is_typing(&bytes) {
+                    let forced = matches!(self.typed, Some((t, _, true)) if t == id);
+                    self.typed = Some((id, Instant::now(), forced));
+                } else {
+                    self.typed = None;
+                    self.close_popup(id);
+                }
             }
             Message::Resize(id, g) => {
+                self.close_popup(id);
                 if let Some(t) = self.terms.get_mut(&id) {
                     t.resize(g);
                 }
             }
             Message::Scroll(id, n) => {
+                self.close_popup(id);
                 if let Some(t) = self.terms.get_mut(&id) {
                     t.scroll(n);
                 }
             }
             Message::Palette(p) => self.apply_palette(&p),
             Message::WindowFocus(w, f) => {
+                if !f {
+                    self.popup = None;
+                }
                 if let Some(win) = self.windows.get_mut(&w) {
                     win.focused = f;
                     if f {
@@ -1007,6 +1103,7 @@ impl App {
             }
             Message::Do(w, a) => return self.act(w, a),
             Message::PaneClicked(w, p) => {
+                self.popup = None;
                 if let Some(win) = self.windows.get_mut(&w) {
                     win.menu = None;
                     if let Some(t) = win.tab_mut() {
@@ -1021,6 +1118,7 @@ impl App {
             }
             Message::CloseTabAt(w, i) => return self.close(w, Closing::Tab(i), false),
             Message::TabPress(w, i) => {
+                self.popup = None;
                 if let Some(win) = self.windows.get_mut(&w) {
                     win.menu = None;
                     win.select(i);
@@ -1149,6 +1247,7 @@ impl App {
                 };
             }
             Message::Context(w, id, c) => {
+                self.popup = None;
                 if let Some(win) = self.windows.get_mut(&w) {
                     if let Some(t) = win.tab_mut()
                         && let Some(p) = t.pane_of(id)
@@ -1276,8 +1375,205 @@ impl App {
                     return self.update(Message::Confirm(w, true));
                 }
             }
+            Message::ToggleCompletion => {
+                self.options.completion = !self.options.completion;
+                self.options.save();
+                self.popup = None;
+                self.typed = None;
+            }
+            Message::Word(w, id, word) => {
+                // Le panneau cliqué prend le clavier : le mot va chez lui.
+                if let Some(t) = self.windows.get_mut(&w).and_then(Win::tab_mut)
+                    && let Some(p) = t.pane_of(id)
+                {
+                    t.focus = p;
+                }
+                self.popup = None;
+                self.typed = None;
+                if let Some(t) = self.terms.get_mut(&id).filter(|t| !t.exited) {
+                    t.screen.scrolled_by = 0;
+                    let prefix = hyprterm_vt::words::typing(&t.screen).prefix;
+                    // Le mot cliqué finit celui qu'on tapait, sinon il
+                    // s'ajoute tel quel.
+                    let rest = match word.strip_prefix(prefix.as_str()) {
+                        Some(rest) if !rest.is_empty() => rest,
+                        _ => word.as_str(),
+                    };
+                    let b = hyprterm_view::paste_bytes(rest, t.screen.modes.bracketed_paste);
+                    t.input(&b);
+                }
+            }
+            Message::CompleteKey(id, CompleteKey::Open) => {
+                // L'écho d'une frappe encore en route recalculera la liste,
+                // toujours demandée.
+                self.typed = Some((id, Instant::now(), true));
+                if let Some(t) = self.terms.get_mut(&id) {
+                    t.screen.scrolled_by = 0;
+                }
+                return self.refresh_completion(id, true);
+            }
+            Message::CompleteKey(id, key) => {
+                let Some(p) = self.popup.as_mut().filter(|p| p.term == id) else {
+                    return Task::none();
+                };
+                let n = p.items.len();
+                match key {
+                    CompleteKey::Next => {
+                        p.selected = Some(p.selected.map_or(0, |i| (i + 1) % n.max(1)));
+                    }
+                    // Remonter au-dessus de la première rend la main au shell.
+                    CompleteKey::Prev => {
+                        p.selected = p.selected.and_then(|i| i.checked_sub(1));
+                        if p.selected.is_none()
+                            && let Some(t) = &mut self.typed
+                        {
+                            t.2 = false;
+                        }
+                    }
+                    CompleteKey::Accept => {
+                        if let Some(i) = p.selected {
+                            return self.update(Message::CompletePick(id, i));
+                        }
+                    }
+                    CompleteKey::Close | CompleteKey::Open => {
+                        self.popup = None;
+                        self.typed = None;
+                    }
+                }
+            }
+            Message::CompletePick(id, i) => {
+                let Some(p) = self.popup.take().filter(|p| p.term == id) else {
+                    return Task::none();
+                };
+                self.typed = None;
+                if let Some(item) = p.items.get(i)
+                    && let Some(t) = self.terms.get_mut(&id)
+                    // Le mot n'a pas changé depuis le calcul de la liste.
+                    && p.still_at(&t.screen)
+                {
+                    t.input(&complete::insertion(&p.prefix, item));
+                }
+            }
+            Message::Candidates(id, seq, prefix, forced, items) => {
+                // Une demande plus récente est partie, ou le mot a changé.
+                let Some(cursor) = self
+                    .terms
+                    .get(&id)
+                    .filter(|_| seq == self.complete_seq)
+                    .filter(|t| hyprterm_vt::words::typing(&t.screen).prefix == prefix)
+                    .map(|t| (t.screen.cursor.x, t.screen.cursor.y))
+                else {
+                    return Task::none();
+                };
+                if items.is_empty() {
+                    self.close_popup(id);
+                    return Task::none();
+                }
+                // La proposition choisie le reste si elle est encore là.
+                let kept = self
+                    .popup
+                    .as_ref()
+                    .filter(|p| p.term == id)
+                    .and_then(|p| p.items.get(p.selected?))
+                    .and_then(|old| items.iter().position(|i| i == old));
+                self.popup = Some(Popup {
+                    term: id,
+                    prefix,
+                    selected: kept.or(forced.then_some(0)),
+                    items,
+                    cursor,
+                });
+            }
         }
         Task::none()
+    }
+
+    fn close_popup(&mut self, id: TermId) {
+        if self.popup.as_ref().is_some_and(|p| p.term == id) {
+            self.popup = None;
+        }
+    }
+
+    /// Recalcule la liste pour le mot en cours du terminal : les mots de
+    /// l'écran sont relevés ici, le disque est lu dans une tâche à part.
+    /// `forced` : liste demandée (Ctrl+Espace), même sans rien de tapé.
+    fn refresh_completion(&mut self, id: TermId, forced: bool) -> Task<Message> {
+        let query = self
+            .terms
+            .get(&id)
+            .filter(|_| self.options.completion)
+            .filter(|t| t.at_prompt())
+            .and_then(|t| {
+                let typing = hyprterm_vt::words::typing(&t.screen);
+                (forced || typing.prefix.chars().count() >= MIN_PREFIX).then(|| {
+                    Query {
+                        words: hyprterm_vt::words::matching(
+                            &t.screen,
+                            &typing.prefix,
+                            WORD_LINES,
+                            complete::MAX_ITEMS,
+                        ),
+                        prefix: typing.prefix,
+                        command: typing.command,
+                        cwd: t.cwd(),
+                        ..Query::default()
+                    }
+                    .with_env()
+                })
+            });
+        // Chaque passage périme la demande précédente.
+        self.complete_seq += 1;
+        let Some(query) = query else {
+            self.close_popup(id);
+            return Task::none();
+        };
+        let seq = self.complete_seq;
+        let prefix = query.prefix.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || complete::candidates(&query))
+                    .await
+                    .unwrap_or_default()
+            },
+            move |items| Message::Candidates(id, seq, prefix.clone(), forced, items),
+        )
+    }
+
+    /// Touche que la liste de complétion du terminal prend avant le
+    /// programme (MLG-573). Tant qu'aucune proposition n'est choisie, seules
+    /// Bas (entrer dans la liste) et Ctrl+Espace sont prises : Entrée, Tab,
+    /// Haut et Échap restent au shell.
+    pub fn complete_key(
+        &self,
+        id: TermId,
+        key: &iced::keyboard::Key,
+        m: iced::keyboard::Modifiers,
+    ) -> Option<Message> {
+        use iced::keyboard::{Key, Modifiers, key::Named};
+        if !self.options.completion {
+            return None;
+        }
+        let msg = |k| Some(Message::CompleteKey(id, k));
+        let Key::Named(named) = key else {
+            return None;
+        };
+        if *named == Named::Space && m == Modifiers::CTRL {
+            return self
+                .terms
+                .get(&id)
+                .is_some_and(|t| t.at_prompt())
+                .then_some(Message::CompleteKey(id, CompleteKey::Open));
+        }
+        let popup = self.popup.as_ref().filter(|p| p.term == id)?;
+        let chosen = popup.selected.is_some();
+        match named {
+            Named::ArrowDown if m.is_empty() => msg(CompleteKey::Next),
+            Named::ArrowUp if m.is_empty() && chosen => msg(CompleteKey::Prev),
+            Named::Tab if m == Modifiers::SHIFT && chosen => msg(CompleteKey::Prev),
+            Named::Enter | Named::Tab if m.is_empty() && chosen => msg(CompleteKey::Accept),
+            Named::Escape if m.is_empty() && chosen => msg(CompleteKey::Close),
+            _ => None,
+        }
     }
 
     pub fn view(&self, id: window::Id) -> Element<'_, Message> {

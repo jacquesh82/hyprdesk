@@ -71,6 +71,36 @@ Fermer un terminal où tourne encore un programme lancé depuis le shell (`vim`,
 Clic droit dans un terminal (quand le programme ne prend pas la souris) ou
 Maj+F10 : copier, coller, ouvrir ou copier un lien, partager, fermer.
 
+## Complétion à la saisie
+
+À l'invite du shell, dès deux lettres tapées, une liste s'ouvre sous le
+curseur avec ce qui peut finir le mot : les fichiers et dossiers du dossier
+courant (ou du chemin commencé), les commandes du `PATH` en début de ligne,
+et les mots déjà affichés dans le terminal — nom de branche, fichier d'un
+message d'erreur, identifiant —, les plus récents d'abord.
+
+| Touche | Effet |
+|---|---|
+| Bas | Entrer dans la liste, proposition suivante |
+| Haut | Proposition précédente ; au-dessus de la première, retour à la frappe |
+| Entrée, Tab | Valider la proposition choisie |
+| Échap | Fermer la liste |
+| Ctrl+Espace | Ouvrir la liste à la demande, même sans rien de tapé |
+
+Tant qu'aucune proposition n'est choisie, Entrée, Tab, Haut et Échap vont au
+shell comme d'habitude : la liste ne gêne ni la complétion du shell ni son
+historique. Un clic sur une proposition la valide aussi.
+
+**Ctrl+clic sur un mot** de l'écran l'insère à l'invite, sans le retaper ni
+le copier ; s'il prolonge le mot en cours de frappe, il le finit. Sur un
+lien, Ctrl+clic ouvre toujours le lien.
+
+La liste ne s'offre qu'au shell : pas dans vim, less ou un programme lancé
+depuis lui. HyprTerm ne demande rien au shell et ne lit pas son historique.
+L'option se coupe dans le menu ≡ → « Complétion à la saisie » (Ctrl+clic sur
+un mot compris) ; le choix est retenu dans
+`~/.local/state/hyprterm/options.json`.
+
 ## Raccourcis
 
 Ceux de kitty (`kitty_mod` = Ctrl+Maj) et de gnome-terminal. Quand ils
@@ -103,6 +133,7 @@ sur le clavier : Alt+1 est la touche « & » d'un clavier AZERTY.
 | F11, Ctrl+Maj+F11 | Plein écran | gnome-terminal, kitty |
 | Ctrl+Maj+F10 | Agrandir la fenêtre | kitty |
 | Maj+F10, touche Menu | Menu contextuel | gnome-terminal |
-| Ctrl+clic | Ouvrir le lien | les deux |
+| Ctrl+clic | Ouvrir le lien ; sur un autre mot, l'insérer à l'invite | les deux, HyprTerm |
+| Ctrl+Espace | Ouvrir la liste de complétion | HyprTerm |
 
 Les profils (MLG-453) les rendront réglables.

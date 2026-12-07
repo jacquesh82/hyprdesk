@@ -301,6 +301,16 @@ impl Term {
         (f.pgid as u32 != p.pid()).then(|| f.name.unwrap_or_else(|| "?".into()))
     }
 
+    /// Le shell attend une commande : écran principal, souris libre, aucun
+    /// programme lancé depuis lui (MLG-573 : la complétion ne s'offre que là).
+    pub fn at_prompt(&self) -> bool {
+        self.started()
+            && !self.exited
+            && self.screen.is_main_screen()
+            && self.screen.modes.mouse_tracking == hyprterm_vt::screen::MouseTracking::None
+            && self.running().is_none()
+    }
+
     /// Ferme le pseudo-terminal et signale la fermeture à son programme.
     pub fn hangup(&mut self) {
         if let Some(p) = self.pty.take() {

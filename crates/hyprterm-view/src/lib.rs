@@ -105,6 +105,7 @@ pub struct TerminalView<'a, Message> {
     on_resize: Option<Callback<'a, GridSize, Message>>,
     on_scroll: Option<Callback<'a, i32, Message>>,
     on_open: Option<Callback<'a, String, Message>>,
+    on_word: Option<Callback<'a, String, Message>>,
 }
 
 impl<'a, Message> TerminalView<'a, Message> {
@@ -121,6 +122,7 @@ impl<'a, Message> TerminalView<'a, Message> {
             on_resize: None,
             on_scroll: None,
             on_open: None,
+            on_word: None,
         }
     }
 
@@ -181,6 +183,13 @@ impl<'a, Message> TerminalView<'a, Message> {
     /// Ouverture d'un lien (Ctrl + clic).
     pub fn on_open(mut self, f: impl Fn(String) -> Message + 'a) -> Self {
         self.on_open = Some(Box::new(f));
+        self
+    }
+
+    /// Ctrl + clic sur un mot qui n'est pas un lien : le mot, à insérer à
+    /// l'invite (MLG-573).
+    pub fn on_word(mut self, f: impl Fn(String) -> Message + 'a) -> Self {
+        self.on_word = Some(Box::new(f));
         self
     }
 
@@ -520,7 +529,7 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<State>();
-        if state.modifiers.control() && self.link_under(state, cursor, layout.bounds()) {
+        if state.modifiers.control() && self.target_under(state, cursor, layout.bounds()) {
             mouse::Interaction::Pointer
         } else if cursor.is_over(layout.bounds()) {
             mouse::Interaction::Text

@@ -2,7 +2,8 @@
 //! lieu de barre de titre (comme gnome-terminal), les panneaux, les menus et
 //! la carte « Fermer quand même ? ».
 
-use crate::app::{App, BAR_HEIGHT, Chrome, Closing, Menu, Message, PANE_SPACING, Win};
+use crate::app::{App, BAR_HEIGHT, Chrome, Closing, Menu, Message, PANE_SPACING, Popup, Win};
+use crate::complete::Kind;
 use crate::dock::{self, Drop};
 use crate::shortcuts::{self, Action};
 use hyprdesk_i18n::tr;
@@ -23,6 +24,13 @@ pub const MENU_WIDTH: f32 = 270.0;
 const BUTTON: f32 = 36.0;
 
 const ITEM_HEIGHT: f32 = 30.0;
+
+/// Liste de complétion (MLG-573) : largeur, hauteur d'une proposition,
+/// nombre de propositions montrées à la fois, hauteur de la ligne d'aide.
+const COMPLETE_WIDTH: f32 = 380.0;
+const COMPLETE_ROW: f32 = 24.0;
+const COMPLETE_ROWS: usize = 8;
+const COMPLETE_HINT: f32 = 22.0;
 
 /// Largeur d'un onglet : la place se partage, entre 72 et 220 pixels.
 pub fn tab_width(win: &Win) -> f32 {
@@ -50,6 +58,15 @@ pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
         && let Some(r) = dock::preview(drop, &dock::regions(&tab.panes, win.body(), PANE_SPACING))
     {
         layers.push(drop_preview(c, drop, r));
+    }
+    if let Some(p) = &app.popup
+        && win.menu.is_none()
+        && win.confirm.is_none()
+        && let Some(tab) = win.tab()
+        && tab.focused_term() == Some(p.term)
+        && let Some(list) = completion(app, win, tab, p)
+    {
+        layers.push(list);
     }
     if let Some(m) = &win.menu {
         layers.push(
@@ -225,8 +242,17 @@ fn panes<'a>(
             .on_resize(move |g| Message::Resize(tid, g))
             .on_scroll(move |n| Message::Scroll(tid, n))
             .on_open(Message::OpenUrl)
-            .on_key(move |k, p, m| shortcuts::action(k, p, m).map(|a| Message::Do(id, a)))
+            // La liste de complétion passe avant les raccourcis.
+            .on_key(move |k, p, m| {
+                app.complete_key(tid, k, m)
+                    .or_else(|| shortcuts::action(k, p, m).map(|a| Message::Do(id, a)))
+            })
             .on_context(move |ctx| Message::Context(id, tid, ctx));
+        let view = if app.options.completion {
+            view.on_word(move |word| Message::Word(id, tid, word))
+        } else {
+            view
+        };
         // Plusieurs panneaux : un liseré d'accent sur celui qui a le clavier.
         let ring = if several && active {
             c.accent
@@ -359,6 +385,134 @@ fn drop_preview<'a>(c: Chrome, drop: Drop, r: iced::Rectangle) -> Element<'a, Me
     pin(zone).x(r.x).y(r.y).into()
 }
 
+/// Liste de complétion, sous le curseur du terminal qui a le clavier (au-
+/// dessus s'il n'y a pas la place), alignée sur le début du mot en cours.
+fn completion<'a>(
+    app: &'a App,
+    win: &'a Win,
+    tab: &'a crate::app::Tab,
+    p: &'a Popup,
+) -> Option<Element<'a, Message>> {
+    let c = app.chrome;
+    let t = app.terms.get(&p.term)?;
+    let region = *dock::regions(&tab.panes, win.body(), PANE_SPACING).get(&tab.focus)?;
+    let s = &t.screen;
+    let (cw, ch) = (s.cell_width.max(1) as f32, s.cell_height.max(1) as f32);
+    // Le terminal est dans un cadre d'un pixel, puis sa marge.
+    let pad = 1.0 + app.appearance.padding;
+    let start = s.cursor.x.saturating_sub(p.prefix.chars().count());
+    let top = region.y + pad + s.cursor.y as f32 * ch;
+
+    // Fenêtre de propositions montrées : elle suit le choix.
+    let shown = p.items.len().min(COMPLETE_ROWS);
+    let first = p
+        .selected
+        .map_or(0, |i| (i + 1).saturating_sub(shown))
+        .min(p.items.len() - shown);
+    let mono = iced::Font::with_name(crate::app::DEFAULT_FONT);
+    let mut col = column![].width(Length::Fill);
+    for (i, it) in p.items.iter().enumerate().skip(first).take(shown) {
+        let chosen = p.selected == Some(i);
+        let kind_color = match it.kind {
+            _ if chosen => c.accent_fg,
+            Kind::Dir | Kind::Command => c.accent,
+            Kind::File | Kind::Word => c.muted,
+        };
+        let line = row![
+            container(
+                text(it.text.as_str())
+                    .size(13)
+                    .font(mono)
+                    .wrapping(Wrapping::None)
+            )
+            .width(Length::Fill)
+            .clip(true),
+            text(tr(it.kind.label())).size(11).color(kind_color),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        col = col.push(
+            button(line)
+                .width(Length::Fill)
+                .height(COMPLETE_ROW)
+                .padding(Padding::from([0, 8]))
+                .on_press(Message::CompletePick(p.term, i))
+                .style(move |_, st| {
+                    let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
+                    button::Style {
+                        background: if chosen {
+                            Some(c.accent.into())
+                        } else if hover {
+                            Some(c.hover.into())
+                        } else {
+                            None
+                        },
+                        text_color: if chosen { c.accent_fg } else { c.fg },
+                        border: Border {
+                            radius: 4.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }
+                }),
+        );
+    }
+    let hint = if p.selected.is_some() {
+        tr("Entrée : valider · Haut, Bas : choisir · Échap : fermer")
+    } else {
+        tr("Bas : choisir une proposition")
+    };
+    let count = if p.items.len() > shown {
+        match p.selected {
+            Some(i) => format!("{}/{}", i + 1, p.items.len()),
+            None => p.items.len().to_string(),
+        }
+    } else {
+        String::new()
+    };
+    col = col.push(
+        container(
+            row![
+                text(hint).size(11).color(c.muted).width(Length::Fill),
+                text(count).size(11).color(c.muted)
+            ]
+            .align_y(Alignment::Center),
+        )
+        .height(COMPLETE_HINT)
+        .padding(Padding::from([0, 8]))
+        .align_y(Alignment::Center),
+    );
+    let height = shown as f32 * COMPLETE_ROW + COMPLETE_HINT + 10.0;
+    let card = container(col)
+        .width(COMPLETE_WIDTH)
+        .padding(4)
+        .style(move |_| container::Style {
+            background: Some(c.menu.into()),
+            text_color: Some(c.fg),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+                offset: Vector::new(0.0, 4.0),
+                blur_radius: 16.0,
+            },
+            ..Default::default()
+        });
+    let body = win.body();
+    let x = (region.x + pad + start as f32 * cw - 12.0)
+        .clamp(0.0, (body.width - COMPLETE_WIDTH - 4.0).max(0.0));
+    let below = top + ch + 2.0;
+    let y = if below + height <= body.height {
+        below
+    } else {
+        (top - height - 2.0).max(0.0)
+    };
+    Some(pin(opaque(card)).x(x).y(y).into())
+}
+
 enum Item {
     Entry(&'static str, Option<&'static str>, Option<Message>),
     /// Texte libre (nom d'une autre fenêtre).
@@ -471,6 +625,16 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                 entry("Agrandir le texte", FontBigger, id),
                 entry("Réduire le texte", FontSmaller, id),
                 entry("Taille normale", FontReset, id),
+                Item::Sep,
+                Item::Entry(
+                    "Complétion à la saisie",
+                    Some(if app.options.completion {
+                        "Activée"
+                    } else {
+                        "Désactivée"
+                    }),
+                    Some(Message::ToggleCompletion),
+                ),
                 Item::Sep,
                 entry(
                     if win.fullscreen {

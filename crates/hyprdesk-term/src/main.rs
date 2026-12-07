@@ -6,11 +6,13 @@
 
 mod app;
 mod cli;
+mod complete;
 mod dock;
 mod env;
 mod hypr;
 #[cfg(unix)]
 mod ipc;
+mod options;
 mod request;
 mod shortcuts;
 mod term;

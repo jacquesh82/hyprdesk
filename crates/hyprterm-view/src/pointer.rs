@@ -134,6 +134,15 @@ impl<'a, Message> TerminalView<'a, Message> {
                             }
                             return true;
                         }
+                        if state.modifiers.control()
+                            && !state.modifiers.alt()
+                            && !state.modifiers.shift()
+                            && let Some(f) = &self.on_word
+                            && let Some(word) = hyprterm_vt::words::word_at(s, abs, cell.0)
+                        {
+                            shell.publish(f(word));
+                            return true;
+                        }
                         let now = Instant::now();
                         let count = match state.last_click {
                             Some((t, c, n)) if now - t < MULTI_CLICK && c == (cell.0, abs) => {
@@ -288,8 +297,9 @@ impl<'a, Message> TerminalView<'a, Message> {
         }
     }
 
-    /// Un lien est-il sous la souris (pour la main avec Ctrl) ?
-    pub(crate) fn link_under(
+    /// Un lien, ou un mot à insérer, est-il sous la souris (pour la main
+    /// avec Ctrl) ?
+    pub(crate) fn target_under(
         &self,
         state: &State,
         cursor: mouse::Cursor,
@@ -302,7 +312,10 @@ impl<'a, Message> TerminalView<'a, Message> {
             return false;
         };
         let (x, y) = self.cell_at(bounds, m, pos);
-        hyprterm_vt::links::link_at(self.screen, self.screen.absolute_line_of_visible(y), x)
-            .is_some()
+        let abs = self.screen.absolute_line_of_visible(y);
+        hyprterm_vt::links::link_at(self.screen, abs, x).is_some()
+            || (self.on_word.is_some()
+                && !self.reporting(state)
+                && hyprterm_vt::words::word_at(self.screen, abs, x).is_some())
     }
 }

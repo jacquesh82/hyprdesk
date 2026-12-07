@@ -33,6 +33,7 @@ pub mod screen;
 pub mod selection;
 pub mod store;
 pub mod utf8;
+pub mod words;
 
 mod charset_tables;
 
