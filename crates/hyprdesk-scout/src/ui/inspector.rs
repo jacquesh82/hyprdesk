@@ -1,0 +1,524 @@
+//! Inspecteur : aperçu, occupation, image et son.
+
+use super::*;
+use iced::widget::column;
+
+impl<'a> Ui<'a> {
+    pub(super) fn inspector(self, tab: &'a Tab, full: bool) -> El<'a> {
+        let slot = tab.slot();
+        let mut fields = column![self.heading(self.tr_label("Get Info"))]
+            .spacing(11)
+            .width(Fill);
+        if slot.selected.len() > 1 {
+            fields = fields.push(self.body(format!(
+                "{} {}",
+                slot.selected.len(),
+                self.tr_label("selected")
+            )));
+        } else if let Some(entry) = slot.current() {
+            if !full {
+                fields = fields.push(
+                    container(self.inspector_art(tab, entry, 64.))
+                        .center_x(Fill)
+                        .padding([5, 0]),
+                );
+            }
+            fields = fields
+                .push(self.heading(entry.label.as_str()))
+                .push(self.rule());
+            let path = entry
+                .trash
+                .as_ref()
+                .map_or_else(|| entry.path.clone(), |trash| trash.original_path());
+            let mut properties = vec![
+                ("Type", self.lang.kind(entry.kind).into()),
+                (
+                    "Size",
+                    if entry.is_dir() {
+                        "—".into()
+                    } else {
+                        byte_size(entry.size)
+                    },
+                ),
+                ("Modified", date(entry.modified)),
+                ("Permissions", format!("{:04o}", entry.mode & 0o7777)),
+                ("Owner", format!("UID {} · GID {}", entry.uid, entry.gid)),
+                ("Path", path.display().to_string()),
+            ];
+            if let Some((
+                _,
+                Ok(Preview::Image { dimensions, .. } | Preview::Document { dimensions, .. }),
+            )) = &tab.preview
+            {
+                properties.push(("Dimensions", format!("{} × {}", dimensions.0, dimensions.1)));
+            }
+            if let Some((_, Ok(Preview::Link(path)))) = &tab.preview {
+                properties.push(("Link target", path.display().to_string()));
+            }
+            for (label, value) in properties {
+                fields = fields
+                    .push(column![self.caption(self.tr_label(label)), self.body(value)].spacing(3));
+            }
+            fields = fields.push(self.control("Quick Look", Action::QuickLook));
+        } else {
+            fields = fields.push(self.caption(self.tr_label("No selection")));
+        }
+        scrollable(fields).width(Fill).into()
+    }
+
+    pub(super) fn preview(self, tab: &'a Tab, zoom: f32, turns: u8) -> El<'a> {
+        let slot = tab.slot();
+        let Some(entry) = slot.current() else {
+            let label = if tab.reveal.is_some() || slot.cancel.is_some() {
+                "Loading…"
+            } else {
+                "Select a file to preview it"
+            };
+            return container(self.caption(self.tr_label(label)))
+                .center(Fill)
+                .into();
+        };
+        let Some((_, preview)) = tab.preview.as_ref().filter(|(path, _)| path == &entry.path)
+        else {
+            // L'indicateur du Coup d'œil : ce qui se passe, d'après le nom.
+            let label = if tab.preview_cancel.is_some() {
+                use hyprdesk_preview::quicklook::Étape;
+                match preview::step(entry) {
+                    Étape::Chargement => "Loading…",
+                    Étape::Conversion => "Rendering the preview…",
+                    Étape::Bureautique => "Converting the document…",
+                }
+            } else {
+                "Preview unavailable"
+            };
+            return container(self.caption(self.tr_label(label)))
+                .center(Fill)
+                .into();
+        };
+        match preview {
+            Ok(Preview::Image { handle, dimensions }) => {
+                self.picture(handle, *dimensions, zoom, turns)
+            }
+            // Une page d'un document de bureautique (MLG-463), comme une
+            // image ; la note dit les pages au-delà des premières.
+            Ok(Preview::Document {
+                handle,
+                dimensions,
+                note,
+                ..
+            }) => self.noted(note, self.picture(handle, *dimensions, zoom, turns)),
+            // Une page web rendue : toute sa largeur, sa hauteur défile.
+            Ok(Preview::Web {
+                image: Some((handle, _)),
+                note,
+                ..
+            }) => self.noted(
+                note,
+                scrollable(
+                    container(
+                        widget::image(handle.clone())
+                            .width(Fill)
+                            .content_fit(ContentFit::Contain),
+                    )
+                    .padding(10),
+                )
+                .width(Fill)
+                .height(Fill)
+                .into(),
+            ),
+            Ok(Preview::Web {
+                image: None,
+                source,
+                note,
+            }) => self.noted(
+                note,
+                scrollable(
+                    container(
+                        text(source.as_str())
+                            .size(self.size())
+                            .font(self.design.typography.mono)
+                            .wrapping(text::Wrapping::WordOrGlyph),
+                    )
+                    .width(Fill)
+                    .padding(15),
+                )
+                .width(Fill)
+                .height(Fill)
+                .into(),
+            ),
+            Ok(Preview::Media {
+                image,
+                wave,
+                facts,
+                note,
+                ..
+            }) => {
+                // La lecture en cours : sa dernière image prend la place de
+                // la vignette (une vidéo, une pochette).
+                let player = tab.player.as_ref();
+                let frame = player.and_then(|p| p.frame.as_ref());
+                let art: El<'a> = match (frame, image) {
+                    (Some(frame), _) => container(
+                        widget::image(frame.clone())
+                            .content_fit(ContentFit::Contain)
+                            .width(Fill)
+                            .height(Fill),
+                    )
+                    .center(Fill)
+                    .padding(10)
+                    .into(),
+                    (None, Some((handle, dimensions))) => {
+                        self.picture(handle, *dimensions, zoom, turns)
+                    }
+                    (None, None) if !wave.is_empty() => {
+                        container(container(self.wave(wave)).max_width(420))
+                            .center(Fill)
+                            .padding(16)
+                            .into()
+                    }
+                    (None, None) => container(self.file_icon(Some(entry), 82.))
+                        .center(Fill)
+                        .into(),
+                };
+                let playing = player.is_some_and(|p| p.playing());
+                let mut transport =
+                    row![self.control(if playing { "Pause" } else { "Play" }, Action::Play)]
+                        .spacing(10)
+                        .align_y(Alignment::Center);
+                if let Some(position) = player.and_then(|p| p.position()) {
+                    transport = transport.push(self.caption(position));
+                }
+                match player.and_then(|p| p.problem()) {
+                    Some(crate::player::Problem::NoLibmpv) => {
+                        transport =
+                            transport.push(self.caption(
+                                self.tr_label("Playback unavailable: install mpv (libmpv)"),
+                            ));
+                    }
+                    Some(crate::player::Problem::Failed(error)) => {
+                        transport = transport.push(self.caption(error));
+                    }
+                    None => {}
+                }
+                let mut lines = column![transport].spacing(6).padding([0, 16]).width(Fill);
+                for (label, value) in facts {
+                    lines = lines.push(
+                        row![
+                            self.caption(self.tr_label(label)).width(110),
+                            self.body(value.as_str()),
+                        ]
+                        .spacing(8),
+                    );
+                }
+                self.noted(
+                    note,
+                    column![art, lines]
+                        .spacing(8)
+                        .padding(iced::Padding::ZERO.bottom(12))
+                        .into(),
+                )
+            }
+            Ok(Preview::Text(content)) | Ok(Preview::Hex { content, .. }) => {
+                let title = matches!(preview, Ok(Preview::Hex { elf: true, .. }))
+                    .then(|| self.caption("ELF"));
+                let mut body = column![].spacing(8);
+                if let Some(title) = title {
+                    body = body.push(title);
+                }
+                body = body.push(
+                    text(content.as_str())
+                        .size(self.size())
+                        .font(self.design.typography.mono)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                );
+                scrollable(container(body).width(Fill).padding(15))
+                    .width(Fill)
+                    .height(Fill)
+                    .into()
+            }
+            Ok(Preview::Markdown(items)) => {
+                let style = widget::markdown::Settings::with_text_size(
+                    self.size(),
+                    self.app.theme(self.id),
+                );
+                let markdown = widget::markdown::view(items, style).map(|_| Message::Noop);
+                scrollable(container(markdown).padding(18).width(Fill))
+                    .width(Fill)
+                    .height(Fill)
+                    .into()
+            }
+            Ok(Preview::Link(path)) => container(
+                column![
+                    self.file_icon(Some(entry), 72.),
+                    self.heading(self.tr_label("Link target")),
+                    self.body(path.display().to_string()),
+                ]
+                .align_x(Alignment::Center)
+                .spacing(10),
+            )
+            .center(Fill)
+            .padding(16)
+            .into(),
+            Ok(Preview::Details) => {
+                let mut body = column![
+                    self.file_icon(Some(entry), 82.),
+                    self.heading(entry.label.as_str()),
+                    self.caption(self.lang.kind(entry.kind)),
+                ]
+                .spacing(10)
+                .align_x(Alignment::Center);
+                if let Some(occupancy) = self.occupancy(tab) {
+                    body = body.push(occupancy);
+                }
+                scrollable(container(body).center_x(Fill).padding(16))
+                    .width(Fill)
+                    .height(Fill)
+                    .into()
+            }
+            Err(error) => container(
+                column![
+                    self.file_icon(Some(entry), 64.),
+                    self.heading(self.tr_label("Preview unavailable")),
+                    self.caption(error.as_str()),
+                ]
+                .align_x(Alignment::Center)
+                .spacing(10),
+            )
+            .center(Fill)
+            .padding(16)
+            .into(),
+        }
+    }
+
+    /// L'occupation du dossier choisi (servie par hyprdesk) : total, barre
+    /// empilée par catégorie et sa légende (la couleur ne porte jamais seule
+    /// le sens), plus gros sous-dossiers, âge du calcul et « Actualiser ».
+    pub(super) fn occupancy(self, tab: &'a Tab) -> Option<El<'a>> {
+        use crate::occupancy::{self as occ, Failure};
+        let state = tab.occupancy.as_ref()?;
+        let lang = self.lang;
+        let o = match &state.result {
+            None => {
+                return Some(
+                    self.caption(self.tr_label("Computing folder usage…"))
+                        .into(),
+                );
+            }
+            Some(Err(Failure::Failed(message))) => {
+                let mut c = column![self.caption(self.tr_label("Folder usage unavailable"))]
+                    .spacing(4)
+                    .align_x(Alignment::Center);
+                if !message.is_empty() {
+                    c = c.push(self.caption(message.as_str()));
+                }
+                return Some(c.into());
+            }
+            Some(Err(Failure::Cancelled)) => return None,
+            Some(Ok(o)) => o,
+        };
+        let d = self.design;
+        let tints = occ::tints(d.accent, d.surface, d.ink);
+        let least = if o.complete() {
+            String::new()
+        } else {
+            format!("{} ", self.tr_label("at least"))
+        };
+        let mut c = column![self.body(format!(
+            "{least}{} · {}",
+            byte_size(o.size),
+            occ::files(lang, o.files)
+        ))]
+        .spacing(8)
+        .width(Fill)
+        .max_width(360);
+        let portions = o.portions();
+        if !portions.is_empty() {
+            let mut bar = row![].spacing(2).height(8).width(Fill);
+            for &(i, p) in &portions {
+                let color = tints[i];
+                bar = bar.push(
+                    container(Space::new())
+                        .width(iced::Length::FillPortion(p))
+                        .height(8)
+                        .style(move |_| container::Style {
+                            background: fill(color),
+                            border: Border {
+                                radius: 2.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }),
+                );
+            }
+            c = c.push(bar);
+            for &(i, _) in &portions {
+                let name = occ::CATEGORIES[i];
+                let Some(share) = o.categories.iter().find(|s| s.category == name) else {
+                    continue;
+                };
+                let color = tints[i];
+                c = c.push(
+                    row![
+                        container(Space::new()).width(9).height(9).style(move |_| {
+                            container::Style {
+                                background: fill(color),
+                                border: Border {
+                                    radius: 2.0.into(),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            }
+                        }),
+                        self.caption(occ::label(lang, name)).width(Fill),
+                        self.caption(format!(
+                            "{} · {} · {}",
+                            byte_size(share.size),
+                            occ::files(lang, share.files),
+                            occ::percent(share.size, o.size)
+                        )),
+                    ]
+                    .spacing(7)
+                    .align_y(Alignment::Center),
+                );
+            }
+        }
+        let largest = o.largest(3);
+        if !largest.is_empty() {
+            c = c.push(self.caption(self.tr_label("Largest subfolders")));
+            for (name, size) in largest {
+                let name = name.map_or_else(
+                    || self.tr_label("Files in this folder").to_owned(),
+                    str::to_owned,
+                );
+                let ratio = if o.size == 0 {
+                    0.
+                } else {
+                    size as f32 / o.size as f32
+                };
+                let accent = d.accent;
+                let track = mix(d.surface, d.ink, 0.15);
+                c = c.push(
+                    column![
+                        row![
+                            one_line(name, (self.size() - 2.).max(11.))
+                                .color(d.ink)
+                                .width(Fill),
+                            self.caption(format!(
+                                "{} · {}",
+                                byte_size(size),
+                                occ::percent(size, o.size)
+                            )),
+                        ]
+                        .spacing(7),
+                        widget::progress_bar(0.0..=1.0, ratio)
+                            .girth(4)
+                            .style(move |_| widget::progress_bar::Style {
+                                background: iced::Background::Color(track),
+                                bar: iced::Background::Color(accent),
+                                border: Border {
+                                    radius: 2.0.into(),
+                                    ..Default::default()
+                                },
+                            }),
+                    ]
+                    .spacing(3),
+                );
+            }
+        }
+        let mut foot = row![
+            self.caption(occ::age(lang, occ::now(), o.computed))
+                .width(Fill)
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        foot = if state.busy {
+            foot.push(self.caption(self.tr_label("Updating…")))
+        } else {
+            foot.push(self.control("Refresh", Action::RefreshOccupancy))
+        };
+        c = c.push(foot);
+        Some(c.into())
+    }
+
+    /// Une image à sa place dans l'aperçu : ajustée, ou agrandie et
+    /// défilante (`zoom`), tournée de `turns` quarts de tour.
+    pub(super) fn picture(
+        self,
+        handle: &widget::image::Handle,
+        dimensions: (u32, u32),
+        zoom: f32,
+        turns: u8,
+    ) -> El<'a> {
+        let rotation = Rotation::Solid(Radians(turns as f32 * std::f32::consts::FRAC_PI_2));
+        let image = widget::image(handle.clone())
+            .rotation(rotation)
+            .content_fit(ContentFit::Contain);
+        if zoom > 1. {
+            scrollable(
+                container(
+                    image
+                        .width((dimensions.0 as f32 * zoom).min(4800.))
+                        .height((dimensions.1 as f32 * zoom).min(4800.)),
+                )
+                .padding(12),
+            )
+            .direction(scrollable::Direction::Both {
+                vertical: scrollable::Scrollbar::new(),
+                horizontal: scrollable::Scrollbar::new(),
+            })
+            .width(Fill)
+            .height(Fill)
+            .into()
+        } else {
+            container(image.width(Fill).height(Fill))
+                .center(Fill)
+                .padding(10)
+                .clip(true)
+                .into()
+        }
+    }
+
+    /// Un aperçu et, au-dessus, la note du rendu commun (outil absent, pages
+    /// au-delà des premières, page longue).
+    pub(super) fn noted(self, note: &'a Option<String>, body: El<'a>) -> El<'a> {
+        match note {
+            Some(note) => column![
+                container(self.caption(note.as_str()))
+                    .padding([8, 14])
+                    .width(Fill),
+                body
+            ]
+            .height(Fill)
+            .into(),
+            None => body,
+        }
+    }
+
+    /// La forme d'onde d'un son sans pochette : ses crêtes en barres, à
+    /// l'accent du thème.
+    pub(super) fn wave(self, wave: &[f32]) -> El<'a> {
+        const HEIGHT: f32 = 72.;
+        let color = self.design.accent;
+        let mut bars = row![]
+            .spacing(1)
+            .height(HEIGHT)
+            .width(Fill)
+            .align_y(Alignment::Center);
+        for &peak in wave {
+            bars = bars.push(
+                container(Space::new())
+                    .width(Fill)
+                    .height((peak.clamp(0., 1.) * HEIGHT).max(2.))
+                    .style(move |_| container::Style {
+                        background: fill(color),
+                        border: Border {
+                            radius: 1.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+            );
+        }
+        bars.into()
+    }
+}

@@ -1,0 +1,578 @@
+//! Dialogues, reprise en administrateur et opérations en cours.
+
+use super::*;
+use iced::widget::column;
+
+impl<'a> Ui<'a> {
+    pub(super) fn dialog(self, browser: &'a Browser, dialog: &'a Dialog) -> El<'a> {
+        let tab = browser.tab();
+        let mut content = column![].spacing(9).width(Fill);
+        let title = match dialog {
+            Dialog::Actions | Dialog::Context { .. } => {
+                content = content.push(self.actions(browser));
+                "Actions"
+            }
+            Dialog::Admin(admin) => {
+                content = content.push(self.admin(admin));
+                "Administrator rights"
+            }
+            Dialog::Jobs => {
+                content = content.push(self.jobs());
+                "Operations"
+            }
+            Dialog::Settings => {
+                content = content.push(self.settings());
+                "Settings"
+            }
+            Dialog::Plugins => {
+                content = content.push(self.plugins(browser));
+                "Plugins"
+            }
+            Dialog::Backup => {
+                content = content.push(self.backup(browser));
+                "Backup"
+            }
+            Dialog::TimeMachine(timeline) => {
+                content = content.push(self.time_machine(timeline));
+                "Time Machine (Backup)"
+            }
+            Dialog::Connect(form) => {
+                content = content.push(self.connection(browser, form));
+                "Connect to server"
+            }
+            Dialog::Tour(step) => {
+                content = content.push(self.tour(*step));
+                "Guided tour"
+            }
+
+            Dialog::Palette(value) => {
+                content = content.push(
+                    text_input(self.tr_label("Search actions"), value)
+                        .id(input_id(self.id, "palette"))
+                        .on_input(move |value| self.act(Action::PaletteInput(value)))
+                        .on_submit(self.act(Action::PaletteSubmit))
+                        .padding(8)
+                        .size(self.size()),
+                );
+                for (label, action) in palette_actions(self.lang, value).into_iter().take(9) {
+                    content = content.push(
+                        self.button(self.body(label), Some(action), false)
+                            .width(Fill),
+                    );
+                }
+                "Command palette"
+            }
+            Dialog::Text { command, value } => {
+                let title = match command {
+                    TextCommand::Folder => "Create folder",
+                    TextCommand::File => "Create file",
+                    TextCommand::Rename => "Rename",
+                    TextCommand::SaveSearch => "Save search",
+                    TextCommand::Compress => "Compress",
+                };
+                let valid = match command {
+                    TextCommand::SaveSearch => !value.trim().is_empty(),
+                    TextCommand::Compress => {
+                        valid_name(value) && crate::archive::format_of(value).is_some()
+                    }
+                    _ => valid_name(value),
+                };
+                content = content.push(
+                    text_input(self.tr_label("Name"), value)
+                        .id(input_id(self.id, "form"))
+                        .on_input(move |value| self.act(Action::FormInput(value)))
+                        .on_submit(self.act(Action::SubmitForm))
+                        .padding(8)
+                        .size(self.size()),
+                );
+                if matches!(command, TextCommand::Compress) {
+                    // Le format suit l'extension ; les boutons la changent.
+                    let current = crate::archive::format_of(value);
+                    let mut formats = row![].spacing(4);
+                    for format in crate::archive::writable() {
+                        formats = formats.push(self.button(
+                            self.body(format),
+                            Some(Action::ArchiveFormat(format)),
+                            current == Some(format),
+                        ));
+                    }
+                    content = content.push(formats.wrap());
+                }
+                content = content.push(
+                    row![
+                        Space::new().width(Fill),
+                        self.control("Cancel", Action::Dismiss),
+                        self.button(
+                            self.body(self.tr_label(if matches!(command, TextCommand::Compress) {
+                                "Compress"
+                            } else {
+                                "Save"
+                            })),
+                            valid.then_some(Action::SubmitForm),
+                            true
+                        ),
+                    ]
+                    .spacing(6),
+                );
+                if let Some(status) = &browser.status {
+                    content = content.push(self.caption(status.as_str()).color(self.design.danger));
+                }
+                title
+            }
+            Dialog::OpenWith {
+                paths,
+                mimes,
+                filter,
+                always,
+            } => {
+                let what = match paths.as_slice() {
+                    [one] => display_name(one),
+                    many => format!("{} {}", many.len(), self.tr_label("items")),
+                };
+                content = content.push(self.caption(what)).push(
+                    text_input(self.tr_label("Search applications"), filter)
+                        .id(input_id(self.id, "open-with"))
+                        .on_input(move |value| self.act(Action::OpenWithFilter(value)))
+                        .padding(8)
+                        .size(self.size()),
+                );
+                let needle = filter.trim().to_lowercase();
+                let wanted = |app: &crate::apps::DesktopApp| {
+                    needle.is_empty()
+                        || app.name.to_lowercase().contains(&needle)
+                        || app.id.to_lowercase().contains(&needle)
+                };
+                let recommended: Vec<_> = self
+                    .app
+                    .apps
+                    .for_mimes(mimes)
+                    .into_iter()
+                    .filter(|app| wanted(app))
+                    .collect();
+                let others: Vec<_> = self
+                    .app
+                    .apps
+                    .visible()
+                    .filter(|app| wanted(app) && !recommended.iter().any(|r| r.id == app.id))
+                    .collect();
+                let line = |app: &'a crate::apps::DesktopApp, default: bool| {
+                    let mut label = row![self.body(app.name.as_str()), Space::new().width(Fill)]
+                        .spacing(8)
+                        .align_y(Alignment::Center);
+                    if default {
+                        label = label.push(self.caption(self.tr_label("Default")));
+                    }
+                    self.button(label, Some(Action::OpenWith(app.id.clone())), false)
+                        .width(Fill)
+                };
+                if !recommended.is_empty() {
+                    content = content.push(self.caption(self.tr_label("Recommended applications")));
+                    let first = needle
+                        .is_empty()
+                        .then(|| self.app.apps.for_mimes(mimes).first().map(|a| a.id.clone()))
+                        .flatten();
+                    for app in &recommended {
+                        content =
+                            content.push(line(app, first.as_deref() == Some(app.id.as_str())));
+                    }
+                }
+                if !others.is_empty() {
+                    content = content.push(self.caption(self.tr_label("Other applications")));
+                    for app in &others {
+                        content = content.push(line(app, false));
+                    }
+                }
+                if recommended.is_empty() && others.is_empty() {
+                    content = content.push(self.caption(self.tr_label("No application found")));
+                }
+                if !mimes.is_empty() {
+                    content = content.push(self.rule()).push(
+                        toggler(*always)
+                            .label(self.tr_label("Always use for this file type"))
+                            .on_toggle(move |value| self.act(Action::OpenWithAlways(value)))
+                            .text_size(self.size()),
+                    );
+                }
+                "Open with"
+            }
+            Dialog::Transfer {
+                sources,
+                destination,
+                cut,
+            } => {
+                content = content
+                    .push(self.body(format!(
+                        "{} {} · {}",
+                        sources.len(),
+                        self.tr_label("items"),
+                        self.tr_label(if *cut { "Cut" } else { "Copy" })
+                    )))
+                    .push(self.caption(destination.display().to_string()))
+                    .push(self.rule())
+                    .push(self.caption(self.tr_label("If a name already exists")))
+                    .push(
+                        row![
+                            self.control("Stop on conflict", Action::Transfer(Collision::Stop)),
+                            self.control("Skip conflicts", Action::Transfer(Collision::Skip)),
+                            self.button(
+                                self.body(self.tr_label("Keep both")),
+                                Some(Action::Transfer(Collision::KeepBoth)),
+                                true
+                            ),
+                        ]
+                        .spacing(4)
+                        .wrap(),
+                    );
+                "Copy or move files"
+            }
+            Dialog::EmptyTrash { items: None, .. } => {
+                content = content.push(self.caption(self.tr_label("Loading…")));
+                "Empty Trash"
+            }
+            Dialog::Purge(_) | Dialog::Erase(_) | Dialog::EmptyTrash { items: Some(_), .. } => {
+                let (count, warning, action) = match dialog {
+                    Dialog::Purge(items) => (
+                        items.len(),
+                        "This permanently deletes the selected items from the Trash.",
+                        "Delete permanently",
+                    ),
+                    Dialog::Erase(paths) => (
+                        paths.len(),
+                        "This permanently deletes the selected files and folders.",
+                        "Delete permanently",
+                    ),
+                    Dialog::EmptyTrash {
+                        items: Some(items), ..
+                    } => (
+                        items.len(),
+                        "This permanently deletes these items from the Trash.",
+                        "Empty Trash",
+                    ),
+                    _ => unreachable!(),
+                };
+                content = content
+                    .push(self.body(self.tr_label(warning)))
+                    .push(self.caption(format!(
+                        "{count} {} · {}",
+                        self.tr_label("items"),
+                        self.tr_label("You cannot undo this operation.")
+                    )))
+                    .push(
+                        row![
+                            Space::new().width(Fill),
+                            self.control("Cancel", Action::Dismiss),
+                            self.button(
+                                self.body(self.tr_label(action)).color(self.design.danger),
+                                Some(Action::ConfirmPurge),
+                                true
+                            ),
+                        ]
+                        .spacing(6),
+                    );
+                action
+            }
+            Dialog::Tags {
+                value,
+                common,
+                rename,
+            } => {
+                if let Some(common) = common {
+                    if rename.is_none() {
+                        for tag in &self.app.settings.tags {
+                            let selected = common.contains(&tag.id);
+                            let color = tag_color(&tag.color, self.design.accent);
+                            let action = (!tab.slot().selected.is_empty())
+                                .then(|| Action::ToggleTag(tag.id.clone()));
+                            let control = self
+                                .button(
+                                    row![
+                                        self.body("●").color(color),
+                                        self.body(tag.name.as_str()),
+                                        Space::new().width(Fill),
+                                        self.caption(if selected { "✓" } else { "" }),
+                                    ]
+                                    .spacing(8)
+                                    .align_y(Alignment::Center),
+                                    action,
+                                    selected,
+                                )
+                                .width(Fill);
+                            content = content.push(
+                                row![
+                                    control,
+                                    self.control("Rename", Action::RenameTag(tag.id.clone())),
+                                    self.glyph(
+                                        "close",
+                                        Some(Action::RemoveTag(tag.id.clone())),
+                                        "Remove tag",
+                                        false
+                                    ),
+                                ]
+                                .align_y(Alignment::Center),
+                            );
+                        }
+                    }
+                    content = content.push(
+                        row![
+                            text_input(self.tr_label("Tag name"), value)
+                                .id(input_id(self.id, "tag"))
+                                .on_input(move |value| self.act(Action::TagInput(value)))
+                                .on_submit(self.act(Action::SaveTag))
+                                .padding(8)
+                                .size(self.size()),
+                            self.control(
+                                if rename.is_some() {
+                                    "Save"
+                                } else {
+                                    "Create tag"
+                                },
+                                Action::SaveTag
+                            ),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    );
+                    if let Some(status) = &browser.status {
+                        content =
+                            content.push(self.caption(status.as_str()).color(self.design.danger));
+                    }
+                } else {
+                    content = content.push(self.caption(self.tr_label("Loading…")));
+                }
+                "Tags"
+            }
+            Dialog::Properties => {
+                content = content.push(self.inspector(tab, true));
+                "Get Info"
+            }
+        };
+        let heading = row![
+            self.heading(self.tr_label(title)),
+            Space::new().width(Fill),
+            self.glyph(
+                "close",
+                (!matches!(dialog, Dialog::TimeMachine(timeline) if timeline.busy == Some(crate::backup::Work::Restore)))
+                    .then_some(Action::Dismiss),
+                "Close",
+                false,
+            ),
+        ]
+        .align_y(Alignment::Center);
+        let body = column![
+            heading,
+            self.rule(),
+            scrollable(content.padding(2)).width(Fill)
+        ]
+        .spacing(12);
+        self.panel(body, self.design.raised, 15.)
+            .padding(16)
+            .width(Fill)
+            .max_width(500)
+            .max_height((browser.size.height - 45.).clamp(330., 600.))
+            .into()
+    }
+
+    /// Mot de passe pour reprendre en administrateur une opération refusée.
+    pub(super) fn admin(self, admin: &'a Admin) -> El<'a> {
+        let operation = &admin.retry.operation;
+        let subject = operation.subject().display().to_string();
+        let count = operation.len();
+        let mut content = column![].spacing(9).width(Fill);
+        let reason = if admin.retry.from_trash {
+            self.tr_label(
+                "The trash can't take these items without administrator rights. Delete them permanently instead?",
+            )
+        } else {
+            self.tr_label("This operation needs administrator rights.")
+        };
+        content = content.push(self.body(reason));
+        content = content.push(
+            self.caption(if count > 1 {
+                format!("{subject} (+{})", count - 1)
+            } else {
+                subject
+            })
+            .wrapping(text::Wrapping::WordOrGlyph),
+        );
+        content = content.push(
+            text_input(self.tr_label("Password"), admin.password.get())
+                .id(input_id(self.id, "admin"))
+                .on_input_maybe((!admin.busy).then_some(move |password| {
+                    self.act(Action::AdminPassword(crate::backend::Password::new(
+                        password,
+                    )))
+                }))
+                .on_submit(self.act(Action::SubmitAdmin))
+                .secure(true)
+                .padding(8)
+                .size(self.size())
+                .font(self.design.typography.body),
+        );
+        if let Some(error) = &admin.error {
+            content = content.push(self.body(error.as_str()).color(self.design.danger));
+        }
+        if admin.busy {
+            content = content.push(self.caption(self.tr_label("Working…")));
+        }
+        let confirm = if admin.retry.from_trash {
+            "Delete permanently"
+        } else {
+            "Authenticate"
+        };
+        content
+            .push(
+                row![
+                    Space::new().width(Fill),
+                    self.control("Cancel", Action::Dismiss),
+                    self.button(
+                        self.body(self.tr_label(confirm)),
+                        (!admin.busy && !admin.password.get().is_empty())
+                            .then_some(Action::SubmitAdmin),
+                        true
+                    ),
+                ]
+                .spacing(6),
+            )
+            .into()
+    }
+
+    pub(super) fn jobs(self) -> El<'a> {
+        let mut jobs = column![].spacing(10);
+        if self.app.jobs.is_empty() {
+            return self.caption(self.tr_label("No file operations yet")).into();
+        }
+        for job in self.app.jobs.iter().rev() {
+            let title = match &job.operation {
+                Operation::Create {
+                    directory: true, ..
+                } => "Create folder",
+                Operation::Create {
+                    directory: false, ..
+                } => "Create file",
+                Operation::Rename { .. } => "Rename",
+                Operation::Transfer { cut: true, .. } => "Cut",
+                Operation::Transfer { cut: false, .. } => "Copy",
+                Operation::Trash(_) => "Move to Trash",
+                Operation::Restore(_) => "Restore",
+                Operation::Purge(_) | Operation::Erase(_) => "Delete permanently",
+                Operation::EmptyTrash(_) => "Empty Trash",
+                Operation::Link { symbolic: true, .. } => "Create symbolic link",
+                Operation::Link {
+                    symbolic: false, ..
+                } => "Create hard link",
+                Operation::Undo(_) => "Undo",
+                Operation::Tags { .. } => "Tags",
+                Operation::Compress { .. } => "Compress",
+                Operation::Extract(_) => "Extract here",
+            };
+            let (status, count) =
+                job.outcome
+                    .as_ref()
+                    .map_or(("Working…", job.progress.items), |outcome| {
+                        let label = if outcome.cancelled {
+                            "Cancelled"
+                        } else if !outcome.errors.is_empty() {
+                            "Failed"
+                        } else {
+                            "Completed"
+                        };
+                        (label, outcome.completed)
+                    });
+            let header = row![
+                self.body(self.tr_label(title)),
+                Space::new().width(Fill),
+                self.caption(format!("{} · {count}/{}", self.tr_label(status), job.total)),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center);
+            let mut info = column![header].spacing(4);
+            if let Some(outcome) = &job.outcome {
+                if outcome.skipped > 0 {
+                    info = info.push(self.caption(format!(
+                        "{} · {}",
+                        self.tr_label("Skipped"),
+                        outcome.skipped
+                    )));
+                }
+                for error in &outcome.errors {
+                    info = info.push(self.caption(error).color(self.design.danger));
+                }
+            } else {
+                info = info.push(self.job_bar(job).length(Fill).girth(5));
+                if job.progress.total_bytes > 0 {
+                    info = info.push(self.caption(format!(
+                        "{} / {}",
+                        byte_size(job.progress.bytes),
+                        byte_size(job.progress.total_bytes)
+                    )));
+                }
+            }
+            jobs = jobs.push(
+                self.panel(info, self.design.surface, 8.)
+                    .padding(9)
+                    .width(Fill),
+            );
+        }
+        if self.app.jobs.iter().any(|job| job.outcome.is_none()) {
+            jobs = jobs.push(self.control("Cancel", Action::CancelJob));
+        }
+        jobs.into()
+    }
+
+    /// Barre d'avancement d'une opération.
+    pub(super) fn job_bar(self, job: &crate::browser::Job) -> widget::ProgressBar<'a> {
+        let d = self.design;
+        let track = mix(d.surface, d.ink, 0.15);
+        widget::progress_bar(0.0..=1.0, job.ratio()).style(move |_| widget::progress_bar::Style {
+            background: iced::Background::Color(track),
+            bar: iced::Background::Color(d.accent),
+            border: Border {
+                radius: 3.0.into(),
+                ..Default::default()
+            },
+        })
+    }
+
+    /// L'opération en cours, au pied de la fenêtre : titre, barre et part
+    /// faite ; un clic ouvre la liste des opérations.
+    pub(super) fn job_strip(self) -> Option<El<'a>> {
+        let job = self.app.jobs.iter().find(|job| {
+            job.outcome.is_none() && (job.privileged || Some(job.id) == self.app.active_job)
+        })?;
+        let title = match &job.operation {
+            Operation::Transfer { cut: true, .. } => "Moving",
+            Operation::Transfer { cut: false, .. } => "Copying",
+            Operation::Trash(_) => "Move to Trash",
+            Operation::Erase(_) | Operation::Purge(_) | Operation::EmptyTrash(_) => {
+                "Delete permanently"
+            }
+            Operation::Compress { .. } => "Compressing",
+            Operation::Extract(_) => "Extracting",
+            _ => "Working…",
+        };
+        let detail = if job.progress.total_bytes > 0 {
+            format!(
+                "{} · {} / {}",
+                self.tr_label(title),
+                byte_size(job.progress.bytes),
+                byte_size(job.progress.total_bytes)
+            )
+        } else {
+            format!(
+                "{} · {}/{}",
+                self.tr_label(title),
+                job.progress.items,
+                job.total
+            )
+        };
+        let content = row![
+            self.caption(detail).wrapping(text::Wrapping::None),
+            self.job_bar(job).length(120).girth(5),
+            self.caption(format!("{:.0} %", job.ratio() * 100.))
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(7)
+        .align_y(Alignment::Center);
+        Some(self.button(content, Some(Action::Jobs), false).into())
+    }
+}
