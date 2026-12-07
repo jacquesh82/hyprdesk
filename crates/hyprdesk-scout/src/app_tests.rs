@@ -1,0 +1,467 @@
+//! Essais d'interaction : un `App` sans fenêtre, piloté par `update` comme
+//! le fait iced (MLG-567). Les tâches rendues ne sont pas exécutées : seul
+//! l'état après chaque message est observé.
+
+use crate::{
+    app::{App, Message},
+    browser::{Action, Browser, Dialog, Drag, Menu, Pane, Tab, TextCommand},
+    cli::Request,
+    config::Roots,
+    fs::{self as scout_fs, Cancel},
+    model::{Mode, Place, Sort},
+    pointer::PointerEvent,
+};
+use iced::{Point, Size, keyboard::Modifiers, window};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+
+const FILES: [&str; 5] = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
+const TAB: u64 = 9000;
+
+/// Un `App` aux racines jetables, avec une fenêtre (sans surface) dont
+/// l'onglet liste un dossier de cinq fichiers et d'un sous-dossier.
+struct Bench {
+    app: App,
+    id: window::Id,
+    folder: PathBuf,
+    _root: tempfile::TempDir,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let folder = home.join("work");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        for name in FILES {
+            std::fs::write(folder.join(name), name).unwrap();
+        }
+        let roots = Roots {
+            config: root.path().join("config"),
+            data: root.path().join("data"),
+            state: root.path().join("state"),
+            home,
+        };
+        let (mut app, _) = App::boot(
+            roots,
+            Request::Open {
+                paths: vec![],
+                windows: false,
+            },
+            None,
+        );
+        let id = window::Id::unique();
+        let mut tab = Tab::new(TAB, Place::Local(folder.clone()), Mode::List);
+        fill(&mut tab, &folder);
+        let mut browser = Browser::new(Pane::new(vec![tab], 0), Size::new(1000., 700.));
+        browser.dialog = None;
+        app.browsers.insert(id, browser);
+        Self {
+            app,
+            id,
+            folder,
+            _root: root,
+        }
+    }
+
+    fn act(&mut self, action: Action) {
+        let _ = self.app.update(Message::Act(self.id, action));
+    }
+
+    fn pointer(&mut self, event: PointerEvent) {
+        let _ = self.app.update(Message::Pointer(self.id, event));
+    }
+
+    fn modifiers(&mut self, modifiers: Modifiers) {
+        let _ = self.app.update(Message::Modifiers(self.id, modifiers));
+    }
+
+    fn browser(&self) -> &Browser {
+        &self.app.browsers[&self.id]
+    }
+
+    fn index(&self, name: &str) -> usize {
+        let path = self.folder.join(name);
+        self.browser()
+            .tab()
+            .slot()
+            .entries
+            .iter()
+            .position(|entry| entry.path == path)
+            .unwrap()
+    }
+
+    /// Appui sur un élément, comme la vue l'émet : le pointeur, puis l'élément.
+    fn press(&mut self, name: &str) {
+        let index = self.index(name);
+        self.pointer(PointerEvent::LeftPress(Point::new(100., 100.)));
+        self.act(Action::Entry {
+            tab: self.browser().tab().id,
+            slot: self.browser().tab().active,
+            index,
+            path: self.folder.join(name),
+            open: false,
+            menu: false,
+        });
+    }
+
+    fn click(&mut self, name: &str) {
+        self.press(name);
+        self.pointer(PointerEvent::LeftRelease);
+    }
+
+    fn right_click(&mut self, name: &str) {
+        let index = self.index(name);
+        self.pointer(PointerEvent::RightPress(Point::new(100., 100.)));
+        self.act(Action::Entry {
+            tab: self.browser().tab().id,
+            slot: self.browser().tab().active,
+            index,
+            path: self.folder.join(name),
+            open: false,
+            menu: true,
+        });
+    }
+
+    fn selected(&self) -> HashSet<PathBuf> {
+        self.browser().tab().slot().selected.clone()
+    }
+
+    fn names(&self, names: &[&str]) -> HashSet<PathBuf> {
+        names.iter().map(|name| self.folder.join(name)).collect()
+    }
+}
+
+fn fill(tab: &mut Tab, folder: &Path) {
+    let listing = scout_fs::list(
+        &Place::Local(folder.to_owned()),
+        false,
+        Sort::Name,
+        false,
+        &Cancel::default(),
+        None,
+    )
+    .unwrap();
+    let slot = tab.slot_mut();
+    slot.entries = listing.entries;
+    slot.generation = 1;
+}
+
+// ── Sélection ────────────────────────────────────────────────────────────
+
+#[test]
+fn a_click_selects_one_entry_and_replaces_the_selection() {
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    assert_eq!(bench.selected(), bench.names(&["a.txt"]));
+    bench.click("c.txt");
+    assert_eq!(bench.selected(), bench.names(&["c.txt"]));
+    assert_eq!(
+        bench.browser().tab().slot().cursor,
+        Some(bench.index("c.txt"))
+    );
+}
+
+#[test]
+fn shift_click_extends_from_the_anchor_and_control_click_toggles() {
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    bench.modifiers(Modifiers::SHIFT);
+    bench.click("c.txt");
+    assert_eq!(bench.selected(), bench.names(&["a.txt", "b.txt", "c.txt"]));
+    bench.modifiers(Modifiers::CTRL);
+    bench.click("b.txt");
+    assert_eq!(bench.selected(), bench.names(&["a.txt", "c.txt"]));
+    bench.click("e.txt");
+    assert_eq!(bench.selected(), bench.names(&["a.txt", "c.txt", "e.txt"]));
+}
+
+#[test]
+fn select_all_then_clear_selection() {
+    let mut bench = Bench::new();
+    bench.act(Action::SelectAll);
+    assert_eq!(bench.selected().len(), FILES.len() + 1);
+    bench.act(Action::ClearSelection);
+    assert!(bench.selected().is_empty());
+    assert_eq!(bench.browser().tab().slot().cursor, None);
+}
+
+#[test]
+fn a_stale_entry_message_is_ignored() {
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    // La liste a changé entre le rendu et le clic : l'index ne désigne plus
+    // ce chemin.
+    bench.act(Action::Entry {
+        tab: TAB,
+        slot: 0,
+        index: bench.index("b.txt"),
+        path: bench.folder.join("gone.txt"),
+        open: false,
+        menu: false,
+    });
+    assert_eq!(bench.selected(), bench.names(&["a.txt"]));
+    bench.act(Action::Entry {
+        tab: TAB + 1,
+        slot: 0,
+        index: 0,
+        path: bench.folder.join("a.txt"),
+        open: false,
+        menu: false,
+    });
+    assert_eq!(bench.selected(), bench.names(&["a.txt"]));
+}
+
+#[test]
+fn arrows_move_the_cursor_and_shift_extends() {
+    let mut bench = Bench::new();
+    bench.click("b.txt");
+    bench.act(Action::MoveCursor(1, false));
+    assert_eq!(bench.selected(), bench.names(&["c.txt"]));
+    bench.act(Action::MoveCursor(2, true));
+    assert_eq!(bench.selected(), bench.names(&["c.txt", "d.txt", "e.txt"]));
+    // Au-delà de la fin : le curseur reste sur le dernier élément.
+    bench.act(Action::MoveCursor(100, false));
+    let last = bench.browser().tab().slot().entries.len() - 1;
+    assert_eq!(bench.browser().tab().slot().cursor, Some(last));
+    assert_eq!(bench.selected().len(), 1);
+}
+
+#[test]
+fn right_click_keeps_a_multiple_selection_and_opens_the_menu() {
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    bench.modifiers(Modifiers::SHIFT);
+    bench.click("c.txt");
+    bench.modifiers(Modifiers::empty());
+    bench.right_click("b.txt");
+    assert_eq!(bench.selected(), bench.names(&["a.txt", "b.txt", "c.txt"]));
+    assert!(matches!(
+        bench.browser().dialog,
+        Some(Dialog::Context {
+            menu: Menu::Items,
+            ..
+        })
+    ));
+    assert!(bench.browser().drag.is_none());
+    // Hors de la sélection : le clic droit choisit l'élément visé.
+    bench.act(Action::Dismiss);
+    bench.right_click("e.txt");
+    assert_eq!(bench.selected(), bench.names(&["e.txt"]));
+}
+
+// ── Glisser ──────────────────────────────────────────────────────────────
+
+#[test]
+fn a_press_becomes_a_drag_only_past_the_threshold() {
+    let mut bench = Bench::new();
+    bench.press("a.txt");
+    let drag = bench.browser().drag.as_ref().unwrap();
+    assert!(!drag.active);
+    assert_eq!(drag.paths, vec![bench.folder.join("a.txt")]);
+    bench.pointer(PointerEvent::Move(Point::new(
+        100. + Drag::THRESHOLD - 1.,
+        100.,
+    )));
+    assert!(!bench.browser().drag.as_ref().unwrap().active);
+    bench.pointer(PointerEvent::Move(Point::new(
+        100. + Drag::THRESHOLD + 1.,
+        100.,
+    )));
+    assert!(bench.browser().drag.as_ref().unwrap().active);
+    // Revenu près du départ : c'est toujours un glissé.
+    bench.pointer(PointerEvent::Move(Point::new(101., 100.)));
+    assert!(bench.browser().drag.as_ref().unwrap().active);
+}
+
+#[test]
+fn pressing_inside_a_multiple_selection_keeps_it_for_the_drag() {
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    bench.modifiers(Modifiers::SHIFT);
+    bench.click("c.txt");
+    bench.modifiers(Modifiers::empty());
+
+    // Glissée : la sélection part entière et le reste.
+    bench.press("b.txt");
+    assert_eq!(bench.selected().len(), 3);
+    assert_eq!(bench.browser().drag.as_ref().unwrap().paths.len(), 3);
+    bench.pointer(PointerEvent::Move(Point::new(200., 200.)));
+    bench.pointer(PointerEvent::LeftRelease);
+    assert_eq!(bench.selected().len(), 3);
+    assert!(bench.browser().drag.is_none());
+
+    // Relâchée sans glisser : elle se réduit à l'élément appuyé.
+    bench.press("b.txt");
+    assert_eq!(bench.selected().len(), 3);
+    bench.pointer(PointerEvent::LeftRelease);
+    assert_eq!(bench.selected(), bench.names(&["b.txt"]));
+}
+
+#[test]
+fn a_new_press_forgets_the_previous_drag() {
+    let mut bench = Bench::new();
+    bench.press("a.txt");
+    bench.pointer(PointerEvent::Move(Point::new(300., 300.)));
+    bench.pointer(PointerEvent::LeftPress(Point::new(10., 10.)));
+    assert!(bench.browser().drag.is_none());
+}
+
+// ── Onglets ──────────────────────────────────────────────────────────────
+
+#[test]
+fn tabs_open_switch_close_and_reopen() {
+    let mut bench = Bench::new();
+    let home = bench.app.roots.home.clone();
+    bench.act(Action::NewTab);
+    {
+        let pane = bench.browser().pane();
+        assert_eq!((pane.tabs.len(), pane.active), (2, 1));
+        assert_eq!(pane.tab().place(), &Place::Local(home.clone()));
+    }
+    bench.act(Action::Tab(0));
+    assert_eq!(bench.browser().pane().active, 0);
+    assert_eq!(bench.browser().tab().id, TAB);
+    // Un index hors des onglets ne change rien.
+    bench.act(Action::Tab(7));
+    assert_eq!(bench.browser().pane().active, 0);
+
+    bench.act(Action::CloseTab(1));
+    assert_eq!(bench.browser().pane().tabs.len(), 1);
+    assert_eq!(bench.browser().tab().id, TAB);
+
+    bench.act(Action::ReopenTab);
+    let pane = bench.browser().pane();
+    assert_eq!((pane.tabs.len(), pane.active), (2, 1));
+    assert_eq!(pane.tab().place(), &Place::Local(home));
+    // Plus rien à rouvrir.
+    bench.act(Action::ReopenTab);
+    assert_eq!(bench.browser().pane().tabs.len(), 2);
+}
+
+#[test]
+fn closing_a_tab_before_the_active_one_keeps_the_same_tab_active() {
+    let mut bench = Bench::new();
+    bench.act(Action::NewTab);
+    bench.act(Action::NewTab);
+    let active = bench.browser().tab().id;
+    bench.act(Action::CloseTab(0));
+    let pane = bench.browser().pane();
+    assert_eq!((pane.tabs.len(), pane.active), (2, 1));
+    assert_eq!(pane.tab().id, active);
+}
+
+#[test]
+fn closing_the_last_tab_leaves_the_window_to_close() {
+    let mut bench = Bench::new();
+    bench.act(Action::CloseTab(0));
+    // L'onglet reste : c'est la fenêtre qui se ferme (Message::Close).
+    assert_eq!(bench.browser().pane().tabs.len(), 1);
+}
+
+#[test]
+fn the_selection_belongs_to_its_tab() {
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    bench.act(Action::NewTab);
+    assert!(bench.selected().is_empty());
+    bench.act(Action::Tab(0));
+    assert_eq!(bench.selected(), bench.names(&["a.txt"]));
+}
+
+// ── Dialogues ────────────────────────────────────────────────────────────
+
+#[test]
+fn escape_closes_the_dialog_first_then_clears_the_selection() {
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    bench.act(Action::Settings);
+    assert!(matches!(bench.browser().dialog, Some(Dialog::Settings)));
+    bench.act(Action::Dismiss);
+    assert!(bench.browser().dialog.is_none());
+    assert_eq!(bench.selected(), bench.names(&["a.txt"]));
+    bench.act(Action::Dismiss);
+    assert!(bench.selected().is_empty());
+}
+
+#[test]
+fn escape_leaves_the_address_bar_before_touching_the_selection() {
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    bench.act(Action::EditPath);
+    assert_eq!(
+        bench.browser().path_input.as_deref(),
+        Some(bench.folder.to_str().unwrap())
+    );
+    bench.act(Action::Dismiss);
+    assert!(bench.browser().path_input.is_none());
+    assert_eq!(bench.selected(), bench.names(&["a.txt"]));
+}
+
+#[test]
+fn rename_needs_a_current_entry_and_starts_from_its_name() {
+    let mut bench = Bench::new();
+    bench.act(Action::Form(TextCommand::Rename));
+    assert!(bench.browser().dialog.is_none());
+    bench.click("b.txt");
+    bench.act(Action::Form(TextCommand::Rename));
+    assert!(matches!(
+        &bench.browser().dialog,
+        Some(Dialog::Text {
+            command: TextCommand::Rename,
+            value,
+        }) if value == "b.txt"
+    ));
+}
+
+#[test]
+fn an_invalid_name_keeps_the_form_open_with_a_message() {
+    let mut bench = Bench::new();
+    bench.act(Action::Form(TextCommand::Folder));
+    bench.act(Action::FormInput("a/b".into()));
+    bench.act(Action::SubmitForm);
+    assert!(matches!(
+        &bench.browser().dialog,
+        Some(Dialog::Text { value, .. }) if value == "a/b"
+    ));
+    assert!(bench.browser().status.is_some());
+    assert!(bench.app.jobs.is_empty());
+    assert!(!bench.folder.join("a").exists());
+}
+
+#[test]
+fn a_cancelled_form_creates_nothing() {
+    let mut bench = Bench::new();
+    bench.act(Action::Form(TextCommand::Folder));
+    bench.act(Action::FormInput("new".into()));
+    bench.act(Action::Dismiss);
+    assert!(bench.browser().dialog.is_none());
+    assert!(bench.app.jobs.is_empty());
+    assert!(!bench.folder.join("new").exists());
+}
+
+#[test]
+fn a_valid_form_closes_and_queues_the_operation() {
+    let mut bench = Bench::new();
+    bench.act(Action::Form(TextCommand::Folder));
+    bench.act(Action::FormInput("new".into()));
+    bench.act(Action::SubmitForm);
+    assert!(bench.browser().dialog.is_none());
+    assert_eq!(bench.app.jobs.len(), 1);
+}
+
+#[test]
+fn messages_for_an_unknown_window_change_nothing() {
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    let other = window::Id::unique();
+    let _ = bench.app.update(Message::Act(other, Action::SelectAll));
+    let _ = bench.app.update(Message::Pointer(
+        other,
+        PointerEvent::LeftPress(Point::ORIGIN),
+    ));
+    assert_eq!(bench.selected(), bench.names(&["a.txt"]));
+    assert_eq!(bench.app.browsers.len(), 1);
+}
