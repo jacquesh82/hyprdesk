@@ -25,4 +25,4 @@ libc = "0.2"
 # Profil de l'écran de connexion (JSON) et config.toml de greetd.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = "0.9"
+toml = "1.2"
