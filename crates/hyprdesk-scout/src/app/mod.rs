@@ -608,11 +608,15 @@ impl App {
             || browser.tab().mode == Mode::Gallery
             || browser.tab().mode == Mode::Columns;
         let tab = browser.tab_mut();
-        if !enabled || tab.slot().selected.len() != 1 || tab.slot().current().is_none() {
+        let current = tab
+            .slot()
+            .current()
+            .filter(|_| enabled && tab.slot().selected.len() == 1)
+            .cloned();
+        let Some(entry) = current else {
             tab.clear_previews();
             return Task::none();
-        }
-        let entry = tab.slot().current().unwrap().clone();
+        };
         let occupancy = self.update_occupancy(id, tab, &entry, false);
         if tab
             .preview
@@ -1885,13 +1889,11 @@ impl App {
                     paths
                         .into_iter()
                         .take(48)
-                        .map(|path| {
-                            if (path.is_dir() && !reveal) || path.parent().is_none() {
-                                (Place::Local(path), None)
-                            } else {
-                                let parent = path.parent().unwrap().to_owned();
+                        .map(|path| match path.parent().map(Path::to_owned) {
+                            Some(parent) if reveal || !path.is_dir() => {
                                 (Place::Local(parent), Some(path))
                             }
+                            _ => (Place::Local(path), None),
                         })
                         .collect::<Vec<_>>()
                 })

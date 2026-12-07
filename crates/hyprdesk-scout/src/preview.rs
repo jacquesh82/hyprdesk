@@ -419,7 +419,10 @@ pub fn from_common(
         (Common::Office, Corps::Pages(pages)) if !pages.is_empty() => {
             let count = pages.len() as u32;
             let page = page.clamp(1, count);
-            let (handle, dimensions) = pixels(pages.into_iter().nth(page as usize - 1).unwrap());
+            let Some(image) = pages.into_iter().nth(page as usize - 1) else {
+                return Err(unavailable(note));
+            };
+            let (handle, dimensions) = pixels(image);
             Ok(Preview::Document {
                 handle,
                 dimensions,

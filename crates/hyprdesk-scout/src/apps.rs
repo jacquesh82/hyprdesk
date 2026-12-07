@@ -575,11 +575,9 @@ pub fn with_default(text: &str, mimes: &[String], id: &str) -> String {
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             sections.push((trimmed[1..trimmed.len() - 1].to_owned(), Vec::new()));
         } else {
-            sections
-                .last_mut()
-                .expect("one section")
-                .1
-                .push(line.to_owned());
+            if let Some(section) = sections.last_mut() {
+                section.1.push(line.to_owned());
+            }
         }
     }
     let mut set = |name: &str, value: &dyn Fn(Option<&str>) -> String| {

@@ -70,8 +70,9 @@ impl App {
                 if tab.mode == mode {
                     return Task::none();
                 }
-                if tab.slots.len() > 1 {
-                    let last = tab.slots.pop().unwrap();
+                if tab.slots.len() > 1
+                    && let Some(last) = tab.slots.pop()
+                {
                     tab.slots.clear();
                     tab.slots.push(last);
                     tab.active = 0;

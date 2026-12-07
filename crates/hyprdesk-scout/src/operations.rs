@@ -594,7 +594,7 @@ fn transfer(
     if cut && source_parent == directory {
         return Ok(Transfer::Skipped);
     }
-    let mut staged = None;
+    let mut staged: Option<tempfile::TempDir> = None;
     let mut cross_device = false;
     for index in 0..10_000 {
         cancelled(cancel)?;
@@ -644,14 +644,18 @@ fn transfer(
                 Err(error) => return Err(error),
             }
         }
-        if staged.is_none() {
-            let stage = tempfile::Builder::new()
-                .prefix(".hyprfiles-copy-")
-                .tempdir_in(directory)?;
-            copy(source, &stage.path().join("item"), cancel, copied)?;
-            staged = Some(stage);
-        }
-        let item = staged.as_ref().unwrap().path().join("item");
+        let item = match &staged {
+            Some(stage) => stage.path().join("item"),
+            None => {
+                let stage = tempfile::Builder::new()
+                    .prefix(".hyprfiles-copy-")
+                    .tempdir_in(directory)?;
+                let item = stage.path().join("item");
+                copy(source, &item, cancel, copied)?;
+                staged = Some(stage);
+                item
+            }
+        };
         if cross_device {
             verify(source, &item, &metadata, cancel)?;
         }

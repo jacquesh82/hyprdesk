@@ -228,8 +228,10 @@ impl Query {
         let mut negate = false;
         for token in tokens {
             match token.as_str() {
-                "OR" if !negate && !groups.last().unwrap().is_empty() => groups.push(Vec::new()),
-                "AND" if !negate && !groups.last().unwrap().is_empty() => {}
+                "OR" if !negate && groups.last().is_some_and(|group| !group.is_empty()) => {
+                    groups.push(Vec::new())
+                }
+                "AND" if !negate && groups.last().is_some_and(|group| !group.is_empty()) => {}
                 "NOT" => negate = !negate,
                 "OR" | "AND" => {
                     return Err(format!("Invalid operator / Opérateur invalide · {token}"));
@@ -273,14 +275,13 @@ impl Query {
                         }
                         _ => return Err(format!("Unknown criterion / Critère inconnu · {key}")),
                     };
-                    groups
-                        .last_mut()
-                        .unwrap()
-                        .push((std::mem::take(&mut negate), criterion));
+                    if let Some(group) = groups.last_mut() {
+                        group.push((std::mem::take(&mut negate), criterion));
+                    }
                 }
             }
         }
-        if negate || groups.last().unwrap().is_empty() {
+        if negate || groups.last().is_none_or(Vec::is_empty) {
             return Err("Incomplete search / Recherche incomplète".into());
         }
         Ok(Self(groups))
