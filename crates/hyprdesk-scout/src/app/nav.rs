@@ -42,7 +42,7 @@ impl App {
                 }
             }
             NavAction::Reload => {
-                self.volumes = fs::mounts();
+                self.storage.mounts = fs::mounts();
                 return self.refresh(id, browser);
             }
             action @ (NavAction::OpenVolume(_) | NavAction::UnmountVolume(_)) => {
@@ -51,7 +51,7 @@ impl App {
                     NavAction::UnmountVolume(volume) => (volume, false),
                     _ => unreachable!(),
                 };
-                if !self.volume_jobs.insert(volume.clone()) {
+                if !self.storage.jobs.insert(volume.clone()) {
                     return Task::none();
                 }
                 browser.status = Some(

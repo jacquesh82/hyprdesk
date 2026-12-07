@@ -61,13 +61,14 @@ impl<'a> Ui<'a> {
                     let plugins = &self.app.settings.plugins;
                     if !plugins.connections.is_empty()
                         || !plugins.network.is_empty()
-                        || !self.app.mounts.is_empty()
+                        || !self.app.net.mounts.is_empty()
                     {
                         groups = groups.push(self.group("Network", 4, browser.sidebar_sections[4]));
                         if browser.sidebar_sections[4] {
                             for profile in &plugins.connections {
                                 let path = self
                                     .app
+                                    .net
                                     .mounts
                                     .iter()
                                     .find(|mount| mount.server.uri == profile.uri)
@@ -84,7 +85,7 @@ impl<'a> Ui<'a> {
                                     tab,
                                 ));
                             }
-                            for mount in &self.app.mounts {
+                            for mount in &self.app.net.mounts {
                                 if let Some(path) = &mount.path
                                     && !plugins
                                         .connections
@@ -110,14 +111,20 @@ impl<'a> Ui<'a> {
                     }
                 }
                 5 => {
-                    if self.app.disks.iter().any(|volume| volume.removable) {
+                    if self.app.storage.disks.iter().any(|volume| volume.removable) {
                         groups = groups.push(self.group(
                             "Removable devices",
                             5,
                             browser.sidebar_sections[5],
                         ));
                         if browser.sidebar_sections[5] {
-                            for volume in self.app.disks.iter().filter(|volume| volume.removable) {
+                            for volume in self
+                                .app
+                                .storage
+                                .disks
+                                .iter()
+                                .filter(|volume| volume.removable)
+                            {
                                 groups = groups.push(self.volume(volume, tab));
                             }
                         }
@@ -141,12 +148,19 @@ impl<'a> Ui<'a> {
                                 tab,
                                 None,
                             ));
-                        for volume in self.app.disks.iter().filter(|volume| !volume.removable) {
+                        for volume in self
+                            .app
+                            .storage
+                            .disks
+                            .iter()
+                            .filter(|volume| !volume.removable)
+                        {
                             groups = groups.push(self.volume(volume, tab));
                         }
-                        for path in &self.app.volumes {
+                        for path in &self.app.storage.mounts {
                             if self
                                 .app
+                                .storage
                                 .disks
                                 .iter()
                                 .any(|volume| volume.mount_points.contains(path))
@@ -304,7 +318,7 @@ impl<'a> Ui<'a> {
     }
 
     pub(super) fn volume(self, volume: &'a crate::udisks::Volume, tab: &Tab) -> El<'a> {
-        let busy = self.app.volume_jobs.contains(&volume.id);
+        let busy = self.app.storage.jobs.contains(&volume.id);
         let mounted = !volume.mount_points.is_empty();
         let active = tab.place().root().is_some_and(|path| {
             volume

@@ -8,7 +8,7 @@ use crate::{
     ipc,
     locale::Lang,
     model::{Entry, Kind, Mode, Place, display_name, encode_path, parse_path, valid_name},
-    network::{self, Mount, NetworkForm},
+    network::{self, NetworkForm},
     operations::{self, Collision, Operation, Outcome, Undo},
     plugins::{self, Protocol, SearchBackend},
     preview::{self, Preview, Thumbnails},
@@ -37,33 +37,74 @@ mod pick;
 mod prefs;
 mod service;
 mod shell;
+mod state;
 mod tabs;
 mod tags;
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Act(window::Id, Action),
-    Loaded(window::Id, u64, usize, u64, Result<Listing, String>),
-    Previewed(window::Id, u64, u64, PathBuf, Result<Preview, String>),
-    Player(window::Id, u64, u64, crate::player::Event),
-    Occupied(
-        window::Id,
-        u64,
-        u64,
-        PathBuf,
-        Result<crate::occupancy::Occupancy, crate::occupancy::Failure>,
-    ),
-    Thumbnails(
-        window::Id,
-        u64,
-        u64,
-        Vec<(preview::Key, Option<iced::widget::image::Handle>)>,
-    ),
-    Scroll(window::Id, u64, usize, u64, f32, Size),
-    Film(window::Id, u64, u64, f32, f32),
+    /// Contenu lu d'une colonne (`slot`) d'un onglet, pour cette génération.
+    Loaded {
+        window: window::Id,
+        tab: u64,
+        slot: usize,
+        generation: u64,
+        result: Result<Listing, String>,
+    },
+    Previewed {
+        window: window::Id,
+        tab: u64,
+        generation: u64,
+        path: PathBuf,
+        result: Result<Preview, String>,
+    },
+    /// Événement du lecteur de l'aperçu ; `request` : numéro de la lecture.
+    Player {
+        window: window::Id,
+        tab: u64,
+        request: u64,
+        event: crate::player::Event,
+    },
+    Occupied {
+        window: window::Id,
+        tab: u64,
+        generation: u64,
+        path: PathBuf,
+        result: Result<crate::occupancy::Occupancy, crate::occupancy::Failure>,
+    },
+    Thumbnails {
+        window: window::Id,
+        tab: u64,
+        generation: u64,
+        values: Vec<(preview::Key, Option<iced::widget::image::Handle>)>,
+    },
+    /// Défilement d'une colonne : décalage vertical et taille visible.
+    Scroll {
+        window: window::Id,
+        tab: u64,
+        slot: usize,
+        generation: u64,
+        offset: f32,
+        size: Size,
+    },
+    /// Défilement de la pellicule de la galerie : décalage et largeur.
+    Film {
+        window: window::Id,
+        tab: u64,
+        generation: u64,
+        offset: f32,
+        width: f32,
+    },
     Resize(window::Id, Size),
     Focused(window::Id),
-    Key(window::Id, Key, Modifiers, bool),
+    /// Touche appuyée ; `captured` : un champ de saisie l'a déjà prise.
+    Key {
+        window: window::Id,
+        key: Key,
+        modifiers: Modifiers,
+        captured: bool,
+    },
     Modifiers(window::Id, Modifiers),
     Close(window::Id),
     Closed(window::Id),
@@ -95,12 +136,12 @@ pub enum Message {
     Drop(window::Id, PathBuf),
     /// Réponse du bureau hyprdesk à des éléments lâchés hors de la fenêtre
     /// (MLG-515).
-    DesktopDrop(
-        window::Id,
-        Vec<PathBuf>,
-        hyprdesk_files::transfer::Keys,
-        Result<Option<hyprdesk_files::bridge::DeskTarget>, String>,
-    ),
+    DesktopDrop {
+        window: window::Id,
+        paths: Vec<PathBuf>,
+        keys: hyprdesk_files::transfer::Keys,
+        result: Result<Option<hyprdesk_files::bridge::DeskTarget>, String>,
+    },
     /// Propositions de la barre d'adresse pour une saisie (MLG-518).
     PathCompletions(window::Id, String, Vec<String>),
     /// Icônes de fichiers trouvées (relevé du bureau, nom, image).
@@ -151,10 +192,8 @@ pub enum NetworkChange {
     },
 }
 
-struct NetworkJob {
-    id: u64,
-    cancel: Option<tokio::sync::oneshot::Sender<()>>,
-}
+pub use state::{BackupState, ClipState, NetState, StorageState};
+use state::{DragOut, NetworkJob};
 
 type Revision = Arc<tokio::sync::Mutex<u64>>;
 
@@ -165,43 +204,25 @@ pub struct App {
     pub browsers: HashMap<window::Id, Browser>,
     pub looks: HashMap<window::Id, Look>,
     pub user_dirs: Vec<(String, PathBuf)>,
-    pub volumes: Vec<PathBuf>,
-    pub disks: Vec<Volume>,
-    pub volume_jobs: HashSet<VolumeId>,
-    pub backup_available: bool,
-    pub backup_busy: bool,
-    pub backup_sources: Vec<PathBuf>,
     pub palette: Option<Palette>,
     pub desktop: crate::desktop::Desktop,
     /// Applications du poste et préférences par type, pour « Ouvrir avec »
     /// (MLG-564) ; relues à chaque fenêtre et à « Ouvrir avec… ».
     pub apps: Arc<crate::apps::Catalog>,
-    pub mounts: Vec<Mount>,
-    pub network_ready: Vec<Protocol>,
-    network_job: Option<NetworkJob>,
     tour_offer: bool,
     pub design: crate::theme::Design,
     theme: Theme,
     pub thumbnails: Thumbnails,
     pub jobs: VecDeque<Job>,
-    /// Copie interne de Couper/Copier : ne sert que si le presse-papiers
-    /// système est injoignable (MLG-510).
-    pub clipboard: Option<Clipboard>,
-    /// Le presse-papiers système porte des fichiers ; `None` : on ne sait
-    /// pas (injoignable, pas encore relevé).
-    pub clipboard_files: Option<bool>,
-    /// Fichiers coupés en train d'être collés : à leur dépôt, le
-    /// presse-papiers est vidé (ils ont changé de place).
-    pending_cut: Option<Vec<PathBuf>>,
-    /// Le bureau hyprdesk affiche l'icône d'un glissé sorti de la fenêtre
-    /// (MLG-515).
-    desk_ghost: bool,
-    /// Fenêtres autour du glissé sorti de la fenêtre, relevées à sa sortie
-    /// (`Some(None)` : inconnues).
-    drag_layout: Option<Option<crate::hyprland::DragLayout>>,
-    /// Glissé Wayland en cours : fenêtre, éléments et touches, pour retomber
-    /// sur le pont du bureau si personne ne le prend.
-    wl_drag: Option<(window::Id, Vec<PathBuf>, hyprdesk_files::transfer::Keys)>,
+    /// Volumes et disques du poste.
+    pub storage: StorageState,
+    pub backup: BackupState,
+    /// Montages et connexions réseau.
+    pub net: NetState,
+    /// Presse-papiers de fichiers.
+    pub clip: ClipState,
+    /// Glissé sorti de la fenêtre (bureau hyprdesk, autres applications).
+    drag_out: DragOut,
     pub undo: Vec<Vec<Undo>>,
     pub next_id: u64,
     pub active_job: Option<u64>,
@@ -237,19 +258,21 @@ impl App {
         let tour_offer =
             !settings.tour_seen && matches!(request, Request::Open { .. } | Request::Restore);
         let mut app = Self {
-            mounts: Vec::new(),
-            network_ready: Vec::new(),
-            network_job: None,
             tour_offer,
             design,
             theme,
             user_dirs: roots.user_dirs(),
-            volumes: fs::mounts(),
-            disks: Vec::new(),
-            volume_jobs: HashSet::new(),
-            backup_available: crate::backup::available(),
-            backup_busy: false,
-            backup_sources: Vec::new(),
+            storage: StorageState {
+                mounts: fs::mounts(),
+                ..Default::default()
+            },
+            backup: BackupState {
+                available: crate::backup::available(),
+                ..Default::default()
+            },
+            net: NetState::default(),
+            clip: ClipState::default(),
+            drag_out: DragOut::default(),
             lang: Lang::new(
                 settings
                     .language
@@ -266,12 +289,6 @@ impl App {
             palette,
             thumbnails: Thumbnails::default(),
             jobs: VecDeque::new(),
-            clipboard: None,
-            clipboard_files: None,
-            pending_cut: None,
-            desk_ghost: false,
-            drag_layout: None,
-            wl_drag: None,
             undo: vec![],
             next_id: 1,
             active_job: None,
@@ -549,7 +566,13 @@ impl App {
                 .await
                 .map_err(|e| e.to_string())?
             },
-            move |result| Message::Loaded(id, tab, index, generation, result),
+            move |result| Message::Loaded {
+                window: id,
+                tab,
+                slot: index,
+                generation,
+                result,
+            },
         )
     }
 
@@ -611,7 +634,13 @@ impl App {
                     }
                 }
             },
-            move |result| Message::Previewed(id, tab_id, generation, path.clone(), result),
+            move |result| Message::Previewed {
+                window: id,
+                tab: tab_id,
+                generation,
+                path: path.clone(),
+                result,
+            },
         );
         Task::batch([preview, occupancy])
     }
@@ -691,7 +720,13 @@ impl App {
                     .unwrap_or(Err(crate::occupancy::Failure::Cancelled))
                 }
             },
-            move |result| Message::Occupied(id, tab_id, generation, path.clone(), result),
+            move |result| Message::Occupied {
+                window: id,
+                tab: tab_id,
+                generation,
+                path: path.clone(),
+                result,
+            },
         )
     }
 
@@ -777,7 +812,15 @@ impl App {
             while let Ok(item) = receive.try_recv() {
                 batch.push(item);
             }
-            Some((Message::Thumbnails(id, tab_id, generation, batch), receive))
+            Some((
+                Message::Thumbnails {
+                    window: id,
+                    tab: tab_id,
+                    generation,
+                    values: batch,
+                },
+                receive,
+            ))
         });
         Task::batch([worker, Task::stream(receive)])
     }
@@ -852,7 +895,13 @@ impl App {
                 }
                 return self.with_browser(id, |app, browser| app.action(id, browser, action));
             }
-            Message::Loaded(id, tab_id, index, generation, result) => {
+            Message::Loaded {
+                window: id,
+                tab: tab_id,
+                slot: index,
+                generation,
+                result,
+            } => {
                 return self.with_browser(id, |app, browser| {
                     let active = browser.is_active(tab_id);
                     let Some(tab) = browser.find(tab_id) else {
@@ -921,7 +970,12 @@ impl App {
                     ])
                 });
             }
-            Message::Player(id, tab_id, number, event) => {
+            Message::Player {
+                window: id,
+                tab: tab_id,
+                request: number,
+                event,
+            } => {
                 if let Some(player) = self
                     .browsers
                     .get_mut(&id)
@@ -932,7 +986,13 @@ impl App {
                     player.apply(event);
                 }
             }
-            Message::Previewed(id, tab_id, generation, path, result) => {
+            Message::Previewed {
+                window: id,
+                tab: tab_id,
+                generation,
+                path,
+                result,
+            } => {
                 if let Some(tab) = self.browsers.get_mut(&id).and_then(|b| b.find(tab_id))
                     && tab.preview_generation == generation
                     && tab.preview_cancel.is_some()
@@ -941,7 +1001,13 @@ impl App {
                     tab.preview = Some((path, result));
                 }
             }
-            Message::Occupied(id, tab_id, generation, path, result) => {
+            Message::Occupied {
+                window: id,
+                tab: tab_id,
+                generation,
+                path,
+                result,
+            } => {
                 if let Some(tab) = self.browsers.get_mut(&id).and_then(|b| b.find(tab_id))
                     && tab.occupancy_generation == generation
                     && let Some(state) = tab.occupancy.as_mut()
@@ -954,7 +1020,12 @@ impl App {
                     }
                 }
             }
-            Message::Thumbnails(id, tab, generation, values) => {
+            Message::Thumbnails {
+                window: id,
+                tab,
+                generation,
+                values,
+            } => {
                 if self
                     .browsers
                     .get_mut(&id)
@@ -966,7 +1037,14 @@ impl App {
                     }
                 }
             }
-            Message::Scroll(id, tab, slot, generation, offset, size) => {
+            Message::Scroll {
+                window: id,
+                tab,
+                slot,
+                generation,
+                offset,
+                size,
+            } => {
                 return self.with_browser(id, |app, browser| {
                     let Some(tab) = browser.find(tab) else {
                         return Task::none();
@@ -986,7 +1064,13 @@ impl App {
                     app.update_thumbnails(id, tab)
                 });
             }
-            Message::Film(id, tab, generation, offset, width) => {
+            Message::Film {
+                window: id,
+                tab,
+                generation,
+                offset,
+                width,
+            } => {
                 return self.with_browser(id, |app, browser| {
                     let Some(tab) = browser.find(tab) else {
                         return Task::none();
@@ -1018,7 +1102,7 @@ impl App {
                     );
                 }
             }
-            Message::ClipboardFiles(files) => self.clipboard_files = files,
+            Message::ClipboardFiles(files) => self.clip.files = files,
             Message::PathCompletions(id, value, completions) => {
                 if let Some(browser) = self.browsers.get_mut(&id)
                     && browser.path_input.as_deref() == Some(value.as_str())
@@ -1030,7 +1114,12 @@ impl App {
             Message::IconsResolved(generation, found) => {
                 self.desktop.resolved(generation, found);
             }
-            Message::DesktopDrop(id, paths, keys, result) => {
+            Message::DesktopDrop {
+                window: id,
+                paths,
+                keys,
+                result,
+            } => {
                 use hyprdesk_files::bridge::DeskTarget;
                 return match result {
                     Ok(Some(DeskTarget::Folder(destination))) => self
@@ -1048,23 +1137,25 @@ impl App {
                 let files = match result {
                     Ok(files) => files,
                     // Presse-papiers injoignable : la copie interne.
-                    Err(_) => self
-                        .clipboard
-                        .as_ref()
-                        .map(|c| hyprdesk_files::clipboard::Files {
-                            paths: c.paths.clone(),
-                            cut: c.cut,
-                        }),
+                    Err(_) => {
+                        self.clip
+                            .internal
+                            .as_ref()
+                            .map(|c| hyprdesk_files::clipboard::Files {
+                                paths: c.paths.clone(),
+                                cut: c.cut,
+                            })
+                    }
                 };
                 let Some(files) = files else {
-                    self.clipboard_files = Some(false);
+                    self.clip.files = Some(false);
                     return Task::none();
                 };
                 return self.with_browser(id, |app, browser| {
                     let Some(destination) = local_destination(browser) else {
                         return app.unavailable_destination(browser);
                     };
-                    app.pending_cut = files.cut.then(|| files.paths.clone());
+                    app.clip.pending_cut = files.cut.then(|| files.paths.clone());
                     browser.dialog = Some(Dialog::Transfer {
                         sources: files.paths,
                         destination,
@@ -1083,7 +1174,12 @@ impl App {
                     browser.modifiers = modifiers;
                 }
             }
-            Message::Key(id, key, modifiers, captured) => {
+            Message::Key {
+                window: id,
+                key,
+                modifiers,
+                captured,
+            } => {
                 return self.key(id, key, modifiers, captured);
             }
             Message::Close(id) => return self.close(id),
@@ -1167,13 +1263,14 @@ impl App {
             }
             Message::NetworkReady(id, job, result) => {
                 if self
-                    .network_job
+                    .net
+                    .job
                     .as_ref()
                     .is_none_or(|current| current.id != job)
                 {
                     return Task::none();
                 }
-                self.network_job = None;
+                self.net.job = None;
                 match result {
                     Ok(NetworkChange::SmbShares { address, shares }) => {
                         if let Some(browser) = self.browsers.get_mut(&id)
@@ -1193,10 +1290,11 @@ impl App {
                         };
                         let mount = connection.mount;
                         let path = mount.path.clone();
-                        self.mounts
+                        self.net
+                            .mounts
                             .retain(|item| item.server.uri != mount.server.uri);
-                        self.mounts.push(mount);
-                        self.volumes = fs::mounts();
+                        self.net.mounts.push(mount);
+                        self.storage.mounts = fs::mounts();
                         let navigate = self.with_browser(id, |app, browser| {
                             if matches!(browser.dialog, Some(Dialog::Connect(_))) {
                                 browser.dialog = Some(Dialog::Plugins);
@@ -1216,8 +1314,8 @@ impl App {
                         return Task::batch([save, navigate]);
                     }
                     Ok(NetworkChange::Unmounted(uri)) => {
-                        self.mounts.retain(|mount| mount.server.uri != uri);
-                        self.volumes = fs::mounts();
+                        self.net.mounts.retain(|mount| mount.server.uri != uri);
+                        self.storage.mounts = fs::mounts();
                         return self.with_browser(id, |app, browser| app.refresh(id, browser));
                     }
                     Ok(NetworkChange::Forgotten(uri)) => {
@@ -1235,14 +1333,18 @@ impl App {
                 }
             }
             Message::Volumes(volumes) => {
-                self.disks = volumes;
-                self.volumes = fs::mounts();
+                self.storage.disks = volumes;
+                self.storage.mounts = fs::mounts();
             }
             Message::VolumeReady(id, volume, result) => {
-                self.volume_jobs.remove(&volume);
-                self.volumes = fs::mounts();
+                self.storage.jobs.remove(&volume);
+                self.storage.mounts = fs::mounts();
                 if let Ok(change) = &result
-                    && let Some(entry) = self.disks.iter_mut().find(|entry| entry.id == volume)
+                    && let Some(entry) = self
+                        .storage
+                        .disks
+                        .iter_mut()
+                        .find(|entry| entry.id == volume)
                 {
                     match change {
                         VolumeChange::Open(path) if !entry.mount_points.contains(path) => {
@@ -1280,9 +1382,9 @@ impl App {
                 });
             }
             Message::BackupReady(id, result) => {
-                self.backup_busy = false;
+                self.backup.busy = false;
                 match result {
-                    Ok(sources) => self.backup_sources = sources,
+                    Ok(sources) => self.backup.sources = sources,
                     Err(error) => {
                         if let Some(browser) = self.browsers.get_mut(&id) {
                             browser.status = Some(error);
@@ -1402,9 +1504,9 @@ impl App {
                         if let Some(arrange) = &mut browser.arrange {
                             arrange.grab = None;
                         }
-                        self.drag_layout = None;
-                        self.wl_drag = None;
-                        if std::mem::take(&mut self.desk_ghost) {
+                        self.drag_out.layout = None;
+                        self.drag_out.wayland = None;
+                        if std::mem::take(&mut self.drag_out.ghost) {
                             hyprdesk_files::bridge::show_ghost(&[]);
                         }
                     }
@@ -1423,8 +1525,8 @@ impl App {
                             // Hors de la fenêtre, l'icône est dessinée par le
                             // bureau, au-dessus de tout (MLG-515).
                             let out = drag.active && outside(browser.size, at);
-                            if out != self.desk_ghost {
-                                self.desk_ghost = out;
+                            if out != self.drag_out.ghost {
+                                self.drag_out.ghost = out;
                                 hyprdesk_files::bridge::show_ghost(if out {
                                     &drag.paths
                                 } else {
@@ -1432,7 +1534,7 @@ impl App {
                                 });
                             }
                             if !out {
-                                self.drag_layout = None;
+                                self.drag_out.layout = None;
                             }
                         }
                         // Sorti au-dessus d'une autre application : un vrai
@@ -1441,15 +1543,17 @@ impl App {
                         if let Some(drag) = browser.drag.as_ref()
                             && drag.active
                             && outside(browser.size, at)
-                            && self.wl_drag.is_none()
+                            && self.drag_out.wayland.is_none()
                         {
                             let layout = self
-                                .drag_layout
+                                .drag_out
+                                .layout
                                 .get_or_insert_with(crate::hyprland::drag_layout);
                             if layout.as_ref().is_none_or(|l| l.over_window(at))
                                 && hyprdesk_dnd::start(id, &drag.paths)
                             {
-                                self.wl_drag = Some((id, drag.paths.clone(), keys_of(browser)));
+                                self.drag_out.wayland =
+                                    Some((id, drag.paths.clone(), keys_of(browser)));
                                 browser.drag = None;
                             }
                         }
@@ -1462,13 +1566,13 @@ impl App {
                         if let Some(arrange) = &mut browser.arrange {
                             arrange.grab = None;
                         }
-                        if std::mem::take(&mut self.desk_ghost) {
+                        if std::mem::take(&mut self.drag_out.ghost) {
                             hyprdesk_files::bridge::show_ghost(&[]);
                         }
                         // Lâché hors de la fenêtre : peut-être sur le bureau
                         // hyprdesk, à qui l'on demande ce qui est sous le
                         // pointeur (MLG-515).
-                        self.drag_layout = None;
+                        self.drag_out.layout = None;
                         if let Some(drag) = browser.drag.as_ref()
                             && drag.active
                             && outside(browser.size, drag.at)
@@ -1613,20 +1717,25 @@ impl App {
                 );
             }
             Message::Dnd(outcome) => {
-                if std::mem::take(&mut self.desk_ghost) {
+                if std::mem::take(&mut self.drag_out.ghost) {
                     hyprdesk_files::bridge::show_ghost(&[]);
                 }
                 match outcome {
                     hyprdesk_dnd::Event::Received { .. } => {}
                     hyprdesk_dnd::Event::Dropped(id) => {
-                        if self.wl_drag.as_ref().is_some_and(|(from, ..)| *from == id) {
-                            self.wl_drag = None;
+                        if self
+                            .drag_out
+                            .wayland
+                            .as_ref()
+                            .is_some_and(|(from, ..)| *from == id)
+                        {
+                            self.drag_out.wayland = None;
                         }
                     }
                     // Personne n'en a voulu : peut-être lâché sur le bureau,
                     // qui ne parle que le pont (MLG-515).
                     hyprdesk_dnd::Event::Refused(id) => {
-                        if let Some((from, paths, keys)) = self.wl_drag.take()
+                        if let Some((from, paths, keys)) = self.drag_out.wayland.take()
                             && from == id
                         {
                             return ask_desktop(id, paths, keys);
@@ -1692,7 +1801,7 @@ impl App {
                 Some(Dialog::Settings),
             ),
             Request::Plugins => {
-                self.network_ready = Protocol::ALL
+                self.net.ready = Protocol::ALL
                     .into_iter()
                     .filter(|protocol| network::available(*protocol))
                     .collect();
@@ -1800,7 +1909,7 @@ impl App {
     /// « Coller » a de quoi coller : des fichiers dans le presse-papiers
     /// système, ou la copie interne s'il est injoignable.
     pub fn can_paste(&self) -> bool {
-        self.clipboard_files.unwrap_or(self.clipboard.is_some())
+        self.clip.files.unwrap_or(self.clip.internal.is_some())
     }
 
     fn with_browser(
@@ -2225,7 +2334,7 @@ impl App {
     }
 
     pub fn network_busy(&self) -> bool {
-        self.network_job.is_some()
+        self.net.job.is_some()
     }
 
     pub fn emptying_trash(&self) -> bool {
@@ -2240,10 +2349,10 @@ impl App {
         browser: &mut Browser,
         request: crate::backup::Request,
     ) -> Task<Message> {
-        if !self.settings.plugins.backup || !self.backup_available || self.backup_busy {
+        if !self.settings.plugins.backup || !self.backup.available || self.backup.busy {
             return Task::none();
         }
-        self.backup_busy = true;
+        self.backup.busy = true;
         browser.status = None;
         browser.dialog = Some(Dialog::Backup);
         Task::perform(crate::backup::selections(request), move |result| {
@@ -2265,7 +2374,7 @@ impl App {
     ) -> Task<Message> {
         let (send, receive) = tokio::sync::oneshot::channel();
         let operation = self.id();
-        self.network_job = Some(NetworkJob {
+        self.net.job = Some(NetworkJob {
             id: operation,
             cancel: Some(send),
         });
@@ -2839,12 +2948,12 @@ fn events(event: Event, status: event::Status, id: window::Id) -> Option<Message
         Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
             Some(Message::Modifiers(id, modifiers))
         }
-        Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => Some(Message::Key(
-            id,
+        Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => Some(Message::Key {
+            window: id,
             key,
             modifiers,
-            status == event::Status::Captured,
-        )),
+            captured: status == event::Status::Captured,
+        }),
         _ => None,
     }
 }
@@ -2971,7 +3080,12 @@ fn ask_desktop(
             .and_then(|r| r.map_err(|e| e.to_string()));
             (paths, keys, result)
         },
-        move |(paths, keys, result)| Message::DesktopDrop(id, paths, keys, result),
+        move |(paths, keys, result)| Message::DesktopDrop {
+            window: id,
+            paths,
+            keys,
+            result,
+        },
     )
 }
 

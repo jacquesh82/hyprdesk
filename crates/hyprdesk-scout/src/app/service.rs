@@ -11,7 +11,7 @@ impl App {
     ) -> Task<Message> {
         match action {
             ServiceAction::Plugins => {
-                self.network_ready = Protocol::ALL
+                self.net.ready = Protocol::ALL
                     .into_iter()
                     .filter(|protocol| network::available(*protocol))
                     .collect();
@@ -41,7 +41,7 @@ impl App {
             }
             ServiceAction::TimeMachine => {
                 let paths = selected_paths(browser);
-                if self.settings.plugins.backup && self.backup_available && !paths.is_empty() {
+                if self.settings.plugins.backup && self.backup.available && !paths.is_empty() {
                     let request = self.id();
                     browser.dialog = Some(Dialog::TimeMachine(backup::Timeline::new(
                         request,

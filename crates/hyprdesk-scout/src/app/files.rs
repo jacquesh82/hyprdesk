@@ -80,11 +80,11 @@ impl App {
                 if !paths.is_empty() {
                     // Presse-papiers système (bureau, Nautilus, Dolphin…),
                     // et une copie interne au cas où il serait injoignable.
-                    self.clipboard = Some(Clipboard {
+                    self.clip.internal = Some(Clipboard {
                         paths: paths.clone(),
                         cut,
                     });
-                    self.clipboard_files = Some(true);
+                    self.clip.files = Some(true);
                     return Task::perform(
                         async move {
                             tokio::task::spawn_blocking(move || {
@@ -329,9 +329,9 @@ impl App {
                 }) = browser.dialog.take()
                 {
                     // Fichiers coupés collés : le presse-papiers est vidé.
-                    if cut && self.pending_cut.take().is_some_and(|p| p == sources) {
-                        self.clipboard = None;
-                        self.clipboard_files = Some(false);
+                    if cut && self.clip.pending_cut.take().is_some_and(|p| p == sources) {
+                        self.clip.internal = None;
+                        self.clip.files = Some(false);
                         std::thread::spawn(hyprdesk_files::clipboard::cut_pasted);
                     }
                     return self.enqueue(Operation::Transfer {

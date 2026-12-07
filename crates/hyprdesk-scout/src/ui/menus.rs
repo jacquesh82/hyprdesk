@@ -23,7 +23,7 @@ impl<'a> Ui<'a> {
                     ("Delete permanently", Action::File(FileAction::Purge)),
                 ]);
             } else {
-                if self.app.settings.plugins.backup && self.app.backup_available {
+                if self.app.settings.plugins.backup && self.app.backup.available {
                     actions.push((
                         "Time Machine (Backup)",
                         Action::Service(ServiceAction::TimeMachine),
@@ -485,7 +485,7 @@ impl<'a> Ui<'a> {
                     }
                 }
                 let mut backup = Vec::new();
-                if self.app.settings.plugins.backup && self.app.backup_available {
+                if self.app.settings.plugins.backup && self.app.backup.available {
                     backup.push(item(
                         "Time Machine (Backup)",
                         None,

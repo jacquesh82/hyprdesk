@@ -124,19 +124,31 @@ impl<'a> Ui<'a> {
             .width(Fill)
             .height(Fill)
             .id(scroll_id(tab, index, slot.generation))
-            .on_scroll(move |vp| {
-                Message::Scroll(
-                    id,
-                    tab,
-                    index,
-                    generation,
-                    vp.absolute_offset().y,
-                    vp.bounds().size(),
-                )
+            .on_scroll(move |vp| Message::Scroll {
+                window: id,
+                tab,
+                slot: index,
+                generation,
+                offset: vp.absolute_offset().y,
+                size: vp.bounds().size(),
             });
         let scroller = sensor(scroller)
-            .on_show(move |size| Message::Scroll(id, tab, index, generation, offset, size))
-            .on_resize(move |size| Message::Scroll(id, tab, index, generation, offset, size));
+            .on_show(move |size| Message::Scroll {
+                window: id,
+                tab,
+                slot: index,
+                generation,
+                offset,
+                size,
+            })
+            .on_resize(move |size| Message::Scroll {
+                window: id,
+                tab,
+                slot: index,
+                generation,
+                offset,
+                size,
+            });
         widget::keyed_column([(generation, scroller.into())])
             .width(Fill)
             .height(Fill)
@@ -457,18 +469,28 @@ impl<'a> Ui<'a> {
             .id(film_id(tab_id))
             .width(Fill)
             .height(105)
-            .on_scroll(move |view| {
-                Message::Film(
-                    id,
-                    tab_id,
-                    generation,
-                    view.absolute_offset().x,
-                    view.bounds().width,
-                )
+            .on_scroll(move |view| Message::Film {
+                window: id,
+                tab: tab_id,
+                generation,
+                offset: view.absolute_offset().x,
+                width: view.bounds().width,
             });
         let scroller = sensor(scroller)
-            .on_show(move |size| Message::Film(id, tab_id, generation, offset, size.width))
-            .on_resize(move |size| Message::Film(id, tab_id, generation, offset, size.width));
+            .on_show(move |size| Message::Film {
+                window: id,
+                tab: tab_id,
+                generation,
+                offset,
+                width: size.width,
+            })
+            .on_resize(move |size| Message::Film {
+                window: id,
+                tab: tab_id,
+                generation,
+                offset,
+                width: size.width,
+            });
         let scroller = widget::keyed_column([(generation, scroller.into())]).width(Fill);
         column![
             container(self.preview(tab, 1., 0))

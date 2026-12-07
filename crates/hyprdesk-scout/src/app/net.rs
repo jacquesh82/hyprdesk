@@ -45,6 +45,7 @@ impl App {
                     return Task::none();
                 }
                 if let Some(path) = self
+                    .net
                     .mounts
                     .iter()
                     .find(|mount| mount.server.uri == uri)
@@ -113,8 +114,7 @@ impl App {
                 let Some(Dialog::Connect(form)) = &mut browser.dialog else {
                     return Task::none();
                 };
-                if self.network_job.is_some()
-                    || !self.settings.plugins.network.contains(&form.protocol)
+                if self.net.job.is_some() || !self.settings.plugins.network.contains(&form.protocol)
                 {
                     return Task::none();
                 }
@@ -177,10 +177,11 @@ impl App {
                 }
             }
             NetAction::Disconnect(uri) => {
-                if self.network_job.is_some() {
+                if self.net.job.is_some() {
                     return Task::none();
                 }
                 let Some(mount) = self
+                    .net
                     .mounts
                     .iter()
                     .find(|mount| mount.server.uri == uri)
@@ -196,7 +197,7 @@ impl App {
                 });
             }
             NetAction::CancelConnection => {
-                if let Some(cancel) = self.network_job.as_mut().and_then(|job| job.cancel.take()) {
+                if let Some(cancel) = self.net.job.as_mut().and_then(|job| job.cancel.take()) {
                     let _ = cancel.send(());
                 }
             }

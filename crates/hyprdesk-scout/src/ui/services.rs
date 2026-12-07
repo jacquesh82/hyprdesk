@@ -130,7 +130,7 @@ impl<'a> Ui<'a> {
                         .on_toggle(move |enabled| self
                             .act(Action::Service(ServiceAction::BackupEnabled(enabled))))
                         .text_size(self.size()),
-                    self.caption(self.tr_label(if self.app.backup_available {
+                    self.caption(self.tr_label(if self.app.backup.available {
                         "Hyprdesk backup sources"
                     } else {
                         "Requires Hyprdesk"
@@ -140,7 +140,7 @@ impl<'a> Ui<'a> {
                 .width(Fill),
                 self.button(
                     self.body(self.tr_label("Manage")),
-                    (plugins.backup && self.app.backup_available && !self.app.backup_busy)
+                    (plugins.backup && self.app.backup.available && !self.app.backup.busy)
                         .then_some(Action::Service(ServiceAction::OpenBackup)),
                     false,
                 ),
@@ -158,7 +158,7 @@ impl<'a> Ui<'a> {
         }
         for profile in &plugins.connections {
             let can_open = plugins.network.contains(&profile.protocol)
-                && self.app.network_ready.contains(&profile.protocol);
+                && self.app.net.ready.contains(&profile.protocol);
             controls = controls.push(
                 row![
                     self.button(
@@ -182,7 +182,7 @@ impl<'a> Ui<'a> {
         }
         for protocol in Protocol::ALL {
             let enabled = plugins.network.contains(&protocol);
-            let available = self.app.network_ready.contains(&protocol);
+            let available = self.app.net.ready.contains(&protocol);
             let state = if available {
                 self.tr_label("Available").into()
             } else {
@@ -214,7 +214,7 @@ impl<'a> Ui<'a> {
                     .width(Fill),
             );
         }
-        for mount in &self.app.mounts {
+        for mount in &self.app.net.mounts {
             let browse = mount
                 .path
                 .as_ref()
@@ -246,7 +246,7 @@ impl<'a> Ui<'a> {
 
     pub(super) fn backup(self, browser: &'a Browser) -> El<'a> {
         let tab = browser.tab();
-        let busy = self.app.backup_busy;
+        let busy = self.app.backup.busy;
         let mut content = column![
             self.caption(self.tr_label("Hyprdesk includes these items in its configured backups.")),
             self.button(
@@ -260,10 +260,10 @@ impl<'a> Ui<'a> {
         .width(Fill);
         if busy {
             content = content.push(self.caption(self.tr_label("Loading…")));
-        } else if self.app.backup_sources.is_empty() && browser.status.is_none() {
+        } else if self.app.backup.sources.is_empty() && browser.status.is_none() {
             content = content.push(self.caption(self.tr_label("No items selected for backup")));
         }
-        for path in &self.app.backup_sources {
+        for path in &self.app.backup.sources {
             content = content.push(
                 row![
                     self.ellipsized(display_name(path), path.to_str().unwrap_or_default()),

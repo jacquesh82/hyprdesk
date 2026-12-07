@@ -145,7 +145,12 @@ pub fn stream(request: &Request) -> impl iced::futures::Stream<Item = Message> +
         async move |mut tx: iced::futures::channel::mpsc::Sender<Message>| {
             use iced::futures::SinkExt;
             let (window, tab, number) = (request.window, request.tab, request.number);
-            let event = move |e: Event| Message::Player(window, tab, number, e);
+            let event = move |e: Event| Message::Player {
+                window,
+                tab,
+                request: number,
+                event: e,
+            };
             let args = mp::arguments(&mp::Options {
                 fichier: request.path.clone(),
                 boîte: FRAME_BOX,
