@@ -4,6 +4,7 @@
 
 use crate::complete::{self, Item, Query};
 use crate::dock::{self, Drop};
+use crate::history::{self, History};
 use crate::hypr;
 #[cfg(unix)]
 use crate::ipc::{self, Server};
@@ -146,6 +147,13 @@ pub enum Message {
     ToggleCompletion,
     /// Option « Intégration au shell » (MLG-574).
     ToggleIntegration,
+    /// Option « Suggestion de l'historique » (MLG-575).
+    ToggleGhost,
+    /// Les historiques ont été lus.
+    History(History),
+    /// Accepter le texte fantôme du terminal : en entier, ou (`true`) son
+    /// premier mot.
+    GhostAccept(TermId, bool),
     /// Ctrl+clic sur un mot de l'écran : il s'insère à l'invite.
     Word(window::Id, TermId, String),
     /// Touche prise par la liste de complétion du terminal.
@@ -188,6 +196,15 @@ impl Popup {
             && screen.scrolled_by == 0
             && hyprterm_vt::words::typing(screen).prefix == self.prefix
     }
+}
+
+/// Texte fantôme : la suite proposée pour la ligne en cours d'un terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ghost {
+    pub term: TermId,
+    /// Ligne de commande pour laquelle la suite vaut.
+    line: String,
+    pub suffix: String,
 }
 
 /// Lettres à taper avant que la liste s'ouvre d'elle-même.
@@ -375,6 +392,15 @@ pub struct App {
     typed: Option<(TermId, Instant, bool)>,
     /// Numéro de la dernière demande de propositions.
     complete_seq: u64,
+    /// Commandes connues (historiques des shells, puis celui de HyprTerm).
+    history: History,
+    /// Les historiques du disque ont été lus (sinon `history` ne tient que
+    /// les commandes de cette session).
+    history_loaded: bool,
+    /// Dernière commande lancée dans chaque terminal.
+    last_command: HashMap<TermId, String>,
+    /// Texte fantôme montré (un seul à la fois).
+    pub ghost: Option<Ghost>,
 }
 
 pub fn window_settings() -> window::Settings {
@@ -414,6 +440,10 @@ impl App {
             popup: None,
             typed: None,
             complete_seq: 0,
+            history: History::default(),
+            history_loaded: false,
+            last_command: HashMap::new(),
+            ghost: None,
         };
         if cfg!(unix)
             && let Ok(p) = ThemeClient::new().palette()
@@ -421,7 +451,15 @@ impl App {
             app.apply_palette(&p);
         }
         let task = app.open(&request);
-        (app, task)
+        let history = Task::perform(
+            async {
+                tokio::task::spawn_blocking(History::load)
+                    .await
+                    .unwrap_or_default()
+            },
+            Message::History,
+        );
+        (app, Task::batch([task, history]))
     }
 
     pub fn title(&self, id: window::Id) -> String {
@@ -986,7 +1024,16 @@ impl App {
                                 win.tabs[i].bell = true;
                             }
                         }
-                        Effect::Title | Effect::Command(_) | Effect::Finished(_) => {}
+                        Effect::Command(cmd) => tasks.push(self.note_command(id, &cmd, None)),
+                        Effect::Finished(status) => {
+                            // Introuvable : à ne plus proposer.
+                            if status == Some(history::NOT_FOUND)
+                                && let Some(cmd) = self.last_command.get(&id).cloned()
+                            {
+                                tasks.push(self.note_command(id, &cmd, status));
+                            }
+                        }
+                        Effect::Title => {}
                     }
                 }
                 if let Some((w, i, _)) = place
@@ -995,6 +1042,7 @@ impl App {
                 {
                     win.tabs[i].activity = true;
                 }
+                self.refresh_ghost(id);
                 // L'écho d'une frappe : le mot en cours a changé. Une autre
                 // sortie périme la liste si elle a touché à la ligne en cours.
                 match self.typed {
@@ -1019,6 +1067,8 @@ impl App {
                     t.exited = true;
                     return Task::none();
                 }
+                self.last_command.remove(&id);
+                self.close_ghost(id);
                 if let Some((w, tab, pane)) = self.locate(id) {
                     return self.remove_pane(w, tab, pane);
                 }
@@ -1044,6 +1094,7 @@ impl App {
             }
             Message::Resize(id, g) => {
                 self.close_popup(id);
+                self.close_ghost(id);
                 if let Some(t) = self.terms.get_mut(&id) {
                     t.resize(g);
                 }
@@ -1388,6 +1439,34 @@ impl App {
                 self.options.shell_integration = !self.options.shell_integration;
                 self.options.save();
             }
+            Message::ToggleGhost => {
+                self.options.ghost = !self.options.ghost;
+                self.options.save();
+                self.ghost = None;
+            }
+            Message::History(read) => {
+                // Ce qui a été noté pendant la lecture vient après.
+                let noted = std::mem::take(&mut self.history);
+                self.history = read.followed_by(noted);
+                self.history_loaded = true;
+            }
+            Message::GhostAccept(id, word) => {
+                let Some(g) = self.ghost.take().filter(|g| g.term == id) else {
+                    return Task::none();
+                };
+                if let Some(t) = self.terms.get_mut(&id)
+                    && hyprterm_vt::words::command_line(&t.screen).as_deref() == Some(&g.line)
+                {
+                    let text = if word {
+                        crate::suggest::first_word(&g.suffix)
+                    } else {
+                        &g.suffix
+                    };
+                    t.input(text.as_bytes());
+                    self.close_popup(id);
+                    self.typed = None;
+                }
+            }
             Message::Word(w, id, word) => {
                 // Le panneau cliqué prend le clavier : le mot va chez lui.
                 if let Some(t) = self.windows.get_mut(&w).and_then(Win::tab_mut)
@@ -1495,6 +1574,72 @@ impl App {
         Task::none()
     }
 
+    fn close_ghost(&mut self, id: TermId) {
+        if self.ghost.as_ref().is_some_and(|g| g.term == id) {
+            self.ghost = None;
+        }
+    }
+
+    /// Recalcule le texte fantôme du terminal d'après ce que son écran
+    /// montre : une ligne de commande marquée par le shell (OSC 133 ; B),
+    /// le curseur à sa fin, aucun programme en cours.
+    fn refresh_ghost(&mut self, id: TermId) {
+        let found = self
+            .terms
+            .get(&id)
+            .filter(|_| self.options.ghost)
+            // Sans marque (commande en cours, shell sans intégration) : rien
+            // à lire, et pas de question à poser au système.
+            .filter(|t| t.screen.input_start().is_some())
+            .and_then(|t| Some((t, hyprterm_vt::words::command_line(&t.screen)?)))
+            .filter(|(t, line)| !line.is_empty() && t.at_prompt())
+            .and_then(|(t, line)| {
+                // Même ligne qu'avant : la suite tient toujours.
+                if let Some(g) = self
+                    .ghost
+                    .as_ref()
+                    .filter(|g| g.term == id && g.line == line)
+                {
+                    return Some(g.clone());
+                }
+                let suffix = crate::suggest::suggest(
+                    &line,
+                    t.prompt_cwd().as_deref(),
+                    self.last_command.get(&id).map(String::as_str),
+                    &self.history,
+                )?;
+                Some(Ghost {
+                    term: id,
+                    line,
+                    suffix,
+                })
+            });
+        match found {
+            Some(g) => self.ghost = Some(g),
+            None => self.close_ghost(id),
+        }
+    }
+
+    /// Le shell annonce une commande (OSC 133 ; C), ou qu'il ne l'a pas
+    /// trouvée (`status`) : elle entre dans l'historique, en mémoire et sur
+    /// disque.
+    fn note_command(&mut self, id: TermId, cmd: &str, status: Option<i32>) -> Task<Message> {
+        self.close_ghost(id);
+        let Some(cmd) = history::keep(cmd).filter(|_| self.options.ghost) else {
+            return Task::none();
+        };
+        let cwd = self.terms.get(&id).and_then(Term::prompt_cwd);
+        let entry = history::Entry::now(cmd.to_owned(), cwd, status);
+        self.history.push(entry.clone());
+        if status.is_none() {
+            self.last_command.insert(id, cmd.to_owned());
+        }
+        Task::future(async move {
+            let _ = tokio::task::spawn_blocking(move || history::record(&entry)).await;
+        })
+        .discard()
+    }
+
     fn close_popup(&mut self, id: TermId) {
         if self.popup.as_ref().is_some_and(|p| p.term == id) {
             self.popup = None;
@@ -1509,6 +1654,9 @@ impl App {
             .terms
             .get(&id)
             .filter(|_| self.options.completion)
+            // Une suite est déjà proposée en gris : la liste ne s'ouvre
+            // que demandée.
+            .filter(|_| forced || self.ghost.as_ref().is_none_or(|g| g.term != id))
             .filter(|t| t.at_prompt())
             .and_then(|t| {
                 let typing = hyprterm_vt::words::typing(&t.screen);
@@ -1557,13 +1705,26 @@ impl App {
         m: iced::keyboard::Modifiers,
     ) -> Option<Message> {
         use iced::keyboard::{Key, Modifiers, key::Named};
-        if !self.options.completion {
-            return None;
-        }
         let msg = |k| Some(Message::CompleteKey(id, k));
         let Key::Named(named) = key else {
             return None;
         };
+        // Texte fantôme (MLG-575) : Droite ou Fin l'acceptent en entier,
+        // Ctrl+Droite mot à mot.
+        if self.ghost.as_ref().is_some_and(|g| g.term == id) {
+            match named {
+                Named::ArrowRight | Named::End if m.is_empty() => {
+                    return Some(Message::GhostAccept(id, false));
+                }
+                Named::ArrowRight if m == Modifiers::CTRL => {
+                    return Some(Message::GhostAccept(id, true));
+                }
+                _ => {}
+            }
+        }
+        if !self.options.completion {
+            return None;
+        }
         if *named == Named::Space && m == Modifiers::CTRL {
             return self
                 .terms

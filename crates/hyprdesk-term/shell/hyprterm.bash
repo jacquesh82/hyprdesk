@@ -59,10 +59,11 @@ builtin unset _ht_f
 _ht_mark_a='\[\e]133;A\a\]'
 _ht_mark_b='\[\e]133;B\a\]'
 
-# Encode « % » et les caractères de contrôle ; résultat dans REPLY.
+# Encode « % », « ; » et les caractères de contrôle ; résultat dans REPLY.
 _ht_enc() {
     builtin local s="$1"
     s=${s//%/%25}
+    s=${s//;/%3B}
     s=${s//$'\n'/%0A}
     s=${s//$'\r'/%0D}
     s=${s//$'\t'/%09}
@@ -101,8 +102,9 @@ _ht_preexec() {
         builtin printf '\e]133;C\a'
         builtin return
     fi
-    c=${c#*[[:digit:]]*[[:space:]]}
-    c=${c#"${c%%[![:space:]]*}"}
+    # « numéro, « * » ou espace, espace, commande » : une espace en tête de
+    # la commande est gardée, HyprTerm ne retient pas ces commandes-là.
+    [[ "$c" =~ ^[[:space:]]*[0-9]+[*\ ]\ (.*)$ ]] && c="${BASH_REMATCH[1]}"
     _ht_enc "$c"
     builtin printf '\e]133;C;cmdline_url=%s\a' "$REPLY"
 }

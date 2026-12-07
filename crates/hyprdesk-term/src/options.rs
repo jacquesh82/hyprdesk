@@ -13,6 +13,8 @@ pub struct Options {
     /// Script d'intégration chargé dans le shell lancé (MLG-574) ; vaut
     /// pour les terminaux ouverts ensuite.
     pub shell_integration: bool,
+    /// Texte fantôme : suite proposée d'après l'historique (MLG-575).
+    pub ghost: bool,
 }
 
 impl Default for Options {
@@ -20,6 +22,7 @@ impl Default for Options {
         Options {
             completion: true,
             shell_integration: true,
+            ghost: true,
         }
     }
 }
@@ -27,12 +30,17 @@ impl Default for Options {
 /// Fichier des options : `HYPRTERM_STATE_DIR` (essais), sinon l'état XDG de
 /// l'utilisateur, `%LOCALAPPDATA%` sous Windows.
 fn path() -> Option<PathBuf> {
+    state_dir().map(|d| d.join("options.json"))
+}
+
+/// Dossier d'état de HyprTerm (options, historique).
+pub fn state_dir() -> Option<PathBuf> {
     let abs = |name: &str| {
         std::env::var_os(name)
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
     };
-    let dir = abs("HYPRTERM_STATE_DIR").or_else(|| {
+    abs("HYPRTERM_STATE_DIR").or_else(|| {
         if cfg!(windows) {
             abs("LOCALAPPDATA").map(|p| p.join("HyprTerm"))
         } else {
@@ -40,8 +48,7 @@ fn path() -> Option<PathBuf> {
                 .or_else(|| std::env::home_dir().map(|h| h.join(".local/state")))
                 .map(|p| p.join("hyprterm"))
         }
-    })?;
-    Some(dir.join("options.json"))
+    })
 }
 
 impl Options {
@@ -81,7 +88,7 @@ mod tests {
         // Un fichier d'une autre version : les champs absents gardent leur
         // valeur de départ, les inconnus sont ignorés.
         let o: Options = serde_json::from_str(r#"{"autre": 1}"#).unwrap();
-        assert!(o.completion && o.shell_integration);
+        assert!(o.completion && o.shell_integration && o.ghost);
         let o: Options = serde_json::from_str(r#"{"completion": false}"#).unwrap();
         assert!(!o.completion && o.shell_integration);
     }

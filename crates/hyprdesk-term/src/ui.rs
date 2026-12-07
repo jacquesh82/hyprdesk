@@ -248,6 +248,12 @@ fn panes<'a>(
                     .or_else(|| shortcuts::action(k, p, m).map(|a| Message::Do(id, a)))
             })
             .on_context(move |ctx| Message::Context(id, tid, ctx));
+        let view = view.ghost(
+            app.ghost
+                .as_ref()
+                .filter(|g| g.term == tid)
+                .map(|g| g.suffix.as_str()),
+        );
         let view = if app.options.completion {
             view.on_word(move |word| Message::Word(id, tid, word))
         } else {
@@ -634,6 +640,15 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                         "Désactivée"
                     }),
                     Some(Message::ToggleCompletion),
+                ),
+                Item::Entry(
+                    "Suggestion de l'historique",
+                    Some(if app.options.ghost {
+                        "Activée"
+                    } else {
+                        "Désactivée"
+                    }),
+                    Some(Message::ToggleGhost),
                 ),
                 Item::Sep,
                 entry(

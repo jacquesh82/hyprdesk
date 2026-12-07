@@ -101,6 +101,35 @@ L'option se coupe dans le menu ≡ → « Complétion à la saisie » (Ctrl+clic
 un mot compris) ; le choix est retenu dans
 `~/.local/state/hyprterm/options.json`.
 
+## Suggestion de l'historique (texte fantôme)
+
+Pendant que vous tapez une commande, HyprTerm montre en gris, après le
+curseur, la suite la plus probable — comme un éditeur de code. Rien n'est
+écrit dans le shell tant que vous n'acceptez pas.
+
+| Touche | Effet |
+|---|---|
+| `→` ou `Fin` | accepter toute la suite |
+| `Ctrl+→` | accepter le mot suivant |
+| toute autre touche | continuer à taper : la suite se recalcule |
+
+- La suite vient de vos commandes passées, jamais d'un modèle : l'historique
+  de bash, zsh et fish, et celui que HyprTerm tient lui-même
+  (`~/.local/state/hyprterm/history.jsonl`, lisible par vous seul), où chaque
+  commande est notée avec son dossier.
+- Ordre de préférence : une commande déjà lancée dans le même dossier, puis
+  celle qui suit d'habitude la commande précédente, puis la plus récente. Une
+  commande que le shell n'a pas trouvée (faute de frappe) n'est plus
+  proposée.
+- Une commande tapée avec une espace en tête n'est ni notée ni proposée.
+- Il faut l'intégration au shell (ci-dessous) : sans elle HyprTerm ne sait
+  pas où commence la ligne de commande, et ne propose rien. Aujourd'hui,
+  c'est donc bash ; fish a son propre texte fantôme.
+- Quand une suite est proposée, la liste de complétion ne s'ouvre plus
+  d'elle-même ; `Ctrl+Espace` l'ouvre toujours.
+- L'option se coupe dans le menu ≡ → « Suggestion de l'historique » ; coupée,
+  HyprTerm ne note plus les commandes.
+
 ## Intégration au shell
 
 Quand HyprTerm lance votre shell de connexion et que c'est bash, il y charge

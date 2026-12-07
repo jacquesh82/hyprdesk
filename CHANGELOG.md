@@ -10,6 +10,16 @@ and this project adheres to
 
 ### Added
 
+- **HyprTerm: ghost text from history** — while a command is typed, the
+  most likely continuation shows in grey after the cursor, as in a code
+  editor: Right or End accepts it, Ctrl+Right accepts one word. It comes
+  from past commands only (bash, zsh and fish histories, plus HyprTerm's
+  own `history.jsonl`, which records each command with its directory):
+  same directory first, then what usually follows the previous command,
+  then the most recent; a command the shell did not find is no longer
+  offered, and one typed with a leading space is never kept. Needs the
+  shell integration (bash). Window menu → “History suggestion” turns it
+  off (MLG-575).
 - **HyprTerm: automatic shell integration for bash** — the login shell
   HyprTerm starts loads a small script that marks the prompt, the start of
   the input, the command being run and its exit status (OSC 133) and reports

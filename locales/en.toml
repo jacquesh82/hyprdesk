@@ -6555,6 +6555,8 @@
 "Bas : choisir une proposition" = "Down: choose a suggestion"
 # HyprTerm (MLG-574) : intégration du shell
 "Intégration au shell" = "Shell integration"
+# HyprTerm (MLG-575) : texte fantôme
+"Suggestion de l'historique" = "History suggestion"
 "Quitter le plein écran" = "Leave full screen"
 "Ctrl+Maj+C" = "Ctrl+Shift+C"
 "Ctrl+Maj+V" = "Ctrl+Shift+V"

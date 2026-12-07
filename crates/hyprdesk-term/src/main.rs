@@ -9,6 +9,7 @@ mod cli;
 mod complete;
 mod dock;
 mod env;
+mod history;
 mod hypr;
 #[cfg(unix)]
 mod integration;
@@ -17,6 +18,7 @@ mod ipc;
 mod options;
 mod request;
 mod shortcuts;
+mod suggest;
 mod term;
 mod ui;
 

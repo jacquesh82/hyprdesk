@@ -307,6 +307,13 @@ impl Term {
             .or_else(|| self.osc7.clone())
     }
 
+    /// Dossier annoncé par le shell à sa dernière invite (OSC 7), sinon
+    /// celui du programme au premier plan : le dossier d'où part une
+    /// commande, même si elle en change (`cd`).
+    pub fn prompt_cwd(&self) -> Option<PathBuf> {
+        self.osc7.clone().or_else(|| self.cwd())
+    }
+
     /// Programme lancé depuis le shell et qui tourne encore (fermer le
     /// terminal l'arrêterait) : son nom.
     pub fn running(&self) -> Option<String> {

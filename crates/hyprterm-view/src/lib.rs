@@ -106,6 +106,8 @@ pub struct TerminalView<'a, Message> {
     on_scroll: Option<Callback<'a, i32, Message>>,
     on_open: Option<Callback<'a, String, Message>>,
     on_word: Option<Callback<'a, String, Message>>,
+    /// Texte fantôme à montrer après le curseur.
+    ghost: Option<&'a str>,
 }
 
 impl<'a, Message> TerminalView<'a, Message> {
@@ -123,6 +125,7 @@ impl<'a, Message> TerminalView<'a, Message> {
             on_scroll: None,
             on_open: None,
             on_word: None,
+            ghost: None,
         }
     }
 
@@ -190,6 +193,13 @@ impl<'a, Message> TerminalView<'a, Message> {
     /// l'invite (MLG-573).
     pub fn on_word(mut self, f: impl Fn(String) -> Message + 'a) -> Self {
         self.on_word = Some(Box::new(f));
+        self
+    }
+
+    /// Texte fantôme : une suite proposée, dessinée en gris à partir du
+    /// curseur, sans rien écrire dans le terminal (MLG-575).
+    pub fn ghost(mut self, text: Option<&'a str>) -> Self {
+        self.ghost = text.filter(|t| !t.is_empty());
         self
     }
 
@@ -743,10 +753,87 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
             }
         }
         self.draw_cursor(renderer, origin, m);
+        self.draw_ghost(renderer, origin, m);
     }
 }
 
+/// Ce qui se montre d'un texte fantôme dans `room` cellules : coupé avec
+/// « … » s'il ne tient pas (les caractères larges comptent pour un : c'est
+/// la zone de dessin qui coupe).
+fn ghost_text(suffix: &str, room: usize) -> String {
+    if suffix.chars().count() <= room {
+        return suffix.to_owned();
+    }
+    let mut t: String = suffix.chars().take(room.saturating_sub(1)).collect();
+    if room > 0 {
+        t.push('…');
+    }
+    t
+}
+
 impl<'a, Message> TerminalView<'a, Message> {
+    /// Texte fantôme, du curseur au bord droit de sa rangée. Rien si la vue
+    /// est remontée, le curseur caché, ou s'il reste du texte à partir du
+    /// curseur.
+    fn draw_ghost(&self, renderer: &mut iced::Renderer, origin: Point, m: Metrics) {
+        let s = self.screen;
+        let Some(ghost) = self.ghost else { return };
+        if !s.modes.dectcem || s.scrolled_by > 0 || s.cursor.x >= s.columns() {
+            return;
+        }
+        let (cw, ch) = (m.cell_width, m.cell_height);
+        let (x, y) = (s.cursor.x, s.cursor.y);
+        let row = s.linebuf().line(y);
+        if row[x..]
+            .iter()
+            .any(|c| !matches!(hyprterm_vt::line::cell_char(c, &s.store.text), 0 | 0x20))
+        {
+            return;
+        }
+        let shown = ghost_text(ghost, s.columns() - x);
+        let (fg, bg) = (rgb(s.colors.foreground()), rgb(s.colors.background()));
+        let block = self.focused
+            && self.active
+            && matches!(s.cursor.shape, CursorShape::Default | CursorShape::Block);
+        let mut draw = |content: String, at: usize, cells: usize, color: Color| {
+            let pos = Point::new(origin.x + at as f32 * cw, origin.y + y as f32 * ch);
+            let width = cells as f32 * cw;
+            renderer.fill_text(
+                text::Text {
+                    shaping: if content.is_ascii() {
+                        text::Shaping::Basic
+                    } else {
+                        text::Shaping::Advanced
+                    },
+                    content,
+                    bounds: Size::new(width + cw, ch),
+                    size: Pixels(m.font_size),
+                    line_height: text::LineHeight::Absolute(Pixels(ch)),
+                    font: self.appearance.font,
+                    align_x: text::Alignment::Left,
+                    align_y: iced::alignment::Vertical::Top,
+                    wrapping: text::Wrapping::None,
+                },
+                pos,
+                color,
+                Rectangle::new(pos, Size::new(width, ch)),
+            );
+        };
+        let gray = mix(bg, fg, 0.45);
+        let mut chars = shown.chars();
+        // Sous un curseur plein, la première lettre se lit sur sa couleur.
+        if block && let Some(first) = chars.next() {
+            let cursor = s.colors.dynamic(Dynamic::Cursor).map(rgb).unwrap_or(fg);
+            draw(first.to_string(), x, 1, mix(cursor, bg, 0.6));
+            let rest: String = chars.collect();
+            if !rest.is_empty() {
+                draw(rest, x + 1, s.columns() - x - 1, gray);
+            }
+        } else {
+            draw(shown, x, s.columns() - x, gray);
+        }
+    }
+
     fn draw_cursor(&self, renderer: &mut iced::Renderer, origin: Point, m: Metrics) {
         let s = self.screen;
         if !s.modes.dectcem || s.scrolled_by > 0 {
@@ -860,6 +947,16 @@ impl<'a, Message: 'a> From<TerminalView<'a, Message>> for Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texte_fantôme_coupé_au_bord() {
+        assert_eq!(ghost_text("it status", 20), "it status");
+        assert_eq!(ghost_text("it status", 9), "it status");
+        assert_eq!(ghost_text("it status", 4), "it …");
+        assert_eq!(ghost_text("été", 2), "é…");
+        assert_eq!(ghost_text("abc", 1), "…");
+        assert_eq!(ghost_text("abc", 0), "");
+    }
 
     #[test]
     fn paste() {
