@@ -1,5 +1,4 @@
 use crate::{
-    app::Message,
     cli::Request,
     model::{decode_path, encode_path},
 };
@@ -267,7 +266,7 @@ fn forward(socket: &Path, request: &Request) -> io::Result<()> {
     }
 }
 
-pub fn subscription(server: &Arc<Server>) -> impl Stream<Item = Message> + use<> {
+pub fn subscription(server: &Arc<Server>) -> impl Stream<Item = Request> + use<> {
     let server = server.clone();
     stream::channel(12, async move |mut output| {
         let Ok(listener) = server
@@ -287,7 +286,7 @@ pub fn subscription(server: &Arc<Server>) -> impl Stream<Item = Message> + use<>
                 .ok()
                 .flatten();
             let status = if let Some(request) = request {
-                if output.send(Message::Begin(request)).await.is_err() {
+                if output.send(request).await.is_err() {
                     return;
                 }
                 1

@@ -5,7 +5,6 @@
 //! sa demande est dans les abonnements de HyprFiles et il est tué quand elle
 //! en sort (autre fichier, aperçu fermé).
 
-use crate::app::Message;
 use hyprdesk_preview::media_player as mp;
 use iced::{widget::image::Handle, window};
 use std::{
@@ -135,17 +134,27 @@ pub enum Problem {
     Failed(String),
 }
 
+/// Événement d'une lecture, avec de quoi retrouver son onglet : fenêtre,
+/// onglet et numéro de la demande.
+#[derive(Debug, Clone)]
+pub struct Update {
+    pub window: iced::window::Id,
+    pub tab: u64,
+    pub request: u64,
+    pub event: Event,
+}
+
 /// Le lecteur d'une demande (abonnement) : `media-player` du binaire en
 /// cours lancé, ses trames et son état relayés, ses commandes transmises ;
 /// tué (`kill_on_drop`) quand l'abonnement tombe.
-pub fn stream(request: &Request) -> impl iced::futures::Stream<Item = Message> + use<> {
+pub fn stream(request: &Request) -> impl iced::futures::Stream<Item = Update> + use<> {
     let request = request.clone();
     iced::stream::channel(
         4,
-        async move |mut tx: iced::futures::channel::mpsc::Sender<Message>| {
+        async move |mut tx: iced::futures::channel::mpsc::Sender<Update>| {
             use iced::futures::SinkExt;
             let (window, tab, number) = (request.window, request.tab, request.number);
-            let event = move |e: Event| Message::Player {
+            let event = move |e: Event| Update {
                 window,
                 tab,
                 request: number,

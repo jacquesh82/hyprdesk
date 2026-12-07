@@ -1,4 +1,3 @@
-use crate::app::Message;
 use iced::{
     Color, Font, Length, Pixels, Rectangle, Renderer, Size, Theme,
     advanced::{
@@ -83,7 +82,7 @@ impl<'a> Filename<'a> {
     }
 }
 
-impl Widget<Message, Theme, Renderer> for Filename<'_> {
+impl<Message> Widget<Message, Theme, Renderer> for Filename<'_> {
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Shrink)
     }

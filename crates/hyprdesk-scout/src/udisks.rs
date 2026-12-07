@@ -1,4 +1,3 @@
-use crate::app::Message;
 use iced::{
     futures::{FutureExt, SinkExt, Stream, StreamExt, future, stream::select},
     stream,
@@ -186,7 +185,7 @@ fn changed(message: zbus::Result<zbus::Message>) -> future::Ready<Option<()>> {
     }))
 }
 
-pub fn subscription() -> impl Stream<Item = Message> {
+pub fn subscription() -> impl Stream<Item = Vec<Volume>> {
     stream::channel(4, async |mut output| {
         let Ok(connection) = Connection::system().await else {
             return;
@@ -217,7 +216,7 @@ pub fn subscription() -> impl Stream<Item = Message> {
             let volumes = list(&connection).await.unwrap_or_default();
             if previous.as_ref() != Some(&volumes) {
                 previous = Some(volumes.clone());
-                if output.send(Message::Volumes(volumes)).await.is_err() {
+                if output.send(volumes).await.is_err() {
                     return;
                 }
             }

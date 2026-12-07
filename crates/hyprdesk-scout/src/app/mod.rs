@@ -450,25 +450,35 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         let mut values = vec![
             event::listen_with(events),
-            Subscription::run(udisks::subscription),
+            Subscription::run(udisks::subscription).map(Message::Volumes),
         ];
         if let Some(server) = &self.server {
-            values.push(Subscription::run_with(server.clone(), ipc::subscription));
+            values.push(
+                Subscription::run_with(server.clone(), ipc::subscription).map(Message::Begin),
+            );
         }
         if self.settings.appearance == Appearance::Hyprdesk {
-            values.push(Subscription::run(watch::palette));
+            values.push(Subscription::run(watch::palette).map(Message::Palette));
         }
         if let Some(data) = self.roots.data.parent() {
-            values.push(Subscription::run_with(
-                (
-                    hyprdesk_theme_client::desktop::published_path(),
-                    hyprdesk_theme_client::desktop::smartui_apps(data),
-                ),
-                crate::desktop::watch,
-            ));
+            values.push(
+                Subscription::run_with(
+                    (
+                        hyprdesk_theme_client::desktop::published_path(),
+                        hyprdesk_theme_client::desktop::smartui_apps(data),
+                    ),
+                    crate::desktop::watch,
+                )
+                .map(Message::Desktop),
+            );
         }
         if self.settings.file_manager_dbus {
-            values.push(Subscription::run(crate::dbus::subscription));
+            values.push(Subscription::run(crate::dbus::subscription).map(
+                |request| match request {
+                    Ok(request) => Message::Begin(request),
+                    Err(error) => Message::Feedback(None, Err(error)),
+                },
+            ));
         }
         values.push(Subscription::run(hyprdesk_dnd::events).map(Message::Dnd));
         for (id, browser) in &self.browsers {
@@ -484,15 +494,24 @@ impl App {
             paths.sort();
             paths.dedup();
             if !paths.is_empty() {
-                values.push(Subscription::run_with((*id, paths), watch::directories));
+                values.push(
+                    Subscription::run_with((*id, paths), watch::directories)
+                        .map(|(id, paths)| Message::Watch(id, paths)),
+                );
             }
             // Les lectures en cours : une par onglet qui en a une.
             for tab in browser.panes.iter().flat_map(|p| &p.tabs) {
                 if let Some(player) = tab.player.as_ref().filter(|p| !p.stopped) {
-                    values.push(Subscription::run_with(
-                        player.request.clone(),
-                        crate::player::stream,
-                    ));
+                    values.push(
+                        Subscription::run_with(player.request.clone(), crate::player::stream).map(
+                            |update| Message::Player {
+                                window: update.window,
+                                tab: update.tab,
+                                request: update.request,
+                                event: update.event,
+                            },
+                        ),
+                    );
                 }
             }
         }

@@ -1,5 +1,4 @@
 use crate::{
-    app::Message,
     model::{Entry, Kind},
     preview::{self, Preview},
 };
@@ -247,7 +246,7 @@ pub fn snapshot(path: &Path, apps: &Path) -> Desktop {
     }
 }
 
-pub fn watch((path, apps): &(PathBuf, PathBuf)) -> impl Stream<Item = Message> + use<> {
+pub fn watch((path, apps): &(PathBuf, PathBuf)) -> impl Stream<Item = Desktop> + use<> {
     let (path, apps) = (path.clone(), apps.clone());
     stream::channel(4, async move |mut output| {
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
@@ -290,7 +289,7 @@ pub fn watch((path, apps): &(PathBuf, PathBuf)) -> impl Stream<Item = Message> +
             }
             let (path, apps) = (path.clone(), apps.clone());
             if let Ok(value) = tokio::task::spawn_blocking(move || snapshot(&path, &apps)).await
-                && output.send(Message::Desktop(value)).await.is_err()
+                && output.send(value).await.is_err()
             {
                 break;
             }

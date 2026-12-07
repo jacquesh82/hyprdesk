@@ -1,7 +1,4 @@
-use crate::{
-    app::Message,
-    cli::{Request, from_uri},
-};
+use crate::cli::{Request, from_uri};
 use iced::{
     futures::{SinkExt, Stream},
     stream,
@@ -64,7 +61,7 @@ impl FileManager {
     }
 }
 
-pub fn subscription() -> impl Stream<Item = Message> {
+pub fn subscription() -> impl Stream<Item = Result<Request, String>> {
     stream::channel(8, async |mut output| {
         let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
         let connect = async {
@@ -77,15 +74,13 @@ pub fn subscription() -> impl Stream<Item = Message> {
         match connect.await {
             Ok(_connection) => {
                 while let Some(request) = receiver.recv().await {
-                    if output.send(Message::Begin(request)).await.is_err() {
+                    if output.send(Ok(request)).await.is_err() {
                         break;
                     }
                 }
             }
             Err(error) => {
-                let _ = output
-                    .send(Message::Feedback(None, Err(format!("{NAME} · {error}"))))
-                    .await;
+                let _ = output.send(Err(format!("{NAME} · {error}"))).await;
             }
         }
     })
