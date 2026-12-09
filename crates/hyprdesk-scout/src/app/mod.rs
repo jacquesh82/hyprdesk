@@ -73,6 +73,14 @@ pub enum Message {
         path: PathBuf,
         result: Result<crate::occupancy::Occupancy, crate::occupancy::Failure>,
     },
+    /// Les sommes de contrôle calculées (MLG-582).
+    Checksummed {
+        window: window::Id,
+        tab: u64,
+        generation: u64,
+        path: PathBuf,
+        result: Result<crate::checksum::Sums, String>,
+    },
     Thumbnails {
         window: window::Id,
         tab: u64,
@@ -618,6 +626,9 @@ impl App {
             return Task::none();
         };
         let occupancy = self.update_occupancy(id, tab, &entry, false);
+        if tab.checksums.as_ref().is_some_and(|c| c.path != entry.path) {
+            tab.clear_checksums();
+        }
         if tab
             .preview
             .as_ref()
@@ -744,6 +755,61 @@ impl App {
                 }
             },
             move |result| Message::Occupied {
+                window: id,
+                tab: tab_id,
+                generation,
+                path: path.clone(),
+                result,
+            },
+        )
+    }
+
+    /// Lance le calcul des sommes de contrôle du fichier choisi (MLG-582) ;
+    /// rien s'il tourne déjà ou s'il est fait. La somme collée est gardée.
+    fn compute_checksums(&mut self, id: window::Id, browser: &mut Browser) -> Task<Message> {
+        if !self.settings.plugins.checksum {
+            return Task::none();
+        }
+        let tab = browser.tab_mut();
+        let Some(entry) = tab.slot().current().filter(|e| !e.is_dir()).cloned() else {
+            return Task::none();
+        };
+        let state = tab
+            .checksums
+            .take()
+            .filter(|c| c.path == entry.path)
+            .unwrap_or_else(|| crate::browser::Checksums {
+                path: entry.path.clone(),
+                ..Default::default()
+            });
+        if state.busy || state.result.as_ref().is_some_and(Result::is_ok) {
+            tab.checksums = Some(state);
+            return Task::none();
+        }
+        if let Some(cancel) = tab.checksum_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        let generation = self.id();
+        tab.checksum_generation = generation;
+        tab.checksums = Some(crate::browser::Checksums {
+            busy: true,
+            result: None,
+            ..state
+        });
+        let cancel = Cancel::default();
+        tab.checksum_cancel = Some(cancel.clone());
+        let path = entry.path.clone();
+        let tab_id = tab.id;
+        Task::perform(
+            {
+                let path = path.clone();
+                async move {
+                    tokio::task::spawn_blocking(move || crate::checksum::compute(&path, &cancel))
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()))
+                }
+            },
+            move |result| Message::Checksummed {
                 window: id,
                 tab: tab_id,
                 generation,
@@ -1039,6 +1105,25 @@ impl App {
                     tab.occupancy_cancel = None;
                     state.busy = false;
                     if result != Err(crate::occupancy::Failure::Cancelled) {
+                        state.result = Some(result);
+                    }
+                }
+            }
+            Message::Checksummed {
+                window: id,
+                tab: tab_id,
+                generation,
+                path,
+                result,
+            } => {
+                if let Some(tab) = self.browsers.get_mut(&id).and_then(|b| b.find(tab_id))
+                    && tab.checksum_generation == generation
+                    && let Some(state) = tab.checksums.as_mut()
+                    && state.path == path
+                {
+                    tab.checksum_cancel = None;
+                    state.busy = false;
+                    if result.as_ref().err().map(String::as_str) != Some("Cancelled") {
                         state.result = Some(result);
                     }
                 }

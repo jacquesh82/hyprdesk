@@ -94,6 +94,16 @@ impl Drop for Slot {
     }
 }
 
+/// Les sommes de contrôle du fichier choisi (MLG-582) : le résultat, si un
+/// calcul tourne, et la somme collée pour vérification.
+#[derive(Debug, Clone, Default)]
+pub struct Checksums {
+    pub path: PathBuf,
+    pub result: Option<Result<crate::checksum::Sums, String>>,
+    pub busy: bool,
+    pub expected: String,
+}
+
 /// L'occupation d'un dossier : le dernier résultat, et si un calcul tourne.
 #[derive(Debug, Clone)]
 pub struct Occupied {
@@ -122,6 +132,9 @@ pub struct Tab {
     pub occupancy: Option<Occupied>,
     pub occupancy_generation: u64,
     pub occupancy_cancel: Option<Cancel>,
+    pub checksums: Option<Checksums>,
+    pub checksum_generation: u64,
+    pub checksum_cancel: Option<Cancel>,
     pub thumbnail_generation: u64,
     pub thumbnail_cancel: Option<Cancel>,
     pub thumbnail_range: Range<usize>,
@@ -148,6 +161,9 @@ impl Tab {
             occupancy: None,
             occupancy_generation: 0,
             occupancy_cancel: None,
+            checksums: None,
+            checksum_generation: 0,
+            checksum_cancel: None,
             thumbnail_generation: 0,
             thumbnail_cancel: None,
             thumbnail_range: 0..0,
@@ -191,7 +207,16 @@ impl Tab {
             cancel.store(true, Ordering::Relaxed);
         }
         self.clear_occupancy();
+        self.clear_checksums();
         self.thumbnail_range = 0..0;
+    }
+
+    /// Oublie les sommes de contrôle, et arrête leur calcul.
+    pub fn clear_checksums(&mut self) {
+        self.checksums = None;
+        if let Some(cancel) = self.checksum_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
     }
 
     pub fn clear_occupancy(&mut self) {
@@ -217,6 +242,7 @@ impl Drop for Tab {
             self.preview_cancel.take(),
             self.thumbnail_cancel.take(),
             self.occupancy_cancel.take(),
+            self.checksum_cancel.take(),
         ]
         .into_iter()
         .flatten()
@@ -610,6 +636,7 @@ pub enum ServiceAction {
     Plugins,
     IndexEnabled(bool),
     BackupEnabled(bool),
+    ChecksumEnabled(bool),
     OpenBackup,
     AddToBackup,
     TimeMachine,
@@ -733,6 +760,12 @@ pub enum PeekAction {
     Zoom(f32),
     /// Recalcule l'occupation du dossier choisi.
     RefreshOccupancy,
+    /// Calcule les sommes de contrôle du fichier choisi (MLG-582).
+    Checksum,
+    /// La somme collée à vérifier ; une somme valide lance le calcul.
+    ChecksumExpected(String),
+    /// Copie une somme dans le presse-papiers.
+    CopyChecksum(String),
     Rotate,
     Fullscreen,
     LookStep(isize),

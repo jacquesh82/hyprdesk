@@ -213,6 +213,19 @@ impl Lang {
             "Forward" => "Suivant",
             "Parent folder" => "Dossier parent",
             "Home folder" => "Dossier personnel",
+            "Checksums" => "Sommes de contrôle",
+            "Compute checksums" => "Calculer les sommes",
+            "Computing checksums…" => "Calcul des sommes…",
+            "Click a checksum to copy it" => "Cliquez sur une somme pour la copier",
+            "Paste a checksum to verify" => "Coller une somme à vérifier",
+            "Not an MD5, SHA-1, SHA-256 or SHA-512 checksum" => {
+                "Ni MD5, ni SHA-1, ni SHA-256, ni SHA-512"
+            }
+            "Matches" => "Concorde",
+            "Does not match" => "Ne concorde pas",
+            "MD5, SHA-1, SHA-256 and SHA-512 in Get Info" => {
+                "MD5, SHA-1, SHA-256 et SHA-512 dans les Informations"
+            }
             "Open" => "Ouvrir",
             "Open in new tab" => "Ouvrir dans un onglet",
             "Open in new window" => "Ouvrir dans une fenêtre",

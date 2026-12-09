@@ -565,3 +565,53 @@ fn a_path_segment_opens_its_folder_with_the_item_selected() {
     assert_eq!(browser.tab().reveal.as_ref(), Some(&target));
     assert_eq!(browser.tab().back.last(), Some(&Place::Local(sub)));
 }
+
+// MLG-582 : sommes de contrôle des Informations.
+
+#[test]
+fn checksums_start_on_demand_or_on_a_pasted_sum_and_land_in_the_tab() {
+    use crate::browser::PeekAction;
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    let path = bench.folder.join("a.txt");
+    // Une saisie qui n'est pas une somme ne lance rien.
+    bench.act(Action::Peek(PeekAction::ChecksumExpected("abc".into())));
+    let state = bench.browser().tab().checksums.clone().unwrap();
+    assert_eq!((state.path.as_path(), state.busy), (path.as_path(), false));
+    assert_eq!(state.expected, "abc");
+    // Une somme collée lance le calcul, la saisie gardée.
+    let sum = "0".repeat(64);
+    bench.act(Action::Peek(PeekAction::ChecksumExpected(sum.clone())));
+    let tab = bench.browser().tab();
+    let state = tab.checksums.clone().unwrap();
+    assert!(state.busy && state.expected == sum);
+    let generation = tab.checksum_generation;
+    let tab_id = tab.id;
+    // Un résultat d'un calcul périmé est écarté.
+    let _ = bench.app.update(Message::Checksummed {
+        window: bench.id,
+        tab: tab_id,
+        generation: generation + 1,
+        path: path.clone(),
+        result: Ok(vec![]),
+    });
+    assert!(bench.browser().tab().checksums.as_ref().unwrap().busy);
+    let sums = vec![(crate::checksum::Algo::Sha256, "1".repeat(64))];
+    let _ = bench.app.update(Message::Checksummed {
+        window: bench.id,
+        tab: tab_id,
+        generation,
+        path,
+        result: Ok(sums.clone()),
+    });
+    let state = bench.browser().tab().checksums.clone().unwrap();
+    assert!(!state.busy);
+    assert_eq!(state.result, Some(Ok(sums)));
+    // Plugin coupé : les sommes s'effacent et « Calculer » ne fait rien.
+    bench.act(Action::Service(
+        crate::browser::ServiceAction::ChecksumEnabled(false),
+    ));
+    assert!(bench.browser().tab().checksums.is_none());
+    bench.act(Action::Peek(PeekAction::Checksum));
+    assert!(bench.browser().tab().checksums.is_none());
+}

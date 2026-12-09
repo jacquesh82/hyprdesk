@@ -10,6 +10,14 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: Checksums plugin** — Get Info on a file gains a Checksums
+  section: "Compute checksums" reads the file once per algorithm, in
+  parallel, and shows MD5, SHA-1, SHA-256 and SHA-512; a click copies one.
+  Paste a checksum (alone, as a `sha256sum` line or `sha256:` prefixed) to
+  verify it: the algorithm is recognised by its length and the result says
+  Matches or Does not match. Pasting starts the computation; changing the
+  selection stops it. On by default, switchable in Plugins. The Get Info
+  window no longer repeats its own title (MLG-582).
 - **HyprFiles: Home folder button** — a house button after "Parent folder"
   in the toolbar opens the home folder, highlighted when you are already
   there; Alt+Home does the same in every shortcut set (MLG-580).

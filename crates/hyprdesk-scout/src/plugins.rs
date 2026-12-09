@@ -67,6 +67,8 @@ pub enum SearchBackend {
 pub struct Plugins {
     pub index: bool,
     pub backup: bool,
+    /// Sommes de contrôle dans les Informations (MLG-582).
+    pub checksum: bool,
     pub search: SearchBackend,
     pub network: Vec<Protocol>,
     pub connections: Vec<crate::network::SavedConnection>,
@@ -77,6 +79,7 @@ impl Default for Plugins {
         Self {
             index: true,
             backup: true,
+            checksum: true,
             search: SearchBackend::Direct,
             network: Vec::new(),
             connections: Vec::new(),

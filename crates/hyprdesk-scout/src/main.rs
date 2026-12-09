@@ -5,6 +5,7 @@ mod archive;
 mod backend;
 mod backup;
 mod browser;
+mod checksum;
 mod cli;
 mod columns;
 mod complete;

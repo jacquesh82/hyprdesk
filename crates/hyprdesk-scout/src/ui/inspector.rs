@@ -6,9 +6,11 @@ use iced::widget::column;
 impl<'a> Ui<'a> {
     pub(super) fn inspector(self, tab: &'a Tab, full: bool) -> El<'a> {
         let slot = tab.slot();
-        let mut fields = column![self.heading(self.tr_label("Get Info"))]
-            .spacing(11)
-            .width(Fill);
+        // En fenêtre, son titre dit déjà « Informations ».
+        let mut fields = column![].spacing(11).width(Fill);
+        if !full {
+            fields = fields.push(self.heading(self.tr_label("Get Info")));
+        }
         if slot.selected.len() > 1 {
             fields = fields.push(self.body(format!(
                 "{} {}",
@@ -68,6 +70,9 @@ impl<'a> Ui<'a> {
             for (label, value) in extra {
                 fields = fields.push(field(label, value));
             }
+            if self.app.settings.plugins.checksum && !entry.is_dir() {
+                fields = fields.push(self.checksums(tab, entry));
+            }
             fields = fields.push(self.control("Quick Look", Action::Peek(PeekAction::QuickLook)));
         } else {
             fields = fields.push(self.caption(self.tr_label("No selection")));
@@ -84,29 +89,116 @@ impl<'a> Ui<'a> {
         let mut segments = row![];
         for (label, target) in path_segments(path) {
             segments = segments.push(
-                button(text(label).size(self.size()).font(d.typography.body))
-                    .on_press(self.act(Action::Nav(NavAction::Reveal(target))))
-                    .padding([1, 0])
-                    .style(move |_, status| {
-                        let over =
-                            matches!(status, button::Status::Hovered | button::Status::Pressed);
-                        button::Style {
-                            background: if over {
-                                fill(mix(d.raised, d.accent, 0.18))
-                            } else {
-                                None
-                            },
-                            text_color: if over { d.ink } else { d.accent },
-                            border: Border {
-                                radius: 4.0.into(),
-                                ..Default::default()
-                            },
-                            ..Default::default()
-                        }
-                    }),
+                self.link(
+                    text(label).size(self.size()).font(d.typography.body),
+                    Action::Nav(NavAction::Reveal(target)),
+                )
+                .padding([1, 0]),
             );
         }
         segments.wrap().into()
+    }
+
+    /// Un texte qui se clique comme un lien : accent, fond au survol.
+    fn link(self, content: impl Into<El<'a>>, action: Action) -> widget::Button<'a, Message> {
+        let d = self.design;
+        button(content)
+            .on_press(self.act(action))
+            .style(move |_, status| {
+                let over = matches!(status, button::Status::Hovered | button::Status::Pressed);
+                button::Style {
+                    background: if over {
+                        fill(mix(d.raised, d.accent, 0.18))
+                    } else {
+                        None
+                    },
+                    text_color: if over { d.ink } else { d.accent },
+                    border: Border {
+                        radius: 4.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            })
+    }
+
+    /// Sommes de contrôle du fichier (MLG-582) : « Calculer », puis MD5,
+    /// SHA-1, SHA-256 et SHA-512, chacune copiée d'un clic ; une somme
+    /// collée est comparée à celle de même longueur.
+    fn checksums(self, tab: &'a Tab, entry: &'a Entry) -> El<'a> {
+        use crate::checksum::{Verdict, normalize, verdict};
+        let d = self.design;
+        let state = tab.checksums.as_ref().filter(|c| c.path == entry.path);
+        let mut c = column![self.caption(self.tr_label("Checksums"))]
+            .spacing(6)
+            .width(Fill);
+        let sums = match state.and_then(|s| s.result.as_ref()) {
+            Some(Ok(sums)) => Some(sums),
+            _ => None,
+        };
+        match (state, sums) {
+            (_, Some(sums)) => {
+                for (algo, sum) in sums {
+                    c = c.push(
+                        column![
+                            self.caption(algo.name()),
+                            self.link(
+                                text(sum.as_str())
+                                    .size(self.size() - 1.)
+                                    .font(d.typography.mono)
+                                    .wrapping(text::Wrapping::Glyph),
+                                Action::Peek(PeekAction::CopyChecksum(sum.clone())),
+                            )
+                            .padding([1, 2]),
+                        ]
+                        .spacing(1),
+                    );
+                }
+                c = c.push(self.caption(self.tr_label("Click a checksum to copy it")));
+            }
+            (Some(state), None) if state.busy => {
+                c = c.push(self.caption(self.tr_label("Computing checksums…")));
+            }
+            (state, None) => {
+                if let Some(Err(error)) = state.and_then(|s| s.result.as_ref()) {
+                    c = c.push(self.caption(error.as_str()).color(d.danger));
+                }
+                c = c.push(self.control("Compute checksums", Action::Peek(PeekAction::Checksum)));
+            }
+        }
+        let expected = state.map_or("", |s| s.expected.as_str());
+        c = c.push(
+            text_input(self.tr_label("Paste a checksum to verify"), expected)
+                .on_input(move |value| self.act(Action::Peek(PeekAction::ChecksumExpected(value))))
+                .on_submit(self.act(Action::Peek(PeekAction::Checksum)))
+                .padding(6)
+                .size(self.size() - 1.)
+                .font(d.typography.mono),
+        );
+        let message = match (sums, normalize(expected)) {
+            _ if expected.trim().is_empty() => None,
+            (_, None) => Some((
+                self.tr_label("Not an MD5, SHA-1, SHA-256 or SHA-512 checksum")
+                    .to_owned(),
+                d.danger,
+            )),
+            (Some(sums), Some(_)) => match verdict(expected, sums) {
+                Verdict::Matches(algo) => Some((
+                    format!("{} · {}", self.tr_label("Matches"), algo.name()),
+                    d.success,
+                )),
+                Verdict::Differs(algo) => Some((
+                    format!("{} · {}", self.tr_label("Does not match"), algo.name()),
+                    d.danger,
+                )),
+                Verdict::Empty | Verdict::Invalid => None,
+            },
+            (None, Some(_)) => None,
+        };
+        if let Some((message, color)) = message {
+            c = c.push(self.body(message).color(color));
+        }
+        c.into()
     }
 
     pub(super) fn preview(self, tab: &'a Tab, zoom: f32, turns: u8) -> El<'a> {

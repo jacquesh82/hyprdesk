@@ -148,6 +148,16 @@ impl<'a> Ui<'a> {
             .align_y(Alignment::Center)
             .spacing(8),
             self.rule(),
+            column![
+                toggler(plugins.checksum)
+                    .label(self.tr_label("Checksums"))
+                    .on_toggle(move |enabled| self
+                        .act(Action::Service(ServiceAction::ChecksumEnabled(enabled))))
+                    .text_size(self.size()),
+                self.caption(self.tr_label("MD5, SHA-1, SHA-256 and SHA-512 in Get Info")),
+            ]
+            .spacing(3),
+            self.rule(),
             self.heading(self.tr_label("Network")),
         ]
         .spacing(9)

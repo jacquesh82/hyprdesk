@@ -26,6 +26,21 @@ impl App {
                 self.settings.plugins.backup = enabled;
                 return self.save_settings(id);
             }
+            ServiceAction::ChecksumEnabled(enabled) => {
+                self.settings.plugins.checksum = enabled;
+                if !enabled {
+                    // La fenêtre en cours est hors de la table le temps de
+                    // l'action : elle d'abord, puis les autres.
+                    for browser in std::iter::once(browser).chain(self.browsers.values_mut()) {
+                        for pane in &mut browser.panes {
+                            for tab in &mut pane.tabs {
+                                tab.clear_checksums();
+                            }
+                        }
+                    }
+                }
+                return self.save_settings(id);
+            }
             ServiceAction::OpenBackup => {
                 return self.backup_selection(id, browser, crate::backup::Request::List);
             }
