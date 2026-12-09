@@ -88,6 +88,7 @@ const COMMON: &[Binding] = &[
     (A, N(Named::ArrowLeft), Back),
     (A, N(Named::ArrowRight), Forward),
     (A, N(Named::ArrowUp), Parent),
+    (A, N(Named::Home), Home),
     (A, N(Named::Enter), Properties),
     (C, Ch("t"), NewTab),
     (C | S, Ch("t"), ReopenTab),
@@ -123,7 +124,6 @@ const EXPLORER: &[Binding] = &[
     (0, N(Named::F3), Search),
     (C, Ch("d"), Trash),
     (C, Ch("r"), Reload),
-    (A, N(Named::Home), Home),
     (A, Ch("p"), Inspector),
     (C | S, Ch("2"), View(Mode::Icons)),
     (C | S, Ch("6"), View(Mode::List)),
@@ -152,7 +152,6 @@ const FINDER: &[Binding] = &[
 /// GNOME Files : Retour arrière n'y navigue plus (seulement Alt+flèches).
 const NAUTILUS: &[Binding] = &[
     (A, N(Named::ArrowDown), Open),
-    (A, N(Named::Home), Home),
     (C, Ch("i"), Properties),
     (C, Ch("r"), Reload),
     (0, N(Named::F9), Sidebar),
@@ -375,6 +374,23 @@ mod tests {
         // Ctrl+D jette à la corbeille dans l'Explorateur : plus de favori.
         assert_eq!(Keymap::Explorer.label(Favorite, en), None);
         assert_eq!(Keymap::Hyprfiles.label(NewFolder, en), Some("Ctrl+Shift+N"));
+    }
+
+    /// MLG-580 : Alt+Début ramène au dossier personnel dans tous les jeux ;
+    /// le Finder garde en plus Ctrl+Maj+H, qu'il montre.
+    #[test]
+    fn alt_debut_ramene_au_dossier_personnel() {
+        let home = || Key::Named(Named::Home);
+        for keymap in Keymap::ALL {
+            assert_eq!(
+                press(keymap, home(), Modifiers::ALT),
+                Some(Home),
+                "{keymap:?}"
+            );
+        }
+        let en = Lang::default();
+        assert_eq!(Keymap::Hyprfiles.label(Home, en), Some("Alt+Home"));
+        assert_eq!(Keymap::Finder.label(Home, en), Some("Ctrl+Shift+H"));
     }
 
     #[test]

@@ -25,6 +25,16 @@ impl<'a> Ui<'a> {
                 self.hinted("Parent folder", Command::Parent),
                 false
             ),
+            // Le dossier personnel en un clic (MLG-580), en surbrillance
+            // quand on y est.
+            self.glyph(
+                "home",
+                Some(Action::Nav(NavAction::Navigate(Route::Local(
+                    self.app.roots.home.clone()
+                )))),
+                self.hinted("Home folder", Command::Home),
+                matches!(tab.place(), Place::Local(path) if *path == self.app.roots.home)
+            ),
             // Relire le dossier affiché (F5, MLG-517).
             self.glyph(
                 "reload",

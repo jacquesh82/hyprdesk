@@ -212,6 +212,7 @@ impl Lang {
             "Back" => "Précédent",
             "Forward" => "Suivant",
             "Parent folder" => "Dossier parent",
+            "Home folder" => "Dossier personnel",
             "Open" => "Ouvrir",
             "Open in new tab" => "Ouvrir dans un onglet",
             "Open in new window" => "Ouvrir dans une fenêtre",

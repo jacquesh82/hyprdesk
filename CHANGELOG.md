@@ -10,6 +10,9 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: Home folder button** — a house button after "Parent folder"
+  in the toolbar opens the home folder, highlighted when you are already
+  there; Alt+Home does the same in every shortcut set (MLG-580).
 - **HyprFiles: clickable path in Get Info** — each folder of the Path field
   is a link: a click opens that folder with the next step of the path
   selected, and a click on the item's name opens its folder with the item

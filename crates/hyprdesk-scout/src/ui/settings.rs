@@ -35,6 +35,7 @@ impl<'a> Ui<'a> {
         }
         let summary = [
             ("Parent folder", Command::Parent),
+            ("Home folder", Command::Home),
             ("Back", Command::Back),
             ("Open", Command::Open),
             ("Rename", Command::Rename),
