@@ -10,6 +10,11 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: clickable path in Get Info** — each folder of the Path field
+  is a link: a click opens that folder with the next step of the path
+  selected, and a click on the item's name opens its folder with the item
+  selected. The Get Info window closes, and the path wraps between its
+  folders (MLG-579).
 - **Quick Look: set the default application from "Open with…"** — the
   menu now starts with a "Set as default application" checkbox showing the
   file type (`image/png`…). Tick it, then pick an application: the file

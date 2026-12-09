@@ -38,6 +38,8 @@ use std::{
 mod arrange;
 mod dialogs;
 mod inspector;
+#[cfg(test)]
+pub(crate) use inspector::path_segments;
 mod menus;
 mod quicklook;
 mod services;

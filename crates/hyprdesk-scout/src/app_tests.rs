@@ -522,3 +522,46 @@ fn the_header_menu_shows_and_hides_columns() {
     bench.act(Action::Tab(TabAction::ResetColumns));
     assert_eq!(bench.app.settings.list_columns, ListColumns::default());
 }
+
+// MLG-579 : le chemin des Informations, cliquable.
+
+#[test]
+fn the_info_path_splits_into_folders_that_reveal_the_next_step() {
+    let segments = crate::ui::path_segments(Path::new("/home/me/video/clip.mp4"));
+    let labels: Vec<_> = segments.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels, ["/", "home/", "me/", "video/", "clip.mp4"]);
+    let targets: Vec<_> = segments.iter().map(|(_, target)| target.clone()).collect();
+    assert_eq!(
+        targets,
+        [
+            PathBuf::from("/home"),
+            PathBuf::from("/home/me"),
+            PathBuf::from("/home/me/video"),
+            PathBuf::from("/home/me/video/clip.mp4"),
+            PathBuf::from("/home/me/video/clip.mp4"),
+        ]
+    );
+    assert_eq!(
+        crate::ui::path_segments(Path::new("/")),
+        [("/".to_owned(), PathBuf::from("/"))]
+    );
+}
+
+#[test]
+fn a_path_segment_opens_its_folder_with_the_item_selected() {
+    let mut bench = Bench::new();
+    let sub = bench.folder.join("sub");
+    bench.act(Action::Nav(NavAction::Navigate(
+        crate::browser::Route::Local(sub.clone()),
+    )));
+    assert_eq!(bench.browser().tab().place(), &Place::Local(sub.clone()));
+    bench.act(Action::Panel(PanelAction::Properties));
+    assert!(matches!(bench.browser().dialog, Some(Dialog::Properties)));
+    let target = bench.folder.join("b.txt");
+    bench.act(Action::Nav(NavAction::Reveal(target.clone())));
+    let browser = bench.browser();
+    assert!(browser.dialog.is_none(), "Informations refermées");
+    assert_eq!(browser.tab().place(), &Place::Local(bench.folder.clone()));
+    assert_eq!(browser.tab().reveal.as_ref(), Some(&target));
+    assert_eq!(browser.tab().back.last(), Some(&Place::Local(sub)));
+}

@@ -30,7 +30,7 @@ impl<'a> Ui<'a> {
                 .trash
                 .as_ref()
                 .map_or_else(|| entry.path.clone(), |trash| trash.original_path());
-            let mut properties = vec![
+            let properties = [
                 ("Type", self.lang.kind(entry.kind).into()),
                 (
                     "Size",
@@ -43,27 +43,70 @@ impl<'a> Ui<'a> {
                 ("Modified", date(entry.modified)),
                 ("Permissions", format!("{:04o}", entry.mode & 0o7777)),
                 ("Owner", format!("UID {} · GID {}", entry.uid, entry.gid)),
-                ("Path", path.display().to_string()),
             ];
+            let mut extra = Vec::new();
             if let Some((
                 _,
                 Ok(Preview::Image { dimensions, .. } | Preview::Document { dimensions, .. }),
             )) = &tab.preview
             {
-                properties.push(("Dimensions", format!("{} × {}", dimensions.0, dimensions.1)));
+                extra.push(("Dimensions", format!("{} × {}", dimensions.0, dimensions.1)));
             }
             if let Some((_, Ok(Preview::Link(path)))) = &tab.preview {
-                properties.push(("Link target", path.display().to_string()));
+                extra.push(("Link target", path.display().to_string()));
             }
+            let field = |label, value| {
+                column![self.caption(self.tr_label(label)), self.body(value)].spacing(3)
+            };
             for (label, value) in properties {
-                fields = fields
-                    .push(column![self.caption(self.tr_label(label)), self.body(value)].spacing(3));
+                fields = fields.push(field(label, value));
+            }
+            // Le chemin, cliquable (MLG-579), entre la fiche et l'aperçu.
+            fields = fields.push(
+                column![self.caption(self.tr_label("Path")), self.path_links(&path)].spacing(3),
+            );
+            for (label, value) in extra {
+                fields = fields.push(field(label, value));
             }
             fields = fields.push(self.control("Quick Look", Action::Peek(PeekAction::QuickLook)));
         } else {
             fields = fields.push(self.caption(self.tr_label("No selection")));
         }
         scrollable(fields).width(Fill).into()
+    }
+
+    /// Le chemin des Informations, segment par segment (MLG-579) : un clic
+    /// sur un dossier l'ouvre, l'élément suivant du chemin sélectionné ; un
+    /// clic sur le nom ouvre le dossier de l'élément, l'élément sélectionné.
+    /// Les segments passent à la ligne entre eux.
+    pub(super) fn path_links(self, path: &Path) -> El<'a> {
+        let d = self.design;
+        let mut segments = row![];
+        for (label, target) in path_segments(path) {
+            segments = segments.push(
+                button(text(label).size(self.size()).font(d.typography.body))
+                    .on_press(self.act(Action::Nav(NavAction::Reveal(target))))
+                    .padding([1, 0])
+                    .style(move |_, status| {
+                        let over =
+                            matches!(status, button::Status::Hovered | button::Status::Pressed);
+                        button::Style {
+                            background: if over {
+                                fill(mix(d.raised, d.accent, 0.18))
+                            } else {
+                                None
+                            },
+                            text_color: if over { d.ink } else { d.accent },
+                            border: Border {
+                                radius: 4.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }
+                    }),
+            );
+        }
+        segments.wrap().into()
     }
 
     pub(super) fn preview(self, tab: &'a Tab, zoom: f32, turns: u8) -> El<'a> {
@@ -523,4 +566,32 @@ impl<'a> Ui<'a> {
         }
         bars.into()
     }
+}
+
+/// Les segments cliquables d'un chemin (MLG-579) : `/`, puis chaque dossier
+/// suivi de `/`, puis le nom ; chacun avec le chemin à montrer sélectionné
+/// dans son dossier : l'élément suivant du chemin, l'élément lui-même pour
+/// son nom et pour son dossier.
+pub(crate) fn path_segments(path: &Path) -> Vec<(String, PathBuf)> {
+    let parts: Vec<_> = path.components().collect();
+    let mut prefix = PathBuf::new();
+    let mut prefixes = Vec::with_capacity(parts.len());
+    for part in &parts {
+        prefix.push(part);
+        prefixes.push(prefix.clone());
+    }
+    let last = parts.len().saturating_sub(1);
+    parts
+        .iter()
+        .enumerate()
+        .map(|(index, part)| {
+            let name = part.as_os_str().to_string_lossy();
+            let label = match part {
+                std::path::Component::RootDir => "/".to_owned(),
+                _ if index < last => format!("{name}/"),
+                _ => name.into_owned(),
+            };
+            (label, prefixes[(index + 1).min(last)].clone())
+        })
+        .collect()
 }

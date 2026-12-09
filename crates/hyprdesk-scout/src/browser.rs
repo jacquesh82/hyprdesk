@@ -500,6 +500,9 @@ pub enum Action {
 #[derive(Debug, Clone)]
 pub enum NavAction {
     Navigate(Route),
+    /// Ouvre le dossier qui contient ce chemin, le chemin sélectionné
+    /// (segments du chemin des Informations, MLG-579).
+    Reveal(PathBuf),
     Back,
     Forward,
     Parent,
