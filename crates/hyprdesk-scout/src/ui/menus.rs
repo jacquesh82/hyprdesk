@@ -4,200 +4,6 @@ use super::*;
 use iced::widget::column;
 
 impl<'a> Ui<'a> {
-    pub(super) fn actions(self, browser: &'a Browser) -> El<'a> {
-        let tab = browser.tab();
-        let slot = tab.slot();
-        let trash = matches!(tab.place(), Place::Trash);
-        let local = matches!(tab.place(), Place::Local(_));
-        let mut actions: Vec<(&'static str, Action)> = Vec::new();
-        if !slot.selected.is_empty() {
-            actions.extend([
-                ("Open", Action::Pick(PickAction::OpenSelected)),
-                ("Quick Look", Action::Peek(PeekAction::QuickLook)),
-                ("Get Info", Action::Panel(PanelAction::Properties)),
-                ("Copy path", Action::File(FileAction::CopyPath)),
-            ]);
-            if trash {
-                actions.extend([
-                    ("Restore", Action::File(FileAction::Restore)),
-                    ("Delete permanently", Action::File(FileAction::Purge)),
-                ]);
-            } else {
-                if self.app.settings.plugins.backup && self.app.backup.available {
-                    actions.push((
-                        "Time Machine (Backup)",
-                        Action::Service(ServiceAction::TimeMachine),
-                    ));
-                    actions.push((
-                        "Add to Hyprdesk backup",
-                        Action::Service(ServiceAction::AddToBackup),
-                    ));
-                }
-                if slot.current().is_some_and(|entry| entry.is_dir()) {
-                    actions.extend([
-                        ("Open in new tab", Action::Pick(PickAction::OpenSelectedTab)),
-                        (
-                            "Open in new window",
-                            Action::Pick(PickAction::OpenSelectedWindow),
-                        ),
-                    ]);
-                }
-                actions.extend([
-                    ("Copy", Action::File(FileAction::Copy(false))),
-                    ("Cut", Action::File(FileAction::Copy(true))),
-                    ("Move to Trash", Action::File(FileAction::Trash)),
-                    ("Tags", Action::Tag(TagAction::Tags)),
-                ]);
-                if slot.selected.len() == 1 {
-                    actions.push((
-                        "Rename",
-                        Action::Panel(PanelAction::Form(TextCommand::Rename)),
-                    ));
-                    if local {
-                        actions.extend([
-                            ("Create symbolic link", Action::File(FileAction::Link(true))),
-                            ("Create hard link", Action::File(FileAction::Link(false))),
-                        ]);
-                    }
-                }
-                if local {
-                    actions.push(("Duplicate", Action::File(FileAction::Duplicate)));
-                    actions.push((
-                        "Compress…",
-                        Action::Panel(PanelAction::Form(TextCommand::Compress)),
-                    ));
-                    if slot.entries.iter().any(|entry| {
-                        slot.selected.contains(&entry.path)
-                            && !entry.is_dir()
-                            && crate::archive::is_archive(&entry.path)
-                    }) {
-                        actions.push(("Extract here", Action::File(FileAction::Extract)));
-                    }
-                }
-                actions.push(("Open with…", Action::File(FileAction::OpenWithDialog)));
-                if browser.panes.len() == 2 {
-                    actions.extend([
-                        (
-                            "Copy to other pane",
-                            Action::File(FileAction::OtherPane(false)),
-                        ),
-                        (
-                            "Move to other pane",
-                            Action::File(FileAction::OtherPane(true)),
-                        ),
-                    ]);
-                }
-            }
-        }
-        if local {
-            actions.extend([
-                (
-                    "Create folder",
-                    Action::Panel(PanelAction::Form(TextCommand::Folder)),
-                ),
-                (
-                    "Create file",
-                    Action::Panel(PanelAction::Form(TextCommand::File)),
-                ),
-                ("Open in terminal", Action::File(FileAction::Terminal)),
-                ("Add to favorites", Action::Shell(ShellAction::AddFavorite)),
-            ]);
-            if self.app.can_paste() {
-                actions.push(("Paste", Action::File(FileAction::Paste)));
-            }
-        }
-        if trash && !self.app.emptying_trash() {
-            actions.push(("Empty Trash", Action::File(FileAction::EmptyTrash)));
-        }
-        if matches!(tab.place(), Place::Search { .. }) {
-            actions.push(("Save search", Action::Nav(NavAction::SaveSearch)));
-            if let Some(root) = tab.place().root() {
-                actions.push((
-                    "Clear search",
-                    Action::Nav(NavAction::Navigate(Route::Local(root.to_owned()))),
-                ));
-            }
-        }
-        if !self.app.undo.is_empty() {
-            actions.push(("Undo", Action::File(FileAction::Undo)));
-        }
-        actions.extend([
-            ("Refresh", Action::Nav(NavAction::Reload)),
-            ("New window", Action::Tab(TabAction::NewWindow)),
-            ("New tab", Action::Tab(TabAction::NewTab)),
-            ("Duplicate tab", Action::Tab(TabAction::DuplicateTab)),
-            ("Split view", Action::Tab(TabAction::Split)),
-            (
-                if self.app.settings.show_hidden {
-                    "Hide hidden files"
-                } else {
-                    "Show hidden files"
-                },
-                Action::Nav(NavAction::Hidden),
-            ),
-            (
-                if self.app.settings.sidebar {
-                    "Hide sidebar"
-                } else {
-                    "Show sidebar"
-                },
-                Action::Shell(ShellAction::Sidebar),
-            ),
-            (
-                if self.app.settings.inspector {
-                    "Hide inspector"
-                } else {
-                    "Show inspector"
-                },
-                Action::Shell(ShellAction::Inspector),
-            ),
-            ("Operations", Action::Panel(PanelAction::Jobs)),
-            ("Tags", Action::Tag(TagAction::Tags)),
-            ("Command palette", Action::Panel(PanelAction::Palette)),
-            ("Settings", Action::Panel(PanelAction::Settings)),
-            ("Plugins", Action::Service(ServiceAction::Plugins)),
-            ("Guided tour", Action::Panel(PanelAction::Tour)),
-        ]);
-        if !browser.pane().closed.is_empty() {
-            actions.push(("Reopen closed tab", Action::Tab(TabAction::ReopenTab)));
-        }
-        if browser.pane().tabs.len() > 1 {
-            actions.push(("Detach tab", Action::Tab(TabAction::DetachTab)));
-        }
-        let mut values = column![].spacing(3);
-        for entries in actions.chunks(2) {
-            let mut line = row![].width(Fill).spacing(4);
-            for (label, action) in entries {
-                line = line.push(self.control(label, action.clone()).width(Fill).padding(8));
-            }
-            if entries.len() == 1 {
-                line = line.push(Space::new().width(Fill));
-            }
-            values = values.push(line);
-        }
-        let mut sorting = row![self.caption(self.tr_label("Sort"))]
-            .spacing(4)
-            .align_y(Alignment::Center);
-        for sort in Sort::ALL {
-            sorting = sorting.push(self.sort_control(tab, sort));
-        }
-        // Colonnes de la vue Liste (MLG-577) : le menu reste ouvert, on en
-        // coche plusieurs à la suite.
-        let mut columns = row![self.caption(self.tr_label("List columns"))]
-            .spacing(4)
-            .align_y(Alignment::Center);
-        for entry in &self.app.settings.list_columns.0 {
-            columns = columns.push(self.button(
-                self.caption(self.tr_label(entry.column.label())),
-                Some(Action::Tab(TabAction::ToggleColumn(entry.column))),
-                entry.visible,
-            ));
-        }
-        column![values, self.rule(), sorting.wrap(), columns.wrap()]
-            .spacing(7)
-            .into()
-    }
-
     /// Menu contextuel : une liste verticale sous le pointeur, au-dessus de
     /// la fenêtre. Un clic hors du menu le ferme.
     pub(super) fn context_menu(
@@ -253,10 +59,18 @@ impl<'a> Ui<'a> {
         const MARGIN: f32 = 6.;
         let window = browser.size;
         let height = rows as f32 * (size * 1.35 + 11.) + rules as f32 * 9. + 12.;
-        let room = (window.height - 2. * MARGIN).max(80.);
+        // Le menu ⋯ (MLG-583) descend toujours sous son bouton et défile,
+        // sans couvrir la barre d'outils.
+        let below = matches!(menu, Menu::Actions);
+        let room = if below {
+            window.height - at.y - MARGIN
+        } else {
+            window.height - 2. * MARGIN
+        }
+        .max(80.);
         let height = height.min(room);
         let x = at.x.min(window.width - WIDTH - MARGIN).max(MARGIN);
-        let y = if at.y + height > window.height - MARGIN {
+        let y = if !below && at.y + height > window.height - MARGIN {
             (at.y - height).max(MARGIN)
         } else {
             at.y
@@ -323,6 +137,85 @@ impl<'a> Ui<'a> {
                     ));
                 }
                 vec![choices, reset]
+            }
+            // Le bouton ⋯ (MLG-583) : ce que propose le clic droit sur la
+            // sélection et sur le dossier, puis la fenêtre, la vue et
+            // l'application.
+            Menu::Actions => {
+                let mut groups = Vec::new();
+                if !slot.selected.is_empty() {
+                    groups.extend(self.menu_groups(browser, Menu::Items));
+                }
+                groups.extend(self.menu_groups(browser, Menu::Folder));
+                let pane = browser.pane();
+                let mut window = vec![
+                    item(
+                        "New window",
+                        self.keys(Command::NewWindow),
+                        Action::Tab(TabAction::NewWindow),
+                    ),
+                    item(
+                        "New tab",
+                        self.keys(Command::NewTab),
+                        Action::Tab(TabAction::NewTab),
+                    ),
+                    item("Duplicate tab", None, Action::Tab(TabAction::DuplicateTab)),
+                ];
+                if !pane.closed.is_empty() {
+                    window.push(item(
+                        "Reopen closed tab",
+                        self.keys(Command::ReopenTab),
+                        Action::Tab(TabAction::ReopenTab),
+                    ));
+                }
+                if pane.tabs.len() > 1 {
+                    window.push(item("Detach tab", None, Action::Tab(TabAction::DetachTab)));
+                }
+                window.push(item(
+                    "Split view",
+                    self.keys(Command::Split),
+                    Action::Tab(TabAction::Split),
+                ));
+                let settings = &self.app.settings;
+                let view = vec![
+                    item(
+                        if settings.sidebar {
+                            "Hide sidebar"
+                        } else {
+                            "Show sidebar"
+                        },
+                        self.keys(Command::Sidebar),
+                        Action::Shell(ShellAction::Sidebar),
+                    ),
+                    item(
+                        if settings.inspector {
+                            "Hide inspector"
+                        } else {
+                            "Show inspector"
+                        },
+                        self.keys(Command::Inspector),
+                        Action::Shell(ShellAction::Inspector),
+                    ),
+                    item("List columns…", None, Action::Tab(TabAction::ColumnsMenu)),
+                ];
+                let app = vec![
+                    item("Operations", None, Action::Panel(PanelAction::Jobs)),
+                    item("Tags", None, Action::Tag(TagAction::Tags)),
+                    item(
+                        "Command palette",
+                        self.keys(Command::Palette),
+                        Action::Panel(PanelAction::Palette),
+                    ),
+                    item("Plugins", None, Action::Service(ServiceAction::Plugins)),
+                    item("Settings", None, Action::Panel(PanelAction::Settings)),
+                    item(
+                        "Guided tour",
+                        self.keys(Command::Tour),
+                        Action::Panel(PanelAction::Tour),
+                    ),
+                ];
+                groups.extend([window, view, app]);
+                groups
             }
             Menu::Tab(index) => {
                 let pane = browser.pane();

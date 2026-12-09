@@ -244,6 +244,12 @@ and this project adheres to
 
 ### Changed
 
+- **HyprFiles: the Actions button opens a menu** — the ⋯ button (and the
+  Menu key) no longer opens a window of buttons but a drop-down menu under
+  the button, like the right-click menus: what applies to the selection,
+  then the folder (create, paste, sort, hidden files), the window, the view
+  (sidebar, inspector, list columns) and the application, with shortcuts.
+  It scrolls when longer than the window (MLG-583).
 - **The file index daemon is capped by its cgroup** — the `index.resources`
   profile only set priorities (nice, disk class, pauses in the scan), and
   only the scan was paced: on a home of 3.7 million files, the daemon still

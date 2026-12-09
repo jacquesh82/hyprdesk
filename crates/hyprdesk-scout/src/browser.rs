@@ -277,7 +277,6 @@ impl Pane {
 }
 
 pub enum Dialog {
-    Actions,
     /// Menu contextuel, ouvert sous le pointeur (coordonnées de la fenêtre).
     Context {
         at: iced::Point,
@@ -335,6 +334,8 @@ pub enum Menu {
     Tab(usize),
     /// L'en-tête de la vue Liste : les colonnes à montrer (MLG-577).
     Columns,
+    /// Le bouton ⋯ de la barre d'outils, ou la touche Menu (MLG-583).
+    Actions,
 }
 
 #[derive(Debug, Clone)]

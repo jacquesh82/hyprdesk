@@ -104,7 +104,14 @@ impl App {
                     .retain(|favorite| *favorite != encode_path(&path));
                 return self.save_settings(id);
             }
-            ShellAction::Actions => browser.dialog = Some(Dialog::Actions),
+            // Un menu sous le bouton ⋯, en haut à droite (MLG-583) ; il se
+            // recale dans la fenêtre.
+            ShellAction::Actions => {
+                browser.dialog = Some(Dialog::Context {
+                    at: iced::Point::new(browser.size.width, 50.),
+                    menu: Menu::Actions,
+                });
+            }
         }
         Task::none()
     }

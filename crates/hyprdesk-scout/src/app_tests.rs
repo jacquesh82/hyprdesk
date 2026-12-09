@@ -615,3 +615,20 @@ fn checksums_start_on_demand_or_on_a_pasted_sum_and_land_in_the_tab() {
     bench.act(Action::Peek(PeekAction::Checksum));
     assert!(bench.browser().tab().checksums.is_none());
 }
+
+// MLG-583 : le bouton ⋯ ouvre un menu, plus une fenêtre.
+
+#[test]
+fn the_actions_button_opens_a_menu_that_escape_closes() {
+    let mut bench = Bench::new();
+    bench.act(Action::Shell(crate::browser::ShellAction::Actions));
+    assert!(matches!(
+        bench.browser().dialog,
+        Some(Dialog::Context {
+            menu: Menu::Actions,
+            ..
+        })
+    ));
+    bench.act(Action::Panel(PanelAction::Dismiss));
+    assert!(bench.browser().dialog.is_none());
+}

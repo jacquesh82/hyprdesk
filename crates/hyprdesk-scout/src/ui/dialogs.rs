@@ -8,10 +8,8 @@ impl<'a> Ui<'a> {
         let tab = browser.tab();
         let mut content = column![].spacing(9).width(Fill);
         let title = match dialog {
-            Dialog::Actions | Dialog::Context { .. } => {
-                content = content.push(self.actions(browser));
-                "Actions"
-            }
+            // Rendu par `context_menu`, au-dessus de la fenêtre.
+            Dialog::Context { .. } => return Space::new().into(),
             Dialog::Admin(admin) => {
                 content = content.push(self.admin(admin));
                 "Administrator rights"
