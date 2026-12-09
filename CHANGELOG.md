@@ -162,6 +162,9 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprFiles: "Always use for this file type" was out of sight** — in the
+  "Open with…" window the switch sat below every other application; it now
+  sits under the search field, with the file type it changes (MLG-581).
 - **HyprFiles: the Get Info thumbnail shows in every view** — it only read
   the grid's thumbnails, made in Icons and Gallery views for visible items:
   in List view it stayed an icon, in Icons view it came late. Get Info now

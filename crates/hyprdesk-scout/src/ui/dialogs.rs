@@ -142,6 +142,23 @@ impl<'a> Ui<'a> {
                         .padding(8)
                         .size(self.size()),
                 );
+                // Sous la recherche, avant les listes : en bas, la case
+                // passait hors de vue derrière une centaine d'applications
+                // (MLG-581). Le type dit ce qu'elle change.
+                if !mimes.is_empty() {
+                    content = content.push(
+                        column![
+                            toggler(*always)
+                                .label(self.tr_label("Always use for this file type"))
+                                .on_toggle(move |value| {
+                                    self.act(Action::File(FileAction::OpenWithAlways(value)))
+                                })
+                                .text_size(self.size()),
+                            self.caption(mimes.join(", ")),
+                        ]
+                        .spacing(2),
+                    );
+                }
                 let needle = filter.trim().to_lowercase();
                 let wanted = |app: &crate::apps::DesktopApp| {
                     needle.is_empty()
@@ -194,16 +211,6 @@ impl<'a> Ui<'a> {
                 }
                 if recommended.is_empty() && others.is_empty() {
                     content = content.push(self.caption(self.tr_label("No application found")));
-                }
-                if !mimes.is_empty() {
-                    content = content.push(self.rule()).push(
-                        toggler(*always)
-                            .label(self.tr_label("Always use for this file type"))
-                            .on_toggle(move |value| {
-                                self.act(Action::File(FileAction::OpenWithAlways(value)))
-                            })
-                            .text_size(self.size()),
-                    );
                 }
                 "Open with"
             }
