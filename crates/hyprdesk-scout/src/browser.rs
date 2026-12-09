@@ -307,6 +307,8 @@ pub enum Menu {
     Folder,
     /// Un onglet.
     Tab(usize),
+    /// L'en-tête de la vue Liste : les colonnes à montrer (MLG-577).
+    Columns,
 }
 
 #[derive(Debug, Clone)]
@@ -351,6 +353,8 @@ pub struct Browser {
     pub drag: Option<Drag>,
     /// Mode Disposition : les blocs se glissent (MLG-563).
     pub arrange: Option<crate::layout::Arrange>,
+    /// Colonne de la liste redimensionnée par glissé (MLG-577).
+    pub column_grab: Option<crate::columns::ColumnGrab>,
 }
 
 /// Éléments glissés depuis la vue.
@@ -394,7 +398,19 @@ impl Browser {
             press: iced::Point::ORIGIN,
             drag: None,
             arrange: None,
+            column_grab: None,
         }
+    }
+
+    /// Un geste suit le pointeur : la fenêtre publie alors ses mouvements
+    /// (`pointer::Pointer::tracking`), sinon ils ne parviennent pas.
+    pub fn tracks_pointer(&self) -> bool {
+        self.drag.is_some()
+            || self.column_grab.is_some()
+            || self
+                .arrange
+                .as_ref()
+                .is_some_and(|arrange| arrange.grab.is_some())
     }
 
     pub fn pane(&self) -> &Pane {
@@ -520,6 +536,16 @@ pub enum TabAction {
     Mode(Mode),
     Split,
     Sort(Sort),
+    /// Appui sur la poignée d'une colonne de la liste (MLG-577).
+    ColumnGrab(crate::columns::Column),
+    /// Double-clic sur la poignée : largeur d'origine.
+    ColumnWidthReset(crate::columns::Column),
+    /// Montrer ou masquer une colonne de la liste.
+    ToggleColumn(crate::columns::Column),
+    /// Colonnes d'origine : choix, ordre et largeurs.
+    ResetColumns,
+    /// Clic droit sur l'en-tête de la liste : le choix des colonnes.
+    ColumnsMenu,
 }
 
 /// Sélection : clics, curseur, lasso, ouverture des éléments choisis.

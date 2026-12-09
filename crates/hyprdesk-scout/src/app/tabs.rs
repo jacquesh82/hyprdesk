@@ -111,6 +111,36 @@ impl App {
                 browser.dialog = None;
                 return self.refresh(id, browser);
             }
+            // L'appui est déjà relevé (Message::Pointer passe avant) : la
+            // largeur suivra le pointeur depuis là.
+            TabAction::ColumnGrab(column) => {
+                browser.column_grab = Some(crate::columns::ColumnGrab {
+                    column,
+                    origin: browser.press.x,
+                    start: self.settings.list_columns.width(column),
+                });
+            }
+            TabAction::ColumnWidthReset(column) => {
+                browser.column_grab = None;
+                self.settings
+                    .list_columns
+                    .set_width(column, column.default_width());
+                return self.save_settings(id);
+            }
+            TabAction::ToggleColumn(column) => {
+                self.settings.list_columns.toggle(column);
+                return self.save_settings(id);
+            }
+            TabAction::ResetColumns => {
+                self.settings.list_columns = Default::default();
+                return self.save_settings(id);
+            }
+            TabAction::ColumnsMenu => {
+                browser.dialog = Some(Dialog::Context {
+                    at: browser.pointer,
+                    menu: Menu::Columns,
+                });
+            }
         }
         Task::none()
     }

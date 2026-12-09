@@ -1524,6 +1524,7 @@ impl App {
                     PointerEvent::LeftPress(at) => {
                         browser.press = at;
                         browser.drag = None;
+                        browser.column_grab = None;
                         if let Some(arrange) = &mut browser.arrange {
                             arrange.grab = None;
                         }
@@ -1534,6 +1535,13 @@ impl App {
                         }
                     }
                     PointerEvent::Move(at) => {
+                        // Largeur de colonne en direct ; écrite au
+                        // relâchement.
+                        if let Some(grab) = browser.column_grab {
+                            self.settings
+                                .list_columns
+                                .set_width(grab.column, grab.width_at(at.x));
+                        }
                         if let Some(grab) = browser
                             .arrange
                             .as_mut()
@@ -1584,6 +1592,14 @@ impl App {
                     // Après les cibles de dépôt : ce qui reste n'a pas été
                     // déposé. Un appui sans glissé réduit enfin la sélection.
                     PointerEvent::LeftRelease => {
+                        if let Some(grab) = browser.column_grab.take() {
+                            let moved = self.settings.list_columns.width(grab.column) != grab.start;
+                            return if moved {
+                                self.save_settings(id)
+                            } else {
+                                Task::none()
+                            };
+                        }
                         // Bloc lâché hors de tout emplacement : il reste où
                         // il était.
                         if let Some(arrange) = &mut browser.arrange {

@@ -10,6 +10,13 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: resizable list columns, shown or hidden at will** — in the
+  List view, drag the edge before a column header to widen or narrow it;
+  double-click that edge to restore its width. Right-click the header (or
+  open the Actions menu) to tick the columns to show: Size, Type, Modified,
+  and two new ones hidden by default, Permissions (`drwxr-xr-x`) and Owner.
+  The choice and widths are saved and shared by every window; when the
+  window is too narrow, the rightmost columns still fold away (MLG-577).
 - **HyprTerm: ghost text from history** — while a command is typed, the
   most likely continuation shows in grey after the cursor, as in a code
   editor: Right or End accepts it, Ctrl+Right accepts one word. It comes

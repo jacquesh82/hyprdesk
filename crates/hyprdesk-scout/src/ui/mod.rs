@@ -57,13 +57,7 @@ pub fn view(app: &App, id: window::Id) -> Element<'_, Message> {
         crate::pointer::pointer(ui.browser(browser), move |event| {
             Message::Pointer(id, event)
         })
-        .tracking(
-            browser.drag.is_some()
-                || browser
-                    .arrange
-                    .as_ref()
-                    .is_some_and(|arrange| arrange.grab.is_some()),
-        )
+        .tracking(browser.tracks_pointer())
         .into()
     } else if let Some(look) = app.looks.get(&id) {
         ui.quicklook(look)

@@ -386,6 +386,8 @@ impl Lang {
             "Icon size" => "Taille des icônes",
             "Text size" => "Taille du texte",
             "Sidebar width" => "Largeur de la barre latérale",
+            "List columns" => "Colonnes de la liste",
+            "Reset columns" => "Colonnes d’origine",
             "Inspector width" => "Largeur de l’inspecteur",
             "Restore session" => "Restaurer la session",
             "Window layout" => "Disposition de la fenêtre",

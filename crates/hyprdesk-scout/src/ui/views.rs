@@ -1,7 +1,17 @@
 //! Vues du dossier : grille, liste, colonnes, galerie, éléments et pied.
 
 use super::*;
+use crate::columns::{Column, ListColumns};
 use iced::widget::column;
+
+/// Retrait des lignes de la liste à droite et à gauche, ensemble : marge de
+/// la liste, de l'élément, et du détail à droite. Ce qui reste est le nom
+/// et les colonnes.
+const LIST_INSET: f32 = 2. * LIST_PADDING.0 + 2. * 3. + 8.;
+
+/// Retrait du texte dans un titre de colonne (marge d'un bouton) : les
+/// valeurs s'y alignent.
+const TITLE_INSET: f32 = 8.;
 
 impl<'a> Ui<'a> {
     pub(super) fn pane_header(
@@ -245,8 +255,16 @@ impl<'a> Ui<'a> {
             slot.scroll.height.max(300.),
         );
         let mut rows = column![Space::new().height(range.start as f32 * pitch)].width(Fill);
-        let details = !compact && slot.scroll.width >= 490.;
-        let dates = !compact && slot.scroll.width >= 580.;
+        // Colonnes de détail choisies (MLG-577), repliées faute de place.
+        let shown = if compact {
+            Vec::new()
+        } else {
+            self.app
+                .settings
+                .list_columns
+                .shown(slot.scroll.width - LIST_INSET)
+        };
+        let details = !shown.is_empty();
         for i in range.clone() {
             let entry = &slot.entries[i];
             let icon = self.file_icon(Some(entry), 21.);
@@ -271,19 +289,9 @@ impl<'a> Ui<'a> {
             if compact && entry.is_dir() {
                 name = name.push(glyph("chevron", 12., self.design.muted));
             }
-            let mut fields = row![].spacing(8).align_y(Alignment::Center);
-            if details {
-                let bytes = if entry.is_dir() {
-                    "—".into()
-                } else {
-                    byte_size(entry.size)
-                };
-                fields = fields
-                    .push(self.caption(bytes).width(72))
-                    .push(self.caption(self.lang.kind(entry.kind)).width(75));
-            }
-            if dates {
-                fields = fields.push(self.caption(date(entry.modified)).width(130));
+            let mut fields = row![].align_y(Alignment::Center);
+            for &(column, width) in &shown {
+                fields = fields.push(self.cell(entry, column, width));
             }
             let hit = container(name)
                 .padding([0, 8])
@@ -314,22 +322,88 @@ impl<'a> Ui<'a> {
         if compact {
             return scroller;
         }
-        let mut header = row![self.sort_control(tab, Sort::Name).width(Fill)].spacing(4);
-        if details {
-            header = header
-                .push(self.sort_control(tab, Sort::Size).width(76))
-                .push(self.sort_control(tab, Sort::Type).width(79));
+        let mut header = row![self.sort_control(tab, Sort::Name).width(Fill)];
+        for &(column, width) in &shown {
+            header = header.push(self.column_handle(column)).push(
+                container(self.column_title(tab, column))
+                    .width(width)
+                    .clip(true),
+            );
         }
-        if dates {
-            header = header.push(self.sort_control(tab, Sort::Modified).width(134));
+        // Les en-têtes s'alignent sur les cellules : même retrait à droite
+        // que les lignes (marge de la liste, de l'élément, du détail).
+        let header = header
+            .padding(iced::Padding {
+                top: 3.,
+                bottom: 3.,
+                left: 10.,
+                right: LIST_INSET - LIST_PADDING.0 - 3.,
+            })
+            .align_y(Alignment::Center);
+        // Clic droit sur l'en-tête : les colonnes à montrer.
+        let header =
+            mouse_area(header).on_right_press(self.act(Action::Tab(TabAction::ColumnsMenu)));
+        column![header, self.rule(), scroller].height(Fill).into()
+    }
+
+    /// Cellule d'une colonne de détail : l'écart qui la précède compris,
+    /// pour tomber sous son en-tête (poignée, puis titre).
+    fn cell(self, entry: &'a Entry, column: Column, width: f32) -> El<'a> {
+        let value: Cow<'a, str> = match column {
+            Column::Size if entry.is_dir() => "—".into(),
+            Column::Size => byte_size(entry.size).into(),
+            Column::Type => self.lang.kind(entry.kind).into(),
+            Column::Modified => date(entry.modified).into(),
+            Column::Permissions => crate::columns::permissions(entry).into(),
+            Column::Owner => crate::columns::owner(entry.uid).into(),
+        };
+        container(self.caption(value).wrapping(text::Wrapping::None))
+            .padding(iced::Padding {
+                left: ListColumns::GAP + TITLE_INSET,
+                ..iced::Padding::ZERO
+            })
+            .width(ListColumns::GAP + width)
+            .clip(true)
+            .into()
+    }
+
+    /// Titre d'une colonne : il trie si la colonne a un tri.
+    fn column_title(self, tab: &Tab, column: Column) -> El<'a> {
+        match column.sort() {
+            Some(sort) => self.sort_control(tab, sort).width(Fill).into(),
+            None => container(
+                self.caption(self.tr_label(column.label()))
+                    .wrapping(text::Wrapping::None),
+            )
+            .padding([5., TITLE_INSET])
+            .into(),
         }
-        column![
-            header.padding([3, 10]).align_y(Alignment::Center),
-            self.rule(),
-            scroller
-        ]
-        .height(Fill)
-        .into()
+    }
+
+    /// Poignée avant une colonne de détail : la glisser change sa largeur,
+    /// un double-clic la remet d'origine (MLG-577).
+    fn column_handle(self, column: Column) -> El<'a> {
+        let grabbed = self
+            .app
+            .browsers
+            .get(&self.id)
+            .and_then(|browser| browser.column_grab)
+            .is_some_and(|grab| grab.column == column);
+        let line = if grabbed {
+            self.design.accent
+        } else {
+            self.design.line
+        };
+        let bar = container(Space::new().width(1).height(16)).style(move |_| container::Style {
+            background: Some(line.into()),
+            ..Default::default()
+        });
+        let handle = container(bar).center_x(ListColumns::GAP).center_y(26);
+        mouse_area(handle)
+            .on_press(self.act(Action::Tab(TabAction::ColumnGrab(column))))
+            .on_double_click(self.act(Action::Tab(TabAction::ColumnWidthReset(column))))
+            .interaction(iced::mouse::Interaction::ResizingHorizontally)
+            .into()
     }
 
     pub(super) fn filename(self, name: &'a str) -> El<'a> {

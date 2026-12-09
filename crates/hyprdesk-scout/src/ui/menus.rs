@@ -181,7 +181,19 @@ impl<'a> Ui<'a> {
         for sort in Sort::ALL {
             sorting = sorting.push(self.sort_control(tab, sort));
         }
-        column![values, self.rule(), sorting.wrap()]
+        // Colonnes de la vue Liste (MLG-577) : le menu reste ouvert, on en
+        // coche plusieurs à la suite.
+        let mut columns = row![self.caption(self.tr_label("List columns"))]
+            .spacing(4)
+            .align_y(Alignment::Center);
+        for entry in &self.app.settings.list_columns.0 {
+            columns = columns.push(self.button(
+                self.caption(self.tr_label(entry.column.label())),
+                Some(Action::Tab(TabAction::ToggleColumn(entry.column))),
+                entry.visible,
+            ));
+        }
+        column![values, self.rule(), sorting.wrap(), columns.wrap()]
             .spacing(7)
             .into()
     }
@@ -287,6 +299,31 @@ impl<'a> Ui<'a> {
         let paste = local && self.app.can_paste();
         let item = |label: &'static str, hint, action| (Cow::Borrowed(label), hint, action, false);
         match menu {
+            // Une coche par colonne montrée ; le nom est toujours là.
+            Menu::Columns => {
+                let columns = &self.app.settings.list_columns;
+                let choices = columns
+                    .0
+                    .iter()
+                    .map(|entry| {
+                        (
+                            Cow::Borrowed(entry.column.label()),
+                            entry.visible.then_some("✓"),
+                            Action::Tab(TabAction::ToggleColumn(entry.column)),
+                            false,
+                        )
+                    })
+                    .collect();
+                let mut reset = Vec::new();
+                if !columns.is_default() {
+                    reset.push(item(
+                        "Reset columns",
+                        None,
+                        Action::Tab(TabAction::ResetColumns),
+                    ));
+                }
+                vec![choices, reset]
+            }
             Menu::Tab(index) => {
                 let pane = browser.pane();
                 let mut tabs = vec![

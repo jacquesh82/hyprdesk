@@ -6,6 +6,7 @@ mod backend;
 mod backup;
 mod browser;
 mod cli;
+mod columns;
 mod complete;
 mod config;
 mod dbus;

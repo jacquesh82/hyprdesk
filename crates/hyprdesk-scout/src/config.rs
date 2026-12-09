@@ -104,6 +104,8 @@ pub struct Settings {
     pub preview_hex: bool,
     pub file_manager_dbus: bool,
     pub default_mode: Mode,
+    /// Colonnes de la vue Liste : visibles, ordre, largeurs (MLG-577).
+    pub list_columns: crate::columns::ListColumns,
     /// Jeu de raccourcis clavier (MLG-559).
     pub keymap: crate::keymap::Keymap,
     /// Place des blocs de la fenêtre et ordre des sections (MLG-563).
@@ -135,6 +137,7 @@ impl Default for Settings {
             preview_hex: false,
             file_manager_dbus: false,
             default_mode: Mode::Icons,
+            list_columns: crate::columns::ListColumns::default(),
             keymap: crate::keymap::Keymap::Hyprfiles,
             layout: crate::layout::Layout::default(),
             terminal: Vec::new(),
@@ -160,6 +163,7 @@ impl Settings {
         settings.icon_size = settings.icon_size.clamp(32., 128.);
         settings.text_size = settings.text_size.clamp(12., 22.);
         settings.layout.normalize();
+        settings.list_columns.normalize();
         let mut endpoints = std::collections::HashSet::new();
         settings.plugins.connections.retain_mut(|connection| {
             connection.validate() && endpoints.insert(connection.uri.clone())

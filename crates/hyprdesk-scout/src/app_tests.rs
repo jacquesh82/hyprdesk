@@ -470,3 +470,55 @@ fn messages_for_an_unknown_window_change_nothing() {
     assert_eq!(bench.selected(), bench.names(&["a.txt"]));
     assert_eq!(bench.app.browsers.len(), 1);
 }
+
+#[test]
+fn dragging_a_column_handle_resizes_it_and_follows_the_pointer() {
+    use crate::columns::Column;
+    let mut bench = Bench::new();
+    let start = bench.app.settings.list_columns.width(Column::Size);
+    // L'appui est relevé avant le message de la poignée, comme en vrai.
+    bench.pointer(PointerEvent::LeftPress(Point::new(600., 20.)));
+    bench.act(Action::Tab(TabAction::ColumnGrab(Column::Size)));
+    // Sans suivi, les mouvements n'arriveraient jamais en session.
+    assert!(bench.browser().tracks_pointer());
+    bench.pointer(PointerEvent::Move(Point::new(560., 25.)));
+    assert_eq!(
+        bench.app.settings.list_columns.width(Column::Size),
+        start + 40.
+    );
+    bench.pointer(PointerEvent::LeftRelease);
+    assert!(!bench.browser().tracks_pointer());
+    // Le relâchement fini, le pointeur ne la change plus.
+    bench.pointer(PointerEvent::Move(Point::new(100., 25.)));
+    assert_eq!(
+        bench.app.settings.list_columns.width(Column::Size),
+        start + 40.
+    );
+    // Double-clic sur la poignée : largeur d'origine.
+    bench.act(Action::Tab(TabAction::ColumnWidthReset(Column::Size)));
+    assert_eq!(
+        bench.app.settings.list_columns.width(Column::Size),
+        Column::Size.default_width()
+    );
+}
+
+#[test]
+fn the_header_menu_shows_and_hides_columns() {
+    use crate::columns::{Column, ListColumns};
+    let mut bench = Bench::new();
+    bench.pointer(PointerEvent::RightPress(Point::new(400., 20.)));
+    bench.act(Action::Tab(TabAction::ColumnsMenu));
+    assert!(matches!(
+        bench.browser().dialog,
+        Some(Dialog::Context {
+            menu: Menu::Columns,
+            at
+        }) if at == Point::new(400., 20.)
+    ));
+    bench.act(Action::Tab(TabAction::ToggleColumn(Column::Owner)));
+    assert!(bench.app.settings.list_columns.visible(Column::Owner));
+    bench.act(Action::Tab(TabAction::ToggleColumn(Column::Type)));
+    assert!(!bench.app.settings.list_columns.visible(Column::Type));
+    bench.act(Action::Tab(TabAction::ResetColumns));
+    assert_eq!(bench.app.settings.list_columns, ListColumns::default());
+}
