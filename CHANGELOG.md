@@ -192,6 +192,9 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprFiles: a disabled plugin leaves the command palette** — with
+  Compression off, Ctrl+P no longer offers Compress… and Extract here, which
+  did nothing anymore (MLG-587).
 - **HyprFiles: "Always use for this file type" was out of sight** — in the
   "Open with…" window the switch sat below every other application; it now
   sits under the search field, with the file type it changes (MLG-581).

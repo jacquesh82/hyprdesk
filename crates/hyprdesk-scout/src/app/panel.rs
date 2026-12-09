@@ -44,7 +44,11 @@ impl App {
                 let Some(Dialog::Palette(query)) = browser.dialog.take() else {
                     return Task::none();
                 };
-                if let Some((_, action)) = palette_actions(self.lang, &query).into_iter().next() {
+                if let Some((_, action)) =
+                    palette_actions(self.lang, &self.settings.plugins, &query)
+                        .into_iter()
+                        .next()
+                {
                     return self.action(id, browser, action);
                 }
             }

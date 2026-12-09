@@ -1604,3 +1604,21 @@ fn the_archive_secret_needs_a_matching_password() {
     assert_eq!(secret.problem(), None);
     assert_eq!(secret.password().unwrap().get(), "a");
 }
+
+#[test]
+fn a_disabled_plugin_leaves_the_command_palette() {
+    let lang = crate::locale::Lang::new(Some("en"));
+    let mut plugins = crate::plugins::Plugins::default();
+    let labels = |plugins: &crate::plugins::Plugins, query: &str| -> Vec<&'static str> {
+        crate::app::palette_actions(lang, plugins, query)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect()
+    };
+    assert!(labels(&plugins, "compress").contains(&"Compress…"));
+    assert!(labels(&plugins, "extract").contains(&"Extract here"));
+    plugins.archive = false;
+    assert!(!labels(&plugins, "compress").contains(&"Compress…"));
+    assert!(!labels(&plugins, "extract").contains(&"Extract here"));
+    assert!(labels(&plugins, "terminal").contains(&"Open in terminal"));
+}

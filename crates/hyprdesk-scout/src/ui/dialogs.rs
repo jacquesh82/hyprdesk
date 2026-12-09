@@ -62,7 +62,10 @@ impl<'a> Ui<'a> {
                         .padding(8)
                         .size(self.size()),
                 );
-                for (label, action) in palette_actions(self.lang, value).into_iter().take(9) {
+                for (label, action) in palette_actions(self.lang, &self.app.settings.plugins, value)
+                    .into_iter()
+                    .take(9)
+                {
                     content = content.push(
                         self.button(self.body(label), Some(action), false)
                             .width(Fill),

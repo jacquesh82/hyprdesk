@@ -3451,7 +3451,13 @@ fn external(
     )
 }
 
-pub fn palette_actions(lang: Lang, query: &str) -> Vec<(&'static str, Action)> {
+/// Les commandes de la palette qui répondent à `query` ; celles d'un plugin
+/// coupé n'y sont pas (MLG-587).
+pub fn palette_actions(
+    lang: Lang,
+    plugins: &crate::plugins::Plugins,
+    query: &str,
+) -> Vec<(&'static str, Action)> {
     let query = query.trim().to_lowercase();
     let actions = [
         ("Open in terminal", Action::File(FileAction::Terminal)),
@@ -3489,6 +3495,14 @@ pub fn palette_actions(lang: Lang, query: &str) -> Vec<(&'static str, Action)> {
     ];
     let mut scored: Vec<_> = actions
         .into_iter()
+        .filter(|(_, action)| {
+            plugins.archive
+                || !matches!(
+                    action,
+                    Action::Panel(PanelAction::Form(TextCommand::Compress))
+                        | Action::File(FileAction::Extract)
+                )
+        })
         .filter_map(|(label, action)| {
             let translated = lang.get(label);
             let text = translated.to_lowercase();
