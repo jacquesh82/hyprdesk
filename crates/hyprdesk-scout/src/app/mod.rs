@@ -73,6 +73,13 @@ pub enum Message {
         path: PathBuf,
         result: Result<crate::occupancy::Occupancy, crate::occupancy::Failure>,
     },
+    /// Place libre du volume d'un dossier (MLG-585).
+    FreeSpace {
+        window: window::Id,
+        tab: u64,
+        path: PathBuf,
+        space: Option<(u64, u64)>,
+    },
     /// Les sommes de contrôle calculées (MLG-582).
     Checksummed {
         window: window::Id,
@@ -561,7 +568,36 @@ impl App {
             db: self.roots.data.join("tags.sqlite"),
             tags: self.settings.tags.clone(),
         });
-        Task::perform(
+        // Place libre du volume, relue à chaque lecture du dossier racine
+        // de l'onglet (MLG-585) ; un montage réseau muet n'attend pas.
+        let free = match (&place, index) {
+            (Place::Local(path), 0) => {
+                let path = path.clone();
+                Task::perform(
+                    {
+                        let path = path.clone();
+                        async move {
+                            let work = tokio::task::spawn_blocking(move || {
+                                crate::status::free_space(&path)
+                            });
+                            tokio::time::timeout(std::time::Duration::from_secs(2), work)
+                                .await
+                                .ok()
+                                .and_then(Result::ok)
+                                .flatten()
+                        }
+                    },
+                    move |space| Message::FreeSpace {
+                        window: id,
+                        tab,
+                        path: path.clone(),
+                        space,
+                    },
+                )
+            }
+            _ => Task::none(),
+        };
+        let listing = Task::perform(
             async move {
                 let _permit = pool.acquire().await.map_err(|e| e.to_string())?;
                 let indexed = if let Place::Search {
@@ -600,7 +636,8 @@ impl App {
                 generation,
                 result,
             },
-        )
+        );
+        Task::batch([listing, free])
     }
 
     fn update_preview(
@@ -1107,6 +1144,18 @@ impl App {
                     if result != Err(crate::occupancy::Failure::Cancelled) {
                         state.result = Some(result);
                     }
+                }
+            }
+            Message::FreeSpace {
+                window: id,
+                tab: tab_id,
+                path,
+                space,
+            } => {
+                if let Some(tab) = self.browsers.get_mut(&id).and_then(|b| b.find(tab_id)) {
+                    tab.free_space = space
+                        .filter(|_| matches!(tab.place(), Place::Local(p) if *p == path))
+                        .map(|(free, total)| (path, free, total));
                 }
             }
             Message::Checksummed {

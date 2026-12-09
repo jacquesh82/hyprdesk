@@ -30,6 +30,7 @@ mod player;
 mod plugins;
 mod pointer;
 mod preview;
+mod status;
 mod theme;
 mod tour;
 mod udisks;

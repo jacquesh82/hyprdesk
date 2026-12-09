@@ -10,6 +10,11 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: status bar** — under the path, a status line shows the
+  folder's content (folders and files, or what is happening: loading,
+  partial results, a message), the selection with the size of its files,
+  then hidden files shown or hidden and the sort (both clickable), and the
+  free space of the volume with a usage gauge, red past 90 % (MLG-585).
 - **HyprFiles: Actions in Get Info** — Get Info ends with an Actions
   section listing what can be done with the item (open, open with, Quick
   Look, cut, copy, rename, compress or extract, tags, links, backup, move to

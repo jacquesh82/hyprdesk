@@ -135,6 +135,8 @@ pub struct Tab {
     pub checksums: Option<Checksums>,
     pub checksum_generation: u64,
     pub checksum_cancel: Option<Cancel>,
+    /// Place libre et taille du volume du dossier affiché (MLG-585).
+    pub free_space: Option<(PathBuf, u64, u64)>,
     pub thumbnail_generation: u64,
     pub thumbnail_cancel: Option<Cancel>,
     pub thumbnail_range: Range<usize>,
@@ -164,6 +166,7 @@ impl Tab {
             checksums: None,
             checksum_generation: 0,
             checksum_cancel: None,
+            free_space: None,
             thumbnail_generation: 0,
             thumbnail_cancel: None,
             thumbnail_range: 0..0,

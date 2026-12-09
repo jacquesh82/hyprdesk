@@ -632,3 +632,41 @@ fn the_actions_button_opens_a_menu_that_escape_closes() {
     bench.act(Action::Panel(PanelAction::Dismiss));
     assert!(bench.browser().dialog.is_none());
 }
+
+// MLG-585 : barre d'état.
+
+#[test]
+fn the_status_summary_counts_folders_files_and_the_selected_size() {
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    bench.modifiers(Modifiers::CTRL);
+    bench.click("b.txt");
+    bench.modifiers(Modifiers::empty());
+    let slot = bench.browser().tab().slot();
+    let summary = crate::status::summary(&slot.entries, &slot.selected);
+    assert_eq!((summary.folders, summary.files), (1, 5));
+    assert_eq!((summary.selected, summary.selected_folders), (2, 0));
+    assert_eq!(
+        summary.selected_size,
+        ("a.txt".len() + "b.txt".len()) as u64
+    );
+    let (free, total) = crate::status::free_space(&bench.folder).unwrap();
+    assert!(total > 0 && free <= total);
+    assert!(crate::status::free_space(Path::new("/nonexistent/hyprfiles")).is_none());
+}
+
+#[test]
+fn free_space_lands_only_on_the_place_still_shown() {
+    let mut bench = Bench::new();
+    let tab = bench.browser().tab().id;
+    let other = bench.folder.join("sub");
+    for (path, kept) in [(other, false), (bench.folder.clone(), true)] {
+        let _ = bench.app.update(Message::FreeSpace {
+            window: bench.id,
+            tab,
+            path,
+            space: Some((1, 2)),
+        });
+        assert_eq!(bench.browser().tab().free_space.is_some(), kept);
+    }
+}

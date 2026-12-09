@@ -805,7 +805,6 @@ impl<'a> Ui<'a> {
 
     pub(super) fn footer(self, browser: &'a Browser) -> El<'a> {
         let tab = browser.tab();
-        let slot = tab.slot();
         let mut crumbs = row![].align_y(Alignment::Center).spacing(1);
         if let Some(path) = tab.place().root() {
             let mut ancestors: Vec<_> = path.ancestors().collect();
@@ -831,28 +830,7 @@ impl<'a> Ui<'a> {
             crumbs =
                 crumbs.push(self.control("Trash", Action::Nav(NavAction::Navigate(Route::Trash))));
         }
-        let status = if let Some(status) = &browser.status {
-            status.clone()
-        } else if slot.cancel.is_some() {
-            self.tr_label("Loading…").into()
-        } else if slot.partial {
-            format!(
-                "{} · {} {}",
-                self.tr_label("Partial results"),
-                slot.entries.len(),
-                self.tr_label("items")
-            )
-        } else if !slot.selected.is_empty() {
-            format!(
-                "{} {} / {}",
-                slot.selected.len(),
-                self.tr_label("selected"),
-                slot.entries.len()
-            )
-        } else {
-            format!("{} {}", slot.entries.len(), self.tr_label("items"))
-        };
-        let content = row![
+        let path = row![
             self.glyph(
                 "path",
                 Some(Action::Nav(NavAction::EditPath)),
@@ -862,18 +840,117 @@ impl<'a> Ui<'a> {
             scrollable(crumbs).horizontal().anchor_right().width(Fill),
         ]
         .push(self.job_strip())
-        .push(
-            self.caption(short(
-                &status,
-                if browser.size.width > 1000. { 70 } else { 35 },
-            ))
-            .wrapping(text::Wrapping::None),
-        )
         .spacing(7)
         .align_y(Alignment::Center);
+        let content = column![path, self.rule(), self.status_line(browser)].spacing(2);
         self.panel(content, self.design.background, 9.)
             .padding([2, 6])
             .width(Fill)
             .into()
+    }
+
+    /// Ligne d'état (MLG-585) : à gauche le contenu du dossier, ou ce qui
+    /// se passe (chargement, message) ; la sélection et sa taille ; à
+    /// droite les fichiers cachés, le tri et la place libre du volume.
+    fn status_line(self, browser: &'a Browser) -> El<'a> {
+        let d = self.design;
+        let tab = browser.tab();
+        let slot = tab.slot();
+        let lang = self.lang;
+        let count = |n: usize, one: &'static str, many: &'static str| {
+            format!("{n} {}", self.tr_label(if n == 1 { one } else { many }))
+        };
+        let summary = crate::status::summary(&slot.entries, &slot.selected);
+        let state = if let Some(status) = &browser.status {
+            status.clone()
+        } else if slot.cancel.is_some() {
+            self.tr_label("Loading…").into()
+        } else {
+            let mut parts = vec![
+                count(summary.folders, "folder", "folders"),
+                count(summary.files, "file", "files"),
+            ];
+            if slot.partial {
+                parts.insert(0, self.tr_label("Partial results").into());
+            }
+            parts.join(" · ")
+        };
+        let narrow = browser.size.width < 900.;
+        let mut line = row![
+            self.caption(short(&state, if narrow { 40 } else { 80 }))
+                .wrapping(text::Wrapping::None)
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+        if summary.selected > 0 {
+            let mut chosen = format!("{} {}", summary.selected, lang.selected(summary.selected));
+            if summary.selected > summary.selected_folders {
+                chosen = format!("{chosen} · {}", byte_size(summary.selected_size));
+            }
+            line = line.push(
+                self.caption(chosen)
+                    .color(d.accent)
+                    .wrapping(text::Wrapping::None),
+            );
+        }
+        line = line.push(Space::new().width(Fill));
+        let small = |label: String, action: Action| {
+            self.button(
+                self.caption(label).wrapping(text::Wrapping::None),
+                Some(action),
+                false,
+            )
+            .padding([0, 6])
+        };
+        if !narrow {
+            line = line.push(small(
+                self.tr_label(if self.app.settings.show_hidden {
+                    "Hidden files shown"
+                } else {
+                    "Hidden files hidden"
+                })
+                .into(),
+                Action::Nav(NavAction::Hidden),
+            ));
+            let arrow = if tab.descending { "↓" } else { "↑" };
+            line = line.push(small(
+                format!("{} {arrow}", lang.sort(tab.sort)),
+                Action::Tab(TabAction::Sort(tab.sort)),
+            ));
+        }
+        if let Some((_, free, total)) = tab
+            .free_space
+            .as_ref()
+            .filter(|(path, _, _)| tab.place().root() == Some(path.as_path()))
+        {
+            let used = 1. - *free as f32 / (*total).max(1) as f32;
+            let color = if used > 0.9 { d.danger } else { d.accent };
+            let track = mix(d.surface, d.ink, 0.15);
+            line = line.push(
+                row![
+                    self.caption(format!(
+                        "{} {} {}",
+                        byte_size(*free),
+                        self.tr_label("free of"),
+                        byte_size(*total)
+                    ))
+                    .wrapping(text::Wrapping::None),
+                    widget::progress_bar(0.0..=1.0, used)
+                        .girth(4)
+                        .length(54)
+                        .style(move |_| widget::progress_bar::Style {
+                            background: iced::Background::Color(track),
+                            bar: iced::Background::Color(color),
+                            border: Border {
+                                radius: 2.0.into(),
+                                ..Default::default()
+                            },
+                        }),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+        }
+        container(line).padding([2, 4]).into()
     }
 }

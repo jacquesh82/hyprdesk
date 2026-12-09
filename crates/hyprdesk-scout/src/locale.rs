@@ -72,6 +72,15 @@ impl Lang {
         }
     }
 
+    /// « sélectionné » s'accorde en français ; « selected » ne varie pas.
+    pub fn selected(self, count: usize) -> &'static str {
+        match (self.0, count) {
+            (true, 1) => "sélectionné",
+            (true, _) => "sélectionnés",
+            (false, _) => "selected",
+        }
+    }
+
     pub fn get(self, label: &'static str) -> &'static str {
         if !self.0 {
             return label;
@@ -213,6 +222,13 @@ impl Lang {
             "Forward" => "Suivant",
             "Parent folder" => "Dossier parent",
             "Home folder" => "Dossier personnel",
+            "folder" => "dossier",
+            "folders" => "dossiers",
+            "file" => "fichier",
+            "files" => "fichiers",
+            "free of" => "libres sur",
+            "Hidden files shown" => "Fichiers cachés montrés",
+            "Hidden files hidden" => "Fichiers cachés masqués",
             "Checksums" => "Sommes de contrôle",
             "Compute checksums" => "Calculer les sommes",
             "Computing checksums…" => "Calcul des sommes…",
