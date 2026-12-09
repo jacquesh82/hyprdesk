@@ -930,14 +930,24 @@ pub fn default_app(mime: &str) -> Option<String> {
     apps_for_mime(mime).into_iter().next()
 }
 
+/// Icônes des applications par défaut, par type ([`default_app_icon`]).
+static DEFAULT_APP_ICONS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
+> = std::sync::OnceLock::new();
+
+/// L'application par défaut de `mime` a changé (MLG-578) : son icône sera
+/// relue.
+pub fn forget_default_app_icon(mime: &str) {
+    if let Some(Ok(mut c)) = DEFAULT_APP_ICONS.get().map(|c| c.lock()) {
+        c.remove(mime);
+    }
+}
+
 /// Nom d'icône de l'application qui ouvre `mime` par défaut, puis l'`Icon`
 /// de son `.desktop`. La réponse est gardée par type pour la durée du
 /// démon. À appeler hors du fil UI.
 fn default_app_icon(mime: &str) -> Option<String> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
+    let cache = DEFAULT_APP_ICONS.get_or_init(Default::default);
     if let Some(v) = cache.lock().ok().and_then(|c| c.get(mime).cloned()) {
         return v;
     }

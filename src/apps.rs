@@ -253,7 +253,9 @@ pub fn toujours_ouvrir_avec(mime: &str, id: &str) -> Result<bool, String> {
     if launch::find_desktop_file(id).is_none() {
         return Err(crate::tr!("application inconnue : {id}", id = id).to_string());
     }
-    toujours_ouvrir_avec_dans(&launch::mimeapps_hyprdesk(), mime, id)
+    let changé = toujours_ouvrir_avec_dans(&launch::mimeapps_hyprdesk(), mime, id)?;
+    launch::forget_default_app_icon(mime.trim());
+    Ok(changé)
 }
 
 /// La même écriture dans le fichier donné (les tests).

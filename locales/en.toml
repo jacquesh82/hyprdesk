@@ -5337,6 +5337,8 @@
 "Document de {total} pages : les {shown} premières sont montrées." = "Document of {total} pages: the first {shown} are shown."
 "Coup d'œil : pages des documents de bureautique (docx, odt, xlsx, pptx…)" = "Quick Look: pages of office documents (docx, odt, xlsx, pptx…)"
 "Aucune application pour ce type" = "No application for this type"
+"Définir comme application par défaut" = "Set as default application"
+"Application par défaut non changée : {e}" = "Default application not changed: {e}"
 "Espace : Coup d'œil · Ctrl+Entrée : dans le dossier" = "Space: Quick Look · Ctrl+Enter: in its folder"
 "Maj+Espace : Coup d'œil · Ctrl+Entrée : dans le dossier" = "Shift+Space: Quick Look · Ctrl+Enter: in its folder"
 "Coup d'œil" = "Quick Look"

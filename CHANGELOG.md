@@ -10,6 +10,13 @@ and this project adheres to
 
 ### Added
 
+- **Quick Look: set the default application from "Open with…"** — the
+  menu now starts with a "Set as default application" checkbox showing the
+  file type (`image/png`…). Tick it, then pick an application: the file
+  opens with it, and it becomes the default for that type in
+  `hyprdesk-mimeapps.list`, as the portal's "Always open with" does. The
+  box is unticked each time the menu opens, and absent for an unknown type
+  (MLG-578).
 - **HyprFiles: resizable list columns, shown or hidden at will** — in the
   List view, drag the edge before a column header to widen or narrow it;
   double-click that edge to restore its width. Right-click the header (or

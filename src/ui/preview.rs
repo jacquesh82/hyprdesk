@@ -1951,6 +1951,7 @@ impl Preview {
                     },
                     anim_start: now,
                     open_with: (scene == "coup-doeil-ouvrir-avec").then_some(Some(0)),
+                    par_défaut: false,
                     // L'aperçu encadre la carte comme Hyprland la fenêtre.
                     fenetre: false,
                     rendus: Default::default(),

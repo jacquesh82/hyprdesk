@@ -75,6 +75,10 @@ pub struct QuickLook {
     pub anim_start: Instant,
     /// Menu « Ouvrir avec… » ouvert, et l'entrée choisie au clavier.
     pub open_with: Option<Option<usize>>,
+    /// Case « Définir comme application par défaut » du menu : l'application
+    /// choisie ensuite devient celle du type (MLG-578). Décochée à chaque
+    /// ouverture du menu.
+    pub par_défaut: bool,
     /// Vraie fenêtre (MLG-435) ; sinon calque overlay (depuis le lanceur).
     pub fenetre: bool,
     /// Rendus demandés : celui en cours (indicateur), les périmés ignorés.
@@ -247,7 +251,11 @@ pub enum QlMsg {
     MenuStep(bool),
     /// Menu ouvert : Entrée lance l'entrée choisie.
     MenuChoose,
-    /// Ouvre le fichier avec cette application (identifiant `.desktop`).
+    /// Menu ouvert : coche ou décoche « Définir comme application par
+    /// défaut » (MLG-578) ; le menu reste ouvert.
+    ParDéfaut,
+    /// Ouvre le fichier avec cette application (identifiant `.desktop`) ;
+    /// case cochée : elle devient aussi l'application du type.
     OpenWith(String),
     /// Commande prête (`Exec` de l'application, avec le fichier).
     Run(String),
@@ -643,6 +651,7 @@ impl QuickLook {
             },
             anim_start: now,
             open_with: None,
+            par_défaut: false,
             fenetre,
             rendus: ql::Rendus::default(),
             source: false,
@@ -774,9 +783,46 @@ impl QuickLook {
         self.paths.get(self.index)
     }
 
-    /// Lignes du menu « Ouvrir avec… » : les applications du type,
-    /// l'application par défaut en tête ; aucune : une ligne grisée.
+    /// Lignes du menu « Ouvrir avec… » : un type connu (pas le
+    /// générique `application/octet-stream`) a d'abord sa case « Définir
+    /// comme application par défaut » (MLG-578), en tête pour rester visible
+    /// quand la liste défile ; puis les applications du type, l'application
+    /// par défaut en tête ; aucune : une ligne grisée.
     pub fn open_with_lines(&self, apps: &[crate::launch::AppInfo]) -> Vec<Line<QlMsg>> {
+        let lignes = self.open_with_apps(apps);
+        let mime = self.content.as_ref().and_then(|c| c.mime.as_deref());
+        match mime {
+            Some(m) if Self::type_retenable(m) && lignes.iter().any(Self::choisissable) => {
+                let case = Item::new(
+                    crate::i18n::tr("Définir comme application par défaut"),
+                    if self.par_défaut {
+                        ""
+                    } else {
+                        "checkbox-symbolic"
+                    },
+                    QlMsg::ParDéfaut,
+                )
+                .checked(self.par_défaut)
+                .detail(Some(m.to_string()))
+                .into();
+                super::menu::groups(vec![vec![case], lignes])
+            }
+            _ => lignes,
+        }
+    }
+
+    /// Un type que « Définir comme application par défaut » peut retenir :
+    /// un vrai type, pas l'inconnu générique.
+    fn type_retenable(mime: &str) -> bool {
+        mime.contains('/') && mime != "application/octet-stream"
+    }
+
+    fn choisissable(l: &Line<QlMsg>) -> bool {
+        matches!(l, Line::Item(i) if i.enabled)
+    }
+
+    /// Les applications du menu « Ouvrir avec… », sans la case.
+    fn open_with_apps(&self, apps: &[crate::launch::AppInfo]) -> Vec<Line<QlMsg>> {
         let Some(c) = self.content.as_ref() else {
             return Vec::new();
         };
@@ -1165,6 +1211,7 @@ impl QuickLook {
                     return rien;
                 }
                 self.open_with = Some(None);
+                self.par_défaut = false;
                 let lines = self.open_with_lines(ctx.apps);
                 (
                     Task::none(),
@@ -1189,13 +1236,46 @@ impl QuickLook {
                     None => rien,
                 }
             }
+            QlMsg::ParDéfaut => {
+                if self.open_with.is_some() {
+                    self.par_défaut = !self.par_défaut;
+                }
+                rien
+            }
             QlMsg::OpenWith(id) => {
                 let Some(path) = self.chemin().cloned() else {
                     return (Task::none(), Some(Sortie::Fermer));
                 };
+                // Case cochée : l'application devient celle du type, dans
+                // `hyprdesk-mimeapps.list` comme le portail (MLG-388), avant
+                // le lancement.
+                let retenir = self
+                    .par_défaut
+                    .then(|| self.content.as_ref().and_then(|c| c.mime.clone()))
+                    .flatten()
+                    .filter(|m| Self::type_retenable(m));
+                self.par_défaut = false;
                 let open = Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
+                            if let Some(mime) = retenir {
+                                match crate::apps::toujours_ouvrir_avec(&mime, &id) {
+                                    Ok(_) => tracing::info!(
+                                        "coup d'œil : {id} ouvre désormais {mime} (hyprdesk-mimeapps.list)"
+                                    ),
+                                    Err(e) => {
+                                        tracing::warn!("coup d'œil : application par défaut : {e}");
+                                        crate::hypr::notify(
+                                            0,
+                                            8000,
+                                            &crate::tr!(
+                                                "Application par défaut non changée : {e}",
+                                                e = e
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
                             let entry = crate::launch::find_desktop_file(&id)
                                 .and_then(|f| std::fs::read_to_string(f).ok())
                                 .and_then(|s| {
@@ -2189,6 +2269,68 @@ mod tests {
         assert_eq!(q.index, 0);
         assert!(q.rendus.en_cours.is_some(), "un rendu commence");
         assert!(q.animating());
+        let _ = q.fermer();
+    }
+
+    /// MLG-578 : un type connu avec des applications met la case « Définir
+    /// comme application par défaut » en tête du menu, décochée à chaque
+    /// ouverture ; elle se coche sans refermer le menu, et le choix d'une
+    /// application la décoche. Type inconnu ou sans application : pas de case.
+    #[test]
+    fn case_application_par_défaut() {
+        let app = crate::launch::AppInfo {
+            generic_name: None,
+            keywords: Vec::new(),
+            program: None,
+            id: "visionneuse".into(),
+            name: "Visionneuse".into(),
+            icon: None,
+            wm_class: None,
+            mime_types: vec!["image/*".into()],
+            categories: Vec::new(),
+            available: true,
+        };
+        let apps = [app];
+        let ctx = Contexte {
+            apps: &apps,
+            ..ctx()
+        };
+        let mut q = QuickLook::nouveau(vec!["/nonexistent/a.png".into()], 0, true);
+        let mut c = load(Path::new("/nonexistent/hyprdesk-ql.png"), None, true);
+        c.mime = Some("image/png".into());
+        q.content = Some(c);
+        q.par_défaut = true;
+        let _ = q.update(QlMsg::OpenWithMenu, &ctx);
+        assert!(!q.par_défaut, "décochée à l'ouverture du menu");
+        let case = |q: &QuickLook| match q.open_with_lines(&apps).first() {
+            Some(Line::Item(i)) if matches!(i.msg, QlMsg::ParDéfaut) => {
+                Some((i.checked, i.detail.clone()))
+            }
+            _ => None,
+        };
+        assert_eq!(case(&q), Some((false, Some("image/png".into()))));
+        let lines = q.open_with_lines(&apps);
+        assert!(matches!(lines[1], Line::Separator));
+        assert!(
+            matches!(&lines[2], Line::Item(i) if matches!(&i.msg, QlMsg::OpenWith(id) if id == "visionneuse"))
+        );
+        // Clavier : la case est la première entrée choisie, Entrée la coche.
+        let _ = q.update(QlMsg::MenuStep(true), &ctx);
+        assert_eq!(q.update(QlMsg::MenuChoose, &ctx).1, None);
+        assert_eq!(q.open_with, Some(Some(0)), "le menu reste ouvert");
+        assert_eq!(case(&q).map(|c| c.0), Some(true));
+        let (_, s) = q.update(QlMsg::OpenWith("visionneuse".into()), &ctx);
+        assert_eq!(s, Some(Sortie::Fermer));
+        assert!(!q.par_défaut);
+        // Type inconnu, ou aucune application : pas de case.
+        q.content.as_mut().unwrap().mime = Some("application/octet-stream".into());
+        assert!(case(&q).is_none());
+        q.content.as_mut().unwrap().mime = Some("image/png".into());
+        assert!(
+            q.open_with_lines(&[])
+                .iter()
+                .all(|l| !matches!(l, Line::Item(i) if matches!(i.msg, QlMsg::ParDéfaut)))
+        );
         let _ = q.fermer();
     }
 
