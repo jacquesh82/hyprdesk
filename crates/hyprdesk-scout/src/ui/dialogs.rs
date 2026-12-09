@@ -14,6 +14,14 @@ impl<'a> Ui<'a> {
                 content = content.push(self.admin(admin));
                 "Administrator rights"
             }
+            Dialog::Unlock {
+                archives,
+                password,
+                wrong,
+            } => {
+                content = content.push(self.unlock(archives, password, *wrong));
+                "Encrypted archive"
+            }
             Dialog::Jobs => {
                 content = content.push(self.jobs());
                 "Operations"
@@ -73,7 +81,9 @@ impl<'a> Ui<'a> {
                 let valid = match command {
                     TextCommand::SaveSearch => !value.trim().is_empty(),
                     TextCommand::Compress => {
-                        valid_name(value) && crate::archive::format_of(value).is_some()
+                        valid_name(value)
+                            && crate::archive::format_of(value).is_some()
+                            && browser.secret.problem().is_none()
                     }
                     _ => valid_name(value),
                 };
@@ -89,16 +99,24 @@ impl<'a> Ui<'a> {
                 );
                 if matches!(command, TextCommand::Compress) {
                     // Le format suit l'extension ; les boutons la changent.
+                    // Chiffrée, seuls .zip et .7z restent proposés.
+                    let secret = &browser.secret;
                     let current = crate::archive::format_of(value);
                     let mut formats = row![].spacing(4);
                     for format in crate::archive::writable() {
+                        let allowed = !secret.encrypt || crate::archive::encryptable(format);
                         formats = formats.push(self.button(
-                            self.body(format),
-                            Some(Action::File(FileAction::ArchiveFormat(format))),
+                            self.body(format).color(if allowed {
+                                self.design.ink
+                            } else {
+                                self.design.muted
+                            }),
+                            allowed.then_some(Action::File(FileAction::ArchiveFormat(format))),
                             current == Some(format),
                         ));
                     }
-                    content = content.push(formats.wrap());
+                    content = content.push(formats.wrap().vertical_spacing(4));
+                    content = content.push(self.archive_secret(secret));
                 }
                 content = content.push(
                     row![
@@ -401,6 +419,120 @@ impl<'a> Ui<'a> {
     }
 
     /// Mot de passe pour reprendre en administrateur une opération refusée.
+    /// Chiffrement d'une archive à créer (MLG-586) : la case, puis le mot de
+    /// passe et sa confirmation. Sans 7-Zip, la case est grisée et dit
+    /// pourquoi.
+    fn archive_secret(self, secret: &'a crate::browser::Secret) -> El<'a> {
+        let seven = crate::archive::seven_zip().is_some();
+        let mut toggle = toggler(secret.encrypt)
+            .label(self.tr_label("Encrypt with a password"))
+            .text_size(self.size());
+        if seven {
+            toggle = toggle
+                .on_toggle(move |value| self.act(Action::File(FileAction::ArchiveEncrypt(value))));
+        }
+        let mut c = column![toggle].spacing(6);
+        if !seven {
+            return c
+                .push(self.caption(self.tr_label("Requires 7-Zip (7zip package)")))
+                .into();
+        }
+        if !secret.encrypt {
+            return c.into();
+        }
+        let field = |label: &'static str, id: &'static str, value: &'a str, confirm: bool| {
+            text_input(self.tr_label(label), value)
+                .id(input_id(self.id, id))
+                .on_input(move |value| {
+                    let password = crate::backend::Password::new(value);
+                    self.act(Action::File(if confirm {
+                        FileAction::ArchiveConfirm(password)
+                    } else {
+                        FileAction::ArchivePassword(password)
+                    }))
+                })
+                .on_submit(self.act(Action::Panel(PanelAction::SubmitForm)))
+                .secure(true)
+                .padding(8)
+                .size(self.size())
+                .font(self.design.typography.body)
+        };
+        c = c
+            .push(field(
+                "Password",
+                "archive-password",
+                secret.password.get(),
+                false,
+            ))
+            .push(field(
+                "Confirm password",
+                "archive-confirm",
+                secret.confirm.get(),
+                true,
+            ))
+            .push(self.caption(self.tr_label("AES-256. With .7z, file names are encrypted too.")));
+        if !secret.confirm.get().is_empty()
+            && let Some(problem) = secret.problem()
+        {
+            c = c.push(
+                self.caption(self.tr_label(problem))
+                    .color(self.design.danger),
+            );
+        }
+        c.into()
+    }
+
+    /// Mot de passe d'archives chiffrées à extraire (MLG-586).
+    fn unlock(
+        self,
+        archives: &'a [PathBuf],
+        password: &'a crate::backend::Password,
+        wrong: bool,
+    ) -> El<'a> {
+        let mut c = column![self.body(self.tr_label("This archive is protected by a password."))]
+            .spacing(9)
+            .width(Fill);
+        for archive in archives.iter().take(4) {
+            c = c.push(self.caption(display_name(archive)));
+        }
+        if archives.len() > 4 {
+            c = c.push(self.caption(format!("+{}", archives.len() - 4)));
+        }
+        c = c.push(
+            text_input(self.tr_label("Password"), password.get())
+                .id(input_id(self.id, "unlock"))
+                .on_input(move |value| {
+                    self.act(Action::File(FileAction::UnlockPassword(
+                        crate::backend::Password::new(value),
+                    )))
+                })
+                .on_submit(self.act(Action::File(FileAction::SubmitUnlock)))
+                .secure(true)
+                .padding(8)
+                .size(self.size())
+                .font(self.design.typography.body),
+        );
+        if wrong {
+            c = c.push(
+                self.body(self.tr_label("Wrong password. Try again."))
+                    .color(self.design.danger),
+            );
+        }
+        c.push(
+            row![
+                Space::new().width(Fill),
+                self.control("Cancel", Action::Panel(PanelAction::Dismiss)),
+                self.button(
+                    self.body(self.tr_label("Extract")),
+                    (!password.get().is_empty()).then_some(Action::File(FileAction::SubmitUnlock)),
+                    true
+                ),
+            ]
+            .spacing(6),
+        )
+        .into()
+    }
+
     pub(super) fn admin(self, admin: &'a Admin) -> El<'a> {
         let operation = &admin.retry.operation;
         let subject = operation.subject().display().to_string();
@@ -491,7 +623,7 @@ impl<'a> Ui<'a> {
                 Operation::Undo(_) => "Undo",
                 Operation::Tags { .. } => "Tags",
                 Operation::Compress { .. } => "Compress",
-                Operation::Extract(_) => "Extract here",
+                Operation::Extract { .. } => "Extract here",
             };
             let (status, count) =
                 job.outcome
@@ -575,7 +707,7 @@ impl<'a> Ui<'a> {
                 "Delete permanently"
             }
             Operation::Compress { .. } => "Compressing",
-            Operation::Extract(_) => "Extracting",
+            Operation::Extract { .. } => "Extracting",
             _ => "Working…",
         };
         let detail = if job.progress.total_bytes > 0 {

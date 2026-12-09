@@ -1614,6 +1614,20 @@ impl App {
                 }
                 let mut retry = None;
                 let mut focus = Task::none();
+                // Archives chiffrées (MLG-586) : leur mot de passe est
+                // demandé dans la fenêtre active, l'extraction reprend ensuite.
+                let locked = std::mem::take(&mut outcome.locked);
+                if !locked.is_empty()
+                    && let Some(window) = self.target_window()
+                    && let Some(browser) = self.browsers.get_mut(&window)
+                {
+                    browser.dialog = Some(Dialog::Unlock {
+                        archives: locked,
+                        password: Default::default(),
+                        wrong: outcome.wrong_password,
+                    });
+                    focus = focus_input(input_id(window, "unlock"));
+                }
                 if let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) {
                     retry = crate::admin::Retry::after(&job.operation, &outcome);
                     job.outcome = Some(outcome);
@@ -2615,11 +2629,24 @@ impl App {
             let Some(destination) = local_destination(browser) else {
                 return self.unavailable_destination(browser);
             };
+            if let Some(problem) = browser.secret.problem() {
+                browser.status = Some(self.lang.get(problem).into());
+                return Task::none();
+            }
+            let password = browser.secret.password();
+            if password.is_some()
+                && !crate::archive::format_of(&value).is_some_and(crate::archive::encryptable)
+            {
+                browser.status = Some(self.lang.get("Only .zip and .7z can be encrypted").into());
+                return Task::none();
+            }
             let sources = selected_paths(browser);
             browser.dialog = None;
+            browser.secret = Default::default();
             return self.enqueue(Operation::Compress {
                 sources,
                 archive: destination.join(value),
+                password,
             });
         }
         let operation = match command {

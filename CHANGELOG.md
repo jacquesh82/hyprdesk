@@ -10,6 +10,17 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: Compression plugin, with encryption** — Compress… and Extract
+  here become the Compression plugin (on by default, in Plugins). Formats:
+  .zip, .7z, .tar.gz, .tar.xz, .tar.zst, .tar.bz2 and .tar; extraction also
+  reads .rar and the other usual tar variants. "Encrypt with a password"
+  (password and confirmation) makes a .zip in AES-256, or a .7z in AES-256
+  with encrypted file names; other formats are greyed out meanwhile.
+  Extracting an encrypted archive asks for its password, says when it is
+  wrong and asks again; other archives of the same batch go on. Encryption
+  uses 7-Zip (`7zip`), which receives the password on its standard input,
+  never on its command line; without it the switch says what to install
+  (MLG-586).
 - **HyprFiles: status bar** — under the path, a status line shows the
   folder's content (folders and files, or what is happening: loading,
   partial results, a message), the selection with the size of its files,

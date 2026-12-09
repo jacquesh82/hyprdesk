@@ -287,6 +287,13 @@ pub enum Dialog {
     },
     /// Mot de passe pour reprendre en administrateur une opération refusée.
     Admin(Admin),
+    /// Archives chiffrées à extraire (MLG-586) : leur mot de passe, et si le
+    /// précédent était faux.
+    Unlock {
+        archives: Vec<PathBuf>,
+        password: crate::backend::Password,
+        wrong: bool,
+    },
     Jobs,
     Settings,
     Palette(String),
@@ -385,6 +392,36 @@ pub struct Browser {
     pub arrange: Option<crate::layout::Arrange>,
     /// Colonne de la liste redimensionnée par glissé (MLG-577).
     pub column_grab: Option<crate::columns::ColumnGrab>,
+    /// Chiffrement du formulaire « Compresser » (MLG-586).
+    pub secret: Secret,
+}
+
+/// Le chiffrement d'une archive à créer : case, mot de passe, confirmation.
+#[derive(Debug, Clone, Default)]
+pub struct Secret {
+    pub encrypt: bool,
+    pub password: crate::backend::Password,
+    pub confirm: crate::backend::Password,
+}
+
+impl Secret {
+    /// Ce qui manque pour chiffrer, ou `None` si tout y est.
+    pub fn problem(&self) -> Option<&'static str> {
+        if !self.encrypt {
+            None
+        } else if self.password.get().is_empty() {
+            Some("Enter a password")
+        } else if self.password.get() != self.confirm.get() {
+            Some("The passwords do not match")
+        } else {
+            None
+        }
+    }
+
+    /// Le mot de passe à poser, case cochée.
+    pub fn password(&self) -> Option<crate::backend::Password> {
+        (self.encrypt && !self.password.get().is_empty()).then(|| self.password.clone())
+    }
 }
 
 /// Éléments glissés depuis la vue.
@@ -429,6 +466,7 @@ impl Browser {
             drag: None,
             arrange: None,
             column_grab: None,
+            secret: Secret::default(),
         }
     }
 
@@ -641,6 +679,7 @@ pub enum ServiceAction {
     IndexEnabled(bool),
     BackupEnabled(bool),
     ChecksumEnabled(bool),
+    ArchiveEnabled(bool),
     OpenBackup,
     AddToBackup,
     TimeMachine,
@@ -724,6 +763,13 @@ pub enum FileAction {
     OpenWithAlways(bool),
     /// Format choisi sous le nom de l'archive.
     ArchiveFormat(&'static str),
+    /// « Chiffrer avec un mot de passe » (MLG-586) ; .zip ou .7z seulement.
+    ArchiveEncrypt(bool),
+    ArchivePassword(crate::backend::Password),
+    ArchiveConfirm(crate::backend::Password),
+    /// Mot de passe d'une archive chiffrée à extraire, et sa validation.
+    UnlockPassword(crate::backend::Password),
+    SubmitUnlock,
     /// Extraire les archives choisies dans leur dossier.
     Extract,
     /// Dépôt des éléments glissés dans un dossier.

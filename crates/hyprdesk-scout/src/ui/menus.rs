@@ -395,7 +395,7 @@ impl<'a> Ui<'a> {
                     ));
                 }
                 let mut archive = Vec::new();
-                if local {
+                if local && self.app.settings.plugins.archive {
                     archive.push(item(
                         "Compress…",
                         None,

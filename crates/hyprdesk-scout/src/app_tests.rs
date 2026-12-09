@@ -670,3 +670,39 @@ fn free_space_lands_only_on_the_place_still_shown() {
         assert_eq!(bench.browser().tab().free_space.is_some(), kept);
     }
 }
+
+// MLG-586 : archive chiffrée, mot de passe demandé puis extraction reprise.
+
+#[test]
+fn a_locked_archive_opens_the_password_window_and_retries_with_it() {
+    use crate::{backend::Password, browser::FileAction, operations::Operation};
+    let mut bench = Bench::new();
+    let archive = bench.folder.join("locked.7z");
+    let outcome = crate::operations::Outcome {
+        locked: vec![archive.clone()],
+        wrong_password: true,
+        ..Default::default()
+    };
+    let _ = bench.app.update(Message::JobDone(0, outcome));
+    assert!(matches!(
+        &bench.browser().dialog,
+        Some(Dialog::Unlock { archives, wrong: true, .. }) if *archives == vec![archive.clone()]
+    ));
+    // Vide : rien ne part, la fenêtre reste.
+    bench.act(Action::File(FileAction::SubmitUnlock));
+    assert!(matches!(
+        bench.browser().dialog,
+        Some(Dialog::Unlock { .. })
+    ));
+    bench.act(Action::File(FileAction::UnlockPassword(Password::new(
+        "pw".into(),
+    ))));
+    let jobs = bench.app.jobs.len();
+    bench.act(Action::File(FileAction::SubmitUnlock));
+    assert!(bench.browser().dialog.is_none());
+    assert_eq!(bench.app.jobs.len(), jobs + 1);
+    assert!(matches!(
+        &bench.app.jobs.back().unwrap().operation,
+        Operation::Extract { archives, password: Some(p) } if *archives == vec![archive] && p.get() == "pw"
+    ));
+}

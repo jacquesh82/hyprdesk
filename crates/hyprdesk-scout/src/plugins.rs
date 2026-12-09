@@ -69,6 +69,8 @@ pub struct Plugins {
     pub backup: bool,
     /// Sommes de contrôle dans les Informations (MLG-582).
     pub checksum: bool,
+    /// Compresser et extraire, chiffrement compris (MLG-586).
+    pub archive: bool,
     pub search: SearchBackend,
     pub network: Vec<Protocol>,
     pub connections: Vec<crate::network::SavedConnection>,
@@ -80,6 +82,7 @@ impl Default for Plugins {
             index: true,
             backup: true,
             checksum: true,
+            archive: true,
             search: SearchBackend::Direct,
             network: Vec::new(),
             connections: Vec::new(),

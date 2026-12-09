@@ -1421,6 +1421,7 @@ fn compress_then_extract_roundtrips_without_overwriting() {
             Operation::Compress {
                 sources: sources.clone(),
                 archive: root.join(&name),
+                password: None,
             },
             &Cancel::default(),
             |_| {},
@@ -1441,7 +1442,10 @@ fn compress_then_extract_roundtrips_without_overwriting() {
         let copy = out.path().join(placed.file_name().unwrap());
         fs::copy(&placed, &copy).unwrap();
         let outcome = operations::execute(
-            Operation::Extract(vec![copy.clone()]),
+            Operation::Extract {
+                archives: vec![copy.clone()],
+                password: None,
+            },
             &Cancel::default(),
             |_| {},
         );
@@ -1474,6 +1478,7 @@ fn compress_then_extract_roundtrips_without_overwriting() {
         Operation::Compress {
             sources: vec![root.join("dir")],
             archive: root.join("solo.tar.gz"),
+            password: None,
         },
         &Cancel::default(),
         |_| {},
@@ -1483,7 +1488,10 @@ fn compress_then_extract_roundtrips_without_overwriting() {
     fs::rename(root.join("solo.tar.gz"), out.path().join("solo.tar.gz")).unwrap();
     fs::create_dir(out.path().join("dir")).unwrap();
     operations::execute(
-        Operation::Extract(vec![out.path().join("solo.tar.gz")]),
+        Operation::Extract {
+            archives: vec![out.path().join("solo.tar.gz")],
+            password: None,
+        },
         &Cancel::default(),
         |_| {},
     );
@@ -1491,4 +1499,108 @@ fn compress_then_extract_roundtrips_without_overwriting() {
         fs::read_to_string(out.path().join("dir (2)/inner.txt")).unwrap(),
         "inner"
     );
+}
+
+// MLG-586 : archives chiffrées.
+
+#[test]
+fn an_encrypted_archive_asks_for_its_password_then_opens() {
+    use crate::backend::Password;
+    if crate::archive::seven_zip().is_none() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("dir")).unwrap();
+    fs::write(root.join("dir/secret.txt"), "confidential payload").unwrap();
+    fs::write(root.join("dir/-dash.txt"), "dash").unwrap();
+    for format in [".zip", ".7z"] {
+        let archive = root.join(format!("locked{format}"));
+        let outcome = operations::execute(
+            Operation::Compress {
+                sources: vec![root.join("dir")],
+                archive: archive.clone(),
+                password: Some(Password::new("p4ss word".into())),
+            },
+            &Cancel::default(),
+            |_| {},
+        );
+        assert!(outcome.errors.is_empty(), "{format}: {:?}", outcome.errors);
+        // Le contenu n'est pas lisible dans l'archive (en zip, les noms le
+        // restent ; en 7z, eux aussi sont chiffrés).
+        let bytes = fs::read(&archive).unwrap();
+        let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+        assert!(!has(b"confidential"), "{format}");
+        if format == ".7z" {
+            assert!(!has(b"secret.txt"), "noms chiffrés en 7z");
+        }
+        let extract = |password: Option<&str>| {
+            operations::execute(
+                Operation::Extract {
+                    archives: vec![archive.clone()],
+                    password: password.map(|p| Password::new(p.into())),
+                },
+                &Cancel::default(),
+                |_| {},
+            )
+        };
+        // Sans mot de passe : verrouillée, pas une erreur.
+        let outcome = extract(None);
+        assert_eq!(outcome.locked, vec![archive.clone()], "{format}");
+        assert!(
+            !outcome.wrong_password && outcome.errors.is_empty(),
+            "{format}"
+        );
+        // Faux : encore verrouillée, et dit faux.
+        let outcome = extract(Some("nope"));
+        assert_eq!(outcome.locked, vec![archive.clone()], "{format}");
+        assert!(outcome.wrong_password, "{format}");
+        // Le bon : le dossier sort, intact ; rien de traînant.
+        let outcome = extract(Some("p4ss word"));
+        assert!(
+            outcome.locked.is_empty() && outcome.errors.is_empty(),
+            "{format}: {:?}",
+            outcome.errors
+        );
+        let out = root.join("dir (2)");
+        assert_eq!(
+            fs::read_to_string(out.join("secret.txt")).unwrap(),
+            "confidential payload"
+        );
+        assert_eq!(fs::read_to_string(out.join("-dash.txt")).unwrap(), "dash");
+        fs::remove_dir_all(&out).unwrap();
+    }
+    let leftovers: Vec<_> = fs::read_dir(root)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".hyprfiles"))
+        .collect();
+    assert!(leftovers.is_empty());
+    // Un format sans chiffrement refuse le mot de passe.
+    let outcome = operations::execute(
+        Operation::Compress {
+            sources: vec![root.join("dir")],
+            archive: root.join("plain.tar.gz"),
+            password: Some(Password::new("x".into())),
+        },
+        &Cancel::default(),
+        |_| {},
+    );
+    assert_eq!(outcome.errors.len(), 1);
+}
+
+#[test]
+fn the_archive_secret_needs_a_matching_password() {
+    use crate::{backend::Password, browser::Secret};
+    let mut secret = Secret::default();
+    assert_eq!(secret.problem(), None);
+    assert!(secret.password().is_none());
+    secret.encrypt = true;
+    assert_eq!(secret.problem(), Some("Enter a password"));
+    secret.password = Password::new("a".into());
+    secret.confirm = Password::new("b".into());
+    assert_eq!(secret.problem(), Some("The passwords do not match"));
+    secret.confirm = Password::new("a".into());
+    assert_eq!(secret.problem(), None);
+    assert_eq!(secret.password().unwrap().get(), "a");
 }

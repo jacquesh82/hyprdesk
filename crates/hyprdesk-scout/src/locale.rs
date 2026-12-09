@@ -222,6 +222,28 @@ impl Lang {
             "Forward" => "Suivant",
             "Parent folder" => "Dossier parent",
             "Home folder" => "Dossier personnel",
+            "Encrypt with a password" => "Chiffrer avec un mot de passe",
+            "Requires 7-Zip (7zip package)" => "Demande 7-Zip (paquet 7zip)",
+            "Confirm password" => "Confirmer le mot de passe",
+            "AES-256. With .7z, file names are encrypted too." => {
+                "AES-256. En .7z, les noms des fichiers sont chiffrés aussi."
+            }
+            "Enter a password" => "Saisissez un mot de passe",
+            "The passwords do not match" => "Les mots de passe ne concordent pas",
+            "Only .zip and .7z can be encrypted" => "Seuls .zip et .7z se chiffrent",
+            "Encrypted archive" => "Archive chiffrée",
+            "This archive is protected by a password." => {
+                "Cette archive est protégée par un mot de passe."
+            }
+            "Wrong password. Try again." => "Mot de passe incorrect. Réessayez.",
+            "Extract" => "Extraire",
+            "Compression" => "Compression",
+            "zip, 7z, tar.gz, tar.xz, tar.zst, tar.bz2; encryption with 7-Zip" => {
+                "zip, 7z, tar.gz, tar.xz, tar.zst, tar.bz2 ; chiffrement par 7-Zip"
+            }
+            "zip, tar.gz, tar.xz, tar.zst, tar.bz2; install 7-Zip (7zip) for 7z and encryption" => {
+                "zip, tar.gz, tar.xz, tar.zst, tar.bz2 ; installez 7-Zip (7zip) pour 7z et le chiffrement"
+            }
             "folder" => "dossier",
             "folders" => "dossiers",
             "file" => "fichier",

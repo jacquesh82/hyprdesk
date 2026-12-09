@@ -57,13 +57,19 @@ pub enum Operation {
         tag: String,
         set: bool,
     },
-    /// Archive de ces éléments, format d'après l'extension (MLG-564).
+    /// Archive de ces éléments, format d'après l'extension (MLG-564) ;
+    /// chiffrée avec ce mot de passe (MLG-586).
     Compress {
         sources: Vec<PathBuf>,
         archive: PathBuf,
+        password: Option<crate::backend::Password>,
     },
-    /// Chaque archive extraite dans son dossier (MLG-564).
-    Extract(Vec<PathBuf>),
+    /// Chaque archive extraite dans son dossier (MLG-564), avec ce mot de
+    /// passe pour les archives chiffrées (MLG-586).
+    Extract {
+        archives: Vec<PathBuf>,
+        password: Option<crate::backend::Password>,
+    },
 }
 
 impl Operation {
@@ -76,7 +82,7 @@ impl Operation {
             Self::EmptyTrash(items) => items.len(),
             Self::Undo(items) => items.len(),
             Self::Tags { paths, .. } => paths.len(),
-            Self::Extract(paths) => paths.len(),
+            Self::Extract { archives, .. } => archives.len(),
             _ => 1,
         }
     }
@@ -209,6 +215,10 @@ pub struct Outcome {
     /// L'arrêt vient d'un refus d'accès : l'opération peut être reprise en
     /// administrateur (`Privileged::retry`).
     pub denied: bool,
+    /// Archives laissées de côté faute du bon mot de passe (MLG-586), et
+    /// si un mot de passe donné était faux.
+    pub locked: Vec<PathBuf>,
+    pub wrong_password: bool,
     pub undo: Vec<Undo>,
     pub relocations: Vec<(PathBuf, PathBuf)>,
 }
@@ -216,6 +226,7 @@ pub struct Outcome {
 pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Progress)) -> Outcome {
     let mut outcome = Outcome::default();
     let mut undone = Vec::new();
+    let (mut locked, mut wrong_password) = (Vec::new(), false);
     let mut apply = |path: &Path, result: io::Result<Option<Undo>>| -> bool {
         match result {
             Ok(undo) => {
@@ -399,22 +410,39 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Pro
                 apply(&db, Err(io::Error::other(error)));
             }
         },
-        Operation::Compress { sources, archive } => {
-            let result = crate::archive::compress(&sources, &archive, cancel)
+        Operation::Compress {
+            sources,
+            archive,
+            password,
+        } => {
+            let password = password.as_ref().map(|p| p.get());
+            let result = crate::archive::compress(&sources, &archive, password, cancel)
                 .map(|placed| Undo::capture(placed, None));
             apply(&archive, result);
         }
-        Operation::Extract(archives) => {
+        Operation::Extract { archives, password } => {
+            let password = password.as_ref().map(|p| p.get());
             for archive in archives {
                 // Un dossier extrait ne s'annule pas : son contenu peut
                 // changer avant (comme une copie de dossier).
-                let result = crate::archive::extract(&archive, cancel).map(|_| None);
-                if !apply(&archive, result) {
+                let result = crate::archive::extract(&archive, password, cancel);
+                // Verrouillée : gardée pour la demande de mot de passe, les
+                // autres archives continuent.
+                if let Err(error) = &result
+                    && let Some(lock) = crate::archive::locked(error)
+                {
+                    wrong_password |= lock.wrong;
+                    locked.push(archive);
+                    continue;
+                }
+                if !apply(&archive, result.map(|_| None)) {
                     break;
                 }
             }
         }
     }
+    outcome.locked = locked;
+    outcome.wrong_password = wrong_password;
     outcome.relocations.extend(undone);
     outcome
 }

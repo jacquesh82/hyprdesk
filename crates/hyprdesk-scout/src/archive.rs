@@ -1,5 +1,11 @@
 //! Archives (MLG-564) : « Compresser… » et « Extraire ici » du menu
-//! contextuel.
+//! contextuel ; plugin Compression, chiffrement et mot de passe (MLG-586).
+//!
+//! Le chiffrement passe par 7-Zip : zip en AES-256, 7z en AES-256 avec les
+//! noms chiffrés. Le mot de passe va sur l'entrée standard de `7z`, jamais
+//! sur sa ligne de commande (lisible de tout le poste dans `ps`). Une
+//! archive zip, 7z ou rar s'extrait par 7-Zip quand il est là : il sait
+//! dire qu'il faut un mot de passe, ou que celui donné est faux.
 //!
 //! `bsdtar` (libarchive, présent avec pacman) fait tout : le format d'une
 //! archive créée suit son extension (`-a`). Sans lui, `tar`, `zip`/`unzip`
@@ -20,7 +26,45 @@ use std::{
 };
 
 /// Formats proposés à la compression, dans l'ordre des boutons.
-pub const FORMATS: [&str; 5] = [".zip", ".tar.gz", ".tar.xz", ".tar.zst", ".7z"];
+pub const FORMATS: [&str; 7] = [
+    ".zip", ".7z", ".tar.gz", ".tar.xz", ".tar.zst", ".tar.bz2", ".tar",
+];
+
+/// Les formats qui se chiffrent (par 7-Zip).
+pub fn encryptable(format: &str) -> bool {
+    matches!(format, ".zip" | ".7z")
+}
+
+/// 7-Zip, qui chiffre et déchiffre : `7z` (paquet 7zip), sinon `7za`.
+pub fn seven_zip() -> Option<&'static str> {
+    ["7z", "7za", "7zz"]
+        .into_iter()
+        .find(|tool| crate::apps::which(tool))
+}
+
+/// Une archive qui demande un mot de passe : aucun n'a été donné
+/// (`wrong` faux), ou celui donné ne l'ouvre pas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Locked {
+    pub wrong: bool,
+}
+
+impl std::fmt::Display for Locked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.wrong {
+            "Wrong password / Mot de passe incorrect"
+        } else {
+            "Password required / Mot de passe requis"
+        })
+    }
+}
+
+impl std::error::Error for Locked {}
+
+/// L'archive verrouillée que décrit `error`, s'il en vient une.
+pub fn locked(error: &io::Error) -> Option<Locked> {
+    error.get_ref()?.downcast_ref::<Locked>().copied()
+}
 
 /// Extensions reconnues à l'extraction (les plus longues d'abord).
 const READABLE: [&str; 18] = [
@@ -78,13 +122,14 @@ pub fn is_archive(path: &Path) -> bool {
 /// Les formats qu'un outil du poste sait écrire.
 pub fn writable() -> Vec<&'static str> {
     let bsdtar = crate::apps::which("bsdtar");
+    let seven = seven_zip().is_some();
     FORMATS
         .into_iter()
         .filter(|format| {
             bsdtar
                 || match *format {
-                    ".zip" => crate::apps::which("zip"),
-                    ".7z" => crate::apps::which("7z"),
+                    ".zip" => crate::apps::which("zip") || seven,
+                    ".7z" => seven,
                     _ => crate::apps::which("tar"),
                 }
         })
@@ -141,7 +186,12 @@ fn common_parent(sources: &[PathBuf]) -> io::Result<PathBuf> {
 /// Compresse `sources` dans `archive` (format d'après son extension), sous
 /// un nom libre du même dossier : « Archive (2).zip » si le nom est pris.
 /// Rend le chemin posé.
-pub fn compress(sources: &[PathBuf], archive: &Path, cancel: &AtomicBool) -> io::Result<PathBuf> {
+pub fn compress(
+    sources: &[PathBuf],
+    archive: &Path,
+    password: Option<&str>,
+    cancel: &AtomicBool,
+) -> io::Result<PathBuf> {
     let name = archive
         .file_name()
         .and_then(OsStr::to_str)
@@ -168,6 +218,34 @@ pub fn compress(sources: &[PathBuf], archive: &Path, cancel: &AtomicBool) -> io:
         .prefix(".hyprfiles-archive-")
         .tempdir_in(destination)?;
     let staged = stage.path().join(format!("archive{format}"));
+    // Chiffrée : 7-Zip seul, le mot de passe sur son entrée standard (il le
+    // demande une fois quand ce n'est pas un terminal).
+    if let Some(password) = password.filter(|p| !p.is_empty()) {
+        if !encryptable(format) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Only .zip and .7z can be encrypted / Seuls .zip et .7z se chiffrent",
+            ));
+        }
+        let tool = seven_zip().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Encryption requires 7-Zip (7zip) / Le chiffrement demande 7-Zip (7zip)",
+            )
+        })?;
+        let mut c = Command::new(tool);
+        c.args(["a", "-bd", "-y", "-p"]);
+        if format == ".zip" {
+            c.args(["-tzip", "-mem=AES256"]);
+        } else {
+            c.args(["-t7z", "-mhe=on"]);
+        }
+        c.arg(&staged).arg("--").args(&relative);
+        c.current_dir(&parent);
+        run_with(c, cancel, Some(password))?;
+        cancelled(cancel)?;
+        return place(&staged, archive);
+    }
     let mut command = if crate::apps::which("bsdtar") {
         let mut c = Command::new("bsdtar");
         c.arg("-a").arg("-c").arg("-f").arg(&staged).arg("--");
@@ -182,7 +260,7 @@ pub fn compress(sources: &[PathBuf], archive: &Path, cancel: &AtomicBool) -> io:
                 return finish(c, &parent, cancel, &staged, archive);
             }
             ".7z" => {
-                let mut c = Command::new("7z");
+                let mut c = Command::new(seven_zip().unwrap_or("7z"));
                 c.args(["a", "-bd", "-y", "--"]).arg(&staged);
                 c
             }
@@ -266,7 +344,7 @@ fn free_name(name: &OsStr, index: usize) -> OsString {
 /// Extrait `archive` dans son dossier : un seul élément à la racine de
 /// l'archive y est posé tel quel, plusieurs vont dans un dossier au nom de
 /// l'archive. Rend le chemin posé.
-pub fn extract(archive: &Path, cancel: &AtomicBool) -> io::Result<PathBuf> {
+pub fn extract(archive: &Path, password: Option<&str>, cancel: &AtomicBool) -> io::Result<PathBuf> {
     let directory = archive
         .parent()
         .ok_or_else(|| io::Error::other("Missing parent"))?;
@@ -286,6 +364,43 @@ pub fn extract(archive: &Path, cancel: &AtomicBool) -> io::Result<PathBuf> {
     let out = stage.path().join("out");
     fs::create_dir(&out)?;
     let lower = name.to_lowercase();
+    let lockable = [".zip", ".7z", ".rar"]
+        .iter()
+        .any(|ext| lower.ends_with(ext));
+    // zip, 7z, rar : 7-Zip d'abord, qui reconnaît une archive chiffrée. Le
+    // mot de passe (ou rien) sur son entrée standard : sans lui, 7z le
+    // demande, lit la fin de l'entrée et s'arrête.
+    if lockable && let Some(tool) = seven_zip() {
+        let mut c = Command::new(tool);
+        let mut target = OsString::from("-o");
+        target.push(&out);
+        c.args(["x", "-bd", "-y"])
+            .arg(target)
+            .arg("--")
+            .arg(archive);
+        if let Err(error) = run_with(c, cancel, Some(password.unwrap_or(""))) {
+            let text = error.to_string();
+            // « Wrong password », « Cannot open encrypted archive », ou la
+            // question restée sans réponse (« Enter password », « Break
+            // signaled ») : l'archive est verrouillée.
+            let lock = [
+                "Wrong password",
+                "open encrypted",
+                "Enter password",
+                "Break signaled",
+            ]
+            .iter()
+            .any(|sign| text.contains(sign));
+            if lock {
+                return Err(io::Error::other(Locked {
+                    wrong: password.is_some_and(|p| !p.is_empty()),
+                }));
+            }
+            return Err(error);
+        }
+        cancelled(cancel)?;
+        return settle(&out, directory, base);
+    }
     let command = if crate::apps::which("bsdtar") {
         let mut c = Command::new("bsdtar");
         c.arg("-x").arg("-f").arg(archive).arg("-C").arg(&out);
@@ -308,26 +423,96 @@ pub fn extract(archive: &Path, cancel: &AtomicBool) -> io::Result<PathBuf> {
         c.arg("-x").arg("-f").arg(archive).arg("-C").arg(&out);
         c
     };
-    run(command, cancel)?;
+    if let Err(error) = run(command, cancel) {
+        // Sans 7-Zip, bsdtar ou unzip ne savent rien d'un mot de passe.
+        let text = error.to_string().to_lowercase();
+        if lockable && (text.contains("encrypt") || text.contains("passphrase")) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Encrypted archive: install 7-Zip (7zip) / Archive chiffrée : installez 7-Zip (7zip)",
+            ));
+        }
+        return Err(error);
+    }
     cancelled(cancel)?;
-    let entries: Vec<_> = fs::read_dir(&out)?.collect::<io::Result<_>>()?;
+    settle(&out, directory, base)
+}
+
+/// Pose ce qui est sorti de l'archive : un seul élément tel quel, plusieurs
+/// dans un dossier au nom de l'archive.
+fn settle(out: &Path, directory: &Path, base: &str) -> io::Result<PathBuf> {
+    let entries: Vec<_> = fs::read_dir(out)?.collect::<io::Result<_>>()?;
     match entries.as_slice() {
         [] => Err(io::Error::other("Empty archive / Archive vide")),
         [one] => place(&one.path(), &directory.join(one.file_name())),
-        _ => place(&out, &directory.join(base)),
+        _ => place(out, &directory.join(base)),
+    }
+}
+
+/// Le message d'un outil en échec : ses lignes d'erreur (7-Zip en écrit
+/// au milieu de son compte rendu), sinon ses dernières lignes.
+fn summary(log: &str) -> String {
+    let lines: Vec<&str> = log
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let errors: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| {
+            let lower = l.to_lowercase();
+            lower.contains("error")
+                || lower.contains("password")
+                || lower.contains("cannot")
+                || lower.contains("break signaled")
+                || lower.contains("denied")
+                || lower.contains("encrypt")
+                || lower.contains("passphrase")
+        })
+        .take(6)
+        .collect();
+    if errors.is_empty() {
+        lines[lines.len().saturating_sub(3)..].join(" · ")
+    } else {
+        errors.join(" · ")
     }
 }
 
 /// Lance `command` jusqu'au bout, ou l'arrête à l'annulation ; une sortie
 /// en échec rend ses premiers messages d'erreur.
-fn run(mut command: Command, cancel: &AtomicBool) -> io::Result<()> {
+fn run(command: Command, cancel: &AtomicBool) -> io::Result<()> {
+    run_with(command, cancel, None)
+}
+
+/// [`run`], avec `input` (un mot de passe) écrit sur l'entrée standard puis
+/// fermée ; les deux sorties vont au journal (7-Zip écrit ses erreurs sur
+/// l'une ou l'autre).
+fn run_with(mut command: Command, cancel: &AtomicBool, input: Option<&str>) -> io::Result<()> {
     let log = tempfile::tempfile()?;
-    let mut process = command
+    command
         .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(log.try_clone()?)
-        .spawn()?;
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(if input.is_some() {
+            Stdio::from(log.try_clone()?)
+        } else {
+            Stdio::null()
+        })
+        .stderr(log.try_clone()?);
+    let mut process = command.spawn()?;
+    if let Some(input) = input
+        && let Some(mut stdin) = process.stdin.take()
+    {
+        use std::io::Write;
+        let mut line = zeroize::Zeroizing::new(input.to_owned());
+        line.push('\n');
+        // Un outil qui n'attend rien ferme son entrée : sans importance.
+        let _ = stdin.write_all(line.as_bytes());
+    }
     loop {
         if let Err(error) = cancelled(cancel) {
             let _ = process.kill();
@@ -337,11 +522,14 @@ fn run(mut command: Command, cancel: &AtomicBool) -> io::Result<()> {
         match process.try_wait()? {
             Some(status) if status.success() => return Ok(()),
             Some(status) => {
+                // La fin du journal : 7-Zip y écrit ses erreurs, après la
+                // liste de ce qu'il a traité.
                 let mut log = log;
-                log.seek(SeekFrom::Start(0))?;
+                let length = log.seek(SeekFrom::End(0))?;
+                log.seek(SeekFrom::Start(length.saturating_sub(8192)))?;
                 let mut bytes = Vec::new();
-                log.take(2048).read_to_end(&mut bytes)?;
-                let message = String::from_utf8_lossy(&bytes);
+                log.read_to_end(&mut bytes)?;
+                let message = summary(&String::from_utf8_lossy(&bytes));
                 let kind = if message.contains("Permission denied") {
                     io::ErrorKind::PermissionDenied
                 } else {

@@ -26,6 +26,10 @@ impl App {
                 self.settings.plugins.backup = enabled;
                 return self.save_settings(id);
             }
+            ServiceAction::ArchiveEnabled(enabled) => {
+                self.settings.plugins.archive = enabled;
+                return self.save_settings(id);
+            }
             ServiceAction::ChecksumEnabled(enabled) => {
                 self.settings.plugins.checksum = enabled;
                 if !enabled {

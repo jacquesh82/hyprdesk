@@ -249,7 +249,60 @@ impl App {
                 }
                 return focus_input(input_id(id, "form"));
             }
+            // Chiffrer : .zip ou .7z seulement ; un autre format passe à .zip.
+            FileAction::ArchiveEncrypt(encrypt) => {
+                browser.secret.encrypt = encrypt;
+                browser.status = None;
+                if encrypt
+                    && let Some(Dialog::Text {
+                        command: TextCommand::Compress,
+                        value,
+                    }) = &mut browser.dialog
+                    && !crate::archive::format_of(value).is_some_and(crate::archive::encryptable)
+                {
+                    *value = crate::archive::with_format(value, ".zip");
+                }
+                if encrypt {
+                    return focus_input(input_id(id, "archive-password"));
+                }
+            }
+            FileAction::ArchivePassword(password) => {
+                browser.secret.password = password;
+                browser.status = None;
+            }
+            FileAction::ArchiveConfirm(password) => {
+                browser.secret.confirm = password;
+                browser.status = None;
+            }
+            FileAction::UnlockPassword(value) => {
+                if let Some(Dialog::Unlock { password, .. }) = &mut browser.dialog {
+                    *password = value;
+                }
+            }
+            FileAction::SubmitUnlock => {
+                let Some(Dialog::Unlock {
+                    archives, password, ..
+                }) = browser.dialog.take()
+                else {
+                    return Task::none();
+                };
+                if password.get().is_empty() {
+                    browser.dialog = Some(Dialog::Unlock {
+                        archives,
+                        password,
+                        wrong: false,
+                    });
+                    return Task::none();
+                }
+                return self.enqueue(Operation::Extract {
+                    archives,
+                    password: Some(password),
+                });
+            }
             FileAction::Extract => {
+                if !self.settings.plugins.archive {
+                    return Task::none();
+                }
                 browser.dialog = None;
                 let archives: Vec<PathBuf> = selected_paths(browser)
                     .into_iter()
@@ -258,7 +311,10 @@ impl App {
                 if local_destination(browser).is_none() {
                     return self.unavailable_destination(browser);
                 }
-                return self.enqueue(Operation::Extract(archives));
+                return self.enqueue(Operation::Extract {
+                    archives,
+                    password: None,
+                });
             }
             FileAction::Terminal => {
                 browser.dialog = None;

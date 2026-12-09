@@ -149,6 +149,20 @@ impl<'a> Ui<'a> {
             .spacing(8),
             self.rule(),
             column![
+                toggler(plugins.archive)
+                    .label(self.tr_label("Compression"))
+                    .on_toggle(move |enabled| self
+                        .act(Action::Service(ServiceAction::ArchiveEnabled(enabled))))
+                    .text_size(self.size()),
+                self.caption(self.tr_label(if crate::archive::seven_zip().is_some() {
+                    "zip, 7z, tar.gz, tar.xz, tar.zst, tar.bz2; encryption with 7-Zip"
+                } else {
+                    "zip, tar.gz, tar.xz, tar.zst, tar.bz2; install 7-Zip (7zip) for 7z and encryption"
+                })),
+            ]
+            .spacing(3),
+            self.rule(),
+            column![
                 toggler(plugins.checksum)
                     .label(self.tr_label("Checksums"))
                     .on_toggle(move |enabled| self
