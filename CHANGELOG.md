@@ -10,6 +10,12 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: Actions in Get Info** — Get Info ends with an Actions
+  section listing what can be done with the item (open, open with, Quick
+  Look, cut, copy, rename, compress or extract, tags, links, backup, move to
+  Trash…), the same as the right-click menu, as compact buttons grouped
+  like the menu. Get Info content no longer runs under its scroll bar
+  (MLG-584).
 - **HyprFiles: Checksums plugin** — Get Info on a file gains a Checksums
   section: "Compute checksums" reads the file once per algorithm, in
   parallel, and shows MD5, SHA-1, SHA-256 and SHA-512; a click copies one.

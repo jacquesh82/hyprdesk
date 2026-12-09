@@ -4,7 +4,8 @@ use super::*;
 use iced::widget::column;
 
 impl<'a> Ui<'a> {
-    pub(super) fn inspector(self, tab: &'a Tab, full: bool) -> El<'a> {
+    pub(super) fn inspector(self, browser: &'a Browser, full: bool) -> El<'a> {
+        let tab = browser.tab();
         let slot = tab.slot();
         // En fenêtre, son titre dit déjà « Informations ».
         let mut fields = column![].spacing(11).width(Fill);
@@ -73,11 +74,14 @@ impl<'a> Ui<'a> {
             if self.app.settings.plugins.checksum && !entry.is_dir() {
                 fields = fields.push(self.checksums(tab, entry));
             }
-            fields = fields.push(self.control("Quick Look", Action::Peek(PeekAction::QuickLook)));
+            fields = fields.push(self.info_actions(browser));
         } else {
             fields = fields.push(self.caption(self.tr_label("No selection")));
         }
-        scrollable(fields).width(Fill).into()
+        // Marge à droite : le texte ne passe plus sous la barre de défilement.
+        scrollable(container(fields).padding(iced::Padding::ZERO.right(12)))
+            .width(Fill)
+            .into()
     }
 
     /// Le chemin des Informations, segment par segment (MLG-579) : un clic
@@ -97,6 +101,68 @@ impl<'a> Ui<'a> {
             );
         }
         segments.wrap().into()
+    }
+
+    /// Section Actions des Informations (MLG-584) : ce que propose le clic
+    /// droit sur l'élément, groupe par groupe, en boutons qui passent à la
+    /// ligne ; « Informations » elle-même écartée.
+    fn info_actions(self, browser: &'a Browser) -> El<'a> {
+        let d = self.design;
+        let mut section = column![self.caption(self.tr_label("Actions"))]
+            .spacing(6)
+            .width(Fill);
+        if browser.tab().slot().selected.is_empty() {
+            return section
+                .push(self.control("Quick Look", Action::Peek(PeekAction::QuickLook)))
+                .into();
+        }
+        for group in self.menu_groups(browser, Menu::Items) {
+            let mut line = row![].spacing(4);
+            let mut any = false;
+            for (label, _, action, danger) in group {
+                if matches!(action, Action::Panel(PanelAction::Properties)) {
+                    continue;
+                }
+                let label: Cow<'static, str> = match label {
+                    Cow::Borrowed(label) => Cow::Borrowed(self.tr_label(label)),
+                    owned => owned,
+                };
+                any = true;
+                line = line.push(
+                    self.button(
+                        text(label)
+                            .size(self.size() - 1.)
+                            .font(d.typography.body)
+                            .color(if danger { d.danger } else { d.ink }),
+                        Some(action),
+                        false,
+                    )
+                    .padding([4, 8])
+                    .style(move |_, status| {
+                        let over =
+                            matches!(status, button::Status::Hovered | button::Status::Pressed);
+                        button::Style {
+                            background: fill(if over {
+                                mix(d.raised, d.accent, 0.18)
+                            } else {
+                                d.raised
+                            }),
+                            text_color: d.ink,
+                            border: Border {
+                                radius: 7.0.into(),
+                                width: 1.,
+                                color: d.line,
+                            },
+                            ..Default::default()
+                        }
+                    }),
+                );
+            }
+            if any {
+                section = section.push(line.wrap().vertical_spacing(4));
+            }
+        }
+        section.into()
     }
 
     /// Un texte qui se clique comme un lien : accent, fond au survol.

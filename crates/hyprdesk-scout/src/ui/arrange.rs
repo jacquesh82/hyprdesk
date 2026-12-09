@@ -50,11 +50,7 @@ impl<'a> Ui<'a> {
                     return None;
                 }
                 let element = self
-                    .panel(
-                        self.inspector(browser.tab(), false),
-                        self.design.surface,
-                        11.,
-                    )
+                    .panel(self.inspector(browser, false), self.design.surface, 11.)
                     .width(settings.inspector_width)
                     .height(Fill)
                     .padding(13)

@@ -370,7 +370,7 @@ impl<'a> Ui<'a> {
                 "Tags"
             }
             Dialog::Properties => {
-                content = content.push(self.inspector(tab, true));
+                content = content.push(self.inspector(browser, true));
                 "Get Info"
             }
         };
