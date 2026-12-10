@@ -516,7 +516,22 @@
          };
          self
      }
-@@ -952,16 +1017,28 @@
+@@ -594,7 +659,14 @@
+                     panic!("{error:?}");
+                 }
+                 _ => {
++                    // hyprdesk : surface perdue, périmée ou chaîne d'échange
++                    // bloquée (`Timeout` à chaque dessin au réveil d'une
++                    // veille, pilote NVIDIA) : la reconfigurer au prochain
++                    // dessin, sinon chaque image attend une seconde pour
++                    // rien et le démon ne répond plus (MLG-588).
+                     tracing::error!("Error {error:?} when presenting surface.");
++                    self.cached_layer_dimensions.remove(&iced_id);
++                    ev.request_refresh(layer_shell_id, RefreshRequest::NextFrame);
+                 }
+             },
+         }
+@@ -952,16 +1024,28 @@
          }
  
          if !self.messages.is_empty() {

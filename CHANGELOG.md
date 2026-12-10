@@ -192,6 +192,12 @@ and this project adheres to
 
 ### Fixed
 
+- **Desktop and HyprTerm frozen after waking from sleep** — after a suspend
+  (NVIDIA driver), every frame of every surface waited one second before
+  failing with a presentation timeout, forever: the launcher (Super+R) and
+  the terminal shortcut did nothing, HyprTerm windows froze. The surface is
+  now reconfigured after a failed presentation, as the lock screen already
+  was (MLG-588).
 - **HyprFiles: a disabled plugin leaves the command palette** — with
   Compression off, Ctrl+P no longer offers Compress… and Extract here, which
   did nothing anymore (MLG-587).

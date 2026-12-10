@@ -1,0 +1,19 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -994,8 +994,15 @@
+                                     // This is an unrecoverable error.
+                                     panic!("{error:?}");
+                                 }
++                                // hyprdesk : `Timeout` aussi (MLG-588). Au
++                                // réveil d'une veille (pilote NVIDIA), la
++                                // chaîne d'échange ne rend plus d'image :
++                                // chaque dessin attendait une seconde pour
++                                // rien, toutes les fenêtres du processus
++                                // figées. La reconfigurer en crée une neuve.
+                                 compositor::SurfaceError::Outdated
+-                                | compositor::SurfaceError::Lost => {
++                                | compositor::SurfaceError::Lost
++                                | compositor::SurfaceError::Timeout => {
+                                     present_span.finish();
+ 
+                                     // Reconfigure surface and try redrawing

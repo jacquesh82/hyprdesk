@@ -44,6 +44,15 @@ Ajout : `parent_handle` et `modal` dans `IcedXdgWindowSettings`, transmis à
 layershellev (parent xdg-foreign, modalité xdg-dialog : dialogues du portail
 rattachés à l'application, MLG-434).
 
+Correction : surface reconfigurée après un échec de présentation
+(`src/multi_window.rs`, MLG-588), comme l'écran de verrouillage
+(vendor/iced_sessionlock, MLG-175). L'original se contentait de journaliser
+`Lost`, `Outdated`, `Timeout` ou `Other`. Au réveil d'une mise en veille
+(pilote NVIDIA), chaque dessin de chaque surface attendait alors une seconde
+avant d'échouer en `Timeout`, pour toujours : le démon ne traitait plus rien,
+lanceur et raccourcis muets. La taille mémorisée est désormais oubliée et un
+nouveau dessin demandé : la surface est reconfigurée au dessin suivant.
+
 ## Origine
 
 - Archive de départ : `iced_layershell-0.19.1.crate`, https://static.crates.io/crates/iced_layershell/iced_layershell-0.19.1.crate

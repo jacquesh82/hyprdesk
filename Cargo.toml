@@ -181,6 +181,9 @@ iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
 # Écran de verrouillage noir au réveil : la surface n'était jamais
 # reconfigurée après un échec de présentation (MLG-175).
 iced_sessionlock = { path = "vendor/iced_sessionlock" }
+# HyprTerm, HyprFiles… figés au réveil d'une veille : `Timeout` de
+# présentation jamais suivi d'une nouvelle configuration (MLG-588).
+iced_winit = { path = "vendor/iced_winit" }
 # Verrou refusé par le compositeur (`finished`) : sortir au lieu d'attendre
 # pour toujours en gardant le verrou d'instance (session jamais reverrouillée).
 sessionlockev = { path = "vendor/sessionlockev" }
