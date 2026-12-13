@@ -37,6 +37,9 @@ impl App {
                 return Task::none();
             }
             PeekAction::Zoom(_)
+            | PeekAction::PanStart
+            | PeekAction::PanMove(_)
+            | PeekAction::PanEnd
             | PeekAction::Rotate
             | PeekAction::Fullscreen
             | PeekAction::LookStep(_)

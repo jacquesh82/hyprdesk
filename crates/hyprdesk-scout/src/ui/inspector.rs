@@ -689,7 +689,7 @@ impl<'a> Ui<'a> {
             .rotation(rotation)
             .content_fit(ContentFit::Contain);
         if zoom > 1. {
-            scrollable(
+            let scroller = scrollable(
                 container(
                     image
                         .width((dimensions.0 as f32 * zoom).min(4800.))
@@ -701,9 +701,27 @@ impl<'a> Ui<'a> {
                 vertical: scrollable::Scrollbar::new(),
                 horizontal: scrollable::Scrollbar::new(),
             })
+            .id(crate::app::look_scroll_id(self.id))
             .width(Fill)
-            .height(Fill)
-            .into()
+            .height(Fill);
+            // Agrandie, l'image se déplace au glissé (MLG-605) ; les barres
+            // de défilement gardent leurs appuis.
+            let dragging = self
+                .app
+                .looks
+                .get(&self.id)
+                .is_some_and(|l| l.pan.is_some());
+            iced::widget::mouse_area(scroller)
+                .on_press(self.act(Action::Peek(PeekAction::PanStart)))
+                .on_release(self.act(Action::Peek(PeekAction::PanEnd)))
+                .on_exit(self.act(Action::Peek(PeekAction::PanEnd)))
+                .on_move(move |point| self.act(Action::Peek(PeekAction::PanMove(point))))
+                .interaction(if dragging {
+                    iced::mouse::Interaction::Grabbing
+                } else {
+                    iced::mouse::Interaction::Grab
+                })
+                .into()
         } else {
             container(image.width(Fill).height(Fill))
                 .center(Fill)

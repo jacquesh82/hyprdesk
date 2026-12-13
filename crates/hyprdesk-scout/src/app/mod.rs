@@ -2951,6 +2951,8 @@ impl App {
                 zoom: 1.,
                 turns: 0,
                 full: false,
+                cursor: iced::Point::ORIGIN,
+                pan: None,
             },
         );
         browser.quicklook = Some(look);
@@ -2984,6 +2986,21 @@ impl App {
                 }
             }
             Action::Peek(PeekAction::Rotate) => look.turns = (look.turns + 1) % 4,
+            Action::Peek(PeekAction::PanStart) => look.pan = Some(look.cursor),
+            Action::Peek(PeekAction::PanEnd) => look.pan = None,
+            Action::Peek(PeekAction::PanMove(point)) => {
+                look.cursor = point;
+                if let Some(from) = look.pan.replace(point) {
+                    // L'image suit la main : défiler à l'opposé du geste.
+                    return operation::scroll_by(
+                        look_scroll_id(id),
+                        AbsoluteOffset {
+                            x: from.x - point.x,
+                            y: from.y - point.y,
+                        },
+                    );
+                }
+            }
             Action::Peek(PeekAction::Fullscreen) => {
                 look.full = !look.full;
                 return window::set_mode(
@@ -3577,6 +3594,11 @@ pub fn scroll_id(tab: u64, slot: usize, generation: u64) -> String {
 
 pub fn column_scroll_id(tab: u64) -> String {
     format!("scout-columns-{tab}")
+}
+
+/// La zone défilante de l'image agrandie d'un Coup d'œil (MLG-605).
+pub fn look_scroll_id(look: window::Id) -> String {
+    format!("scout-look-{look:?}")
 }
 
 pub fn film_id(tab: u64) -> String {

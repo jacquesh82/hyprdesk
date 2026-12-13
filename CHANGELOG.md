@@ -10,6 +10,9 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles Quick Look: drag a zoomed picture** — once zoomed in, the
+  picture follows the pointer when dragged (open then closed hand cursor);
+  the scroll bars still work (MLG-605).
 - **HyprFiles Terminal plugin** — *Open in terminal* becomes a plugin
   (Plugins panel): on the background menu and now on a folder's menu, with
   the terminal of your choice: like the desktop (HyprTerm by default),

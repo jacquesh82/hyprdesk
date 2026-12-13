@@ -528,6 +528,10 @@ pub struct Look {
     pub zoom: f32,
     pub turns: u8,
     pub full: bool,
+    /// Glisser l'image agrandie (MLG-605) : dernière position du pointeur
+    /// sur l'image, et celle d'où le glissé repart s'il est en cours.
+    pub cursor: iced::Point,
+    pub pan: Option<iced::Point>,
 }
 
 /// Fenêtre d'archive (MLG-592) : le contenu d'une archive, ce qu'on en
@@ -907,6 +911,11 @@ pub enum PeekAction {
     OpenArchive(PathBuf),
     QuickLook,
     Zoom(f32),
+    /// Déplacer l'image agrandie au glissé (MLG-605) : appui, mouvement du
+    /// pointeur (position sur l'image), relâchement ou sortie.
+    PanStart,
+    PanMove(iced::Point),
+    PanEnd,
     /// Recalcule l'occupation du dossier choisi.
     RefreshOccupancy,
     /// Calcule les sommes de contrôle du fichier choisi (MLG-582).
