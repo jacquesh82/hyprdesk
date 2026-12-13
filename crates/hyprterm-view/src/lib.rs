@@ -86,6 +86,9 @@ pub struct Context {
     pub position: Point,
     /// Lien sous le clic (OSC 8 ou adresse reconnue).
     pub link: Option<String>,
+    /// Chemins possibles sous le clic, du plus long recollé au plus court
+    /// (MLG-598) ; l'application garde celui qui existe.
+    pub paths: Vec<String>,
     /// Texte sélectionné.
     pub selection: Option<String>,
 }
@@ -106,6 +109,7 @@ pub struct TerminalView<'a, Message> {
     on_scroll: Option<Callback<'a, i32, Message>>,
     on_open: Option<Callback<'a, String, Message>>,
     on_word: Option<Callback<'a, String, Message>>,
+    on_path: Option<Callback<'a, Vec<String>, Message>>,
     /// Texte fantôme à montrer après le curseur.
     ghost: Option<&'a str>,
 }
@@ -125,6 +129,7 @@ impl<'a, Message> TerminalView<'a, Message> {
             on_scroll: None,
             on_open: None,
             on_word: None,
+            on_path: None,
             ghost: None,
         }
     }
@@ -186,6 +191,13 @@ impl<'a, Message> TerminalView<'a, Message> {
     /// Ouverture d'un lien (Ctrl + clic).
     pub fn on_open(mut self, f: impl Fn(String) -> Message + 'a) -> Self {
         self.on_open = Some(Box::new(f));
+        self
+    }
+
+    /// Ctrl + clic sur un chemin (MLG-598) : ses formes possibles, de la
+    /// plus longue recollée à travers les fins de ligne au mot seul.
+    pub fn on_path(mut self, f: impl Fn(Vec<String>) -> Message + 'a) -> Self {
+        self.on_path = Some(Box::new(f));
         self
     }
 

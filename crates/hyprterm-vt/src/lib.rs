@@ -28,6 +28,7 @@ pub mod linebuf;
 pub mod links;
 pub mod mouse;
 pub mod parser;
+pub mod paths;
 mod resize;
 pub mod screen;
 pub mod selection;

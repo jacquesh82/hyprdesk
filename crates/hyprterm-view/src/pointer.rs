@@ -136,6 +136,16 @@ impl<'a, Message> TerminalView<'a, Message> {
                         }
                         if state.modifiers.control()
                             && !state.modifiers.alt()
+                            && let Some(f) = &self.on_path
+                        {
+                            let paths = hyprterm_vt::paths::path_candidates(s, abs, cell.0);
+                            if !paths.is_empty() {
+                                shell.publish(f(paths));
+                                return true;
+                            }
+                        }
+                        if state.modifiers.control()
+                            && !state.modifiers.alt()
                             && !state.modifiers.shift()
                             && let Some(f) = &self.on_word
                             && let Some(word) = hyprterm_vt::words::word_at(s, abs, cell.0)
@@ -186,6 +196,7 @@ impl<'a, Message> TerminalView<'a, Message> {
                         shell.publish(f(crate::Context {
                             position: pos,
                             link: hyprterm_vt::links::link_at(s, abs, cell.0),
+                            paths: hyprterm_vt::paths::path_candidates(s, abs, cell.0),
                             selection,
                         }));
                         true
@@ -314,6 +325,8 @@ impl<'a, Message> TerminalView<'a, Message> {
         let (x, y) = self.cell_at(bounds, m, pos);
         let abs = self.screen.absolute_line_of_visible(y);
         hyprterm_vt::links::link_at(self.screen, abs, x).is_some()
+            || (self.on_path.is_some()
+                && !hyprterm_vt::paths::path_candidates(self.screen, abs, x).is_empty())
             || (self.on_word.is_some()
                 && !self.reporting(state)
                 && hyprterm_vt::words::word_at(self.screen, abs, x).is_some())

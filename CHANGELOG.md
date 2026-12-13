@@ -225,6 +225,14 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprTerm: file paths open in HyprFiles** — Ctrl + click on a path in the
+  output shows it in HyprFiles: a folder opens, a file is selected in its
+  folder. A path broken across lines, by the terminal or by the program
+  re-indenting its next line (Markdown lists), is put back together; a
+  relative path resolves from the shell's folder, and a `:line:column`
+  suffix is dropped. The pointer turns into a hand over it with Ctrl held,
+  and the right-click menu offers *Show in HyprFiles* and *Copy path*.
+  Before, only web addresses and OSC 8 links reacted (MLG-598).
 - **Images that appeared only when the pointer moved** — in the Open dialog,
   the preview of a selected image waited for the pointer to leave the row.
   The GPU renderer loads images in the background and then asks for a

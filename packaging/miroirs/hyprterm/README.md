@@ -49,7 +49,11 @@ HyprTerm follows the freedesktop.org conventions, like the desktop around it:
 - `--default` adds it to `xdg-terminals.list`, so `xdg-terminal-exec` and
   every *Open in terminal* start HyprTerm;
 - hyperlinks (OSC 8) open with your default app through `xdg-open`, and the
-  folder the shell announces (OSC 7) is where new tabs and panes start.
+  folder the shell announces (OSC 7) is where new tabs and panes start;
+- Ctrl + click on a file path shows it in HyprFiles (the folder opened, a
+  file selected), even when the output broke it across lines; relative paths
+  resolve from the shell's folder, a `:line:column` suffix is ignored.
+  Without HyprFiles, the default file manager opens the folder.
 
 ## Install on Linux
 

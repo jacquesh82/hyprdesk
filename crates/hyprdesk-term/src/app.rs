@@ -20,7 +20,7 @@ use iced::futures::{SinkExt, Stream};
 use iced::widget::pane_grid::{self, Axis, Pane};
 use iced::{Color, Element, Point, Size, Subscription, Task, Theme, event, stream, window};
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -118,6 +118,10 @@ pub enum Message {
     Paste(TermId),
     Pasted(TermId, Option<String>),
     OpenUrl(String),
+    /// Ctrl + clic sur un chemin (MLG-598) : ses formes possibles.
+    OpenPath(TermId, Vec<String>),
+    /// Montrer ce chemin dans HyprFiles.
+    ShowPath(PathBuf),
     DetachTab(window::Id, usize),
     MoveTabTo(window::Id, usize, window::Id),
     /// Réponse à « Fermer quand même ? ».
@@ -264,6 +268,8 @@ pub enum Menu {
     Term {
         at: Point,
         link: Option<String>,
+        /// Chemin existant sous le clic (MLG-598).
+        path: Option<PathBuf>,
         selection: Option<String>,
     },
     Tab {
@@ -991,6 +997,7 @@ impl App {
                 win.menu = Some(Menu::Term {
                     at,
                     link: None,
+                    path: None,
                     selection: None,
                 });
             }
@@ -1302,6 +1309,8 @@ impl App {
             }
             Message::Context(w, id, c) => {
                 self.popup = None;
+                let cwd = self.terms.get(&id).and_then(Term::prompt_cwd);
+                let path = resolve_path(&c.paths, cwd.as_deref());
                 if let Some(win) = self.windows.get_mut(&w) {
                     if let Some(t) = win.tab_mut()
                         && let Some(p) = t.pane_of(id)
@@ -1311,6 +1320,7 @@ impl App {
                     win.menu = Some(Menu::Term {
                         at: c.position,
                         link: c.link,
+                        path,
                         selection: c.selection,
                     });
                 }
@@ -1373,6 +1383,13 @@ impl App {
             }
             Message::Dnd(_) => {}
             Message::OpenUrl(url) => open_url(&url),
+            Message::OpenPath(id, paths) => {
+                let cwd = self.terms.get(&id).and_then(Term::prompt_cwd);
+                if let Some(path) = resolve_path(&paths, cwd.as_deref()) {
+                    show_in_files(&path);
+                }
+            }
+            Message::ShowPath(path) => show_in_files(&path),
             Message::DetachTab(w, i) => {
                 let Some(win) = self.windows.get_mut(&w) else {
                     return Task::none();
@@ -1872,6 +1889,83 @@ fn configure_colors(screen: &mut Screen, p: &Palette) {
     );
 }
 
+/// Le premier des chemins possibles qui existe (MLG-598) : `~` développé,
+/// relatif au dossier du shell, suffixe `:ligne[:colonne]` retiré si besoin.
+pub fn resolve_path(candidates: &[String], cwd: Option<&Path>) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let expand = |raw: &str| -> Option<PathBuf> {
+        let p = if raw == "~" {
+            home.clone()?
+        } else if let Some(rest) = raw.strip_prefix("~/") {
+            home.as_ref()?.join(rest)
+        } else {
+            PathBuf::from(raw)
+        };
+        if p.is_absolute() {
+            Some(p)
+        } else {
+            cwd.map(|d| d.join(p))
+        }
+    };
+    candidates.iter().find_map(|c| {
+        std::iter::once(c.as_str())
+            .chain(hyprterm_vt::paths::strip_position(c))
+            .filter_map(expand)
+            .find(|p| p.exists())
+    })
+}
+
+/// Montre `path` dans HyprFiles : un dossier ouvert, un fichier sélectionné
+/// dans le sien ; sans HyprFiles, le gestionnaire de fichiers par défaut.
+#[cfg(unix)]
+fn show_in_files(path: &Path) {
+    use std::process::{Command, Stdio};
+    let files = ["hyprfiles", "hyprdesk-scout"]
+        .into_iter()
+        .find_map(|name| {
+            std::env::var_os("PATH").and_then(|dirs| {
+                std::env::split_paths(&dirs)
+                    .map(|d| d.join(name))
+                    .find(|p| p.is_file())
+            })
+        });
+    let mut command = match files {
+        Some(bin) => {
+            let mut c = Command::new(bin);
+            if path.is_dir() {
+                c.arg("open").arg("--").arg(path);
+            } else {
+                c.arg("reveal").arg(path);
+            }
+            c
+        }
+        None => {
+            let folder = if path.is_dir() {
+                path
+            } else {
+                path.parent().unwrap_or(path)
+            };
+            let mut c = Command::new("xdg-open");
+            c.arg(folder);
+            c
+        }
+    };
+    if let Ok(mut child) = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        // Recueilli à sa fin : pas de processus zombie.
+        std::thread::spawn(move || child.wait());
+    }
+}
+
+#[cfg(windows)]
+fn show_in_files(path: &Path) {
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+}
+
 /// Ouvre un lien avec l'application par défaut, détachée.
 #[cfg(unix)]
 fn open_url(url: &str) {
@@ -1965,5 +2059,34 @@ mod dnd_tests {
             quoted_paths(&paths),
             "/home/u/notes.txt '/home/u/Mes documents/l'\\''été.pdf' "
         );
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::resolve_path;
+
+    /// Chemins sous la souris (MLG-598) : le premier qui existe, relatif au
+    /// dossier du shell, suffixe de position retiré.
+    #[test]
+    fn premier_chemin_qui_existe() {
+        let dir = std::env::temp_dir().join(format!("hyprterm-paths-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/app.rs"), b"").unwrap();
+        let c = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Le plus long recollé n'existe pas : le morceau seul.
+        let abs = dir.join("src/app.rs").display().to_string();
+        assert_eq!(
+            resolve_path(&c(&[&format!("{abs}suite"), &abs]), None),
+            Some(dir.join("src/app.rs"))
+        );
+        // Relatif, avec :ligne:colonne.
+        assert_eq!(
+            resolve_path(&c(&["src/app.rs:12:5"]), Some(&dir)),
+            Some(dir.join("src/app.rs"))
+        );
+        assert_eq!(resolve_path(&c(&["src/app.rs"]), None), None);
+        assert_eq!(resolve_path(&c(&["nulle/part"]), Some(&dir)), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -242,6 +242,7 @@ fn panes<'a>(
             .on_resize(move |g| Message::Resize(tid, g))
             .on_scroll(move |n| Message::Scroll(tid, n))
             .on_open(Message::OpenUrl)
+            .on_path(move |paths| Message::OpenPath(tid, paths))
             // La liste de complétion passe avant les raccourcis.
             .on_key(move |k, p, m| {
                 app.complete_key(tid, k, m)
@@ -540,6 +541,7 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
         Menu::Term {
             at,
             link,
+            path,
             selection,
         } => {
             let mut v = Vec::new();
@@ -553,6 +555,19 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                 Some("Ctrl+Maj+V"),
                 focused.map(Message::Paste),
             ));
+            if let Some(path) = path {
+                v.push(Item::Sep);
+                v.push(Item::Entry(
+                    "Afficher dans HyprFiles",
+                    Some("Ctrl+clic"),
+                    Some(Message::ShowPath(path.clone())),
+                ));
+                v.push(Item::Entry(
+                    "Copier le chemin",
+                    None,
+                    Some(Message::Copy(path.display().to_string())),
+                ));
+            }
             if let Some(url) = link {
                 v.push(Item::Sep);
                 v.push(Item::Entry(
