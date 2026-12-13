@@ -10,6 +10,17 @@ and this project adheres to
 
 ### Added
 
+- **HyprPerf: what is causing pressure** — clicking the health badge
+  (*Under pressure*, *Saturated*, now ending in ›), the Pressure curve or its
+  *What is causing pressure?* button opens a panel on the resource the
+  machine waits for most (memory, CPU or disk; switchable). Applications
+  (systemd scopes) and processes are ranked on it — memory counts RAM plus
+  swap, what ending them gives back — with each application's own stall
+  time. *End* stops an application through systemd (or SIGTERM to its
+  processes), and ends or kills (after confirmation) a process; Hyprland,
+  the desktop, systemd and HyprPerf itself are protected, and the session
+  scope is never ended in one click. `hyprperf --pressure` opens it
+  directly; Escape or a click outside closes it (MLG-589).
 - **HyprFiles: Compression plugin, with encryption** — Compress… and Extract
   here become the Compression plugin (on by default, in Plugins). Formats:
   .zip, .7z, .tar.gz, .tar.xz, .tar.zst, .tar.bz2 and .tar; extraction also

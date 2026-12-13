@@ -8,7 +8,11 @@ also manages **cgroups** through your systemd user manager.
 - **Performance**: processor (per core, frequency, temperature, pressure),
   memory and swap, every disk and network interface, graphics card (NVIDIA,
   AMD, Intel), with 60-second curves and the last 24 hours when the history
-  is kept.
+  is kept. When the machine stalls, the health badge or the Pressure curve
+  opens *What is causing pressure?*: applications and processes ranked on
+  the resource being waited for (memory counts RAM plus swap), each with
+  *End* or *Kill*; the session and the desktop are protected
+  (`hyprperf --pressure` opens it directly).
 - **Processes**: by application (one entry per window, with its child
   processes, *Go to window* under Hyprland), as a list or as a tree; end,
   stop, resume, change priority; details (executable, folder, age, open

@@ -242,4 +242,32 @@ const EN: &[(&str, &str)] = &[
     ("relevées", "recorded"),
     ("Proc.", "Proc."),
     ("Processus d'arrière-plan", "Background processes"),
+    ("Qui met la pression ?", "What is causing pressure?"),
+    ("Attente", "Waiting for"),
+    ("du temps sur 10 s", "of the time over 10 s"),
+    ("tout bloqué", "everything stalled"),
+    (
+        "Classés sur la mémoire vive et l'échange : ce que rend un arrêt.",
+        "Ranked by RAM plus swap: what ending them gives back.",
+    ),
+    (
+        "Classés sur le processeur (% d'un cœur).",
+        "Ranked by CPU (% of one core).",
+    ),
+    (
+        "Classés sur les lectures et écritures disque.",
+        "Ranked by disk reads and writes.",
+    ),
+    ("Relevé en cours…", "Measuring…"),
+    (
+        "Rien ne pèse sur cette ressource.",
+        "Nothing weighs on this resource.",
+    ),
+    ("dont en échange", "of which swapped"),
+    ("attend", "waits"),
+    ("tient la session", "holds the session"),
+    ("protégé", "protected"),
+    ("système", "system"),
+    ("par processus", "per process"),
+    ("proc.", "proc."),
 ];

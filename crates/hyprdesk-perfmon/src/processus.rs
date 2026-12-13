@@ -20,6 +20,8 @@ pub struct Proc {
     pub cpu: f32,
     /// Mémoire résidente (octets).
     pub mem: u64,
+    /// Mémoire partie dans l'échange (octets, `VmSwap`).
+    pub swap: u64,
     /// % du GPU (NVIDIA), s'il est connu.
     pub gpu: Option<f32>,
     /// Mémoire vidéo (Mio), si elle est connue.
@@ -190,6 +192,10 @@ pub fn sample(s: &mut Sampler, gpu: bool) -> Vec<Proc> {
             .and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
             .unwrap_or(0)
             * page;
+        let swap = std::fs::read_to_string(p.join("status"))
+            .ok()
+            .and_then(|s| vm_swap(&s))
+            .unwrap_or(0);
         let io = std::fs::read_to_string(p.join("io"))
             .ok()
             .map(|s| {
@@ -220,6 +226,7 @@ pub fn sample(s: &mut Sampler, gpu: bool) -> Vec<Proc> {
             name,
             cpu,
             mem,
+            swap,
             gpu: g,
             vram: v,
             io: io_rate,
@@ -235,6 +242,13 @@ pub fn sample(s: &mut Sampler, gpu: bool) -> Vec<Proc> {
     s.prev = next;
     s.at = Some(now);
     out
+}
+
+/// `VmSwap` de `/proc/<pid>/status`, en octets.
+pub fn vm_swap(status: &str) -> Option<u64> {
+    let v = status.lines().find_map(|l| l.strip_prefix("VmSwap:"))?;
+    let kio: u64 = v.split_whitespace().next()?.parse().ok()?;
+    Some(kio * 1024)
 }
 
 /// Trie sur le critère (`sort_key`), le plus gourmand d'abord.
@@ -324,6 +338,15 @@ pub fn cmdline(pid: i32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn echange_lu() {
+        assert_eq!(
+            vm_swap("Name:\tchromium\nVmRSS:\t  1000 kB\nVmSwap:\t  2048 kB\n"),
+            Some(2 << 20)
+        );
+        assert_eq!(vm_swap("Name:\tkthreadd\n"), None);
+    }
 
     #[test]
     fn releves_lus() {

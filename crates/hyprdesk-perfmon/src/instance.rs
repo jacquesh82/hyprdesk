@@ -35,9 +35,10 @@ fn dossier() -> Option<PathBuf> {
 
 fn encoder(d: &Demande) -> String {
     format!(
-        "tab={};sort={}\n",
+        "tab={};sort={};pressure={}\n",
         d.onglet.map(Onglet::id).unwrap_or_default(),
-        d.tri.map(Tri::id).unwrap_or_default()
+        d.tri.map(Tri::id).unwrap_or_default(),
+        u8::from(d.pression)
     )
 }
 
@@ -47,6 +48,7 @@ fn decoder(ligne: &str) -> Demande {
         match champ.split_once('=') {
             Some(("tab", v)) => d.onglet = Onglet::lire(v),
             Some(("sort", v)) => d.tri = Tri::lire(v),
+            Some(("pressure", v)) => d.pression = v == "1",
             _ => {}
         }
     }
@@ -185,8 +187,10 @@ mod tests {
         let d = Demande {
             onglet: Some(Onglet::Groupes),
             tri: Some(Tri::Memoire),
+            pression: true,
         };
         let e = decoder(&encoder(&d));
+        assert!(e.pression);
         assert_eq!(e.onglet, Some(Onglet::Groupes));
         assert_eq!(e.tri, Some(Tri::Memoire));
         assert!(decoder("x").onglet.is_none());

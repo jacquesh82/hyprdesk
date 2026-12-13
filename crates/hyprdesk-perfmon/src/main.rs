@@ -12,6 +12,7 @@ const AIDE: &str = "\
 hyprdesk-perfmon (HyprPerf) — moniteur système : performances, processus, groupes (cgroups)
 
 Usage : hyprdesk-perfmon [--tab performances|processus|groupes|regles] [--sort cpu|ram|disk|gpu]
+                         [--pressure]
         hyprdesk-perfmon snapshot   la machine et ce qui y tourne (texte, pour LYRA)
         hyprdesk-perfmon propose    groupes proposés par LYRA, vérifiés, sans rien créer
         hyprdesk-perfmon run <groupe> -- <commande>…
@@ -20,6 +21,9 @@ Usage : hyprdesk-perfmon [--tab performances|processus|groupes|regles] [--sort c
 
   --tab   onglet ouvert au départ (performances par défaut)
   --sort  tri de la liste des processus (cpu par défaut)
+  --pressure
+          ouvre « Qui met la pression ? » : applications et processus qui pèsent
+          sur la ressource attendue, à terminer
 ";
 
 fn lire_demande(args: &[String]) -> Result<Option<Demande>, String> {
@@ -50,6 +54,7 @@ fn lire_demande(args: &[String]) -> Result<Option<Demande>, String> {
                 let v = valeur()?;
                 d.tri = Some(Tri::lire(&v).ok_or_else(|| format!("tri inconnu : {v}"))?);
             }
+            "--pressure" | "--pression" => d.pression = true,
             _ => return Err(format!("option inconnue : {a}")),
         }
     }

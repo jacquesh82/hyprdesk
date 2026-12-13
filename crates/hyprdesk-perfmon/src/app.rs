@@ -7,9 +7,11 @@ use std::time::Duration;
 use hyprdesk_perfmon::applications::{self, Detail, Fenetre};
 use hyprdesk_perfmon::cgroup::{self, Noeud, Prereglage, Propriete};
 use hyprdesk_perfmon::conseil::{self, Reponse};
+use hyprdesk_perfmon::coupables::{self, Groupe};
 use hyprdesk_perfmon::format;
 use hyprdesk_perfmon::historique::Anneau;
 use hyprdesk_perfmon::processus::{self, Proc, Signal};
+use hyprdesk_perfmon::psi::Ressource;
 use hyprdesk_perfmon::regles::Config;
 use hyprdesk_perfmon::systeme::{self, Releve};
 use hyprdesk_theme_client::{Palette, ThemeClient};
@@ -262,6 +264,7 @@ pub struct Lot {
     noeuds: Option<Vec<Noeud>>,
     fenetres: Option<Vec<Fenetre>>,
     jour: Option<Jour>,
+    groupes: Option<Vec<Groupe>>,
 }
 
 #[derive(Default)]
@@ -317,6 +320,17 @@ pub enum Message {
     RegleGroupe(String),
     AjouterRegle,
     RetirerRegle(usize),
+    /// « Qui met la pression ? » (MLG-589) : ouvert sur la ressource la
+    /// plus attendue, puis sur celle choisie ; `None` le ferme.
+    OuvrirCoupables,
+    Coupables(Option<Ressource>),
+    /// Terminer une application : son unité par systemd si elle est à la
+    /// personne, sinon SIGTERM à ses processus.
+    TerminerGroupe {
+        unite: String,
+        reglable: bool,
+        pids: Vec<i32>,
+    },
 }
 
 pub struct App {
@@ -354,6 +368,10 @@ pub struct App {
     /// Règle en cours d'écriture : programme, groupe.
     pub regle_programme: String,
     pub regle_groupe: Option<String>,
+    /// Panneau « Qui met la pression ? » ouvert, sur cette ressource.
+    pub coupables: Option<Ressource>,
+    /// Applications qui pèsent le plus (relevées tant que le panneau est ouvert).
+    pub groupes_pression: Vec<Groupe>,
     echantillons: Arc<Mutex<Echantillons>>,
     en_cours: bool,
 }
@@ -363,6 +381,8 @@ pub struct App {
 pub struct Demande {
     pub onglet: Option<Onglet>,
     pub tri: Option<Tri>,
+    /// Ouvrir « Qui met la pression ? » (`--pressure`).
+    pub pression: bool,
 }
 
 impl App {
@@ -403,10 +423,17 @@ impl App {
             config: Config::lire(),
             regle_programme: String::new(),
             regle_groupe: None,
+            coupables: None,
+            groupes_pression: Vec::new(),
             echantillons: Arc::default(),
             en_cours: false,
         };
-        (app, Task::done(Message::Tick))
+        let debut = if d.pression {
+            Message::OuvrirCoupables
+        } else {
+            Message::Tick
+        };
+        (app, Task::done(debut))
     }
 
     pub fn title(&self) -> String {
@@ -422,11 +449,22 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
+        let mut s = vec![
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             Subscription::run(palette),
             Subscription::run(crate::instance::demandes),
-        ])
+        ];
+        if self.coupables.is_some() {
+            // Échap ferme « Qui met la pression ? ».
+            s.push(iced::event::listen_with(|e, _, _| match e {
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                    ..
+                }) => Some(Message::Coupables(None)),
+                _ => None,
+            }));
+        }
+        Subscription::batch(s)
     }
 
     /// Le relevé : système toujours (barre de santé), processus et groupes
@@ -447,6 +485,7 @@ impl App {
             self.jour_lu = Some(std::time::Instant::now());
         }
         let gpu_par_processus = onglet == Onglet::Processus && self.tri == Tri::Gpu;
+        let coupables = self.coupables.is_some();
         let racine = if self.systeme_entier {
             String::new()
         } else {
@@ -457,8 +496,11 @@ impl App {
                 tokio::task::spawn_blocking(move || {
                     let mut e = e.lock().unwrap_or_else(|p| p.into_inner());
                     let releve = e.systeme.relever(onglet == Onglet::Performances);
-                    let procs = (onglet == Onglet::Processus)
+                    let procs = (onglet == Onglet::Processus || coupables)
                         .then(|| processus::sample(&mut e.processus, gpu_par_processus));
+                    let groupes = coupables
+                        .then(|| procs.as_deref().map(coupables::groupes))
+                        .flatten();
                     let noeuds = matches!(onglet, Onglet::Groupes | Onglet::Regles)
                         .then(|| cgroup::arbre(&mut e.cgroups, &racine));
                     let fenetres = (onglet == Onglet::Processus).then(applications::fenetres);
@@ -469,6 +511,7 @@ impl App {
                         noeuds,
                         fenetres,
                         jour,
+                        groupes,
                     }
                 })
                 .await
@@ -507,6 +550,9 @@ impl App {
                 if let Some(j) = lot.jour {
                     self.jour = Some(j);
                 }
+                if let Some(g) = lot.groupes {
+                    self.groupes_pression = g;
+                }
             }
             Message::Palette(p) => self.design = Design::new(Some(&p)),
             Message::Onglet(o) => {
@@ -539,9 +585,14 @@ impl App {
                     self.descendant = true;
                     self.trier();
                 }
+                let mut taches = Vec::new();
                 if let Some(o) = d.onglet {
-                    return self.update(Message::Onglet(o));
+                    taches.push(self.update(Message::Onglet(o)));
                 }
+                if d.pression {
+                    taches.push(self.update(Message::OuvrirCoupables));
+                }
+                return Task::batch(taches);
             }
             Message::AllerFenetre(a) => {
                 if let Err(e) = applications::aller_a(&a) {
@@ -708,6 +759,34 @@ impl App {
                     c.regles.remove(i);
                     return self.update(Message::Reglages(Box::new(c)));
                 }
+            }
+            Message::OuvrirCoupables => {
+                let r = self
+                    .releve
+                    .as_ref()
+                    .map_or(Ressource::Memoire, |r| r.pression.dominante());
+                return self.update(Message::Coupables(Some(r)));
+            }
+            Message::Coupables(r) => {
+                let ouverture = self.coupables.is_none() && r.is_some();
+                self.coupables = r;
+                self.kill = None;
+                if r.is_none() {
+                    self.groupes_pression.clear();
+                } else if ouverture {
+                    self.message = None;
+                    return self.relever();
+                }
+            }
+            Message::TerminerGroupe {
+                unite,
+                reglable,
+                pids,
+            } => {
+                if reglable {
+                    return geste(move || cgroup::arreter(&unite));
+                }
+                return self.update(Message::TerminerApp(pids));
             }
             Message::Resultat(r) => {
                 self.config = Config::lire();

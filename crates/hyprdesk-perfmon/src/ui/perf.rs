@@ -2,8 +2,9 @@
 
 use hyprdesk_perfmon::format::{debit, duree, octets};
 use hyprdesk_perfmon::historique::Anneau;
-use iced::widget::{Space, button, canvas, column, container, row, scrollable, text};
-use iced::{Alignment, Color, Element, Fill, Length};
+use hyprdesk_perfmon::psi::Sante;
+use iced::widget::{Space, button, canvas, column, container, mouse_area, row, scrollable, text};
+use iced::{Alignment, Color, Element, Fill, Length, mouse};
 
 use super::courbe::Courbe;
 use super::mesure;
@@ -102,7 +103,7 @@ pub fn vue(app: &App) -> Element<'_, Message> {
     };
     row![
         scrollable(gauche).height(Fill),
-        container(scrollable(detail).height(Fill))
+        container(scrollable(detail).height(Fill).spacing(10))
             .padding(16)
             .width(Fill)
             .height(Fill)
@@ -155,19 +156,37 @@ fn pression(app: &App) -> Element<'_, Message> {
         r.and_then(|r| [r.pression.cpu, r.pression.memoire, r.pression.io][i])
             .map_or("—".into(), |p| format!("{:.1} %", p.some))
     };
+    // Sous tension, le bouton prend l'accent (MLG-589).
+    let tendu = r.is_some_and(|r| r.pression.sante() != Sante::Fluide);
     column![
-        text(t("Pression")).size(16),
-        canvas(Courbe {
-            series: vec![
-                (&h.psi[0], d.accent),
-                (&h.psi[1], d.succes),
-                (&h.psi[2], d.alerte)
-            ],
-            echelle: Some(25.0),
-            grille: d.trait_,
-        })
-        .width(Fill)
-        .height(80),
+        row![
+            text(t("Pression")).size(16),
+            Space::new().width(Fill),
+            button(text(t("Qui met la pression ?")).size(12))
+                .padding([4, 10])
+                .style(if tendu {
+                    button::primary
+                } else {
+                    button::secondary
+                })
+                .on_press(Message::OuvrirCoupables),
+        ]
+        .align_y(Alignment::Center),
+        mouse_area(
+            canvas(Courbe {
+                series: vec![
+                    (&h.psi[0], d.accent),
+                    (&h.psi[1], d.succes),
+                    (&h.psi[2], d.alerte)
+                ],
+                echelle: Some(25.0),
+                grille: d.trait_,
+            })
+            .width(Fill)
+            .height(80)
+        )
+        .interaction(mouse::Interaction::Pointer)
+        .on_press(Message::OuvrirCoupables),
         grille_mesures(vec![
             mesure(app, t("Attente processeur"), v(0)),
             mesure(app, t("Attente mémoire"), v(1)),

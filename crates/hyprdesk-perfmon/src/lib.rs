@@ -9,6 +9,7 @@
 //! - [`capteurs`] : températures (hwmon) et carte NVIDIA (`nvidia-smi`) ;
 //! - [`processus`] : le gestionnaire de tâches (liste, tri, signaux, priorité) ;
 //! - [`cgroup`] : arbre des cgroups, plafonds systemd, gel, groupes préréglés ;
+//! - [`coupables`] : qui met la pression (processus et applications à terminer) ;
 //! - [`conseil`] : groupes proposés par LYRA d'après la machine et son usage ;
 //! - [`historique`] : anneaux de valeurs pour les courbes.
 //!
@@ -18,6 +19,7 @@ pub mod applications;
 pub mod capteurs;
 pub mod cgroup;
 pub mod conseil;
+pub mod coupables;
 pub mod format;
 pub mod historique;
 pub mod journal;

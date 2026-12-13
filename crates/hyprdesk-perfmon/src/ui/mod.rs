@@ -1,5 +1,6 @@
 //! Vues de HyprPerf : en-tête (onglets, santé), puis l'onglet choisi.
 
+mod coupables;
 pub mod courbe;
 mod groupes;
 mod perf;
@@ -8,8 +9,10 @@ mod regles;
 pub mod style;
 
 use hyprdesk_perfmon::psi::Sante;
-use iced::widget::{Space, button, column, container, row, text};
-use iced::{Alignment, Element, Fill, Length};
+use iced::widget::{
+    Space, button, center, column, container, mouse_area, opaque, row, stack, text,
+};
+use iced::{Alignment, Color, Element, Fill, Length, mouse};
 
 use crate::app::{App, Message, Onglet};
 use crate::langue::t;
@@ -32,10 +35,21 @@ pub fn vue(app: &App) -> Element<'_, Message> {
                 Sante::SousTension => (d.alerte, t("Sous tension")),
                 Sante::Sature => (d.danger, t("Saturé")),
             };
-            container(text(l).size(13))
-                .padding([4, 12])
-                .style(d.pastille(c))
-                .into()
+            // Sous tension, la flèche dit qu'un clic montre qui en est la
+            // cause (MLG-589).
+            let l = if s == Sante::Fluide {
+                l.to_string()
+            } else {
+                format!("{l}  ›")
+            };
+            mouse_area(
+                container(text(l).size(13))
+                    .padding([4, 12])
+                    .style(d.pastille(c)),
+            )
+            .interaction(mouse::Interaction::Pointer)
+            .on_press(Message::OuvrirCoupables)
+            .into()
         }
         None => Space::new().into(),
     };
@@ -55,7 +69,7 @@ pub fn vue(app: &App) -> Element<'_, Message> {
         Onglet::Groupes => groupes::vue(app),
         Onglet::Regles => regles::vue(app),
     };
-    container(column![entete, corps].spacing(12))
+    let fenetre = container(column![entete, corps].spacing(12))
         .padding(14)
         .width(Fill)
         .height(Fill)
@@ -65,8 +79,28 @@ pub fn vue(app: &App) -> Element<'_, Message> {
                 background: Some(f.into()),
                 ..Default::default()
             }
-        })
-        .into()
+        });
+    let Some(r) = app.coupables else {
+        return fenetre.into();
+    };
+    // Panneau par-dessus, sur un voile : un clic hors du panneau le ferme.
+    let voile =
+        mouse_area(
+            container(Space::new())
+                .width(Fill)
+                .height(Fill)
+                .style(|_| container::Style {
+                    background: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.45).into()),
+                    ..Default::default()
+                }),
+        )
+        .on_press(Message::Coupables(None));
+    stack![
+        fenetre,
+        opaque(voile),
+        center(opaque(coupables::panneau(app, r))).padding(40),
+    ]
+    .into()
 }
 
 /// Libellé discret au-dessus d'une valeur.

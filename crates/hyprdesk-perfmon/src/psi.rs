@@ -55,6 +55,23 @@ impl Pression {
         }
     }
 
+    /// La ressource qui attend le plus (« some » sur 10 s) ; la mémoire
+    /// d'abord à égalité, et dès que tout le monde l'attend (« full »).
+    pub fn dominante(&self) -> Ressource {
+        let some = |p: Option<Psi>| p.map_or(0.0, |p| p.some);
+        if self.memoire.and_then(|m| m.full).unwrap_or(0.0) >= 1.0 {
+            return Ressource::Memoire;
+        }
+        let (m, c, d) = (some(self.memoire), some(self.cpu), some(self.io));
+        if m >= c && m >= d {
+            Ressource::Memoire
+        } else if c >= d {
+            Ressource::Processeur
+        } else {
+            Ressource::Disque
+        }
+    }
+
     /// État de santé : la pire attente « some » sur 10 s.
     pub fn sante(&self) -> Sante {
         let pire = [self.cpu, self.memoire, self.io]
@@ -70,6 +87,28 @@ impl Pression {
             Sante::SousTension
         } else {
             Sante::Fluide
+        }
+    }
+}
+
+/// Ressource dont on attend (PSI).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ressource {
+    Memoire,
+    Processeur,
+    Disque,
+}
+
+impl Ressource {
+    pub const TOUTES: [Ressource; 3] =
+        [Ressource::Memoire, Ressource::Processeur, Ressource::Disque];
+
+    /// Fichier de pression d'un cgroup.
+    pub fn fichier(self) -> &'static str {
+        match self {
+            Ressource::Memoire => "memory.pressure",
+            Ressource::Processeur => "cpu.pressure",
+            Ressource::Disque => "io.pressure",
         }
     }
 }
@@ -114,5 +153,18 @@ mod tests {
             full: Some(12.0),
         });
         assert_eq!(p.sante(), Sante::Sature);
+    }
+
+    #[test]
+    fn dominante() {
+        let psi = |some, full| Some(Psi { some, full });
+        let mut p = Pression::default();
+        assert_eq!(p.dominante(), Ressource::Memoire);
+        p.cpu = psi(15.0, None);
+        p.io = psi(20.0, Some(5.0));
+        assert_eq!(p.dominante(), Ressource::Disque);
+        // Toute la machine attend la mémoire : elle passe devant.
+        p.memoire = psi(8.0, Some(2.0));
+        assert_eq!(p.dominante(), Ressource::Memoire);
     }
 }
