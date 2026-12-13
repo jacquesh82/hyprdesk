@@ -28,6 +28,47 @@ mod source;
 #[cfg(target_os = "linux")]
 mod target;
 
+/// Trace des glissés, pour comprendre ce qu'une application offre ou prend
+/// (MLG-599) : une ligne par étape dans `$XDG_RUNTIME_DIR/hyprdesk-dnd.log`
+/// (256 Kio au plus, recommencé au-delà). `HYPRDESK_DND_TRACE=0` la coupe.
+pub fn trace(line: &str) {
+    use std::io::Write;
+    if std::env::var_os("HYPRDESK_DND_TRACE").is_some_and(|v| v == "0") {
+        return;
+    }
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return;
+    };
+    let path = std::path::Path::new(&dir).join("hyprdesk-dnd.log");
+    let fresh = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 << 10);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(!fresh)
+        .write(true)
+        .truncate(fresh)
+        .open(&path);
+    if let Ok(mut file) = file {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let program = std::env::args()
+            .next()
+            .and_then(|a| {
+                std::path::Path::new(&a)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+            })
+            .unwrap_or_default();
+        let _ = writeln!(
+            file,
+            "{}.{:03} {program}[{}] {line}",
+            now.as_secs(),
+            now.subsec_millis(),
+            std::process::id()
+        );
+    }
+}
+
 /// Ce que l'application apprend.
 #[derive(Debug, Clone)]
 pub enum Event {

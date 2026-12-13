@@ -10,6 +10,17 @@ and this project adheres to
 
 ### Added
 
+- **Drag and drop with every kind of application** — files dragged out of
+  HyprFiles (or HyprTerm) are offered as a URI list, its KDE variant, plain
+  text (one path per line, for editors, terminals and chats) and through the
+  portal's file transfer (`application/vnd.portal.filetransfer`), so
+  Flatpak applications can read them outside their sandbox; copy, move and
+  ask are all allowed, so targets that only move (or ask, like KDE) no
+  longer refuse the drop. Drops received from other applications accept
+  KDE URI lists, Firefox links and text made of existing paths, and an
+  *ask* drop is resolved as a copy. Each step is traced in
+  `$XDG_RUNTIME_DIR/hyprdesk-dnd.log` (`HYPRDESK_DND_TRACE=0` turns it off)
+  (MLG-599).
 - **Open and Save dialogs sit over their application** — the HyprFiles
   chooser is centred over the calling window, attached to it (xdg-foreign)
   and modal (xdg-dialog) when the application asks for it. The vendored

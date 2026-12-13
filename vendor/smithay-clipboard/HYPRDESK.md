@@ -9,14 +9,19 @@ ne pouvaient donc recevoir de fichiers.
 
 - `dnd::set_dnd_hook` : un crochet par processus. Sans crochet, rien ne
   change (aucune offre acceptée).
-- Avec un crochet, une offre qui propose `text/uri-list` est acceptée à
-  l'entrée (copie ou déplacement, copie de préférence) ; `DndEvent::{Enter,
-  Motion, Leave, Drop}` portent le pointeur `wl_surface*` survolé et la
-  position. Hyprland donne le centre de la surface à l'entrée : la position
-  juste vient avec le premier mouvement.
-- Au dépôt, la liste est demandée par un tube et lue dans un fil à part (la
-  source peut être le même processus, servie par un autre fil), puis l'offre
-  est terminée (`finish`) et `DndEvent::Drop` émis avec le texte lu.
+- Avec un crochet, une offre qui propose l'un des types de `dnd::ACCEPTED`
+  (`text/uri-list`, `application/x-kde4-urilist`, `text/x-moz-url`, texte)
+  est acceptée à l'entrée, le premier de la liste choisi (copie,
+  déplacement ou « demander », copie de préférence ; MLG-599) ;
+  `DndEvent::{Enter, Motion, Leave, Drop}` portent le pointeur `wl_surface*`
+  survolé et la position, `Enter` aussi les types offerts, le type choisi et
+  les actions de la source. Hyprland donne le centre de la surface à
+  l'entrée : la position juste vient avec le premier mouvement.
+- Au dépôt, « demander » est résolu en copie (`finish` l'exige), le type
+  choisi est demandé par un tube et lu dans un fil à part (la source peut
+  être le même processus, servie par un autre fil), puis l'offre est
+  terminée (`finish`) et `DndEvent::Drop` émis avec le type, les octets lus
+  et l'action.
 
 À reporter lors d'une mise à jour (ou à proposer en amont :
 Smithay/smithay-clipboard).

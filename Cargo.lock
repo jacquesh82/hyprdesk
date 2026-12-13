@@ -1707,11 +1707,15 @@ version = "0.1.0"
 dependencies = [
  "hyprdesk-files",
  "iced",
+ "libc",
  "raw-window-handle",
  "smithay-clipboard",
+ "tempfile",
+ "tokio",
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "zbus",
 ]
 
 [[package]]
