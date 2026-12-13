@@ -14,8 +14,54 @@ impl App {
     ) -> Element<'a, Msg> {
         let d = &self.cfg.general.panorama.design;
         let (bg, fg, accent) = self.panorama_palette();
-        let mut layers: Vec<Element<'a, Msg>> =
-            vec![Space::new().width(Length::Fill).height(Length::Fill).into()];
+        // Mode Cinéma : le lecteur seul ; un appui à côté de la vidéo (ou
+        // sur le bouton du coin) rend les colonnes.
+        let cinema = self.panorama.cinema.is_some()
+            && geo.panes.len() == 1
+            && geo.panes[0].widget == "video";
+        let mut layers: Vec<Element<'a, Msg>> = if cinema {
+            let side = 40.0;
+            let restore = self
+                .icon_named("view-restore-symbolic", side * 0.5, fg)
+                .unwrap_or_else(|| text("×").size(18).color(fg).into());
+            let quit = self.panorama_feedback(
+                button(
+                    container(restore)
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill),
+                )
+                .width(side)
+                .height(side)
+                .on_press(wrap(PMsg::Cinema(false)))
+                .style(move |_, st| button::Style {
+                    background: Some(
+                        fx::alpha(
+                            if matches!(st, button::Status::Pressed) {
+                                accent
+                            } else {
+                                bg
+                            },
+                            0.6,
+                        )
+                        .into(),
+                    ),
+                    border: Border {
+                        radius: 12.0.into(),
+                        width: 1.0,
+                        color: fx::alpha(fg, 0.25),
+                    },
+                    ..Default::default()
+                }),
+            );
+            vec![
+                iced::widget::mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                    .on_press(wrap(PMsg::Cinema(false)))
+                    .into(),
+                pin(quit).x(s.w - side - 4.0).y(4.0).into(),
+            ]
+        } else {
+            vec![Space::new().width(Length::Fill).height(Length::Fill).into()]
+        };
         // Vidéo logée dans la colonne des raccourcis : le fond de la carte
         // ne doit pas passer sous la fenêtre (le trou resterait couvert).
         let lodged = geo.panes.iter().any(|q| q.bare && q.widget == "video")
@@ -489,6 +535,34 @@ impl App {
             ]
             .align_y(Alignment::Center)
         };
+        // Mode Cinéma : le lecteur à la hauteur de l'écran, au format de
+        // l'image, sans bandes noires (fenêtre affichée seulement).
+        if !audio
+            && self
+                .panorama
+                .video
+                .as_ref()
+                .is_some_and(|v| v.address.is_some())
+        {
+            let busy = self.panorama.cinema_busy;
+            head = head.push(
+                self.panorama_feedback(
+                    button(
+                        text(crate::i18n::tr(if busy {
+                            "Mesure…"
+                        } else {
+                            "Mode Cinéma"
+                        }))
+                        .size(crate::ui::tokens::ts(13.0))
+                        .color(fg),
+                    )
+                    .padding([6, 12])
+                    .on_press_maybe((!busy).then(|| wrap(PMsg::Cinema(true))))
+                    .style(pill(busy)),
+                ),
+            );
+            head = head.push(Space::new().width(6));
+        }
         if playing.is_some() {
             head = head.push(
                 self.panorama_feedback(

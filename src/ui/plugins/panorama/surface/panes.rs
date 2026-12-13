@@ -241,6 +241,24 @@ impl App {
         }
         let layout = self.panorama_layout_at(&s.key);
         let player = matches!(c.design.shortcut_profile.as_str(), "video" | "audio");
+        // Mode Cinéma : le lecteur seul, toute la hauteur au format de
+        // l'image ; la marge autour le quitte d'un appui.
+        if layout == Layout::Dashboard
+            && c.design.shortcut_profile == "video"
+            && self.panorama.video.is_some()
+            && let Some(aspect) = self.panorama.cinema
+        {
+            return Geo {
+                panes: vec![Pane {
+                    rect: crate::panorama::cinema::rect(s.w, s.h, aspect),
+                    widget: "video".to_string(),
+                    index: None,
+                    bare: true,
+                }],
+                header: target,
+                target,
+            };
+        }
         if let Some(sp) = &self.panorama.split
             && sp
                 .terminal_screen
@@ -404,15 +422,21 @@ impl App {
     /// Rectangle global où poser la fenêtre vidéo : la zone Vidéo du premier
     /// écran Panorama qui en montre une, sinon celle de l'aperçu.
     fn pip_target(&self) -> Option<(i32, i32, i32, i32)> {
+        let zone = self.panorama_video_zone()?;
+        // Cadrage de la source : seule la vidéo reste dans la zone.
+        Some(match self.panorama_current_source() {
+            Some(src) => src.framed(zone),
+            None => zone,
+        })
+    }
+
+    /// Zone Vidéo du premier écran Panorama qui en montre une (sinon celle
+    /// de l'aperçu), en coordonnées globales, sans le cadrage de la source.
+    fn panorama_video_zone(&self) -> Option<(i32, i32, i32, i32)> {
         for s in self.panorama_surfs() {
             let geo = self.panorama_geo(&s);
             let Some(p) = geo.video_pane() else { continue };
-            let zone = self.panorama_global(&s, geo.content(p))?;
-            // Cadrage de la source : seule la vidéo reste dans la zone.
-            return Some(match self.panorama_current_source() {
-                Some(src) => src.framed(zone),
-                None => zone,
-            });
+            return self.panorama_global(&s, geo.content(p));
         }
         None
     }
@@ -596,6 +620,8 @@ impl App {
                 // dans le Panorama (lecteur du profil Musique, ou cachée sous
                 // un profil sans lecteur, pastille « en cours »). Seuls
                 // « Fermer » ou une autre source l'arrêtent.
+                self.panorama.cinema = None;
+                self.panorama.cinema_busy = false;
                 let save = self.panorama_save_cfg(|c| {
                     let _ = c.design.set("shortcut_profile", &id);
                 });
@@ -1002,6 +1028,55 @@ impl App {
                 self.panorama.last_press = Some(std::time::Instant::now());
                 Task::none()
             }
+            PMsg::Cinema(on) => {
+                self.panorama.last_press = Some(std::time::Instant::now());
+                self.panorama.framing = false;
+                if !on {
+                    self.panorama.cinema = None;
+                    self.panorama.cinema_busy = false;
+                    return Task::none();
+                }
+                // Le format se lit sur l'image affichée : il faut la fenêtre.
+                let shown = self
+                    .panorama
+                    .video
+                    .as_ref()
+                    .is_some_and(|v| v.address.is_some());
+                let Some(zone) = self.panorama_video_zone().filter(|_| shown) else {
+                    return Task::none();
+                };
+                if self.panorama.cinema_busy {
+                    return Task::none();
+                }
+                self.panorama.cinema_busy = true;
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            crate::panorama::cinema::measure_zone(zone)
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    },
+                    |a| wrap(PMsg::CinemaMeasured(a)),
+                )
+            }
+            PMsg::CinemaMeasured(aspect) => {
+                // Quitté (ou vidéo fermée) pendant la mesure : rien à faire.
+                if !std::mem::take(&mut self.panorama.cinema_busy) || self.panorama.video.is_none()
+                {
+                    return Task::none();
+                }
+                // Rien de sûr (image noire, grim absent) : le format du
+                // lecteur, les colonnes s'effacent quand même.
+                let aspect = aspect.or_else(|| {
+                    tracing::info!("Panorama : Mode Cinéma : format de l'image non mesuré");
+                    self.panorama_video_zone()
+                        .map(|(_, _, w, h)| w as f32 / h.max(1) as f32)
+                });
+                self.panorama.cinema = Some(aspect.unwrap_or(16.0 / 9.0));
+                Task::none()
+            }
             PMsg::NoRelocate(off) => {
                 self.panorama.last_press = Some(std::time::Instant::now());
                 self.module_option("video", "relocate", if off { "off" } else { "" })
@@ -1138,6 +1213,8 @@ impl App {
     /// Ferme la fenêtre vidéo, s'il y en a une.
     fn panorama_close_video(&mut self) -> Task<Msg> {
         self.panorama.capture_host = None;
+        self.panorama.cinema = None;
+        self.panorama.cinema_busy = false;
         // Fenêtre pas encore apparue : fermée à son arrivée.
         if let Some(v) = self
             .panorama

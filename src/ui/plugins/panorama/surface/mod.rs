@@ -193,6 +193,11 @@ pub struct State {
     pub strays: Vec<panes::Stray>,
     /// Réglage du cadrage de la source ouverte (colonne des services).
     pub framing: bool,
+    /// Mode Cinéma du profil Vidéo : format de l'image mesuré, le lecteur
+    /// prend toute la hauteur à ce format, sans les colonnes autour.
+    pub cinema: Option<f32>,
+    /// Mesure du format en cours (bouton Mode Cinéma appuyé).
+    pub cinema_busy: bool,
     /// Connexion lue dans le navigateur, par adresse de source (`auth`) ;
     /// dernier relevé.
     pub signed: HashMap<String, Option<bool>>,
@@ -634,6 +639,10 @@ pub enum PMsg {
     VideoClose,
     /// Carte « Téléphone » de la zone vidéo montrée ou non.
     CastCard(bool),
+    /// Mode Cinéma demandé (mesure du format, puis lecteur agrandi) ou quitté.
+    Cinema(bool),
+    /// Format de l'image mesuré (`None` : rien de sûr, format du lecteur).
+    CinemaMeasured(Option<f32>),
     /// Case « Ne pas relocaliser une vidéo PiP ou plein écran ici » du
     /// lecteur : `true` = cochée (option `video.relocate = off`).
     NoRelocate(bool),
@@ -1929,6 +1938,8 @@ impl App {
             | PMsg::CapturePlaced(..)
             | PMsg::VideoClose
             | PMsg::CastCard(_)
+            | PMsg::Cinema(_)
+            | PMsg::CinemaMeasured(_)
             | PMsg::NoRelocate(_)) => self.panorama_panes_update(m),
             PMsg::PreviewAt(at) => {
                 if self.panorama.preview.is_some() && at.is_some() {

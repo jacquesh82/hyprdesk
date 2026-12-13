@@ -14,6 +14,7 @@ pub mod auth;
 pub mod autofull;
 pub mod capture;
 pub mod cast;
+pub mod cinema;
 pub mod config;
 pub mod design;
 pub mod detect;
