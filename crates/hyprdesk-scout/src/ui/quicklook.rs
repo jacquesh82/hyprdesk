@@ -13,7 +13,10 @@ impl<'a> Ui<'a> {
         let title = entry.map_or_else(|| self.tr_label("Quick Look"), |entry| entry.label.as_str());
         let image = matches!(
             tab.preview,
-            Some((_, Ok(Preview::Image { .. } | Preview::Document { .. })))
+            Some((
+                _,
+                Ok(Preview::Image { .. } | Preview::Animation { .. } | Preview::Document { .. })
+            ))
         );
         // Un document de bureautique (MLG-463) : ses premières pages rendues.
         let document = match &tab.preview {

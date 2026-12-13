@@ -50,7 +50,11 @@ impl<'a> Ui<'a> {
             let mut extra = Vec::new();
             if let Some((
                 _,
-                Ok(Preview::Image { dimensions, .. } | Preview::Document { dimensions, .. }),
+                Ok(
+                    Preview::Image { dimensions, .. }
+                    | Preview::Animation { dimensions, .. }
+                    | Preview::Document { dimensions, .. },
+                ),
             )) = &tab.preview
             {
                 extra.push(("Dimensions", format!("{} × {}", dimensions.0, dimensions.1)));
@@ -313,6 +317,11 @@ impl<'a> Ui<'a> {
             Ok(Preview::Image { handle, dimensions }) => {
                 self.picture(handle, *dimensions, zoom, turns)
             }
+            // L'image du moment ; l'abonnement d'animation redessine au
+            // rythme des images (MLG-603).
+            Ok(Preview::Animation { frames, dimensions }) => {
+                self.picture(frames.current(), *dimensions, zoom, turns)
+            }
             // Une page d'un document de bureautique (MLG-463), comme une
             // image ; la note dit les pages au-delà des premières.
             Ok(Preview::Document {
@@ -394,6 +403,11 @@ impl<'a> Ui<'a> {
                         .center(Fill)
                         .into(),
                 };
+                // Un clic sur l'image lance ou suspend la lecture (MLG-603).
+                let art: El<'a> = iced::widget::mouse_area(art)
+                    .on_press(self.act(Action::Peek(PeekAction::Play)))
+                    .interaction(iced::mouse::Interaction::Pointer)
+                    .into();
                 let playing = player.is_some_and(|p| p.playing());
                 let mut transport = row![self.control(
                     if playing { "Pause" } else { "Play" },

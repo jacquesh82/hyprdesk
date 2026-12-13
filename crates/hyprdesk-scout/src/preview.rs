@@ -19,6 +19,12 @@ pub enum Preview {
         handle: Handle,
         dimensions: (u32, u32),
     },
+    /// Un GIF, un PNG animé (APNG) ou un WebP animé : ses images, jouées en
+    /// boucle (MLG-603).
+    Animation {
+        frames: std::sync::Arc<Animation>,
+        dimensions: (u32, u32),
+    },
     Text(String),
     Markdown(Vec<iced::widget::markdown::Item>),
     Link(PathBuf),
@@ -59,6 +65,149 @@ pub enum Preview {
         truncated: bool,
         locked: bool,
     },
+}
+
+/// Les images d'une animation, chacune avec sa durée, et l'instant d'où se
+/// compte la lecture.
+#[derive(Debug)]
+pub struct Animation {
+    pub frames: Vec<(Handle, Duration)>,
+    pub total: Duration,
+    pub epoch: Instant,
+}
+
+impl Animation {
+    /// L'image à montrer maintenant.
+    pub fn current(&self) -> &Handle {
+        self.at(self.epoch.elapsed())
+    }
+
+    /// L'image à `elapsed` du début, la boucle comprise.
+    pub fn at(&self, elapsed: Duration) -> &Handle {
+        let total = self.total.as_millis().max(1);
+        let mut left = elapsed.as_millis() % total;
+        for (handle, delay) in &self.frames {
+            let delay = delay.as_millis();
+            if left < delay {
+                return handle;
+            }
+            left -= delay;
+        }
+        &self.frames[0].0
+    }
+
+    /// Le délai le plus court entre deux images : le rythme du rafraîchissement.
+    pub fn tick(&self) -> Duration {
+        self.frames
+            .iter()
+            .map(|(_, delay)| *delay)
+            .min()
+            .unwrap_or(FRAME_DEFAULT)
+    }
+}
+
+/// Le délai d'une image qui n'en dit pas (ou presque pas) : 100 ms, comme les
+/// navigateurs.
+const FRAME_DEFAULT: Duration = Duration::from_millis(100);
+/// Bornes d'une animation : nombre d'images et mémoire de ses images réduites.
+const FRAMES_MAX: usize = 600;
+const FRAMES_BYTES: usize = 384 * 1024 * 1024;
+
+/// Les images d'un GIF, d'un APNG ou d'un WebP animé, réduites à `edge` ;
+/// `None` : une image fixe (ou illisible, que le rendu ordinaire dira).
+fn animation(entry: &Entry, edge: u32, cancel: &AtomicBool) -> Option<Result<Preview, String>> {
+    use image::{AnimationDecoder, ImageDecoder, codecs};
+    use std::io::Cursor;
+    if entry.size > 64 * 1024 * 1024 {
+        return None;
+    }
+    // Le début dit s'il y a une animation, sans lire toute une grande image
+    // fixe : un PNG animé déclare `acTL` avant ses données, un WebP `ANIM`.
+    let head = read_prefix(&entry.path, 256 * 1024).ok()?;
+    let find = |needle: &[u8]| head.windows(needle.len()).position(|w| w == needle);
+    match image::guess_format(&head).ok()? {
+        image::ImageFormat::Gif => {}
+        image::ImageFormat::Png => match (find(b"acTL"), find(b"IDAT")) {
+            (Some(actl), Some(idat)) if actl < idat => {}
+            (Some(_), None) => {}
+            _ => return None,
+        },
+        image::ImageFormat::WebP if find(b"ANIM").is_some() => {}
+        _ => return None,
+    }
+    let data = read_prefix(&entry.path, 64 * 1024 * 1024).ok()?;
+    let reader = || Cursor::new(data.as_slice());
+    let (dimensions, frames) = match image::guess_format(&data).ok()? {
+        image::ImageFormat::Gif => {
+            let decoder = codecs::gif::GifDecoder::new(reader()).ok()?;
+            (decoder.dimensions(), decoder.into_frames())
+        }
+        image::ImageFormat::Png => {
+            let decoder = codecs::png::PngDecoder::new(reader()).ok()?;
+            if !decoder.is_apng().ok()? {
+                return None;
+            }
+            (decoder.dimensions(), decoder.apng().ok()?.into_frames())
+        }
+        image::ImageFormat::WebP => {
+            let decoder = codecs::webp::WebPDecoder::new(reader()).ok()?;
+            if !decoder.has_animation() {
+                return None;
+            }
+            (decoder.dimensions(), decoder.into_frames())
+        }
+        _ => return None,
+    };
+    let (width, height) = dimensions;
+    if width == 0 || height == 0 || width > 12_000 || height > 12_000 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut bytes = 0;
+    for frame in frames {
+        if cancelled(cancel).is_err() {
+            return Some(Err("Cancelled / Annulé".into()));
+        }
+        let Ok(frame) = frame else {
+            break;
+        };
+        let (numer, denom) = frame.delay().numer_denom_ms();
+        let millis = u64::from(numer) / u64::from(denom.max(1));
+        let delay = if millis <= 10 {
+            FRAME_DEFAULT
+        } else {
+            Duration::from_millis(millis)
+        };
+        let buffer = frame.into_buffer();
+        let buffer = if buffer.width().max(buffer.height()) > edge {
+            image::DynamicImage::ImageRgba8(buffer)
+                .thumbnail(edge, edge)
+                .into_rgba8()
+        } else {
+            buffer
+        };
+        bytes += buffer.len();
+        out.push((
+            Handle::from_rgba(buffer.width(), buffer.height(), buffer.into_raw()),
+            delay,
+        ));
+        if out.len() >= FRAMES_MAX || bytes >= FRAMES_BYTES {
+            break;
+        }
+    }
+    if out.len() < 2 {
+        // Une seule image : le rendu ordinaire suffit.
+        return None;
+    }
+    let total = out.iter().map(|(_, delay)| *delay).sum();
+    Some(Ok(Preview::Animation {
+        frames: std::sync::Arc::new(Animation {
+            frames: out,
+            total,
+            epoch: Instant::now(),
+        }),
+        dimensions,
+    }))
 }
 
 /// Au-delà, une archive lue d'un bout à l'autre (tar compressé) n'est pas
@@ -285,8 +434,9 @@ impl PreviewProvider for Pdf {
     }
 }
 
+/// L'aperçu fixe de `entry` (vignettes : la première image d'une animation).
 pub fn load(entry: &Entry, edge: u32, cancel: &AtomicBool) -> Result<Preview, String> {
-    load_page(entry, edge, 1, false, cancel)
+    load_inner(entry, edge, 1, false, false, cancel)
 }
 
 /// L'aperçu de `entry` ; `page` : la page d'un PDF ou d'un document ;
@@ -297,6 +447,17 @@ pub fn load_page(
     edge: u32,
     page: u32,
     hex: bool,
+    cancel: &AtomicBool,
+) -> Result<Preview, String> {
+    load_inner(entry, edge, page, hex, true, cancel)
+}
+
+fn load_inner(
+    entry: &Entry,
+    edge: u32,
+    page: u32,
+    hex: bool,
+    animate: bool,
     cancel: &AtomicBool,
 ) -> Result<Preview, String> {
     cancelled(cancel).map_err(|e| e.to_string())?;
@@ -310,6 +471,13 @@ pub fn load_page(
     }
     if crate::archive::is_archive(&entry.path) {
         return archive_preview(entry, cancel);
+    }
+    if animate
+        && entry.kind == Kind::Image
+        && !entry.link
+        && let Some(preview) = animation(entry, edge, cancel)
+    {
+        return preview;
     }
     // Le commun avant le texte : une page HTML est aussi du texte.
     let providers: [&dyn PreviewProvider; 5] = [&Vector, &Raster, &Shared(page), &Text, &Pdf(page)];

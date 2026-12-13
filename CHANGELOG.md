@@ -10,6 +10,11 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles Quick Look plays videos and animations** — sounds and videos
+  start on their own when Quick Look opens (and stop when it closes); a
+  click on the picture plays or pauses; animated GIF, APNG and WebP images
+  loop at their own pace (up to 600 frames) in Quick Look and the
+  inspector, while thumbnails stay still (MLG-603).
 - **HyprFiles: Undo and Redo** — every undoable operation now records
   reversible steps: created, copied, linked or archived items go to the
   Trash when undone (instead of being deleted, so nothing is lost and they

@@ -1719,3 +1719,83 @@ fn a_disabled_plugin_leaves_the_command_palette() {
     assert!(!labels(&plugins, "extract").contains(&"Extract here"));
     assert!(labels(&plugins, "terminal").contains(&"Open in terminal"));
 }
+
+#[test]
+fn animated_gif_and_apng_play_their_frames() {
+    use image::{Delay, Frame, RgbaImage, codecs::gif::GifEncoder};
+    use std::time::Duration;
+    let temp = tempfile::tempdir().unwrap();
+    let gif = temp.path().join("anim.gif");
+    {
+        let mut encoder = GifEncoder::new(fs::File::create(&gif).unwrap());
+        for shade in [0u8, 128, 255] {
+            let image = RgbaImage::from_pixel(40, 30, image::Rgba([shade, 0, 0, 255]));
+            encoder
+                .encode_frame(Frame::from_parts(
+                    image,
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(50, 1),
+                ))
+                .unwrap();
+        }
+    }
+    let entry = scout_fs::entry(gif).unwrap();
+    let Ok(preview::Preview::Animation { frames, dimensions }) =
+        preview::load_page(&entry, 1600, 1, false, &Cancel::default())
+    else {
+        panic!("pas d’animation");
+    };
+    assert_eq!(dimensions, (40, 30));
+    assert_eq!(frames.frames.len(), 3);
+    assert_eq!(frames.total, Duration::from_millis(150));
+    assert_eq!(frames.tick(), Duration::from_millis(50));
+    // La boucle : 160 ms tombe sur la première image.
+    let first = format!("{:?}", frames.frames[0].0);
+    assert_eq!(
+        format!("{:?}", frames.at(Duration::from_millis(160))),
+        first
+    );
+    assert_ne!(format!("{:?}", frames.at(Duration::from_millis(60))), first);
+    // Une vignette reste fixe.
+    assert!(matches!(
+        preview::load(&entry, 128, &Cancel::default()),
+        Ok(preview::Preview::Image { .. })
+    ));
+    // Un PNG fixe n'est pas une animation.
+    let png = temp.path().join("fixe.png");
+    RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255]))
+        .save(&png)
+        .unwrap();
+    assert!(matches!(
+        preview::load_page(
+            &scout_fs::entry(png).unwrap(),
+            1600,
+            1,
+            false,
+            &Cancel::default()
+        ),
+        Ok(preview::Preview::Image { .. })
+    ));
+    // Un APNG fait par ffmpeg, s'il est là.
+    let apng = temp.path().join("anim.png");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=duration=1:size=32x24:rate=5")
+        .args(["-plays", "0", "-f", "apng"])
+        .arg(&apng)
+        .status()
+        .is_ok_and(|status| status.success());
+    if made {
+        assert!(matches!(
+            preview::load_page(
+                &scout_fs::entry(apng).unwrap(),
+                1600,
+                1,
+                false,
+                &Cancel::default()
+            ),
+            Ok(preview::Preview::Animation { .. })
+        ));
+    }
+}

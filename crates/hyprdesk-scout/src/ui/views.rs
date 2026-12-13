@@ -764,6 +764,7 @@ impl<'a> Ui<'a> {
         let image = match &tab.preview {
             Some((path, Ok(preview))) if *path == entry.path => match preview {
                 Preview::Image { handle, .. } | Preview::Document { handle, .. } => Some(handle),
+                Preview::Animation { frames, .. } => Some(frames.current()),
                 Preview::Web {
                     image: Some((handle, _)),
                     ..

@@ -580,6 +580,23 @@ impl App {
                 }
             }
         }
+        // Une animation montrée (GIF, APNG, WebP) : redessiner au rythme de
+        // sa plus courte image, rien sinon (MLG-603).
+        let tick = self
+            .browsers
+            .values()
+            .flat_map(|browser| browser.panes.iter().map(|pane| pane.tab()))
+            .filter_map(|tab| match &tab.preview {
+                Some((_, Ok(Preview::Animation { frames, .. }))) => Some(frames.tick()),
+                _ => None,
+            })
+            .min();
+        if let Some(tick) = tick {
+            values.push(
+                iced::time::every(tick.max(std::time::Duration::from_millis(20)))
+                    .map(|_| Message::Noop),
+            );
+        }
         Subscription::batch(values)
     }
 
@@ -1211,12 +1228,25 @@ impl App {
                 path,
                 result,
             } => {
-                if let Some(tab) = self.browsers.get_mut(&id).and_then(|b| b.find(tab_id))
-                    && tab.preview_generation == generation
-                    && tab.preview_cancel.is_some()
-                {
-                    tab.preview_cancel = None;
-                    tab.preview = Some((path, result));
+                let mut autoplay = false;
+                if let Some(browser) = self.browsers.get_mut(&id) {
+                    let looking = browser.quicklook.is_some();
+                    if let Some(tab) = browser.find(tab_id)
+                        && tab.preview_generation == generation
+                        && tab.preview_cancel.is_some()
+                    {
+                        tab.preview_cancel = None;
+                        // Dans le Coup d'œil, un son ou une vidéo part de
+                        // lui-même, comme sur macOS (MLG-603).
+                        autoplay = looking && matches!(result, Ok(Preview::Media { .. }));
+                        tab.preview = Some((path, result));
+                    }
+                }
+                if autoplay {
+                    return self.with_browser(id, |app, browser| {
+                        app.play(id, browser);
+                        Task::none()
+                    });
                 }
             }
             Message::Occupied {
@@ -1445,6 +1475,10 @@ impl App {
                     && let Some(browser) = self.browsers.get_mut(&look.browser)
                 {
                     browser.quicklook = None;
+                    // Le Coup d'œil fermé, sa lecture s'arrête avec lui.
+                    for tab in browser.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+                        tab.player = None;
+                    }
                 }
                 if self.browsers.is_empty() && self.looks.is_empty() && self.archives.is_empty() {
                     return iced::exit();
