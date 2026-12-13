@@ -81,9 +81,17 @@ impl<'a> Ui<'a> {
             );
         }
         column![
-            container(scrollable(tabs).horizontal())
-                .padding([3, 7])
-                .width(Fill),
+            // Barre de défilement fine, sous les onglets et non par-dessus.
+            container(
+                scrollable(tabs).direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new()
+                        .width(3)
+                        .scroller_width(3)
+                        .spacing(3),
+                )),
+            )
+            .padding([3, 7])
+            .width(Fill),
             self.rule(),
             header,
         ]
@@ -842,7 +850,18 @@ impl<'a> Ui<'a> {
                 "Edit path",
                 browser.path_input.is_some()
             ),
-            scrollable(crumbs).horizontal().anchor_right().width(Fill),
+            // Barre de défilement fine, sous le chemin et non par-dessus
+            // (elle le masquait, MLG-604) ; calé à droite, sur le dossier le plus
+            // profond.
+            scrollable(crumbs)
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new()
+                        .width(3)
+                        .scroller_width(3)
+                        .spacing(3),
+                ))
+                .anchor_right()
+                .width(Fill),
         ]
         .push(self.job_strip())
         .spacing(7)
