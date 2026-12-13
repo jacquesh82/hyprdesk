@@ -20,7 +20,10 @@ and this project adheres to
   processes), and ends or kills (after confirmation) a process; Hyprland,
   the desktop, systemd and HyprPerf itself are protected, and the session
   scope is never ended in one click. `hyprperf --pressure` opens it
-  directly; Escape or a click outside closes it (MLG-589).
+  directly; Escape or a click outside closes it. Nothing moves under the
+  pointer: the panel keeps its size, rows keep their height, and the order
+  freezes while the pointer is on it (an ended row stays, marked ended,
+  instead of shifting the next ones) (MLG-589).
 - **HyprFiles: opening an archive extracts it** — with the Compression
   plugin on, double-clicking an archive it reads (or pressing Enter on it)
   extracts it next to itself, like Extract here, asking for its password

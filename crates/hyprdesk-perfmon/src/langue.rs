@@ -267,6 +267,11 @@ const EN: &[(&str, &str)] = &[
     ("attend", "waits"),
     ("tient la session", "holds the session"),
     ("protégé", "protected"),
+    ("terminé", "ended"),
+    (
+        "Classement figé sous le pointeur",
+        "Order frozen under the pointer",
+    ),
     ("système", "system"),
     ("par processus", "per process"),
     ("proc.", "proc."),

@@ -1,6 +1,10 @@
 //! « Qui met la pression ? » (MLG-589) : ouvert par la pastille de santé ou
 //! la section Pression, les applications et processus qui pèsent sur la
 //! ressource attendue, avec Terminer et Tuer.
+//!
+//! Rien n'y bouge sous le pointeur : taille fixe, lignes de hauteur égale,
+//! et l'ordre figé tant que le pointeur est sur le panneau (une ligne
+//! terminée y reste, marquée, au lieu de décaler les suivantes).
 
 use hyprdesk_perfmon::coupables::{self, Groupe};
 use hyprdesk_perfmon::format::{debit, octets};
@@ -12,9 +16,8 @@ use iced::{Alignment, Element, Fill, Length};
 use crate::app::{App, Message};
 use crate::langue::{fr, t};
 
-/// Lignes montées par section.
-const APPLICATIONS: usize = 6;
-const PROCESSUS: usize = 12;
+/// Largeur d'un choix de ressource : les chiffres n'y décalent rien.
+const CHOIX: f32 = 180.0;
 
 fn nom(r: Ressource) -> &'static str {
     match r {
@@ -94,35 +97,58 @@ pub fn panneau(app: &App, r: Ressource) -> Element<'_, Message> {
     };
     let choix = row(Ressource::TOUTES.map(|x| {
         let v = psi_de(x).map_or("—".into(), |p| format!("{:.1} %", p.some));
-        button(text(format!("{} · {v}", nom(x))).size(13))
-            .padding([5, 12])
-            .style(d.element(x == r))
-            .on_press(Message::Coupables(Some(x)))
-            .into()
+        button(
+            text(format!("{} · {v}", nom(x)))
+                .size(13)
+                .width(Fill)
+                .align_x(iced::alignment::Horizontal::Center),
+        )
+        .width(CHOIX)
+        .padding([5, 12])
+        .style(d.element(x == r))
+        .on_press(Message::Coupables(Some(x)))
+        .into()
     }))
     .spacing(4);
-    let critere = text(match r {
-        Ressource::Memoire => t("Classés sur la mémoire vive et l'échange : ce que rend un arrêt."),
-        Ressource::Processeur => t("Classés sur le processeur (% d'un cœur)."),
-        Ressource::Disque => t("Classés sur les lectures et écritures disque."),
-    })
-    .size(12)
-    .color(d.discret);
+    let critere = row![
+        text(match r {
+            Ressource::Memoire =>
+                t("Classés sur la mémoire vive et l'échange : ce que rend un arrêt."),
+            Ressource::Processeur => t("Classés sur le processeur (% d'un cœur)."),
+            Ressource::Disque => t("Classés sur les lectures et écritures disque."),
+        })
+        .size(12)
+        .color(d.discret),
+        Space::new().width(Fill),
+        text(if app.survol_coupables {
+            t("Classement figé sous le pointeur")
+        } else {
+            ""
+        })
+        .size(12)
+        .color(d.discret),
+    ];
 
+    let classement = &app.classement;
     let mut corps = column![].spacing(6);
     if app.procs.is_empty() {
         corps = corps.push(text(t("Relevé en cours…")).size(13).color(d.discret));
     } else {
-        let groupes = coupables::classer(&app.groupes_pression, r, APPLICATIONS);
-        if !groupes.is_empty() {
+        if !classement.groupes.is_empty() {
             corps = corps.push(text(t("Applications")).size(15));
-            for g in groupes {
-                corps = corps.push(ligne_groupe(app, g, r));
+            for chemin in &classement.groupes {
+                corps = corps.push(
+                    match app.groupes_pression.iter().find(|g| &g.chemin == chemin) {
+                        Some(g) => ligne_groupe(app, g, r),
+                        None => {
+                            partie(app, court(&coupables::nom_unite(chemin), 40), String::new())
+                        }
+                    },
+                );
             }
             corps = corps.push(Space::new().height(8));
         }
-        let procs = coupables::processus(&app.procs, r, PROCESSUS);
-        if procs.is_empty() {
+        if classement.procs.is_empty() {
             corps = corps.push(
                 text(t("Rien ne pèse sur cette ressource."))
                     .size(13)
@@ -130,8 +156,18 @@ pub fn panneau(app: &App, r: Ressource) -> Element<'_, Message> {
             );
         } else {
             corps = corps.push(text(t("Processus")).size(15));
-            for p in procs {
-                corps = corps.push(ligne_proc(app, p, r));
+            for (pid, nom, cgroup) in &classement.procs {
+                corps = corps.push(match app.procs.iter().find(|p| p.pid == *pid) {
+                    Some(p) => ligne_proc(app, p, r),
+                    None => partie(
+                        app,
+                        format!("{} · PID {pid}", court(nom, 28)),
+                        court(
+                            &coupables::nom_unite(cgroup.rsplit('/').next().unwrap_or_default()),
+                            40,
+                        ),
+                    ),
+                });
             }
         }
     }
@@ -142,14 +178,44 @@ pub fn panneau(app: &App, r: Ressource) -> Element<'_, Message> {
             text(resume).size(13),
             choix,
             critere,
-            scrollable(corps).height(Length::Shrink).spacing(10),
+            scrollable(corps).height(Fill).spacing(10),
         ]
         .spacing(10),
     )
     .padding(18)
+    .width(Fill)
     .max_width(820)
+    .height(Fill)
+    .max_height(640)
     .style(d.carte())
     .into()
+}
+
+/// Ligne d'un groupe ou d'un processus terminé depuis que l'ordre est figé.
+fn partie<'a>(app: &'a App, nom: String, sous: String) -> Element<'a, Message> {
+    let d = &app.design;
+    row![
+        column![
+            text(nom).size(13).color(d.discret),
+            text(ou_espace(sous)).size(11).color(d.discret),
+        ]
+        .width(Length::FillPortion(5)),
+        column![text("—").size(13).color(d.discret), text(" ").size(11)]
+            .width(Length::FillPortion(3)),
+        Space::new().width(Length::FillPortion(2)),
+        container(text(t("terminé")).size(12).color(d.succes))
+            .width(Length::FillPortion(3))
+            .align_x(iced::alignment::Horizontal::Right),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// Seconde ligne d'une rangée : jamais vide, pour que toutes aient la même
+/// hauteur.
+fn ou_espace(s: String) -> String {
+    if s.is_empty() { " ".into() } else { s }
 }
 
 fn ligne_groupe<'a>(app: &'a App, g: &'a Groupe, r: Ressource) -> Element<'a, Message> {
@@ -157,7 +223,7 @@ fn ligne_groupe<'a>(app: &'a App, g: &'a Groupe, r: Ressource) -> Element<'a, Me
     let (v, plus) = valeur(r, g.memoire, g.swap, g.cpu, g.io);
     let attente = g
         .attente(r)
-        .filter(|p| p.some >= 0.1)
+        .filter(|p| p.some >= 0.5)
         .map(|p| format!("{} {:.0} %", t("attend"), p.some))
         .unwrap_or_default();
     let geste: Element<'_, Message> = if g.terminable {
@@ -197,7 +263,9 @@ fn ligne_groupe<'a>(app: &'a App, g: &'a Groupe, r: Ressource) -> Element<'a, Me
         .width(Length::FillPortion(5)),
         column![
             text(v).size(13),
-            text(plus.unwrap_or_default()).size(11).color(d.discret)
+            text(ou_espace(plus.unwrap_or_default()))
+                .size(11)
+                .color(d.discret)
         ]
         .width(Length::FillPortion(3)),
         text(attente)
@@ -247,12 +315,14 @@ fn ligne_proc<'a>(app: &'a App, p: &'a Proc, r: Ressource) -> Element<'a, Messag
     row![
         column![
             text(format!("{} · PID {}", court(&p.name, 28), p.pid)).size(13),
-            text(unite).size(11).color(d.discret),
+            text(ou_espace(unite)).size(11).color(d.discret),
         ]
         .width(Length::FillPortion(5)),
         column![
             text(v).size(13),
-            text(plus.unwrap_or_default()).size(11).color(d.discret)
+            text(ou_espace(plus.unwrap_or_default()))
+                .size(11)
+                .color(d.discret)
         ]
         .width(Length::FillPortion(3)),
         Space::new().width(Length::FillPortion(2)),

@@ -119,13 +119,19 @@ pub fn nom_unite(unite: &str) -> String {
 }
 
 /// Les groupes qui pèsent le plus sur l'une des ressources, d'après les
-/// processus relevés.
-pub fn groupes(procs: &[Proc]) -> Vec<Groupe> {
-    groupes_sous(Path::new(RACINE), procs, &cgroup::gestionnaire())
+/// processus relevés, plus ceux de `garder` encore en vie (lignes d'un
+/// classement figé).
+pub fn groupes(procs: &[Proc], garder: &[String]) -> Vec<Groupe> {
+    groupes_sous(Path::new(RACINE), procs, &cgroup::gestionnaire(), garder)
 }
 
 /// Comme [`groupes`], sous un autre point de montage (essais).
-pub fn groupes_sous(montage: &Path, procs: &[Proc], gestionnaire: &str) -> Vec<Groupe> {
+pub fn groupes_sous(
+    montage: &Path,
+    procs: &[Proc],
+    gestionnaire: &str,
+    garder: &[String],
+) -> Vec<Groupe> {
     let mut par: HashMap<&str, Groupe> = HashMap::new();
     let mut bloques: HashSet<&str> = HashSet::new();
     for p in procs.iter().filter(|p| !p.cgroup.is_empty()) {
@@ -146,7 +152,7 @@ pub fn groupes_sous(montage: &Path, procs: &[Proc], gestionnaire: &str) -> Vec<G
         }
     }
     let mut tous: Vec<Groupe> = par.into_values().collect();
-    let mut garder = HashSet::new();
+    let mut garder: HashSet<String> = garder.iter().cloned().collect();
     for r in Ressource::TOUTES {
         tous.sort_by(|a, b| b.poids(r).total_cmp(&a.poids(r)));
         garder.extend(
@@ -287,7 +293,7 @@ mod tests {
             p(20, "Hyprland", 300, 5.0, session, true),
             p(21, "kitty", 200, 0.0, session, true),
         ];
-        let gs = groupes_sous(&t, &procs, GEST);
+        let gs = groupes_sous(&t, &procs, GEST, &[]);
         let _ = std::fs::remove_dir_all(&t);
         let m = classer(&gs, Ressource::Memoire, 5);
         assert_eq!(m.len(), 2);
@@ -310,5 +316,27 @@ mod tests {
             classer(&gs, Ressource::Processeur, 1)[0].chemin,
             session.to_string()
         );
+    }
+
+    #[test]
+    fn un_groupe_garde_reste_hors_des_candidats() {
+        // Dix groupes plus lourds que « petit » : il sort des candidats,
+        // sauf s'il est gardé (ligne d'un classement figé).
+        let mut procs: Vec<Proc> = (0..10)
+            .map(|i| p(100 + i, "gros", 500, 50.0, &format!("g{i}"), true))
+            .collect();
+        procs.push(p(9, "petit", 1, 0.0, "petit", true));
+        let chemins = |gs: Vec<Groupe>| gs.into_iter().map(|g| g.chemin).collect::<Vec<_>>();
+        let vide = std::path::Path::new("/nonexistent");
+        assert!(!chemins(groupes_sous(vide, &procs, GEST, &[])).contains(&"petit".into()));
+        let gardes = chemins(groupes_sous(
+            vide,
+            &procs,
+            GEST,
+            &["petit".into(), "parti".into()],
+        ));
+        assert!(gardes.contains(&"petit".into()));
+        // Un groupe sans processus n'existe plus : pas de ligne inventée.
+        assert!(!gardes.contains(&"parti".into()));
     }
 }

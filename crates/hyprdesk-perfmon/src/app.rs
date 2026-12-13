@@ -151,6 +151,17 @@ pub struct Edition {
     pub transitoire: bool,
 }
 
+/// Ordre des lignes de « Qui met la pression ? » : figé tant que le
+/// pointeur est sur le panneau, pour qu'un bouton ne fuie pas sous le clic.
+#[derive(Debug, Clone, Default)]
+pub struct Classement {
+    pub ressource: Option<Ressource>,
+    /// Chemins des groupes.
+    pub groupes: Vec<String>,
+    /// Processus : pid, nom, cgroup (pour nommer une ligne terminée).
+    pub procs: Vec<(i32, String, String)>,
+}
+
 /// Propositions de groupes de LYRA.
 #[derive(Debug, Clone, Default)]
 pub enum Lyra {
@@ -324,6 +335,8 @@ pub enum Message {
     /// plus attendue, puis sur celle choisie ; `None` le ferme.
     OuvrirCoupables,
     Coupables(Option<Ressource>),
+    /// Pointeur sur le panneau : le classement se fige.
+    SurvolCoupables(bool),
     /// Terminer une application : son unité par systemd si elle est à la
     /// personne, sinon SIGTERM à ses processus.
     TerminerGroupe {
@@ -372,6 +385,8 @@ pub struct App {
     pub coupables: Option<Ressource>,
     /// Applications qui pèsent le plus (relevées tant que le panneau est ouvert).
     pub groupes_pression: Vec<Groupe>,
+    pub classement: Classement,
+    pub survol_coupables: bool,
     echantillons: Arc<Mutex<Echantillons>>,
     en_cours: bool,
 }
@@ -425,6 +440,8 @@ impl App {
             regle_groupe: None,
             coupables: None,
             groupes_pression: Vec::new(),
+            classement: Classement::default(),
+            survol_coupables: false,
             echantillons: Arc::default(),
             en_cours: false,
         };
@@ -486,6 +503,7 @@ impl App {
         }
         let gpu_par_processus = onglet == Onglet::Processus && self.tri == Tri::Gpu;
         let coupables = self.coupables.is_some();
+        let garder = self.classement.groupes.clone();
         let racine = if self.systeme_entier {
             String::new()
         } else {
@@ -499,7 +517,7 @@ impl App {
                     let procs = (onglet == Onglet::Processus || coupables)
                         .then(|| processus::sample(&mut e.processus, gpu_par_processus));
                     let groupes = coupables
-                        .then(|| procs.as_deref().map(coupables::groupes))
+                        .then(|| procs.as_deref().map(|p| coupables::groupes(p, &garder)))
                         .flatten();
                     let noeuds = matches!(onglet, Onglet::Groupes | Onglet::Regles)
                         .then(|| cgroup::arbre(&mut e.cgroups, &racine));
@@ -552,6 +570,16 @@ impl App {
                 }
                 if let Some(g) = lot.groupes {
                     self.groupes_pression = g;
+                }
+                // Sous le pointeur, l'ordre ne bouge plus ; vide (premier
+                // relevé), il se remplit quand même.
+                let vide = self.classement.groupes.is_empty() && self.classement.procs.is_empty();
+                if self.coupables.is_some()
+                    && (!self.survol_coupables
+                        || vide
+                        || self.classement.ressource != self.coupables)
+                {
+                    self.reclasser();
                 }
             }
             Message::Palette(p) => self.design = Design::new(Some(&p)),
@@ -767,12 +795,16 @@ impl App {
                     .map_or(Ressource::Memoire, |r| r.pression.dominante());
                 return self.update(Message::Coupables(Some(r)));
             }
+            Message::SurvolCoupables(b) => self.survol_coupables = b,
             Message::Coupables(r) => {
                 let ouverture = self.coupables.is_none() && r.is_some();
                 self.coupables = r;
                 self.kill = None;
+                // Ressource choisie : classée aussitôt, même sous le pointeur.
+                self.reclasser();
                 if r.is_none() {
                     self.groupes_pression.clear();
+                    self.survol_coupables = false;
                 } else if ouverture {
                     self.message = None;
                     return self.relever();
@@ -808,6 +840,28 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// Lignes de « Qui met la pression ? » d'après le dernier relevé.
+    fn reclasser(&mut self) {
+        /// Lignes par section.
+        const APPLICATIONS: usize = 6;
+        const PROCESSUS: usize = 12;
+        let Some(r) = self.coupables else {
+            self.classement = Classement::default();
+            return;
+        };
+        self.classement = Classement {
+            ressource: Some(r),
+            groupes: coupables::classer(&self.groupes_pression, r, APPLICATIONS)
+                .into_iter()
+                .map(|g| g.chemin.clone())
+                .collect(),
+            procs: coupables::processus(&self.procs, r, PROCESSUS)
+                .into_iter()
+                .map(|p| (p.pid, p.name.clone(), p.cgroup.clone()))
+                .collect(),
+        };
     }
 
     fn trier(&mut self) {

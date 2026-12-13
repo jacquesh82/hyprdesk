@@ -98,7 +98,12 @@ pub fn vue(app: &App) -> Element<'_, Message> {
     stack![
         fenetre,
         opaque(voile),
-        center(opaque(coupables::panneau(app, r))).padding(40),
+        center(opaque(
+            mouse_area(coupables::panneau(app, r))
+                .on_enter(Message::SurvolCoupables(true))
+                .on_exit(Message::SurvolCoupables(false))
+        ))
+        .padding(40),
     ]
     .into()
 }
