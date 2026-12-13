@@ -706,3 +706,34 @@ fn a_locked_archive_opens_the_password_window_and_retries_with_it() {
         Operation::Extract { archives, password: Some(p) } if *archives == vec![archive] && p.get() == "pw"
     ));
 }
+
+// MLG-590 : plugin Compression, une archive ouverte (double clic, Entrée)
+// s'extrait à côté d'elle ; plugin coupé, l'application par défaut.
+
+#[test]
+fn opening_an_archive_extracts_it_when_the_compression_plugin_is_on() {
+    use crate::operations::Operation;
+    let mut bench = Bench::new();
+    let archive = bench.folder.join("photos.tar.gz");
+    std::fs::write(&archive, b"x").unwrap();
+    let open = |bench: &mut Bench| {
+        let entry = crate::fs::entry(archive.clone()).unwrap();
+        let _ = bench.app.update(Message::Opened(
+            bench.id,
+            Ok(entry),
+            crate::app::OpenTarget::Current,
+        ));
+    };
+    assert!(bench.app.settings.plugins.archive);
+    let jobs = bench.app.jobs.len();
+    open(&mut bench);
+    assert_eq!(bench.app.jobs.len(), jobs + 1);
+    assert!(matches!(
+        &bench.app.jobs.back().unwrap().operation,
+        Operation::Extract { archives, password: None } if *archives == vec![archive.clone()]
+    ));
+    // Plugin coupé : plus d'extraction, l'application par défaut s'en charge.
+    bench.app.settings.plugins.archive = false;
+    open(&mut bench);
+    assert_eq!(bench.app.jobs.len(), jobs + 1);
+}

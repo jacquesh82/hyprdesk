@@ -21,6 +21,13 @@ and this project adheres to
   the desktop, systemd and HyprPerf itself are protected, and the session
   scope is never ended in one click. `hyprperf --pressure` opens it
   directly; Escape or a click outside closes it (MLG-589).
+- **HyprFiles: opening an archive extracts it** — with the Compression
+  plugin on, double-clicking an archive it reads (or pressing Enter on it)
+  extracts it next to itself, like Extract here, asking for its password
+  when it is encrypted; archive managers stay in Open with. Before, the
+  default application of the type opened it (Nautilus on a GNOME-based
+  system), so the plugin was never used. With the plugin off, nothing
+  changes (MLG-590).
 - **HyprFiles: Compression plugin, with encryption** — Compress… and Extract
   here become the Compression plugin (on by default, in Plugins). Formats:
   .zip, .7z, .tar.gz, .tar.xz, .tar.zst, .tar.bz2 and .tar; extraction also

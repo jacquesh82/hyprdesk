@@ -2326,6 +2326,15 @@ impl App {
             }
         } else if entry.kind == Kind::Special {
             self.quicklook(id, browser)
+        } else if self.settings.plugins.archive && crate::archive::is_archive(&entry.path) {
+            // Plugin Compression : une archive ouverte s'extrait à côté
+            // d'elle, comme « Extraire ici » (MLG-590) ; une archive chiffrée
+            // demande son mot de passe. Les applications d'archives restent
+            // dans « Ouvrir avec ».
+            self.enqueue(Operation::Extract {
+                archives: vec![entry.path],
+                password: None,
+            })
         } else {
             // L'application par défaut d'après le type que donne le nom
             // (shared-mime-info), comme « Ouvrir avec » : `xdg-open` hors
