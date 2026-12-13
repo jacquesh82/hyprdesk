@@ -455,6 +455,7 @@ impl Lang {
             "Sidebar" => "Barre latérale",
             "Inspector" => "Inspecteur",
             "Status bar" => "Barre d’état",
+            "Path bar" => "Barre de chemin",
             "Files" => "Fichiers",
             "Sections" => "Sections",
             "hidden" => "masqué",

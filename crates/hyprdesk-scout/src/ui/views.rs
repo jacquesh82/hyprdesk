@@ -842,8 +842,16 @@ impl<'a> Ui<'a> {
         .push(self.job_strip())
         .spacing(7)
         .align_y(Alignment::Center);
-        let content = column![path, self.rule(), self.status_line(browser)].spacing(2);
-        self.panel(content, self.design.background, 9.)
+        self.panel(path, self.design.background, 9.)
+            .padding([2, 6])
+            .width(Fill)
+            .into()
+    }
+
+    /// Barre d'état : la ligne d'état, bloc à part de la barre de chemin
+    /// pour se placer seule (MLG-591).
+    pub(super) fn status_bar(self, browser: &'a Browser) -> El<'a> {
+        self.panel(self.status_line(browser), self.design.background, 9.)
             .padding([2, 6])
             .width(Fill)
             .into()

@@ -15,16 +15,26 @@ pub enum Block {
     Toolbar,
     Sidebar,
     Inspector,
+    /// Barre de chemin (et opérations en cours). Nom gardé de quand elle
+    /// portait aussi la ligne d'état : il est écrit dans `config.json`.
     Footer,
+    /// Ligne d'état (MLG-585), bloc à part depuis MLG-591.
+    Status,
 }
 
 impl Block {
-    pub const ALL: [Self; 4] = [Self::Toolbar, Self::Sidebar, Self::Inspector, Self::Footer];
+    pub const ALL: [Self; 5] = [
+        Self::Toolbar,
+        Self::Sidebar,
+        Self::Inspector,
+        Self::Footer,
+        Self::Status,
+    ];
 
     /// Une barre se pose en haut ou en bas ; une colonne à gauche ou à
     /// droite.
     pub fn horizontal(self) -> bool {
-        matches!(self, Self::Toolbar | Self::Footer)
+        matches!(self, Self::Toolbar | Self::Footer | Self::Status)
     }
 
     pub fn label(self) -> &'static str {
@@ -32,7 +42,8 @@ impl Block {
             Self::Toolbar => "Toolbar",
             Self::Sidebar => "Sidebar",
             Self::Inspector => "Inspector",
-            Self::Footer => "Status bar",
+            Self::Footer => "Path bar",
+            Self::Status => "Status bar",
         }
     }
 
@@ -42,6 +53,7 @@ impl Block {
             Self::Sidebar => "sidebar",
             Self::Inspector => "info",
             Self::Footer => "path",
+            Self::Status => "list",
         }
     }
 
@@ -129,7 +141,7 @@ impl Default for Layout {
     fn default() -> Self {
         Self {
             top: vec![Block::Toolbar],
-            bottom: vec![Block::Footer],
+            bottom: vec![Block::Footer, Block::Status],
             left: vec![Block::Sidebar],
             right: vec![Block::Inspector],
             // L'ordre d'avant la disposition : favoris, réseau, supports
@@ -184,9 +196,19 @@ impl Layout {
             });
         }
         for block in Block::ALL {
-            if !seen.contains(&block)
-                && let Some((edge, index)) = default.find(block)
+            if seen.contains(&block) {
+                continue;
+            }
+            // La ligne d'état sortie de la barre de chemin (MLG-591) : juste
+            // après elle, où qu'elle soit, pour qu'une disposition d'avant
+            // reste telle qu'on la voyait.
+            if block == Block::Status
+                && let Some((edge, index)) = self.find(Block::Footer)
             {
+                self.edge_mut(edge).insert(index + 1, block);
+                continue;
+            }
+            if let Some((edge, index)) = default.find(block) {
                 let list = self.edge_mut(edge);
                 let index = index.min(list.len());
                 list.insert(index, block);
@@ -280,7 +302,7 @@ mod tests {
         .unwrap();
         layout.normalize();
         assert_eq!(layout.top, vec![Block::Toolbar]);
-        assert_eq!(layout.bottom, vec![Block::Footer]);
+        assert_eq!(layout.bottom, vec![Block::Footer, Block::Status]);
         assert_eq!(layout.left, vec![Block::Sidebar]);
         assert_eq!(layout.right, vec![Block::Inspector]);
         assert_eq!(layout.sections, vec![3, 1, 0, 4, 5, 2]);
@@ -291,7 +313,28 @@ mod tests {
         let mut layout: Layout = serde_json::from_str(r#"{"top":[]}"#).unwrap();
         layout.normalize();
         assert_eq!(layout.top, vec![Block::Toolbar]);
-        assert_eq!(layout.bottom, vec![Block::Footer]);
+        assert_eq!(layout.bottom, vec![Block::Footer, Block::Status]);
+    }
+
+    #[test]
+    fn status_bar_follows_the_path_bar_of_an_older_layout() {
+        // Disposition d'avant MLG-591 : la barre de chemin en haut, sous les
+        // outils ; la ligne d'état y était, elle y reste.
+        let mut layout: Layout =
+            serde_json::from_str(r#"{"top":["toolbar","footer"],"bottom":[]}"#).unwrap();
+        layout.normalize();
+        assert_eq!(
+            layout.top,
+            vec![Block::Toolbar, Block::Footer, Block::Status]
+        );
+        assert!(layout.bottom.is_empty());
+        // Puis elle se déplace seule.
+        assert!(layout.place(Piece::Block(Block::Status), Spot::Edge(Edge::Bottom, 0)));
+        assert_eq!(layout.top, vec![Block::Toolbar, Block::Footer]);
+        assert_eq!(layout.bottom, vec![Block::Status]);
+        let mut again = layout.clone();
+        again.normalize();
+        assert_eq!(again, layout);
     }
 
     #[test]
@@ -299,9 +342,15 @@ mod tests {
         let mut layout = Layout::default();
         assert!(layout.place(Piece::Block(Block::Toolbar), Spot::Edge(Edge::Bottom, 1)));
         assert!(layout.top.is_empty());
-        assert_eq!(layout.bottom, vec![Block::Footer, Block::Toolbar]);
+        assert_eq!(
+            layout.bottom,
+            vec![Block::Footer, Block::Toolbar, Block::Status]
+        );
         assert!(layout.place(Piece::Block(Block::Toolbar), Spot::Edge(Edge::Bottom, 0)));
-        assert_eq!(layout.bottom, vec![Block::Toolbar, Block::Footer]);
+        assert_eq!(
+            layout.bottom,
+            vec![Block::Toolbar, Block::Footer, Block::Status]
+        );
     }
 
     #[test]

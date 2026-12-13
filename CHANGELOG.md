@@ -24,6 +24,12 @@ and this project adheres to
   pointer: the panel keeps its size, rows keep their height, and the order
   freezes while the pointer is on it (an ended row stays, marked ended,
   instead of shifting the next ones) (MLG-589).
+- **HyprFiles: path bar and status bar, two blocks** — the status line
+  under the path is now its own block in Layout mode: the path bar (path,
+  operations in progress) and the status bar (content, selection, hidden
+  files, sort, free space) each go to the top or the bottom, in any order.
+  A layout saved before keeps its look: the status bar sits right after
+  the path bar (MLG-591).
 - **HyprFiles: opening an archive extracts it** — with the Compression
   plugin on, double-clicking an archive it reads (or pressing Enter on it)
   extracts it next to itself, like Extract here, asking for its password
