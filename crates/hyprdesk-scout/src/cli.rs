@@ -14,7 +14,8 @@ Usage: hyprdesk-scout [--detach] [PATH ...]
        hyprdesk-scout search \":f QUERY\" [PATH]
        hyprdesk-scout trash
        hyprdesk-scout settings | plugins
-       hyprdesk-scout drop [--copy | --move] [--window TITLE] PATH ...";
+       hyprdesk-scout drop [--copy | --move] [--window TITLE] PATH ...
+       hyprdesk-scout choose < REQUEST   (file chooser of the hyprdesk portal)";
 
 #[derive(Debug, Clone)]
 pub enum Request {
@@ -40,6 +41,12 @@ pub enum Request {
         paths: Vec<PathBuf>,
         window: Option<String>,
         keys: hyprdesk_files::transfer::Keys,
+    },
+    /// Dialogue Ouvrir / Enregistrer du portail (MLG-597) : la demande, et
+    /// la socket où `hyprfiles choose` attend les réponses.
+    Choose {
+        ask: Box<hyprdesk_files::chooser::Ask>,
+        reply: PathBuf,
     },
 }
 

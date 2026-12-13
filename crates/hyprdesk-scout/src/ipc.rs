@@ -63,6 +63,10 @@ enum Wire {
         #[serde(rename = "move")]
         cut: bool,
     },
+    Choose {
+        ask: Box<hyprdesk_files::chooser::Ask>,
+        reply: Vec<u8>,
+    },
 }
 
 impl Wire {
@@ -99,6 +103,10 @@ impl Wire {
                 window: window.clone(),
                 copy: keys.ctrl,
                 cut: keys.shift,
+            },
+            Request::Choose { ask, reply } => Self::Choose {
+                ask: ask.clone(),
+                reply: encode_path(reply),
             },
         }
     }
@@ -149,6 +157,10 @@ impl Wire {
                 })
             }
             Self::Drop { .. } => None,
+            Self::Choose { ask, reply } => Some(Request::Choose {
+                ask,
+                reply: path(reply)?,
+            }),
         }
     }
 }
@@ -221,6 +233,93 @@ pub fn start(request: &Request) -> io::Result<Endpoint> {
         path: socket,
         _lock: lock,
     })))
+}
+
+/// Le dossier privé de HyprFiles dans `$XDG_RUNTIME_DIR`, créé au besoin.
+fn private_folder() -> io::Result<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is not set"))?;
+    let uid = rustix::process::geteuid().as_raw();
+    if !private(&runtime, uid)? {
+        return Err(io::Error::other("XDG_RUNTIME_DIR is not private"));
+    }
+    let folder = runtime.join("hyprfiles");
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700);
+    match builder.create(&folder) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    if !private(&folder, uid)? {
+        return Err(io::Error::other("HyprFiles runtime folder is not private"));
+    }
+    Ok(folder)
+}
+
+/// `hyprfiles choose` (MLG-597) : la socket où la fenêtre de choix écrit
+/// ses réponses, quel que soit le processus qui la tient.
+pub fn reply_socket() -> io::Result<(UnixListener, PathBuf)> {
+    let path = private_folder()?.join(format!("choose-{}.sock", std::process::id()));
+    let _ = fs::remove_file(&path);
+    let listener = UnixListener::bind(&path)?;
+    Ok((listener, path))
+}
+
+/// Relaie les réponses de la fenêtre de choix vers la sortie standard,
+/// une ligne chacune, et la fin de l'entrée standard (le portail renonce)
+/// vers la fenêtre, qui se ferme. La sortie standard est ensuite fermée :
+/// le portail a sa réponse, et HyprFiles peut continuer sans lui.
+pub fn relay_choice(listener: UnixListener, path: PathBuf) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let connection = accept_within(&listener, Duration::from_secs(15));
+        let _ = fs::remove_file(&path);
+        drop(listener);
+        if let Some(connection) = connection {
+            if let Ok(watch) = connection.try_clone() {
+                std::thread::spawn(move || {
+                    let mut sink = [0u8; 256];
+                    let mut input = io::stdin();
+                    while matches!(input.read(&mut sink), Ok(n) if n > 0) {}
+                    let _ = watch.shutdown(std::net::Shutdown::Both);
+                });
+            }
+            let mut out = io::stdout();
+            for line in io::BufRead::lines(io::BufReader::new(connection)).map_while(Result::ok) {
+                if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+                    break;
+                }
+            }
+        }
+        // Plus rien n'ira au portail : un `println!` plus tard ne doit pas
+        // échouer sur un tube fermé.
+        if let Ok(null) = fs::OpenOptions::new().write(true).open("/dev/null") {
+            use std::os::fd::AsRawFd;
+            // SAFETY : dup2 sur deux descripteurs ouverts, sans autre effet.
+            unsafe { libc::dup2(null.as_raw_fd(), 1) };
+        }
+    })
+}
+
+fn accept_within(listener: &UnixListener, limit: Duration) -> Option<UnixStream> {
+    listener.set_nonblocking(true).ok()?;
+    let start = std::time::Instant::now();
+    while start.elapsed() < limit {
+        match listener.accept() {
+            // Le dossier est privé (0700) : seul l'utilisateur s'y connecte.
+            Ok((connection, _)) => {
+                connection.set_nonblocking(false).ok()?;
+                return Some(connection);
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 fn private(path: &Path, uid: u32) -> io::Result<bool> {

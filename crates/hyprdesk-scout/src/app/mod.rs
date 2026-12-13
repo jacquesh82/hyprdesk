@@ -29,6 +29,7 @@ use std::{
 };
 
 pub(crate) mod archive;
+mod chooser;
 mod files;
 mod nav;
 mod net;
@@ -140,6 +141,8 @@ pub enum Message {
         Result<Vec<operations::TrashSnapshotItem>, String>,
     ),
     Begin(Request),
+    /// Le portail a renoncé au choix de cette fenêtre (MLG-597).
+    ChooserGone(window::Id),
     Opened(window::Id, Result<Entry, String>, OpenTarget),
     /// Contenu d'une archive lu pour sa fenêtre (MLG-592) : fenêtre,
     /// lecture, résultat.
@@ -376,8 +379,24 @@ impl App {
     }
 
     fn new_browser(&mut self, tabs: Vec<Tab>, active: usize) -> Task<Message> {
-        let (id, open) = window::open(window_settings(START_SIZE, crate::desktop::APP_ID));
-        let mut browser = Browser::new(Pane::new(tabs, active), START_SIZE);
+        self.open_browser(tabs, active, START_SIZE, crate::desktop::APP_ID, |_| {
+            Task::none()
+        })
+    }
+
+    /// Ouvre une fenêtre de fichiers ; `then` part une fois la fenêtre là
+    /// (un focus donné avant serait perdu).
+    fn open_browser(
+        &mut self,
+        tabs: Vec<Tab>,
+        active: usize,
+        size: Size,
+        app_id: &str,
+        then: impl FnOnce(window::Id) -> Task<Message>,
+    ) -> Task<Message> {
+        let (id, open) = window::open(window_settings(size, app_id));
+        let then = then(id);
+        let mut browser = Browser::new(Pane::new(tabs, active), size);
         browser.status = self.startup_error.take();
         if std::mem::take(&mut self.tour_offer) && browser.status.is_none() {
             browser.dialog = Some(Dialog::Tour(0));
@@ -387,10 +406,12 @@ impl App {
         self.browsers.insert(id, browser);
         // Dès l'ouverture : le pointeur Wayland de HyprFiles doit avoir vu
         // l'appui qui lancera un glissé (MLG-561).
-        let ready = open.then(|id| {
-            window::run(id, |w| hyprdesk_dnd::handles(w))
-                .map(move |handles| Message::WlDragReady(id, handles))
-        });
+        let ready = open
+            .then(|id| {
+                window::run(id, |w| hyprdesk_dnd::handles(w))
+                    .map(move |handles| Message::WlDragReady(id, handles))
+            })
+            .chain(then);
         Task::batch([ready, load, self.load_apps()])
     }
 
@@ -464,6 +485,8 @@ impl App {
         }
         if self.looks.contains_key(&id) {
             self.lang.get("Quick Look").to_owned()
+        } else if let Some(chooser) = self.browsers.get(&id).and_then(|b| b.chooser.as_ref()) {
+            chooser.ask.window_title(self.lang.french())
         } else if let Some(browser) = self.browsers.get(&id) {
             format!(
                 "{} · {}",
@@ -667,6 +690,7 @@ impl App {
         browser: &mut Browser,
         force: bool,
     ) -> Task<Message> {
+        Self::chooser_follow(browser);
         let enabled = force
             || self.settings.inspector
             || browser.quicklook.is_some()
@@ -1054,6 +1078,7 @@ impl App {
             } => {
                 return self.with_browser(id, |app, browser| {
                     let active = browser.is_active(tab_id);
+                    let keeper = browser.chooser.as_ref().map(|c| c.keeper());
                     let Some(tab) = browser.find(tab_id) else {
                         return Task::none();
                     };
@@ -1071,6 +1096,10 @@ impl App {
                     match result {
                         Ok(listing) => {
                             slot.entries = listing.entries;
+                            // Fenêtre de choix : filtre de la demande (MLG-597).
+                            if let Some(keeper) = &keeper {
+                                slot.entries.retain(|entry| keeper.keeps(entry));
+                            }
                             icons = app.want_entry_icons(&slot.entries);
                             slot.partial = listing.partial;
                             if !slot.selected.is_empty() {
@@ -1365,7 +1394,10 @@ impl App {
             }
             Message::Close(id) => return self.close(id),
             Message::Closed(id) => {
-                self.browsers.remove(&id);
+                // Fenêtre de choix fermée sans réponse : abandon (MLG-597).
+                if let Some(mut chooser) = self.browsers.remove(&id).and_then(|b| b.chooser) {
+                    chooser.send(&hyprdesk_files::chooser::Reply::Cancelled);
+                }
                 self.archives.remove(&id);
                 hyprdesk_dnd::unregister(id);
                 if let Some(look) = self.looks.remove(&id)
@@ -1966,6 +1998,7 @@ impl App {
                     }
                 }
             }
+            Message::ChooserGone(id) => return self.chooser_gone(id),
             Message::Feedback(_, Ok(())) | Message::Noop => {}
         }
         Task::none()
@@ -2054,6 +2087,7 @@ impl App {
                 return self.resolve_request(vec![path], false, true, Inspection::Preview);
             }
             Request::Drop { .. } => return Task::none(),
+            Request::Choose { ask, reply } => return self.open_chooser(*ask, reply),
         };
         if let Some(id) = self.request_window() {
             return self.with_browser(id, |app, browser| {
@@ -2112,19 +2146,26 @@ impl App {
         let Some(titles) = crate::hyprland::titles_here() else {
             return self.target_window();
         };
-        let mut recent: Vec<window::Id> = self.browsers.keys().copied().collect();
+        let mut recent: Vec<window::Id> = self
+            .browsers
+            .iter()
+            .filter(|(_, b)| b.chooser.is_none())
+            .map(|(id, _)| *id)
+            .collect();
         recent.sort_unstable_by(|a, b| b.cmp(a));
         self.focused
             .into_iter()
             .chain(recent)
-            .filter(|id| self.browsers.contains_key(id))
+            .filter(|id| self.browsers.get(id).is_some_and(|b| b.chooser.is_none()))
             .find(|&id| titles.contains(&self.title(id)))
     }
 
     fn target_window(&self) -> Option<window::Id> {
+        // Une fenêtre de choix (MLG-597) ne reçoit pas les demandes d'ailleurs.
+        let ordinary = |id: &window::Id| self.browsers.get(id).is_some_and(|b| b.chooser.is_none());
         self.focused
-            .filter(|id| self.browsers.contains_key(id))
-            .or_else(|| self.browsers.keys().copied().max())
+            .filter(ordinary)
+            .or_else(|| self.browsers.keys().copied().filter(ordinary).max())
     }
 
     /// « Coller » a de quoi coller : des fichiers dans le presse-papiers
@@ -2188,10 +2229,21 @@ impl App {
         if !self.settings.restore_session {
             return Task::none();
         }
+        // Les fenêtres de choix (MLG-597) ne sont pas de la session ; sans
+        // autre fenêtre, la session d'avant reste telle quelle.
+        let ordinary = self
+            .browsers
+            .values()
+            .filter(|b| b.chooser.is_none())
+            .count();
+        if ordinary == 0 {
+            return Task::none();
+        }
         let mut values: Vec<_> = self
             .browsers
             .iter()
-            .filter(|(id, _)| Some(**id) != skip || self.browsers.len() == 1)
+            .filter(|(_, browser)| browser.chooser.is_none())
+            .filter(|(id, _)| Some(**id) != skip || ordinary == 1)
             .map(|(id, browser)| (*id, browser.saved(&self.roots.home)))
             .collect();
         values.sort_by_key(|(id, _)| *id);
@@ -2349,6 +2401,10 @@ impl App {
     ) -> Task<Message> {
         if entry.trash.is_some() {
             return self.quicklook(id, browser);
+        }
+        // Fenêtre de choix (MLG-597) : ouvrir un fichier le choisit.
+        if browser.chooser.is_some() && target == OpenTarget::Current && !entry.is_dir() {
+            return self.chooser_open_file(id, browser, entry);
         }
         if entry.is_dir() {
             let place = Place::Local(entry.path);
@@ -2570,6 +2626,7 @@ impl App {
             Action::Peek(action) => self.peek_action(id, browser, action),
             // Gestes de la fenêtre d'archive, jamais d'un navigateur.
             Action::Archive(_) => Task::none(),
+            Action::Chooser(action) => self.chooser_action(id, browser, action),
         }
     }
 
@@ -3079,6 +3136,17 @@ impl App {
             };
         }
         self.with_browser(id, |app, browser| {
+            // Fenêtre de choix : Échap annule quand rien d'autre n'est ouvert.
+            if key == Key::Named(Named::Escape)
+                && browser.chooser.is_some()
+                && browser.dialog.is_none()
+                && browser.path_input.is_none()
+                && !browser.show_search
+                && browser.arrange.is_none()
+                && !captured
+            {
+                return app.action(id, browser, Action::Chooser(ChooserAction::Cancel));
+            }
             if key == Key::Named(Named::Escape) {
                 return app.action(id, browser, Action::Panel(PanelAction::Dismiss));
             }

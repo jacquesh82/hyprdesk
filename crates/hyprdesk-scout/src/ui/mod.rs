@@ -37,6 +37,7 @@ use std::{
 
 mod archive;
 mod arrange;
+mod chooser;
 mod dialogs;
 mod inspector;
 #[cfg(test)]
@@ -274,6 +275,9 @@ impl<'a> Ui<'a> {
             body = body.push(self.inline_input(browser));
         }
         body = body.push(middle).extend(self.edge(browser, Edge::Bottom));
+        if let Some(chooser) = &browser.chooser {
+            body = body.push(self.chooser_bar(chooser));
+        }
         let base: El<'a> = container(body)
             .padding([9, 10])
             .width(Fill)

@@ -34,6 +34,11 @@ with the rest of the desktop instead of keeping its own:
   places kept in the **Secret Service**;
 - `org.freedesktop.FileManager1` answered, so **Show in folder** from any app
   opens HyprFiles;
+- the **file chooser** of the hyprdesk portal: `hyprfiles choose` reads a
+  request (JSON, one line) on standard input, opens a HyprFiles window with
+  a name field, filters, the application's options and Cancel/Open (or
+  Save), and writes the answer on standard output; any portal backend can
+  use it the same way;
 - a **desktop entry** and **AppStream** metainfo
   (`io.github.jacquesh82.HyprFiles`); `--default` makes it the
   `inode/directory` handler in `mimeapps.list`.

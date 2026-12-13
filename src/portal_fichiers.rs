@@ -70,6 +70,20 @@ pub async fn servir(conn: &zbus::Connection) -> zbus::Result<()> {
 /// Passe un événement du service à l'hôte qui tourne, ou en lance un pour
 /// une demande. Un `Close` sans hôte ne concerne plus aucune carte.
 fn distribuer(ev: Event) {
+    // HyprFiles tient le dialogue quand il est là (MLG-597) ; la carte du
+    // socle reprend une demande qu'il ne prend pas.
+    match ev {
+        Event::Ask { id, req, reply } => match crate::portal_hyprfiles::programme() {
+            Some(programme) => crate::portal_hyprfiles::confier(programme, id, req, reply, carte),
+            None => carte(Event::Ask { id, req, reply }),
+        },
+        Event::Close { id } if crate::portal_hyprfiles::fermer(id) => {}
+        ev => carte(ev),
+    }
+}
+
+/// Passe un événement à la carte du socle (son hôte iced).
+fn carte(ev: Event) {
     let mut lien = LIEN.lock().unwrap_or_else(|e| e.into_inner());
     let ev = match lien.as_ref() {
         Some((_, tx)) => match tx.send(ev) {

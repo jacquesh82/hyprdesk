@@ -394,6 +394,8 @@ pub struct Browser {
     pub column_grab: Option<crate::columns::ColumnGrab>,
     /// Chiffrement du formulaire « Compresser » (MLG-586).
     pub secret: Secret,
+    /// Fenêtre de choix du dialogue Ouvrir / Enregistrer (MLG-597).
+    pub chooser: Option<Box<crate::chooser::Chooser>>,
 }
 
 /// Le chiffrement d'une archive à créer : case, mot de passe, confirmation.
@@ -467,6 +469,7 @@ impl Browser {
             arrange: None,
             column_grab: None,
             secret: Secret::default(),
+            chooser: None,
         }
     }
 
@@ -570,6 +573,22 @@ pub enum ArchiveNotice {
     Failed(String),
 }
 
+/// Gestes de la barre du dialogue Ouvrir / Enregistrer (MLG-597).
+#[derive(Debug, Clone)]
+pub enum ChooserAction {
+    Name(String),
+    Filter(usize),
+    /// Option de l'application : identifiant, valeur.
+    Choice(String, String),
+    /// Le bouton de validation.
+    Accept,
+    /// Entrée dans le champ du nom.
+    Submit,
+    Cancel,
+    /// Remplacer les fichiers qui existent (oui), ou revenir (non).
+    Replace(bool),
+}
+
 /// Gestes de la fenêtre d'archive.
 #[derive(Debug, Clone)]
 pub enum ArchiveAction {
@@ -629,6 +648,7 @@ pub enum Action {
     Peek(PeekAction),
     /// Fenêtre d'archive (MLG-592).
     Archive(ArchiveAction),
+    Chooser(ChooserAction),
 }
 
 /// Navigation, barre d'adresse et recherche.

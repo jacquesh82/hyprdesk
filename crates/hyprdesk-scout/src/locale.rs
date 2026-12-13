@@ -438,6 +438,15 @@ impl Lang {
             "Open archive…" => "Ouvrir l'archive…",
             "Empty archive" => "Archive vide",
             "Contents" => "Contenu",
+            "Keep it" => "Garder l'existant",
+            "Replace" => "Remplacer",
+            "File name" => "Nom du fichier",
+            "Files to save:" => "Fichiers à enregistrer :",
+            "Choose a file" => "Choisissez un fichier",
+            "Choose a folder" => "Choisissez un dossier",
+            "Give the file a name" => "Donnez un nom au fichier",
+            "This name is reserved" => "Ce nom est réservé",
+            "This folder does not exist" => "Ce dossier n'existe pas",
             "Double-click an image or a video: Quick Look" => {
                 "Double clic sur une image ou une vidéo : Coup d'œil"
             }

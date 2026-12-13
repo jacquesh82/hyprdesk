@@ -7,6 +7,7 @@ mod backend;
 mod backup;
 mod browser;
 mod checksum;
+mod chooser;
 mod cli;
 mod columns;
 mod complete;
@@ -56,6 +57,15 @@ fn main() -> std::process::ExitCode {
             .collect();
         return hyprdesk_preview::media_player::cli(&args);
     }
+    // Dialogue Ouvrir / Enregistrer du portail (MLG-597) : la demande sur
+    // l'entrée standard, les réponses sur la sortie, relayées par une
+    // socket depuis la fenêtre de choix (ce processus ou celui qui tourne).
+    if arguments
+        .first()
+        .is_some_and(|arg| arg == hyprdesk_files::chooser::COMMAND)
+    {
+        return choose(roots);
+    }
     let detach = arguments.first().is_some_and(|arg| arg == "--detach");
     if detach {
         arguments.remove(0);
@@ -101,9 +111,50 @@ fn main() -> std::process::ExitCode {
             }
         };
     }
+    run(roots, request, None)
+}
+
+/// `hyprfiles choose` : lit la demande, ouvre la socket des réponses, puis
+/// la confie à HyprFiles qui tourne ou lance HyprFiles avec elle.
+fn choose(roots: config::Roots) -> std::process::ExitCode {
+    let mut line = String::new();
+    let ask = std::io::stdin()
+        .read_line(&mut line)
+        .ok()
+        .and_then(|_| hyprdesk_files::chooser::Ask::parse(&line));
+    let Some(ask) = ask else {
+        eprintln!("hyprfiles choose: expected a request on standard input");
+        return std::process::ExitCode::from(2);
+    };
+    let (listener, reply) = match ipc::reply_socket() {
+        Ok(socket) => socket,
+        Err(error) => {
+            eprintln!("hyprfiles choose: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let relay = ipc::relay_choice(listener, reply.clone());
+    let request = cli::Request::Choose {
+        ask: Box::new(ask),
+        reply,
+    };
+    run(roots, request, Some(relay))
+}
+
+fn run(
+    roots: config::Roots,
+    request: cli::Request,
+    relay: Option<std::thread::JoinHandle<()>>,
+) -> std::process::ExitCode {
     let dropping = matches!(request, cli::Request::Drop { .. });
     let server = match ipc::start(&request) {
-        Ok(ipc::Endpoint::Forwarded) => return std::process::ExitCode::SUCCESS,
+        Ok(ipc::Endpoint::Forwarded) => {
+            // Un choix confié à HyprFiles qui tourne : on attend sa réponse.
+            if let Some(relay) = relay {
+                let _ = relay.join();
+            }
+            return std::process::ExitCode::SUCCESS;
+        }
         // Un dépôt va à une fenêtre ouverte : sans HyprFiles lancé, rien à faire.
         Ok(_) if dropping => {
             eprintln!("hyprdesk-scout: no HyprFiles window to drop into");

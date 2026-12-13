@@ -47,6 +47,11 @@ impl App {
             | PickAction::OpenSelectedTab
             | PickAction::OpenSelectedWindow => {
                 browser.dialog = None;
+                // Fenêtre de choix, rien de choisi : Entrée valide le
+                // dialogue (le nom à enregistrer, le dossier affiché).
+                if browser.chooser.is_some() && browser.tab().slot().current().is_none() {
+                    return self.chooser_action(id, browser, ChooserAction::Submit);
+                }
                 if let Some(entry) = browser.tab().slot().current().cloned() {
                     let target = match action {
                         PickAction::OpenSelectedTab => OpenTarget::Tab,

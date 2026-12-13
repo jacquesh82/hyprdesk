@@ -105,6 +105,7 @@ pub mod portal_compte_carte;
 pub mod portal_eis;
 pub mod portal_fenetre;
 pub mod portal_fichiers;
+pub mod portal_hyprfiles;
 pub mod portal_impression;
 pub mod portal_impression_bus;
 pub mod portal_impression_carte;

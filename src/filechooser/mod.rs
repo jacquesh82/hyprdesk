@@ -124,74 +124,7 @@ impl Filter {
     }
 }
 
-/// Motif glob (`*`, `?`, `[abc]`, `[a-z]`, `[!x]`) contre un nom de fichier.
-/// La casse ASCII est ignorée : `*.jpg` prend aussi `PHOTO.JPG`, comme les
-/// dialogues de GTK 4 et de Qt.
-pub fn glob_match(pattern: &str, name: &str) -> bool {
-    let p: Vec<char> = pattern.chars().map(|c| c.to_ascii_lowercase()).collect();
-    let n: Vec<char> = name.chars().map(|c| c.to_ascii_lowercase()).collect();
-    glob_at(&p, &n)
-}
-
-fn glob_at(p: &[char], n: &[char]) -> bool {
-    match p.first() {
-        None => n.is_empty(),
-        Some('*') => (0..=n.len()).any(|i| glob_at(&p[1..], &n[i..])),
-        Some('?') => !n.is_empty() && glob_at(&p[1..], &n[1..]),
-        Some('[') => {
-            let Some(c) = n.first() else {
-                return false;
-            };
-            match class_match(&p[1..], *c) {
-                Some((ok, used)) => ok && glob_at(&p[1 + used..], &n[1..]),
-                // `[` sans `]` : un caractère comme un autre.
-                None => *c == '[' && glob_at(&p[1..], &n[1..]),
-            }
-        }
-        Some(c) => n.first() == Some(c) && glob_at(&p[1..], &n[1..]),
-    }
-}
-
-/// Classe `[…]` (sans le `[`) : (le caractère y est, caractères lus avec `]`).
-fn class_match(p: &[char], c: char) -> Option<(bool, usize)> {
-    let mut i = 0;
-    let negate = matches!(p.first(), Some('!') | Some('^'));
-    if negate {
-        i += 1;
-    }
-    let mut found = false;
-    let start = i;
-    while i < p.len() {
-        if p[i] == ']' && i > start {
-            return Some((found != negate, i + 1));
-        }
-        if i + 2 < p.len() && p[i + 1] == '-' && p[i + 2] != ']' {
-            if p[i] <= c && c <= p[i + 2] {
-                found = true;
-            }
-            i += 3;
-        } else {
-            if p[i] == c {
-                found = true;
-            }
-            i += 1;
-        }
-    }
-    None
-}
-
-/// Type MIME d'une règle (`image/*`, `text/plain`) contre celui d'un fichier.
-pub fn mime_match(rule: &str, mime: &str) -> bool {
-    let rule = rule.trim().to_ascii_lowercase();
-    let mime = mime.trim().to_ascii_lowercase();
-    if rule == "*" || rule == "*/*" {
-        return true;
-    }
-    match rule.strip_suffix("/*") {
-        Some(major) => mime.split('/').next() == Some(major),
-        None => rule == mime,
-    }
-}
+pub use hyprdesk_files::chooser::{glob_match, mime_match};
 
 /// Une option de la demande (`choices`) : liste déroulante, ou case à cocher
 /// quand `options` est vide (valeur `"true"` / `"false"`).
@@ -540,48 +473,9 @@ pub fn reply_filter(asked: &[Filter], chosen: Option<Filter>) -> Option<Filter> 
 
 // --- Enregistrement ----------------------------------------------------------
 
-/// Nom d'enregistrement refusé.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NameError {
-    Empty,
-    /// `.` ou `..`.
-    Reserved,
-    /// Le dossier de destination n'existe pas.
-    NoFolder,
-}
-
-/// Cible d'un enregistrement : le nom saisi dans `folder` (un nom avec des
-/// `/` est un chemin, relatif à `folder` ou absolu, `~` compris).
-pub fn save_target(folder: &Path, name: &str, home: &Path) -> Result<PathBuf, NameError> {
-    let name = name.trim_end();
-    if name.trim().is_empty() || name.ends_with('/') {
-        return Err(NameError::Empty);
-    }
-    let target = resolve_typed(name, folder, home);
-    match target.file_name().map(|n| n.to_string_lossy().into_owned()) {
-        None => Err(NameError::Reserved),
-        Some(n) if n == "." || n == ".." => Err(NameError::Reserved),
-        Some(_) => {
-            if target.parent().is_some_and(Path::is_dir) {
-                Ok(target)
-            } else {
-                Err(NameError::NoFolder)
-            }
-        }
-    }
-}
-
-/// Cibles de `SaveFiles` dans `folder`, et celles qui existent déjà (à
-/// confirmer avant d'écraser).
-pub fn save_many(
-    folder: &Path,
-    files: &[String],
-    exists: impl Fn(&Path) -> bool,
-) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let targets: Vec<PathBuf> = files.iter().map(|f| folder.join(f)).collect();
-    let taken = targets.iter().filter(|p| exists(p)).cloned().collect();
-    (targets, taken)
-}
+/// Nom d'enregistrement refusé, cible d'un enregistrement, fichiers à poser :
+/// les règles que partage HyprFiles en dialogue (MLG-597).
+pub use hyprdesk_files::chooser::{NameError, save_many, save_target};
 
 // --- Chemin saisi --------------------------------------------------------------
 

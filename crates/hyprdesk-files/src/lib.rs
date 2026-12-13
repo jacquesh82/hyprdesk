@@ -12,9 +12,12 @@
 //!   Wayland, lisibles par les autres gestionnaires de fichiers ;
 //! - [`uri`] : chemins en URI `file://` et retour ;
 //! - [`icons`] : icône d'un fichier d'après son type MIME (MLG-515) ;
-//! - [`bridge`] : glisser de HyprFiles au bureau et retour (MLG-515).
+//! - [`bridge`] : glisser de HyprFiles au bureau et retour (MLG-515) ;
+//! - [`chooser`] : HyprFiles en dialogue Ouvrir / Enregistrer du portail
+//!   (MLG-597).
 
 pub mod bridge;
+pub mod chooser;
 pub mod clipboard;
 pub mod icons;
 pub mod selection;

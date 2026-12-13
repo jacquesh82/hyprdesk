@@ -30,6 +30,21 @@ and this project adheres to
   files, sort, free space) each go to the top or the bottom, in any order.
   A layout saved before keeps its look: the status bar sits right after
   the path bar (MLG-591).
+- **Open and Save dialogs are HyprFiles** — when HyprFiles is installed,
+  the file dialog of every application (hyprdesk portal, FileChooser) is a
+  HyprFiles window: favorites and XDG folders, volumes to mount, network
+  places, tabs, the four views, Back/Forward, the clickable path, search,
+  tags, Quick Look, New folder and the keyboard shortcuts, with the dialog
+  bar at the bottom: file name (Save), the application's filters and
+  options, Cancel and Open/Save/Select. A file opened (double-click,
+  Enter) is chosen; with nothing selected, Enter validates the name or the
+  folder shown; Escape cancels; replacing a file asks first. The window
+  floats, opens in the folder the application asks for, and a running
+  HyprFiles takes the request (otherwise one starts for it and quits with
+  it). If the application gives up, the window closes. Without HyprFiles,
+  or if it does not answer within 2 s, the previous dialog takes over;
+  `HYPRDESK_FILECHOOSER=carte` keeps it. Contract in
+  `hyprdesk_files::chooser`, shared with the portal (MLG-597).
 - **HyprFiles: double-click an image or a video for Quick Look** — on by
   default, a new setting (Settings, *Double-click an image or a video: Quick
   Look*) opens images and videos in Quick Look instead of their default
