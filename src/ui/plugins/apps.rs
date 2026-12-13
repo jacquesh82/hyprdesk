@@ -102,6 +102,8 @@ pub enum Msg {
     /// Choix du dialogue de fichiers (`None` : celui de chaque application).
     Dialog(Option<Backend>),
     DialogLoaded(filedialog::Etat),
+    /// Arrière-plan des dialogues (`dialog_backdrop`).
+    Backdrop(crate::voile::Fond),
     FmLoaded(crate::filemanager::Etat),
     /// Pose « Coup d'œil » dans le menu du gestionnaire choisi.
     FmPose,
@@ -597,6 +599,26 @@ impl App {
                 .spacing(6)
                 .width(Length::Fill),
             ),
+            self.field(
+                "Arrière-plan",
+                "dialog_backdrop",
+                self.choosable(
+                    pick_list(
+                        crate::voile::Fond::ALL,
+                        Some(crate::voile::Fond::of(&self.cfg.general.dialog_backdrop)),
+                        |f| wrap(Msg::Backdrop(f)),
+                    )
+                    .font(self.font)
+                    .width(240)
+                ),
+            ),
+            text(
+                "Derrière les dialogues d'ouverture et d'enregistrement : le bureau flouté, \
+                 assombri, ou laissé tel quel."
+            )
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
         ]
         .spacing(14)
         .into()
@@ -745,6 +767,10 @@ impl App {
                 )
                 .chain(load_dialog(value));
                 Task::batch([saved, files])
+            }
+            Msg::Backdrop(f) => {
+                self.settings.dialog_backdrop = Some(f.value().to_string());
+                self.commit()
             }
             Msg::SystemLoaded(m) => {
                 if let Some(p) = self.panel.as_mut() {

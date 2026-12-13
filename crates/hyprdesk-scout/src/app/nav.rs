@@ -47,7 +47,7 @@ impl App {
                         path.parent().map(|path| Place::Local(path.to_path_buf()))
                     }
                     Place::Search { root, .. } => Some(Place::Local(root.clone())),
-                    Place::Trash => Some(Place::Local(self.roots.home.clone())),
+                    Place::Trash | Place::Recent => Some(Place::Local(self.roots.home.clone())),
                 };
                 if let Some(place) = next {
                     return self.navigate(id, browser, place, true);

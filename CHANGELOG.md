@@ -10,6 +10,25 @@ and this project adheres to
 
 ### Added
 
+- **Open and Save dialogs sit over their application** — the HyprFiles
+  chooser is centred over the calling window, attached to it (xdg-foreign)
+  and modal (xdg-dialog) when the application asks for it. The vendored
+  `iced_winit` now exposes each window's `xdg_toplevel`
+  (`iced_winit::platform::wayland::xdg_toplevel`, proposed upstream). A new
+  setting, *Settings → Applications → Background* (`dialog_backdrop`:
+  `blur`, the default, `dim` or `none`), blurs or dims the desktop behind
+  portal dialogs (MLG-600).
+- **HyprFiles: Recent** — a *Recent* place lists the files shared with GTK
+  (`recently-used.xbel`, also KDE Frameworks 6) and older Qt/KDE
+  applications (`RecentDocuments`), newest first. Files opened in HyprFiles
+  or chosen through the dialog are recorded there, so iced applications get
+  a recent list too; nothing is recorded when *remember recent files* is
+  off. The portal's own dialog reads both lists (MLG-600).
+- **HyprFiles: search by path** — typing part of a path in the search
+  (`prod/lora/madison/modeles/`) finds it: the index first, otherwise a
+  breadth-first walk of folders only, shallowest first; a trailing `/`
+  means the folder itself, otherwise the last name is a beginning; case is
+  ignored, and `/`, `~/`, `./` anchor the path (MLG-601).
 - **HyprPerf: what is causing pressure** — clicking the health badge
   (*Under pressure*, *Saturated*, now ending in ›), the Pressure curve or its
   *What is causing pressure?* button opens a panel on the resource the

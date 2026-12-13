@@ -149,7 +149,7 @@ components! {
         index_exclude_cat, index_max_size, index_interval, index_max_watches,
         index_resources, index_storage, index_autostart,
     ];
-    "apps" => [apps, file_dialog];
+    "apps" => [apps, file_dialog, dialog_backdrop];
     "language" => [locale_apps, locale_formats, locale_first_weekday, locale_hours];
     "autostart" => [] + [Autostart];
     "assistant" => [

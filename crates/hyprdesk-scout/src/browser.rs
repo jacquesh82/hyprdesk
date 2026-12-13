@@ -615,6 +615,7 @@ pub enum ArchiveAction {
 pub enum Route {
     Local(PathBuf),
     Trash,
+    Recent,
     Search(PathBuf, String, crate::plugins::SearchBackend),
 }
 
@@ -623,6 +624,7 @@ impl From<Route> for Place {
         match route {
             Route::Local(path) => Self::Local(path),
             Route::Trash => Self::Trash,
+            Route::Recent => Self::Recent,
             Route::Search(root, query, backend) => Self::Search {
                 root,
                 query,

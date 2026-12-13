@@ -207,6 +207,53 @@ pub fn adresse_du_dialogue(clients: &Value, pid: u32, titre: &str) -> Option<Str
         .and_then(|c| c["address"].as_str().map(str::to_string))
 }
 
+/// L'adresse et la taille de la fenêtre la plus récente de classe
+/// `classe` (et de titre `titre`, s'il est donné), quel que soit son
+/// processus : une fenêtre de HyprFiles qui sert un dialogue (MLG-600).
+pub fn fenêtre_de_classe(
+    clients: &Value,
+    classe: &str,
+    titre: Option<&str>,
+) -> Option<(String, (u32, u32))> {
+    let c = clients
+        .as_array()?
+        .iter()
+        .filter(|c| {
+            c["class"].as_str() == Some(classe)
+                && titre.is_none_or(|t| c["title"].as_str() == Some(t))
+        })
+        .min_by_key(|c| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX))?;
+    let adresse = c["address"].as_str()?.to_string();
+    let w = c["size"][0].as_u64()? as u32;
+    let h = c["size"][1].as_u64()? as u32;
+    Some((adresse, (w, h)))
+}
+
+/// Centre sur l'application la fenêtre de classe `classe` (et de titre
+/// `titre`) et lui donne le clavier, comme [`centrer`] pour les dialogues de
+/// ce processus (bloquant, à lancer dans un fil ; 2 s d'attente au plus).
+pub fn centrer_classe(classe: &str, titre: Option<&str>, demandeur: &Demandeur) {
+    use hyprpanel_core::ipc;
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let Ok(clients) = ipc::query_json("clients") else {
+            return;
+        };
+        let Some((adresse, taille)) = fenêtre_de_classe(&clients, classe, titre) else {
+            continue;
+        };
+        if let Some(coin) = place(&clients, &adresse, taille, demandeur)
+            && let Err(e) = ipc::dispatch(&déplacer_lua(&adresse, coin))
+        {
+            tracing::debug!("fenêtre {classe} : non déplacée : {e}");
+        }
+        if let Err(e) = ipc::dispatch(&focaliser_lua(&adresse)) {
+            tracing::debug!("fenêtre {classe} : clavier non donné : {e}");
+        }
+        return;
+    }
+}
+
 /// Le dispatcher qui donne le clavier à la fenêtre `adresse`.
 pub fn focaliser_lua(adresse: &str) -> String {
     format!(
@@ -529,6 +576,28 @@ pub fn rapport() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fenetre_de_classe_la_plus_recente() {
+        let clients = serde_json::json!([
+            {"class": "io.github.jacquesh82.HyprFiles.Chooser", "title": "Ouvrir", "address": "0xa",
+             "size": [960, 640], "focusHistoryID": 3},
+            {"class": "io.github.jacquesh82.HyprFiles.Chooser", "title": "Ouvrir", "address": "0xb",
+             "size": [900, 600], "focusHistoryID": 0},
+            {"class": "io.github.jacquesh82.HyprFiles", "title": "Ouvrir", "address": "0xc",
+             "size": [10, 10], "focusHistoryID": 1}
+        ]);
+        let c = "io.github.jacquesh82.HyprFiles.Chooser";
+        assert_eq!(
+            fenêtre_de_classe(&clients, c, Some("Ouvrir")),
+            Some(("0xb".into(), (900, 600)))
+        );
+        assert_eq!(fenêtre_de_classe(&clients, c, Some("Autre")), None);
+        assert_eq!(
+            fenêtre_de_classe(&clients, c, None).map(|f| f.0),
+            Some("0xb".into())
+        );
+    }
 
     #[test]
     fn doctor_des_dialogues() {

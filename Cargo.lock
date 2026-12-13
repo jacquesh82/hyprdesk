@@ -1711,6 +1711,7 @@ dependencies = [
  "smithay-clipboard",
  "wayland-backend",
  "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]
@@ -1800,6 +1801,7 @@ dependencies = [
  "hyprdesk-preview",
  "hyprdesk-theme-client",
  "iced",
+ "iced_winit",
  "image",
  "libc",
  "notify",

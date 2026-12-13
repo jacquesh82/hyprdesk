@@ -457,9 +457,8 @@ pub fn list(at: &Location) -> Listing {
         },
         Location::Recent => {
             let roots = crate::filedialog::Roots::from_env();
-            let xbel =
-                std::fs::read_to_string(roots.data.join("recently-used.xbel")).unwrap_or_default();
-            let entries = fc::recent_files(&xbel)
+            // Listes de GTK et de Qt/KDE (MLG-600).
+            let entries = hyprdesk_files::recent::list(&roots.data, fc::RECENT_MAX)
                 .into_iter()
                 .filter_map(|path| {
                     let meta = std::fs::metadata(&path).ok()?;

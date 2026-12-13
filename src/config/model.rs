@@ -2086,6 +2086,10 @@ pub struct General {
     /// Dialogue de fichiers de toutes les applications (`gtk`, `kde`,
     /// `gnome` ; vide : celui de chacune), `crate::filedialog`.
     pub file_dialog: String,
+    /// Arrière-plan des dialogues du portail (Ouvrir, Enregistrer…) :
+    /// `blur` (flouté, défaut si vide), `dim` (assombri), `none`
+    /// (`crate::voile`).
+    pub dialog_backdrop: String,
     /// Langue des applications (`LANG`, `fr_FR.UTF-8` ; vide : celle du
     /// système), posée par `env.lua` (`crate::region`, MLG-469).
     pub locale_apps: String,
@@ -2212,6 +2216,7 @@ impl Default for General {
             gpu: Default::default(),
             hyprland_gpu: String::new(),
             file_dialog: String::new(),
+            dialog_backdrop: String::new(),
             locale_apps: String::new(),
             locale_formats: String::new(),
             locale_first_weekday: String::new(),

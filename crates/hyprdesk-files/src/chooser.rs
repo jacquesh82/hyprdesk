@@ -91,6 +91,11 @@ pub struct Ask {
     pub current_file: Option<String>,
     /// Noms des fichiers à poser (`SaveFiles`).
     pub files: Vec<String>,
+    /// Fenêtre de l'application (`parent_window` du portail :
+    /// « wayland:<handle> », « x11:<XID> » ou vide).
+    pub parent_window: String,
+    /// Modal pour l'application.
+    pub modal: bool,
 }
 
 impl Ask {
@@ -397,7 +402,10 @@ mod tests {
         let home = Path::new("/home/u");
         assert_eq!(save_target(&dir, "a.txt", home), Ok(dir.join("a.txt")));
         assert_eq!(save_target(&dir, "  ", home), Err(NameError::Empty));
-        assert_eq!(save_target(Path::new("/"), "..", home), Err(NameError::Reserved));
+        assert_eq!(
+            save_target(Path::new("/"), "..", home),
+            Err(NameError::Reserved)
+        );
         assert_eq!(
             save_target(&dir, "absent/a.txt", home),
             Err(NameError::NoFolder)

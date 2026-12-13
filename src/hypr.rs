@@ -197,6 +197,10 @@ pub fn parse_clients(v: &Value) -> Vec<Client> {
                 .filter(|s| !s.is_empty())
                 .or(c["initialClass"].as_str())?
                 .to_string();
+            // Le voile des dialogues n'est pas une fenêtre de l'utilisateur.
+            if crate::voile::est_voile(&class) {
+                return None;
+            }
             Some(Client {
                 address: c["address"].as_str()?.to_string(),
                 class,

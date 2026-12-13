@@ -16,6 +16,9 @@ hyprdesk-files = { path = "../hyprdesk-files" }
 # Glisser-déposer Wayland : vers les autres applications, et fichiers reçus
 # (MLG-561, MLG-562).
 hyprdesk-dnd = { path = "../hyprdesk-dnd" }
+# La copie d'iced_winit (vendor/) donne l'xdg_toplevel des fenêtres : les
+# fenêtres de choix du portail s'en servent pour être modales (MLG-600).
+iced_winit = "0.14"
 # Rendus du Coup d'œil de hyprdesk (MLG-463) : Office, pages web, sons et
 # vidéos, occupation des dossiers, caches ; ni iced_layershell ni le démon.
 hyprdesk-preview = { path = "../hyprdesk-preview" }

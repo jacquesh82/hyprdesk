@@ -108,6 +108,7 @@ impl<'a> Ui<'a> {
         } else if slot.entries.is_empty() {
             self.tr_label(match slot.place {
                 Place::Trash => "No items in the trash",
+                Place::Recent => "No recent files",
                 Place::Search { .. } => "No results",
                 Place::Local(_) => "This folder is empty",
             })
@@ -826,6 +827,9 @@ impl<'a> Ui<'a> {
                     false,
                 ));
             }
+        } else if matches!(tab.place(), Place::Recent) {
+            crumbs = crumbs
+                .push(self.control("Recent", Action::Nav(NavAction::Navigate(Route::Recent))));
         } else {
             crumbs =
                 crumbs.push(self.control("Trash", Action::Nav(NavAction::Navigate(Route::Trash))));

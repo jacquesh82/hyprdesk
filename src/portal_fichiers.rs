@@ -55,6 +55,14 @@ pub fn configurer(config: PathBuf) {
     let _ = CONFIG.set(config);
 }
 
+/// Le fichier de configuration du socle (`--config`, sinon celui par défaut).
+pub fn config() -> PathBuf {
+    CONFIG
+        .get()
+        .cloned()
+        .unwrap_or_else(crate::config::default_path)
+}
+
 /// Sert `org.freedesktop.impl.portal.FileChooser` sur `conn` : chaque
 /// demande est confiée à l'hôte du dialogue.
 pub async fn servir(conn: &zbus::Connection) -> zbus::Result<()> {

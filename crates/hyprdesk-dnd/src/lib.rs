@@ -22,6 +22,8 @@ use iced::window;
 use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
+pub mod dialog;
+#[cfg(target_os = "linux")]
 mod source;
 #[cfg(target_os = "linux")]
 mod target;

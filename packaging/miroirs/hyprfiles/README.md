@@ -34,6 +34,10 @@ with the rest of the desktop instead of keeping its own:
   places kept in the **Secret Service**;
 - `org.freedesktop.FileManager1` answered, so **Show in folder** from any app
   opens HyprFiles;
+- **Recent** files shared with GTK and Qt/KDE applications, and recorded
+  when files are opened or chosen;
+- **search by path**: type `prod/lora/models/` to jump to that folder,
+  wherever it is;
 - the **file chooser** of the hyprdesk portal: `hyprfiles choose` reads a
   request (JSON, one line) on standard input, opens a HyprFiles window with
   a name field, filters, the application's options and Cancel/Open (or

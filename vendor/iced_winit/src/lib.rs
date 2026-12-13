@@ -28,6 +28,7 @@ pub use winit;
 
 pub mod clipboard;
 pub mod conversion;
+pub mod platform;
 
 mod error;
 mod proxy;
@@ -671,6 +672,8 @@ async fn run_instance<P>(
                 window.raw.set_theme(conversion::window_theme(
                     window.state.theme_mode(),
                 ));
+
+                platform::wayland::opened(id, &window.raw);
 
                 debug::theme_changed(|| {
                     if is_first {
@@ -1407,6 +1410,8 @@ fn run_action<'a, P, C>(
             window::Action::Close(id) => {
                 let _ = ui_caches.remove(&id);
                 let _ = interfaces.remove(&id);
+
+                platform::wayland::closed(id);
 
                 if let Some(window) = window_manager.remove(id) {
                     if clipboard.window_id() == Some(window.raw.id()) {

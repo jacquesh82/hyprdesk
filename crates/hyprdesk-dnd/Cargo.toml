@@ -19,3 +19,6 @@ raw-window-handle = "0.6"
 smithay-clipboard = "0.7"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
+# Dialogue rattaché à une autre application : xdg-foreign v2 (unstable) et
+# xdg-dialog v1 (staging), MLG-600.
+wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }

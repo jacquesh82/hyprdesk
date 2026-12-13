@@ -23,6 +23,13 @@ impl<'a> Ui<'a> {
                             tab,
                             None,
                         ));
+                        groups = groups.push(self.location(
+                            self.tr_label("Recent").into(),
+                            "recent",
+                            Route::Recent,
+                            tab,
+                            None,
+                        ));
                         for (key, path) in &self.app.user_dirs {
                             let icon = match key.as_str() {
                                 "DOWNLOAD" => "down",
@@ -365,6 +372,7 @@ impl<'a> Ui<'a> {
             "home" => "user-home",
             "folder" => "folder",
             "trash" => "user-trash",
+            "recent" => "document-open-recent",
             "disk" => "drive-harddisk",
             "remote" => "folder-remote",
             "usb" => "drive-removable-media-usb",

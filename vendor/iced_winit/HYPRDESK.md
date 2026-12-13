@@ -10,6 +10,26 @@ fenêtres du processus (HyprTerm, serveur unique) restaient figées. Le
 `Timeout` suit désormais le chemin d'`Outdated` : nouvelle configuration,
 donc nouvelle chaîne d'échange, puis nouveau dessin de cette seule fenêtre.
 
+Ajout : le `xdg_toplevel` de chaque fenêtre (`src/platform.rs`, MLG-600).
+iced ne donne d'une fenêtre que ses poignées `raw-window-handle`
+(`wl_display`, `wl_surface`) ; or les protocoles qui lient une fenêtre à
+une autre — `xdg-foreign` (`set_parent_of`), `xdg-dialog` (`set_modal`),
+`xdg-toplevel-icon`, `xdg-toplevel-tag`… — prennent le `xdg_toplevel`, que
+winit connaît (`WindowExtWayland::xdg_toplevel`, winit 0.30.13) sans qu'iced
+le transmette. Le registre `iced_winit::platform::wayland` le retient à
+l'ouverture de la fenêtre et l'oublie à sa fermeture ;
+`iced_winit::platform::wayland::xdg_toplevel(window::Id)` le rend (pointeur
+`wl_proxy`, valable tant que la fenêtre vit, à utiliser sur la connexion de
+winit). HyprFiles s'en sert pour attacher son dialogue Ouvrir / Enregistrer
+à la fenêtre de l'application, modal (`hyprdesk-dnd::dialog`).
+
+Proposition amont (issue/PR à ouvrir sur iced-rs/iced) : la même fonction,
+sous `#[cfg(all(feature = "wayland", unix))]`, ou mieux un
+`window::run_with_xdg_toplevel(id, f)` dans `iced_runtime` sur le modèle de
+`window::run` (qui donne déjà les poignées raw-window-handle) — ce qui
+évite le registre global. Le correctif reste petit : deux appels dans
+`src/lib.rs` (ouverture, fermeture) et `src/platform.rs`.
+
 ## Origine
 
 - Archive de départ : `iced_winit-0.14.1.crate`, https://static.crates.io/crates/iced_winit/iced_winit-0.14.1.crate

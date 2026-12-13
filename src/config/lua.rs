@@ -816,6 +816,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "gpu",
             "hyprland_gpu",
             "file_dialog",
+            "dialog_backdrop",
             "locale_apps",
             "locale_formats",
             "locale_first_weekday",
@@ -1429,6 +1430,17 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             )));
         }
         g.file_dialog = s.to_string();
+    }
+    if let Some(s) = opt_string(t, "dialog_backdrop", CTX)? {
+        let s = s.trim();
+        if !s.is_empty() && crate::voile::Fond::parse(s).is_none() {
+            return Err(err(crate::tr!(
+                "{CTX} : dialog_backdrop « {s} » inconnu (blur, dim, none, ou vide)",
+                CTX = CTX,
+                s = s.to_string()
+            )));
+        }
+        g.dialog_backdrop = s.to_string();
     }
     for (key, slot) in [
         ("locale_apps", &mut g.locale_apps),

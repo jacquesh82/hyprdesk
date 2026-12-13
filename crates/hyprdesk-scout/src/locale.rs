@@ -439,6 +439,8 @@ impl Lang {
             "Empty archive" => "Archive vide",
             "Contents" => "Contenu",
             "Keep it" => "Garder l'existant",
+            "Recent" => "Récents",
+            "No recent files" => "Aucun fichier récent",
             "Replace" => "Remplacer",
             "File name" => "Nom du fichier",
             "Files to save:" => "Fichiers à enregistrer :",

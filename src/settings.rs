@@ -382,6 +382,8 @@ pub struct Settings {
     pub hyprland_gpu: Option<String>,
     /// Dialogue de fichiers (`file_dialog = "gtk" | "kde" | "gnome" | "hyprdesk"`).
     pub file_dialog: Option<String>,
+    /// Arrière-plan des dialogues (`dialog_backdrop = "blur" | "dim" | "none"`).
+    pub dialog_backdrop: Option<String>,
     /// Langue et région (`crate::region`, MLG-469) : `LANG`, région des
     /// formats, premier jour de la semaine, heure sur 24 ou 12 heures.
     pub locale_apps: Option<String>,
@@ -702,6 +704,7 @@ impl Settings {
             gpu: has("gpu").then_some(g.gpu),
             hyprland_gpu: has("hyprland_gpu").then(|| g.hyprland_gpu.clone()),
             file_dialog: has("file_dialog").then(|| g.file_dialog.clone()),
+            dialog_backdrop: has("dialog_backdrop").then(|| g.dialog_backdrop.clone()),
             locale_apps: has("locale_apps").then(|| g.locale_apps.clone()),
             locale_formats: has("locale_formats").then(|| g.locale_formats.clone()),
             locale_first_weekday: has("locale_first_weekday")
@@ -1029,6 +1032,7 @@ impl Settings {
         set!(gpu, "gpu", g.gpu);
         set!(hyprland_gpu, "hyprland_gpu", g.hyprland_gpu);
         set!(file_dialog, "file_dialog", g.file_dialog);
+        set!(dialog_backdrop, "dialog_backdrop", g.dialog_backdrop);
         set!(locale_apps, "locale_apps", g.locale_apps);
         set!(locale_formats, "locale_formats", g.locale_formats);
         set!(
@@ -1642,6 +1646,9 @@ impl Settings {
         }
         if let Some(v) = self.file_dialog.as_ref().filter(|v| !v.is_empty()) {
             cfg.push(format!("file_dialog = {}", q(v)));
+        }
+        if let Some(v) = self.dialog_backdrop.as_ref().filter(|v| !v.is_empty()) {
+            cfg.push(format!("dialog_backdrop = {}", q(v)));
         }
         for (k, v) in [
             ("locale_apps", &self.locale_apps),
@@ -3607,7 +3614,8 @@ fn section_of(key: &str) -> usize {
             | "hyprbars" | "hyprbars_path" => 4,
             "renderer" | "gpu" | "hyprland_gpu" | "worker_threads" => 5,
             "app_scaling" => 7,
-            "apps" | "file_dialog" | "autostart" | "assistant_mode" | "ai_services" | "ai_use" => 7,
+            "apps" | "file_dialog" | "dialog_backdrop" | "autostart" | "assistant_mode"
+            | "ai_services" | "ai_use" => 7,
             "clipboard_history" | "advanced_settings" | "tour_seen" | "plugin_options"
             | "update_commands" | "disabled_plugins" | "install_mode" | "self_update"
             | "self_update_hours" => 9,

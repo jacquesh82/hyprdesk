@@ -627,6 +627,16 @@ pub static KEYS: &[Key] = keys![
                 tracing::warn!("{}", crate::tr!("dialogue de fichiers : {e}", e = e));
             }
         };
+    "dialog_backdrop", "apps", "blur | dim | none — arrière-plan des dialogues d'ouverture, d'enregistrement… du portail : flouté (défaut), assombri, ou laissé tel quel",
+        |c| crate::voile::Fond::of(&c.general.dialog_backdrop).value().to_string(),
+        |s, v, c| {
+            let f = crate::voile::Fond::parse(v.trim()).ok_or_else(|| {
+                crate::tr!("« {v} » : blur, dim ou none", v = v.to_string())
+            })?;
+            s.dialog_backdrop = Some(f.value().to_string());
+            Ok(())
+        },
+        |s| s.dialog_backdrop = None;
     "locale_apps", "language", "<locale> | system — langue des applications (LANG, fr_FR.UTF-8…), posée par env.lua pour les applications lancées ensuite ; la locale doit être générée (locale -a)",
         |c| if c.general.locale_apps.is_empty() { "system".into() } else { c.general.locale_apps.clone() },
         |s, v, c| {

@@ -97,6 +97,14 @@ async fn servir(
     renonce: oneshot::Receiver<()>,
 ) -> bool {
     poser_règle();
+    // L'arrière-plan flouté ou assombri, posé avant le dialogue pour être
+    // dessous ; retiré quand le dialogue part (réglage dialog_backdrop).
+    let _voile = tokio::task::spawn_blocking(|| {
+        crate::voile::ouvrir(crate::voile::courant(&crate::portal_fichiers::config()))
+    })
+    .await
+    .ok()
+    .flatten();
     let child = tokio::process::Command::new(programme)
         .arg(contrat::COMMAND)
         .stdin(Stdio::piped())
@@ -134,6 +142,16 @@ async fn servir(
         return false;
     }
     reply.shown();
+    // Au-dessus de la fenêtre de l'application, le clavier donné (Hyprland).
+    let qui = crate::portal_fenetre::Demandeur {
+        parent: crate::portal_fenetre::Parent::parse(&req.parent_window),
+        app_id: req.app_id.clone(),
+        pid: None,
+    };
+    let titre = Some(req.title.trim().to_string()).filter(|t| !t.is_empty());
+    std::thread::spawn(move || {
+        crate::portal_fenetre::centrer_classe(CLASSE, titre.as_deref(), &qui);
+    });
     tokio::select! {
         ligne = lignes.next_line() => {
             let réponse = match ligne {
@@ -206,6 +224,8 @@ pub fn demande(req: &Request) -> Ask {
         current_folder: req.current_folder.as_deref().map(file_uri),
         current_file: req.current_file.as_deref().map(file_uri),
         files: req.files.clone(),
+        parent_window: req.parent_window.clone(),
+        modal: req.modal,
     }
 }
 

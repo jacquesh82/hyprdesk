@@ -754,37 +754,7 @@ pub fn path_of_uri(uri: &str) -> Option<PathBuf> {
 /// modifiés d'abord, fichiers locaux seuls, sans doublon, [`RECENT_MAX`] au
 /// plus. L'existence n'est pas vérifiée ici.
 pub fn recent_files(xbel: &str) -> Vec<PathBuf> {
-    let attr = |block: &str, name: &str| -> Option<String> {
-        let key = format!("{name}=\"");
-        block
-            .split_once(key.as_str())
-            .and_then(|(_, r)| r.split_once('"'))
-            .map(|(v, _)| crate::filedialog::xml_unescape(v))
-    };
-    let mut found: Vec<(String, PathBuf)> = Vec::new();
-    for block in xbel.split("<bookmark ").skip(1) {
-        let head = block.split('>').next().unwrap_or(block);
-        let Some(path) = attr(head, "href").and_then(|u| path_of_uri(&u)) else {
-            continue;
-        };
-        let when = attr(head, "modified")
-            .or_else(|| attr(head, "visited"))
-            .or_else(|| attr(head, "added"))
-            .unwrap_or_default();
-        found.push((when, path));
-    }
-    // Dates ISO 8601 : l'ordre du texte est celui du temps.
-    found.sort_by(|a, b| b.0.cmp(&a.0));
-    let mut out: Vec<PathBuf> = Vec::new();
-    for (_, p) in found {
-        if !out.contains(&p) {
-            out.push(p);
-        }
-        if out.len() == RECENT_MAX {
-            break;
-        }
-    }
-    out
+    hyprdesk_files::recent::merge(hyprdesk_files::recent::from_xbel(xbel), RECENT_MAX)
 }
 
 /// Un volume monté montré dans la barre latérale.

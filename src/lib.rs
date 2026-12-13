@@ -162,6 +162,7 @@ pub mod updates;
 pub mod users;
 pub mod video;
 pub mod voice;
+pub mod voile;
 pub mod volumes;
 pub mod wallpaper_fx;
 pub mod widgets;

@@ -143,6 +143,9 @@ pub enum Message {
     Begin(Request),
     /// Le portail a renoncé au choix de cette fenêtre (MLG-597).
     ChooserGone(window::Id),
+    /// Fenêtre de choix ouverte : ses poignées Wayland, pour la rattacher à
+    /// l'application (MLG-600).
+    ChooserWindow(window::Id, Option<hyprdesk_dnd::Handles>),
     Opened(window::Id, Result<Entry, String>, OpenTarget),
     /// Contenu d'une archive lu pour sa fenêtre (MLG-592) : fenêtre,
     /// lecture, résultat.
@@ -644,7 +647,40 @@ impl App {
         let listing = Task::perform(
             async move {
                 let _permit = pool.acquire().await.map_err(|e| e.to_string())?;
+                // Un bout de chemin (MLG-601) : l'index d'abord (il cherche
+                // aussi dans les chemins), le parcours du disque s'il ne
+                // donne rien ; un bout ancré (`/`, `~/`, `./`) se suit
+                // directement.
+                let fragment = match &place {
+                    Place::Search { query, .. } => crate::fs::path_fragment(query),
+                    _ => None,
+                };
                 let indexed = if let Place::Search {
+                    root,
+                    backend: SearchBackend::Indexed,
+                    ..
+                } = &place
+                    && let Some(fragment) = &fragment
+                {
+                    if index_enabled && !crate::fs::anchored(fragment) {
+                        let asked = fragment.trim_end_matches('/');
+                        match tokio::fs::canonicalize(root).await {
+                            Ok(root) => plugins::query_index(asked, index_socket.as_deref(), &root)
+                                .await
+                                .ok()
+                                .map(|mut answer| {
+                                    answer
+                                        .paths
+                                        .retain(|p| crate::fs::matches_fragment(p, fragment));
+                                    answer
+                                })
+                                .filter(|answer| !answer.paths.is_empty()),
+                            Err(_) => None,
+                        }
+                    } else {
+                        None
+                    }
+                } else if let Place::Search {
                     root,
                     query,
                     backend: SearchBackend::Indexed,
@@ -1397,6 +1433,8 @@ impl App {
                 // Fenêtre de choix fermée sans réponse : abandon (MLG-597).
                 if let Some(mut chooser) = self.browsers.remove(&id).and_then(|b| b.chooser) {
                     chooser.send(&hyprdesk_files::chooser::Reply::Cancelled);
+                    #[cfg(target_os = "linux")]
+                    hyprdesk_dnd::dialog::detach(id);
                 }
                 self.archives.remove(&id);
                 hyprdesk_dnd::unregister(id);
@@ -1999,6 +2037,7 @@ impl App {
                 }
             }
             Message::ChooserGone(id) => return self.chooser_gone(id),
+            Message::ChooserWindow(id, handles) => return self.chooser_window(id, handles),
             Message::Feedback(_, Ok(())) | Message::Noop => {}
         }
         Task::none()
@@ -2443,7 +2482,13 @@ impl App {
             // Catalogue pas encore lu ou type sans application : `xdg-open`.
             let apps = self.apps.clone();
             match default_app(&apps, &entry.path) {
-                Some(app) => self.launch_app(id, app, &[entry.path]),
+                Some(app) => {
+                    remember_recent(
+                        vec![entry.path.clone()],
+                        (app.name.clone(), app.exec.clone()),
+                    );
+                    self.launch_app(id, app, &[entry.path])
+                }
                 None => external(
                     id,
                     "xdg-open".into(),
@@ -3463,6 +3508,7 @@ pub fn location_label(place: &Place, home: &Path, lang: Lang) -> String {
         Place::Local(path) if path == home => lang.get("Home").into(),
         Place::Local(path) => display_name(path),
         Place::Trash => lang.get("Trash").into(),
+        Place::Recent => lang.get("Recent").into(),
         Place::Search { query, .. } => query.clone(),
     }
 }
@@ -3677,4 +3723,28 @@ pub(crate) fn is_picture_or_video(entry: &Entry) -> bool {
             }),
         _ => false,
     }
+}
+
+/// Inscrit des fichiers ouverts ou choisis dans la liste partagée des
+/// fichiers récents (GTK, Qt/KDE), hors du fil de l'interface, sauf si
+/// l'utilisateur a coupé l'historique (MLG-600).
+pub(crate) fn remember_recent(paths: Vec<PathBuf>, (name, exec): (String, String)) {
+    if paths.is_empty() || cfg!(test) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let Some(data) = crate::fs::data_home() else {
+            return;
+        };
+        if !hyprdesk_files::recent::remembered() {
+            return;
+        }
+        for path in paths.iter().filter(|p| p.is_file()) {
+            let mime = crate::apps::mime_of(path, false);
+            if let Err(error) = hyprdesk_files::recent::record(&data, path, &mime, (&name, &exec)) {
+                eprintln!("hyprfiles: recent files: {error}");
+                return;
+            }
+        }
+    });
 }

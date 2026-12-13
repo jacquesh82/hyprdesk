@@ -30,11 +30,15 @@ impl App {
         let offer = std::mem::take(&mut self.tour_offer);
         let save = ask.method == hyprdesk_files::chooser::Method::Save;
         let task = self.open_browser(vec![tab], 0, CHOOSER_SIZE, CHOOSER_ID, move |id| {
-            if save {
+            // Rattachée à l'application, modale pour elle, dès qu'elle est là.
+            let attach = window::run(id, |w| hyprdesk_dnd::handles(w))
+                .map(move |handles| Message::ChooserWindow(id, handles));
+            let focus = if save {
                 focus_input(input_id(id, "chooser-name"))
             } else {
                 Task::none()
-            }
+            };
+            Task::batch([attach, focus])
         });
         self.tour_offer = offer;
         let Some((&id, browser)) = self.browsers.iter_mut().find(|(_, b)| b.tab().id == tab_id)
@@ -63,6 +67,43 @@ impl App {
             None => Task::none(),
         };
         Task::batch([task, gone])
+    }
+
+    /// La fenêtre de choix est ouverte : fille de la fenêtre de
+    /// l'application (`parent_window` « wayland:… »), modale pour elle si la
+    /// demande le veut. Une application X11 ou sans fenêtre donnée : le
+    /// portail la place seulement au-dessus.
+    pub(super) fn chooser_window(
+        &mut self,
+        id: window::Id,
+        handles: Option<hyprdesk_dnd::Handles>,
+    ) -> Task<Message> {
+        #[cfg(target_os = "linux")]
+        if let (Some(handles), Some(chooser)) = (
+            handles,
+            self.browsers.get(&id).and_then(|b| b.chooser.as_ref()),
+        ) {
+            let parent = chooser
+                .ask
+                .parent_window
+                .trim()
+                .strip_prefix("wayland:")
+                .map(str::trim)
+                .filter(|h| !h.is_empty());
+            let toplevel =
+                iced_winit::platform::wayland::xdg_toplevel(id).map(|p| p.as_ptr() as usize);
+            let modal = chooser.ask.modal && parent.is_some();
+            match hyprdesk_dnd::dialog::attach(id, handles, toplevel, parent, modal) {
+                Ok(done) if parent.is_some() && !done.parent => {
+                    eprintln!("hyprfiles: compositor without xdg-foreign, dialog not attached")
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!("hyprfiles: dialog not attached: {error}"),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (id, handles);
+        Task::none()
     }
 
     /// Le portail a renoncé : la fenêtre se ferme sans répondre.
@@ -206,6 +247,17 @@ impl App {
         };
         let reply = chooser.chosen(&paths);
         chooser.send(&reply);
+        // Ce qu'une application ouvre ou enregistre par le dialogue rejoint
+        // les récents, sous son nom (les applications iced n'en tiennent pas).
+        if chooser.ask.method != hyprdesk_files::chooser::Method::SaveMany && !chooser.ask.directory
+        {
+            let app = if chooser.ask.app_id.trim().is_empty() {
+                "HyprFiles".to_owned()
+            } else {
+                chooser.ask.app_id.clone()
+            };
+            super::remember_recent(paths.clone(), (app.clone(), app));
+        }
         window::close(id)
     }
 }

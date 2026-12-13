@@ -24,6 +24,8 @@ impl Mode {
 pub enum Place {
     Local(PathBuf),
     Trash,
+    /// Fichiers récents partagés avec GTK et Qt/KDE (MLG-600).
+    Recent,
     Search {
         root: PathBuf,
         query: String,
@@ -35,7 +37,7 @@ impl Place {
     pub fn root(&self) -> Option<&Path> {
         match self {
             Self::Local(path) | Self::Search { root: path, .. } => Some(path),
-            Self::Trash => None,
+            Self::Trash | Self::Recent => None,
         }
     }
 }
