@@ -3,6 +3,10 @@
 use super::*;
 use iced::widget::column;
 
+/// L'exemple du champ de commande du plugin Terminal : une commande, pas un
+/// texte à traduire.
+const TERMINAL_EXAMPLE: &str = "hyprterm --hold";
+
 impl<'a> Ui<'a> {
     pub(super) fn time_machine(self, timeline: &'a crate::backup::Timeline) -> El<'a> {
         use crate::backup::Work;
@@ -154,7 +158,7 @@ impl<'a> Ui<'a> {
                 column = column
                     .push(
                         iced::widget::text_input(
-                            "hyprterm --hold",
+                            TERMINAL_EXAMPLE,
                             &app
                                 .terminal_draft
                                 .clone()
