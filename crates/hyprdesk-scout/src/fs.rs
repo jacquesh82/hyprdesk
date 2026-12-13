@@ -114,7 +114,20 @@ pub fn list(
         Place::Trash => list_trash()?,
         Place::Recent => list_recent(cancel)?,
         Place::Search { root, query, .. } => match path_fragment(query) {
-            Some(fragment) => find_path(root, &fragment, hidden, cancel)?,
+            Some(fragment) => {
+                let found = find_path(root, &fragment, hidden, cancel)?;
+                // Rien sous le dossier ouvert : tout le dossier personnel.
+                match std::env::var_os("HOME").map(PathBuf::from) {
+                    Some(home)
+                        if found.entries.is_empty()
+                            && !anchored(&fragment)
+                            && !home.starts_with(root) =>
+                    {
+                        find_path(&home, &fragment, hidden, cancel)?
+                    }
+                    _ => found,
+                }
+            }
             None => search(root, query, hidden, cancel, tags)?,
         },
     };
@@ -306,14 +319,28 @@ pub fn find_path(
     let first = first.to_lowercase();
     let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
     let device = fs::metadata(&root).map_err(|e| e.to_string())?.dev();
-    let mut queue = std::collections::VecDeque::from([root]);
+    // Dossiers de dépendances et de construction, immenses et presque
+    // jamais visés : sautés, sauf si le bout de chemin les nomme.
+    let skipped = |name: &str| {
+        matches!(
+            name,
+            "node_modules" | "target" | "__pycache__" | "site-packages" | "venv"
+        ) && !names.iter().any(|n| n.eq_ignore_ascii_case(name))
+    };
+    let mut queue = std::collections::VecDeque::from([(root, 0usize)]);
     let mut visited = 0usize;
     let mut partial = false;
-    while let Some(dir) = queue.pop_front() {
+    // Profondeur des premières réponses : deux niveaux de plus sont vus,
+    // puis le parcours s'arrête (les moins profondes suffisent).
+    let mut found_at: Option<usize> = None;
+    while let Some((dir, depth)) = queue.pop_front() {
         cancelled(cancel).map_err(|e| e.to_string())?;
         visited += 1;
         if visited > 2_000_000 || entries.len() >= 2_000 {
             partial = true;
+            break;
+        }
+        if found_at.is_some_and(|at| depth > at + 2) {
             break;
         }
         let Ok(children) = fs::read_dir(&dir) else {
@@ -330,13 +357,18 @@ pub fn find_path(
                 matched = true;
             }
             if child.file_type().is_ok_and(|t| t.is_dir())
+                && !skipped(&lower)
                 && child.metadata().is_ok_and(|m| m.dev() == device)
             {
-                queue.push_back(child.path());
+                queue.push_back((child.path(), depth + 1));
             }
         }
         if matched {
+            let before = entries.len();
             follow(&mut entries, dir, &names);
+            if entries.len() > before && found_at.is_none() {
+                found_at = Some(depth);
+            }
         }
     }
     Ok(Listing { entries, partial })
