@@ -378,6 +378,11 @@ impl App {
         holes
     }
 
+    /// Zones du Mode Cinéma : le lecteur seul.
+    pub(super) fn panorama_cinema_geo(&self, geo: &Geo) -> bool {
+        self.panorama.cinema.is_some() && geo.panes.len() == 1 && geo.panes[0].widget == "video"
+    }
+
     /// Une seule surface accueille la vidéo : les autres gardent leur matière.
     fn panorama_video_host(&self) -> Option<Id> {
         self.panorama_surfs()
@@ -1485,10 +1490,12 @@ impl App {
         let inner = self.view_panorama_surface_inner(id);
         // Vue par défaut sans bloc de raccourcis (composition du profil
         // Réglages) : petite barre des profils, pour ne jamais rester coincé.
+        // Le Mode Cinéma n'en a pas : la croix suffit à en sortir.
         let inner = match self.panorama_surf(id).filter(|s| {
+            let geo = self.panorama_geo(s);
             self.panorama.page.get(&s.key).copied().unwrap_or(0) < self.panorama_offset()
-                && !self
-                    .panorama_geo(s)
+                && !self.panorama_cinema_geo(&geo)
+                && !geo
                     .panes
                     .iter()
                     .any(|p| p.widget == "shortcuts" || p.widget == "aside")

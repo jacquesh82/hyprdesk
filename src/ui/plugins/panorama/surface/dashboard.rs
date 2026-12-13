@@ -16,9 +16,7 @@ impl App {
         let (bg, fg, accent) = self.panorama_palette();
         // Mode Cinéma : le lecteur seul ; un appui à côté de la vidéo (ou
         // sur le bouton du coin) rend les colonnes.
-        let cinema = self.panorama.cinema.is_some()
-            && geo.panes.len() == 1
-            && geo.panes[0].widget == "video";
+        let cinema = self.panorama_cinema_geo(geo);
         let mut layers: Vec<Element<'a, Msg>> = if cinema {
             let side = 40.0;
             let restore = self
