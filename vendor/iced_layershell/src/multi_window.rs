@@ -1310,6 +1310,25 @@ pub(crate) fn run_action<P, C, E: Executor>(
                     let _ = channel.send(window.state.wayland_scale_factor() as f32);
                 };
             }
+            // hyprdesk : le moteur wgpu charge les images dans un fil à part
+            // et demande ensuite un redessin (ou une remise en page, si
+            // l'image change la taille d'un widget). Ignorées, une image
+            // chargée n'apparaissait qu'au prochain événement (la souris
+            // qui quitte une ligne, MLG-596).
+            WindowAction::RedrawAll => ev.request_refresh_all(RefreshRequest::NextFrame),
+            WindowAction::RelayoutAll => {
+                for (iced_id, window) in window_manager.iter_mut() {
+                    if let Some(cache) = user_interfaces.remove(&iced_id) {
+                        user_interfaces.build(
+                            iced_id,
+                            cache,
+                            &mut window.renderer,
+                            window.state.viewport().logical_size(),
+                        );
+                    }
+                }
+                ev.request_refresh_all(RefreshRequest::NextFrame);
+            }
             _ => {}
         },
         Action::System(action) => match action {

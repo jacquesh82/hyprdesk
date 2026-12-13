@@ -903,6 +903,23 @@ pub(crate) fn run_action<P, C, E: Executor>(
                         window.state.viewport().scale_factor(),
                     ));
                 }
+                // hyprdesk : image chargée en arrière-plan par le moteur
+                // wgpu ; sans cela elle attendait le prochain événement
+                // (MLG-596, comme iced_layershell).
+                WindowAction::RedrawAll => ev.request_refresh_all(RefreshRequest::NextFrame),
+                WindowAction::RelayoutAll => {
+                    for (iced_id, window) in window_manager.iter_mut() {
+                        if let Some(cache) = user_interfaces.remove(&iced_id) {
+                            user_interfaces.build(
+                                iced_id,
+                                cache,
+                                &mut window.renderer,
+                                window.state.viewport().logical_size(),
+                            );
+                        }
+                    }
+                    ev.request_refresh_all(RefreshRequest::NextFrame);
+                }
                 _ => {}
             }
         }

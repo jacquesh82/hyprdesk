@@ -225,6 +225,13 @@ and this project adheres to
 
 ### Fixed
 
+- **Images that appeared only when the pointer moved** — in the Open dialog,
+  the preview of a selected image waited for the pointer to leave the row.
+  The GPU renderer loads images in the background and then asks for a
+  redraw; the layer-shell and session-lock runtimes ignored that request,
+  so the image stayed hidden until the next input event. They now redraw
+  (and re-lay out, when asked) every surface, wherever hyprdesk shows an
+  image: file dialog, Quick Look, panels, lock screen (MLG-596).
 - **Desktop and HyprTerm frozen after waking from sleep** — after a suspend
   (NVIDIA driver), every frame of every surface waited one second before
   failing with a presentation timeout, forever: the launcher (Super+R) and

@@ -9,6 +9,16 @@ restait noir, le champ du mot de passe actif mais invisible. Désormais la
 taille mémorisée est oubliée et un nouveau dessin demandé : la surface est
 reconfigurée au dessin suivant.
 
+## Redessin après le chargement d'une image (MLG-596)
+
+`run_action` ignorait `window::Action::RedrawAll` et `RelayoutAll`. Le
+moteur wgpu d'iced 0.14 charge pourtant les images dans un fil à part et
+envoie justement ces actions quand l'image est prête : elle n'apparaissait
+qu'au prochain événement de la surface (dans le dialogue Ouvrir, l'aperçu
+d'une image attendait que la souris quitte la ligne). `RedrawAll` demande
+désormais un dessin de toutes les surfaces ; `RelayoutAll` reconstruit
+leurs interfaces puis les redessine, comme `Action::Reload`.
+
 ## Origine
 
 - Archive de départ : `iced_sessionlock-0.19.1.crate`, https://static.crates.io/crates/iced_sessionlock/iced_sessionlock-0.19.1.crate
