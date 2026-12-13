@@ -14,9 +14,9 @@ and this project adheres to
   in the Platforms column measures the picture's real format (black bars
   left out, snapped to 4:3, 16:9, 1.85, 2, 2.2, 2.35, 2.39 or 2.76), then
   gives the player that format over the strip's full height: a 2.39:1 film
-  grows from 800×450 to 1076×450 on a 1600×450 strip, menu and column
-  hidden, nothing cropped. A tap beside the video, or the corner button,
-  brings the layout back (MLG-606).
+  grows from 800×450 to 1076×450 on a 1600×450 strip, nothing cropped.
+  Around it the strip turns black, with only a close cross in the corner;
+  a tap beside the video, or the cross, brings the layout back (MLG-606).
 - **HyprFiles Quick Look: drag a zoomed picture** — once zoomed in, the
   picture follows the pointer when dragged (open then closed hand cursor);
   the scroll bars still work (MLG-605).

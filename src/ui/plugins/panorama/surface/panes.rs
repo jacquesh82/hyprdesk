@@ -397,6 +397,16 @@ impl App {
             .unwrap_or(&self.cfg.general.panorama)
             .video_dim;
         let playing = self.panorama.media.as_ref().is_some_and(|m| m.playing);
+        // Mode Cinéma : noir autour de la vidéo, sous la croix qui le quitte
+        // (le voile passe sous les zones), sans éclaircir au survol.
+        if self.panorama.cinema.is_some() && !holes.is_empty() {
+            return fx::Veil {
+                alpha: 1.0,
+                over_content: false,
+                fade: Duration::from_millis(u64::from(c.fade)),
+                hover: 1.0,
+            };
+        }
         fx::Veil {
             alpha: if holes.is_empty() {
                 0.0

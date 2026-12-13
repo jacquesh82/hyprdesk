@@ -22,7 +22,7 @@ impl App {
         let mut layers: Vec<Element<'a, Msg>> = if cinema {
             let side = 40.0;
             let restore = self
-                .icon_named("view-restore-symbolic", side * 0.5, fg)
+                .icon_named("window-close-symbolic", side * 0.5, fg)
                 .unwrap_or_else(|| text("×").size(18).color(fg).into());
             let quit = self.panorama_feedback(
                 button(
@@ -91,7 +91,8 @@ impl App {
                 };
             layers.push(pin(content).x(p.rect.x).y(p.rect.y).into());
         }
-        if d.controls {
+        // Mode Cinéma : rien d'autre que la vidéo et la croix.
+        if d.controls && !cinema {
             layers.push(
                 container(self.panorama_controls(s, geo, fg, false))
                     .width(Length::Fill)

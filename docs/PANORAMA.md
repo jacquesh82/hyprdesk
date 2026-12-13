@@ -157,10 +157,11 @@ des fenêtres gérées par Hyprland.
 
 **Mode Cinéma** (profil Vidéo, colonne Plateformes, quand une fenêtre vidéo est
 posée) : hyprdesk mesure le format de l'image affichée en écartant ses bandes
-noires, puis donne au lecteur ce format sur toute la hauteur du bandeau. Un
-film 2,39:1 passe ainsi de 800×450 à 1076×450 sur un bandeau 1600×450. Le menu
-et la colonne s'effacent. Rien n'est rogné, et la fenêtre ne déborde jamais sur
-l'écran voisin. Un appui à côté de la vidéo, ou sur le bouton du coin, rend la
+noires, puis donne au lecteur ce format sur toute la hauteur du bandeau. Un film
+2,39:1 passe ainsi de 800×450 à 1076×450 sur un bandeau 1600×450. Le menu et la
+colonne s'effacent : autour de la vidéo, le bandeau devient noir, avec seulement
+une croix dans le coin. Rien n'est rogné, et la fenêtre ne déborde jamais sur
+l'écran voisin. Un appui à côté de la vidéo, ou sur la croix, rend la
 composition. Fermer la vidéo, ouvrir une autre source ou changer de profil la
 rend aussi.
 
