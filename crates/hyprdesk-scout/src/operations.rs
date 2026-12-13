@@ -70,6 +70,14 @@ pub enum Operation {
         archives: Vec<PathBuf>,
         password: Option<crate::backend::Password>,
     },
+    /// Depuis la fenêtre d'archive (MLG-592) : ces membres (nom brut,
+    /// chemin), ou tout si la liste est vide, dans `destination`.
+    ExtractPart {
+        archive: PathBuf,
+        members: Vec<(String, String)>,
+        destination: PathBuf,
+        password: Option<crate::backend::Password>,
+    },
 }
 
 impl Operation {
@@ -419,6 +427,34 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Pro
             let result = crate::archive::compress(&sources, &archive, password, cancel)
                 .map(|placed| Undo::capture(placed, None));
             apply(&archive, result);
+        }
+        Operation::ExtractPart {
+            archive,
+            members,
+            destination,
+            password,
+        } => {
+            let password = password.as_ref().map(|p| p.get());
+            let result = if members.is_empty() {
+                crate::archive::extract_to(&archive, &destination, password, cancel).map(|_| ())
+            } else {
+                crate::archive_content::extract_members(
+                    &archive,
+                    &members,
+                    &destination,
+                    password,
+                    cancel,
+                )
+                .map(|_| ())
+            };
+            // Verrouillée : la fenêtre d'archive redemande le mot de passe
+            // (pas la demande d'« Extraire ici », qui reprendrait tout).
+            if let Err(error) = &result
+                && let Some(lock) = crate::archive::locked(error)
+            {
+                wrong_password |= lock.wrong;
+            }
+            apply(&archive, result.map(|_| None));
         }
         Operation::Extract { archives, password } => {
             let password = password.as_ref().map(|p| p.get());

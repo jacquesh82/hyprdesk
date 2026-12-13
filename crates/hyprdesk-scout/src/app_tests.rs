@@ -707,11 +707,13 @@ fn a_locked_archive_opens_the_password_window_and_retries_with_it() {
     ));
 }
 
-// MLG-590 : plugin Compression, une archive ouverte (double clic, Entrée)
-// s'extrait à côté d'elle ; plugin coupé, l'application par défaut.
+// MLG-590 puis MLG-592 : plugin Compression, une archive ouverte (double
+// clic, Entrée) montre son contenu ; plugin coupé, l'application par défaut.
 
 #[test]
-fn opening_an_archive_extracts_it_when_the_compression_plugin_is_on() {
+fn opening_an_archive_shows_its_content_when_the_compression_plugin_is_on() {
+    use crate::archive_content::{Listing, Member};
+    use crate::browser::{Action, ArchiveAction, ArchiveState};
     use crate::operations::Operation;
     let mut bench = Bench::new();
     let archive = bench.folder.join("photos.tar.gz");
@@ -727,13 +729,79 @@ fn opening_an_archive_extracts_it_when_the_compression_plugin_is_on() {
     assert!(bench.app.settings.plugins.archive);
     let jobs = bench.app.jobs.len();
     open(&mut bench);
+    // Une fenêtre d'archive, rien d'extrait d'office ; rouverte : la même.
+    assert_eq!(bench.app.jobs.len(), jobs);
+    assert_eq!(bench.app.archives.len(), 1);
+    open(&mut bench);
+    assert_eq!(bench.app.archives.len(), 1);
+    let (&window, view) = bench.app.archives.iter().next().unwrap();
+    assert_eq!(view.path, archive);
+    assert_eq!(view.destination, bench.folder.display().to_string());
+    assert!(matches!(view.state, ArchiveState::Loading));
+    // Liste lue : un dossier seul à la racine se déplie.
+    let member = |path: &str, folder: bool| Member {
+        raw: path.into(),
+        path: path.into(),
+        folder,
+        size: 3,
+        ..Default::default()
+    };
+    let generation = view.generation;
+    let _ = bench.app.update(Message::ArchiveListed(
+        window,
+        generation,
+        Ok(Listing {
+            members: vec![
+                member("photos", true),
+                member("photos/a.jpg", false),
+                member("photos/b.jpg", false),
+            ],
+            truncated: false,
+        }),
+    ));
+    assert!(bench.app.archives[&window].expanded.contains("photos"));
+    let act = |bench: &mut Bench, action: ArchiveAction| {
+        let _ = bench
+            .app
+            .update(Message::Act(window, Action::Archive(action)));
+    };
+    // Tout coché, puis un fichier retiré : l'autre seul s'extrait.
+    act(&mut bench, ArchiveAction::All(true));
+    act(
+        &mut bench,
+        ArchiveAction::Check("photos/a.jpg".into(), false),
+    );
+    let target = bench.folder.join("out");
+    act(
+        &mut bench,
+        ArchiveAction::Destination(target.display().to_string()),
+    );
+    act(&mut bench, ArchiveAction::Extract(true));
     assert_eq!(bench.app.jobs.len(), jobs + 1);
     assert!(matches!(
         &bench.app.jobs.back().unwrap().operation,
-        Operation::Extract { archives, password: None } if *archives == vec![archive.clone()]
+        Operation::ExtractPart { archive: a, members, destination, password: None }
+            if *a == archive
+                && *members == vec![("photos/b.jpg".to_string(), "photos/b.jpg".to_string())]
+                && *destination == target
     ));
-    // Plugin coupé : plus d'extraction, l'application par défaut s'en charge.
+    // Plugin coupé : l'application par défaut s'en charge.
     bench.app.settings.plugins.archive = false;
+    let _ = bench.app.update(Message::Closed(window));
     open(&mut bench);
-    assert_eq!(bench.app.jobs.len(), jobs + 1);
+    assert!(bench.app.archives.is_empty());
+}
+
+#[test]
+fn extraction_destination_expands_home_and_refuses_a_relative_path() {
+    use crate::app::archive::destination_path;
+    let home = std::path::Path::new("/home/u");
+    assert_eq!(
+        destination_path(" ~/Téléchargements ", home),
+        Some("/home/u/Téléchargements".into())
+    );
+    assert_eq!(destination_path("~", home), Some("/home/u".into()));
+    assert_eq!(destination_path("/srv/x", home), Some("/srv/x".into()));
+    assert_eq!(destination_path("relatif", home), None);
+    assert_eq!(destination_path("", home), None);
 }

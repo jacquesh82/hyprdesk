@@ -627,6 +627,7 @@ impl<'a> Ui<'a> {
                 Operation::Tags { .. } => "Tags",
                 Operation::Compress { .. } => "Compress",
                 Operation::Extract { .. } => "Extract here",
+                Operation::ExtractPart { .. } => "Extract",
             };
             let (status, count) =
                 job.outcome
@@ -710,7 +711,7 @@ impl<'a> Ui<'a> {
                 "Delete permanently"
             }
             Operation::Compress { .. } => "Compressing",
-            Operation::Extract { .. } => "Extracting",
+            Operation::Extract { .. } | Operation::ExtractPart { .. } => "Extracting",
             _ => "Working…",
         };
         let detail = if job.progress.total_bytes > 0 {

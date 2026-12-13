@@ -527,6 +527,71 @@ pub struct Look {
     pub full: bool,
 }
 
+/// Fenêtre d'archive (MLG-592) : le contenu d'une archive, ce qu'on en
+/// extrait et où.
+pub struct ArchiveView {
+    pub path: PathBuf,
+    /// Fenêtre d'où elle a été ouverte (« Afficher » y ouvre un onglet).
+    pub browser: window::Id,
+    pub state: ArchiveState,
+    /// Dossiers dépliés (chemins dans l'archive).
+    pub expanded: HashSet<String>,
+    /// Cochés : un dossier coché emporte son contenu.
+    pub selected: HashSet<String>,
+    /// Dossier où extraire, tel que saisi.
+    pub destination: String,
+    pub password: crate::backend::Password,
+    /// La liste ou une extraction a demandé un mot de passe.
+    pub ask_password: bool,
+    pub notice: Option<ArchiveNotice>,
+    /// Lecture en cours : une réponse plus ancienne est écartée.
+    pub generation: u64,
+}
+
+pub enum ArchiveState {
+    Loading,
+    Ready {
+        tree: std::sync::Arc<crate::archive_content::Tree>,
+        truncated: bool,
+    },
+    /// Noms chiffrés : la liste attend le mot de passe (`wrong` : celui
+    /// donné ne l'ouvre pas).
+    Locked {
+        wrong: bool,
+    },
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArchiveNotice {
+    /// Extraction lancée vers ce dossier.
+    Started(PathBuf),
+    Done(PathBuf),
+    Failed(String),
+}
+
+/// Gestes de la fenêtre d'archive.
+#[derive(Debug, Clone)]
+pub enum ArchiveAction {
+    /// Déplier ou replier un dossier.
+    Toggle(String),
+    /// Cocher ou décocher un élément.
+    Check(String, bool),
+    /// Tout cocher, ou rien.
+    All(bool),
+    Destination(String),
+    /// « Choisir… » : le portail de choix de dossier.
+    Choose,
+    Chosen(Result<Option<PathBuf>, String>),
+    Password(crate::backend::Password),
+    /// Relire la liste avec le mot de passe saisi.
+    Unlock,
+    /// Extraire : la sélection (`true`) ou tout.
+    Extract(bool),
+    /// Ouvrir ce dossier dans HyprFiles.
+    Reveal(PathBuf),
+}
+
 #[derive(Debug, Clone)]
 pub enum Route {
     Local(PathBuf),
@@ -562,6 +627,8 @@ pub enum Action {
     Pref(PrefAction),
     File(FileAction),
     Peek(PeekAction),
+    /// Fenêtre d'archive (MLG-592).
+    Archive(ArchiveAction),
 }
 
 /// Navigation, barre d'adresse et recherche.
@@ -806,6 +873,8 @@ pub enum FileAction {
 pub enum PeekAction {
     /// Lire ou mettre en pause le son ou la vidéo de l'aperçu.
     Play,
+    /// Ouvrir la fenêtre de cette archive, depuis son aperçu (MLG-592).
+    OpenArchive(PathBuf),
     QuickLook,
     Zoom(f32),
     /// Recalcule l'occupation du dossier choisi.

@@ -10,6 +10,7 @@ impl App {
         action: PeekAction,
     ) -> Task<Message> {
         match action {
+            PeekAction::OpenArchive(path) => return self.open_archive(id, path),
             PeekAction::QuickLook => return self.quicklook(id, browser),
             PeekAction::RefreshOccupancy => return self.refresh_occupancy(id, browser),
             PeekAction::Checksum => return self.compute_checksums(id, browser),

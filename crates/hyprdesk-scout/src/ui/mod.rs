@@ -35,6 +35,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod archive;
 mod arrange;
 mod dialogs;
 mod inspector;
@@ -63,6 +64,8 @@ pub fn view(app: &App, id: window::Id) -> Element<'_, Message> {
         .into()
     } else if let Some(look) = app.looks.get(&id) {
         ui.quicklook(look)
+    } else if let Some(view) = app.archives.get(&id) {
+        container(ui.archive(view)).padding(8).into()
     } else {
         Space::new().into()
     }

@@ -297,7 +297,7 @@ fn finish(
 }
 
 /// Pose `staged` sous le nom de `target`, ou le premier nom libre.
-fn place(staged: &Path, target: &Path) -> io::Result<PathBuf> {
+pub(crate) fn place(staged: &Path, target: &Path) -> io::Result<PathBuf> {
     let directory = target
         .parent()
         .ok_or_else(|| io::Error::other("Missing destination"))?;
@@ -348,6 +348,16 @@ pub fn extract(archive: &Path, password: Option<&str>, cancel: &AtomicBool) -> i
     let directory = archive
         .parent()
         .ok_or_else(|| io::Error::other("Missing parent"))?;
+    extract_to(archive, directory, password, cancel)
+}
+
+/// Comme [`extract`], dans `directory` (vue d'archive, MLG-592).
+pub fn extract_to(
+    archive: &Path,
+    directory: &Path,
+    password: Option<&str>,
+    cancel: &AtomicBool,
+) -> io::Result<PathBuf> {
     let name = archive
         .file_name()
         .and_then(OsStr::to_str)
@@ -379,24 +389,7 @@ pub fn extract(archive: &Path, password: Option<&str>, cancel: &AtomicBool) -> i
             .arg("--")
             .arg(archive);
         if let Err(error) = run_with(c, cancel, Some(password.unwrap_or(""))) {
-            let text = error.to_string();
-            // « Wrong password », « Cannot open encrypted archive », ou la
-            // question restée sans réponse (« Enter password », « Break
-            // signaled ») : l'archive est verrouillée.
-            let lock = [
-                "Wrong password",
-                "open encrypted",
-                "Enter password",
-                "Break signaled",
-            ]
-            .iter()
-            .any(|sign| text.contains(sign));
-            if lock {
-                return Err(io::Error::other(Locked {
-                    wrong: password.is_some_and(|p| !p.is_empty()),
-                }));
-            }
-            return Err(error);
+            return Err(lock_of(error, password));
         }
         cancelled(cancel)?;
         return settle(&out, directory, base);
@@ -436,6 +429,28 @@ pub fn extract(archive: &Path, password: Option<&str>, cancel: &AtomicBool) -> i
     }
     cancelled(cancel)?;
     settle(&out, directory, base)
+}
+
+/// L'échec d'un 7-Zip : « Wrong password », « Cannot open encrypted
+/// archive », ou la question restée sans réponse (« Enter password »,
+/// « Break signaled ») disent l'archive verrouillée.
+pub(crate) fn lock_of(error: io::Error, password: Option<&str>) -> io::Error {
+    let text = error.to_string();
+    let lock = [
+        "Wrong password",
+        "open encrypted",
+        "Enter password",
+        "Break signaled",
+    ]
+    .iter()
+    .any(|sign| text.contains(sign));
+    if lock {
+        io::Error::other(Locked {
+            wrong: password.is_some_and(|p| !p.is_empty()),
+        })
+    } else {
+        error
+    }
 }
 
 /// Pose ce qui est sorti de l'archive : un seul élément tel quel, plusieurs
@@ -481,14 +496,45 @@ fn summary(log: &str) -> String {
 
 /// Lance `command` jusqu'au bout, ou l'arrête à l'annulation ; une sortie
 /// en échec rend ses premiers messages d'erreur.
-fn run(command: Command, cancel: &AtomicBool) -> io::Result<()> {
+pub(crate) fn run(command: Command, cancel: &AtomicBool) -> io::Result<()> {
     run_with(command, cancel, None)
+}
+
+/// [`run_with`], en gardant la sortie standard de l'outil (une liste).
+pub(crate) fn capture(
+    mut command: Command,
+    cancel: &AtomicBool,
+    input: Option<&str>,
+) -> io::Result<String> {
+    let mut out = tempfile::tempfile()?;
+    command.stdout(Stdio::from(out.try_clone()?));
+    execute(command, cancel, input, true)?;
+    out.seek(SeekFrom::Start(0))?;
+    let mut bytes = Vec::new();
+    out.read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// [`run`], avec `input` (un mot de passe) écrit sur l'entrée standard puis
 /// fermée ; les deux sorties vont au journal (7-Zip écrit ses erreurs sur
 /// l'une ou l'autre).
-fn run_with(mut command: Command, cancel: &AtomicBool, input: Option<&str>) -> io::Result<()> {
+pub(crate) fn run_with(
+    mut command: Command,
+    cancel: &AtomicBool,
+    input: Option<&str>,
+) -> io::Result<()> {
+    command.stdout(Stdio::null());
+    execute(command, cancel, input, false)
+}
+
+/// Lance `command` ; `kept` : sa sortie standard est déjà dirigée (sinon,
+/// avec une entrée, elle va au journal : 7-Zip y écrit ses erreurs).
+fn execute(
+    mut command: Command,
+    cancel: &AtomicBool,
+    input: Option<&str>,
+    kept: bool,
+) -> io::Result<()> {
     let log = tempfile::tempfile()?;
     command
         .env("LC_ALL", "C")
@@ -497,12 +543,10 @@ fn run_with(mut command: Command, cancel: &AtomicBool, input: Option<&str>) -> i
         } else {
             Stdio::null()
         })
-        .stdout(if input.is_some() {
-            Stdio::from(log.try_clone()?)
-        } else {
-            Stdio::null()
-        })
         .stderr(log.try_clone()?);
+    if input.is_some() && !kept {
+        command.stdout(Stdio::from(log.try_clone()?));
+    }
     let mut process = command.spawn()?;
     if let Some(input) = input
         && let Some(mut stdin) = process.stdin.take()

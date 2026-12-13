@@ -71,6 +71,19 @@ impl<'a> Ui<'a> {
             for (label, value) in extra {
                 fields = fields.push(field(label, value));
             }
+            // Contenu d'une archive (MLG-592) : son résumé, l'ouvrir.
+            if let Some((
+                path,
+                Ok(Preview::Archive {
+                    tree,
+                    truncated,
+                    locked,
+                }),
+            )) = &tab.preview
+                && path == &entry.path
+            {
+                fields = fields.push(self.archive_summary(entry, tree, *truncated, *locked));
+            }
             if self.app.settings.plugins.checksum && !entry.is_dir() {
                 fields = fields.push(self.checksums(tab, entry));
             }
@@ -462,6 +475,11 @@ impl<'a> Ui<'a> {
             .center(Fill)
             .padding(16)
             .into(),
+            Ok(Preview::Archive {
+                tree,
+                truncated,
+                locked,
+            }) => self.archive_preview(entry, tree, *truncated, *locked),
             Ok(Preview::Details) => {
                 let mut body = column![
                     self.file_icon(Some(entry), 82.),

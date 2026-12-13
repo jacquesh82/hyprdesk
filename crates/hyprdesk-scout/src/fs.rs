@@ -33,6 +33,12 @@ pub fn classify(path: &Path, metadata: &fs::Metadata) -> Kind {
     if !metadata.is_file() && !link {
         return Kind::Special;
     }
+    kind_of_name(path)
+}
+
+/// Le genre d'un fichier d'après son extension (membres d'une archive
+/// compris, MLG-592).
+pub fn kind_of_name(path: &Path) -> Kind {
     let extension = path
         .extension()
         .and_then(OsStr::to_str)

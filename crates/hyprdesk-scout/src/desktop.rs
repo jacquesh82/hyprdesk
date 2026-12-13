@@ -18,6 +18,8 @@ use std::{
 
 pub const APP_ID: &str = "io.github.jacquesh82.HyprFiles";
 pub const QUICK_LOOK_ID: &str = "io.github.jacquesh82.HyprFiles.QuickLook";
+/// Fenêtre d'archive (MLG-592).
+pub const ARCHIVE_ID: &str = "io.github.jacquesh82.HyprFiles.Archive";
 
 #[derive(Debug, Clone, Default)]
 pub struct Desktop {

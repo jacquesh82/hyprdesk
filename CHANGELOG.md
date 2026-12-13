@@ -30,13 +30,19 @@ and this project adheres to
   files, sort, free space) each go to the top or the bottom, in any order.
   A layout saved before keeps its look: the status bar sits right after
   the path bar (MLG-591).
-- **HyprFiles: opening an archive extracts it** — with the Compression
-  plugin on, double-clicking an archive it reads (or pressing Enter on it)
-  extracts it next to itself, like Extract here, asking for its password
-  when it is encrypted; archive managers stay in Open with. Before, the
-  default application of the type opened it (Nautilus on a GNOME-based
-  system), so the plugin was never used. With the plugin off, nothing
-  changes (MLG-590).
+- **HyprFiles: archive view** — with the Compression plugin on,
+  double-clicking an archive (or pressing Enter on it) opens it in its own
+  window instead of extracting it straight away: its content as a tree with
+  sizes and dates, folders to unfold, boxes to tick. *Extract selection*
+  takes only what is ticked (a ticked folder takes its content), *Extract
+  all* takes everything, into the folder typed or picked with *Choose…*
+  (the desktop folder chooser), by default the archive's own folder. An
+  archive with encrypted names asks for its password before showing
+  anything; one with encrypted content asks for it next to the destination.
+  Quick Look and gallery mode show the same tree, read only, with *Open
+  archive…*; Get Info sums it up. Extract here stays in the context menu,
+  archive managers in Open with; with the plugin off, the default
+  application of the type opens it, as before (MLG-590, MLG-592).
 - **HyprFiles: Compression plugin, with encryption** — Compress… and Extract
   here become the Compression plugin (on by default, in Plugins). Formats:
   .zip, .7z, .tar.gz, .tar.xz, .tar.zst, .tar.bz2 and .tar; extraction also

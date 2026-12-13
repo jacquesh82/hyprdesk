@@ -28,6 +28,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
+pub(crate) mod archive;
 mod files;
 mod nav;
 mod net;
@@ -140,6 +141,13 @@ pub enum Message {
     ),
     Begin(Request),
     Opened(window::Id, Result<Entry, String>, OpenTarget),
+    /// Contenu d'une archive lu pour sa fenêtre (MLG-592) : fenêtre,
+    /// lecture, résultat.
+    ArchiveListed(
+        window::Id,
+        u64,
+        Result<crate::archive_content::Listing, archive::ListError>,
+    ),
     RequestReady(Vec<(Place, Option<PathBuf>)>, bool, Inspection),
     JobProgress(u64, operations::Progress),
     JobDone(u64, Outcome),
@@ -218,6 +226,8 @@ pub struct App {
     pub lang: Lang,
     pub browsers: HashMap<window::Id, Browser>,
     pub looks: HashMap<window::Id, Look>,
+    /// Fenêtres d'archive (MLG-592).
+    pub archives: HashMap<window::Id, crate::browser::ArchiveView>,
     pub user_dirs: Vec<(String, PathBuf)>,
     pub palette: Option<Palette>,
     pub desktop: crate::desktop::Desktop,
@@ -301,6 +311,7 @@ impl App {
             settings,
             browsers: HashMap::new(),
             looks: HashMap::new(),
+            archives: HashMap::new(),
             palette,
             thumbnails: Thumbnails::default(),
             jobs: VecDeque::new(),
@@ -441,6 +452,16 @@ impl App {
     }
 
     pub fn title(&self, id: window::Id) -> String {
+        if let Some(view) = self.archives.get(&id) {
+            return format!(
+                "{} · {}",
+                view.path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                self.settings.name
+            );
+        }
         if self.looks.contains_key(&id) {
             self.lang.get("Quick Look").to_owned()
         } else if let Some(browser) = self.browsers.get(&id) {
@@ -1019,6 +1040,9 @@ impl App {
                 if self.looks.contains_key(&id) {
                     return self.look_action(id, action);
                 }
+                if self.archives.contains_key(&id) {
+                    return self.archive_action(id, action);
+                }
                 return self.with_browser(id, |app, browser| app.action(id, browser, action));
             }
             Message::Loaded {
@@ -1342,13 +1366,14 @@ impl App {
             Message::Close(id) => return self.close(id),
             Message::Closed(id) => {
                 self.browsers.remove(&id);
+                self.archives.remove(&id);
                 hyprdesk_dnd::unregister(id);
                 if let Some(look) = self.looks.remove(&id)
                     && let Some(browser) = self.browsers.get_mut(&look.browser)
                 {
                     browser.quicklook = None;
                 }
-                if self.browsers.is_empty() && self.looks.is_empty() {
+                if self.browsers.is_empty() && self.looks.is_empty() && self.archives.is_empty() {
                     return iced::exit();
                 }
             }
@@ -1403,6 +1428,9 @@ impl App {
                     .flat_map(|slot| slot.entries.iter().cloned())
                     .collect();
                 return self.want_entry_icons(&entries);
+            }
+            Message::ArchiveListed(id, generation, result) => {
+                return self.archive_listed(id, generation, result);
             }
             Message::Opened(id, result, target) => {
                 return self.with_browser(id, |app, browser| match result {
@@ -1627,6 +1655,14 @@ impl App {
                         wrong: outcome.wrong_password,
                     });
                     focus = focus_input(input_id(window, "unlock"));
+                }
+                if let Some(operation) = self
+                    .jobs
+                    .iter()
+                    .find(|job| job.id == id)
+                    .map(|job| job.operation.clone())
+                {
+                    self.archive_job_done(&operation, &outcome);
                 }
                 if let Some(job) = self.jobs.iter_mut().find(|job| job.id == id) {
                     retry = crate::admin::Retry::after(&job.operation, &outcome);
@@ -2111,7 +2147,7 @@ impl App {
     }
 
     fn close(&mut self, id: window::Id) -> Task<Message> {
-        if self.looks.contains_key(&id) {
+        if self.looks.contains_key(&id) || self.archives.contains_key(&id) {
             return window::close(id);
         }
         let Some(browser) = self.browsers.get(&id) else {
@@ -2327,14 +2363,11 @@ impl App {
         } else if entry.kind == Kind::Special {
             self.quicklook(id, browser)
         } else if self.settings.plugins.archive && crate::archive::is_archive(&entry.path) {
-            // Plugin Compression : une archive ouverte s'extrait à côté
-            // d'elle, comme « Extraire ici » (MLG-590) ; une archive chiffrée
-            // demande son mot de passe. Les applications d'archives restent
-            // dans « Ouvrir avec ».
-            self.enqueue(Operation::Extract {
-                archives: vec![entry.path],
-                password: None,
-            })
+            // Plugin Compression : une archive ouverte montre son contenu,
+            // où l'on choisit quoi extraire et où (MLG-592) ; « Extraire
+            // ici » reste au menu, les applications d'archives dans « Ouvrir
+            // avec ».
+            self.open_archive(id, entry.path)
         } else {
             // L'application par défaut d'après le type que donne le nom
             // (shared-mime-info), comme « Ouvrir avec » : `xdg-open` hors
@@ -2524,6 +2557,8 @@ impl App {
             Action::Pref(action) => self.prefs_action(id, browser, action),
             Action::File(action) => self.files_action(id, browser, action),
             Action::Peek(action) => self.peek_action(id, browser, action),
+            // Gestes de la fenêtre d'archive, jamais d'un navigateur.
+            Action::Archive(_) => Task::none(),
         }
     }
 
@@ -2794,6 +2829,11 @@ impl App {
                     },
                 );
             }
+            Action::Peek(PeekAction::OpenArchive(path)) => {
+                // L'archive prend la place du Coup d'œil.
+                let browser = look.browser;
+                return Task::batch([window::close(id), self.open_archive(browser, path)]);
+            }
             Action::Peek(PeekAction::RefreshOccupancy) => {
                 let browser = look.browser;
                 return self.with_browser(browser, |app, browser_state| {
@@ -3002,6 +3042,14 @@ impl App {
         modifiers: Modifiers,
         captured: bool,
     ) -> Task<Message> {
+        if self.archives.contains_key(&id) {
+            // Échap ferme, sauf pris par un champ.
+            return if key == Key::Named(Named::Escape) && !captured {
+                window::close(id)
+            } else {
+                Task::none()
+            };
+        }
         if self.looks.contains_key(&id) {
             return match key {
                 Key::Named(Named::Escape | Named::Space) => {

@@ -52,6 +52,40 @@ pub enum Preview {
         facts: Vec<(&'static str, String)>,
         note: Option<String>,
     },
+    /// Le contenu d'une archive (MLG-592) ; `locked` : ses noms sont
+    /// chiffrés, la fenêtre d'archive demandera le mot de passe.
+    Archive {
+        tree: std::sync::Arc<crate::archive_content::Tree>,
+        truncated: bool,
+        locked: bool,
+    },
+}
+
+/// Au-delà, une archive lue d'un bout à l'autre (tar compressé) n'est pas
+/// listée pour l'aperçu.
+const STREAMED_ARCHIVE: u64 = 512 * 1024 * 1024;
+
+/// L'aperçu d'une archive : sa liste ; sinon sa fiche (outil absent,
+/// archive trop longue à lire).
+fn archive_preview(entry: &Entry, cancel: &AtomicBool) -> Result<Preview, String> {
+    let indexed = crate::archive_content::indexed(&entry.path);
+    if !indexed && entry.size > STREAMED_ARCHIVE {
+        return Ok(Preview::Details);
+    }
+    match crate::archive_content::list(&entry.path, None, cancel) {
+        Ok(listing) => Ok(Preview::Archive {
+            tree: std::sync::Arc::new(crate::archive_content::Tree::build(&listing.members)),
+            truncated: listing.truncated,
+            locked: false,
+        }),
+        Err(error) if crate::archive::locked(&error).is_some() => Ok(Preview::Archive {
+            tree: Default::default(),
+            truncated: false,
+            locked: true,
+        }),
+        Err(_) if cancelled(cancel).is_err() => Err("Cancelled".into()),
+        Err(_) => Ok(Preview::Details),
+    }
 }
 
 pub trait PreviewProvider {
@@ -273,6 +307,9 @@ pub fn load_page(
     }
     if entry.is_dir() || entry.kind == Kind::Special {
         return Ok(Preview::Details);
+    }
+    if crate::archive::is_archive(&entry.path) {
+        return archive_preview(entry, cancel);
     }
     // Le commun avant le texte : une page HTML est aussi du texte.
     let providers: [&dyn PreviewProvider; 5] = [&Vector, &Raster, &Shared(page), &Text, &Pdf(page)];
