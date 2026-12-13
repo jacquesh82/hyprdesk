@@ -148,6 +148,66 @@ fn search_filters_and_leaves_symlink_loops_and_credentials_out() {
 }
 
 #[test]
+fn rename_and_tags_undo_then_redo() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("a.txt");
+    fs::write(&file, b"x").unwrap();
+    let cancel = Cancel::default();
+    let renamed = operations::execute(
+        Operation::Rename {
+            source: file.clone(),
+            name: "b.txt".into(),
+        },
+        &cancel,
+        |_| {},
+    );
+    let target = temp.path().join("b.txt");
+    assert!(target.exists());
+    let undone = operations::execute(
+        Operation::History {
+            steps: renamed.undo,
+            redo: false,
+        },
+        &cancel,
+        |_| {},
+    );
+    assert!(file.exists() && !target.exists(), "{:?}", undone.errors);
+    assert_eq!(undone.relocations, vec![(target.clone(), file.clone())]);
+    operations::execute(
+        Operation::History {
+            steps: undone.undo,
+            redo: true,
+        },
+        &cancel,
+        |_| {},
+    );
+    assert!(target.exists() && !file.exists());
+
+    let db = temp.path().join("tags.sqlite");
+    let tagged = operations::execute(
+        Operation::Tags {
+            paths: vec![target.clone()],
+            db: db.clone(),
+            tag: "rouge".into(),
+            set: true,
+        },
+        &cancel,
+        |_| {},
+    );
+    let store = crate::metadata::Store::open(&db, false).unwrap();
+    assert_eq!(store.get(&target).unwrap(), vec!["rouge".to_string()]);
+    operations::execute(
+        Operation::History {
+            steps: tagged.undo,
+            redo: false,
+        },
+        &cancel,
+        |_| {},
+    );
+    assert!(store.get(&target).unwrap().is_empty());
+}
+
+#[test]
 fn copy_preserves_symlinks_and_never_overwrites() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source");
@@ -173,11 +233,48 @@ fn copy_preserves_symlinks_and_never_overwrites() {
     assert_eq!(fs::read(destination.join(&raw)).unwrap(), b"existing");
     let kept = destination.join(OsString::from_vec(b"n\xff x (1).txt".to_vec()));
     assert_eq!(fs::read(&kept).unwrap(), b"source");
-    assert_eq!(
-        operations::execute(Operation::Undo(result.undo), &cancel, |_| {}).completed,
-        1
+    // Annulée, la copie va à la corbeille ; rétablie, elle en revient ;
+    // annulée de nouveau, elle y retourne (MLG-602).
+    let undone = operations::execute(
+        Operation::History {
+            steps: result.undo,
+            redo: false,
+        },
+        &cancel,
+        |_| {},
+    );
+    assert_eq!(undone.completed, 1, "{:?}", undone.errors);
+    assert!(!kept.exists());
+    assert_eq!(undone.history, Some(false));
+    assert!(matches!(
+        undone.undo.as_slice(),
+        [operations::Step::Trashed { .. }]
+    ));
+    let redone = operations::execute(
+        Operation::History {
+            steps: undone.undo,
+            redo: true,
+        },
+        &cancel,
+        |_| {},
+    );
+    assert_eq!(redone.completed, 1, "{:?}", redone.errors);
+    assert_eq!(fs::read(&kept).unwrap(), b"source");
+    let again = operations::execute(
+        Operation::History {
+            steps: redone.undo,
+            redo: false,
+        },
+        &cancel,
+        |_| {},
     );
     assert!(!kept.exists());
+    // Ce que le test a mis à la corbeille du volume n'y reste pas.
+    for step in again.undo {
+        if let operations::Step::Trashed { item, .. } = step {
+            let _ = trash::os_limited::purge_all([item]);
+        }
+    }
     let link = source.join("link");
     symlink("../never-resolve", &link).unwrap();
     let copy = operations::execute(

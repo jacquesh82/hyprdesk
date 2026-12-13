@@ -889,6 +889,8 @@ pub enum FileAction {
     Erase,
     Transfer(crate::operations::Collision),
     Undo,
+    /// Refaire ce qu'Annuler vient de défaire (MLG-602).
+    Redo,
     CancelJob,
 }
 

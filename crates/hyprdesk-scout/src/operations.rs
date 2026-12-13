@@ -50,7 +50,13 @@ pub enum Operation {
         destination: PathBuf,
         symbolic: bool,
     },
-    Undo(Vec<Undo>),
+    /// Annuler (`redo: false`) ou rétablir des pas de l'historique : chacun
+    /// est défait, du dernier au premier, et le pas qui le refait est
+    /// rendu (MLG-602).
+    History {
+        steps: Vec<Step>,
+        redo: bool,
+    },
     Tags {
         paths: Vec<PathBuf>,
         db: PathBuf,
@@ -88,7 +94,7 @@ impl Operation {
             }
             Self::Restore(items) | Self::Purge(items) => items.len(),
             Self::EmptyTrash(items) => items.len(),
-            Self::Undo(items) => items.len(),
+            Self::History { steps, .. } => steps.len(),
             Self::Tags { paths, .. } => paths.len(),
             Self::Extract { archives, .. } => archives.len(),
             _ => 1,
@@ -96,15 +102,35 @@ impl Operation {
     }
 }
 
+/// Un pas de l'historique d'annulation (MLG-602) : ce qu'une opération a
+/// fait à un élément, de quoi le défaire, et défait, de quoi le refaire.
 #[derive(Debug, Clone)]
-pub struct Undo {
-    path: PathBuf,
-    identity: Identity,
-    original: Option<PathBuf>,
+pub enum Step {
+    /// Élément apparu (créé, copié, lié, archivé, restauré) : défait, il va
+    /// à la corbeille.
+    Created { path: PathBuf, identity: Identity },
+    /// Élément déplacé ou renommé de `from` à `path` : défait, il revient.
+    Moved {
+        from: PathBuf,
+        path: PathBuf,
+        identity: Identity,
+    },
+    /// Élément mis à la corbeille depuis `original` : défait, il en revient.
+    Trashed {
+        original: PathBuf,
+        item: trash::TrashItem,
+    },
+    /// Étiquette posée (`set`) ou retirée : défaite, l'inverse.
+    Tagged {
+        paths: Vec<PathBuf>,
+        db: PathBuf,
+        tag: String,
+        set: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Identity(u64, u64, i64, i64);
+pub struct Identity(u64, u64, i64, i64);
 
 impl From<&fs::Metadata> for Identity {
     fn from(meta: &fs::Metadata) -> Self {
@@ -168,31 +194,131 @@ pub fn trash_snapshot() -> Result<Vec<TrashSnapshotItem>, String> {
     Ok(snapshot)
 }
 
-impl Undo {
+impl Step {
+    /// L'élément `path`, venu de `original` s'il a été déplacé, sinon
+    /// apparu ; `None` s'il n'est plus là.
     fn capture(path: PathBuf, original: Option<PathBuf>) -> Option<Self> {
         let identity = (&fs::symlink_metadata(&path).ok()?).into();
-        Some(Self {
-            path,
-            identity,
-            original,
+        Some(match original {
+            Some(from) => Self::Moved {
+                from,
+                path,
+                identity,
+            },
+            None => Self::Created { path, identity },
         })
     }
 
-    fn apply(self) -> io::Result<()> {
-        let metadata = fs::symlink_metadata(&self.path)?;
-        if self.identity != Identity::from(&metadata) {
-            return Err(io::Error::other(
-                "File changed since the operation / Fichier modifié depuis l’opération",
-            ));
-        }
-        if let Some(original) = self.original {
-            move_noreplace(&self.path, &original)
-        } else if metadata.is_dir() {
-            fs::remove_dir(&self.path)
-        } else {
-            fs::remove_file(&self.path)
+    /// L'élément que le pas concerne (pour les messages).
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Created { path, .. } | Self::Moved { path, .. } => path,
+            Self::Trashed { original, .. } => original,
+            Self::Tagged { paths, db, .. } => paths.first().unwrap_or(db),
         }
     }
+
+    /// Défait le pas ; rend celui qui le refait (`None` : plus rien à
+    /// refaire, comme un fichier vide supprimé faute de corbeille).
+    fn revert(self) -> io::Result<Option<Step>> {
+        let unchanged = |path: &Path, identity: Identity| -> io::Result<fs::Metadata> {
+            let metadata = fs::symlink_metadata(path)?;
+            if identity != Identity::from(&metadata) {
+                return Err(io::Error::other(
+                    "File changed since the operation / Fichier modifié depuis l’opération",
+                ));
+            }
+            Ok(metadata)
+        };
+        match self {
+            Self::Created { path, identity } => {
+                let metadata = unchanged(&path, identity)?;
+                let since = now_secs();
+                match trash::delete(&path) {
+                    Ok(()) => Ok(trashed_item(&path, since).map(|item| Self::Trashed {
+                        original: path,
+                        item,
+                    })),
+                    // Sans corbeille sur ce volume : un élément vide se
+                    // supprime, comme avant ; le reste attend.
+                    Err(error) => {
+                        let empty = if metadata.is_dir() {
+                            fs::read_dir(&path)?.next().is_none()
+                        } else {
+                            metadata.len() == 0 || metadata.is_symlink()
+                        };
+                        if !empty {
+                            return Err(trash_error(error));
+                        }
+                        if metadata.is_dir() {
+                            fs::remove_dir(&path)?;
+                        } else {
+                            fs::remove_file(&path)?;
+                        }
+                        Ok(None)
+                    }
+                }
+            }
+            Self::Moved {
+                from,
+                path,
+                identity,
+            } => {
+                unchanged(&path, identity)?;
+                move_noreplace(&path, &from)?;
+                Ok(Self::capture(from, Some(path)))
+            }
+            Self::Trashed { original, item } => {
+                restore(&item)?;
+                Ok(Self::capture(original, None))
+            }
+            Self::Tagged {
+                paths,
+                db,
+                tag,
+                set,
+            } => {
+                let store = crate::metadata::Store::open(&db, true).map_err(io::Error::other)?;
+                store.toggle(&paths, &tag, !set).map_err(io::Error::other)?;
+                Ok(Some(Self::Tagged {
+                    paths,
+                    db,
+                    tag,
+                    set: !set,
+                }))
+            }
+        }
+    }
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// L'entrée de corbeille de `original`, mise à la corbeille depuis `since`
+/// (secondes) : la plus récente.
+fn trashed_item(original: &Path, since: i64) -> Option<trash::TrashItem> {
+    trashed_items(std::slice::from_ref(&original.to_path_buf()), since)
+        .pop()
+        .flatten()
+}
+
+/// Les entrées de corbeille de `originals` (dans leur ordre), d'une seule
+/// lecture de la corbeille.
+fn trashed_items(originals: &[PathBuf], since: i64) -> Vec<Option<trash::TrashItem>> {
+    let items = trash::os_limited::list().unwrap_or_default();
+    originals
+        .iter()
+        .map(|original| {
+            items
+                .iter()
+                .filter(|item| &item.original_path() == original && item.time_deleted >= since - 2)
+                .max_by_key(|item| item.time_deleted)
+                .cloned()
+        })
+        .collect()
 }
 
 /// Avancement d'une opération : éléments traités et, pour ce qui se copie,
@@ -227,25 +353,26 @@ pub struct Outcome {
     /// si un mot de passe donné était faux.
     pub locked: Vec<PathBuf>,
     pub wrong_password: bool,
-    pub undo: Vec<Undo>,
+    /// Pas faits (opération ordinaire) ou qui refont ce qui vient d'être
+    /// défait (historique).
+    pub undo: Vec<Step>,
+    /// L'opération venait de l'historique : `Some(true)` rétablie,
+    /// `Some(false)` annulée.
+    pub history: Option<bool>,
     pub relocations: Vec<(PathBuf, PathBuf)>,
 }
 
 pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Progress)) -> Outcome {
     let mut outcome = Outcome::default();
-    let mut undone = Vec::new();
+    let mut history = None;
+    let mut trash_steps = Vec::new();
     let (mut locked, mut wrong_password) = (Vec::new(), false);
-    let mut apply = |path: &Path, result: io::Result<Option<Undo>>| -> bool {
+    let mut apply = |path: &Path, result: io::Result<Option<Step>>| -> bool {
         match result {
             Ok(undo) => {
                 outcome.completed += 1;
-                if let Some(Undo {
-                    path,
-                    original: Some(original),
-                    ..
-                }) = &undo
-                {
-                    outcome.relocations.push((original.clone(), path.clone()));
+                if let Some(Step::Moved { from, path, .. }) = &undo {
+                    outcome.relocations.push((from.clone(), path.clone()));
                 }
                 outcome.undo.extend(undo);
                 report(Progress::items(outcome.completed + outcome.skipped));
@@ -274,7 +401,7 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Pro
                 } else {
                     fs::File::create_new(&target)?;
                 }
-                Ok(Undo::capture(target, None))
+                Ok(Step::capture(target, None))
             });
             apply(&parent, result);
         }
@@ -288,7 +415,7 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Pro
                         return Ok(None);
                     }
                     move_noreplace(&source, &target)?;
-                    Ok(Undo::capture(target, Some(source.clone())))
+                    Ok(Step::capture(target, Some(source.clone())))
                 });
             apply(&source, result);
         }
@@ -301,21 +428,39 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Pro
             return transfer_all(sources, &destination, cut, collision, cancel, report);
         }
         Operation::Trash(paths) => {
+            let since = now_secs();
+            let mut trashed = Vec::new();
             for path in paths {
                 let result =
                     cancelled(cancel).and_then(|_| trash::delete(&path).map_err(trash_error));
+                let ok = result.is_ok();
                 if !apply(&path, result.map(|_| None)) {
                     break;
+                }
+                if ok {
+                    trashed.push(path);
+                }
+            }
+            // De quoi les rendre (MLG-602) : leurs entrées de corbeille,
+            // d'une seule lecture.
+            if !trashed.is_empty() {
+                for (original, item) in trashed.iter().zip(trashed_items(&trashed, since)) {
+                    if let Some(item) = item {
+                        trash_steps.push(Step::Trashed {
+                            original: original.clone(),
+                            item,
+                        });
+                    }
                 }
             }
         }
         Operation::Restore(items) => {
             for item in items {
                 let original = item.original_path();
-                if !apply(
-                    &original,
-                    cancelled(cancel).and_then(|_| restore(&item)).map(|_| None),
-                ) {
+                let result = cancelled(cancel)
+                    .and_then(|_| restore(&item))
+                    .map(|_| Step::capture(original.clone(), None));
+                if !apply(&original, result) {
                     break;
                 }
             }
@@ -378,21 +523,15 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Pro
             };
             apply(
                 &destination,
-                result.map(|_| Undo::capture(destination.clone(), None)),
+                result.map(|_| Step::capture(destination.clone(), None)),
             );
         }
-        Operation::Undo(items) => {
-            for item in items.into_iter().rev() {
-                let path = item.path.clone();
-                let original = item.original.clone();
-                if !apply(
-                    &path,
-                    cancelled(cancel).and_then(|_| item.apply()).map(|_| None),
-                ) {
+        Operation::History { steps, redo } => {
+            history = Some(redo);
+            for step in steps.into_iter().rev() {
+                let path = step.path().to_path_buf();
+                if !apply(&path, cancelled(cancel).and_then(|_| step.revert())) {
                     break;
-                }
-                if let Some(original) = original {
-                    undone.push((path, original));
                 }
             }
         }
@@ -409,7 +548,13 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Pro
                             .toggle(std::slice::from_ref(&path), &tag, set)
                             .map_err(io::Error::other)
                     });
-                    if !apply(&path, result.map(|_| None)) {
+                    let step = Step::Tagged {
+                        paths: vec![path.clone()],
+                        db: db.clone(),
+                        tag: tag.clone(),
+                        set,
+                    };
+                    if !apply(&path, result.map(|_| Some(step))) {
                         break;
                     }
                 }
@@ -425,7 +570,7 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Pro
         } => {
             let password = password.as_ref().map(|p| p.get());
             let result = crate::archive::compress(&sources, &archive, password, cancel)
-                .map(|placed| Undo::capture(placed, None));
+                .map(|placed| Step::capture(placed, None));
             apply(&archive, result);
         }
         Operation::ExtractPart {
@@ -479,7 +624,8 @@ pub fn execute(operation: Operation, cancel: &Cancel, mut report: impl FnMut(Pro
     }
     outcome.locked = locked;
     outcome.wrong_password = wrong_password;
-    outcome.relocations.extend(undone);
+    outcome.undo.extend(trash_steps);
+    outcome.history = history;
     outcome
 }
 
@@ -570,13 +716,8 @@ fn transfer_all(
         match result {
             Ok(Transfer::Applied(undo)) => {
                 outcome.completed += 1;
-                if let Some(Undo {
-                    path,
-                    original: Some(original),
-                    ..
-                }) = &undo
-                {
-                    outcome.relocations.push((original.clone(), path.clone()));
+                if let Some(Step::Moved { from, path, .. }) = &undo {
+                    outcome.relocations.push((from.clone(), path.clone()));
                 }
                 outcome.undo.extend(undo);
             }
@@ -629,7 +770,7 @@ fn tree_size(path: &Path, cancel: &AtomicBool) -> u64 {
 }
 
 enum Transfer {
-    Applied(Option<Undo>),
+    Applied(Option<Step>),
     Skipped,
 }
 
@@ -680,7 +821,7 @@ fn transfer(
         if cut && !cross_device {
             match move_noreplace(source, &target) {
                 Ok(()) => {
-                    return Ok(Transfer::Applied(Undo::capture(
+                    return Ok(Transfer::Applied(Step::capture(
                         target,
                         Some(source.to_path_buf()),
                     )));
@@ -732,11 +873,10 @@ fn transfer(
                     })?;
                     return Ok(Transfer::Applied(None));
                 }
-                // An entire copied tree is left intact. Its children may have changed independently.
-                let undo = (!metadata.is_dir())
-                    .then(|| Undo::capture(target, None))
-                    .flatten();
-                return Ok(Transfer::Applied(undo));
+                // Défaite, la copie va à la corbeille (MLG-602) : un dossier
+                // copié s'annule aussi, sans rien perdre de ce qui y aurait
+                // changé depuis.
+                return Ok(Transfer::Applied(Step::capture(target, None)));
             }
             Err(error)
                 if error.kind() == io::ErrorKind::AlreadyExists

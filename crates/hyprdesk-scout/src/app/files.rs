@@ -400,9 +400,17 @@ impl App {
             }
             FileAction::Undo => {
                 browser.dialog = None;
-                if let Some(items) = self.undo.pop() {
-                    return self.enqueue(Operation::Undo(items));
+                if let Some(steps) = self.undo.pop() {
+                    return self.enqueue(Operation::History { steps, redo: false });
                 }
+                browser.status = Some(self.lang.get("Nothing to undo").into());
+            }
+            FileAction::Redo => {
+                browser.dialog = None;
+                if let Some(steps) = self.redo.pop() {
+                    return self.enqueue(Operation::History { steps, redo: true });
+                }
+                browser.status = Some(self.lang.get("Nothing to redo").into());
             }
             FileAction::CancelJob => {
                 for job in self.jobs.iter().filter(|job| {

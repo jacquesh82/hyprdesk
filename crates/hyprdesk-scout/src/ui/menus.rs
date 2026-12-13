@@ -214,6 +214,25 @@ impl<'a> Ui<'a> {
                         Action::Panel(PanelAction::Tour),
                     ),
                 ];
+                // Annuler, rétablir : visibles dès qu'il y a de quoi (MLG-602).
+                let mut history = Vec::new();
+                if !self.app.undo.is_empty() {
+                    history.push(item(
+                        "Undo",
+                        self.keys(Command::Undo),
+                        Action::File(FileAction::Undo),
+                    ));
+                }
+                if !self.app.redo.is_empty() {
+                    history.push(item(
+                        "Redo",
+                        self.keys(Command::Redo),
+                        Action::File(FileAction::Redo),
+                    ));
+                }
+                if !history.is_empty() {
+                    groups.push(history);
+                }
                 groups.extend([window, view, app]);
                 groups
             }
@@ -473,6 +492,13 @@ impl<'a> Ui<'a> {
                         "Undo",
                         self.keys(Command::Undo),
                         Action::File(FileAction::Undo),
+                    ));
+                }
+                if !self.app.redo.is_empty() {
+                    edit.push(item(
+                        "Redo",
+                        self.keys(Command::Redo),
+                        Action::File(FileAction::Redo),
                     ));
                 }
                 edit.push(item(

@@ -623,7 +623,8 @@ impl<'a> Ui<'a> {
                 Operation::Link {
                     symbolic: false, ..
                 } => "Create hard link",
-                Operation::Undo(_) => "Undo",
+                Operation::History { redo: false, .. } => "Undo",
+                Operation::History { redo: true, .. } => "Redo",
                 Operation::Tags { .. } => "Tags",
                 Operation::Compress { .. } => "Compress",
                 Operation::Extract { .. } => "Extract here",

@@ -10,6 +10,14 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: Undo and Redo** — every undoable operation now records
+  reversible steps: created, copied, linked or archived items go to the
+  Trash when undone (instead of being deleted, so nothing is lost and they
+  can be redone), moves and renames go back, items moved to the Trash are
+  restored, tags are set or removed again, and copied folders can be undone
+  too. *Redo* (Ctrl+Shift+Z or Ctrl+Y) redoes what *Undo* (Ctrl+Z) just
+  undid; both appear in the main menu and the background menu while there
+  is something to undo or redo; 32 levels each (MLG-602).
 - **Drag and drop with every kind of application** — files dragged out of
   HyprFiles (or HyprTerm) are offered as a URI list, its KDE variant, plain
   text (one path per line, for editors, terminals and chats) and through the

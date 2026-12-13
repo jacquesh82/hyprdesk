@@ -34,6 +34,8 @@ with the rest of the desktop instead of keeping its own:
   places kept in the **Secret Service**;
 - `org.freedesktop.FileManager1` answered, so **Show in folder** from any app
   opens HyprFiles;
+- **Undo / Redo** (Ctrl+Z, Ctrl+Shift+Z): moves, renames, copies, the
+  Trash and tags, with nothing ever deleted by an undo;
 - **Recent** files shared with GTK and Qt/KDE applications, and recorded
   when files are opened or chosen;
 - **search by path**: type `prod/lora/models/` to jump to that folder,

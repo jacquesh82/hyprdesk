@@ -9,7 +9,7 @@ use crate::{
     locale::Lang,
     model::{Entry, Kind, Mode, Place, display_name, encode_path, parse_path, valid_name},
     network::{self, NetworkForm},
-    operations::{self, Collision, Operation, Outcome, Undo},
+    operations::{self, Collision, Operation, Outcome, Step},
     plugins::{self, Protocol, SearchBackend},
     preview::{self, Preview, Thumbnails},
     udisks::{self, Change as VolumeChange, Volume, VolumeId},
@@ -254,7 +254,9 @@ pub struct App {
     pub clip: ClipState,
     /// Glissé sorti de la fenêtre (bureau hyprdesk, autres applications).
     drag_out: DragOut,
-    pub undo: Vec<Vec<Undo>>,
+    /// Historique (MLG-602) : ce qu'Annuler défait, ce que Rétablir refait.
+    pub undo: Vec<Vec<Step>>,
+    pub redo: Vec<Vec<Step>>,
     pub next_id: u64,
     pub active_job: Option<u64>,
     io: Arc<tokio::sync::Semaphore>,
@@ -322,6 +324,7 @@ impl App {
             thumbnails: Thumbnails::default(),
             jobs: VecDeque::new(),
             undo: vec![],
+            redo: vec![],
             next_id: 1,
             active_job: None,
             io: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -1704,10 +1707,23 @@ impl App {
             }
             Message::JobDone(id, mut outcome) => {
                 let mut error = outcome.errors.first().cloned();
-                if !outcome.undo.is_empty() {
-                    self.undo.push(std::mem::take(&mut outcome.undo));
-                    if self.undo.len() > 32 {
-                        self.undo.remove(0);
+                let steps = std::mem::take(&mut outcome.undo);
+                match outcome.history {
+                    // Annulé : rétablir le refera.
+                    Some(false) => self.redo.extend((!steps.is_empty()).then_some(steps)),
+                    // Rétabli : annulable de nouveau.
+                    Some(true) => self.undo.extend((!steps.is_empty()).then_some(steps)),
+                    // Une nouvelle opération : ce qui était défait ne se
+                    // refait plus.
+                    None if !steps.is_empty() => {
+                        self.undo.push(steps);
+                        self.redo.clear();
+                    }
+                    None => {}
+                }
+                for stack in [&mut self.undo, &mut self.redo] {
+                    if stack.len() > 32 {
+                        stack.remove(0);
                     }
                 }
                 let mut retry = None;
@@ -3134,6 +3150,7 @@ impl App {
             Command::Cut => Action::File(FileAction::Copy(true)),
             Command::Paste => Action::File(FileAction::Paste),
             Command::Undo => Action::File(FileAction::Undo),
+            Command::Redo => Action::File(FileAction::Redo),
             Command::Duplicate => Action::File(FileAction::Duplicate),
             Command::Reload => Action::Nav(NavAction::Reload),
             Command::QuickLook => Action::Peek(PeekAction::QuickLook),
