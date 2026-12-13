@@ -325,7 +325,11 @@ impl App {
                     .filter(|entry| entry.is_dir() && entry.trash.is_none())
                     .map(|entry| entry.path.clone())
                     .unwrap_or_else(|| browser.primary_path(&self.roots.home));
-                let (program, args) = self.terminal_command();
+                if !self.settings.plugins.terminal {
+                    return Task::none();
+                }
+                let (program, args) =
+                    crate::terminal::command(&self.terminal_line(), Some(&directory), &[]);
                 return external(id, program, args, Some(directory));
             }
             FileAction::Trash => {

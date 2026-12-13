@@ -89,6 +89,91 @@ impl<'a> Ui<'a> {
         content.into()
     }
 
+    /// Plugin Terminal (MLG-593) : allumé ou non, et quel terminal.
+    fn terminal_plugin(self) -> El<'a> {
+        use crate::terminal::{self as term, Choice, ChoiceKind};
+        let app = self.app;
+        let enabled = app.settings.plugins.terminal;
+        let desktop = app
+            .desktop
+            .preferences
+            .as_ref()
+            .map_or(&[] as &[String], |d| d.terminal.as_slice());
+        let automatic = term::resolve(&[], desktop, app.hyprterm);
+        let mut choices = vec![Choice {
+            kind: ChoiceKind::Desktop,
+            label: format!(
+                "{} ({})",
+                self.tr_label("Like the desktop"),
+                term::label(&automatic)
+            ),
+        }];
+        choices.extend(term::installed().into_iter().map(|known| Choice {
+            kind: ChoiceKind::Known(known.program),
+            label: known.name.into(),
+        }));
+        choices.push(Choice {
+            kind: ChoiceKind::Custom,
+            label: self.tr_label("Other command…").into(),
+        });
+        let kind = term::current(&app.settings.terminal, app.terminal_custom);
+        let selected = choices
+            .iter()
+            .find(|c| c.kind == kind)
+            .cloned()
+            .or_else(|| {
+                // Un terminal choisi mais absent du poste : sa commande.
+                Some(Choice {
+                    kind: ChoiceKind::Custom,
+                    label: self.tr_label("Other command…").into(),
+                })
+            });
+        let mut column = column![
+            toggler(enabled)
+                .label(self.tr_label("Terminal"))
+                .on_toggle(move |on| self.act(Action::Service(ServiceAction::TerminalEnabled(on))))
+                .text_size(self.size()),
+            self.caption(self.tr_label(
+                "“Open in terminal” on a folder and on the background; terminal apps open there too"
+            )),
+        ]
+        .spacing(3);
+        if enabled {
+            column = column.push(
+                row![
+                    self.body(self.tr_label("Terminal to use")).width(Fill),
+                    iced::widget::pick_list(choices, selected, move |choice: Choice| {
+                        self.act(Action::Service(ServiceAction::TerminalChoice(choice.kind)))
+                    })
+                    .text_size(self.size()),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+            if kind == ChoiceKind::Custom {
+                column = column
+                    .push(
+                        iced::widget::text_input(
+                            "hyprterm --hold",
+                            &app
+                                .terminal_draft
+                                .clone()
+                                .unwrap_or_else(|| app.settings.terminal.join(" ")),
+                        )
+                        .on_input(move |text| {
+                            self.act(Action::Service(ServiceAction::TerminalCommand(text)))
+                        })
+                        .size(self.size())
+                        .font(self.design.typography.mono),
+                    )
+                    .push(self.caption(self.tr_label(
+                        "The folder and the command are added in the way of known terminals; otherwise -e"
+                    )));
+            }
+        }
+        column.into()
+    }
+
     pub(super) fn plugins(self, browser: &'a Browser) -> El<'a> {
         let plugins = &self.app.settings.plugins;
         let mut controls = column![
@@ -171,6 +256,8 @@ impl<'a> Ui<'a> {
                 self.caption(self.tr_label("MD5, SHA-1, SHA-256 and SHA-512 in Get Info")),
             ]
             .spacing(3),
+            self.rule(),
+            self.terminal_plugin(),
             self.rule(),
             self.heading(self.tr_label("Network")),
         ]

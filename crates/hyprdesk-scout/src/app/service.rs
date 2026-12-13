@@ -30,6 +30,28 @@ impl App {
                 self.settings.plugins.archive = enabled;
                 return self.save_settings(id);
             }
+            ServiceAction::TerminalEnabled(enabled) => {
+                self.settings.plugins.terminal = enabled;
+                return self.save_settings(id);
+            }
+            ServiceAction::TerminalChoice(kind) => {
+                use crate::terminal::ChoiceKind;
+                self.terminal_custom = kind == ChoiceKind::Custom;
+                self.terminal_draft = None;
+                match kind {
+                    ChoiceKind::Desktop => self.settings.terminal.clear(),
+                    ChoiceKind::Known(program) => self.settings.terminal = vec![program.into()],
+                    // La commande en cours sert de point de départ.
+                    ChoiceKind::Custom => self.settings.terminal = self.terminal_line(),
+                }
+                return self.save_settings(id);
+            }
+            ServiceAction::TerminalCommand(text) => {
+                self.terminal_custom = true;
+                self.settings.terminal = text.split_whitespace().map(String::from).collect();
+                self.terminal_draft = Some(text);
+                return self.save_settings(id);
+            }
             ServiceAction::ChecksumEnabled(enabled) => {
                 self.settings.plugins.checksum = enabled;
                 if !enabled {

@@ -256,6 +256,12 @@ pub struct App {
     drag_out: DragOut,
     /// Historique (MLG-602) : ce qu'Annuler défait, ce que Rétablir refait.
     pub undo: Vec<Vec<Step>>,
+    /// HyprTerm présent (MLG-593) ; « Autre commande… » choisie dans le
+    /// plugin Terminal, le temps de la saisir.
+    pub hyprterm: bool,
+    pub terminal_custom: bool,
+    /// Le texte de la commande tel que saisi (ses espaces compris).
+    pub terminal_draft: Option<String>,
     pub redo: Vec<Vec<Step>>,
     pub next_id: u64,
     pub active_job: Option<u64>,
@@ -325,6 +331,9 @@ impl App {
             jobs: VecDeque::new(),
             undo: vec![],
             redo: vec![],
+            hyprterm: crate::preview::executable(crate::terminal::KNOWN[0].program),
+            terminal_custom: false,
+            terminal_draft: None,
             next_id: 1,
             active_job: None,
             io: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -446,11 +455,9 @@ impl App {
             .into_iter()
             .filter_map(|mut argv| {
                 if app.terminal {
-                    let (program, mut args) = self.terminal_command();
-                    if program != "xdg-terminal-exec" {
-                        args.push("-e".into());
-                    }
-                    args.append(&mut argv);
+                    let run: Vec<std::ffi::OsString> = std::mem::take(&mut argv);
+                    let (program, args) =
+                        crate::terminal::command(&self.terminal_line(), None, &run);
                     argv = std::iter::once(program).chain(args).collect();
                 }
                 let mut argv = argv.into_iter();
@@ -461,20 +468,16 @@ impl App {
         Task::batch(tasks)
     }
 
-    /// Le terminal choisi (réglage de HyprFiles, puis du bureau), sinon
-    /// `xdg-terminal-exec`.
-    fn terminal_command(&self) -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
-        let terminal = if !self.settings.terminal.is_empty() {
-            self.settings.terminal.as_slice()
-        } else {
+    /// La commande du terminal (MLG-593) : celle choisie dans le plugin,
+    /// sinon celle du bureau, sinon HyprTerm, sinon `xdg-terminal-exec`.
+    pub fn terminal_line(&self) -> Vec<String> {
+        crate::terminal::resolve(
+            &self.settings.terminal,
             self.desktop
                 .preferences
                 .as_ref()
-                .map_or(&[] as &[String], |d| d.terminal.as_slice())
-        };
-        terminal.split_first().map_or_else(
-            || ("xdg-terminal-exec".into(), Vec::new()),
-            |(program, args)| (program.into(), args.iter().map(Into::into).collect()),
+                .map_or(&[] as &[String], |d| d.terminal.as_slice()),
+            self.hyprterm,
         )
     }
 
@@ -3728,6 +3731,9 @@ pub fn palette_actions(
     ];
     let mut scored: Vec<_> = actions
         .into_iter()
+        .filter(|(_, action)| {
+            plugins.terminal || !matches!(action, Action::File(FileAction::Terminal))
+        })
         .filter(|(_, action)| {
             plugins.archive
                 || !matches!(

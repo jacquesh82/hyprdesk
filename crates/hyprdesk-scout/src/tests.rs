@@ -1718,6 +1718,9 @@ fn a_disabled_plugin_leaves_the_command_palette() {
     assert!(!labels(&plugins, "compress").contains(&"Compress…"));
     assert!(!labels(&plugins, "extract").contains(&"Extract here"));
     assert!(labels(&plugins, "terminal").contains(&"Open in terminal"));
+    // Plugin Terminal coupé (MLG-593) : plus d'« Ouvrir dans un terminal ».
+    plugins.terminal = false;
+    assert!(!labels(&plugins, "terminal").contains(&"Open in terminal"));
 }
 
 #[test]

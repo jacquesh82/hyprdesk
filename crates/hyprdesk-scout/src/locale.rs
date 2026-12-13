@@ -380,6 +380,16 @@ impl Lang {
             "Create symbolic link" => "Créer un lien symbolique",
             "Create hard link" => "Créer un lien physique",
             "Open in terminal" => "Ouvrir dans un terminal",
+            "Terminal" => "Terminal",
+            "Like the desktop" => "Comme le bureau",
+            "Other command…" => "Autre commande…",
+            "Terminal to use" => "Terminal à utiliser",
+            "“Open in terminal” on a folder and on the background; terminal apps open there too" => {
+                "« Ouvrir dans un terminal » sur un dossier et sur le fond ; les applications en terminal s’y ouvrent aussi"
+            }
+            "The folder and the command are added in the way of known terminals; otherwise -e" => {
+                "Le dossier et la commande sont ajoutés à la façon des terminaux connus ; sinon -e"
+            }
             // MLG-564 : applications et archives du menu contextuel.
             "Open with" => "Ouvrir avec",
             "Open with…" => "Ouvrir avec…",

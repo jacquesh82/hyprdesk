@@ -319,6 +319,14 @@ impl<'a> Ui<'a> {
                         None,
                         Action::Pick(PickAction::OpenSelectedWindow),
                     ));
+                    // Plugin Terminal (MLG-593) : un dossier local.
+                    if single && !trash && self.app.settings.plugins.terminal {
+                        open.push(item(
+                            "Open in terminal",
+                            None,
+                            Action::File(FileAction::Terminal),
+                        ));
+                    }
                 }
                 // Applications qui ouvrent tous les types choisis (MLG-564) :
                 // trois au plus (deux pour un dossier), l'application par défaut écartée pour un
@@ -508,11 +516,13 @@ impl<'a> Ui<'a> {
                 ));
                 let mut place_items = Vec::new();
                 if local {
-                    place_items.push(item(
-                        "Open in terminal",
-                        None,
-                        Action::File(FileAction::Terminal),
-                    ));
+                    if self.app.settings.plugins.terminal {
+                        place_items.push(item(
+                            "Open in terminal",
+                            None,
+                            Action::File(FileAction::Terminal),
+                        ));
+                    }
                     place_items.push(item(
                         "Add to favorites",
                         self.keys(Command::Favorite),

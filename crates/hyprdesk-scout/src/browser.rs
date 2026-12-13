@@ -769,6 +769,10 @@ pub enum ServiceAction {
     BackupEnabled(bool),
     ChecksumEnabled(bool),
     ArchiveEnabled(bool),
+    /// Plugin Terminal (MLG-593) : allumé, terminal choisi, commande saisie.
+    TerminalEnabled(bool),
+    TerminalChoice(crate::terminal::ChoiceKind),
+    TerminalCommand(String),
     OpenBackup,
     AddToBackup,
     TimeMachine,

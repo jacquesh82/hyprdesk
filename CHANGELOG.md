@@ -10,6 +10,15 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles Terminal plugin** — *Open in terminal* becomes a plugin
+  (Plugins panel): on the background menu and now on a folder's menu, with
+  the terminal of your choice: like the desktop (HyprTerm by default),
+  any installed terminal among eleven known ones (HyprTerm, kitty,
+  Alacritty, foot, WezTerm, Ghostty, GNOME Console, GNOME Terminal,
+  Konsole, Xfce Terminal, xterm), or a command of your own. Each known
+  terminal gets the folder and the program to run through its own options,
+  so single-instance terminals open in the right folder; terminal
+  applications (`Terminal=true`) open there too (MLG-593).
 - **HyprFiles Quick Look plays videos and animations** — sounds and videos
   start on their own when Quick Look opens (and stop when it closes); a
   click on the picture plays or pauses; animated GIF, APNG and WebP images

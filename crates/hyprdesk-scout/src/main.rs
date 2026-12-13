@@ -34,6 +34,7 @@ mod pointer;
 mod portal;
 mod preview;
 mod status;
+mod terminal;
 mod theme;
 mod tour;
 mod udisks;
