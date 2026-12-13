@@ -120,7 +120,8 @@ pub fn list(
                 match std::env::var_os("HOME").map(PathBuf::from) {
                     Some(home)
                         if found.entries.is_empty()
-                            && !anchored(&fragment)
+                            && !fragment.starts_with("~/")
+                            && !fragment.starts_with("./")
                             && !home.starts_with(root) =>
                     {
                         find_path(&home, &fragment, hidden, cancel)?
@@ -303,12 +304,18 @@ pub fn find_path(
         None
     };
     if let Some(base) = anchor {
+        let from_root = fragment.starts_with('/');
         names.retain(|name| *name != "~");
         follow(&mut entries, base, &names);
-        return Ok(Listing {
-            entries,
-            partial: false,
-        });
+        // « /Stripcast.web/ » : le « / » du début délimite souvent un nom
+        // plutôt qu'il ne désigne la racine ; sans rien à la racine, le
+        // bout est cherché partout.
+        if !entries.is_empty() || !from_root {
+            return Ok(Listing {
+                entries,
+                partial: false,
+            });
+        }
     }
     let Some(first) = names.first() else {
         return Ok(Listing {
@@ -899,6 +906,8 @@ mod tests {
         // Dernier nom commencé : dossier et fichier.
         assert_eq!(found("lora/madison/mod").len(), 3);
         assert_eq!(found("./prod/autre/"), vec![PathBuf::from("prod/autre")]);
+        // Un « / » en tête qui ne mène à rien depuis la racine : partout.
+        assert_eq!(found("/Prod/lora/madison/modeles/").len(), 2);
     }
 
     #[test]
