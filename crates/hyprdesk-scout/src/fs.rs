@@ -116,13 +116,16 @@ pub fn list(
         Place::Search { root, query, .. } => match path_fragment(query) {
             Some(fragment) => {
                 let found = find_path(root, &fragment, hidden, cancel)?;
-                // Rien sous le dossier ouvert : tout le dossier personnel.
+                // Rien sous le dossier ouvert : tout le dossier personnel,
+                // même cherché depuis « / » (que le parcours n'a pas vu s'il
+                // est sur un autre volume).
+                let canonical = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
                 match std::env::var_os("HOME").map(PathBuf::from) {
                     Some(home)
                         if found.entries.is_empty()
                             && !fragment.starts_with("~/")
                             && !fragment.starts_with("./")
-                            && !home.starts_with(root) =>
+                            && canonical(&home) != canonical(root) =>
                     {
                         find_path(&home, &fragment, hidden, cancel)?
                     }
@@ -334,6 +337,11 @@ pub fn find_path(
             "node_modules" | "target" | "__pycache__" | "site-packages" | "venv"
         ) && !names.iter().any(|n| n.eq_ignore_ascii_case(name))
     };
+    // Le parcours reste sur le volume de départ (ni disques externes, ni
+    // réseau, ni instantanés), sauf vers /home et le dossier personnel,
+    // souvent des sous-volumes à part (btrfs) : depuis « / », ils comptent.
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let crossable = |path: &Path| path == Path::new("/home") || home.as_deref() == Some(path);
     let mut queue = std::collections::VecDeque::from([(root, 0usize)]);
     let mut visited = 0usize;
     let mut partial = false;
@@ -365,7 +373,9 @@ pub fn find_path(
             }
             if child.file_type().is_ok_and(|t| t.is_dir())
                 && !skipped(&lower)
-                && child.metadata().is_ok_and(|m| m.dev() == device)
+                && child
+                    .metadata()
+                    .is_ok_and(|m| m.dev() == device || crossable(&child.path()))
             {
                 queue.push_back((child.path(), depth + 1));
             }
@@ -908,6 +918,17 @@ mod tests {
         assert_eq!(found("./prod/autre/"), vec![PathBuf::from("prod/autre")]);
         // Un « / » en tête qui ne mène à rien depuis la racine : partout.
         assert_eq!(found("/Prod/lora/madison/modeles/").len(), 2);
+        // Un lien symbolique vers un dossier se trouve comme un dossier.
+        fs::create_dir_all(root.join("apps/strip.info")).unwrap();
+        fs::create_dir_all(root.join("perso")).unwrap();
+        std::os::unix::fs::symlink("../apps/strip.info", root.join("perso/Strip.web")).unwrap();
+        for query in ["/Strip.web/", "strip.web/", "perso/strip"] {
+            assert_eq!(
+                found(query),
+                vec![PathBuf::from("perso/Strip.web")],
+                "{query}"
+            );
+        }
     }
 
     #[test]
