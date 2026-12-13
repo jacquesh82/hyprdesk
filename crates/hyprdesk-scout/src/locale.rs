@@ -438,6 +438,9 @@ impl Lang {
             "Open archive…" => "Ouvrir l'archive…",
             "Empty archive" => "Archive vide",
             "Contents" => "Contenu",
+            "Double-click an image or a video: Quick Look" => {
+                "Double clic sur une image ou une vidéo : Coup d'œil"
+            }
             "uncompressed" => "décompressés",
             "Its names are encrypted: open it to give the password." => {
                 "Ses noms sont chiffrés : l'ouvrir pour donner le mot de passe."

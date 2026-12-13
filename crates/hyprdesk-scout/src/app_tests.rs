@@ -805,3 +805,20 @@ fn extraction_destination_expands_home_and_refuses_a_relative_path() {
     assert_eq!(destination_path("relatif", home), None);
     assert_eq!(destination_path("", home), None);
 }
+
+// MLG-595 : double clic sur une image ou une vidéo, le Coup d'œil ; un son
+// ou un document gardent leur application.
+#[test]
+fn quick_look_takes_pictures_and_videos_only() {
+    let bench = Bench::new();
+    let kind = |name: &str| {
+        let path = bench.folder.join(name);
+        std::fs::write(&path, b"x").unwrap();
+        crate::app::is_picture_or_video(&crate::fs::entry(path).unwrap())
+    };
+    assert!(bench.app.settings.quick_look_media);
+    assert!(kind("photo.JPG"));
+    assert!(kind("film.mkv"));
+    assert!(!kind("chanson.flac"));
+    assert!(!kind("notes.txt"));
+}

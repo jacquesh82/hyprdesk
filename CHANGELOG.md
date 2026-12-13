@@ -30,6 +30,12 @@ and this project adheres to
   files, sort, free space) each go to the top or the bottom, in any order.
   A layout saved before keeps its look: the status bar sits right after
   the path bar (MLG-591).
+- **HyprFiles: double-click an image or a video for Quick Look** — on by
+  default, a new setting (Settings, *Double-click an image or a video: Quick
+  Look*) opens images and videos in Quick Look instead of their default
+  application, from a double-click or Enter; when Quick Look is already
+  open, it simply follows the item. Sounds and documents keep their
+  application; Open with stays in the menu (MLG-595).
 - **HyprFiles: archive view** — with the Compression plugin on,
   double-clicking an archive (or pressing Enter on it) opens it in its own
   window instead of extracting it straight away: its content as a tree with

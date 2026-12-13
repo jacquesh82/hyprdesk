@@ -124,6 +124,10 @@ impl<'a> Ui<'a> {
                 .label(self.tr_label("Restore session"))
                 .on_toggle(move |value| self.act(Action::Pref(PrefAction::RestoreSession(value))))
                 .text_size(self.size()),
+            toggler(settings.quick_look_media)
+                .label(self.tr_label("Double-click an image or a video: Quick Look"))
+                .on_toggle(move |value| self.act(Action::Pref(PrefAction::QuickLookMedia(value))))
+                .text_size(self.size()),
             toggler(settings.preview_hex)
                 .label(self.tr_label("Show unknown binary files in hexadecimal"))
                 .on_toggle(move |value| self.act(Action::Pref(PrefAction::PreviewHex(value))))

@@ -102,6 +102,9 @@ pub struct Settings {
     /// Aperçu d'un binaire inconnu : son début en hexadécimal (MLG-463) ;
     /// sinon sa fiche seule.
     pub preview_hex: bool,
+    /// Double clic (ou Entrée) sur une image ou une vidéo : le Coup d'œil
+    /// plutôt que l'application par défaut (MLG-595).
+    pub quick_look_media: bool,
     pub file_manager_dbus: bool,
     pub default_mode: Mode,
     /// Colonnes de la vue Liste : visibles, ordre, largeurs (MLG-577).
@@ -135,6 +138,7 @@ impl Default for Settings {
             text_size: 14.,
             restore_session: true,
             preview_hex: false,
+            quick_look_media: true,
             file_manager_dbus: false,
             default_mode: Mode::Icons,
             list_columns: crate::columns::ListColumns::default(),
