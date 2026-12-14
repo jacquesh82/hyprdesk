@@ -127,12 +127,45 @@ fn unité() -> PathBuf {
 pub const PROVISOIRE: &str =
     "# Mot de passe provisoire tiré au hasard : aucune connexion avant d'en poser un.";
 
+/// Disposition du clavier de la session (`input:kb_*` de Hyprland), donnée
+/// au clavier virtuel de wayvnc : sans elle il tape en US. Sur un poste
+/// AZERTY, ses touches tombaient à côté, et des relâchements perdus
+/// laissaient des touches enfoncées sur le vrai clavier (essai du
+/// 2026-12-14 : « a » et Retour arrière muets).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Xkb {
+    pub layout: String,
+    pub variant: String,
+    pub options: String,
+}
+
+impl Xkb {
+    /// Celle de la session en cours.
+    pub fn session() -> Self {
+        let i = crate::inputs::read();
+        Self {
+            layout: i.kb_layout,
+            variant: i.kb_variant,
+            options: i.kb_options,
+        }
+    }
+}
+
+/// Valeur xkb sûre pour une ligne de config (noms, virgules, deux-points).
+fn xkb_valable(v: &str) -> bool {
+    v.len() <= 256
+        && v.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, ',' | ':' | '_' | '-' | '+' | '(' | ')')
+        })
+}
+
 /// `provisoire` : `mot` est le mot de passe tiré au hasard (marqué).
 pub fn config_texte(
     r: &Réglages,
     utilisateur: &str,
     mot: Option<&str>,
     provisoire: bool,
+    xkb: &Xkb,
 ) -> String {
     let mut s = format!(
         "# Écrit par hyprdesk (Réglages → Bureau à distance) : refait à chaque\n\
@@ -160,6 +193,15 @@ pub fn config_texte(
     }
     if r.compatible {
         s.push_str("relax_encryption=true\nallow_broken_crypto=true\n");
+    }
+    for (clé, v) in [
+        ("xkb_layout", &xkb.layout),
+        ("xkb_variant", &xkb.variant),
+        ("xkb_options", &xkb.options),
+    ] {
+        if !v.is_empty() && xkb_valable(v) {
+            s.push_str(&format!("{clé}={v}\n"));
+        }
     }
     s
 }
@@ -508,7 +550,13 @@ fn écrire(r: &Réglages, mot: Option<&str>) -> Result<bool, String> {
         mot
     };
     let utilisateur = std::env::var("USER").unwrap_or_else(|_| "hyprdesk".into());
-    let config = zeroize::Zeroizing::new(config_texte(r, &utilisateur, mot.as_deref(), provisoire));
+    let config = zeroize::Zeroizing::new(config_texte(
+        r,
+        &utilisateur,
+        mot.as_deref(),
+        provisoire,
+        &Xkb::session(),
+    ));
     let mut changé = config.as_str() != ancien;
     if changé {
         écrire_privé(&d.join("config"), &config)?;
@@ -598,7 +646,7 @@ mod tests {
     #[test]
     fn config_aller_retour() {
         let r = Réglages::default();
-        let t = config_texte(&r, "jacques", None, false);
+        let t = config_texte(&r, "jacques", None, false, &Xkb::default());
         assert!(t.contains("enable_auth=true\n") && t.contains("enable_pam=true\n"));
         assert!(t.contains("rsa_private_key_file=rsa_key.pem\n"));
         assert_eq!(lire_config(&t), (Auth::Compte, false));
@@ -606,29 +654,46 @@ mod tests {
             auth: Auth::MotDePasse,
             ..r
         };
-        let t = config_texte(&r, "jacques", Some("s3cr3t-vnc"), false);
+        let t = config_texte(&r, "jacques", Some("s3cr3t-vnc"), false, &Xkb::default());
         assert!(!t.contains("enable_pam"));
         assert_eq!(lire_config(&t), (Auth::MotDePasse, true));
         assert_eq!(mot_de_config(&t).as_deref(), Some("s3cr3t-vnc"));
-        let t = config_texte(&r, "jacques", None, false);
+        let t = config_texte(&r, "jacques", None, false, &Xkb::default());
         assert_eq!(lire_config(&t), (Auth::MotDePasse, false));
         assert!(!lire_compatible(&t) && !t.contains("broken"));
         let c = Réglages {
             compatible: true,
             ..r.clone()
         };
-        let t = config_texte(&c, "jacques", Some("s3cr3t-vnc"), false);
+        let t = config_texte(&c, "jacques", Some("s3cr3t-vnc"), false, &Xkb::default());
         assert!(t.contains("relax_encryption=true\nallow_broken_crypto=true\n"));
         assert!(lire_compatible(&t));
         assert_eq!(lire_config(&t), (Auth::MotDePasse, true));
         // Mot de passe tiré au hasard : posé (wayvnc démarre), mais compté
         // comme manquant, et jamais repris comme mot de passe de l'usager.
-        let t = config_texte(&c, "jacques", Some("0123abcd"), true);
+        let t = config_texte(&c, "jacques", Some("0123abcd"), true, &Xkb::default());
         assert!(t.contains(PROVISOIRE) && t.contains("password=0123abcd\n"));
         assert_eq!(lire_config(&t), (Auth::MotDePasse, false));
         assert_eq!(mot_de_config(&t), None);
         assert_eq!(mot_provisoire(&t).as_deref(), Some("0123abcd"));
         assert_eq!(tirer().map(|m| m.len()), Ok(32));
+        // Disposition de la session : posée telle quelle, vide omise,
+        // jamais de quoi casser une ligne.
+        let fr = Xkb {
+            layout: "fr".into(),
+            variant: "azerty".into(),
+            options: String::new(),
+        };
+        let t = config_texte(&c, "jacques", None, false, &fr);
+        assert!(t.contains("xkb_layout=fr\nxkb_variant=azerty\n"));
+        assert!(!t.contains("xkb_options"));
+        let piège = Xkb {
+            layout: "fr\nenable_auth=false".into(),
+            ..fr
+        };
+        let t = config_texte(&c, "jacques", None, false, &piège);
+        assert!(!t.contains("xkb_layout") && !t.contains("enable_auth=false"));
+        assert!(xkb_valable("fr,us") && xkb_valable("grp:alt_shift_toggle,caps:escape"));
     }
 
     #[test]
