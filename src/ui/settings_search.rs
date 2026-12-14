@@ -58,6 +58,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("screensaver", include_str!("plugins/screensaver.rs")),
     ("screentime", include_str!("plugins/screentime.rs")),
     ("share", include_str!("plugins/share.rs")),
+    ("remote", include_str!("plugins/remote.rs")),
     ("sound", include_str!("plugins/sound.rs")),
     ("storage", include_str!("plugins/storage.rs")),
     ("theme", include_str!("plugins/theme.rs")),

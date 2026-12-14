@@ -315,6 +315,7 @@ overrides:
       - hyprsunset
       - udisks2
       - ddcutil
+      - wayvnc
       - slurp
       - grim
       - poppler-utils
@@ -398,6 +399,7 @@ overrides:
       - hyprsunset
       - udisks2
       - ddcutil
+      - wayvnc
       - slurp
       - grim
       - poppler-utils
@@ -492,6 +494,8 @@ overrides:
       - "hyprsunset: éclairage nocturne"
       - "udisks2: supports amovibles (montage, éjection)"
       - "ddcutil: luminosité des écrans externes (DDC/CI)"
+      - "wayvnc: bureau à distance par VNC"
+      - "rustdesk: bureau à distance par RustDesk"
       - "slurp: capture ou enregistrement d'une zone"
       - "grim: Exposé, aperçus des fenêtres"
       - "poppler: Coup d'œil, première page des PDF (pdftoppm)"

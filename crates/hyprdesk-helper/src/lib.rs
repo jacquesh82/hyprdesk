@@ -17,6 +17,7 @@
 //! - [`gpu`] : la bascule du GPU de passthrough (lecture sans root, bascule
 //!   et choix du démarrage en root).
 //! - [`greeter`] : l'écran de connexion (greetd), configuration et bascule.
+//! - [`remote`] : le bureau à distance (RustDesk), service et options.
 
 pub mod check;
 pub mod client;
@@ -24,6 +25,7 @@ pub mod gpu;
 pub mod greeter;
 pub mod plan;
 pub mod policy;
+pub mod remote;
 pub mod trust;
 
 use hyprdesk_i18n::tr;
@@ -58,10 +60,12 @@ pub enum Family {
     Updates,
     /// Écran de connexion : greetd, sa configuration, la bascule (phase 3).
     Greeter,
+    /// Bureau à distance : RustDesk, son service et ses options (MLG-607).
+    Remote,
 }
 
 impl Family {
-    pub const ALL: [Family; 8] = [
+    pub const ALL: [Family; 9] = [
         Family::Printer,
         Family::Group,
         Family::Cleanup,
@@ -70,6 +74,7 @@ impl Family {
         Family::Gpu,
         Family::Updates,
         Family::Greeter,
+        Family::Remote,
     ];
 
     /// Mot de la ligne de commande.
@@ -83,6 +88,7 @@ impl Family {
             Family::Gpu => "gpu",
             Family::Updates => "updates",
             Family::Greeter => "greeter",
+            Family::Remote => "remote",
         }
     }
 
@@ -156,6 +162,19 @@ pub enum Verb {
     GreeterEnable,
     /// Revient au gestionnaire de connexion d'avant.
     GreeterRestore,
+    /// Allume la prise en main à distance : options du réseau local seul,
+    /// accord demandé, service allumé et au démarrage.
+    RemoteOn {
+        approve: remote::Approve,
+    },
+    /// Change l'accord demandé, service laissé tel quel.
+    RemoteApprove {
+        approve: remote::Approve,
+    },
+    /// Éteint le service, et au démarrage.
+    RemoteOff,
+    /// Pose (ou efface, vide) le mot de passe permanent, lu sur l'entrée.
+    RemotePassword,
 }
 
 /// Gestionnaire de paquets du système (mise à jour par le helper).
@@ -204,6 +223,10 @@ impl Verb {
             | Verb::GreeterInstall { .. }
             | Verb::GreeterEnable
             | Verb::GreeterRestore => Family::Greeter,
+            Verb::RemoteOn { .. }
+            | Verb::RemoteApprove { .. }
+            | Verb::RemoteOff
+            | Verb::RemotePassword => Family::Remote,
         }
     }
 
@@ -258,6 +281,10 @@ impl Verb {
             } => v(&["install", path]),
             Verb::GreeterEnable => v(&["enable"]),
             Verb::GreeterRestore => v(&["restore"]),
+            Verb::RemoteOn { approve } => v(&["on", approve.word()]),
+            Verb::RemoteApprove { approve } => v(&["approve", approve.word()]),
+            Verb::RemoteOff => v(&["off"]),
+            Verb::RemotePassword => v(&["password"]),
         }
     }
 
@@ -319,6 +346,16 @@ impl Verb {
             },
             ["greeter", "enable"] => Verb::GreeterEnable,
             ["greeter", "restore"] => Verb::GreeterRestore,
+            ["remote", "on", a] => match remote::Approve::from_word(a) {
+                Some(approve) => Verb::RemoteOn { approve },
+                None => return Err(unknown(args)),
+            },
+            ["remote", "approve", a] => match remote::Approve::from_word(a) {
+                Some(approve) => Verb::RemoteApprove { approve },
+                None => return Err(unknown(args)),
+            },
+            ["remote", "off"] => Verb::RemoteOff,
+            ["remote", "password"] => Verb::RemotePassword,
             ["updates", "system", m] => match Manager::from_word(m) {
                 Some(manager) => Verb::UpdatesSystem { manager },
                 None => return Err(unknown(args)),
@@ -370,7 +407,11 @@ impl Verb {
             | Verb::GreeterPackages
             | Verb::GreeterInstall { profile: None }
             | Verb::GreeterEnable
-            | Verb::GreeterRestore => Ok(()),
+            | Verb::GreeterRestore
+            | Verb::RemoteOn { .. }
+            | Verb::RemoteApprove { .. }
+            | Verb::RemoteOff
+            | Verb::RemotePassword => Ok(()),
         }
     }
 }
@@ -465,6 +506,17 @@ mod tests {
             },
             Verb::GreeterEnable,
             Verb::GreeterRestore,
+            Verb::RemoteOn {
+                approve: remote::Approve::PasswordClick,
+            },
+            Verb::RemoteApprove {
+                approve: remote::Approve::Click,
+            },
+            Verb::RemoteApprove {
+                approve: remote::Approve::Password,
+            },
+            Verb::RemoteOff,
+            Verb::RemotePassword,
         ]
     }
 
@@ -514,6 +566,11 @@ mod tests {
             &["greeter", "install", "/run/user/1000/../../etc/shadow"],
             &["greeter", "setup", "install"],
             &["greeter", "enable", "now"],
+            &["remote", "on"],
+            &["remote", "on", "both"],
+            &["remote", "approve", "click", "-x"],
+            &["remote", "password", "secret"],
+            &["remote", "off", "now"],
         ] {
             assert!(p(a).is_err(), "{a:?}");
         }

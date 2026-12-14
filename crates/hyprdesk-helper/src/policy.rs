@@ -51,6 +51,7 @@ pub fn description(f: Family) -> &'static str {
         Family::Gpu => "Changer le pilote du GPU",
         Family::Updates => "Mettre à jour le système",
         Family::Greeter => "Configurer l'écran de connexion",
+        Family::Remote => "Régler la prise en main à distance",
     }
 }
 
@@ -81,6 +82,9 @@ pub fn message(f: Family) -> &'static str {
         Family::Greeter => {
             "Le mot de passe d'un administrateur est demandé pour configurer l'écran de connexion (greetd)."
         }
+        Family::Remote => {
+            "Le mot de passe d'un administrateur est demandé pour régler la prise en main du bureau à distance (RustDesk)."
+        }
     }
 }
 
@@ -91,7 +95,7 @@ fn active(f: Family) -> &'static str {
         Family::Printer | Family::Cleanup | Family::Locale | Family::Gpu | Family::Updates => {
             "auth_admin_keep"
         }
-        Family::Group | Family::UpdatesRule | Family::Greeter => "auth_admin",
+        Family::Group | Family::UpdatesRule | Family::Greeter | Family::Remote => "auth_admin",
     }
 }
 

@@ -52,6 +52,7 @@ pub mod performance;
 pub mod plugins;
 pub mod printers;
 pub mod privacy;
+pub mod remote;
 pub mod screens;
 pub mod screensaver;
 pub mod screentime;
@@ -99,6 +100,7 @@ pub const BUILTIN: &[PluginInfo] = &[
     backup::INFO,
     history::INFO,
     share::INFO,
+    remote::INFO,
     theme::INFO,
     apptheme::INFO,
     animations::INFO,
@@ -176,6 +178,7 @@ pub const GROUPS: &[Group] = &[
             "backup",
             "history",
             "share",
+            "remote",
         ],
     },
     // Apparence, modules du thème, animations.
@@ -678,6 +681,8 @@ pub fn find(id: &str) -> Option<&'static PluginInfo> {
         "extensions" | "paquets" => "plugins",
         "ia" | "ai" | "lyra" | "smartui" | "services-ia" => "assistant",
         "partage" | "export" | "import" => "share",
+        "distance" | "bureau-distant" | "bureau-à-distance" | "prise-en-main" | "vnc"
+        | "wayvnc" | "rustdesk" | "remote-desktop" => "remote",
         "a-propos" | "à-propos" | "apropos" | "version" | "info" => "about",
         "verrouillage" | "verrou" => "lock",
         "son" | "audio" | "volume" => "sound",
@@ -725,6 +730,7 @@ pub enum PluginMsg {
     Assistant(assistant::Msg),
     Plugins(plugins::Msg),
     Share(share::Msg),
+    Remote(remote::Msg),
     Lock(lock::Msg),
     Screensaver(screensaver::Msg),
     Wallpaper(wallpaper::Msg),
@@ -776,6 +782,7 @@ pub(in crate::ui) fn update(app: &mut App, m: PluginMsg) -> Task<Msg> {
         PluginMsg::Assistant(m) => app.assistant_update(m),
         PluginMsg::Plugins(m) => app.plugins_update(m),
         PluginMsg::Share(m) => app.share_update(m),
+        PluginMsg::Remote(m) => app.remote_update(m),
         PluginMsg::Lock(m) => app.lock_update(m),
         PluginMsg::Screensaver(m) => app.screensaver_update(m),
         PluginMsg::Wallpaper(m) => app.wallpaper_update(m),
@@ -885,6 +892,7 @@ fn page<'a>(app: &'a App, p: &'a Panel, id: &str) -> Element<'a, Msg> {
         "plugins" => app.plugins_page(),
         "about" => app.about_page(),
         "share" => app.share_page(),
+        "remote" => app.remote_page(),
         "lock" => app.lock_page(),
         "wallpaper" => app.tab_wallpaper(p),
         "widgets" => app.tab_widgets(p),
@@ -972,6 +980,7 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
         "users" => users::load(),
         "accounts" => accounts::load(),
         "printers" => printers::load(),
+        "remote" => remote::load(),
         "input" => input::load(),
         "autostart" => autostart::load(app.config_path.clone()),
         "hyprconfig" => Task::batch([hyprconfig::load(app), hyprconfig::load_hyprpm(app)]),

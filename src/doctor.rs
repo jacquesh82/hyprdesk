@@ -155,6 +155,20 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "wayvnc",
+        probe: Probe::Program(&["wayvnc"]),
+        package: "wayvnc",
+        feature: "Bureau à distance par VNC (Réglages → Bureau à distance)",
+        essential: false,
+    },
+    Dep {
+        name: "rustdesk",
+        probe: Probe::Program(&["rustdesk"]),
+        package: "rustdesk",
+        feature: "Bureau à distance par RustDesk (Réglages → Bureau à distance)",
+        essential: false,
+    },
+    Dep {
         name: "polkit-agent-helper-1",
         probe: Probe::File(&[
             "/usr/lib/polkit-1/polkit-agent-helper-1",

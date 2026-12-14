@@ -79,6 +79,8 @@ optdepends=(
   'hyprsunset: night light'
   'udisks2: removable drives (mount, eject)'
   'ddcutil: external screen brightness (DDC/CI)'
+  'wayvnc: remote desktop by VNC (Settings → Remote desktop)'
+  'rustdesk: remote desktop by RustDesk (Settings → Remote desktop)'
   'slurp: screenshot or recording of an area'
   'grim: Exposé window previews'
   'poppler: Quick Look, first page of PDFs (pdftoppm)'

@@ -789,6 +789,35 @@ scanners réseau eSCL et WSD, soit la plupart des multifonctions récents).
 « Numériser » enregistre une page en PNG dans Images/Numérisations, à la
 résolution et en couleur ou niveaux de gris, au choix.
 
+### Bureau à distance
+
+Réglages → Bureau à distance laisse une autre machine du réseau local voir
+l'écran et, si vous le permettez, taper et cliquer à votre place. Deux
+serveurs, un seul à la fois :
+
+- **wayvnc** (VNC, licence ISC, proposé d'abord) : n'importe quel client
+  VNC à jour (TigerVNC, RealVNC, Remmina) se connecte à l'adresse affichée,
+  port 5900. La connexion est toujours chiffrée (TLS, certificat
+  auto-signé dont le volet montre l'empreinte, ou RSA-AES). L'accord est le
+  mot de passe : celui de votre session, ou un mot de passe VNC propre
+  (gardé dans `~/.config/hyprdesk/wayvnc/config`, lisible par vous seul).
+  « Lecture seule » montre l'écran sans clavier ni souris ; « Écran
+  partagé » choisit l'écran. Les machines connectées sont listées, avec
+  « Déconnecter ». wayvnc tourne dans votre session
+  (`hyprdesk-wayvnc.service`), sans droits d'administration.
+- **RustDesk** (licence AGPL-3.0) : le client RustDesk de l'autre machine
+  se connecte par l'adresse IP affichée. hyprdesk le limite au réseau local
+  (aucun serveur d'ID ni de relais public) et règle l'accord : accepter
+  chaque connexion à l'écran, mot de passe seul (accès sans surveillance),
+  ou les deux. Chaque session passe aussi par la carte « Contrôle à
+  distance » de hyprdesk et se voit dans la barre, avec Arrêter. RustDesk se
+  règle en root : chaque changement demande le mot de passe d'un
+  administrateur.
+
+Un pare-feu actif (ufw, firewalld) est signalé : ouvrez le port au réseau
+local. Les paquets `wayvnc` et `rustdesk` sont proposés à l'installation,
+et `hyprdesk doctor` dit lequel est allumé.
+
 ## Raccourcis et binds.lua
 
 Partout où hyprdesk écrit un raccourci, les modificateurs viennent dans cet

@@ -10,6 +10,26 @@ and this project adheres to
 
 ### Added
 
+- **Settings → Remote desktop: let another machine take control** — a new
+  pane in the General group lets another machine on the local network see
+  the screen and, if you allow it, type and click for you, through one of
+  two servers, one at a time. **wayvnc** (VNC, ISC licence, the default)
+  runs as a user service kept by hyprdesk (`hyprdesk-wayvnc.service`),
+  always encrypted (TLS with a self-signed certificate whose fingerprint
+  the pane shows, or RSA-AES), with your session password (PAM) or a
+  dedicated VNC password as approval, an optional view-only mode and a
+  choice of shared screen; connected machines are listed and can be
+  disconnected. **RustDesk** (AGPL-3.0) goes through hyprdesk's
+  RemoteDesktop portal, so each session meets the “Remote control” card
+  and shows in the Bar with **Stop**; hyprdesk keeps it on the local
+  network only (direct IP, no public ID or relay server) and sets its
+  approval: on-screen acceptance, password, or both, plus the permanent
+  password. RustDesk is configured as root through a new `remote` family of
+  `hyprdesk-helper` (one administrator prompt per change, the password
+  passed on standard input, never on a command line). `wayvnc` and
+  `rustdesk` are new optional dependencies (install, update, `hyprdesk
+  doctor`, packages), and doctor's “Remote control” line tells which
+  server is on (MLG-607).
 - **HyprTerm: a log for freezes and crashes** — launched from the
   launcher, HyprTerm left no trace when it froze or stopped after a
   resume from suspend. It now keeps

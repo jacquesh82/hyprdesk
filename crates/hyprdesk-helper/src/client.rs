@@ -88,13 +88,34 @@ pub fn helper_for(family: Family) -> Option<&'static str> {
 
 /// Lance le verbe en root par pkexec.
 pub fn run(v: &Verb) -> Result<(), Error> {
+    run_input(v, None)
+}
+
+/// [`run`], avec `input` écrit sur l'entrée du helper : un secret (mot de
+/// passe) n'apparaît ainsi dans aucune ligne de commande.
+pub fn run_input(v: &Verb, input: Option<&[u8]>) -> Result<(), Error> {
     v.validate().map_err(Error::Failed)?;
     let helper = helper_for(v.family()).ok_or(Error::Unavailable)?;
-    let o = Command::new("pkexec")
+    let mut child = Command::new("pkexec")
         .arg(helper)
         .args(v.args())
-        .stdin(Stdio::null())
-        .output()
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| Error::Failed(hyprdesk_i18n::tr!("pkexec : {e}", e = e)))?;
+    if let (Some(data), Some(mut stdin)) = (input, child.stdin.take()) {
+        use std::io::Write;
+        // Le helper ne lit qu'une fois autorisé : l'écriture attend
+        // l'agent polkit. Une erreur (helper déjà sorti) se lit au code.
+        let _ = stdin.write_all(data);
+    }
+    let o = child
+        .wait_with_output()
         .map_err(|e| Error::Failed(hyprdesk_i18n::tr!("pkexec : {e}", e = e)))?;
     match o.status.code() {
         Some(0) => Ok(()),

@@ -312,7 +312,13 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
         } else if iface == crate::portal_bureau_distant::REMOTE_DESKTOP {
             Some(print_note(
                 note.as_deref(),
-                &remote_note(crate::portal_eis::disponible()),
+                &remote_note(
+                    crate::portal_eis::disponible(),
+                    &[
+                        crate::wayvnc::résumé(&crate::wayvnc::lire()),
+                        crate::rustdesk::résumé(&crate::rustdesk::lire()),
+                    ],
+                ),
             ))
         } else {
             note.clone()
@@ -467,10 +473,11 @@ pub fn screencast_service(e: &crate::portal_screencast::État) -> Service {
 }
 
 /// Contrôle à distance (MLG-429) : comment les gestes arrivent, EIS, le
-/// tactile.
-pub fn remote_note(eis: bool) -> String {
+/// tactile ; puis l'état des serveurs de prise en main (MLG-607 : wayvnc,
+/// RustDesk).
+pub fn remote_note(eis: bool, serveurs: &[String]) -> String {
     let tr = |s: &str| crate::i18n::tr(s).to_string();
-    [
+    let mut v = vec![
         tr("injection : clavier et pointeur virtuels de Hyprland"),
         if eis {
             tr("EIS servi (libeis)")
@@ -478,8 +485,9 @@ pub fn remote_note(eis: bool) -> String {
             tr("libeis absente : pas d'EIS pour les applications qui passent par libei")
         },
         tr("écran tactile non proposé (Hyprland n'en a pas de virtuel)"),
-    ]
-    .join(crate::i18n::tr(" ; "))
+    ];
+    v.extend(serveurs.iter().cloned());
+    v.join(crate::i18n::tr(" ; "))
 }
 
 /// La ligne du partage d'écran, avec le relais du socle (MLG-429) quand
@@ -650,11 +658,12 @@ mod tests {
 
     #[test]
     fn contrôle_à_distance_et_relais() {
-        let n = remote_note(true);
+        let n = remote_note(true, &["prise en main par VNC : coupée (wayvnc)".into()]);
         assert!(n.contains("clavier et pointeur virtuels"), "{n}");
+        assert!(n.ends_with("coupée (wayvnc)"), "{n}");
         assert!(n.contains("EIS servi"), "{n}");
         assert!(n.contains("tactile non proposé"), "{n}");
-        assert!(remote_note(false).contains("libeis absente"));
+        assert!(remote_note(false, &[]).contains("libeis absente"));
         let s = |note: Option<&str>| Service {
             note: note.map(String::from),
             ..service(true, false, Holder::Hyprdesk("x".into()))

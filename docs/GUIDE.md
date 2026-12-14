@@ -762,6 +762,33 @@ network scanners, which covers most recent multifunction printers). “Scan”
 saves a page as PNG in Pictures/Scans, at the chosen resolution, in color or
 grayscale.
 
+### Remote desktop
+
+Settings → Remote desktop lets another machine on the local network see the
+screen and, if you allow it, type and click for you. Two servers, one at a
+time:
+
+- **wayvnc** (VNC, ISC licence, offered first): any up-to-date VNC client
+  (TigerVNC, RealVNC, Remmina) connects to the address shown, port 5900.
+  The connection is always encrypted (TLS, with a self-signed certificate
+  whose fingerprint the pane shows, or RSA-AES). The password is the
+  approval: your session's, or a dedicated VNC password (kept in
+  `~/.config/hyprdesk/wayvnc/config`, readable by you only). “View only”
+  shows the screen without keyboard or mouse; “Shared screen” picks the
+  screen. Connected machines are listed, with “Disconnect”. wayvnc runs in
+  your session (`hyprdesk-wayvnc.service`), without administrator rights.
+- **RustDesk** (AGPL-3.0 licence): the RustDesk client on the other machine
+  connects by the IP address shown. hyprdesk keeps it on the local network
+  (no public ID or relay server) and sets the approval: accept each
+  connection on screen, password only (unattended access), or both. Each
+  session also goes through hyprdesk's “Remote control” card and shows in
+  the Bar, with Stop. RustDesk is configured as root: each change asks for
+  an administrator password.
+
+An active firewall (ufw, firewalld) is reported: open the port to the local
+network. The `wayvnc` and `rustdesk` packages are offered at installation,
+and `hyprdesk doctor` tells which one is on.
+
 ## Shortcuts and binds.lua
 
 Wherever hyprdesk writes a shortcut, its modifiers come in this order: CTRL,

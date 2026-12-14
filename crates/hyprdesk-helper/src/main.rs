@@ -11,7 +11,7 @@
 
 use hyprdesk_helper::plan::{self, Step};
 use hyprdesk_helper::{Verb, check, client, policy};
-use hyprdesk_helper::{gpu, greeter};
+use hyprdesk_helper::{gpu, greeter, remote};
 use hyprdesk_i18n::tr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -183,5 +183,36 @@ fn execute(s: &Step) -> Result<(), String> {
         }
         Step::GreeterEnable => greeter::enable(),
         Step::GreeterRestore => greeter::restore(),
+        Step::RemotePassword => remote_password(),
+    }
+}
+
+/// Le mot de passe permanent de RustDesk : une ligne lue sur l'entrée
+/// (hyprdesk l'écrit, pkexec la transmet), vérifiée, puis passée à
+/// `rustdesk --password` (seul moyen qu'offre RustDesk ; vide, il efface).
+fn remote_password() -> Result<(), String> {
+    use std::io::Read;
+    let mut buf = String::new();
+    std::io::stdin()
+        .take(4 * remote::PASSWORD_MAX as u64 + 2)
+        .read_to_string(&mut buf)
+        .map_err(|e| e.to_string())?;
+    let p = buf.strip_suffix('\n').unwrap_or(&buf);
+    remote::check_password(p)?;
+    let prog = program(remote::PROGRAM)
+        .ok_or_else(|| hyprdesk_i18n::tr!("{o} introuvable", o = remote::PROGRAM.to_string()))?;
+    let o = command(&prog)
+        .args(["--password", p])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("{} : {e}", remote::PROGRAM))?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(hyprdesk_i18n::tr!(
+            "{o} a échoué (code {c})",
+            o = remote::PROGRAM.to_string(),
+            c = o.status.code().map_or("?".to_string(), |c| c.to_string())
+        ))
     }
 }

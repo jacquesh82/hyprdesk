@@ -2,7 +2,7 @@
 //! `hyprdesk-helper --dry-run` le lisent sans root.
 
 use crate::gpu::{Persist, Target};
-use crate::{Manager, Verb};
+use crate::{Manager, Verb, remote};
 
 /// Une étape, dans l'ordre.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +46,9 @@ pub enum Step {
     },
     GreeterEnable,
     GreeterRestore,
+    /// Mot de passe permanent de RustDesk, lu sur l'entrée du helper (jamais
+    /// dans la ligne de commande du helper ni dans `--dry-run`).
+    RemotePassword,
 }
 
 /// Fichier des langues à générer.
@@ -125,6 +128,25 @@ pub fn plan(v: &Verb) -> Vec<Step> {
         }],
         Verb::GreeterEnable => vec![Step::GreeterEnable],
         Verb::GreeterRestore => vec![Step::GreeterRestore],
+        // Options d'abord : service arrêté, `rustdesk --option` n'écrit que
+        // la configuration de root, que le démarrage recopie chez
+        // l'utilisateur ; service allumé, elles s'appliquent à chaud.
+        Verb::RemoteOn { approve } => {
+            let mut v: Vec<Step> = remote::LAN
+                .iter()
+                .chain(approve.options().iter())
+                .map(|(k, x)| run(remote::PROGRAM, &["--option", k, x]))
+                .collect();
+            v.push(run("systemctl", &["enable", "--now", remote::SERVICE]));
+            v
+        }
+        Verb::RemoteApprove { approve } => approve
+            .options()
+            .iter()
+            .map(|(k, x)| run(remote::PROGRAM, &["--option", k, x]))
+            .collect(),
+        Verb::RemoteOff => vec![run("systemctl", &["disable", "--now", remote::SERVICE])],
+        Verb::RemotePassword => vec![Step::RemotePassword],
         // Les commandes de hyprdesk avant le helper (MLG-31), sans question.
         Verb::UpdatesSystem { manager } => match manager {
             Manager::Pacman => vec![run("pacman", &["-Syu", "--noconfirm"])],
@@ -185,6 +207,9 @@ pub fn describe(s: &Step) -> String {
         ),
         Step::GreeterEnable => "switch to greetd at next boot".to_string(),
         Step::GreeterRestore => "switch back to the previous display manager".to_string(),
+        Step::RemotePassword => {
+            "set the RustDesk permanent password read from standard input".to_string()
+        }
     }
 }
 
@@ -234,6 +259,41 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// MLG-607 : options du réseau local seul et de l'accord, puis le
+    /// service ; jamais le mot de passe dans le plan.
+    #[test]
+    fn bureau_a_distance() {
+        let d = |v: Verb| plan(&v).iter().map(describe).collect::<Vec<_>>();
+        assert_eq!(
+            d(Verb::RemoteOn {
+                approve: remote::Approve::Password
+            }),
+            [
+                "rustdesk --option direct-server Y",
+                "rustdesk --option enable-lan-discovery Y",
+                "rustdesk --option custom-rendezvous-server 127.0.0.1",
+                "rustdesk --option relay-server 127.0.0.1",
+                "rustdesk --option approve-mode password",
+                "rustdesk --option verification-method use-permanent-password",
+                "systemctl enable --now rustdesk.service",
+            ]
+        );
+        assert_eq!(
+            d(Verb::RemoteApprove {
+                approve: remote::Approve::Click
+            }),
+            [
+                "rustdesk --option approve-mode click",
+                "rustdesk --option verification-method use-temporary-password",
+            ]
+        );
+        assert_eq!(
+            d(Verb::RemoteOff),
+            ["systemctl disable --now rustdesk.service"]
+        );
+        assert_eq!(plan(&Verb::RemotePassword), [Step::RemotePassword]);
     }
 
     #[test]

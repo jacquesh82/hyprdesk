@@ -37,6 +37,8 @@ hypridle	facultatif	prog:hypridle	hypridle	hypridle	hypridle	hypridle	Veille et 
 checkupdates	facultatif	prog:checkupdates	pacman-contrib	-	-	-	Mises à jour en attente (Arch)	Pending updates (Arch)
 ddcutil	facultatif	prog:ddcutil	ddcutil	ddcutil	ddcutil	ddcutil	Luminosité des écrans externes (DDC/CI)	External screen brightness (DDC/CI)
 brightnessctl	facultatif	prog:brightnessctl	brightnessctl	brightnessctl	brightnessctl	brightnessctl	Assombrir l'écran à l'inactivité	Dim the screen when idle
+wayvnc	facultatif	prog:wayvnc	wayvnc	wayvnc	wayvnc	wayvnc	Bureau à distance par VNC (Réglages → Bureau à distance)	Remote desktop by VNC (Settings → Remote desktop)
+rustdesk	facultatif	prog:rustdesk	rustdesk	-	-	-	Bureau à distance par RustDesk (Réglages → Bureau à distance)	Remote desktop by RustDesk (Settings → Remote desktop)
 polkit-agent-helper-1	facultatif	fichier:/usr/lib/polkit-1/polkit-agent-helper-1,/usr/libexec/polkit-agent-helper-1,/usr/lib/polkit-agent-helper-1	polkit	polkitd	polkit	polkit	Authentification administrateur (agent polkit)	Administrator authentication (polkit agent)
 pkexec	facultatif	prog:pkexec	polkit	pkexec	polkit	polkit	Mises à jour et assistant d'installation : autorisation administrateur (pkexec)	Updates and install assistant: administrator authorization (pkexec)
 xdg-mime	facultatif	prog:xdg-mime	xdg-utils	xdg-utils	xdg-utils	xdg-utils	Ouverture des fichiers hors de hyprdesk (xdg-open)	Opening files outside hyprdesk (xdg-open)
