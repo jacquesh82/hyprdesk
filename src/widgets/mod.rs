@@ -89,6 +89,10 @@ pub const COMMON_OPTIONS: &[&str] = &[
 ];
 
 /// Registre des widgets intégrés.
+/// Modules intégrés retirés : une barre enregistrée qui les nomme encore se
+/// charge sans eux (`phone`, KDE Connect, MLG-617).
+pub const RETIRED: &[&str] = &["phone"];
+
 pub const BUILTINS: &[Builtin] = &[
     controls::DESCRIPTOR,
     launcher::DESCRIPTOR,

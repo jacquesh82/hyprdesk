@@ -2424,6 +2424,12 @@ fn bar_zones(
                 zones[zi].push(item);
                 continue;
             }
+            // Module retiré (phone, MLG-617) encore dans une barre
+            // enregistrée : laissé de côté sans erreur, sauf plugin de
+            // l'utilisateur du même nom.
+            if crate::widgets::RETIRED.contains(&kind.as_str()) && !b.plugins.contains_key(&kind) {
+                continue;
+            }
             let id = format!("bar:{prefix}{zone}:{}", i + 1);
             opts.set("id", id.as_str())?;
             hd_widget(lua, b, &kind, &opts, true)
@@ -4128,6 +4134,12 @@ mod tests {
         );
         let disabled_bar = load("hd.bar({right={'controls'}}) hd.disable('bar:right:1')").unwrap();
         assert!(disabled_bar.config.widgets.is_empty());
+        // Module retiré (MLG-617) : la barre se charge sans lui.
+        let retired = load("hd.bar({right={'phone','volume'}})").unwrap();
+        assert_eq!(
+            retired.config.bar.as_ref().unwrap().zones[2],
+            [BarItem::Volume]
+        );
         let shared = load("hd.widget('controls') hd.bar({right={'controls'}})").unwrap();
         for kind in crate::widgets::controls::SOURCES {
             assert_eq!(
