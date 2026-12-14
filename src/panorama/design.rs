@@ -385,8 +385,8 @@ pub fn add_tile(tiles: &mut Vec<Tile>, widget: &str) -> usize {
     for r0 in 0..N {
         for c0 in 0..N {
             let mut width = N - c0;
-            for r1 in r0..N {
-                let free = grid[r1][c0..c0 + width]
+            for (r1, row) in grid.iter().enumerate().skip(r0) {
+                let free = row[c0..c0 + width]
                     .iter()
                     .take_while(|taken| !**taken)
                     .count();

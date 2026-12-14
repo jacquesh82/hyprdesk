@@ -10,6 +10,13 @@ fenêtres du processus (HyprTerm, serveur unique) restaient figées. Le
 `Timeout` suit désormais le chemin d'`Outdated` : nouvelle configuration,
 donc nouvelle chaîne d'échange, puis nouveau dessin de cette seule fenêtre.
 
+Trace : durée d'un échec de présentation (`src/lib.rs`, MLG-612). Chaque
+échec de `present` (`Timeout`, `Outdated`, `Lost`) est journalisé
+(`log::warn!`) avec la fenêtre, l'erreur et le temps passé à attendre,
+ramené à la centaine de ms inférieure. Le journal de HyprTerm
+(`~/.local/state/hyprterm/hyprterm.log`) le garde, ce qui montre combien de
+temps le fil est resté bloqué au réveil d'une veille.
+
 Ajout : le `xdg_toplevel` de chaque fenêtre (`src/platform.rs`, MLG-600).
 iced ne donne d'une fenêtre que ses poignées `raw-window-handle`
 (`wl_display`, `wl_surface`) ; or les protocoles qui lient une fenêtre à
