@@ -59,6 +59,7 @@ mod quicklook_demon;
 mod screens_off;
 mod search;
 mod selectable;
+mod settings_layout;
 mod settings_search;
 mod switcher;
 mod toasts;
@@ -631,6 +632,9 @@ pub struct App {
     /// Dernier paquet consulté dans le tiroir des réglages : c'est sur lui
     /// que le tiroir rouvre (HIG PAT-09).
     panel_tab: &'static str,
+    /// Volets ouverts dernièrement, le plus récent d'abord (accueils des
+    /// dispositions des Réglages, MLG-616) ; le temps de la session.
+    reglages_recents: Vec<&'static str>,
     /// Surface survolée par un glisser-déposer de fichiers, et fichiers déjà
     /// posés pendant ce dépôt (pour les ranger côte à côte).
     drop_hover: Option<Id>,
@@ -1276,6 +1280,7 @@ impl App {
             subtabs: HashMap::new(),
             adv_open: Default::default(),
             panel_tab: plugins::desktop::INFO.id,
+            reglages_recents: Vec::new(),
             drop_hover: None,
             dock_drop: None,
             shell_undo: None,

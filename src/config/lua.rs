@@ -817,6 +817,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "hyprland_gpu",
             "file_dialog",
             "dialog_backdrop",
+            "settings_layout",
             "locale_apps",
             "locale_formats",
             "locale_first_weekday",
@@ -1441,6 +1442,17 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             )));
         }
         g.dialog_backdrop = s.to_string();
+    }
+    if let Some(s) = opt_string(t, "settings_layout", CTX)? {
+        let s = s.trim();
+        if !s.is_empty() && crate::settings_layout::Disposition::parse(s).is_none() {
+            return Err(err(crate::tr!(
+                "{CTX} : settings_layout « {s} » inconnu (liste, accueil, replis, niveaux, grille, recherche, ou vide)",
+                CTX = CTX,
+                s = s.to_string()
+            )));
+        }
+        g.settings_layout = s.to_string();
     }
     for (key, slot) in [
         ("locale_apps", &mut g.locale_apps),

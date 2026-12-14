@@ -10,6 +10,15 @@ and this project adheres to
 
 ### Added
 
+- **Settings layout: six ways to arrange Settings** — a drop-down in the
+  Settings header (and `settings_layout` in `hyprdesk config`) picks how the
+  fifty panes are reached: the original grouped list (default), a home
+  page with status tiles, recent panes and categories (Windows 11), one
+  collapsible category at a time (macOS, One UI), three levels — home,
+  category, pane — with a back link (iPhone, Android), an icon grid where
+  search lights up matching panes (classic System Preferences), or an icon
+  rail with search first (GNOME, KDE). All but the list sort the panes into
+  the same nine categories (MLG-616).
 - **Settings → Remote desktop: let another machine take control** — a new
   pane in the General group lets another machine on the local network see
   the screen and, if you allow it, type and click for you, through one of

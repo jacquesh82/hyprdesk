@@ -2257,9 +2257,29 @@ impl Preview {
                 }
             }
         }
+        // Disposition des Réglages (MLG-616) : HYPRDESK_PREVIEW_SETTINGS_LAYOUT=
+        // grille, et la page montrée : HYPRDESK_PREVIEW_SETTINGS_VUE=accueil |
+        // <id de catégorie> (volet sinon), une recherche :
+        // HYPRDESK_PREVIEW_SETTINGS_SEARCH=clavier.
+        if let Ok(d) = std::env::var("HYPRDESK_PREVIEW_SETTINGS_LAYOUT") {
+            Arc::make_mut(&mut self.app.cfg).general.settings_layout = d;
+        }
         if let Some(tab) = tab {
             self.app.panel = Some(Panel::new(self.desktop));
             let _ = self.app.panel_update(PanelMsg::Tab(tab));
+            if let Ok(v) = std::env::var("HYPRDESK_PREVIEW_SETTINGS_VUE") {
+                let vue = match v.trim() {
+                    "accueil" => Some(super::panel::Vue::Accueil),
+                    id => crate::settings_layout::categorie(id)
+                        .map(|c| super::panel::Vue::Categorie(c.id)),
+                };
+                if let Some(vue) = vue {
+                    let _ = self.app.panel_update(PanelMsg::Vue(vue));
+                }
+            }
+            if let Ok(q) = std::env::var("HYPRDESK_PREVIEW_SETTINGS_SEARCH") {
+                let _ = self.app.panel_update(PanelMsg::Search(q));
+            }
             let _ =
                 self.app
                     .panel_update(PanelMsg::Plugin(PluginMsg::Desktop(desktop::Msg::Fonts(

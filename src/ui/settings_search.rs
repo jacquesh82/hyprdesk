@@ -300,6 +300,15 @@ fn build() -> Vec<Entry> {
 
 static INDEX: LazyLock<Vec<Entry>> = LazyLock::new(build);
 
+/// Nombre de réglages de l'index sur les pages affichées (accueil de la
+/// disposition « Recherche d'abord », MLG-616).
+pub fn total(visible: impl Fn(&str) -> bool) -> usize {
+    INDEX
+        .iter()
+        .filter(|e| e.kind != Kind::Help && visible(e.page))
+        .count()
+}
+
 /// Minuscules sans accents, caractère pour caractère (les positions restent alignées).
 fn fold(c: char) -> char {
     let c = c.to_lowercase().next().unwrap_or(c);

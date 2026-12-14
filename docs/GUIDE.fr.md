@@ -905,6 +905,25 @@ application : `hyprdesk binds generate --write`.
   geste déjà réglé sur les mêmes doigts et un sens qui le recouvre (vertical
   couvre le haut) garde sa place ; un geste supprimé n'est pas reposé, et
   « Par défaut… » les remet.
+- **Disposition des Réglages** (liste déroulante de l'en-tête, à côté de la
+  recherche ; `hyprdesk config set settings_layout <valeur>`) : six façons
+  de ranger les cinquante volets, à choisir selon ses habitudes. Toutes
+  sauf la première rangent les volets en neuf catégories (Réseau et
+  partage, Écrans et apparence, Bureau et fenêtres, Son et notifications,
+  Clavier et souris, Recherche et IA, Comptes et sécurité, Système,
+  Avancé).
+  - **Liste par groupes** (`liste`, par défaut) : la barre latérale
+    d'origine.
+  - **Accueil et catégories** (`accueil`, à la Windows 11) : une page
+    d'accueil avec des tuiles d'état, les volets récents et les catégories.
+  - **Catégories repliables** (`replis`, à la macOS et One UI) : une
+    catégorie ouverte à la fois, avec les onglets du volet ouvert.
+  - **Trois niveaux** (`niveaux`, à l'iPhone et Android) : accueil, puis
+    catégorie, puis volet, un écran à la fois avec « ‹ » pour revenir.
+  - **Grille d'icônes** (`grille`, à l'ancienne Préférences Système) : tous
+    les volets en icônes ; la recherche allume ceux qui correspondent.
+  - **Recherche d'abord** (`recherche`, à la GNOME et KDE) : un rail
+    d'icônes, la recherche en tête, les volets récents.
 - **Configuration avancée** (interrupteur au pied de la navigation des Réglages, une fois pour toutes les pages) : ce qui ne
   sert qu'à l'expert, marqué en cyan — une fiole à côté de l'onglet et, avec
   le nombre de réglages avancés, à côté de chaque paquet qui en contient,

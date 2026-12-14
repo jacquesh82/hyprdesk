@@ -23,6 +23,17 @@ use crate::launch::{self};
 /// Onglet du tiroir : l'identifiant d'un paquet de réglages (`plugins::BUILTIN`).
 pub type Tab = &'static str;
 
+/// Ce que montre le contenu du tiroir (dispositions, MLG-616) : un volet,
+/// ou une page de navigation — l'accueil de la disposition, une catégorie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Vue {
+    #[default]
+    Volet,
+    Accueil,
+    /// Une catégorie de `crate::settings_layout::CATEGORIES`, par son id.
+    Categorie(&'static str),
+}
+
 /// Identifiant du champ de recherche des Réglages : il reprend le focus après
 /// un effacement.
 const SEARCH_ID: &str = "hyprdesk-panel-search";
@@ -117,6 +128,12 @@ pub enum PanelMsg {
     /// Retour à la liste des résultats.
     SearchBack,
     SearchClear,
+    /// Disposition des Réglages choisie dans l'en-tête (MLG-616).
+    Disposition(crate::settings_layout::Disposition),
+    /// Page de navigation affichée : accueil, catégorie.
+    Vue(Vue),
+    /// Catégorie repliable ouverte ou refermée (disposition « replis »).
+    Replier(&'static str),
     /// « Par défaut… » d'une page : demande, puis confirmation (MLG-202).
     Defaults(Tab),
     DefaultsCancel,
@@ -169,6 +186,10 @@ pub struct Panel {
     /// (sinon la page choisie, correspondances surlignées).
     pub search: String,
     pub search_list: bool,
+    /// Volet, accueil ou catégorie (dispositions, MLG-616).
+    pub vue: Vue,
+    /// Catégorie ouverte de la disposition « replis ».
+    pub ouverte: Option<&'static str>,
     pub colors: plugins::colors::State,
     pub login: plugins::login::State,
     /// Empreintes digitales (Verrouillage).
@@ -479,6 +500,14 @@ fn slider_focus_id(key: &str) -> iced::widget::Id {
 /// repos, suivie par le texte — un libellé de paquet et son compteur
 /// tiennent côte à côte à toute échelle —, bornée par [`DETAIL_MIN`]
 /// (HIG TYP-08).
+/// Navigation par catégories en toutes lettres (dispositions « accueil » et
+/// « replis », MLG-616).
+const NAV_LARGE_W: f32 = 204.0;
+
+/// Rail d'icônes (disposition « recherche », et les catégories d'un tiroir
+/// étroit).
+const RAIL_W: f32 = 52.0;
+
 fn nav_width(largeur: f32, croissance: f32) -> f32 {
     if largeur < 640.0 {
         return 46.0;
@@ -533,6 +562,8 @@ impl Panel {
             hyprconfig: Default::default(),
             search: String::new(),
             search_list: false,
+            vue: Vue::Volet,
+            ouverte: None,
             colors: Default::default(),
             login: Default::default(),
             fingerprints: Default::default(),
@@ -571,10 +602,16 @@ impl App {
         let Some(panel) = self.panel.as_mut() else {
             return Task::none();
         };
-        self.panel_tab = tab;
         panel.tab = tab;
+        panel.vue = Vue::Volet;
+        // Catégorie repliable : celle du volet ouvert se déplie.
+        if let Some(c) = crate::settings_layout::categorie_de(tab) {
+            panel.ouverte = Some(c.id);
+        }
         // Autre page : la valeur d'un curseur en cours de saisie se referme.
         panel.slider = None;
+        self.panel_tab = tab;
+        self.retenir_recent(tab);
         plugins::on_show(self, tab)
     }
 
@@ -851,8 +888,11 @@ impl App {
             return Task::batch([iced::window::close(old), self.open_panel_at(win)]);
         }
         let mut p = Panel::new(win);
-        // Le tiroir rouvre sur le dernier paquet consulté (HIG PAT-09).
+        // Le tiroir rouvre sur le dernier paquet consulté (HIG PAT-09) ;
+        // les dispositions à accueil rouvrent sur leur accueil (MLG-616).
         p.tab = self.panel_restore();
+        p.vue = self.vue_initiale();
+        p.ouverte = crate::settings_layout::categorie_de(p.tab).map(|c| c.id);
         let tab = p.tab;
         let mut create = Task::none();
         p.surface = match reuse {
@@ -1084,6 +1124,32 @@ impl App {
                 // Le champ reprend le focus : une nouvelle recherche s'écrit.
                 iced::widget::operation::focus(SEARCH_ID)
             }
+            PanelMsg::Disposition(d) => {
+                self.settings.settings_layout = Some(d.value().to_string());
+                let saved = self.commit();
+                let vue = self.vue_initiale();
+                if let Some(p) = self.panel.as_mut() {
+                    p.vue = vue;
+                }
+                self.slider_close();
+                saved
+            }
+            PanelMsg::Vue(v) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.vue = v;
+                    if let Vue::Categorie(id) = v {
+                        p.ouverte = Some(id);
+                    }
+                }
+                self.slider_close();
+                Task::none()
+            }
+            PanelMsg::Replier(id) => {
+                if let Some(p) = self.panel.as_mut() {
+                    p.ouverte = (p.ouverte != Some(id)).then_some(id);
+                }
+                Task::none()
+            }
             PanelMsg::FocusFirst => self.panel_focus_first(),
             PanelMsg::Tour(m) => self.tour_update(m),
             PanelMsg::Advanced(v) => {
@@ -1288,13 +1354,26 @@ impl App {
     pub(in crate::ui) fn detail_width(&self) -> f32 {
         let w = self.panel_width();
         let nav = self.nav_width();
-        (w - 2.0 * DRAWER_GAP - 48.0 - nav - 24.0 - 14.0).max(0.0)
+        // Sans navigation, ni elle ni son écart.
+        let gap = if nav > 0.0 { 24.0 } else { 0.0 };
+        (w - 2.0 * DRAWER_GAP - 48.0 - nav - gap - 14.0).max(0.0)
     }
 
     /// Largeur de la navigation du tiroir, suivie par le texte agrandi
     /// ([`nav_width`]).
-    fn nav_width(&self) -> f32 {
-        nav_width(self.panel_width(), super::tokens::text_growth())
+    /// Selon la disposition (MLG-616) : la liste garde sa largeur ; les
+    /// catégories en toutes lettres prennent un peu plus ; le rail d'icônes,
+    /// celle des icônes seules ; sans navigation, rien.
+    pub(in crate::ui) fn nav_width(&self) -> f32 {
+        use crate::settings_layout::Disposition as D;
+        let (w, g) = (self.panel_width(), super::tokens::text_growth());
+        match self.disposition() {
+            D::Liste => nav_width(w, g),
+            D::Accueil | D::Replis if w >= 640.0 => (NAV_LARGE_W * g)
+                .min((w - 2.0 * DRAWER_GAP - 48.0 - 24.0 - 14.0 - DETAIL_MIN).max(46.0)),
+            D::Accueil | D::Replis | D::Recherche => RAIL_W,
+            D::Niveaux | D::Grille => 0.0,
+        }
     }
 
     /// Largeur du tiroir de l'assistant.
@@ -1320,8 +1399,10 @@ impl App {
 
     /// Onglets du paquet affiché, en pastilles (rien s'il n'en a pas).
     fn subtab_bar(&self, pkg: Tab) -> Element<'_, Msg> {
-        // Tiroir large : les onglets sont dans la navigation, sous le paquet.
-        if self.panel_width() >= 640.0 {
+        // Tiroir large, liste ou replis : les onglets sont dans la
+        // navigation, sous le paquet.
+        use crate::settings_layout::Disposition as D;
+        if self.panel_width() >= 640.0 && matches!(self.disposition(), D::Liste | D::Replis) {
             return Space::new().into();
         }
         let tabs = plugins::visible_tabs(pkg, self.advanced());
@@ -1516,84 +1597,51 @@ impl App {
         // dans Plugins) ; paquets avancés : seulement en configuration avancée.
         // Recherche : la navigation ne garde que les paquets qui ont une
         // correspondance, avec leur compte (HIG NAV-07).
-        let mut nav = column![].spacing(2);
-        let mut first = true;
-        for g in plugins::GROUPS {
-            let items = self.nav_items(g.ids, &found);
-            if items.is_empty() {
-                continue;
-            }
-            if wide {
-                nav = nav.push(
-                    container(
-                        text(crate::i18n::tr(g.label).to_uppercase())
-                            .font(self.title_font())
-                            .size(crate::ui::tokens::ts(12.0))
-                            .color(dim),
-                    )
-                    .padding(iced::Padding {
-                        top: if first { 0.0 } else { 12.0 },
-                        bottom: 4.0,
-                        left: 12.0,
-                        right: 0.0,
-                    }),
-                );
-            } else if !first {
-                nav = nav.push(container(rule::horizontal(1)).padding([6, 8]));
-            }
-            first = false;
-            for i in items {
-                nav = nav.push(entry(i.label, i.icon, i.id));
-                if wide && p.tab == i.id {
-                    let on = self.subtab(i.id);
-                    for (t, l) in plugins::visible_tabs(i.id, adv) {
-                        let active = t == on;
-                        let mut tab_label = row![
-                            text(crate::i18n::tr(l))
-                                .font(if active { self.title_font() } else { self.font })
-                                .size(crate::ui::tokens::ts(12.0))
-                                .width(Length::Fill)
-                        ]
-                        .align_y(Alignment::Center);
-                        if plugins::is_advanced(i.id, Some(t)) {
-                            tab_label = tab_label.push(plugins::adv_icon(13.0));
-                        }
-                        nav = nav.push(
-                            self.focusable(
-                                button(tab_label)
-                                    .width(Length::Fill)
-                                    .padding(iced::Padding {
-                                        top: 5.0,
-                                        bottom: 5.0,
-                                        left: 40.0,
-                                        right: 8.0,
-                                    })
-                                    .on_press(Msg::Panel(PanelMsg::SubTab(i.id, t)))
-                                    .style(move |_, status| button::Style {
-                                        // Onglet courant : le voile de sélection du paquet
-                                        // courant, en permanence (HIG LAY-07).
-                                        background: if active {
-                                            Some(Color { a: 0.16, ..accent }.into())
-                                        } else if matches!(
-                                            status,
-                                            button::Status::Hovered | button::Status::Pressed
-                                        ) {
-                                            Some(Color { a: 0.06, ..fg }.into())
-                                        } else {
-                                            None
-                                        },
-                                        // L'accent sur son propre fond teinté se lit mal :
-                                        // texte plein, comme le paquet choisi.
-                                        text_color: if active { ink.fg } else { ink.dim },
-                                        border: Border::default().rounded(8),
-                                        ..Default::default()
-                                    }),
-                            ),
+        // Disposition choisie (MLG-616) : la liste par groupes d'origine, les
+        // catégories (accueil, replis), le rail d'icônes, ou rien.
+        use crate::settings_layout::Disposition as D;
+        let disposition = self.disposition();
+        let nav: Element<'_, Msg> = match disposition {
+            D::Liste => {
+                let mut liste = column![].spacing(2);
+                let mut first = true;
+                for g in plugins::GROUPS {
+                    let items = self.nav_items(g.ids, &found);
+                    if items.is_empty() {
+                        continue;
+                    }
+                    if wide {
+                        liste = liste.push(
+                            container(
+                                text(crate::i18n::tr(g.label).to_uppercase())
+                                    .font(self.title_font())
+                                    .size(crate::ui::tokens::ts(12.0))
+                                    .color(dim),
+                            )
+                            .padding(iced::Padding {
+                                top: if first { 0.0 } else { 12.0 },
+                                bottom: 4.0,
+                                left: 12.0,
+                                right: 0.0,
+                            }),
                         );
+                    } else if !first {
+                        liste = liste.push(container(rule::horizontal(1)).padding([6, 8]));
+                    }
+                    first = false;
+                    for i in items {
+                        liste = liste.push(entry(i.label, i.icon, i.id));
+                        if wide && p.tab == i.id {
+                            liste = liste.push(self.nav_onglets(i.id));
+                        }
                     }
                 }
+                liste.into()
             }
-        }
+            D::Accueil if wide => self.nav_accueil(p, &found),
+            D::Replis if wide => self.nav_replis(p, &found, &entry),
+            _ => self.nav_rail(p, &found),
+        };
         let nav = scrollable(nav)
             .id(NAV_SCROLL_ID)
             .height(Length::Fill)
@@ -1713,6 +1761,8 @@ impl App {
         }
         let actions = row![
             iced::widget::Stack::with_children(layers),
+            // Disposition des Réglages (MLG-616) : à portée quelle qu'elle soit.
+            self.choix_disposition(),
             self.focusable(
                 button(
                     text(crate::i18n::tr("Visite guidée"))
@@ -1745,11 +1795,15 @@ impl App {
                 .color(self.ink().dim)
                 .font(self.title_font()),
             // Titre de page : la seule graisse Bold du tiroir (HIG TYP-05).
-            text(plugins::find(p.tab).map_or("", |i| i.label))
-                .font(self.font)
-                .size(crate::ui::tokens::ts(26.0))
-                .font(self.page_title_font())
-                .color(fg),
+            text(
+                self.titre_vue(p)
+                    .or_else(|| plugins::find(p.tab).map(|i| i.label))
+                    .unwrap_or("")
+            )
+            .font(self.font)
+            .size(crate::ui::tokens::ts(26.0))
+            .font(self.page_title_font())
+            .color(fg),
             // Aides, états et comptes : la couleur secondaire du thème,
             // garantie à 4,5:1 sur le fond du tiroir (HIG LAY-08).
             text(crate::tr!("{mon}  ·  Bureau {ws}", mon = mon, ws = ws))
@@ -1777,18 +1831,38 @@ impl App {
             .spacing(12)
             .into()
         };
+        // Grille d'icônes : la recherche allume les volets dans la grille
+        // (Préférences Système) ; ailleurs, la liste des réglages trouvés.
         let content: Element<'_, Msg> = if searching && p.search_list {
-            self.search_results(&query, &found)
-        } else if searching {
-            column![
-                self.search_banner(&query, count(p.tab)),
-                plugins::view(self, p, p.tab)
-            ]
-            .spacing(14)
-            .into()
+            if disposition == D::Grille {
+                self.page_accueil(p, &found)
+            } else {
+                self.search_results(&query, &found)
+            }
         } else {
-            plugins::view(self, p, p.tab)
+            match p.vue {
+                Vue::Accueil => self.page_accueil(p, &found),
+                Vue::Categorie(id) => self.page_categorie(id),
+                Vue::Volet => {
+                    let page: Element<'_, Msg> = if searching {
+                        column![
+                            self.search_banner(&query, count(p.tab)),
+                            plugins::view(self, p, p.tab)
+                        ]
+                        .spacing(14)
+                        .into()
+                    } else {
+                        plugins::view(self, p, p.tab)
+                    };
+                    // Sans navigation : le chemin du retour au-dessus du volet.
+                    match self.avant_volet(p) {
+                        Some(retour) => column![retour, page].spacing(10).into(),
+                        None => page,
+                    }
+                }
+            }
         };
+        let volet = p.vue == Vue::Volet && !(searching && p.search_list);
         let detail = column![
             row![
                 container(Space::new().width(5).height(5)).style(move |_| container::Style {
@@ -1801,13 +1875,21 @@ impl App {
                     .size(crate::ui::tokens::ts(12.0))
                     .color(dim),
                 Space::new().width(Length::Fill),
-                self.defaults_button(p),
+                if volet {
+                    self.defaults_button(p)
+                } else {
+                    Space::new().into()
+                },
             ]
             .spacing(7)
             .align_y(Alignment::Center),
             self.tour_card(),
             self.defaults_status(p),
-            self.subtab_bar(p.tab),
+            if volet {
+                self.subtab_bar(p.tab)
+            } else {
+                Space::new().into()
+            },
             // Même barre de 4 px que la navigation (HIG PRES-04).
             scrollable(container(content).padding(iced::Padding {
                 right: 14.0,
@@ -1827,12 +1909,17 @@ impl App {
             column![
                 header,
                 rule::horizontal(1),
-                row![
-                    // Deux groupes, la navigation et le contenu : Ctrl+Tab
-                    // passe de l'un à l'autre (HIG ENT-01).
-                    super::focus::group(PANEL_GROUPS[0], nav),
-                    super::focus::group(PANEL_GROUPS[1], detail)
-                ]
+                // Deux groupes, la navigation et le contenu : Ctrl+Tab
+                // passe de l'un à l'autre (HIG ENT-01). Disposition sans
+                // navigation (niveaux, grille) : le contenu seul.
+                if disposition.has_nav() {
+                    row![
+                        super::focus::group(PANEL_GROUPS[0], nav),
+                        super::focus::group(PANEL_GROUPS[1], detail)
+                    ]
+                } else {
+                    row![super::focus::group(PANEL_GROUPS[1], detail)]
+                }
                 .spacing(24)
                 .height(Length::Fill)
             ]

@@ -1206,6 +1206,13 @@ mod tests {
     fn registres_traduits() {
         let mut all: Vec<&str> = Vec::new();
         all.extend(GROUPS.iter().map(|g| g.label));
+        // Dispositions des Réglages et leurs catégories (MLG-616).
+        all.extend(crate::settings_layout::CATEGORIES.iter().map(|c| c.label));
+        all.extend(
+            crate::settings_layout::Disposition::ALL
+                .iter()
+                .map(|d| d.label()),
+        );
         all.extend(
             crate::ui::tour::STEPS
                 .iter()

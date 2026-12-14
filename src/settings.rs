@@ -384,6 +384,8 @@ pub struct Settings {
     pub file_dialog: Option<String>,
     /// Arrière-plan des dialogues (`dialog_backdrop = "blur" | "dim" | "none"`).
     pub dialog_backdrop: Option<String>,
+    /// Disposition des Réglages (`settings_layout = "accueil"…`, MLG-616).
+    pub settings_layout: Option<String>,
     /// Langue et région (`crate::region`, MLG-469) : `LANG`, région des
     /// formats, premier jour de la semaine, heure sur 24 ou 12 heures.
     pub locale_apps: Option<String>,
@@ -705,6 +707,7 @@ impl Settings {
             hyprland_gpu: has("hyprland_gpu").then(|| g.hyprland_gpu.clone()),
             file_dialog: has("file_dialog").then(|| g.file_dialog.clone()),
             dialog_backdrop: has("dialog_backdrop").then(|| g.dialog_backdrop.clone()),
+            settings_layout: has("settings_layout").then(|| g.settings_layout.clone()),
             locale_apps: has("locale_apps").then(|| g.locale_apps.clone()),
             locale_formats: has("locale_formats").then(|| g.locale_formats.clone()),
             locale_first_weekday: has("locale_first_weekday")
@@ -1033,6 +1036,7 @@ impl Settings {
         set!(hyprland_gpu, "hyprland_gpu", g.hyprland_gpu);
         set!(file_dialog, "file_dialog", g.file_dialog);
         set!(dialog_backdrop, "dialog_backdrop", g.dialog_backdrop);
+        set!(settings_layout, "settings_layout", g.settings_layout);
         set!(locale_apps, "locale_apps", g.locale_apps);
         set!(locale_formats, "locale_formats", g.locale_formats);
         set!(
@@ -1649,6 +1653,9 @@ impl Settings {
         }
         if let Some(v) = self.dialog_backdrop.as_ref().filter(|v| !v.is_empty()) {
             cfg.push(format!("dialog_backdrop = {}", q(v)));
+        }
+        if let Some(v) = self.settings_layout.as_ref().filter(|v| !v.is_empty()) {
+            cfg.push(format!("settings_layout = {}", q(v)));
         }
         for (k, v) in [
             ("locale_apps", &self.locale_apps),
@@ -3616,9 +3623,9 @@ fn section_of(key: &str) -> usize {
             "app_scaling" => 7,
             "apps" | "file_dialog" | "dialog_backdrop" | "autostart" | "assistant_mode"
             | "ai_services" | "ai_use" => 7,
-            "clipboard_history" | "advanced_settings" | "tour_seen" | "plugin_options"
-            | "update_commands" | "disabled_plugins" | "install_mode" | "self_update"
-            | "self_update_hours" => 9,
+            "clipboard_history" | "advanced_settings" | "settings_layout" | "tour_seen"
+            | "plugin_options" | "update_commands" | "disabled_plugins" | "install_mode"
+            | "self_update" | "self_update_hours" => 9,
             _ => 0,
         }
     }

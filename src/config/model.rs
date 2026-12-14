@@ -2090,6 +2090,9 @@ pub struct General {
     /// `blur` (flouté, défaut si vide), `dim` (assombri), `none`
     /// (`crate::voile`).
     pub dialog_backdrop: String,
+    /// Disposition des Réglages (`liste`, défaut si vide, `accueil`,
+    /// `replis`, `niveaux`, `grille`, `recherche` ; `crate::settings_layout`).
+    pub settings_layout: String,
     /// Langue des applications (`LANG`, `fr_FR.UTF-8` ; vide : celle du
     /// système), posée par `env.lua` (`crate::region`, MLG-469).
     pub locale_apps: String,
@@ -2217,6 +2220,7 @@ impl Default for General {
             hyprland_gpu: String::new(),
             file_dialog: String::new(),
             dialog_backdrop: String::new(),
+            settings_layout: String::new(),
             locale_apps: String::new(),
             locale_formats: String::new(),
             locale_first_weekday: String::new(),

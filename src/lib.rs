@@ -142,6 +142,7 @@ pub mod self_update;
 pub mod session;
 pub mod session_start;
 pub mod settings;
+pub mod settings_layout;
 pub mod share;
 pub mod single;
 pub mod smartui;

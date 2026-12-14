@@ -868,6 +868,23 @@ and disabled bindings are kept. A hand-written file is copied
   already set on the same fingers and an overlapping direction (vertical
   covers up) keeps its place; a deleted gesture is not set again, and
   “Defaults…” brings them back.
+- **Settings layout** (drop-down in the header, next to search;
+  `hyprdesk config set settings_layout <value>`): six ways to arrange the
+  fifty panes, to suit your habits. All but the first sort the panes into
+  nine categories (Network and sharing, Displays and appearance, Desktop
+  and windows, Sound and notifications, Keyboard and mouse, Search and AI,
+  Accounts and security, System, Advanced).
+  - **Grouped list** (`liste`, the default): the original sidebar.
+  - **Home and categories** (`accueil`, Windows 11 style): a home page with
+    status tiles, recent panes and the categories.
+  - **Collapsible categories** (`replis`, macOS and One UI style): one
+    category open at a time, with the open pane's tabs.
+  - **Three levels** (`niveaux`, iPhone and Android style): home, then
+    category, then pane, one screen at a time with “‹” to go back.
+  - **Icon grid** (`grille`, classic System Preferences style): every pane
+    as an icon; search lights up the ones that match.
+  - **Search first** (`recherche`, GNOME and KDE style): an icon rail,
+    search at the top, recent panes.
 - **Advanced settings** (switch at the foot of the Settings navigation, once for every page) show what only an
   expert needs, marked in cyan: a flask next to the tab and, with the count
   of advanced settings, next to each package that holds some, an

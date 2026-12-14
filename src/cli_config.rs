@@ -348,6 +348,19 @@ pub static KEYS: &[Key] = keys![
         |c| on_off(c.general.advanced_settings),
         |s, v, c| { s.advanced_settings = Some(parse_bool(v)?); Ok(()) },
         |s| s.advanced_settings = None;
+    "settings_layout", "desktop", "liste | accueil | replis | niveaux | grille | recherche — disposition des Réglages : groupes (défaut), accueil et catégories, catégories repliables, trois niveaux, grille d'icônes, recherche d'abord",
+        |c| crate::settings_layout::Disposition::of(&c.general.settings_layout).value().to_string(),
+        |s, v, _c| {
+            let d = crate::settings_layout::Disposition::parse(v).ok_or_else(|| {
+                crate::tr!(
+                    "« {v} » : liste, accueil, replis, niveaux, grille ou recherche",
+                    v = v.to_string()
+                )
+            })?;
+            s.settings_layout = Some(d.value().to_string());
+            Ok(())
+        },
+        |s| s.settings_layout = None;
     "icon_scope", "desktop", "global | screen | workspace — icônes partout, par écran ou par workspace",
         |c| c.general.icon_scope.as_str().into(),
         |s, v, c| { s.icon_scope = Some(choice(v, crate::config::IconScope::parse, "global, screen, workspace")?); Ok(()) },
