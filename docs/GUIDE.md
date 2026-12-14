@@ -768,12 +768,16 @@ Settings → Remote desktop lets another machine on the local network see the
 screen and, if you allow it, type and click for you. Two servers, one at a
 time:
 
-- **wayvnc** (VNC, ISC licence, offered first): any up-to-date VNC client
-  (TigerVNC, RealVNC, Remmina) connects to the address shown, port 5900.
-  The connection is always encrypted (TLS, with a self-signed certificate
-  whose fingerprint the pane shows, or RSA-AES). The password is the
-  approval: your session's, or a dedicated VNC password (kept in
-  `~/.config/hyprdesk/wayvnc/config`, readable by you only). “View only”
+- **wayvnc** (VNC, ISC licence, offered first): an up-to-date VNC client
+  (TigerVNC, Remmina) connects to the address shown, port 5900. By default
+  the connection is encrypted (TLS, with a self-signed certificate whose
+  fingerprint the pane shows, or RSA-AES). The password is the approval:
+  your session's, or a dedicated VNC password (kept in
+  `~/.config/hyprdesk/wayvnc/config`, readable by you only). Clients that
+  refuse this encryption (RealVNC's VNC Viewer, VLC, many Android apps)
+  need “Compatibility with all VNC clients”: classic VNC password (first 8
+  characters) and Apple DH; the password stays protected, the picture and
+  keystrokes travel unencrypted on the local network. “View only”
   shows the screen without keyboard or mouse; “Shared screen” picks the
   screen. Connected machines are listed, with “Disconnect”. wayvnc runs in
   your session (`hyprdesk-wayvnc.service`), without administrator rights.

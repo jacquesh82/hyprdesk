@@ -795,12 +795,17 @@ Réglages → Bureau à distance laisse une autre machine du réseau local voir
 l'écran et, si vous le permettez, taper et cliquer à votre place. Deux
 serveurs, un seul à la fois :
 
-- **wayvnc** (VNC, licence ISC, proposé d'abord) : n'importe quel client
-  VNC à jour (TigerVNC, RealVNC, Remmina) se connecte à l'adresse affichée,
-  port 5900. La connexion est toujours chiffrée (TLS, certificat
-  auto-signé dont le volet montre l'empreinte, ou RSA-AES). L'accord est le
-  mot de passe : celui de votre session, ou un mot de passe VNC propre
-  (gardé dans `~/.config/hyprdesk/wayvnc/config`, lisible par vous seul).
+- **wayvnc** (VNC, licence ISC, proposé d'abord) : un client VNC à jour
+  (TigerVNC, Remmina) se connecte à l'adresse affichée, port 5900. Par
+  défaut la connexion est chiffrée (TLS, certificat auto-signé dont le
+  volet montre l'empreinte, ou RSA-AES). L'accord est le mot de passe :
+  celui de votre session, ou un mot de passe VNC propre (gardé dans
+  `~/.config/hyprdesk/wayvnc/config`, lisible par vous seul). Les clients
+  qui refusent ce chiffrement (VNC Viewer de RealVNC, VLC, beaucoup
+  d'applications Android) demandent « Compatibilité avec tous les clients
+  VNC » : mot de passe VNC classique (8 premiers caractères) et Apple DH ;
+  le mot de passe reste protégé, l'image et les frappes passent en clair
+  sur le réseau local.
   « Lecture seule » montre l'écran sans clavier ni souris ; « Écran
   partagé » choisit l'écran. Les machines connectées sont listées, avec
   « Déconnecter ». wayvnc tourne dans votre session

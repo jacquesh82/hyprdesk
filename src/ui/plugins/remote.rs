@@ -96,6 +96,8 @@ pub enum Msg {
     RdMotEffacer,
     VncAuth(Auth),
     VncLectureSeule(bool),
+    /// Mode compatible : clients sans VeNCrypt ni RSA-AES.
+    VncCompatible(bool),
     VncÉcran(Écran),
     VncMot(String),
     VncMotPoser,
@@ -358,6 +360,27 @@ impl App {
                     col = col.push(small(tr(
                         "Gardé dans ~/.config/hyprdesk/wayvnc/config, lisible par vous seul : wayvnc n'a pas d'autre moyen.",
                     )));
+                }
+                col = col.push(
+                    self.focusable_when(
+                        self.toggle(r.compatible)
+                            .label(tr("Compatibilité avec tous les clients VNC"))
+                            .on_toggle_maybe(idle.then_some(|v| wrap(Msg::VncCompatible(v)))),
+                        idle,
+                    ),
+                );
+                col = col.push(small(tr(
+                    "Pour les clients qui refusent le chiffrement de wayvnc (VNC Viewer, VLC…) : ajoute le mot de passe VNC classique et Apple DH. Le mot de passe reste protégé, mais l'image et les frappes passent en clair sur le réseau local.",
+                )));
+                if r.compatible {
+                    col = col.push(warn(tr(match r.auth {
+                        Auth::Compte => {
+                            "Avec le mot de passe de session, seul Apple DH s'ajoute : choisissez « Mot de passe VNC propre » pour les autres clients."
+                        }
+                        Auth::MotDePasse => {
+                            "Les clients en mot de passe VNC classique ne lisent que ses 8 premiers caractères."
+                        }
+                    })));
                 }
                 col = col.push(
                     self.focusable_when(
@@ -625,6 +648,18 @@ impl App {
                         "VNC en lecture seule."
                     } else {
                         "VNC : clavier et souris permis."
+                    },
+                )
+            }
+            Msg::VncCompatible(v) => {
+                réglages.compatible = v;
+                s.busy = true;
+                run(
+                    move || vnc::appliquer(&réglages, None, vnc_actif),
+                    if v {
+                        "VNC : tous les clients acceptés."
+                    } else {
+                        "VNC : chiffrement exigé."
                     },
                 )
             }

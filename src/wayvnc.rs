@@ -51,6 +51,10 @@ pub struct Réglages {
     pub lecture_seule: bool,
     /// Écran partagé (`None` : celui que wayvnc choisit, le premier).
     pub écran: Option<String>,
+    /// Compatibilité avec les clients qui ne savent ni VeNCrypt ni RSA-AES
+    /// (VNC Viewer, VLC…) : Apple DH et, avec un mot de passe VNC,
+    /// l'authentification VNC classique (DES). Image et frappes en clair.
+    pub compatible: bool,
 }
 
 /// État de l'unité.
@@ -138,7 +142,18 @@ pub fn config_texte(r: &Réglages, utilisateur: &str, mot: Option<&str>) -> Stri
         // compte valable, aucune connexion n'aboutit.
         (Auth::MotDePasse, None) => s.push_str(&format!("username={utilisateur}\n")),
     }
+    if r.compatible {
+        s.push_str("relax_encryption=true\nallow_broken_crypto=true\n");
+    }
     s
+}
+
+/// Le mode compatible est-il posé dans `config` ?
+pub fn lire_compatible(texte: &str) -> bool {
+    texte.lines().any(|l| {
+        l.split_once('=')
+            .is_some_and(|(a, b)| a.trim() == "allow_broken_crypto" && b.trim() == "true")
+    })
 }
 
 /// Relit les réglages d'un `config` écrit par hyprdesk (et dit si un mot de
@@ -303,6 +318,7 @@ pub fn lire() -> État {
     let d = dossier();
     let config = std::fs::read_to_string(d.join("config")).ok();
     let (auth, mot_de_passe) = config.as_deref().map(lire_config).unwrap_or_default();
+    let compatible = config.as_deref().is_some_and(lire_compatible);
     let (lecture_seule, écran) = std::fs::read_to_string(unité())
         .map(|t| lire_unité(&t))
         .unwrap_or_default();
@@ -343,6 +359,7 @@ pub fn lire() -> État {
             auth,
             lecture_seule,
             écran,
+            compatible,
         },
         mot_de_passe,
         empreinte,
@@ -547,6 +564,15 @@ mod tests {
         assert_eq!(mot_de_config(&t).as_deref(), Some("s3cr3t-vnc"));
         let t = config_texte(&r, "jacques", None);
         assert_eq!(lire_config(&t), (Auth::MotDePasse, false));
+        assert!(!lire_compatible(&t) && !t.contains("broken"));
+        let c = Réglages {
+            compatible: true,
+            ..r.clone()
+        };
+        let t = config_texte(&c, "jacques", Some("s3cr3t-vnc"));
+        assert!(t.contains("relax_encryption=true\nallow_broken_crypto=true\n"));
+        assert!(lire_compatible(&t));
+        assert_eq!(lire_config(&t), (Auth::MotDePasse, true));
     }
 
     #[test]
@@ -555,6 +581,7 @@ mod tests {
             auth: Auth::Compte,
             lecture_seule: true,
             écran: Some("DP-2".into()),
+            compatible: false,
         };
         let u = unité_texte(
             "/usr/bin/wayvnc",
