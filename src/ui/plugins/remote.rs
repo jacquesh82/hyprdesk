@@ -375,7 +375,7 @@ impl App {
                 if r.compatible {
                     col = col.push(warn(tr(match r.auth {
                         Auth::Compte => {
-                            "Avec le mot de passe de session, seul Apple DH s'ajoute : choisissez « Mot de passe VNC propre » pour les autres clients."
+                            "Avec le mot de passe de session, seul Apple DH s'ajoute : choisissez « Mot de passe VNC propre » pour les autres clients (VNC Viewer, VLC…)."
                         }
                         Auth::MotDePasse => {
                             "Les clients en mot de passe VNC classique ne lisent que ses 8 premiers caractères."
@@ -653,13 +653,23 @@ impl App {
             }
             Msg::VncCompatible(v) => {
                 réglages.compatible = v;
+                // Le mot de passe VNC classique se vérifie contre un mot de
+                // passe gardé par wayvnc : celui de la session (PAM) ne
+                // sert pas. La compatibilité passe donc l'accord au mot de
+                // passe VNC propre, à poser s'il manque.
+                let bascule = v && réglages.auth == Auth::Compte;
+                if bascule {
+                    réglages.auth = Auth::MotDePasse;
+                }
                 s.busy = true;
                 run(
                     move || vnc::appliquer(&réglages, None, vnc_actif),
-                    if v {
-                        "VNC : tous les clients acceptés."
-                    } else {
-                        "VNC : chiffrement exigé."
+                    match (v, bascule || !s.lu.vnc.mot_de_passe) {
+                        (true, true) => {
+                            "VNC : tous les clients acceptés. Posez un mot de passe VNC ci-dessous."
+                        }
+                        (true, false) => "VNC : tous les clients acceptés.",
+                        (false, _) => "VNC : chiffrement exigé.",
                     },
                 )
             }
