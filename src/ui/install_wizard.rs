@@ -34,9 +34,10 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Duration;
 
 use iced::widget::{
-    Space, button, column, container, pick_list, progress_bar, row, scrollable, text_input, toggler,
+    Space, button, column, container, pick_list, progress_bar, responsive, row, scrollable,
+    text_input, toggler,
 };
-use iced::{Alignment, Border, Color, Element, Font, Length, Subscription, Task};
+use iced::{Alignment, Border, Color, Element, Font, Length, Size, Subscription, Task};
 
 use super::design;
 use crate::i18n::text;
@@ -56,9 +57,14 @@ pub const FALLBACK: u8 = 75;
 const WIDTH: f32 = 1240.0;
 const HEIGHT: f32 = 720.0;
 
-/// Largeur de la colonne des questions et des étapes ; le terminal prend le
-/// reste.
-const LEFT: f32 = 600.0;
+/// Largeur de la colonne des questions et des étapes, au plus et au moins,
+/// quand le terminal est à côté ; il prend le reste.
+const LEFT_MAX: f32 = 600.0;
+const LEFT_MIN: f32 = 440.0;
+
+/// Largeur de fenêtre sous laquelle le terminal passe sous les questions :
+/// une seule colonne, à la largeur de la fenêtre.
+const STACK_BELOW: f32 = 1000.0;
 
 /// Lecteur du pseudo-terminal d'install.sh, repris une fois par l'abonnement.
 static PTY_READER: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
@@ -750,19 +756,7 @@ impl Wizard {
     }
 
     pub fn view(&self) -> Element<'_, WMsg> {
-        let body: Element<'_, WMsg> = match self.stage {
-            Stage::Page(i) => self.view_page(i),
-            Stage::Summary => self.view_summary(),
-            Stage::Run => self.view_run(),
-        };
-        let left = column![
-            self.view_header(),
-            scrollable(container(body).padding([4, 2]).width(Length::Fill)).height(Length::Fill),
-            self.view_footer(),
-        ]
-        .spacing(18)
-        .width(LEFT);
-        let content = row![left, self.view_terminal()].spacing(24).padding(28);
+        let content = responsive(move |size| self.view_layout(size));
         let (fg, bg) = (self.fg, self.bg);
         container(content)
             .width(Length::Fill)
@@ -775,9 +769,64 @@ impl Wizard {
             .into()
     }
 
-    /// Colonne de droite : le terminal d'install.sh une fois lancé ; avant,
-    /// la commande que les réponses donnent et ce qui s'affichera là.
-    fn view_terminal(&self) -> Element<'_, WMsg> {
+    /// Mise en page à la taille de la fenêtre : large, les questions (ou les
+    /// étapes) à gauche et le terminal à droite ; étroite, une seule colonne,
+    /// le terminal sous les questions.
+    fn view_layout(&self, size: Size) -> Element<'_, WMsg> {
+        let narrow = size.width < STACK_BELOW;
+        let pad = if size.width < 760.0 {
+            16.0
+        } else if narrow {
+            22.0
+        } else {
+            28.0
+        };
+        let body: Element<'_, WMsg> = match self.stage {
+            Stage::Page(i) => self.view_page(i),
+            Stage::Summary => self.view_summary(),
+            Stage::Run => self.view_run(),
+        };
+        // Barre de défilement à côté du contenu, pas par-dessus les cartes.
+        let scroll = scrollable(container(body).padding([4, 2]).width(Length::Fill)).spacing(6);
+        if !narrow {
+            let left_w = (size.width * 0.5 - pad).clamp(LEFT_MIN, LEFT_MAX);
+            let left = column![
+                self.view_header(false),
+                scroll.height(Length::Fill),
+                self.view_footer(false),
+            ]
+            .spacing(18)
+            .width(left_w);
+            return row![left, self.view_terminal(false)]
+                .spacing(24)
+                .padding(pad)
+                .into();
+        }
+        // Une colonne : le terminal lancé partage la hauteur avec les
+        // questions ; avant, seule la commande s'affiche, à sa hauteur.
+        let scroll = scroll.height(if self.term.is_some() {
+            Length::FillPortion(3)
+        } else {
+            Length::Fill
+        });
+        column![
+            self.view_header(true),
+            scroll,
+            self.view_terminal(true),
+            self.view_footer(true),
+        ]
+        .spacing(if size.height < 600.0 { 10 } else { 14 })
+        .padding(pad)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    }
+
+    /// Le terminal d'install.sh une fois lancé ; avant, la commande que les
+    /// réponses donnent et ce qui s'affichera là. `compact` (une colonne) :
+    /// sous les questions, la commande à sa hauteur et le terminal sur deux
+    /// cinquièmes de la hauteur.
+    fn view_terminal(&self, compact: bool) -> Element<'_, WMsg> {
         let (bg, line, dim) = (self.card_bg(), self.line(), self.dim());
         let title = |t: String| text(t).size(13).font(self.title_font).color(dim);
         let body: Element<'_, WMsg> = match &self.term {
@@ -842,7 +891,7 @@ impl Wizard {
                                 .size(13)
                                 .font(Font::MONOSPACE)
                                 .color(self.fg),
-                            Space::new().height(Length::Fill),
+                            Space::new().height(if compact { Length::Shrink } else { Length::Fill }),
                             text(if self.update.is_some() {
                                 crate::tr!(
                                     "Le terminal de la mise à jour s'affichera ici : chaque étape, puis le bilan."
@@ -859,9 +908,9 @@ impl Wizard {
                         ]
                         .spacing(6),
                     )
-                    .padding(16)
+                    .padding(if compact { 12 } else { 16 })
                     .width(Length::Fill)
-                    .height(Length::Fill)
+                    .height(if compact { Length::Shrink } else { Length::Fill })
                     .style(move |_| container::Style {
                         background: Some(bg.into()),
                         border: Border {
@@ -876,15 +925,38 @@ impl Wizard {
                 .into()
             }
         };
-        container(body)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        let height = match (compact, self.term.is_some()) {
+            (false, _) => Length::Fill,
+            (true, true) => Length::FillPortion(2),
+            (true, false) => Length::Shrink,
+        };
+        container(body).width(Length::Fill).height(height).into()
     }
 
-    fn view_header(&self) -> Element<'_, WMsg> {
+    /// Titre de la fenêtre et, en simulation, sa pastille : côte à côte, ou
+    /// la pastille dessous quand la fenêtre est étroite.
+    fn title_line<'a>(
+        &self,
+        title: String,
+        badge: Option<Element<'a, WMsg>>,
+        narrow: bool,
+    ) -> Element<'a, WMsg> {
+        let title = text(title)
+            .size(if narrow { 20 } else { 24 })
+            .font(self.title_font);
+        match badge {
+            None => title.into(),
+            Some(b) if narrow => column![title, b].spacing(6).into(),
+            Some(b) => row![title, Space::new().width(Length::Fill), b]
+                .spacing(12)
+                .align_y(Alignment::Center)
+                .into(),
+        }
+    }
+
+    fn view_header(&self, narrow: bool) -> Element<'_, WMsg> {
         if let Some(target) = &self.update {
-            return self.view_update_header(target.as_deref());
+            return self.view_update_header(target.as_deref(), narrow);
         }
         let mut names: Vec<&'static str> =
             self.pages.iter().map(|(d, _)| PAGES[*d].label).collect();
@@ -919,51 +991,47 @@ impl Wizard {
                 }),
             );
         }
-        let mut title = row![
-            text(crate::tr!("Installation de hyprdesk"))
-                .size(24)
-                .font(self.title_font),
-            Space::new().width(Length::Fill),
-        ]
-        .align_y(Alignment::Center);
-        if self.dry_run {
-            title = title.push(
-                container(
-                    text(crate::tr!("Simulation : rien ne sera installé"))
-                        .size(12)
-                        .font(self.font)
-                        .color(crate::ui::tone::warning()),
-                )
-                .padding([4, 10])
-                .style(move |_| container::Style {
-                    border: Border::default()
-                        .rounded(design::SMALL_RADIUS)
-                        .width(1.0)
-                        .color(crate::ui::tone::warning()),
-                    ..Default::default()
-                }),
-            );
-        }
-        column![title, chips.wrap()].spacing(12).into()
-    }
-
-    /// En-tête de la fenêtre de mise à jour : son titre, la version visée.
-    fn view_update_header(&self, target: Option<&str>) -> Element<'_, WMsg> {
-        let mut title = row![
-            text(crate::tr!("Mise à jour de hyprdesk"))
-                .size(24)
-                .font(self.title_font),
-            Space::new().width(Length::Fill),
-        ]
-        .align_y(Alignment::Center);
-        if self.dry_run {
-            title = title.push(
-                text(crate::tr!("Simulation : rien ne sera modifié"))
+        let badge = self.dry_run.then(|| {
+            container(
+                text(crate::tr!("Simulation : rien ne sera installé"))
                     .size(12)
                     .font(self.font)
                     .color(crate::ui::tone::warning()),
-            );
-        }
+            )
+            .padding([4, 10])
+            .style(move |_| container::Style {
+                border: Border::default()
+                    .rounded(design::SMALL_RADIUS)
+                    .width(1.0)
+                    .color(crate::ui::tone::warning()),
+                ..Default::default()
+            })
+            .into()
+        });
+        let title = self.title_line(
+            crate::tr!("Installation de hyprdesk").to_string(),
+            badge,
+            narrow,
+        );
+        column![title, chips.wrap()]
+            .spacing(if narrow { 8 } else { 12 })
+            .into()
+    }
+
+    /// En-tête de la fenêtre de mise à jour : son titre, la version visée.
+    fn view_update_header(&self, target: Option<&str>, narrow: bool) -> Element<'_, WMsg> {
+        let badge = self.dry_run.then(|| {
+            text(crate::tr!("Simulation : rien ne sera modifié"))
+                .size(12)
+                .font(self.font)
+                .color(crate::ui::tone::warning())
+                .into()
+        });
+        let title = self.title_line(
+            crate::tr!("Mise à jour de hyprdesk").to_string(),
+            badge,
+            narrow,
+        );
         let installed = env!("CARGO_PKG_VERSION");
         let detail = match target {
             Some(v) => crate::tr!(
@@ -981,9 +1049,16 @@ impl Wizard {
         .into()
     }
 
-    fn view_footer(&self) -> Element<'_, WMsg> {
+    /// Boutons du bas et avis éventuel ; fenêtre étroite, l'avis passe
+    /// au-dessus des boutons pour ne pas les serrer.
+    fn view_footer(&self, narrow: bool) -> Element<'_, WMsg> {
         let mut r = row![].spacing(10).align_y(Alignment::Center);
-        let notice = self.notice.clone().unwrap_or_default();
+        let full = self.notice.clone().unwrap_or_default();
+        let (notice, above) = if narrow && !full.is_empty() {
+            (String::new(), Some(full))
+        } else {
+            (full, None)
+        };
         match self.stage {
             Stage::Page(i) => {
                 r = r.push(self.button(crate::tr!("Annuler"), Some(WMsg::Close), false));
@@ -1014,7 +1089,10 @@ impl Wizard {
                 ));
             }
         }
-        r.into()
+        match above {
+            Some(n) => column![self.notice_text(n), r].spacing(8).into(),
+            None => r.into(),
+        }
     }
 
     fn notice_text(&self, s: String) -> Element<'_, WMsg> {
@@ -1480,7 +1558,7 @@ impl Wizard {
                         crate::tr!("Les autorisations root s'ouvrent dans une fenêtre (pkexec).")
                     }
                     ip::Root::Sudo(_) => crate::tr!(
-                        "Les gestes root demandent votre mot de passe dans le terminal à droite : cliquez-y et tapez-le."
+                        "Les gestes root demandent votre mot de passe dans le terminal de l'installation : cliquez-y et tapez-le."
                     ),
                 })
                 .size(12)
