@@ -1731,11 +1731,17 @@ impl App {
                 ..accent
             },
         );
-        // Sous la colonne des plateformes s'il y en a une (le lecteur, bord
-        // à bord, n'en est pas recouvert) ; sinon au centre.
+        // Au centre de l'écran, seuls points de pages de la vue (MLG-613).
+        // Une vidéo affichée prend sa zone bord à bord : ils passent alors
+        // sous la colonne des plateformes, pour ne pas recouvrir l'image.
         let geo = self.panorama_geo(s);
+        let shown = self
+            .panorama
+            .video
+            .as_ref()
+            .is_some_and(|v| v.address.is_some());
         let (left, width) = match geo.panes.iter().find(|p| p.widget == "playlist") {
-            Some(p) if s.w >= s.h => (p.rect.x, p.rect.w),
+            Some(p) if shown && s.w >= s.h => (p.rect.x, p.rect.w),
             _ => (0.0, s.w),
         };
         Some(
@@ -2313,35 +2319,24 @@ impl App {
                     _ => VideoState::Tiles,
                 };
                 // Sans vidéo, la zone centrale a deux pages : le lecteur et
-                // les Actualités (MLG-558) ; points dessous, glissé de côté.
-                // Une vidéo qui arrive reprend toute la zone.
+                // les Actualités (MLG-558), au glissé de côté. Pas de points
+                // ici : ils doublaient ceux du carrousel, juste dessous au
+                // centre (MLG-613). Une vidéo qui arrive reprend toute la
+                // zone.
                 if !matches!(state, VideoState::Guide | VideoState::Tiles) {
                     self.panorama_video(&z, content, state, fg)
                 } else {
                     let page = usize::from(self.panorama_player_news());
-                    let pager_h = 30.0;
-                    let inner = Rect {
-                        h: (content.h - pager_h).max(1.0),
-                        ..content
-                    };
                     let body = if page == 1 {
-                        self.panorama_news(iced::Size::new(inner.w, inner.h))
+                        self.panorama_news(iced::Size::new(content.w, content.h))
                     } else {
-                        self.panorama_video(&z, inner, state, fg)
+                        self.panorama_video(&z, content, state, fg)
                     };
-                    column![
-                        swipe(body, Axis::Horizontal, move |d| {
-                            wrap(PMsg::PlayerPage((page as i32 + d).clamp(0, 1) as usize))
-                        })
-                        .motion(self.panorama_motion())
-                        .on_press(wrap(PMsg::Pressed)),
-                        container(Self::panorama_pager(2, page, fg, accent, |i| {
-                            wrap(PMsg::PlayerPage(i))
-                        }))
-                        .width(Length::Fill)
-                        .height(pager_h)
-                        .center_x(Length::Fill),
-                    ]
+                    swipe(body, Axis::Horizontal, move |d| {
+                        wrap(PMsg::PlayerPage((page as i32 + d).clamp(0, 1) as usize))
+                    })
+                    .motion(self.panorama_motion())
+                    .on_press(wrap(PMsg::Pressed))
                     .into()
                 }
             }

@@ -349,6 +349,16 @@ and this project adheres to
 
 ### Fixed
 
+- **Panorama: one row of page dots, in the centre** — with the Video
+  profile, the player's own two dots sat in the centre while the
+  carousel's sat under the platforms. Only the carousel's remain, in the
+  centre; they move under the platforms while a video fills its zone.
+  Swiping the empty player sideways still shows News (MLG-613).
+- **Panorama: the platform tiles are centred in their block** instead
+  of leaving the spare width on the right (MLG-614).
+- **Panorama pages: an added zone no longer lands on another** — it
+  takes the largest free space, or the largest zone gives it half its
+  place (MLG-615).
 - **HyprTerm: file paths open in HyprFiles** — Ctrl + click on a path in the
   output shows it in HyprFiles: a folder opens, a file is selected in its
   folder. A path broken across lines, by the terminal or by the program

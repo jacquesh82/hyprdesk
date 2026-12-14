@@ -607,8 +607,9 @@ impl App {
             Msg::TileAdd => {
                 let tiles = board_tiles_mut(&mut c, board);
                 if tiles.len() < 16 {
-                    tiles.push(Tile::new("clock", 0.0, 0.0, 0.3, 0.5));
-                    self.panorama.selected_tile = tiles.len() - 1;
+                    // Dans l'espace libre, sinon sur la moitié cédée par la
+                    // plus grande zone : jamais par-dessus une autre.
+                    self.panorama.selected_tile = crate::panorama::design::add_tile(tiles, "clock");
                 }
             }
             Msg::TileRemove => {

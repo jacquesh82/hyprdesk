@@ -674,18 +674,25 @@ impl App {
             let aw = (size.width - 16.0).max(1.0);
             let side = (84.0 * d.text_scale).min(aw);
             let cols = ((aw + gap) / (side + gap)).floor().max(1.0) as usize;
+            // La grille au milieu du bloc : la largeur que les rangées ne
+            // prennent pas se partage des deux côtés ; une dernière rangée
+            // incomplète reste alignée à gauche de la grille.
+            let mut grid = column![].spacing(gap / 2.0);
             let mut line = row![].spacing(gap);
             for (i, src) in sources.iter().enumerate() {
                 let on = playing == Some(src.name.as_str());
                 line =
                     line.push(self.panorama_source_tile(src, on, side, wrap(PMsg::VideoOpen(i))));
                 if (i + 1) % cols == 0 {
-                    list = list.push(line);
+                    grid = grid.push(line);
                     line = row![].spacing(gap);
                 }
             }
             if !sources.len().is_multiple_of(cols) {
-                list = list.push(line);
+                grid = grid.push(line);
+            }
+            if !sources.is_empty() {
+                list = list.push(container(grid).width(Length::Fill).center_x(Length::Fill));
             }
             if sources.is_empty() {
                 list = list.push(

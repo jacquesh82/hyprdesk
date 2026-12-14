@@ -337,6 +337,97 @@ impl Tile {
         }
         Ok(())
     }
+
+    /// Surface commune avec une autre zone, en part de l'écran.
+    pub fn overlap(&self, o: &Tile) -> f32 {
+        let w = (self.x + self.w).min(o.x + o.w) - self.x.max(o.x);
+        let h = (self.y + self.h).min(o.y + o.h) - self.y.max(o.y);
+        if w > 0.001 && h > 0.001 { w * h } else { 0.0 }
+    }
+}
+
+/// Surface où des zones se recouvrent : somme sur chaque paire.
+#[cfg(test)]
+pub fn overlap_total(tiles: &[Tile]) -> f32 {
+    let mut sum = 0.0;
+    for (i, a) in tiles.iter().enumerate() {
+        for b in &tiles[i + 1..] {
+            sum += a.overlap(b);
+        }
+    }
+    sum
+}
+
+/// Ajoute une zone sans recouvrir les autres : dans le plus grand espace
+/// libre s'il y en a un d'au moins un cinquième de l'écran de côté ; sinon
+/// la plus grande zone lui cède sa moitié (côte à côte si elle est plus
+/// large que haute, l'une sous l'autre sinon). Rend le rang de la zone
+/// ajoutée.
+pub fn add_tile(tiles: &mut Vec<Tile>, widget: &str) -> usize {
+    // Grille de vingtièmes : une case est prise si son centre est dans une
+    // zone.
+    const N: usize = 20;
+    let step = 1.0 / N as f32;
+    let taken = |c: usize, r: usize| {
+        let (x, y) = ((c as f32 + 0.5) * step, (r as f32 + 0.5) * step);
+        tiles
+            .iter()
+            .any(|t| x > t.x && x < t.x + t.w && y > t.y && y < t.y + t.h)
+    };
+    let mut grid = [[false; N]; N];
+    for (r, row) in grid.iter_mut().enumerate() {
+        for (c, cell) in row.iter_mut().enumerate() {
+            *cell = taken(c, r);
+        }
+    }
+    // Plus grand rectangle de cases libres, d'au moins quatre cases de côté.
+    let mut best: Option<(usize, usize, usize, usize)> = None;
+    for r0 in 0..N {
+        for c0 in 0..N {
+            let mut width = N - c0;
+            for r1 in r0..N {
+                let free = grid[r1][c0..c0 + width]
+                    .iter()
+                    .take_while(|taken| !**taken)
+                    .count();
+                width = width.min(free);
+                let height = r1 - r0 + 1;
+                if width < 4 {
+                    break;
+                }
+                if height >= 4 && best.is_none_or(|(_, _, w, h)| width * height > w * h) {
+                    best = Some((c0, r0, width, height));
+                }
+            }
+        }
+    }
+    let zone = match best {
+        Some((c, r, w, h)) => Tile::new(
+            widget,
+            c as f32 * step,
+            r as f32 * step,
+            w as f32 * step,
+            h as f32 * step,
+        ),
+        None => {
+            let biggest = tiles
+                .iter_mut()
+                .max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)));
+            match biggest {
+                Some(t) if t.w >= t.h && t.w >= 0.1 => {
+                    t.w /= 2.0;
+                    Tile::new(widget, t.x + t.w, t.y, t.w, t.h)
+                }
+                Some(t) if t.h >= 0.1 => {
+                    t.h /= 2.0;
+                    Tile::new(widget, t.x, t.y + t.h, t.w, t.h)
+                }
+                _ => Tile::new(widget, 0.0, 0.0, 0.3, 0.5),
+            }
+        }
+    };
+    tiles.push(zone);
+    tiles.len() - 1
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -965,6 +1056,27 @@ impl Design {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn zone_ajoutee_sans_recouvrement() {
+        // Page neuve : une zone sur tout l'écran ; elle cède sa moitié.
+        let mut tiles = vec![Tile::new("meteo", 0.0, 0.0, 1.0, 1.0)];
+        let i = add_tile(&mut tiles, "clock");
+        assert_eq!(i, 1);
+        assert_eq!(tiles[0], Tile::new("meteo", 0.0, 0.0, 0.5, 1.0));
+        assert_eq!(tiles[1], Tile::new("clock", 0.5, 0.0, 0.5, 1.0));
+        // Jusqu'à seize zones, jamais de recouvrement, toutes valides.
+        while tiles.len() < 16 {
+            add_tile(&mut tiles, "clock");
+            assert_eq!(overlap_total(&tiles), 0.0, "{tiles:?}");
+        }
+        tiles.iter().for_each(|t| t.validate().unwrap());
+        // De la place libre : la zone s'y loge, les autres ne bougent pas.
+        let mut tiles = vec![Tile::new("meteo", 0.0, 0.0, 0.4, 1.0)];
+        add_tile(&mut tiles, "clock");
+        assert_eq!(tiles[0], Tile::new("meteo", 0.0, 0.0, 0.4, 1.0));
+        assert!((tiles[1].x - 0.4).abs() < 1e-5 && (tiles[1].w - 0.6).abs() < 1e-5);
+        assert_eq!(overlap_total(&tiles), 0.0);
+    }
     fn read(src: &str) -> mlua::Result<Design> {
         from_lua(&mlua::Lua::new().load(src).eval::<Table>()?)
     }
