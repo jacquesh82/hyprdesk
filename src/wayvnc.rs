@@ -121,7 +121,19 @@ fn unité() -> PathBuf {
 
 /// Le fichier `config` de wayvnc pour ces réglages. `mot` : le mot de
 /// passe VNC (seulement avec [`Auth::MotDePasse`]).
-pub fn config_texte(r: &Réglages, utilisateur: &str, mot: Option<&str>) -> String {
+/// Marque le mot de passe tiré au hasard quand l'accord passe au mot de
+/// passe VNC sans en avoir : wayvnc refuse de démarrer sans mot de passe,
+/// celui-ci le fait tourner sans qu'aucune connexion n'aboutisse.
+pub const PROVISOIRE: &str =
+    "# Mot de passe provisoire tiré au hasard : aucune connexion avant d'en poser un.";
+
+/// `provisoire` : `mot` est le mot de passe tiré au hasard (marqué).
+pub fn config_texte(
+    r: &Réglages,
+    utilisateur: &str,
+    mot: Option<&str>,
+    provisoire: bool,
+) -> String {
     let mut s = format!(
         "# Écrit par hyprdesk (Réglages → Bureau à distance) : refait à chaque\n\
          # changement. Clés et certificat à côté de ce fichier.\n\
@@ -136,6 +148,10 @@ pub fn config_texte(r: &Réglages, utilisateur: &str, mot: Option<&str>) -> Stri
     match (r.auth, mot) {
         (Auth::Compte, _) => s.push_str("enable_pam=true\n"),
         (Auth::MotDePasse, Some(m)) => {
+            if provisoire {
+                s.push_str(PROVISOIRE);
+                s.push('\n');
+            }
             s.push_str(&format!("username={utilisateur}\npassword={m}\n"));
         }
         // Pas encore de mot de passe : authentification demandée, aucun
@@ -166,13 +182,29 @@ pub fn lire_config(texte: &str) -> (Auth, bool) {
         })
     };
     let pam = val("enable_pam").as_deref() == Some("true");
-    let mot = val("password").is_some_and(|p| !p.is_empty());
+    let mot = val("password").is_some_and(|p| !p.is_empty()) && !texte.contains(PROVISOIRE);
     (if pam { Auth::Compte } else { Auth::MotDePasse }, mot)
 }
 
 /// Le mot de passe VNC posé dans `config` (pour le garder quand un autre
 /// réglage change).
 fn mot_de_config(texte: &str) -> Option<String> {
+    if texte.contains(PROVISOIRE) {
+        return None;
+    }
+    mot_brut(texte)
+}
+
+/// Le mot de passe tiré au hasard déjà posé (gardé : la config ne change
+/// pas d'une écriture à l'autre).
+fn mot_provisoire(texte: &str) -> Option<String> {
+    texte
+        .contains(PROVISOIRE)
+        .then(|| mot_brut(texte))
+        .flatten()
+}
+
+fn mot_brut(texte: &str) -> Option<String> {
     texte.lines().find_map(|l| {
         let (a, b) = l.split_once('=')?;
         (a.trim() == "password" && !b.trim().is_empty()).then(|| b.trim().to_string())
@@ -384,6 +416,16 @@ fn écrire_privé(p: &Path, texte: &str) -> Result<(), String> {
     std::fs::rename(&tmp, p).map_err(err)
 }
 
+/// 32 caractères hexadécimaux tirés de /dev/urandom.
+fn tirer() -> Result<String, String> {
+    use std::io::Read;
+    let mut b = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .map_err(|e| format!("/dev/urandom : {e}"))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
 /// Crée les clés TLS et RSA-AES si elles manquent (openssl ; la clé RSA en
 /// PEM PKCS#1, `-traditional`, celle que `ssh-keygen -m pem` donnerait).
 fn clés(d: &Path) -> Result<(), String> {
@@ -459,8 +501,14 @@ fn écrire(r: &Réglages, mot: Option<&str>) -> Result<bool, String> {
     let ancien = std::fs::read_to_string(d.join("config")).unwrap_or_default();
     let gardé = mot_de_config(&ancien);
     let mot = mot.map(str::to_string).or(gardé);
+    let provisoire = r.auth == Auth::MotDePasse && mot.is_none();
+    let mot = if provisoire {
+        Some(mot_provisoire(&ancien).map_or_else(tirer, Ok)?)
+    } else {
+        mot
+    };
     let utilisateur = std::env::var("USER").unwrap_or_else(|_| "hyprdesk".into());
-    let config = zeroize::Zeroizing::new(config_texte(r, &utilisateur, mot.as_deref()));
+    let config = zeroize::Zeroizing::new(config_texte(r, &utilisateur, mot.as_deref(), provisoire));
     let mut changé = config.as_str() != ancien;
     if changé {
         écrire_privé(&d.join("config"), &config)?;
@@ -550,7 +598,7 @@ mod tests {
     #[test]
     fn config_aller_retour() {
         let r = Réglages::default();
-        let t = config_texte(&r, "jacques", None);
+        let t = config_texte(&r, "jacques", None, false);
         assert!(t.contains("enable_auth=true\n") && t.contains("enable_pam=true\n"));
         assert!(t.contains("rsa_private_key_file=rsa_key.pem\n"));
         assert_eq!(lire_config(&t), (Auth::Compte, false));
@@ -558,21 +606,29 @@ mod tests {
             auth: Auth::MotDePasse,
             ..r
         };
-        let t = config_texte(&r, "jacques", Some("s3cr3t-vnc"));
+        let t = config_texte(&r, "jacques", Some("s3cr3t-vnc"), false);
         assert!(!t.contains("enable_pam"));
         assert_eq!(lire_config(&t), (Auth::MotDePasse, true));
         assert_eq!(mot_de_config(&t).as_deref(), Some("s3cr3t-vnc"));
-        let t = config_texte(&r, "jacques", None);
+        let t = config_texte(&r, "jacques", None, false);
         assert_eq!(lire_config(&t), (Auth::MotDePasse, false));
         assert!(!lire_compatible(&t) && !t.contains("broken"));
         let c = Réglages {
             compatible: true,
             ..r.clone()
         };
-        let t = config_texte(&c, "jacques", Some("s3cr3t-vnc"));
+        let t = config_texte(&c, "jacques", Some("s3cr3t-vnc"), false);
         assert!(t.contains("relax_encryption=true\nallow_broken_crypto=true\n"));
         assert!(lire_compatible(&t));
         assert_eq!(lire_config(&t), (Auth::MotDePasse, true));
+        // Mot de passe tiré au hasard : posé (wayvnc démarre), mais compté
+        // comme manquant, et jamais repris comme mot de passe de l'usager.
+        let t = config_texte(&c, "jacques", Some("0123abcd"), true);
+        assert!(t.contains(PROVISOIRE) && t.contains("password=0123abcd\n"));
+        assert_eq!(lire_config(&t), (Auth::MotDePasse, false));
+        assert_eq!(mot_de_config(&t), None);
+        assert_eq!(mot_provisoire(&t).as_deref(), Some("0123abcd"));
+        assert_eq!(tirer().map(|m| m.len()), Ok(32));
     }
 
     #[test]
