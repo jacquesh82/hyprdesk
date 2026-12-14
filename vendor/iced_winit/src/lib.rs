@@ -982,6 +982,9 @@ async fn run_instance<P>(
                         window.draw_preedit();
 
                         let present_span = debug::present(id);
+                        // hyprdesk : durée de la présentation, pour le
+                        // journal (HyprTerm figé au réveil d'une veille).
+                        let present_start = std::time::Instant::now();
                         match current_compositor.present(
                             &mut window.renderer,
                             &mut window.surface,
@@ -1007,6 +1010,17 @@ async fn run_instance<P>(
                                 | compositor::SurfaceError::Lost
                                 | compositor::SurfaceError::Timeout => {
                                     present_span.finish();
+
+                                    // hyprdesk : trace de l'échec ; le fil
+                                    // est resté bloqué pendant l'attente.
+                                    log::warn!(
+                                        "présentation de la fenêtre {id:?} : \
+                                        {error:?} après {} ms, surface \
+                                        reconfigurée",
+                                        present_start.elapsed().as_millis()
+                                            / 100
+                                            * 100
+                                    );
 
                                     // Reconfigure surface and try redrawing
                                     let physical_size =

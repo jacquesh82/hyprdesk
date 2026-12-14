@@ -10,6 +10,13 @@ and this project adheres to
 
 ### Added
 
+- **HyprTerm: a log for freezes and crashes** — launched from the
+  launcher, HyprTerm left no trace when it froze or stopped after a
+  resume from suspend. It now keeps
+  `~/.local/state/hyprterm/hyprterm.log`: warnings and errors from the
+  graphics stack (surface lost, presentation timing out), any panic with
+  its location and stack, each resume from suspend, and any message that
+  blocks the server for more than two seconds (MLG-612).
 - **HyprTerm: split a tab with the active one** — a tab's menu offers
   *Split with “title”*: the clicked tab's panes join the tab that was
   active, beside its current pane when both halves keep at least 40

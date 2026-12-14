@@ -15,6 +15,7 @@ mod hypr;
 mod integration;
 #[cfg(unix)]
 mod ipc;
+mod journal;
 mod options;
 mod request;
 mod shortcuts;
@@ -81,6 +82,9 @@ fn main() -> std::process::ExitCode {
             }
         }
     };
+    // Journal des gels et des arrêts brutaux : seulement pour le processus
+    // qui tient les fenêtres, pas celui qui transmet sa demande au serveur.
+    journal::init();
     let result = iced::daemon(
         move || {
             app::App::boot(
@@ -89,7 +93,7 @@ fn main() -> std::process::ExitCode {
                 server.clone(),
             )
         },
-        app::App::update,
+        |app: &mut app::App, message| journal::busy(|| app.update(message)),
         app::App::view,
     )
     .title(app::App::title)
@@ -117,8 +121,12 @@ fn main() -> std::process::ExitCode {
     .default_font(iced::Font::with_name("Mindlog"))
     .run();
     match result {
-        Ok(()) => std::process::ExitCode::SUCCESS,
+        Ok(()) => {
+            journal::stopped("fin ordinaire");
+            std::process::ExitCode::SUCCESS
+        }
         Err(e) => {
+            journal::stopped(&format!("erreur : {e}"));
             eprintln!("hyprterm : {e}");
             std::process::ExitCode::FAILURE
         }
