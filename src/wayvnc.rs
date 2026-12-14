@@ -166,7 +166,9 @@ fn mot_de_config(texte: &str) -> Option<String> {
 
 /// L'unité systemd de l'utilisateur pour ces réglages.
 pub fn unité_texte(exe: &str, config: &str, r: &Réglages) -> String {
-    let mut args = format!("--config={config}");
+    // `info` : connexions, comptes authentifiés et erreurs des clients
+    // entrent au journal (`warning`, le défaut, n'en dit rien).
+    let mut args = format!("--config={config} --log-level=info");
     if r.lecture_seule {
         args.push_str(" --disable-input");
     }
@@ -560,7 +562,7 @@ mod tests {
             &r,
         );
         assert!(u.contains(
-            "ExecStart=/usr/bin/wayvnc --config=/home/j/.config/hyprdesk/wayvnc/config --disable-input --output=DP-2\n"
+            "ExecStart=/usr/bin/wayvnc --config=/home/j/.config/hyprdesk/wayvnc/config --log-level=info --disable-input --output=DP-2\n"
         ));
         assert!(u.contains("WantedBy=graphical-session.target"));
         assert_eq!(lire_unité(&u), (true, Some("DP-2".into())));

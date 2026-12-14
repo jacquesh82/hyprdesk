@@ -32,18 +32,34 @@ pub const PERFMON: &str = hyprdesk_perfmon::BINAIRE;
 /// `crate::idle_video`).
 pub const IDLE_VIDEO: &str = "hyprdesk-idle-video";
 
-/// Commande shell ouvrant HyprPerf avec `args` (`--tab processus --sort
-/// ram`), s'il est installé (à côté de hyprdesk ou dans le PATH).
-pub fn perfmon_command(args: &[&str]) -> Option<String> {
-    let bin = path(PERFMON)
+/// HyprStore (`crates/hyprdesk-store`) : le centre logiciel, ouvert par
+/// les Réglages sur un paquet facultatif qui manque.
+pub const STORE: &str = "hyprdesk-store";
+
+/// Commande shell lançant l'application dédiée `name` avec `args`, si elle
+/// est installée (à côté de hyprdesk ou dans le PATH).
+fn app_command(name: &str, args: &[&str]) -> Option<String> {
+    let bin = path(name)
         .map(|p| p.display().to_string())
-        .or_else(|| crate::launch::executable(PERFMON).then(|| PERFMON.to_string()))?;
+        .or_else(|| crate::launch::executable(name).then(|| name.to_string()))?;
     let mut cmd = crate::launch::sh_quote(&bin);
     for a in args {
         cmd.push(' ');
         cmd.push_str(&crate::launch::sh_quote(a));
     }
     Some(cmd)
+}
+
+/// Commande shell ouvrant HyprPerf avec `args` (`--tab processus --sort
+/// ram`), s'il est installé (à côté de hyprdesk ou dans le PATH).
+pub fn perfmon_command(args: &[&str]) -> Option<String> {
+    app_command(PERFMON, args)
+}
+
+/// Commande shell ouvrant HyprStore avec `args` (`--search wayvnc`), s'il
+/// est installé. HyprStore n'installe rien sans un clic de l'utilisateur.
+pub fn store_command(args: &[&str]) -> Option<String> {
+    app_command(STORE, args)
 }
 
 /// HyprPerf installé (vérifié une fois : sert au rendu du Panorama).

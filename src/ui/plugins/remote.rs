@@ -100,6 +100,8 @@ pub enum Msg {
     VncMot(String),
     VncMotPoser,
     VncCouper(String),
+    /// Ouvrir HyprStore sur ce paquet (il manque).
+    Installer(&'static str),
     Done(Result<String, String>),
 }
 
@@ -235,10 +237,35 @@ impl App {
         };
         col = col.push(self.section("Prise en main"));
         if !installé {
-            col = col.push(warn(crate::tr!(
-                "{p} n'est pas installé (paquet {p}) : installez-le, puis revenez ici.",
-                p = paquet
-            )));
+            let magasin = crate::companion::store_command(&[]).is_some();
+            col = col.push(warn(if magasin {
+                crate::tr!(
+                    "{p} n'est pas installé : installez-le avec HyprStore, puis revenez ici.",
+                    p = paquet
+                )
+            } else {
+                crate::tr!(
+                    "{p} n'est pas installé (paquet {p}) : installez-le, puis revenez ici.",
+                    p = paquet
+                )
+            }));
+            if magasin {
+                col = col.push(
+                    row![
+                        btn(
+                            "Installer avec HyprStore…",
+                            idle.then(|| wrap(Msg::Installer(paquet))),
+                            button::primary,
+                        ),
+                        btn(
+                            "Actualiser",
+                            idle.then(|| wrap(Msg::Refresh)),
+                            button::secondary,
+                        ),
+                    ]
+                    .spacing(10),
+                );
+            }
         }
         col = col.push(
             self.focusable_when(
@@ -497,6 +524,25 @@ impl App {
                 Task::none()
             }
             Msg::Refresh => load(),
+            Msg::Installer(paquet) => {
+                let Some(cmd) = crate::companion::store_command(&["--search", paquet]) else {
+                    return Task::none();
+                };
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            crate::hypr::exec(&cmd).map_err(|e| e.to_string())
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r)
+                    },
+                    |r| match r {
+                        Ok(()) => UiMsg::Noop,
+                        Err(e) => wrap(Msg::Done(Err(e))),
+                    },
+                )
+            }
             Msg::Serveur(v) => {
                 s.serveur = v;
                 s.choisi = true;
