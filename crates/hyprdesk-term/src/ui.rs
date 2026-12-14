@@ -121,6 +121,8 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
         let active = i == win.active;
         // Onglet dont le menu est ouvert : marqué sans devenir le courant.
         let pointed = !active && matches!(win.menu, Some(Menu::Tab { index, .. }) if index == i);
+        // Onglet visé par un onglet tiré : relâché, celui-ci s'y joint.
+        let target = win.drag.is_some_and(|d| !d.out && d.onto == Some(i));
         let label = tab_label(app, tab);
         let panes = tab.panes.len();
         let mark: Element<'_, Message> = if tab.bell {
@@ -141,12 +143,13 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
             .style(move |_, s| ghost(c, s));
         let inner = row![
             mark,
-            container(
-                text(label)
-                    .size(13)
-                    .wrapping(Wrapping::None)
-                    .color(if active || pointed { c.fg } else { c.muted })
-            )
+            container(text(label).size(13).wrapping(Wrapping::None).color(
+                if active || pointed || target {
+                    c.fg
+                } else {
+                    c.muted
+                }
+            ))
             .width(Length::Fill)
             .clip(true),
             count,
@@ -160,7 +163,9 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
             .height(Length::Fill)
             .align_y(Alignment::Center)
             .style(move |_| container::Style {
-                background: if active {
+                background: if target {
+                    Some(Background::from(Color { a: 0.3, ..c.accent }))
+                } else if active {
                     Some(Background::from(c.tab_active))
                 } else if pointed {
                     Some(Background::from(Color {
@@ -171,17 +176,33 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
                     None
                 },
                 border: Border {
-                    color: if active { c.border } else { Color::TRANSPARENT },
-                    width: if active { 1.0 } else { 0.0 },
+                    color: if target {
+                        c.accent
+                    } else if active {
+                        c.border
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                    width: if target {
+                        2.0
+                    } else if active {
+                        1.0
+                    } else {
+                        0.0
+                    },
                     radius: iced::border::Radius::new(0).top(8),
                 },
                 ..Default::default()
             });
+        let area = mouse_area(cell).on_press(Message::TabPress(id, i));
+        // La position sous le pointeur ne sert qu'en tirant un onglet.
+        let area = if win.drag.is_some_and(|d| d.pane.is_none()) {
+            area.on_move(move |p| Message::TabMove(id, i, p.x))
+        } else {
+            area
+        };
         bar = bar.push(
-            mouse_area(cell)
-                .on_press(Message::TabPress(id, i))
-                .on_enter(Message::TabEnter(id, i))
-                .on_middle_press(Message::CloseTabAt(id, i))
+            area.on_middle_press(Message::CloseTabAt(id, i))
                 .on_right_press(Message::TabMenu(id, i)),
         );
     }

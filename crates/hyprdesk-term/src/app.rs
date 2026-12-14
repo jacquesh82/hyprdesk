@@ -102,8 +102,10 @@ pub enum Message {
     CloseTabAt(window::Id, usize),
     /// Bouton pressé sur un onglet : choisi, et peut-être glissé.
     TabPress(window::Id, usize),
-    /// Le pointeur passe sur un onglet (en glissant : il prend sa place).
-    TabEnter(window::Id, usize),
+    /// En glissant un onglet, le pointeur passe sur l'onglet `usize`, à
+    /// `f32` pixels de son bord gauche : au milieu, il le vise pour s'y
+    /// joindre ; passé le milieu, il prend sa place.
+    TabMove(window::Id, usize, f32),
     /// Le pointeur quitte la barre (en glissant : l'onglet sera détaché).
     BarExit(window::Id),
     /// Bouton gauche relâché n'importe où dans la fenêtre.
@@ -307,6 +309,9 @@ pub struct TabDrag {
     pub out: bool,
     /// Un seul panneau de l'onglet, pris par sa poignée.
     pub pane: Option<TermId>,
+    /// Onglet de la barre visé en son milieu : relâché, l'onglet tiré s'y
+    /// joint en panneau (MLG-611).
+    pub onto: Option<usize>,
 }
 
 pub struct Win {
@@ -395,6 +400,34 @@ impl Win {
         }
         self.select(into);
         true
+    }
+
+    /// L'onglet tiré passe sur l'onglet `i` (de `width` pixels), à `x` de son
+    /// bord gauche : sa moitié centrale le vise pour une jonction ; au-delà,
+    /// du côté opposé à celui d'où vient l'onglet tiré, celui-ci prend sa
+    /// place ; du côté proche, rien (sinon le milieu serait inatteignable).
+    fn drag_over(&mut self, i: usize, x: f32, width: f32) {
+        let n = self.tabs.len();
+        let Some(d) = &mut self.drag else {
+            return;
+        };
+        d.out = false;
+        d.onto = None;
+        if d.index == i || i >= n || d.index >= n {
+            return;
+        }
+        let at = (x / width.max(1.0)).clamp(0.0, 1.0);
+        if (0.25..=0.75).contains(&at) {
+            d.onto = Some(i);
+            return;
+        }
+        let beyond = if i > d.index { at > 0.75 } else { at < 0.25 };
+        if beyond {
+            let t = self.tabs.remove(d.index);
+            self.tabs.insert(i, t);
+            d.index = i;
+            self.active = i;
+        }
     }
 
     /// Déplace l'onglet `i` d'un cran ; l'onglet courant reste le même.
@@ -1264,21 +1297,16 @@ impl App {
                         index: i,
                         out: false,
                         pane: None,
+                        onto: None,
                     });
                 }
             }
-            Message::TabEnter(w, i) => {
+            Message::TabMove(w, i, x) => {
                 if let Some(win) = self.windows.get_mut(&w)
-                    && let Some(d) = &mut win.drag
-                    && d.pane.is_none()
+                    && win.drag.is_some_and(|d| d.pane.is_none())
                 {
-                    d.out = false;
-                    if d.index != i && i < win.tabs.len() && d.index < win.tabs.len() {
-                        let t = win.tabs.remove(d.index);
-                        win.tabs.insert(i, t);
-                        d.index = i;
-                        win.active = i;
-                    }
+                    let width = crate::ui::tab_width(win);
+                    win.drag_over(i, x, width);
                     // Revenu dans sa barre : plus rien ailleurs.
                     self.clear_dropping();
                 }
@@ -1288,6 +1316,7 @@ impl App {
                     && d.pane.is_none()
                 {
                     d.out = true;
+                    d.onto = None;
                     return Task::perform(hypr::scene(), |s| Message::Scene(s.map(Box::new)));
                 }
             }
@@ -1326,6 +1355,13 @@ impl App {
                     "release in {w:?}, drag {drag:?}, scene {}",
                     self.scene.is_some()
                 ));
+                // Relâché au milieu d'un autre onglet : il s'y joint.
+                if let Some(d) = drag
+                    && !d.out
+                    && let Some(k) = d.onto
+                {
+                    return self.join_tab(w, d.index, k);
+                }
                 if let Some(d) = drag
                     && d.out
                 {
@@ -1355,6 +1391,7 @@ impl App {
                             index,
                             out: true,
                             pane: Some(id),
+                            onto: None,
                         });
                         return Task::perform(hypr::scene(), |s| Message::Scene(s.map(Box::new)));
                     }
@@ -2185,6 +2222,39 @@ mod join_tests {
         // Pas avec lui-même, ni hors des onglets.
         assert!(!w.join(1, 1, Side::Right));
         assert!(!w.join(0, 5, Side::Right));
+    }
+
+    /// Onglet tiré sur un autre (MLG-611) : le milieu le vise, le côté
+    /// lointain l'échange, le côté proche ne fait rien.
+    #[test]
+    fn glisser_sur_un_onglet() {
+        let mut w = win(&[1, 2, 3]);
+        w.drag = Some(TabDrag {
+            index: 0,
+            out: false,
+            pane: None,
+            onto: None,
+        });
+        let d = |w: &Win| w.drag.unwrap();
+        // Côté proche de l'onglet 1 : rien.
+        w.drag_over(1, 10.0, 200.0);
+        assert_eq!((d(&w).index, d(&w).onto), (0, None));
+        // Milieu : visé.
+        w.drag_over(1, 100.0, 200.0);
+        assert_eq!((d(&w).index, d(&w).onto), (0, Some(1)));
+        // Côté lointain : échange, plus de cible.
+        w.drag_over(1, 190.0, 200.0);
+        assert_eq!((d(&w).index, d(&w).onto), (1, None));
+        assert_eq!(w.tabs[1].focused_term(), Some(1));
+        assert_eq!(w.active, 1);
+        // Sur lui-même : rien.
+        w.drag_over(1, 100.0, 200.0);
+        assert_eq!(d(&w).onto, None);
+        // Vers la gauche : côté lointain = bord gauche.
+        w.drag_over(0, 190.0, 200.0);
+        assert_eq!(d(&w).index, 1);
+        w.drag_over(0, 10.0, 200.0);
+        assert_eq!(d(&w).index, 0);
     }
 
     /// Menu d'onglet : l'onglet cliqué bouge, l'onglet courant reste le

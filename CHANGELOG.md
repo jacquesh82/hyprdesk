@@ -19,6 +19,11 @@ and this project adheres to
   its menu but leaves the current tab in place (only a left click selects
   a tab); the menu's moves, split, detach and close act on the clicked
   tab, shaded while its menu is open (MLG-610).
+- **HyprTerm: drag a tab onto another to split them** — in the tab bar,
+  holding a dragged tab over the middle of another tab outlines it in the
+  accent colour; released there, the dragged tab joins it as with *Split
+  with* (beside, or below when too narrow). Past the middle, on the far
+  side, tabs still swap places as before (MLG-611).
 - **Panorama: Cinema mode** — in the Video profile, a *Cinema mode* button
   in the Platforms column measures the picture's real format (black bars
   left out, snapped to 4:3, 16:9, 1.85, 2, 2.2, 2.35, 2.39 or 2.76), then
