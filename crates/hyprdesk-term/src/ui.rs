@@ -119,6 +119,8 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
             bar = bar.push(marker());
         }
         let active = i == win.active;
+        // Onglet dont le menu est ouvert : marqué sans devenir le courant.
+        let pointed = !active && matches!(win.menu, Some(Menu::Tab { index, .. }) if index == i);
         let label = tab_label(app, tab);
         let panes = tab.panes.len();
         let mark: Element<'_, Message> = if tab.bell {
@@ -143,7 +145,7 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
                 text(label)
                     .size(13)
                     .wrapping(Wrapping::None)
-                    .color(if active { c.fg } else { c.muted })
+                    .color(if active || pointed { c.fg } else { c.muted })
             )
             .width(Length::Fill)
             .clip(true),
@@ -158,7 +160,16 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
             .height(Length::Fill)
             .align_y(Alignment::Center)
             .style(move |_| container::Style {
-                background: active.then(|| Background::from(c.tab_active)),
+                background: if active {
+                    Some(Background::from(c.tab_active))
+                } else if pointed {
+                    Some(Background::from(Color {
+                        a: c.tab_active.a * 0.5,
+                        ..c.tab_active
+                    }))
+                } else {
+                    None
+                },
                 border: Border {
                     color: if active { c.border } else { Color::TRANSPARENT },
                     width: if active { 1.0 } else { 0.0 },
@@ -618,14 +629,14 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             v.push(entry("Nouvelle fenêtre", NewWindow, id));
             (*at, v)
         }
-        Menu::Tab { index, active, at } => {
+        Menu::Tab { index, at } => {
             let i = *index;
             let n = win.tabs.len();
-            // Rejoindre l'onglet courant d'avant le clic, nommé.
-            let join = match win.tabs.get(*active) {
-                Some(t) if *active != i => Item::Owned(
+            // Rejoindre l'onglet courant, nommé.
+            let join = match win.tab() {
+                Some(t) if win.active != i => Item::Owned(
                     tr!("Partager avec « {t} »", t = shorten(&tab_label(app, t))),
-                    Some(Message::JoinTab(id, i, *active)),
+                    Some(Message::JoinTab(id, i, win.active)),
                 ),
                 _ => Item::Entry("Partager avec l'onglet actif", None, None),
             };
@@ -635,12 +646,12 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                 Item::Entry(
                     "Déplacer à gauche",
                     None,
-                    (i > 0).then_some(Message::Do(id, MoveTab(-1))),
+                    (i > 0).then_some(Message::MoveTabAt(id, i, -1)),
                 ),
                 Item::Entry(
                     "Déplacer à droite",
                     None,
-                    (i + 1 < n).then_some(Message::Do(id, MoveTab(1))),
+                    (i + 1 < n).then_some(Message::MoveTabAt(id, i, 1)),
                 ),
                 join,
                 Item::Entry(

@@ -15,6 +15,10 @@ and this project adheres to
   active, beside its current pane when both halves keep at least 40
   columns, below it otherwise. Its terminals keep running, and the merged
   tab becomes the current one with the joined pane focused (MLG-608).
+- **HyprTerm: tab menu without switching** — right-clicking a tab opens
+  its menu but leaves the current tab in place (only a left click selects
+  a tab); the menu's moves, split, detach and close act on the clicked
+  tab, shaded while its menu is open (MLG-610).
 - **Panorama: Cinema mode** — in the Video profile, a *Cinema mode* button
   in the Platforms column measures the picture's real format (black bars
   left out, snapped to 4:3, 16:9, 1.85, 2, 2.2, 2.35, 2.39 or 2.76), then

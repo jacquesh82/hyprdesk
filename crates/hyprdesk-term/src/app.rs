@@ -126,6 +126,8 @@ pub enum Message {
     MoveTabTo(window::Id, usize, window::Id),
     /// L'onglet (premier numéro) rejoint l'autre en panneau.
     JoinTab(window::Id, usize, usize),
+    /// Menu d'onglet : cet onglet d'un cran à gauche (-1) ou à droite (1).
+    MoveTabAt(window::Id, usize, isize),
     /// Réponse à « Fermer quand même ? ».
     Confirm(window::Id, bool),
     /// Fenêtres et bureaux relevés quand un onglet quitte sa barre.
@@ -274,10 +276,9 @@ pub enum Menu {
         path: Option<PathBuf>,
         selection: Option<String>,
     },
+    /// Menu d'un onglet, ouvert sans le rendre courant.
     Tab {
         index: usize,
-        /// Onglet courant avant le clic : celui qu'on peut rejoindre.
-        active: usize,
         at: Point,
     },
     App {
@@ -393,6 +394,28 @@ impl Win {
             host.focus = p;
         }
         self.select(into);
+        true
+    }
+
+    /// Déplace l'onglet `i` d'un cran ; l'onglet courant reste le même.
+    fn move_tab(&mut self, i: usize, d: isize) -> bool {
+        let to = i as isize + d;
+        if i >= self.tabs.len() || to < 0 || to as usize >= self.tabs.len() || d == 0 {
+            return false;
+        }
+        let to = to as usize;
+        let current = self.active;
+        let t = self.tabs.remove(i);
+        self.tabs.insert(to, t);
+        self.active = if current == i {
+            to
+        } else if i < current && to >= current {
+            current - 1
+        } else if i > current && to <= current {
+            current + 1
+        } else {
+            current
+        };
         true
     }
 
@@ -1381,13 +1404,12 @@ impl App {
             }
             Message::TabMenu(w, i) => {
                 if let Some(win) = self.windows.get_mut(&w) {
-                    // Le menu porte sur cet onglet : il devient le courant.
-                    let active = win.active;
-                    win.select(i);
+                    // Le menu porte sur cet onglet, sans en faire le courant :
+                    // seul le clic gauche choisit l'onglet.
+                    self.popup = None;
                     let x = crate::ui::tab_x(win, i);
                     win.menu = Some(Menu::Tab {
                         index: i,
-                        active,
                         at: Point::new(x, BAR_HEIGHT),
                     });
                 }
@@ -1460,6 +1482,11 @@ impl App {
                 return self.open_window(tab);
             }
             Message::JoinTab(w, i, into) => return self.join_tab(w, i, into),
+            Message::MoveTabAt(w, i, d) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    win.move_tab(i, d);
+                }
+            }
             Message::MoveTabTo(w, i, to) => {
                 if w == to || !self.windows.contains_key(&to) {
                     return Task::none();
@@ -2158,6 +2185,24 @@ mod join_tests {
         // Pas avec lui-même, ni hors des onglets.
         assert!(!w.join(1, 1, Side::Right));
         assert!(!w.join(0, 5, Side::Right));
+    }
+
+    /// Menu d'onglet : l'onglet cliqué bouge, l'onglet courant reste le
+    /// même (MLG-610).
+    #[test]
+    fn deplacer_un_onglet_garde_le_courant() {
+        let mut w = win(&[1, 2, 3]);
+        w.active = 2;
+        assert!(w.move_tab(0, 1));
+        assert_eq!(w.tabs[1].focused_term(), Some(1));
+        assert_eq!(w.tabs[w.active].focused_term(), Some(3));
+        assert!(w.move_tab(1, 1));
+        assert_eq!(w.tabs[2].focused_term(), Some(1));
+        assert_eq!(w.tabs[w.active].focused_term(), Some(3));
+        assert!(w.move_tab(1, -1));
+        assert_eq!(w.tabs[w.active].focused_term(), Some(3));
+        assert!(!w.move_tab(0, -1));
+        assert!(!w.move_tab(2, 1));
     }
 }
 
