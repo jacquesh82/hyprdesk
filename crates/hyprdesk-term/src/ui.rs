@@ -2,7 +2,7 @@
 //! lieu de barre de titre (comme gnome-terminal), les panneaux, les menus et
 //! la carte « Fermer quand même ? ».
 
-use crate::app::{App, BAR_HEIGHT, Chrome, Closing, Menu, Message, PANE_SPACING, Popup, Win};
+use crate::app::{App, BAR_HEIGHT, Chrome, Closing, Menu, Message, PANE_SPACING, Popup, Tab, Win};
 use crate::complete::Kind;
 use crate::dock::{self, Drop};
 use crate::shortcuts::{self, Action};
@@ -119,18 +119,7 @@ fn tab_bar<'a>(app: &'a App, id: window::Id, win: &'a Win) -> Element<'a, Messag
             bar = bar.push(marker());
         }
         let active = i == win.active;
-        let label = tab
-            .focused_term()
-            .and_then(|t| app.terms.get(&t))
-            .map(|t| {
-                let l = t.label();
-                if t.exited {
-                    tr!("{t} — terminé", t = l)
-                } else {
-                    l
-                }
-            })
-            .unwrap_or_default();
+        let label = tab_label(app, tab);
         let panes = tab.panes.len();
         let mark: Element<'_, Message> = if tab.bell {
             text("●").size(10).color(c.danger).into()
@@ -527,6 +516,34 @@ enum Item {
     Sep,
 }
 
+/// Nom d'un onglet : le titre de son panneau courant.
+fn tab_label(app: &App, tab: &Tab) -> String {
+    tab.focused_term()
+        .and_then(|t| app.terms.get(&t))
+        .map(|t| {
+            let l = t.label();
+            if t.exited {
+                tr!("{t} — terminé", t = l)
+            } else {
+                l
+            }
+        })
+        .unwrap_or_default()
+}
+
+/// Caractères d'un titre cité dans une entrée de menu.
+const MENU_TITLE_CHARS: usize = 20;
+
+/// Titre raccourci pour tenir sur une ligne du menu.
+fn shorten(title: &str) -> String {
+    if title.chars().count() <= MENU_TITLE_CHARS {
+        return title.to_owned();
+    }
+    let mut s: String = title.chars().take(MENU_TITLE_CHARS - 1).collect();
+    s.push('…');
+    s
+}
+
 fn entry(label: &'static str, a: Action, id: window::Id) -> Item {
     Item::Entry(label, shortcuts::label(a), Some(Message::Do(id, a)))
 }
@@ -601,9 +618,17 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             v.push(entry("Nouvelle fenêtre", NewWindow, id));
             (*at, v)
         }
-        Menu::Tab { index, at } => {
+        Menu::Tab { index, active, at } => {
             let i = *index;
             let n = win.tabs.len();
+            // Rejoindre l'onglet courant d'avant le clic, nommé.
+            let join = match win.tabs.get(*active) {
+                Some(t) if *active != i => Item::Owned(
+                    tr!("Partager avec « {t} »", t = shorten(&tab_label(app, t))),
+                    Some(Message::JoinTab(id, i, *active)),
+                ),
+                _ => Item::Entry("Partager avec l'onglet actif", None, None),
+            };
             let mut v = vec![
                 entry("Nouvel onglet", NewTab, id),
                 Item::Sep,
@@ -617,6 +642,7 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                     None,
                     (i + 1 < n).then_some(Message::Do(id, MoveTab(1))),
                 ),
+                join,
                 Item::Entry(
                     "Détacher dans une nouvelle fenêtre",
                     None,
@@ -624,7 +650,7 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                 ),
             ];
             for other in app.windows.keys().filter(|w| **w != id) {
-                let title = tr!("Déplacer vers « {t} »", t = app.title(*other));
+                let title = tr!("Déplacer vers « {t} »", t = shorten(&app.title(*other)));
                 v.push(Item::Owned(title, Some(Message::MoveTabTo(id, i, *other))));
             }
             v.push(Item::Sep);
@@ -758,11 +784,15 @@ fn item<'a>(
 ) -> Element<'a, Message> {
     let enabled = msg.is_some();
     let content = row![
-        text(label).size(13).width(Length::Fill).color(if enabled {
-            c.fg
-        } else {
-            Color { a: 0.4, ..c.fg }
-        }),
+        text(label)
+            .size(13)
+            .width(Length::Fill)
+            .wrapping(Wrapping::None)
+            .color(if enabled {
+                c.fg
+            } else {
+                Color { a: 0.4, ..c.fg }
+            }),
         text(short.unwrap_or("")).size(12).color(c.muted),
     ]
     .align_y(Alignment::Center);

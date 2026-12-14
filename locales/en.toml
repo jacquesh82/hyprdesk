@@ -6545,6 +6545,8 @@
 "Déplacer à gauche" = "Move left"
 "Déplacer à droite" = "Move right"
 "Détacher dans une nouvelle fenêtre" = "Detach into a new window"
+"Partager avec « {t} »" = "Split with “{t}”"
+"Partager avec l'onglet actif" = "Split with the active tab"
 "Fermer l'onglet" = "Close tab"
 "Agrandir le texte" = "Larger text"
 "Réduire le texte" = "Smaller text"

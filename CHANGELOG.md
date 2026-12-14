@@ -10,6 +10,11 @@ and this project adheres to
 
 ### Added
 
+- **HyprTerm: split a tab with the active one** — a tab's menu offers
+  *Split with “title”*: the clicked tab's panes join the tab that was
+  active, beside its current pane when both halves keep at least 40
+  columns, below it otherwise. Its terminals keep running, and the merged
+  tab becomes the current one with the joined pane focused (MLG-608).
 - **Panorama: Cinema mode** — in the Video profile, a *Cinema mode* button
   in the Platforms column measures the picture's real format (black bars
   left out, snapped to 4:3, 16:9, 1.85, 2, 2.2, 2.35, 2.39 or 2.76), then
