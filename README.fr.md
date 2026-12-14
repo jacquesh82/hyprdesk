@@ -185,9 +185,7 @@ depuis n'importe quelle application, l'ouvre.
 ### Et aussi
 
 **Sauvegarde** de votre home par restic, vers un disque ou un dossier, avec
-un module de barre et la restauration depuis les Réglages. **Continuité avec
-le téléphone** par KDE Connect : batterie dans la barre, sonnerie,
-presse-papiers, envoi d'un fichier depuis le Coup d'œil. Les **permissions**
+un module de barre et la restauration depuis les Réglages. Les **permissions**
 accordées aux applications se relisent et se retirent dans les Réglages.
 
 ![Réglages → Sauvegarde : dernière copie il y a 12 minutes, boutons Sauvegarder maintenant et Parcourir les copies, un disque externe pour destination et une copie toutes les heures](assets/screenshots/settings-backup.png)

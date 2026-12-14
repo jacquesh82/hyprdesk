@@ -1,7 +1,7 @@
 //! Dialogue de fichiers unique (MLG-368) : un même dialogue d'ouverture et
 //! d'enregistrement pour toutes les applications, celui d'une implémentation
 //! du portail `xdg-desktop-portal` (FileChooser) choisie dans Réglages →
-//! Applications (`file_dialog = "gtk" | "kde" | "gnome" | "hyprdesk"`,
+//! Applications (`file_dialog = "gtk" | "gnome" | "hyprdesk"`,
 //! `"none"` : chaque application garde le sien). « hyprdesk » est la carte de
 //! hyprdesk (MLG-380, `filechooser`) : le portail l'appelle par le socle
 //! `hyprdesk-portal`, avec gtk en repli (`hyprdesk;gtk`). C'est le défaut
@@ -27,9 +27,9 @@
 //!   (`kde`…) est laissé et le dit ([`qt_plan`]) ;
 //! - **Electron et Chromium** : le drapeau [`PORTAL_FLAG`] dans les
 //!   fichiers `*-flags.conf` des programmes présents ;
-//! - **les signets** : ceux du gestionnaire de fichiers rejoignent ceux du
-//!   dialogue choisi (`~/.config/gtk-3.0/bookmarks` pour GTK et GNOME,
-//!   `~/.local/share/user-places.xbel` pour KDE).
+//! - **les signets** : ceux de KDE (`~/.local/share/user-places.xbel`, s'il
+//!   y en a) rejoignent ceux de GTK (`~/.config/gtk-3.0/bookmarks`), que
+//!   lisent tous les dialogues proposés.
 //!
 //! Avant la première écriture d'un fichier existant, sa copie va dans
 //! `<fichier>.avant-hyprdesk.bak`. Revenir à « chaque application » remet le
@@ -112,25 +112,18 @@ const FLAG_FILES: &[(&str, &[&str])] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Gtk,
-    Kde,
     Gnome,
     /// La carte de hyprdesk (MLG-380), servie par le socle `hyprdesk-portal`.
     Hyprdesk,
 }
 
 impl Backend {
-    pub const ALL: [Backend; 4] = [
-        Backend::Gtk,
-        Backend::Kde,
-        Backend::Gnome,
-        Backend::Hyprdesk,
-    ];
+    pub const ALL: [Backend; 3] = [Backend::Gtk, Backend::Gnome, Backend::Hyprdesk];
 
     /// Valeur de `file_dialog`, et nom du fichier `<id>.portal`.
     pub fn id(self) -> &'static str {
         match self {
             Backend::Gtk => "gtk",
-            Backend::Kde => "kde",
             Backend::Gnome => "gnome",
             Backend::Hyprdesk => crate::filechooser::PORTAL_ID,
         }
@@ -139,7 +132,6 @@ impl Backend {
     pub fn label(self) -> &'static str {
         match self {
             Backend::Gtk => "GTK",
-            Backend::Kde => "KDE",
             Backend::Gnome => "GNOME",
             Backend::Hyprdesk => "hyprdesk",
         }
@@ -149,7 +141,6 @@ impl Backend {
     pub fn package(self) -> &'static str {
         match self {
             Backend::Gtk => "xdg-desktop-portal-gtk",
-            Backend::Kde => "xdg-desktop-portal-kde",
             Backend::Gnome => "xdg-desktop-portal-gnome",
             Backend::Hyprdesk => "hyprdesk",
         }
@@ -173,11 +164,6 @@ impl Backend {
     pub fn from_id(s: &str) -> Option<Backend> {
         Backend::ALL.into_iter().find(|b| b.id() == s.trim())
     }
-
-    /// Les signets de ce dialogue sont ceux de KDE (`user-places.xbel`).
-    fn kde_places(self) -> bool {
-        self == Backend::Kde
-    }
 }
 
 /// Valeur de `file_dialog` pour « chaque application garde le sien ».
@@ -189,9 +175,16 @@ pub fn choice(value: &str) -> Option<Backend> {
     match value.trim() {
         "" => Some(DEFAULT),
         NONE => None,
+        // Dialogue de KDE retiré (MLG-617) : un réglage d'avant revient au
+        // défaut, sans erreur.
+        v if RETIRED.contains(&v) => Some(DEFAULT),
         v => Backend::from_id(v),
     }
 }
+
+/// Choix retirés (MLG-617), encore acceptés dans un réglage enregistré :
+/// ils valent le défaut.
+pub const RETIRED: &[&str] = &["kde"];
 
 /// Le dialogue sans choix fait : celui de hyprdesk, gtk en repli tant
 /// qu'aucun `hyprdesk.portal` ne le déclare (MLG-418).
@@ -200,7 +193,9 @@ pub const DEFAULT: Backend = Backend::Hyprdesk;
 /// Valeur de `file_dialog` acceptée : vide (défaut), [`NONE`] ou une
 /// implémentation.
 pub fn valid(value: &str) -> bool {
-    matches!(value.trim(), "" | NONE) || Backend::from_id(value).is_some()
+    matches!(value.trim(), "" | NONE)
+        || RETIRED.contains(&value.trim())
+        || Backend::from_id(value).is_some()
 }
 
 /// Valeur à écrire pour le choix `b` (Réglages, `config set`) : un choix
@@ -1004,13 +999,11 @@ pub enum Qt {
     Leave(String),
 }
 
-pub fn qt_plan(theme: Option<&str>, b: Backend) -> Qt {
+pub fn qt_plan(theme: Option<&str>) -> Qt {
     match theme.map(str::trim).unwrap_or("") {
         "" => Qt::Env,
         QT_PORTAL => Qt::Already,
         "qt5ct" | "qt6ct" => Qt::Ct,
-        // Le thème de Plasma dessine le dialogue de KDE.
-        "kde" if b == Backend::Kde => Qt::Already,
         other => Qt::Leave(other.to_string()),
     }
 }
@@ -1022,9 +1015,9 @@ pub fn env_vars(
     b: Option<Backend>,
     get: impl Fn(&str) -> Option<String>,
 ) -> Vec<(&'static str, &'static str)> {
-    let Some(b) = b else {
+    if b.is_none() {
         return Vec::new();
-    };
+    }
     let free = |k: &str, v: &str| get(k).is_none_or(|cur| cur.trim().is_empty() || cur == v);
     let mut out = Vec::new();
     for (k, v) in [("GTK_USE_PORTAL", "1"), ("GDK_DEBUG", "portals")] {
@@ -1033,8 +1026,7 @@ pub fn env_vars(
         }
     }
     let qt = get("QT_QPA_PLATFORMTHEME");
-    if matches!(qt_plan(qt.as_deref(), b), Qt::Env)
-        || qt.as_deref().map(str::trim) == Some(QT_PORTAL)
+    if matches!(qt_plan(qt.as_deref()), Qt::Env) || qt.as_deref().map(str::trim) == Some(QT_PORTAL)
     {
         out.push(("QT_QPA_PLATFORMTHEME", QT_PORTAL));
     }
@@ -1152,56 +1144,6 @@ pub fn gtk_add(text: &str, add: &[Bookmark]) -> String {
     out
 }
 
-/// Signets de KDE avec ceux de `add` qui y manquent, avant `</xbel>` (fichier
-/// créé s'il est vide).
-pub fn xbel_add(text: &str, add: &[Bookmark]) -> String {
-    let have = xbel_bookmarks(text);
-    // Les emplacements du système comptent aussi : pas de second « Home ».
-    let all: Vec<Bookmark> = text
-        .split("<bookmark href=\"")
-        .skip(1)
-        .filter_map(|r| r.split_once('"'))
-        .map(|(u, _)| Bookmark {
-            uri: xml_unescape(u),
-            name: None,
-        })
-        .chain(have)
-        .collect();
-    let new = missing(&all, add);
-    if new.is_empty() {
-        return text.to_string();
-    }
-    let mut entries = String::new();
-    for b in new {
-        let title = b.name.clone().unwrap_or_else(|| {
-            b.uri
-                .trim_end_matches('/')
-                .rsplit('/')
-                .next()
-                .unwrap_or_default()
-                .to_string()
-        });
-        entries += &format!(
-            " <bookmark href=\"{}\">\n  <title>{}</title>\n </bookmark>\n",
-            xml_escape(&b.uri),
-            xml_escape(&title)
-        );
-    }
-    match text.rfind("</xbel>") {
-        Some(i) => format!("{}{entries}{}", &text[..i], &text[i..]),
-        None => format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE xbel>\n<xbel xmlns:bookmark=\"http://www.freedesktop.org/standards/desktop-bookmarks\">\n{entries}</xbel>\n"
-        ),
-    }
-}
-
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
 pub(crate) fn xml_unescape(s: &str) -> String {
     s.replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -1288,7 +1230,7 @@ pub fn apply(
             continue;
         };
         let next = match b {
-            Some(b) if qt_plan(qt_theme, b) == Qt::Ct => {
+            Some(_) if qt_plan(qt_theme) == Qt::Ct => {
                 ini_set(&text, QT_SECTION, QT_KEY, Some(QT_PORTAL))
             }
             Some(_) => continue,
@@ -1337,20 +1279,15 @@ pub fn apply(
             done.push(f.display().to_string());
         }
     }
-    // Signets : ceux de l'autre famille rejoignent ceux du dialogue choisi.
-    if let Some(b) = b {
+    // Signets : ceux de KDE (`user-places.xbel`, s'il y en a) rejoignent
+    // ceux de GTK, que lisent tous les dialogues proposés.
+    if b.is_some() {
         let gtk_path = roots.gtk_bookmarks();
-        let kde_path = roots.kde_places();
         let gtk = std::fs::read_to_string(&gtk_path).unwrap_or_default();
-        let kde = std::fs::read_to_string(&kde_path).unwrap_or_default();
-        let (path, next) = if b.kde_places() {
-            (&kde_path, xbel_add(&kde, &gtk_bookmarks(&gtk)))
-        } else {
-            (&gtk_path, gtk_add(&gtk, &xbel_bookmarks(&kde)))
-        };
-        let before = if b.kde_places() { &kde } else { &gtk };
-        if &next != before && write(path, &next)? {
-            done.push(path.display().to_string());
+        let kde = std::fs::read_to_string(roots.kde_places()).unwrap_or_default();
+        let next = gtk_add(&gtk, &xbel_bookmarks(&kde));
+        if next != gtk && write(&gtk_path, &next)? {
+            done.push(gtk_path.display().to_string());
         }
     }
     if portal_changed {
@@ -1423,15 +1360,10 @@ impl Etat {
 }
 
 /// Relève l'état (appels au bus bornés à 3 s : hors du fil de l'interface).
-pub fn etat(roots: &Roots, b: Option<Backend>) -> Etat {
-    let bookmarks = match b {
-        Some(b) if b.kde_places() => std::fs::read_to_string(roots.kde_places())
-            .map(|t| xbel_bookmarks(&t).len())
-            .unwrap_or(0),
-        _ => std::fs::read_to_string(roots.gtk_bookmarks())
-            .map(|t| gtk_bookmarks(&t).len())
-            .unwrap_or(0),
-    };
+pub fn etat(roots: &Roots) -> Etat {
+    let bookmarks = std::fs::read_to_string(roots.gtk_bookmarks())
+        .map(|t| gtk_bookmarks(&t).len())
+        .unwrap_or(0);
     let installed = installed(roots);
     let verdicts = installed
         .iter()
@@ -1523,7 +1455,7 @@ pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
             false,
             crate::tr!(
                 "portail : ne répond pas — paquet xdg-desktop-portal, et une implémentation ({p0})",
-                p0 = [Backend::Gtk, Backend::Kde, Backend::Gnome]
+                p0 = [Backend::Gtk, Backend::Gnome]
                     .map(|b| b.package())
                     .join(", ")
             ),
@@ -1574,10 +1506,10 @@ pub fn lines(e: &Etat, b: Option<Backend>) -> Vec<(bool, String)> {
             refus_texte(Backend::Hyprdesk, Refus::NonInstalle, &e.desktops),
         ));
     }
-    let Some(b) = b else {
+    if b.is_none() {
         return out;
-    };
-    out.push(match qt_plan(e.qt_theme.as_deref(), b) {
+    }
+    out.push(match qt_plan(e.qt_theme.as_deref()) {
         Qt::Leave(t) => (
             false,
             crate::tr!(
@@ -1708,7 +1640,7 @@ pub fn contexte_du_portail(roots: &Roots) -> (Roots, Vec<String>, bool) {
 pub fn rapport(value: &str) -> String {
     let roots = Roots::from_env();
     let b = choice(value);
-    let e = etat(&roots, b);
+    let e = etat(&roots);
     let mut s = crate::i18n::tr("Dialogue de fichiers (Réglages → Applications) :").to_string();
     let mut all: Vec<(bool, String)> = default_line(value).map(|l| (true, l)).into_iter().collect();
     all.extend(lines(&e, b));
@@ -1859,7 +1791,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(installed(&r), vec![Backend::Gtk]);
-        assert_eq!(Backend::from_id(" kde "), Some(Backend::Kde));
+        // Dialogue de KDE retiré (MLG-617) : plus une implémentation, mais un
+        // réglage d'avant vaut le défaut, sans erreur.
+        assert_eq!(Backend::from_id(" kde "), None);
+        assert_eq!(choice("kde"), Some(DEFAULT));
+        assert!(valid("kde"));
         // « chaque application » se dit `none` ; sans valeur, le défaut (MLG-418)
         assert_eq!(choice("none"), None);
         assert_eq!(choice(""), Some(Backend::Hyprdesk));
@@ -1872,7 +1808,7 @@ mod tests {
         assert_eq!(choice("  "), Some(DEFAULT));
         assert_eq!(DEFAULT.conf_value(), "hyprdesk;gtk", "gtk en repli");
         assert_eq!(choice("gtk"), Some(Backend::Gtk));
-        assert_eq!(choice("kde"), Some(Backend::Kde));
+        assert_eq!(choice("gnome"), Some(Backend::Gnome));
         assert_eq!(choice(NONE), None);
         // le choix « chaque application » s'écrit, pour ne pas redevenir le défaut
         assert_eq!(value_of(None), "none");
@@ -1928,7 +1864,7 @@ mod tests {
 
     #[test]
     fn preferences_du_portail() {
-        let c = portals_conf(SYSTEM, Backend::Kde);
+        let c = portals_conf(SYSTEM, Backend::Gnome);
         // Les interfaces que hyprdesk sert lui reviennent, après le dialogue
         // (MLG-419).
         let w = crate::portal_socle::WALLPAPER;
@@ -1954,7 +1890,7 @@ mod tests {
         assert_eq!(
             c,
             format!(
-                "{MARK}\n[preferred]\n{FILECHOOSER}=kde\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\n{pr}=hyprdesk;gtk\n{dl}=hyprdesk;gtk\n{ac}=hyprdesk;gtk\n{us}=hyprdesk;gtk\n{rd}=hyprdesk;gtk\n{s}=hyprdesk;hyprland\n{g}=hyprdesk;hyprland\n{sc}=hyprdesk;hyprland\ndefault=hyprland;gtk\n"
+                "{MARK}\n[preferred]\n{FILECHOOSER}=gnome\n{w}=hyprdesk;gtk\n{i}=hyprdesk;gtk\n{a}=hyprdesk;gtk\n{o}=hyprdesk;gtk\n{pr}=hyprdesk;gtk\n{dl}=hyprdesk;gtk\n{ac}=hyprdesk;gtk\n{us}=hyprdesk;gtk\n{rd}=hyprdesk;gtk\n{s}=hyprdesk;hyprland\n{g}=hyprdesk;hyprland\n{sc}=hyprdesk;hyprland\ndefault=hyprland;gtk\n"
             )
         );
         // La copie de hyprdesk d'avant MLG-431 (celle du poste : raccourcis
@@ -2025,7 +1961,7 @@ mod tests {
             assert_eq!(n.matches(pr).count(), 1, "{n}");
         }
         // Rejouée, rien ne bouge ; un autre choix remplace la ligne.
-        assert_eq!(portals_conf(&c, Backend::Kde), c);
+        assert_eq!(portals_conf(&c, Backend::Gnome), c);
         let g = portals_conf(&c, Backend::Gtk);
         assert_eq!(g.matches(FILECHOOSER).count(), 1);
         assert_eq!(chosen_in_conf(&g).as_deref(), Some("gtk"));
@@ -2299,9 +2235,9 @@ mod tests {
     #[test]
     fn chaque_application_n_ecrit_aucun_choix() {
         let r = roots("chaque");
-        // KDE puis GTK puis « chaque application » : notre fichier n'est
+        // GNOME puis GTK puis « chaque application » : notre fichier n'est
         // jamais copié, et rien ne désigne plus d'implémentation.
-        apply(&r, Some(Backend::Kde), None).unwrap();
+        apply(&r, Some(Backend::Gnome), None).unwrap();
         apply(&r, Some(Backend::Gtk), None).unwrap();
         assert!(!bak_of(&r.portals_conf()).exists());
         apply(&r, None, None).unwrap();
@@ -2351,7 +2287,7 @@ org.freedesktop.impl.portal.Settings interface -         -            -\n\
         assert_eq!(verdict(&tous, Backend::Gtk, Some(INTRO_GTK)), Ok(()));
         // Absente : pas de .portal qui déclare le dialogue.
         assert_eq!(
-            verdict(&tous, Backend::Kde, Some(INTRO_GTK)),
+            verdict(&[Backend::Gtk], Backend::Gnome, Some(INTRO_GTK)),
             Err(Refus::NonInstalle)
         );
         // Muette : rien ne répond sous son nom.
@@ -2378,7 +2314,6 @@ org.freedesktop.impl.portal.Settings interface -         -            -\n\
             ..Etat::default()
         };
         assert_eq!(e.verdict(Backend::Gnome), Err(Refus::SansDialogue));
-        assert_eq!(e.verdict(Backend::Kde), Err(Refus::NonInstalle));
         let l = lines(&e, Some(Backend::Gtk));
         assert!(
             l.iter()
@@ -2615,10 +2550,9 @@ org.freedesktop.impl.portal.Settings interface -         -            -\n\
 
     #[test]
     fn qt_et_environnement() {
-        assert_eq!(qt_plan(None, Backend::Gtk), Qt::Env);
-        assert_eq!(qt_plan(Some("qt6ct"), Backend::Gtk), Qt::Ct);
-        assert_eq!(qt_plan(Some("kde"), Backend::Kde), Qt::Already);
-        assert_eq!(qt_plan(Some("kde"), Backend::Gtk), Qt::Leave("kde".into()));
+        assert_eq!(qt_plan(None), Qt::Env);
+        assert_eq!(qt_plan(Some("qt6ct")), Qt::Ct);
+        assert_eq!(qt_plan(Some("kde")), Qt::Leave("kde".into()));
         assert!(env_vars(None, |_| None).is_empty());
         assert_eq!(
             env_vars(Some(Backend::Gtk), |_| None),
@@ -2641,7 +2575,7 @@ org.freedesktop.impl.portal.Settings interface -         -            -\n\
         // …mais une valeur posée par hyprdesk lui-même est reconduite.
         let nous = |k: &str| (k == "QT_QPA_PLATFORMTHEME").then(|| "xdgdesktopportal".to_string());
         assert!(
-            env_vars(Some(Backend::Kde), nous)
+            env_vars(Some(Backend::Gnome), nous)
                 .contains(&("QT_QPA_PLATFORMTHEME", "xdgdesktopportal"))
         );
     }
@@ -2676,18 +2610,6 @@ org.freedesktop.impl.portal.Settings interface -         -            -\n\
             "file:///srv\nfile:///home/moi/Projets%20A Projets & co\n"
         );
         assert_eq!(gtk_add(&gtk, &k), gtk);
-        // GTK → KDE : avant </xbel>, échappé, sans doubler le dossier personnel.
-        let add = gtk_bookmarks("file:///home/moi Moi\nfile:///srv/a<b>\nsftp://x/y\n");
-        let x = xbel_add(XBEL, &add);
-        assert!(
-            x.contains(" <bookmark href=\"file:///srv/a&lt;b&gt;\">\n  <title>a&lt;b&gt;</title>")
-        );
-        assert_eq!(x.matches("file:///home/moi\"").count(), 1);
-        assert!(!x.contains("sftp://") && x.trim_end().ends_with("</xbel>"));
-        assert_eq!(xbel_add(&x, &add), x);
-        // Fichier absent : créé.
-        let neuf = xbel_add("", &add);
-        assert!(neuf.starts_with("<?xml") && xbel_bookmarks(&neuf).len() == 2);
     }
 
     #[test]
@@ -2712,10 +2634,10 @@ org.freedesktop.impl.portal.Settings interface -         -            -\n\
         std::fs::write(r.gtk_bookmarks(), "file:///srv Serveur\n").unwrap();
         std::fs::write(r.kde_places(), XBEL).unwrap();
 
-        let done = apply(&r, Some(Backend::Kde), Some("qt6ct")).unwrap();
+        let done = apply(&r, Some(Backend::Gnome), Some("qt6ct")).unwrap();
         assert_eq!(done.len(), 4, "{done:?}");
         let conf = std::fs::read_to_string(r.portals_conf()).unwrap();
-        assert_eq!(chosen_in_conf(&conf).as_deref(), Some("kde"));
+        assert_eq!(chosen_in_conf(&conf).as_deref(), Some("gnome"));
         assert!(!bak_of(&r.portals_conf()).exists(), "rien à sauvegarder");
         assert_eq!(
             ini_get(
@@ -2732,11 +2654,14 @@ org.freedesktop.impl.portal.Settings interface -         -            -\n\
                 .unwrap()
                 .contains(PORTAL_FLAG)
         );
-        let places = std::fs::read_to_string(r.kde_places()).unwrap();
-        assert!(places.contains("file:///srv") && places.contains("<title>Serveur</title>"));
+        // Les signets de KDE rejoignent ceux de GTK ; user-places.xbel
+        // n'est pas touché.
+        let gtk = std::fs::read_to_string(r.gtk_bookmarks()).unwrap();
+        assert!(gtk.contains("file:///srv Serveur") && gtk.contains("Projets%20A"));
+        assert_eq!(std::fs::read_to_string(r.kde_places()).unwrap(), XBEL);
         // Rejoué : rien ne change.
         assert!(
-            apply(&r, Some(Backend::Kde), Some("qt6ct"))
+            apply(&r, Some(Backend::Gnome), Some("qt6ct"))
                 .unwrap()
                 .is_empty()
         );
@@ -2767,7 +2692,7 @@ org.freedesktop.impl.portal.Settings interface -         -            -\n\
         std::fs::write(r.portals_conf(), perso).unwrap();
         apply(&r, Some(Backend::Gtk), None).unwrap();
         assert!(bak_of(&r.portals_conf()).is_file());
-        // GTK : les signets de KDE rejoignent ceux de GTK.
+        // Les signets de KDE restent dans ceux de GTK.
         assert!(
             std::fs::read_to_string(r.gtk_bookmarks())
                 .unwrap()

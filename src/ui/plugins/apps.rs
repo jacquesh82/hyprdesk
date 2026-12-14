@@ -129,14 +129,12 @@ impl std::fmt::Display for Choice {
 
 /// État du dialogue de fichiers pour `value` (`file_dialog`), relevé hors du
 /// fil de l'interface (appels au bus bornés).
-pub fn load_dialog(value: String) -> Task<UiMsg> {
+pub fn load_dialog() -> Task<UiMsg> {
     Task::perform(
         async move {
-            tokio::task::spawn_blocking(move || {
-                filedialog::etat(&filedialog::Roots::from_env(), filedialog::choice(&value))
-            })
-            .await
-            .unwrap_or_default()
+            tokio::task::spawn_blocking(move || filedialog::etat(&filedialog::Roots::from_env()))
+                .await
+                .unwrap_or_default()
         },
         |e| wrap(Msg::DialogLoaded(e)),
     )
@@ -765,7 +763,7 @@ impl App {
                         UiMsg::Noop
                     },
                 )
-                .chain(load_dialog(value));
+                .chain(load_dialog());
                 Task::batch([saved, files])
             }
             Msg::Backdrop(f) => {

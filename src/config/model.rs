@@ -2083,8 +2083,9 @@ pub struct General {
     /// Carte de rendu de Hyprland (adresse PCI, vide : son choix) ; posée
     /// par `env.lua` au démarrage de Hyprland (`crate::render_gpu`).
     pub hyprland_gpu: String,
-    /// Dialogue de fichiers de toutes les applications (`gtk`, `kde`,
-    /// `gnome` ; vide : celui de chacune), `crate::filedialog`.
+    /// Dialogue de fichiers de toutes les applications (`gtk`, `gnome`,
+    /// `hyprdesk` ; vide : celui de hyprdesk ; `kde`, retiré, vaut le
+    /// défaut), `crate::filedialog`.
     pub file_dialog: String,
     /// Arrière-plan des dialogues du portail (Ouvrir, Enregistrer…) :
     /// `blur` (flouté, défaut si vide), `dim` (assombri), `none`

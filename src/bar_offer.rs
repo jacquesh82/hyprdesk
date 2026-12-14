@@ -29,7 +29,6 @@ pub const OFFERED: &[&str] = &[
     "gpu",
     "voice",
     "backup",
-    "phone",
     "screencast",
     "remotedesktop",
     "privacy",
@@ -289,7 +288,6 @@ mod tests {
                 "gpu",
                 "voice",
                 "backup",
-                "phone",
                 "screencast",
                 "remotedesktop",
                 "privacy"

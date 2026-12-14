@@ -57,7 +57,6 @@ ffmpeg	facultatif	prog:ffmpeg	ffmpeg	ffmpeg	ffmpeg	ffmpeg	Fonds d'écran vidéo 
 xrdb	facultatif	prog:xrdb	xorg-xrdb	x11-xserver-utils	xrdb	xrdb	Mise à l'échelle des applications X11 (Xft.dpi, curseur) : Réglages → Écrans	Scaling of X11 applications (Xft.dpi, cursor): Settings → Screens
 pango-view	facultatif	prog:pango-view	pango	pango1.0-tools	pango	pango-tools	Rendu du texte : aperçu dans Réglages → Thème → Texte	Text rendering: preview in Settings → Theme → Text
 restic	facultatif	prog:restic	restic	restic	restic	restic	Sauvegarde : copies du dossier personnel (Réglages → Sauvegarde)	Backup: copies of the home folder (Settings → Backup)
-kdeconnectd	facultatif	fichier:/usr/lib/kdeconnectd,/usr/libexec/kdeconnectd,/usr/lib/x86_64-linux-gnu/libexec/kdeconnectd,/usr/lib/aarch64-linux-gnu/libexec/kdeconnectd,/usr/share/dbus-1/services/org.kde.kdeconnect.service	kdeconnect	kdeconnect	kde-connect	kdeconnect-kde	Téléphone : batterie dans la barre, sonnerie, presse-papiers, envoi de fichiers	Phone: battery in the bar, ring, clipboard, sending files
 pdftoppm	facultatif	prog:pdftoppm	poppler	poppler-utils	poppler-utils	poppler-tools	Coup d'œil : pages des PDF et des documents de bureautique	Quick Look: pages of PDFs and office documents
 ffmpegthumbnailer	facultatif	prog:ffmpegthumbnailer	ffmpegthumbnailer	ffmpegthumbnailer	ffmpegthumbnailer	ffmpegthumbnailer	Coup d'œil : vignette des vidéos (sinon ffmpeg)	Quick Look: video thumbnails (otherwise ffmpeg)
 firefox	facultatif	prog:firefox	firefox	firefox-esr|firefox	firefox	MozillaFirefox	Coup d'œil : rendu des pages HTML (sinon leur source)	Quick Look: rendering of HTML pages (otherwise their source)
@@ -95,7 +94,6 @@ nm-connection-editor	suggéré	-	nm-connection-editor	network-manager-gnome	nm-c
 blueman	suggéré	-	blueman	blueman	blueman	blueman	Réglages Bluetooth avancés	Advanced Bluetooth settings
 pavucontrol	suggéré	-	pavucontrol	pavucontrol	pavucontrol	pavucontrol	Réglages du son avancés	Advanced sound settings
 flatpak	suggéré	-	flatpak	flatpak	flatpak	flatpak	Mises à jour des applications Flatpak	Flatpak application updates
-xdg-desktop-portal-kde	suggéré	-	xdg-desktop-portal-kde	xdg-desktop-portal-kde	xdg-desktop-portal-kde	xdg-desktop-portal-kde	Sélecteur de fichiers (choix KDE)	File picker (KDE choice)
 unzip	suggéré	-	unzip	unzip	unzip	unzip	Thèmes au format .zip	.zip themes
 git	suggéré	-	git	git	git	git	Plugins depuis un dépôt git	Plugins from a git repository
 kitty	suggéré	-	kitty	kitty	kitty	kitty	Thème des applications (terminal)	Application theme (terminal)

@@ -1425,7 +1425,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
         let s = s.trim();
         if !crate::filedialog::valid(s) {
             return Err(err(crate::tr!(
-                "{CTX} : file_dialog « {s} » inconnu (gtk, kde, gnome, hyprdesk, none, ou vide)",
+                "{CTX} : file_dialog « {s} » inconnu (gtk, gnome, hyprdesk, none, ou vide)",
                 CTX = CTX,
                 s = s.to_string()
             )));
@@ -4323,32 +4323,6 @@ mod tests {
             );
             assert_eq!(r.get::<String>("state").unwrap(), want, "{st}");
         }
-
-        // MLG-375 : téléphone par KDE Connect, d'après hd.phones, sans
-        // processus ; sans kdeconnectd ou sans appareil joignable, caché.
-        let phone = |lua: &Lua, phones: &str| -> Table {
-            lua.load(format!("hd.phones = function() return {phones} end"))
-                .exec()
-                .unwrap();
-            render(lua, "phone").unwrap()
-        };
-        assert_eq!(phone(&lua, "nil").get::<String>("state").unwrap(), "hidden");
-        assert_eq!(
-            phone(&lua, "{ devices = {}, app = false }")
-                .get::<String>("state")
-                .unwrap(),
-            "hidden"
-        );
-        let r = phone(
-            &lua,
-            r#"{ app = false, devices = { { id = "a1b2", name = "Pixel 8", icon = "smartphone-symbolic",
-                battery = 15, charging = false, level = "warning", text = "15 %",
-                ring = true, clipboard = true, share = true } } }"#,
-        );
-        assert_eq!(r.get::<String>("state").unwrap(), "warning");
-        assert_eq!(r.get::<String>("text").unwrap(), "15 %");
-        assert_eq!(r.get::<String>("icon").unwrap(), "smartphone-symbolic");
-        assert!(r.get::<String>("tooltip").unwrap().contains("Pixel 8"));
 
         // MLG-428 : partage d'écran, d'après hd.screencast, sans processus ;
         // hors partage (ou sans socket d'événements), caché.

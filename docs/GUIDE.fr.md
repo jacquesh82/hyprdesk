@@ -127,7 +127,7 @@ org.freedesktop.impl.portal.Usb=hyprdesk;gtk
 marque du script.
 
 Les dépendances facultatives (captures, OCR, Coup d'œil avec mpv, Firefox
-ou LibreOffice, sauvegarde par restic, KDE Connect, impression par CUPS…)
+ou LibreOffice, sauvegarde par restic, impression par CUPS…)
 viennent d'une seule table,
 [`packaging/dependances.tsv`](../packaging/dependances.tsv) : la fonction,
 le paquet sur Arch, Debian et Ubuntu, Fedora et openSUSE, et ce qui est

@@ -380,7 +380,7 @@ pub struct Settings {
     pub gpu: Option<crate::render::Gpu>,
     /// Carte de rendu de Hyprland (`hyprland_gpu = "0000:01:00.0"`).
     pub hyprland_gpu: Option<String>,
-    /// Dialogue de fichiers (`file_dialog = "gtk" | "kde" | "gnome" | "hyprdesk"`).
+    /// Dialogue de fichiers (`file_dialog = "gtk" | "gnome" | "hyprdesk"`).
     pub file_dialog: Option<String>,
     /// Arrière-plan des dialogues (`dialog_backdrop = "blur" | "dim" | "none"`).
     pub dialog_backdrop: Option<String>,

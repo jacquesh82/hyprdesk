@@ -151,8 +151,6 @@ pub enum Share {
     Copy,
     /// Pièce jointe d'un nouveau courriel (`xdg-email --attach`).
     Mail,
-    /// Téléphone appairé par KDE Connect.
-    Phone { id: String, name: String },
 }
 
 pub struct IconMenu {
@@ -587,61 +585,13 @@ fn reload_after(r: Result<(), String>) -> Msg {
 }
 
 /// Destinations de partage utilisables pour ce chemin (MLG-310) : copier
-/// (toujours) ; un courriel (fichier, `xdg-email` présent) ; un téléphone
-/// appairé et joignable par KDE Connect, qui reçoit les fichiers (MLG-375 :
-/// l'état suivi par le cœur sur le bus de session, sinon `kdeconnect-cli`).
+/// (toujours) ; un courriel (fichier, `xdg-email` présent).
 fn share_targets(path: Option<&Path>) -> Vec<Share> {
     let mut v = vec![Share::Copy];
-    let file = path.is_some_and(Path::is_file);
-    if file && crate::launch::executable("xdg-email") {
+    if path.is_some_and(Path::is_file) && crate::launch::executable("xdg-email") {
         v.push(Share::Mail);
     }
-    if !file {
-        return v;
-    }
-    let phones = phones_for_share();
-    if !phones.is_empty() {
-        v.extend(phones);
-    } else if !crate::kdeconnect::installed() && crate::launch::executable("kdeconnect-cli") {
-        let out = std::process::Command::new("kdeconnect-cli")
-            .args(["--list-available", "--id-name-only"])
-            .output();
-        if let Ok(o) = out {
-            v.extend(kdeconnect_devices(&String::from_utf8_lossy(&o.stdout)));
-        }
-    }
     v
-}
-
-/// Téléphones qui reçoivent les fichiers : l'instantané suivi, ou une
-/// lecture directe du bus s'il n'a pas encore d'état.
-fn phones_for_share() -> Vec<Share> {
-    let mut list = crate::sources::kdeconnect::peek();
-    if list.is_empty() && crate::kdeconnect::installed() {
-        list = crate::kdeconnect::devices_blocking()
-            .map(|l| crate::kdeconnect::usable(&l).into_iter().cloned().collect())
-            .unwrap_or_default();
-    }
-    list.into_iter()
-        .filter(|d| d.has(crate::kdeconnect::SHARE))
-        .map(|d| Share::Phone {
-            id: d.id,
-            name: d.name,
-        })
-        .collect()
-}
-
-/// Lignes « <id> <nom> » de `kdeconnect-cli --id-name-only`.
-fn kdeconnect_devices(out: &str) -> Vec<Share> {
-    out.lines()
-        .filter_map(|l| {
-            let (id, name) = l.trim().split_once(' ')?;
-            Some(Share::Phone {
-                id: id.to_string(),
-                name: name.trim().to_string(),
-            })
-        })
-        .collect()
 }
 
 /// Envoie le fichier à sa destination.
@@ -665,18 +615,6 @@ fn share(p: &Path, t: &Share) -> Result<(), String> {
         Share::Mail => {
             Command::new("xdg-email")
                 .arg("--attach")
-                .arg(p)
-                .spawn()
-                .map_err(|e| e.to_string())?;
-        }
-        // Par le service du cœur (MLG-375) : envoyé dans un fil à part, puis
-        // dit par une notification.
-        Share::Phone { id, name } if crate::kdeconnect::installed() => {
-            crate::kdeconnect::share_in_background(id.clone(), name.clone(), p.to_path_buf());
-        }
-        Share::Phone { id, .. } => {
-            Command::new("kdeconnect-cli")
-                .args(["--device", id, "--share"])
                 .arg(p)
                 .spawn()
                 .map_err(|e| e.to_string())?;
@@ -1150,10 +1088,6 @@ impl App {
                     Share::Copy if dir => (tr("Copier le dossier"), "edit-copy-symbolic"),
                     Share::Copy => (tr("Copier le fichier"), "edit-copy-symbolic"),
                     Share::Mail => (tr("Envoyer par e-mail…"), "mail-send-symbolic"),
-                    Share::Phone { name, .. } => (
-                        crate::tr!("Envoyer à {name}", name = name),
-                        "phone-symbolic",
-                    ),
                 };
                 Item::new(label, icon, CMsg::ShareTo(t.clone())).into()
             })
@@ -3224,13 +3158,6 @@ mod tests {
     fn partage() {
         // Un dossier se copie, il ne part pas en pièce jointe.
         assert_eq!(share_targets(Some(Path::new("/tmp"))), [Share::Copy]);
-        assert_eq!(
-            kdeconnect_devices("abc123 Pixel 8\n\n"),
-            [Share::Phone {
-                id: "abc123".into(),
-                name: "Pixel 8".into()
-            }]
-        );
         assert_eq!(
             file_uri(Path::new("/home/u/Mes notes/été #1.txt")),
             "file:///home/u/Mes%20notes/%C3%A9t%C3%A9%20%231.txt"

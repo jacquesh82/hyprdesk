@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 253] = [
+const SCENES: [&str; 252] = [
     "desktop",
     "typography",
     "icons",
@@ -164,7 +164,6 @@ const SCENES: [&str; 253] = [
     "bar-majs-progression",
     // Module Sauvegarde (MLG-374) : à jour, copie en cours (42 %), échec.
     "bar-sauvegarde",
-    "bar-telephone",
     // Module Partage d'écran (MLG-428) : un partage en cours, à l'accent.
     "bar-partage",
     "bar-still",
@@ -4414,62 +4413,6 @@ impl Preview {
                     if let Some(p) = bar.portrait.as_mut() {
                         p[2].retain(
                             |i| matches!(i, BarItem::Widget(w) if w.starts_with("preview-sauvegarde")),
-                        );
-                        p[2].push(BarItem::Widget(id.into()));
-                    }
-                }
-            }
-            // Module Téléphone (MLG-375) : batterie à 62 %, à 15 % (ambre),
-            // en charge, côte à côte (aucun téléphone ici).
-            if SCENES[self.scene] == "bar-telephone" {
-                let icon = "smartphone-symbolic";
-                let img = self.app.builtin_icon(icon);
-                self.app.named_icons.insert(icon.into(), img);
-                for (id, text, state) in [
-                    ("preview-telephone-ok", "62 %", config::RenderState::Normal),
-                    (
-                        "preview-telephone-faible",
-                        "15 %",
-                        config::RenderState::Warning,
-                    ),
-                    (
-                        "preview-telephone-charge",
-                        "8 %",
-                        config::RenderState::Normal,
-                    ),
-                ] {
-                    let mut w = widget(
-                        id,
-                        WidgetKind::Lua {
-                            func: 0,
-                            click: None,
-                            scroll: None,
-                            menu: Some(0),
-                            toggle: None,
-                        },
-                        Anchor::TopRight,
-                    );
-                    w.in_bar = true;
-                    self.app.values.insert(
-                        id.to_string(),
-                        widgets::Value::Rich(config::Rendered {
-                            icon: Some(icon.into()),
-                            text: text.into(),
-                            state,
-                            ..Default::default()
-                        }),
-                    );
-                    let cfg = Arc::make_mut(&mut self.app.cfg);
-                    cfg.widgets.push(w);
-                    let bar = cfg.bar.as_mut().unwrap();
-                    // Seuls ces trois modules à droite : rien ne part dans « … ».
-                    bar.zones[2].retain(
-                        |i| matches!(i, BarItem::Widget(w) if w.starts_with("preview-telephone")),
-                    );
-                    bar.zones[2].push(BarItem::Widget(id.into()));
-                    if let Some(p) = bar.portrait.as_mut() {
-                        p[2].retain(
-                            |i| matches!(i, BarItem::Widget(w) if w.starts_with("preview-telephone")),
                         );
                         p[2].push(BarItem::Widget(id.into()));
                     }

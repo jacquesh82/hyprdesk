@@ -170,9 +170,7 @@ opens it.
 ### Also on board
 
 **Backup** of your home with restic, to a disk or folder, with a bar module
-and restore from Settings. **Phone continuity** through KDE Connect:
-battery in the bar, ring, clipboard, send a file from Quick Look.
-**Permissions** granted to apps can be reviewed and revoked in Settings.
+and restore from Settings. **Permissions** granted to apps can be reviewed and revoked in Settings.
 
 ![Settings → Backup: last backup 12 minutes ago, Back up now and Browse backups buttons, an external disk as destination, and an hourly schedule](assets/screenshots/settings-backup.png)
 

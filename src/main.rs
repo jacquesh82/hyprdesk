@@ -1918,9 +1918,6 @@ fn main() -> ExitCode {
         }
         // Occupation d'un dossier (MLG-417), partagée avec les gestionnaires.
         "dirstats" => hyprdesk::dirstats::cli(&args[1..]),
-        // Téléphone par KDE Connect (MLG-375) : appareils, sonnerie,
-        // presse-papiers, envoi d'un fichier.
-        "phone" => hyprdesk::kdeconnect::cli(&args[1..]),
         // Lecteur du Coup d'œil (MLG-437), lancé et tué par le démon.
         "media-player" => hyprdesk::media_player::cli(&args[1..]),
         // Assistant d'installation iced (MLG-423), lancé par scripts/install.sh.
@@ -2336,11 +2333,6 @@ fn main() -> ExitCode {
                     &hyprdesk::backup::home(),
                     chrono::Utc::now().timestamp(),
                 )
-            );
-            // téléphone (MLG-375) : kdeconnectd, appareils appairés, greffons
-            println!(
-                "\n{}",
-                hyprdesk::kdeconnect::report(&hyprdesk::kdeconnect::facts())
             );
             if doctor::essential_missing(&list) {
                 ExitCode::FAILURE

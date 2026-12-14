@@ -20,7 +20,6 @@
 
 mod bluetooth;
 mod bureau_distant;
-pub mod kdeconnect;
 mod media_use;
 mod network;
 mod power;
@@ -326,22 +325,6 @@ fn value_uint(v: &zvariant::Value<'_>) -> Option<u64> {
     }
 }
 
-/// Tableau de chaînes (`as`).
-pub(crate) fn prop_strs(p: &Props, k: &str) -> Option<Vec<String>> {
-    match plain(p.get(k)?) {
-        zvariant::Value::Array(a) => Some(
-            a.inner()
-                .iter()
-                .filter_map(|v| match plain(v) {
-                    zvariant::Value::Str(s) => Some(s.to_string()),
-                    _ => None,
-                })
-                .collect(),
-        ),
-        _ => None,
-    }
-}
-
 pub(crate) fn prop_path(p: &Props, k: &str) -> Option<String> {
     match plain(p.get(k)?) {
         zvariant::Value::ObjectPath(o) => Some(o.to_string()),
@@ -576,19 +559,6 @@ pub fn install(lua: &Lua, hd: &Table) -> mlua::Result<()> {
             power::SLOT.ensure(|| spawn(power::run()));
             power::SLOT.read(|s| match s {
                 Some(s) => power::to_lua(lua, s).map(Value::Table),
-                None => Ok(Value::Nil),
-            })
-        })?,
-    )?;
-    // Téléphone par KDE Connect (MLG-375), sur le bus de session ; `nil`
-    // sans kdeconnectd.
-    hd.set(
-        "phones",
-        lua.create_function(|lua, ()| {
-            kdeconnect::SLOT.ensure(|| spawn(kdeconnect::run()));
-            kdeconnect::SLOT.read(|s| match s {
-                Some(s) => kdeconnect::to_lua(lua, s, crate::launch::executable("kdeconnect-app"))
-                    .map(Value::Table),
                 None => Ok(Value::Nil),
             })
         })?,

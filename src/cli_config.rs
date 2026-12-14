@@ -606,16 +606,22 @@ pub static KEYS: &[Key] = keys![
             Ok(())
         },
         |s| s.hyprland_gpu = None;
-    "file_dialog", "apps", "hyprdesk | gtk | kde | gnome | none — dialogue d'ouverture et d'enregistrement de toutes les applications (portail FileChooser) ; hyprdesk par défaut (gtk en repli) ; none : celui de chacune",
+    "file_dialog", "apps", "hyprdesk | gtk | gnome | none — dialogue d'ouverture et d'enregistrement de toutes les applications (portail FileChooser) ; hyprdesk par défaut (gtk en repli) ; none : celui de chacune",
         |c| crate::filedialog::value_of(crate::filedialog::choice(&c.general.file_dialog)),
         |s, v, c| {
             let v = v.trim();
             let b = if v == crate::filedialog::NONE {
                 None
             } else {
-                Some(crate::filedialog::choice(v).ok_or_else(|| {
-                    crate::tr!("« {v} » : gtk, kde, gnome, hyprdesk ou none", v = v.to_string())
-                })?)
+                // Un choix retiré (kde, MLG-617) n'est plus proposé.
+                Some(
+                    Some(v)
+                        .filter(|v| !crate::filedialog::RETIRED.contains(v))
+                        .and_then(crate::filedialog::choice)
+                        .ok_or_else(|| {
+                            crate::tr!("« {v} » : gtk, gnome, hyprdesk ou none", v = v.to_string())
+                        })?,
+                )
             };
             // Une implémentation qui ne servirait pas le dialogue (GNOME
             // hors de GNOME…) est refusée avec la raison (MLG-408).

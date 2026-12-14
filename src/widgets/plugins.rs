@@ -105,10 +105,6 @@ pub const BUNDLED: &[(&str, &str)] = &[
         include_str!("../../assets/widgets/integres/backup.lua"),
     ),
     (
-        "phone",
-        include_str!("../../assets/widgets/integres/phone.lua"),
-    ),
-    (
         "screencast",
         include_str!("../../assets/widgets/integres/screencast.lua"),
     ),

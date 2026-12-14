@@ -121,7 +121,7 @@ org.freedesktop.impl.portal.Usb=hyprdesk;gtk
 mark.
 
 Optional dependencies (screenshots, OCR, Quick Look with mpv, Firefox or
-LibreOffice, backup with restic, KDE Connect, printing with CUPS…) come from
+LibreOffice, backup with restic, printing with CUPS…) come from
 one table, [`packaging/dependances.tsv`](../packaging/dependances.tsv): the
 feature, the package on Arch, Debian/Ubuntu, Fedora and openSUSE, and what is
 probed. The installer's "Optional dependencies" step offers the missing ones

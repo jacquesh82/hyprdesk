@@ -464,6 +464,18 @@ and this project adheres to
   server: the one it installed in `~/.local/bin`, or the one next to
   `hyprpanel-chat` (MLG-552).
 
+### Removed
+
+- **No more KDE dependency** — the **Phone** feature (KDE Connect: battery
+  module in the bar, ring, clipboard, “Send to …” from Share and Quick
+  Look, `hyprdesk phone`, `hd.phones()`) is gone, and so is the **KDE**
+  choice of the file dialog (Settings → Applications, `file_dialog = "kde"`).
+  `kdeconnect` and `xdg-desktop-portal-kde` are no longer offered by the
+  installer. A saved `file_dialog = "kde"` now means the default
+  (hyprdesk's dialog) without an error; KDE bookmarks (`user-places.xbel`)
+  still join GTK's. Sending a video from the phone to the Panorama (cast)
+  has nothing to do with KDE and stays (MLG-617).
+
 ### Changed
 
 - **HyprFiles: the Actions button opens a menu** — the ⋯ button (and the

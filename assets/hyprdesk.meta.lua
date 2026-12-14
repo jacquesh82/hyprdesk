@@ -339,24 +339,6 @@ function hd.bluetooth() end
 ---@return { active: string, profiles: string[] }?
 function hd.power_profile() end
 
----@class HD.Phone
----@field id string # identifiant KDE Connect
----@field name string
----@field type string # smartphone, tablet…
----@field icon string # icône symbolique
----@field battery? integer # pourcentage, s'il est connu
----@field charging? boolean
----@field level "normal"|"warning"|"critical" # ambre à 20 %, rouge à 10 %, hors charge
----@field text string # « 62 % », « 62 % · en charge »
----@field ring boolean # « Trouver mon téléphone »
----@field clipboard boolean # envoi du presse-papiers
----@field share boolean # envoi de fichiers
-
---- KDE Connect (bus de session, MLG-375) : téléphones appairés et joignables,
---- et kdeconnect-app installé ; nil sans kdeconnectd.
----@return { devices: HD.Phone[], app: boolean }?
-function hd.phones() end
-
 --- Partage d'écran en cours (événements `screencast>>` de Hyprland, MLG-428) :
 --- `active` tant qu'une application lit un flux, `count` partages, `kind` et
 --- `name` de ce que montre le dernier commencé (titre de la fenêtre, nom de

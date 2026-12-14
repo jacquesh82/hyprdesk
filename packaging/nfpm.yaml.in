@@ -330,8 +330,6 @@ overrides:
       - tesseract-ocr-fra
       - tesseract-ocr-eng
       - restic
-      - kdeconnect
-      - xdg-desktop-portal-kde
       - cups
       - cups-client
       - cups-ipp-utils
@@ -414,8 +412,6 @@ overrides:
       - tesseract-langpack-fra
       - tesseract-langpack-eng
       - restic
-      - kde-connect
-      - xdg-desktop-portal-kde
       - cups
       - cups-client
       - cups-ipptool
@@ -485,7 +481,6 @@ overrides:
       - "xdg-desktop-portal-hyprland: partage d'écran"
       - "xdg-desktop-portal: frontend du portail, un dialogue de fichiers pour toutes les applications"
       - "xdg-desktop-portal-gtk: sélecteur de fichiers ; apparence, accessibilité et verrous caméra et micro des applications (portails Settings, Lockdown)"
-      - "xdg-desktop-portal-kde: sélecteur de fichiers (choix KDE)"
       - "cups: impression depuis les applications (portail Print : files, formats, envoi) ; Réglages → Imprimantes et scanners, serveur d'impression (cupsd)"
       - "hyprshot: captures d'écran"
       - "hyprpicker: pipette des applications (portail Screenshot)"
@@ -509,7 +504,6 @@ overrides:
       - "tesseract-data-fra: Texte en direct, français"
       - "tesseract-data-eng: Texte en direct, anglais"
       - "restic: Sauvegarde du dossier personnel (Réglages → Sauvegarde)"
-      - "kdeconnect: téléphone (batterie dans la barre, sonnerie, presse-papiers, envoi de fichiers)"
       - "wvkbd: clavier virtuel"
       - "fprintd: empreinte digitale au verrouillage"
       - "pavucontrol: réglages du son avancés"

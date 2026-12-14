@@ -282,9 +282,6 @@ pub enum QlMsg {
     Occupation(u64, Option<Arc<crate::dirstats::Stats>>),
     /// « Rafraîchir » l'occupation du dossier montré.
     Rafraîchir,
-    /// « Envoyer à <téléphone> » (MLG-375) : le fichier montré part par KDE
-    /// Connect (identifiant, nom de l'appareil) ; la carte reste ouverte.
-    SendToPhone(String, String),
 }
 
 /// Dossier personnel montré par l'aperçu (`hyprdesk preview`) : son dossier
@@ -1173,12 +1170,6 @@ impl QuickLook {
                 self.source = !self.source;
                 rien
             }
-            QlMsg::SendToPhone(id, name) => {
-                if let Some(p) = self.chemin().filter(|p| p.is_file()) {
-                    crate::kdeconnect::share_in_background(id, name, p.clone());
-                }
-                rien
-            }
             QlMsg::Open => {
                 let Some(p) = self.chemin().cloned() else {
                     return (Task::none(), Some(Sortie::Fermer));
@@ -1383,27 +1374,6 @@ impl QuickLook {
                     .style(button::secondary)
                     .on_press(QlMsg::Source),
             );
-        }
-        // Un fichier, un téléphone joignable qui reçoit les fichiers
-        // (MLG-375) : « Envoyer à … », depuis le bureau comme depuis la
-        // recherche (Espace sur un résultat de `:f`).
-        if c.is_some_and(|(c, fresh)| fresh && !matches!(c.kind, Kind::Dir)) {
-            for d in crate::sources::kdeconnect::peek()
-                .into_iter()
-                .filter(|d| d.has(crate::kdeconnect::SHARE))
-                .take(2)
-            {
-                head = head.push(
-                    button(
-                        text(crate::tr!("Envoyer à {n}", n = d.name))
-                            .font(look.police())
-                            .size(ts(13.0)),
-                    )
-                    .padding([6, 14])
-                    .style(button::secondary)
-                    .on_press(QlMsg::SendToPhone(d.id, d.name)),
-                );
-            }
         }
         head = head.push(
             button(
