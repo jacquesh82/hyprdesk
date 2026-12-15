@@ -8,6 +8,19 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+hyprdesk 0.4 brings HyprPerf, a system monitor that tunes the session's
+cgroups for real, with one scope per application, rules, automatic care by
+the daemon and suggestions from LYRA. HyprFiles becomes the Open and Save
+dialog of every application and gains archives with encryption, Undo and
+Redo, checksums, Recent files and a window arranged by dragging its blocks.
+HyprTerm learns shell integration, ghost text from history, completion while
+typing and split tabs. Settings can be arranged six ways and gain a Remote
+desktop pane (wayvnc or RustDesk, on the local network). The Panorama gets
+News and a Cinema mode, file search keeps answering while its index is
+built or rescanned, and hyprdesk no longer depends on KDE.
+
 ### Added
 
 - **Settings layout: six ways to arrange Settings** — a drop-down in the
