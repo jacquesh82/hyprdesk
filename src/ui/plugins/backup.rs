@@ -1146,8 +1146,8 @@ impl App {
             ));
         }
 
-        // — Dossiers et conservation —
-        col = col.push(self.section("Dossiers et conservation"));
+        // — Dossiers —
+        col = col.push(self.section("Dossiers"));
         // Liste effective : le réglage, puis ce qu'ajoute HyprFiles.
         col = col.push(small(
             crate::i18n::tr("Dossiers sauvegardés à chaque copie :").to_string(),
@@ -1188,11 +1188,12 @@ impl App {
                 dim,
             ));
         }
-        for (i, f) in Field::ALL.iter().enumerate() {
+        // Un champ saisi, appliqué avec les autres par « Appliquer ».
+        let draft = |f: Field| -> Element<'_, UiMsg> {
+            let at = Field::ALL.iter().position(|x| *x == f).unwrap_or(0);
             let Some(opt) = crate::design_options::find(&format!("backup.{}", f.key())) else {
-                continue;
+                return iced::widget::Space::new().into();
             };
-            let f = *f;
             let wide = matches!(f, Field::Sources | Field::Exclude);
             let input = text_input(
                 match f {
@@ -1200,7 +1201,7 @@ impl App {
                     Field::Exclude => crate::i18n::tr("*.iso, ~/Vidéos/brouillons"),
                     _ => "",
                 },
-                &st.drafts[i],
+                &st.drafts[at],
             )
             .font(font)
             .size(crate::ui::tokens::ts(13.0))
@@ -1212,15 +1213,27 @@ impl App {
             })
             .on_input(move |v| wrap(Msg::Draft(f, v)))
             .on_submit(wrap(Msg::Apply));
-            col = col.push(self.field(opt.label, "", self.focusable(input)));
-        }
-        col = col.push(small(
-            crate::i18n::tr(
-                "Toujours exclus : caches (dont les dossiers marqués CACHEDIR.TAG, comme les target/ de cargo), corbeille, node_modules, environnements Python, stockage des conteneurs, et tout dossier qui contient un fichier .nobackup.",
-            )
-            .to_string(),
-            dim,
-        ));
+            self.field(opt.label, "", self.focusable(input))
+        };
+        col = col.push(draft(Field::Sources));
+        // Exclusions et nombre de copies gardées : les valeurs d'origine
+        // conviennent, le détail est avancé (MLG-620).
+        col = col.push(self.adv("Exclusions et conservation", || {
+            column![
+                draft(Field::Exclude),
+                small(
+                    crate::i18n::tr(
+                        "Toujours exclus : caches (dont les dossiers marqués CACHEDIR.TAG, comme les target/ de cargo), corbeille, node_modules, environnements Python, stockage des conteneurs, et tout dossier qui contient un fichier .nobackup.",
+                    )
+                    .to_string(),
+                    dim,
+                ),
+                draft(Field::KeepHourly),
+                draft(Field::KeepDaily),
+                draft(Field::KeepWeekly),
+            ]
+            .spacing(10)
+        }));
         let dirty = Field::ALL.iter().enumerate().any(|(i, f)| {
             let name = format!("backup.{}", f.key());
             let cur = match f {

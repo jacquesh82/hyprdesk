@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **Settings: everyday settings first in Bar, Launcher, Theme and Backup** —
+  fine-tuning (bar shape, margins, layer and colours, launcher dimensions,
+  per-surface material and opacity, backup exclusions and retention) now
+  belongs to the advanced settings, folded at the bottom of each page. In the
+  basic configuration, the foot of a pane names what it hides and shows it in
+  one click (MLG-620).
+
 ## [0.4.0] - 2026-12-15
 
 hyprdesk 0.4 brings HyprPerf, a system monitor that tunes the session's

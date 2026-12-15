@@ -172,13 +172,39 @@ impl std::fmt::Display for BarChoice {
 }
 
 impl App {
-    /// Forme de la barre (MLG-277) dans Réglages → Barre.
+    /// Masquage de la barre hors survol : de la forme, le seul réglage de
+    /// tous les jours (MLG-620).
+    fn bar_autohide_field(&self, shape: crate::config::BarShape) -> Element<'_, UiMsg> {
+        use crate::config::BarVisibility;
+        self.field(
+            "Comportement",
+            "",
+            self.focusable(
+                self.toggle(shape.visibility == BarVisibility::AutoHide)
+                    .label(crate::i18n::tr(
+                        "Masquer hors survol (un contact du bord la fait revenir)",
+                    ))
+                    .font(self.font)
+                    .on_toggle(move |v| {
+                        let mut s = shape;
+                        s.visibility = if v {
+                            BarVisibility::AutoHide
+                        } else {
+                            BarVisibility::Always
+                        };
+                        wrap(Msg::Shape(s, true))
+                    }),
+            ),
+        )
+    }
+
+    /// Forme de la barre (MLG-277) dans Réglages → Barre, section avancée.
     fn bar_shape_fields(
         &self,
         shape: crate::config::BarShape,
         style: crate::config::BarStyle,
     ) -> Element<'_, UiMsg> {
-        use crate::config::{BarAlign, BarLayer, BarLength, BarVisibility};
+        use crate::config::{BarAlign, BarLayer, BarLength};
         let font = self.font;
         let set = move |f: &dyn Fn(&mut crate::config::BarShape), commit: bool| {
             let mut s = shape;
@@ -250,23 +276,6 @@ impl App {
         ));
         let mut toggles = column![
             self.focusable(
-                self.toggle(shape.visibility == BarVisibility::AutoHide)
-                    .label(crate::i18n::tr(
-                        "Masquer hors survol (un contact du bord la fait revenir)"
-                    ))
-                    .font(font)
-                    .on_toggle(move |v| set(
-                        &|s: &mut crate::config::BarShape| {
-                            s.visibility = if v {
-                                BarVisibility::AutoHide
-                            } else {
-                                BarVisibility::Always
-                            }
-                        },
-                        true
-                    ))
-            ),
-            self.focusable(
                 self.toggle(shape.reserve_space)
                     .label(crate::i18n::tr(
                         "Les fenêtres laissent la place de la barre"
@@ -291,7 +300,7 @@ impl App {
                 ),
             );
         }
-        col = col.push(self.field("Comportement", "", toggles));
+        col = col.push(self.field("Place à l'écran", "", toggles));
         let layers: [(BarLayer, &str); 3] = [
             (BarLayer::Top, "Sur les fenêtres"),
             (BarLayer::Overlay, "Sur tout, plein écran compris"),
@@ -471,19 +480,6 @@ impl App {
                         ),
                     ),
                 )
-                .push(
-                    self.field(
-                        "Marge au bord de l'écran",
-                        crate::i18n::tr("0 = collée au bord"),
-                        self.slider(
-                            &SliderSpec::new("bar_margin", (0.0, 24.0), 1.0, |v| wrap(Msg::Margin(v.round() as u16)), wrap(Msg::Commit)),
-                            f64::from(b.margin.min(24)),
-                            |v| format!("{} px", v.round() as u16),
-                            SliderLook::fixed(13.0, 260, Alignment::Start),
-                        ),
-                    ),
-                )
-                .push(self.bar_shape_fields(b.shape, b.style))
                 .push({
                     // Le style : un rendu complet, chaque style son geste.
                     use crate::config::{BarStyle, BAR_STYLES};
@@ -574,8 +570,39 @@ impl App {
                     .spacing(16)
                     .wrap()
                     .vertical_spacing(8)
-                }));
-            if b.style == crate::config::BarStyle::Convexe {
+                }))
+                .push(self.bar_autohide_field(b.shape));
+            let convex = b.style == crate::config::BarStyle::Convexe;
+            if convex {
+                col = col.push(
+                    self.field(
+                        "Masquer automatiquement le dock",
+                        "",
+                        self.focusable(
+                            self.toggle(b.convex.auto_hide)
+                                .on_toggle(|v| wrap(Msg::ConvexAutoHide(v))),
+                        ),
+                    ),
+                );
+            }
+            // Tout le reste est affaire de réglage fin : un seul repli, en bas
+            // de la page (MLG-620).
+            col = col.push(self.adv("Forme, marges, couche et menus", || {
+            let mut col = column![].spacing(12)
+                .push(
+                    self.field(
+                        "Marge au bord de l'écran",
+                        crate::i18n::tr("0 = collée au bord"),
+                        self.slider(
+                            &SliderSpec::new("bar_margin", (0.0, 24.0), 1.0, |v| wrap(Msg::Margin(v.round() as u16)), wrap(Msg::Commit)),
+                            f64::from(b.margin.min(24)),
+                            |v| format!("{} px", v.round() as u16),
+                            SliderLook::fixed(13.0, 260, Alignment::Start),
+                        ),
+                    ),
+                )
+                .push(self.bar_shape_fields(b.shape, b.style));
+            if convex {
                 for (key, label, value, max, message, affiche) in [
                     (
                         "bar_convex_frame",
@@ -619,16 +646,6 @@ impl App {
                         ),
                     ));
                 }
-                col = col.push(
-                    self.field(
-                        "Masquer automatiquement le dock",
-                        "",
-                        self.focusable(
-                            self.toggle(b.convex.auto_hide)
-                                .on_toggle(|v| wrap(Msg::ConvexAutoHide(v))),
-                        ),
-                    ),
-                );
                 col = col.push(
                     self.field(
                         "Panneaux rattachés au cadre",
@@ -713,6 +730,8 @@ impl App {
                         .color(if tone { warn } else { dim }),
                 );
             }
+            col
+            }));
             return col.into();
         }
         let portrait = self.panel.as_ref().is_some_and(|p| p.bar.portrait);

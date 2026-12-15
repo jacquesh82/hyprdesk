@@ -92,7 +92,7 @@ pub struct Entry {
 }
 
 /// Lit une chaîne Rust à partir du guillemet ouvrant ; rend (texte, fin).
-fn literal(s: &str, start: usize) -> Option<(String, usize)> {
+pub(in crate::ui) fn literal(s: &str, start: usize) -> Option<(String, usize)> {
     let b = s.as_bytes();
     if b.get(start) != Some(&b'"') {
         return None;

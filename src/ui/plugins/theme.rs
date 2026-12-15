@@ -695,8 +695,8 @@ impl App {
             colors
         };
 
-        // Effets de chaque endroit.
-        let effects = || {
+        // Effets de chaque endroit : la section avancée de Surfaces.
+        let surfaces = || {
             let mut effects = column![].spacing(12);
             for place in SURFACES {
                 let e = th.effect(place);
@@ -784,6 +784,12 @@ impl App {
                     cell,
                 ));
             }
+            effects
+        };
+        // Surfaces, réglages de tous les jours : accessibilité, bureau,
+        // verrouillage.
+        let effects = || {
+            let mut effects = column![].spacing(12);
             // Accessibilité (MLG-269, MLG-271) : quel que soit le thème.
             let pack = crate::ui::tokens::design();
             let text_scale = SliderSpec::new(
@@ -1000,15 +1006,21 @@ impl App {
             "transparence" => {
                 return column![
                     self.section("Surfaces"),
-                    text(
-                        "Matériau, opacité du fond et flou (fourni par Hyprland) de chaque \
-                         surface. « Thème » garde le verre du thème choisi ; un autre \
-                         matériau pose son opacité, réglable ensuite."
-                    )
-                    .font(font)
-                    .size(crate::ui::tokens::ts(12.0))
-                    .color(dim),
                     effects(),
+                    self.adv("Matériau, opacité et flou de chaque surface", || {
+                        column![
+                            text(
+                                "Matériau, opacité du fond et flou (fourni par Hyprland) de chaque \
+                                 surface. « Thème » garde le verre du thème choisi ; un autre \
+                                 matériau pose son opacité, réglable ensuite."
+                            )
+                            .font(font)
+                            .size(crate::ui::tokens::ts(12.0))
+                            .color(dim),
+                            surfaces(),
+                        ]
+                        .spacing(14)
+                    }),
                 ]
                 .spacing(14)
                 .into();

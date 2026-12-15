@@ -271,6 +271,11 @@ pub const ADVANCED_ONLY: &[&str] = &["share"];
 /// Règle : un onglet fait seulement d'options brutes de Hyprland, de
 /// fichiers ou de réglages d'expert est avancé ; sur une page de base, les
 /// options brutes de Hyprland sont repliées (`App::hyprset_tab`).
+///
+/// Un réglage est d'expert (MLG-620) s'il s'exprime en pixels, en
+/// millisecondes, en motif ou en commande, s'il affine un réglage déjà
+/// présent, s'il dépend du matériel ou d'un cas rare, ou s'il peut casser la
+/// session. L'accessibilité et la sécurité restent de base.
 pub const ADVANCED_TABS: &[(&str, &str)] = &[
     ("desktop", "modes"),
     ("desktop", "session"),
@@ -289,6 +294,9 @@ pub const ADVANCED_TABS: &[(&str, &str)] = &[
     ("hyprconfig", "avance"),
     // Carte graphique de rendu (Hyprland, hyprdesk) : MLG-211.
     ("performance", "gpu"),
+    // Dimensions, effets et couleurs fines : MLG-620.
+    ("bar", "colors"),
+    ("launcher", "forme"),
 ];
 
 /// Options avancées de Hyprland (registre `hyprset`) rangées sous une page
@@ -342,12 +350,14 @@ pub fn adv_icon<'a>(size: f32) -> Element<'a, Msg> {
 const ADV_SOURCES: &[(&str, &str)] = &[
     ("animations", include_str!("animations.rs")),
     ("assistant", include_str!("assistant.rs")),
+    ("backup", include_str!("backup.rs")),
     ("bar", include_str!("bar.rs")),
     ("colors", include_str!("colors.rs")),
     ("desktop", include_str!("desktop.rs")),
     ("index", include_str!("index.rs")),
     ("input", include_str!("input.rs")),
     ("keys", include_str!("keys.rs")),
+    ("launcher", include_str!("launcher.rs")),
     ("layouts", include_str!("layouts.rs")),
     ("lock", include_str!("lock.rs")),
     ("panorama", include_str!("panorama.rs")),
@@ -355,6 +365,7 @@ const ADV_SOURCES: &[(&str, &str)] = &[
     ("modules", include_str!("panorama/modules.rs")),
     ("plugins", include_str!("plugins.rs")),
     ("screens", include_str!("screens.rs")),
+    ("theme", include_str!("theme.rs")),
     ("windows", include_str!("windows.rs")),
     ("windows", include_str!("../hyprlists.rs")),
     ("workspaces", include_str!("workspaces.rs")),
@@ -385,6 +396,63 @@ pub fn adv_count(id: &str) -> usize {
         .map(|(_, s)| adv_calls(s))
         .sum();
     tabs + places + folded + sections
+}
+
+/// Intitulés des sections avancées écrites dans un source (hors tests) :
+/// ceux donnés en littéral simple.
+fn adv_titles(src: &str) -> Vec<String> {
+    let body = src.split("#[cfg(test)]").next().unwrap_or("");
+    body.match_indices("self.adv(")
+        .filter_map(|(i, call)| {
+            let start = i + call.len();
+            let start = start + body[start..].len() - body[start..].trim_start().len();
+            super::settings_search::literal(body, start).map(|(t, _)| t)
+        })
+        .collect()
+}
+
+/// Ce que la configuration de base masque dans un paquet : onglets avancés,
+/// puis sections repliées (français ; traduit à l'affichage). Relu une fois.
+pub fn adv_hidden(id: &str) -> &'static [String] {
+    use std::collections::HashMap;
+    use std::sync::LazyLock;
+    static HIDDEN: LazyLock<HashMap<&'static str, Vec<String>>> = LazyLock::new(|| {
+        BUILTIN
+            .iter()
+            .map(|p| {
+                let group = |k: &str| {
+                    crate::hyprset::GROUPS
+                        .iter()
+                        .find(|(g, _, _)| *g == k)
+                        .map(|(_, title, _)| title.to_string())
+                };
+                let mut v: Vec<String> = tabs(p.id)
+                    .iter()
+                    .filter(|(t, _)| ADVANCED_TABS.contains(&(p.id, *t)))
+                    .map(|(_, l)| l.to_string())
+                    .collect();
+                for (_, src) in ADV_SOURCES.iter().filter(|(pkg, _)| *pkg == p.id) {
+                    v.extend(adv_titles(src));
+                }
+                v.extend(
+                    FOLDED_GROUPS
+                        .iter()
+                        .filter(|(_, pkg, _)| *pkg == p.id)
+                        .filter_map(|(k, _, _)| group(k)),
+                );
+                v.extend(
+                    ADVANCED_PLACES
+                        .iter()
+                        .filter(|(pkg, _, _)| *pkg == p.id)
+                        .filter_map(|(_, _, k)| group(k)),
+                );
+                let mut seen = std::collections::HashSet::new();
+                v.retain(|t| seen.insert(t.clone()));
+                (p.id, v)
+            })
+            .collect()
+    });
+    HIDDEN.get(id).map_or(&[], Vec::as_slice)
 }
 
 /// Pastille « Avancé » en tête d'une page ou d'un onglet avancé.
@@ -511,6 +579,56 @@ impl App {
     /// Configuration avancée : tous les détails de l'écran Réglages.
     pub(in crate::ui) fn advanced(&self) -> bool {
         self.cfg.general.advanced_settings
+    }
+
+    /// Pied d'un volet en configuration de base : ce qui y est masqué, et le
+    /// bouton qui l'affiche. Rien si le volet n'a pas d'avancé (MLG-620).
+    fn adv_footer<'a>(&self, id: &str) -> Option<Element<'a, Msg>> {
+        use iced::widget::{button, column, row};
+        /// Intitulés nommés ; au-delà, « … ».
+        const NAMED: usize = 4;
+        let hidden = adv_hidden(id);
+        if hidden.is_empty() {
+            return None;
+        }
+        let mut names: Vec<&str> = hidden
+            .iter()
+            .take(NAMED)
+            .map(|t| crate::i18n::tr(t))
+            .collect();
+        if hidden.len() > NAMED {
+            names.push("…");
+        }
+        let dim = self.ink().dim;
+        Some(
+            column![
+                iced::widget::text(crate::tr!(
+                    "Réglages avancés de ce volet : {l}",
+                    l = names.join(" · ")
+                ))
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim)
+                .width(iced::Length::Fill),
+                self.focusable(
+                    button(
+                        row![
+                            adv_icon(13.0),
+                            crate::i18n::text("Afficher les réglages avancés")
+                                .font(self.font)
+                                .size(crate::ui::tokens::ts(12.0)),
+                        ]
+                        .spacing(6)
+                        .align_y(iced::Alignment::Center),
+                    )
+                    .padding([5, 12])
+                    .style(button::secondary)
+                    .on_press(Msg::Panel(super::panel::PanelMsg::Advanced(true))),
+                ),
+            ]
+            .spacing(8)
+            .into(),
+        )
     }
 
     /// Section avancée : triangle de divulgation intitulé, replié par défaut,
@@ -833,7 +951,10 @@ pub(in crate::ui) fn view<'a>(app: &'a App, p: &'a Panel, id: &str) -> Element<'
             .into();
     }
     if !app.advanced() {
-        return page;
+        return match app.adv_footer(id) {
+            Some(foot) => iced::widget::column![page, foot].spacing(22).into(),
+            None => page,
+        };
     }
     let extra: Vec<&str> = ADVANCED_PLACES
         .iter()
@@ -1087,8 +1208,8 @@ mod tests {
         ] {
             assert!(is_advanced(p, Some(t)), "{p}/{t}");
         }
-        // Thème → Surfaces (MLG-336) : matériau et transparence de chaque
-        // surface, en configuration de base.
+        // Thème → Surfaces : l'onglet porte l'accessibilité, il reste de base ;
+        // matériau et opacité de chaque surface y sont repliés (MLG-620).
         assert!(!is_advanced("theme", Some("transparence")));
         // Ancien paquet Effets : Animations → Bureau ; ancien onglet Thème → Effets.
         assert_eq!(find("effets").map(|p| p.id), Some("animations"));
@@ -1147,6 +1268,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Pied de volet (MLG-620) : chaque paquet qui a de l'avancé le nomme ;
+    /// un paquet sans avancé n'a pas de pied.
+    #[test]
+    fn avance_masque_nomme() {
+        for p in BUILTIN {
+            assert_eq!(
+                adv_hidden(p.id).is_empty(),
+                adv_count(p.id) == 0,
+                "{} : {:?}",
+                p.id,
+                adv_hidden(p.id)
+            );
+        }
+        for id in ["bar", "launcher", "theme", "backup"] {
+            assert!(!adv_hidden(id).is_empty(), "{id} : rien d'avancé");
+        }
+        assert!(adv_hidden("bar").iter().any(|t| t == "Couleurs"));
+        assert!(adv_hidden("sound").is_empty());
     }
 
     /// Les groupes du registre repliés dans une page existent, ne sont pas de

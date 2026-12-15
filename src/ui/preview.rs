@@ -2299,6 +2299,10 @@ impl Preview {
             }
             if SCENES[self.scene] == "reglages-surfaces" {
                 self.app.subtabs.insert("theme", "transparence");
+                // Section avancée dépliée (MLG-620).
+                self.app.adv_open.insert(
+                    "theme\u{1}transparence\u{1}Matériau, opacité et flou de chaque surface".into(),
+                );
                 Arc::make_mut(&mut self.app.cfg)
                     .general
                     .theme

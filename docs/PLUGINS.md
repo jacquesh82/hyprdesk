@@ -791,19 +791,27 @@ sur une page de base, les options brutes de Hyprland (`hyprset::GROUPS` hors
 `App::hyprset_folded`). Le test
 `options_brutes_marquees_avancees` le vérifie.
 
+Quotidien ou avancé (MLG-620) : un réglage est avancé s'il s'exprime en
+pixels, en millisecondes, en motif ou en commande, s'il affine un réglage déjà
+présent, s'il dépend du matériel ou d'un cas rare, ou s'il peut casser la
+session. L'accessibilité et la sécurité restent de base. Les réglages avancés
+d'un onglet tiennent dans un seul repli, en bas de la page. En configuration
+de base, le pied du volet nomme ce qui est masqué (`plugins::adv_hidden`) et
+porte « Afficher les réglages avancés ».
+
 ### Onglets des paquets chargés
 
 | Paquet | Onglets |
 |---|---|
 | Bureau | Affichage · Modules (widgets du bureau) · Modes imposés ● · Session ● · Dépendances ● |
-| Thème | Thèmes · Couleurs · Texte (police, taille) · Transparence ● |
+| Thème | Thèmes · Couleurs · Texte (police, taille) · Surfaces (accessibilité, bureau, verrouillage ; matériau et opacité de chaque surface en avancé) · Composants |
 | Animations | Animations · Courbes ● · Effets · Bureau ● (transitions du bureau, fondu entre fonds) |
 | Fenêtres | Apparence · Comportement ● · Règles (fenêtres ; couches et workspaces en avancé) · Groupes ● |
 | Clavier et souris | Clavier · Souris · Pavé tactile · Curseur · Gestes · Périphériques ● |
 | Configuration de Hyprland | Ménage · Environnement ● · Plugins Hyprland ● · Permissions ● · Avancé ● |
 | Dock | Contenu · Apparence · Modules |
-| Lanceur | Applications · Forme · Raccourci |
-| Barre | Général · Modules |
+| Lanceur | Applications · Forme ● · Raccourci |
+| Barre | Général (forme, marges, couche et menus en avancé) · Modules · Couleurs ● |
 | Écrans | Disposition · Écran (un clic sur le plan y mène) |
 | Workspaces | Nombre et écrans · Applications |
 | Layouts | Général · Dwindle · Master · Scrolling · Personnalisés |

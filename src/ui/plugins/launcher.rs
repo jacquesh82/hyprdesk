@@ -121,11 +121,38 @@ impl App {
         (outside, inside)
     }
 
-    /// Forme du lanceur (MLG-278) : dimensions, état initial, ouverture,
-    /// voile, place, fermeture, effets.
+    /// Choix d'un champ de la forme du lanceur, enregistré aussitôt.
+    fn launcher_shape_radios(
+        &self,
+        shape: crate::config::LauncherShape,
+        label: &'static str,
+        items: Vec<(&'static str, u8)>,
+        current: u8,
+        apply: fn(&mut crate::config::LauncherShape, u8),
+    ) -> Element<'_, UiMsg> {
+        self.field(
+            label,
+            "",
+            row(items.into_iter().map(|(l, v)| {
+                self.focusable(
+                    radio(crate::i18n::tr(l), v, Some(current), move |v| {
+                        let mut s = shape;
+                        apply(&mut s, v);
+                        wrap(Msg::AppsShape(s, true))
+                    })
+                    .font(self.font),
+                )
+            }))
+            .spacing(14)
+            .wrap(),
+        )
+    }
+
+    /// Forme du lanceur (MLG-278), onglet avancé : dimensions, ouverture,
+    /// voile, fermeture, effets. Sa place et ce qu'il montre avant la saisie
+    /// sont dans l'onglet Applications (MLG-620).
     fn launcher_shape_fields(&self, shape: crate::config::LauncherShape) -> Element<'_, UiMsg> {
-        use crate::config::{EffectsQuality, EmptyView, OpenEffect};
-        let font = self.font;
+        use crate::config::{EffectsQuality, OpenEffect};
         let set = move |f: &dyn Fn(&mut crate::config::LauncherShape), commit: bool| {
             let mut s = shape;
             f(&mut s);
@@ -162,24 +189,8 @@ impl App {
                     ),
                 )
             };
-        let radios = |label: &'static str,
-                      items: Vec<(&'static str, u8)>,
-                      current: u8,
-                      apply: fn(&mut crate::config::LauncherShape, u8)| {
-            self.field(
-                label,
-                "",
-                row(items.into_iter().map(|(l, v)| {
-                    self.focusable(
-                        radio(crate::i18n::tr(l), v, Some(current), move |v| {
-                            set(&|s: &mut crate::config::LauncherShape| apply(s, v), true)
-                        })
-                        .font(font),
-                    )
-                }))
-                .spacing(14)
-                .wrap(),
-            )
+        let radios = |label, items, current, apply| {
+            self.launcher_shape_radios(shape, label, items, current, apply)
         };
         column![
             self.section("Forme du lanceur"),
@@ -226,24 +237,6 @@ impl App {
                 |s, v| s.backdrop_dim = v / 100.0
             ),
             radios(
-                "Avant la saisie",
-                vec![
-                    ("Les plus lancées", 0),
-                    ("Les épinglées", 1),
-                    ("Le champ seul", 2)
-                ],
-                match shape.empty_view {
-                    EmptyView::Suggestions => 0,
-                    EmptyView::Favorites => 1,
-                    EmptyView::Field => 2,
-                },
-                |s, v| s.empty_view = match v {
-                    1 => EmptyView::Favorites,
-                    2 => EmptyView::Field,
-                    _ => EmptyView::Suggestions,
-                },
-            ),
-            radios(
                 "Ouverture",
                 vec![
                     ("Fondu", 0),
@@ -263,12 +256,6 @@ impl App {
                     3 => OpenEffect::None,
                     _ => OpenEffect::Fade,
                 },
-            ),
-            radios(
-                "Place de la carte",
-                vec![("Au centre", 0), ("En haut", 1)],
-                u8::from(shape.top),
-                |s, v| s.top = v == 1,
             ),
             radios(
                 "Effets du verre",
@@ -302,9 +289,10 @@ impl App {
 
     /// Onglet Applications : le lanceur d'applications.
     fn launcher_apps_tab(&self) -> Element<'_, UiMsg> {
-        use crate::config::AppsStyle;
+        use crate::config::{AppsStyle, EmptyView};
         let g = &self.cfg.general;
         let a = g.apps_launcher;
+        let shape = a.shape;
         let dim = self.ink().dim;
         let style = |label: &'static str, v: AppsStyle| {
             self.focusable(
@@ -339,6 +327,34 @@ impl App {
                     |v| format!("{}", v.round() as u8),
                     SliderLook::fixed(13.0, 220, Alignment::Center),
                 ),
+            ),
+            self.launcher_shape_radios(
+                shape,
+                "Avant la saisie",
+                vec![
+                    ("Les plus lancées", 0),
+                    ("Les épinglées", 1),
+                    ("Le champ seul", 2),
+                ],
+                match shape.empty_view {
+                    EmptyView::Suggestions => 0,
+                    EmptyView::Favorites => 1,
+                    EmptyView::Field => 2,
+                },
+                |s, v| {
+                    s.empty_view = match v {
+                        1 => EmptyView::Favorites,
+                        2 => EmptyView::Field,
+                        _ => EmptyView::Suggestions,
+                    }
+                },
+            ),
+            self.launcher_shape_radios(
+                shape,
+                "Place de la carte",
+                vec![("Au centre", 0), ("En haut", 1)],
+                u8::from(shape.top),
+                |s, v| s.top = v == 1,
             ),
             self.field(
                 "Catégories dans la grande feuille",
@@ -388,8 +404,15 @@ impl App {
                 .font(self.font)
                 .size(crate::ui::tokens::ts(13.0))
                 .color(fg),
+            text("Les autres raccourcis, et tous les conflits : Réglages → Raccourcis.")
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
+        ]
+        .spacing(12);
+        col = col.push(self.adv("Plein bureau : un autre raccourci", || {
             self.field(
-                "Plein bureau : un autre raccourci",
+                "",
                 "keys.search_desktop",
                 iced::widget::text_input(crate::i18n::tr("vide : le même"), &desk_input)
                     .font(self.font)
@@ -397,13 +420,8 @@ impl App {
                     .on_submit(wrap(Msg::DeskKeySubmit))
                     .padding(8)
                     .width(220),
-            ),
-            text("Les autres raccourcis, et tous les conflits : Réglages → Raccourcis.")
-                .font(self.font)
-                .size(crate::ui::tokens::ts(12.0))
-                .color(dim),
-        ]
-        .spacing(12);
+            )
+        }));
         if let Some(e) = self
             .panel
             .as_ref()

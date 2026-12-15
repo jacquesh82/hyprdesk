@@ -5732,7 +5732,6 @@
 "Copies à la demande : pas de minuteur." = "Backups on demand: no timer."
 "{d} · {s} ajoutés" = "{d} · {s} added"
 "Disque absent : les copies attendent qu'il soit branché, sans échec." = "Disk missing: backups wait until it is plugged in, without failing."
-"Dossiers et conservation" = "Folders and retention"
 "Minuteur actif (hyprdesk-backup.timer)." = "Timer active (hyprdesk-backup.timer)."
 "Minuteur arrêté : choisissez de nouveau la fréquence pour le poser." = "Timer stopped: choose the frequency again to set it."
 "Mot de passe du dépôt absent du trousseau : créez le dépôt, ou reliez un dépôt existant avec son mot de passe." = "Repository password missing from the keyring: create the repository, or connect an existing one with its password."
@@ -7386,3 +7385,11 @@
 "{CTX} : settings_layout « {s} » inconnu (liste, accueil, replis, niveaux, grille, recherche, ou vide)" = "{CTX}: unknown settings_layout “{s}” (liste, accueil, replis, niveaux, grille, recherche, or empty)"
 "« {v} » : liste, accueil, replis, niveaux, grille ou recherche" = "“{v}”: liste, accueil, replis, niveaux, grille or recherche"
 "liste | accueil | replis | niveaux | grille | recherche — disposition des Réglages : groupes (défaut), accueil et catégories, catégories repliables, trois niveaux, grille d'icônes, recherche d'abord" = "liste | accueil | replis | niveaux | grille | recherche — Settings layout: groups (default), home and categories, collapsible categories, three levels, icon grid, search first"
+
+# Réglages : le quotidien et l'avancé (MLG-620).
+"Afficher les réglages avancés" = "Show advanced settings"
+"Exclusions et conservation" = "Exclusions and retention"
+"Forme, marges, couche et menus" = "Shape, margins, layer and menus"
+"Matériau, opacité et flou de chaque surface" = "Material, opacity and blur of each surface"
+"Place à l'écran" = "Screen space"
+"Réglages avancés de ce volet : {l}" = "Advanced settings in this pane: {l}"
