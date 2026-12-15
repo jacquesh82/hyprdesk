@@ -307,8 +307,8 @@ built or rescanned, and hyprdesk no longer depends on KDE.
   added; Le Monde and franceinfo by default), or by a long press on the
   tile. News is also a module of the strip, of the side zone and of free
   compositions (MLG-558).
-- **« Don't relocate a PiP or fullscreen video here »** — a checkbox in the
-  Panorama's video player (and in Settings → Plugins → Modules → Video
+- **« Don't relocate a PiP or fullscreen video here »** — a checkbox under
+  the keys of the Panorama's shortcuts block, Video profile (and in Settings → Plugins → Modules → Video
   zone): checked, a browser video switched to Picture-in-Picture or
   fullscreen stays in the browser instead of moving into the player, and
   unrecognised PiP windows are no longer offered (MLG-557).

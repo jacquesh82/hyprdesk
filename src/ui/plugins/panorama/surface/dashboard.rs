@@ -1263,7 +1263,17 @@ impl App {
         let width = ((size.width - 16.0 - gap * (columns - 1) as f32) / columns as f32).max(28.0);
         let rows = list.len().div_ceil(columns);
         // Place des touches : sous le sélecteur, au-dessus des points (30 px).
-        let room = size.height - 16.0 - seg_h - gap - 30.0 - gap;
+        // Profil Vidéo : sous les touches, la case qui coupe la
+        // relocalisation des vidéos du navigateur, à gauche (MLG-557).
+        let tick = 15.0 * d.text_scale;
+        let no_relocate =
+            (d.shortcut_profile == "video").then(|| self.panorama_no_relocate(tick, fg, accent));
+        let tick_h = if no_relocate.is_some() {
+            tick * 1.2 + gap
+        } else {
+            0.0
+        };
+        let room = size.height - 16.0 - seg_h - gap - 30.0 - gap - tick_h;
         let height = ((room - gap * (rows - 1) as f32) / rows as f32).clamp(40.0, 120.0);
         // Touches toujours carrées : le plus petit des deux côtés.
         let side = width.min(height);
@@ -1333,7 +1343,7 @@ impl App {
             }
             grid = grid.push(line);
         }
-        column![
+        let mut col = column![
             tabs,
             paging(
                 container(iced::widget::scrollable(grid))
@@ -1343,11 +1353,13 @@ impl App {
                     .center_y(Length::Fill)
                     .into()
             ),
-            pager
         ]
         .spacing(gap)
-        .padding(8)
-        .into()
+        .padding(8);
+        if let Some(tick) = no_relocate {
+            col = col.push(tick);
+        }
+        col.push(pager).into()
     }
 
     /// Fenêtres ouvertes, chacune avec un bouton par écran : un appui la

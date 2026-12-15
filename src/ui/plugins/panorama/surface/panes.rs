@@ -2649,9 +2649,14 @@ impl App {
     }
 
     /// Case « Ne pas relocaliser une vidéo PiP ou plein écran ici » du
-    /// lecteur (option `video.relocate`, MLG-557), à la taille tactile du
-    /// mode d'emploi.
-    fn panorama_no_relocate<'a>(&self, size: f32, fg: Color, accent: Color) -> Element<'a, Msg> {
+    /// lecteur (option `video.relocate`, MLG-557), sous les touches du bloc
+    /// des raccourcis (profil Vidéo).
+    pub(super) fn panorama_no_relocate<'a>(
+        &self,
+        size: f32,
+        fg: Color,
+        accent: Color,
+    ) -> Element<'a, Msg> {
         let off = !crate::panorama::capture::relocate(&self.cfg);
         let ink = crate::ui::design::on_accent(
             accent,
@@ -2756,12 +2761,6 @@ impl App {
                         "Ou, depuis un navigateur, lancez une vidéo en Picture-in-Picture ou en \
                          plein écran : elle vient se placer ici.",
                     ),
-                    // Sous l'étape 2, alignée sur son texte : la case qui
-                    // la coupe (MLG-557).
-                    row![
-                        Space::new().width(size * 2.4),
-                        self.panorama_no_relocate(size, fg, accent),
-                    ],
                     button(step(
                         "3",
                         "Ou depuis le téléphone : touchez ici pour afficher le code à scanner \

@@ -1878,9 +1878,19 @@ impl App {
                 self.settings.panorama = Some(c);
                 self.commit()
             }
+            // Le nom s'applique à la frappe, comme le reste de l'écran
+            // (« enregistré automatiquement ») : Entrée n'est pas requise.
+            // Le brouillon garde ce qui est tapé (champ vidé, espace final).
             Msg::PageName(i, v) => {
+                let name = v.trim().to_string();
                 self.panorama.page_names.insert(i, v);
-                Task::none()
+                let mut c = self.panorama_cfg();
+                match c.pages.get_mut(i) {
+                    Some(p) if !name.is_empty() && p.name != name => p.name = name,
+                    _ => return Task::none(),
+                }
+                self.settings.panorama = Some(c);
+                self.commit()
             }
             Msg::PageNameCommit(i) => {
                 let Some(v) = self.panorama.page_names.remove(&i) else {
