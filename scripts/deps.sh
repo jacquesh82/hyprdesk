@@ -66,7 +66,7 @@ hyprdesk_missing() {
         pacman) pacman -T "$@" 2>/dev/null || true ;;
         apt-get)
             for p in "$@"; do
-                dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"
+                grep -q "install ok installed" < <(dpkg-query -W -f='${Status}' "$p" 2>/dev/null) || echo "$p"
             done ;;
         dnf|zypper)
             for p in "$@"; do
@@ -97,9 +97,9 @@ hyprdesk_root() {
 # Helper root de hyprdesk (MLG-507) qui connaît la famille de gestes $1
 # (`hyprdesk-helper verbs`) : son chemin, paquet d'abord ; rien sinon.
 hyprdesk_root_helper() {
-    local h
+    local h verbs
     for h in /usr/bin/hyprdesk-helper /usr/local/bin/hyprdesk-helper; do
-        if hyprdesk_root_owned "$h" && "$h" verbs 2>/dev/null | grep -qx "$1"; then
+        if hyprdesk_root_owned "$h" && verbs="$("$h" verbs 2>/dev/null)" && grep -qx "$1" <<<"$verbs"; then
             echo "$h"
             return 0
         fi
@@ -835,9 +835,9 @@ hyprdesk_pkg_available() { # <gestionnaire> <paquet>
     [ -n "$2" ] || return 1
     case "$1" in
         pacman) pacman -Si -- "$2" >/dev/null 2>&1 ;;
-        apt-get) apt-cache policy -- "$2" 2>/dev/null | grep -q 'Candidate: [^(]' ;;
+        apt-get) grep -q 'Candidate: [^(]' < <(apt-cache policy -- "$2" 2>/dev/null) ;;
         dnf) dnf -q list --available -- "$2" >/dev/null 2>&1 ;;
-        zypper) zypper -q info -- "$2" 2>/dev/null | grep -q '^Name' ;;
+        zypper) grep -q '^Name' < <(zypper -q info -- "$2" 2>/dev/null) ;;
         *) return 1 ;;
     esac
 }

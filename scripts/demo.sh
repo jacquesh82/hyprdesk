@@ -88,7 +88,7 @@ drag_to() { # drag_to <pid> <x> <y> <w> <h>
 }
 # Frappe seulement si l'écran de connexion de démo tient le clavier.
 type_greeter() {
-    hyprctl layers -j | grep -q '"namespace": *"hyprdesk-greeter"' \
+    grep -q '"namespace": *"hyprdesk-greeter"' < <(hyprctl layers -j) \
         || { echo "écran de connexion absent : pas de frappe" >&2; return 0; }
     wtype -d 110 "$@"
 }

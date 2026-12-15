@@ -235,7 +235,7 @@ if { [[ "$ARGC" == 0 ]] || [[ "$ARGC" == 1 && "$NO_GUI" == 1 ]]; } \
     fi
     # Repli texte : le paquet déjà vérifié reste pour l'installation, pas
     # le binaire extrait.
-    [[ -n "${GUI_CACHE:-}" ]] && rm -rf -- "$GUI_CACHE/root"
+    [[ -n "${GUI_CACHE:-}" ]] && rm -rf -- "${GUI_CACHE:?}/root"
     [[ -n "$GUI_WHY" ]] && printf '%s\n' "$(gui_t "Assistant au terminal : $GUI_WHY." "Terminal assistant: $GUI_WHY.")"
     # shellcheck source=wizard.sh disable=SC1091
     source scripts/wizard.sh
@@ -480,7 +480,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     # arbre de travail modifié, compilé tel quel).
     INSTALL_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk"
     mkdir -p "$INSTALL_STATE"
-    { git rev-parse HEAD 2>/dev/null || echo inconnu; git status --porcelain --untracked-files=no 2>/dev/null | grep -q . && echo modifie; } \
+    { git rev-parse HEAD 2>/dev/null || echo inconnu; [[ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]] && echo modifie; } \
         > "$INSTALL_STATE/install-commit" || true
 else
     # Une ancienne copie dans ~/.local/bin (installations d'avant, ou une
@@ -1232,7 +1232,9 @@ if [[ -L /etc/systemd/system/display-manager.service ]]; then
     DM_UNIT="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
 fi
 greeter_ours() {
-    [[ "$DM_UNIT" == "greetd.service" ]] && "$BIN" greeter setup status 2>/dev/null | grep -q "hyprdesk"
+    local status
+    [[ "$DM_UNIT" == "greetd.service" ]] \
+        && status="$("$BIN" greeter setup status 2>/dev/null)" && grep -q "hyprdesk" <<<"$status"
 }
 GREETER_NEW=0
 GREETER_RESTORED=0
@@ -1271,8 +1273,8 @@ if [[ "$GREETER" == yes ]]; then
     # Langue de l'écran de connexion : celle choisie, si la locale existe.
     GREETER_LANG="${LANG:-}"
     case "$LANG_CHOICE" in
-        fr) locale -a 2>/dev/null | grep -qi '^fr_FR\.utf-\?8$' && GREETER_LANG=fr_FR.UTF-8 ;;
-        en) locale -a 2>/dev/null | grep -qi '^en_US\.utf-\?8$' && GREETER_LANG=en_US.UTF-8 ;;
+        fr) grep -qi '^fr_FR\.utf-\?8$' < <(locale -a 2>/dev/null) && GREETER_LANG=fr_FR.UTF-8 ;;
+        en) grep -qi '^en_US\.utf-\?8$' < <(locale -a 2>/dev/null) && GREETER_LANG=en_US.UTF-8 ;;
     esac
     PROFILE="$(mktemp --suffix=.json)"
     LANG="$GREETER_LANG" "$BIN" greeter setup profile "$PROFILE" >>"$HD_LOG" 2>&1
@@ -1330,7 +1332,7 @@ if [[ "$FINGERPRINT" == 1 ]]; then
     if [[ "$FP_OK" == 1 ]]; then
         hd_run "$(t "déverrouillage au doigt activé" "fingerprint unlock enabled")" "$BIN" config set lock_fingerprint on || true
         # Aucun doigt enregistré : proposé tout de suite, sinon dans les Réglages.
-        if fprintd-list "$USER" 2>/dev/null | grep -q -- ' - #'; then
+        if grep -q -- ' - #' < <(fprintd-list "$USER" 2>/dev/null); then
             hd_ok "$(t "empreinte déjà enregistrée" "fingerprint already enrolled")"
         elif [[ -t 0 && -t 1 ]]; then
             printf '\n  %s?%s ' "$C_ACCENT$C_BOLD" "$C_RESET"

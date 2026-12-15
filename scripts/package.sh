@@ -113,7 +113,7 @@ grep -q '^ExecStart=/usr/bin/hyprdesk ' "$STAGE/usr/lib/systemd/user/hyprdesk.se
 sed -e "s#@VERSION@#$VERSION#" -e "s#@RELEASE@#$RELEASE#" -e "s#@ARCH@#$ARCH#" \
     -e "s#@GLIBC@#$GLIBC#g" -e "s#@STAGE@#$STAGE#g" -e "s#@MAINTAINER@#$MAINTAINER#" \
     packaging/nfpm.yaml.in > "$DIST/nfpm.yaml"
-if grep -v '^\s*#' "$DIST/nfpm.yaml" | grep -q '@[A-Z]\+@'; then
+if grep -q '@[A-Z]\+@' < <(grep -v '^\s*#' "$DIST/nfpm.yaml"); then
     echo "marqueur non remplacé dans $DIST/nfpm.yaml" >&2
     exit 1
 fi

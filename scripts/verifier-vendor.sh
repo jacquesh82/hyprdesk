@@ -47,7 +47,7 @@ for dir in vendor/*/; do
     rm -f "$orig/Cargo.lock" "$orig/.cargo_vcs_info.json" "$orig/.cargo-ok"
     # La copie du dépôt, sans ce que hyprdesk y ajoute pour la traçabilité.
     mod="$TMP/mod-$crate"
-    cp -r "$dir" "$mod"
+    cp -R "$dir" "$mod"
     rm -rf "$mod/patches" "$mod/HYPRDESK.md"
     # LICENSE ajouté par hyprdesk quand l'archive n'en a pas ; celui de
     # l'archive (smithay-clipboard) en fait partie.

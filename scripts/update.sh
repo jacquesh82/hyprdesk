@@ -272,8 +272,10 @@ fi
 # sa propre copie root du binaire (/usr/local/bin). Avec le paquet, greetd
 # lance /usr/bin/hyprdesk, mis à jour par le paquet lui-même.
 greeter_stale() {
+    local status
     [[ -x /usr/local/bin/hyprdesk ]] && [[ -x "$BIN_DIR/hyprdesk" ]] \
-        && "$BIN_DIR/hyprdesk" greeter setup status 2>/dev/null | grep -q hyprdesk \
+        && status="$("$BIN_DIR/hyprdesk" greeter setup status 2>/dev/null)" \
+        && grep -q hyprdesk <<<"$status" \
         && { ! cmp -s /usr/local/bin/hyprdesk "$BIN_DIR/hyprdesk" \
             || { [[ -x "$BIN_DIR/hyprdesk-greeter" ]] \
                 && ! cmp -s /usr/local/bin/hyprdesk-greeter "$BIN_DIR/hyprdesk-greeter"; }; }

@@ -141,9 +141,11 @@ backup_once() {
 }
 
 greeter_ours() {
+    local status
     [[ -L /etc/systemd/system/display-manager.service ]] \
         && [[ "$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")" == greetd.service ]] \
-        && [[ -x "$BIN" ]] && "$BIN" greeter setup status 2>/dev/null | grep -q hyprdesk
+        && [[ -x "$BIN" ]] && status="$("$BIN" greeter setup status 2>/dev/null)" \
+        && grep -q hyprdesk <<<"$status"
 }
 # Mode d'installation à défaire : --mode, sinon celui retenu, sinon full si
 # l'écran de connexion de hyprdesk est en place, sinon hyprland.
