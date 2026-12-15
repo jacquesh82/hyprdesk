@@ -36,6 +36,7 @@ pub fn run(cmd: &str, config_path: &Path, args: &[String]) -> Option<Result<Stri
         "window" => window(args),
         "launch" => launch(config_path, args),
         "ai-ask" => ai_ask(config_path, args),
+        "power" => crate::logind::run(args),
         "lid" => crate::config::lua::load_file(config_path)
             .and_then(|l| crate::lid::run(&l.config.general.idle, args)),
         _ => return None,

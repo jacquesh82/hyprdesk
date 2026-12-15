@@ -3,8 +3,8 @@
 //!
 //! Tant qu'un des trois cas n'est pas « comme le système », hyprdesk tient le
 //! capot :
-//! - un inhibiteur logind `handle-lid-switch` (composant de session
-//!   `systemd-inhibit … sleep infinity`) empêche logind d'agir de son côté ;
+//! - un inhibiteur logind `handle-lid-switch` ([`crate::logind::Garde`])
+//!   empêche logind d'agir de son côté ;
 //!   s'il s'arrête avec hyprdesk, logind reprend la main ;
 //! - Hyprland appelle `hyprdesk lid close` / `hyprdesk lid open` sur les
 //!   interrupteurs du capot (`switch:on:Lid Switch`, actifs même verrouillé).
@@ -16,20 +16,16 @@ use std::path::PathBuf;
 
 use hyprpanel_core::ipc;
 
-use crate::config::{ComponentDef, IdleCfg, LidAction};
+use crate::config::{IdleCfg, LidAction};
+use crate::logind::Garde;
 
-/// Nom du composant de session (inhibiteur logind).
-pub const COMPONENT: &str = "lid-inhibit";
+/// L'inhibiteur logind du capot, tenu par le démon.
+static GARDE: Garde = Garde::new("handle-lid-switch", "Capot géré par hyprdesk");
 
-/// Inhibiteur logind, si hyprdesk tient le capot d'un poste qui en a un.
-pub fn component(c: &IdleCfg) -> Option<ComponentDef> {
-    (c.lid_managed() && has_lid()).then(|| ComponentDef {
-        name: COMPONENT.into(),
-        exec: "systemd-inhibit --what=handle-lid-switch --who=hyprdesk \
-               --why='Capot géré par hyprdesk' --mode=block sleep infinity"
-            .into(),
-        restart: true,
-    })
+/// Prend l'inhibiteur logind si hyprdesk tient le capot d'un poste qui en a
+/// un, le lâche sinon. Il tombe avec le démon.
+pub fn tenir(c: &IdleCfg) {
+    GARDE.vouloir(c.lid_managed() && has_lid());
 }
 
 /// Le poste a-t-il un capot (ACPI, ou interrupteur vu par Hyprland) ?
@@ -144,17 +140,7 @@ fn logind_action(s: Situation) -> String {
         Situation::Ac => "HandleLidSwitchExternalPower",
         Situation::Docked => "HandleLidSwitchDocked",
     };
-    crate::bus::propriété::<String>(
-        crate::bus::Bus::Système,
-        crate::bus::Activation::Permise,
-        crate::bus::Cible {
-            nom: "org.freedesktop.login1",
-            chemin: "/org/freedesktop/login1",
-            iface: "org.freedesktop.login1.Manager",
-        },
-        prop,
-    )
-    .unwrap_or_else(|| {
+    crate::logind::réglage(prop).unwrap_or_else(|| {
         if s == Situation::Docked {
             "ignore"
         } else {
@@ -175,14 +161,11 @@ fn lock() {
     let _ = crate::hypr::exec(&crate::companion::command(crate::companion::LOCK, "lock"));
 }
 
-fn systemctl(verb: &str) -> Result<(), String> {
-    let st = std::process::Command::new("systemctl")
-        .arg(verb)
-        .status()
-        .map_err(|e| e.to_string())?;
-    st.success()
-        .then_some(())
-        .ok_or_else(|| crate::tr!("systemctl {v} a échoué", v = verb))
+fn énergie(verb: &str) -> Result<(), String> {
+    crate::logind::Énergie::from_id(verb)
+        .ok_or_else(|| verb.to_string())?
+        .lancer()
+        .map_err(|e| format!("{verb} : {e}"))
 }
 
 /// Ligne `hl.monitor` gardée pour rallumer l'écran du portable à l'ouverture
@@ -272,9 +255,9 @@ pub fn close(c: &IdleCfg) -> Result<String, String> {
                 ));
                 return Err(msg.to_string());
             }
-            systemctl(if verb == "sleep" { "suspend" } else { &verb })?;
+            énergie(&verb)?;
         }
-        "poweroff" | "reboot" | "halt" => systemctl(&verb)?,
+        "poweroff" | "reboot" | "halt" => énergie(&verb)?,
         other => tracing::warn!(
             "{}",
             crate::tr!("capot : action logind « {a} » ignorée", a = other)

@@ -76,6 +76,7 @@ pub mod launch;
 pub mod layout;
 pub mod lid;
 pub mod lock;
+pub mod logind;
 pub mod menage;
 pub use hyprdesk_preview::media_player;
 pub mod media_use;
@@ -357,6 +358,8 @@ Commandes :
                     un changement de volume les rallume (idle_wake_volume)
   colors [list | set <écran> <réglage> <valeur> | reset <écran> | calibration <écran> <fichier>|none | diag | free [--disable]]
                     couleurs de chaque écran (luminosité, contraste, gamma, canaux, calibration)
+  power <suspend|hibernate|reboot|poweroff>
+                    veille, hibernation, redémarrage, extinction (logind ou elogind)
   lid [status | close | open]
                     capot du portable : état et effet de sa fermeture (Réglages → Verrouillage → Veille)
   window minimize | maximize | close | hide | snap <left|right|up|down|restore>

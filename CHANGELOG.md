@@ -49,9 +49,17 @@ and this project adheres to
   adds subscribers, channel views, comments, the 50 latest videos and the
   next milestone. Gains are computed from readings kept on the computer
   (MLG-619).
+- **`hyprdesk power <suspend|hibernate|reboot|poweroff>`** — asks logind, or
+  elogind, over D-Bus. The Panorama shortcuts, the Stream Deck keys, the
+  Session widget and the idle settings now use it; commands already saved as
+  `systemctl suspend` keep working (MLG-625).
 
 ### Changed
 
+- **No more `busctl`, `systemd-inhibit` or `systemctl suspend`** — hyprdesk
+  talks to D-Bus and logind itself, a first step towards running without
+  systemd. The lid and video inhibitors are taken again when logind restarts
+  (MLG-624, MLG-625).
 - **Settings: everyday settings first in Bar, Launcher, Theme and Backup** —
   fine-tuning (bar shape, margins, layer and colours, launcher dimensions,
   per-surface material and opacity, backup exclusions and retention) now

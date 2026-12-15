@@ -2347,7 +2347,7 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
-        c @ ("autostart" | "lid" | "window" | "hyprland-check" | "hyprland-fix"
+        c @ ("autostart" | "lid" | "power" | "window" | "hyprland-check" | "hyprland-fix"
         | "hyprland-adopt" | "window-places" | "icons" | "app-theme" | "colors" | "launch"
         | "ai-ask") => match cli_tools::run(c, &config_path, &args[1..]) {
             Some(Ok(out)) => {

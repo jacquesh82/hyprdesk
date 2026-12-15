@@ -2761,6 +2761,8 @@
 "{C} : « {key} » inconnu (brightness, contrast, gamma, red, green, blue, gamma_red, gamma_green, gamma_blue, calibration)" = "{C}: unknown “{key}” (brightness, contrast, gamma, red, green, blue, gamma_red, gamma_green, gamma_blue, calibration)"
 "colors calibration <écran> <fichier .icc|.icm|.cal> | none" = "colors calibration <screen> <.icc|.icm|.cal file> | none"
 "  colors [list | set <écran> <réglage> <valeur> | reset <écran> | calibration <écran> <fichier>|none | diag | free [--disable]]" = "  colors [list | set <screen> <setting> <value> | reset <screen> | calibration <screen> <file>|none | diag | free [--disable]]"
+"  power <suspend|hibernate|reboot|poweroff>" = "  power <suspend|hibernate|reboot|poweroff>"
+"                    veille, hibernation, redémarrage, extinction (logind ou elogind)" = "                    suspend, hibernate, restart, shut down (logind or elogind)"
 "  lid [status | close | open]" = "  lid [status | close | open]"
 "                    capot du portable : état et effet de sa fermeture (Réglages → Verrouillage → Veille)" = "                    laptop lid: state and what closing it does (Settings → Lock → Sleep)"
 "hyprdesk ne peut pas régler les couleurs de l'écran {m} : {e}. Lance « hyprdesk colors diag », trouve pourquoi Hyprland refuse sa table gamma (programme qui la tient, profil ICC, pilote sans table) et propose une solution." = "hyprdesk cannot adjust the colours of screen {m}: {e}. Run “hyprdesk colors diag”, find out why Hyprland refuses its gamma table (a program holding it, an ICC profile, a driver without a table) and suggest a fix."
@@ -2852,7 +2854,6 @@
 "system | suspend | hibernate | lock | screen-off | nothing — capot refermé, sur batterie" = "system | suspend | hibernate | lock | screen-off | nothing — lid closed, on battery"
 "system | suspend | hibernate | lock | screen-off | nothing — capot refermé, sur secteur" = "system | suspend | hibernate | lock | screen-off | nothing — lid closed, on AC power"
 "system | suspend | hibernate | lock | screen-off | nothing — capot refermé avec un écran externe" = "system | suspend | hibernate | lock | screen-off | nothing — lid closed with an external screen"
-"systemctl {v} a échoué" = "systemctl {v} failed"
 "capot fermé ({s}) : {v}" = "lid closed ({s}): {v}"
 "capot : action logind « {a} » ignorée" = "lid: logind action “{a}” ignored"
 "raccourcis du capot : {e}" = "lid bindings: {e}"
@@ -4875,7 +4876,6 @@
 "remis comme avant" = "put back as before"
 "Thème GTK de base recoloré aux couleurs du pack (hyprdesk-<pack>, suivi à chaud par les applications ouvertes, Brave et Firefox compris), couleurs nommées gtk-3.0 et gtk-4.0 et schéma clair/sombre." = "Base GTK theme recoloured to the pack's colours (hyprdesk-<pack>, followed live by open applications, Brave and Firefox included), gtk-3.0 and gtk-4.0 named colours and light/dark scheme."
 "GTK : thème de base recoloré et sélectionné, couleurs nommées posées ; schéma clair/sombre réglé." = "GTK: base theme recoloured and selected, named colours set; light/dark scheme set."
-"veille retenue pour la vidéo : {e}" = "keeping the screen awake for the video: {e}"
 
 # Modules du thème : carte iced (MLG-252).
 "Applications iced" = "iced applications"
@@ -5149,7 +5149,6 @@
 "Mise en veille…" = "Sleep…"
 "Redémarrer l'ordinateur maintenant ?" = "Restart the computer now?"
 "Éteindre l'ordinateur maintenant ?" = "Shut down the computer now?"
-"shell : systemctl {verb} : {e}" = "shell: systemctl {verb}: {e}"
 "1 heure" = "1 hour"
 "Jusqu'à ce soir" = "Until this evening"
 "Jusqu'à désactivation" = "Until turned off"

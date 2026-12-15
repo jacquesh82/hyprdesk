@@ -4,7 +4,7 @@
 //! déjà : `idle-inhibit-unstable-v1` pour mpv (le compositeur ne déclare
 //! jamais l'inactivité), `org.freedesktop.ScreenSaver` pour Chromium, Firefox
 //! et VLC (hypridle porte ce nom de bus et honore les inhibiteurs), portail
-//! Inhibit servi par hyprdesk-portal (`systemd-inhibit`, tenu par hypridle
+//! Inhibit servi par hyprdesk-portal (inhibiteur logind, tenu par hypridle
 //! d'après les inhibiteurs logind). Restent les lecteurs qui ne demandent
 //! rien — un front-end qui omet l'inhibition, un navigateur qui la lâche :
 //! pour eux, la veille attendait pendant le film.

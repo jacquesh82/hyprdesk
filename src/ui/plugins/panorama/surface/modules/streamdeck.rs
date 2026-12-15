@@ -714,7 +714,7 @@ mod tests {
         let mut keys = Vec::new();
         streamdeck::put(&mut keys, 0, key("hyprdesk lock"));
         streamdeck::put(&mut keys, 1, key("hyprdesk media play-pause"));
-        streamdeck::put(&mut keys, 2, key("systemctl poweroff"));
+        streamdeck::put(&mut keys, 2, key("hyprdesk power poweroff"));
         streamdeck::put(&mut keys, 17, key("hyprdesk files"));
         std::sync::Arc::make_mut(&mut app.cfg)
             .general

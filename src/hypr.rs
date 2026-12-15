@@ -2646,6 +2646,8 @@ pub fn restore_leftover_stash() {
 /// Commande lancée avec les variables du thème (`HYPRDESK_*`, MLG-235) :
 /// l'application est un enfant de Hyprland, pas du démon.
 fn themed(cmd: &str) -> String {
+    // Un geste d'énergie d'avant (`systemctl suspend`) marche sans systemd.
+    let cmd = crate::logind::commande_portable(cmd);
     format!("{}{cmd}", crate::theme_engine::env::launch_prefix())
 }
 

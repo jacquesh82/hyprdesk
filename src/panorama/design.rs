@@ -104,7 +104,7 @@ pub fn profile_label(id: &str) -> (&'static str, &'static str) {
 /// Commandes lourdes du profil Système : un premier appui arme, le second
 /// lance (le Panorama est tactile, un frôlement ne doit pas éteindre).
 pub fn needs_confirm(command: &str) -> bool {
-    matches!(command.trim(), "systemctl poweroff" | "systemctl reboot")
+    crate::logind::geste_de(command).is_some_and(|e| e.ferme_la_session())
 }
 
 /// Colonne des touches, commune à tous les profils (même place, même taille
@@ -265,15 +265,23 @@ pub fn profile_shortcuts(id: &str) -> Option<Vec<Shortcut>> {
             (
                 "Mettre en veille",
                 "weather-clear-night-symbolic",
-                "systemctl suspend",
+                "hyprdesk power suspend",
             ),
             (
                 "Mettre à jour",
                 "software-update-available-symbolic",
                 "hyprdesk updates --upgrade",
             ),
-            ("Redémarrer", "system-reboot-symbolic", "systemctl reboot"),
-            ("Éteindre", "system-shutdown-symbolic", "systemctl poweroff"),
+            (
+                "Redémarrer",
+                "system-reboot-symbolic",
+                "hyprdesk power reboot",
+            ),
+            (
+                "Éteindre",
+                "system-shutdown-symbolic",
+                "hyprdesk power poweroff",
+            ),
         ],
         _ => return None,
     };
@@ -1153,7 +1161,9 @@ mod tests {
         assert_eq!(t.len(), 2);
         assert_eq!(t[1].widget, "modules");
         assert!((t[1].x + t[1].w - 1.0).abs() < 1e-4);
-        assert!(needs_confirm("systemctl poweroff") && !needs_confirm("hyprdesk lock"));
+        assert!(needs_confirm("hyprdesk power poweroff") && !needs_confirm("hyprdesk lock"));
+        // Réglage enregistré avant MLG-625.
+        assert!(needs_confirm("systemctl reboot") && !needs_confirm("systemctl suspend"));
         d.set("shortcut_profile", "system").unwrap();
         // Un préréglage garde le profil choisi.
         d.apply_preset("forest").unwrap();

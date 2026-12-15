@@ -21,6 +21,8 @@ cargo build --locked --workspace
 bash scripts/verifier-composants.sh target/debug
 if command -v dbus-run-session >/dev/null && [[ "${HYPRDESK_SKIP_DBUS:-0}" != "1" ]]; then
     dbus-run-session -- cargo test --locked bus::tests::appels_sur_le_bus -- --ignored --test-threads=1
+    # Le bus « système » de cet essai est le bus privé : jamais le vrai logind.
+    dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec cargo test --locked logind::tests::logind_factice_sur_le_bus -- --ignored --test-threads=1'
     dbus-run-session -- cargo test --locked tray::tests::native_watcher_lifecycle -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked notifications::tests::serveur_sur_le_bus -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked a11y::bus::tests::pont_sur_le_bus -- --ignored --test-threads=1

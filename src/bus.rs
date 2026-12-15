@@ -42,7 +42,7 @@ pub struct Cible<'a> {
     pub iface: &'a str,
 }
 
-/// Mène `f` à son terme dans un fil à part, [`DÉLAI`] au plus par appel.
+/// Mène `f` à son terme dans un fil à part.
 fn mener<T: Send>(f: impl Future<Output = Result<T, String>> + Send) -> Result<T, String> {
     std::thread::scope(|s| {
         s.spawn(|| {
@@ -57,15 +57,17 @@ fn mener<T: Send>(f: impl Future<Output = Result<T, String>> + Send) -> Result<T
     })
 }
 
-async fn borné<T>(f: impl Future<Output = zbus::Result<T>>) -> Result<T, String> {
-    match tokio::time::timeout(DÉLAI, f).await {
+async fn borné<T>(
+    délai: Duration, f: impl Future<Output = zbus::Result<T>>
+) -> Result<T, String> {
+    match tokio::time::timeout(délai, f).await {
         Ok(r) => r.map_err(|e| e.to_string()),
-        Err(_) => Err(format!("bus : sans réponse après {} s", DÉLAI.as_secs())),
+        Err(_) => Err(format!("bus : sans réponse après {} s", délai.as_secs())),
     }
 }
 
 async fn connexion(bus: Bus) -> Result<zbus::Connection, String> {
-    borné(async {
+    borné(DÉLAI, async {
         match bus {
             Bus::Session => zbus::Connection::session().await,
             Bus::Système => zbus::Connection::system().await,
@@ -75,6 +77,7 @@ async fn connexion(bus: Bus) -> Result<zbus::Connection, String> {
 }
 
 async fn appel<B, R>(
+    délai: Duration,
     conn: &zbus::Connection,
     activation: Activation,
     cible: Cible<'_>,
@@ -85,7 +88,7 @@ where
     B: serde::Serialize + DynamicType,
     R: for<'d> DynamicDeserialize<'d>,
 {
-    borné(async {
+    borné(délai, async {
         let p = zbus::proxy::Builder::<zbus::Proxy<'_>>::new(conn)
             .destination(cible.nom)?
             .path(cible.chemin)?
@@ -116,9 +119,26 @@ where
     B: serde::Serialize + DynamicType + Sync,
     R: for<'d> DynamicDeserialize<'d> + Send,
 {
+    appeler_sous(DÉLAI, bus, activation, cible, méthode, corps)
+}
+
+/// [`appeler`], réponse attendue `délai` au plus : pour un geste qui peut
+/// demander un mot de passe.
+pub fn appeler_sous<B, R>(
+    délai: Duration,
+    bus: Bus,
+    activation: Activation,
+    cible: Cible<'_>,
+    méthode: &str,
+    corps: &B,
+) -> Result<R, String>
+where
+    B: serde::Serialize + DynamicType + Sync,
+    R: for<'d> DynamicDeserialize<'d> + Send,
+{
     mener(async move {
         let conn = connexion(bus).await?;
-        appel(&conn, activation, cible, méthode, corps).await
+        appel(délai, &conn, activation, cible, méthode, corps).await
     })
 }
 
@@ -281,6 +301,7 @@ async fn introspecter_par(
     chemin: &str,
 ) -> Result<Introspection, String> {
     let xml: String = appel(
+        DÉLAI,
         conn,
         activation,
         Cible {

@@ -1721,17 +1721,15 @@ impl App {
             {
                 defs.push(d);
             }
-            // Capot tenu par hyprdesk : inhibiteur logind (`crate::lid`).
-            if let Some(d) = crate::lid::component(&n.idle)
-                && !defs.iter().any(|c| c.name == d.name)
-            {
-                defs.push(d);
-            }
+            // Capot tenu par hyprdesk : inhibiteur logind et raccourcis.
             let idle = n.idle.clone();
             tasks.push(Task::perform(
                 async move {
-                    let _ =
-                        tokio::task::spawn_blocking(move || crate::lid::install_binds(&idle)).await;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::lid::tenir(&idle);
+                        crate::lid::install_binds(&idle)
+                    })
+                    .await;
                 },
                 |_| Msg::Noop,
             ));
