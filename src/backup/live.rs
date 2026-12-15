@@ -11,7 +11,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::bus;
 use crate::i18n::tr;
+
+/// Le nom du Secret Service sur le bus de session.
+const SECRETS: &str = "org.freedesktop.secrets";
 
 use super::{
     PHASE_CHECK, PHASE_FORGET, RESULT_INTERRUPTED, RESULT_OK, RESULT_PARTIAL, Record, Running,
@@ -146,24 +150,10 @@ pub enum Keyring {
     Unreadable(String),
 }
 
-/// Réponse de `busctl … SearchItems` : `aoao 1 "/org/…/1" 0` donne
-/// (déverrouillés, verrouillés).
-pub fn parse_search_items(out: &str) -> Option<(usize, usize)> {
-    let mut it = out.split_whitespace();
-    if it.next()? != "aoao" {
-        return None;
-    }
-    let unlocked: usize = it.next()?.parse().ok()?;
-    for _ in 0..unlocked {
-        it.next()?;
-    }
-    let locked: usize = it.next()?.parse().ok()?;
-    Some((unlocked, locked))
-}
-
 /// Cause d'un `secret-tool lookup` sans réponse, d'après son message
-/// d'erreur et la recherche des entrées sur le bus (`None` : busctl absent).
-pub fn classify(stderr: &str, search: Option<Result<(usize, usize), String>>) -> Keyring {
+/// d'erreur et la recherche des entrées sur le bus : (déverrouillées,
+/// verrouillées).
+pub fn classify(stderr: &str, search: Result<(usize, usize), String>) -> Keyring {
     let first = stderr
         .lines()
         .map(str::trim)
@@ -173,37 +163,35 @@ pub fn classify(stderr: &str, search: Option<Result<(usize, usize), String>>) ->
         .trim()
         .to_string();
     match search {
-        Some(Ok((0, 0))) => Keyring::Missing,
-        Some(Ok((0, _))) => Keyring::Locked,
-        Some(Ok(_)) => Keyring::Unreadable(first),
-        Some(Err(e)) => Keyring::Unreachable(e),
-        None if first.is_empty() => Keyring::Missing,
-        None => Keyring::Unreachable(first),
+        Ok((0, 0)) => Keyring::Missing,
+        Ok((0, _)) => Keyring::Locked,
+        Ok(_) => Keyring::Unreadable(first),
+        Err(e) => Keyring::Unreachable(e),
     }
 }
 
-fn search_items(attrs: &[String]) -> Option<Result<(usize, usize), String>> {
-    let out = Command::new("busctl")
-        .args([
-            "--user",
-            "call",
-            "org.freedesktop.secrets",
-            "/org/freedesktop/secrets",
-            "org.freedesktop.Secret.Service",
-            "SearchItems",
-            "a{ss}",
-            "2",
-        ])
-        .args(attrs)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
-    Some(if out.status.success() {
-        parse_search_items(&text(&out.stdout)).ok_or_else(|| text(&out.stdout))
-    } else {
-        Err(text(&out.stderr))
-    })
+/// Entrées du trousseau qui portent ces attributs (`clé valeur clé valeur…`,
+/// comme pour `secret-tool`) : combien de déverrouillées, de verrouillées.
+fn search_items(attrs: &[String]) -> Result<(usize, usize), String> {
+    use zbus::zvariant::OwnedObjectPath;
+    let attrs: std::collections::HashMap<&str, &str> = attrs
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[clé, valeur]| (clé.as_str(), valeur.as_str()))
+        .collect();
+    let (libres, verrouillées): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = bus::appeler(
+        bus::Bus::Session,
+        bus::Activation::Permise,
+        bus::Cible {
+            nom: SECRETS,
+            chemin: "/org/freedesktop/secrets",
+            iface: "org.freedesktop.Secret.Service",
+        },
+        "SearchItems",
+        &(attrs,),
+    )?;
+    Ok((libres.len(), verrouillées.len()))
 }
 
 /// Le mot de passe du dépôt est-il lisible, et sinon pourquoi ? Le secret
@@ -229,22 +217,7 @@ pub fn keyring(repo: &str) -> Keyring {
 
 /// Programme qui tient le Secret Service (`mymfa`, `gnome-keyring-d`…).
 pub fn keyring_owner() -> Option<String> {
-    let out = Command::new("busctl")
-        .args(["--user", "status", "org.freedesktop.secrets"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    parse_comm(&String::from_utf8_lossy(&out.stdout))
-}
-
-/// `Comm=` de `busctl status`.
-pub fn parse_comm(status: &str) -> Option<String> {
-    status
-        .lines()
-        .find_map(|l| l.strip_prefix("Comm="))
-        .map(|c| c.trim().to_string())
-        .filter(|c| !c.is_empty())
+    bus::teneur(SECRETS).map(|(_, nom)| nom)
 }
 
 impl Keyring {
@@ -1029,43 +1002,19 @@ pub fn status_lines(o: &super::Options) -> Vec<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn recherche_du_trousseau_sur_le_bus() {
-        assert_eq!(
-            parse_search_items(r#"aoao 1 "/org/freedesktop/secrets/collection/login/fe24" 0"#),
-            Some((1, 0))
-        );
-        assert_eq!(parse_search_items("aoao 0 0"), Some((0, 0)));
-        assert_eq!(parse_search_items(r#"aoao 0 2 "/a" "/b""#), Some((0, 2)));
-        assert_eq!(parse_search_items("Call failed: x"), None);
-        assert_eq!(parse_search_items(""), None);
-    }
-
     /// MLG-460 : le trousseau dit la vraie cause d'un mot de passe illisible,
     /// au lieu de « absent » pour tout.
     #[test]
     fn cause_d_un_mot_de_passe_illisible() {
-        assert_eq!(classify("", Some(Ok((0, 0)))), Keyring::Missing);
-        assert_eq!(classify("", Some(Ok((0, 1)))), Keyring::Locked);
+        assert_eq!(classify("", Ok((0, 0))), Keyring::Missing);
+        assert_eq!(classify("", Ok((0, 1))), Keyring::Locked);
         assert_eq!(
-            classify("secret-tool: Prompt dismissed\n", Some(Ok((1, 0)))),
+            classify("secret-tool: Prompt dismissed\n", Ok((1, 0))),
             Keyring::Unreadable("Prompt dismissed".into())
         );
         assert_eq!(
-            classify(
-                "",
-                Some(Err("Call failed: The name is not activatable".into()))
-            ),
+            classify("", Err("Call failed: The name is not activatable".into())),
             Keyring::Unreachable("Call failed: The name is not activatable".into())
-        );
-        // busctl absent : d'après le message de secret-tool seul.
-        assert_eq!(classify("", None), Keyring::Missing);
-        assert_eq!(
-            classify(
-                "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY",
-                None
-            ),
-            Keyring::Unreachable("Cannot autolaunch D-Bus without X11 $DISPLAY".into())
         );
         let repo = "/run/media/u/T7/hyprdesk-sauvegarde";
         assert_eq!(Keyring::Present.problem(repo, None), None);
@@ -1082,11 +1031,6 @@ mod tests {
         assert!(u.contains("nope"), "{u}");
         assert!(Keyring::Missing.missing());
         assert!(!Keyring::Locked.missing());
-        assert_eq!(
-            parse_comm("PID=1112\nComm=mymfa\nCommandLine=x\n").as_deref(),
-            Some("mymfa")
-        );
-        assert_eq!(parse_comm("PID=1\n"), None);
     }
 
     /// MLG-460 : la liste effective dit d'où vient chaque dossier, et ce

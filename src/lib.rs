@@ -16,6 +16,7 @@ pub mod backup;
 pub mod bar_offer;
 pub mod binds_file;
 pub mod brightness;
+pub mod bus;
 pub mod capture;
 pub mod charview;
 pub mod chat;

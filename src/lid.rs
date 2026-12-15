@@ -144,29 +144,24 @@ fn logind_action(s: Situation) -> String {
         Situation::Ac => "HandleLidSwitchExternalPower",
         Situation::Docked => "HandleLidSwitchDocked",
     };
-    std::process::Command::new("busctl")
-        .args([
-            "get-property",
-            "org.freedesktop.login1",
-            "/org/freedesktop/login1",
-            "org.freedesktop.login1.Manager",
-            prop,
-        ])
-        .output()
-        .ok()
-        .and_then(|o| {
-            // Sortie : s "suspend"
-            let s = String::from_utf8_lossy(&o.stdout).to_string();
-            s.split('"').nth(1).map(str::to_string)
-        })
-        .unwrap_or_else(|| {
-            if s == Situation::Docked {
-                "ignore"
-            } else {
-                "suspend"
-            }
-            .into()
-        })
+    crate::bus::propriété::<String>(
+        crate::bus::Bus::Système,
+        crate::bus::Activation::Permise,
+        crate::bus::Cible {
+            nom: "org.freedesktop.login1",
+            chemin: "/org/freedesktop/login1",
+            iface: "org.freedesktop.login1.Manager",
+        },
+        prop,
+    )
+    .unwrap_or_else(|| {
+        if s == Situation::Docked {
+            "ignore"
+        } else {
+            "suspend"
+        }
+        .into()
+    })
 }
 
 fn exe() -> String {

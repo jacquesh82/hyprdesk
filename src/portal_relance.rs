@@ -20,6 +20,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::bus::{self, Activation, Bus};
 use crate::portal_socle::{VERSIONS, version_de};
 
 /// Le nom du frontend sur le bus de session.
@@ -35,8 +36,8 @@ pub const UNITÉ_FRONTEND: &str = "xdg-desktop-portal.service";
 /// `request/<envoyeur>/<jeton>`).
 const PRÉFIXE_DEMANDE: &str = "/org/freedesktop/portal/desktop/request/";
 
-/// Nombre de demandes en cours dans une liste d'objets (sortie de
-/// `busctl tree --list <nom>`) : les objets `request/<envoyeur>/<jeton>`.
+/// Nombre de demandes en cours dans une liste d'objets
+/// ([`crate::bus::arbre`]) : les objets `request/<envoyeur>/<jeton>`.
 /// Les sessions ne comptent pas : elles durent autant que l'application qui
 /// les tient, et une relance les ferme sans rien perdre d'une demande.
 pub fn demandes(liste: &str) -> usize {
@@ -253,55 +254,25 @@ pub fn lignes(socle: bool, vues: &[Vue]) -> Vec<(bool, String)> {
 
 // --- Relevé de la session ------------------------------------------------------
 
-/// `busctl --user` sans démarrer personne (`--auto-start=no`) : la sortie,
-/// ou `None` en échec.
-pub(crate) fn busctl(args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("busctl")
-        .args(["--user", "--timeout=3", "--auto-start=no"])
-        .args(args)
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-/// Une propriété `u` d'un objet du portail.
+/// Une propriété `u` d'un objet du portail, sans démarrer personne.
 fn propriété(dest: &str, iface: &str, nom: &str) -> Option<u32> {
-    busctl(&["get-property", dest, CHEMIN, iface, nom])
-        .as_deref()
-        .and_then(crate::filedialog::parse_version)
-}
-
-/// Le nom `nom` a-t-il un propriétaire sur le bus ? (`NameHasOwner` : sans
-/// activation.)
-fn a_un_propriétaire(nom: &str) -> bool {
-    busctl(&[
-        "call",
-        "org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus",
-        "NameHasOwner",
-        "s",
+    bus::propriété(
+        Bus::Session,
+        Activation::Jamais,
+        bus::Cible {
+            nom: dest,
+            chemin: CHEMIN,
+            iface,
+        },
         nom,
-    ])
-    .is_some_and(|s| s.trim() == "b true")
-}
-
-/// Les objets d'un nom tenu (`busctl tree --list`). `busctl tree` active un
-/// service qui ne tourne pas, même avec `--auto-start=no` (mesuré, MLG-428) :
-/// un nom sans propriétaire n'est donc pas interrogé.
-fn objets(nom: &str) -> Option<String> {
-    a_un_propriétaire(nom)
-        .then(|| busctl(&["tree", "--list", nom]))
-        .flatten()
+    )
 }
 
 /// Les demandes en cours au frontend et au socle.
 pub fn demandes_en_cours() -> usize {
     [FRONTEND, crate::portal_socle::BUS_NAME]
         .iter()
-        .filter_map(|n| objets(n))
+        .filter_map(|n| bus::arbre(n))
         .map(|l| demandes(&l))
         .sum()
 }
@@ -315,7 +286,7 @@ pub fn relevé() -> Vec<Vue> {
         .filter(|i| *i != crate::portal_socle::SESSION)
         .collect();
     let qui = crate::fdo_services::qui_répond(&ifaces);
-    let tourne = busctl(&["status", FRONTEND]).is_some();
+    let tourne = bus::a_un_propriétaire(FRONTEND);
     ifaces
         .iter()
         .zip(qui)
@@ -350,19 +321,6 @@ pub fn rapport() -> String {
 
 // --- Relance -------------------------------------------------------------------
 
-/// PID principal d'une unité systemd utilisateur.
-fn pid_de(unité: &str) -> Option<u32> {
-    let out = std::process::Command::new("systemctl")
-        .args(["--user", "show", "-p", "MainPID", "--value", unité])
-        .output()
-        .ok()?;
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse()
-        .ok()
-        .filter(|p| *p > 0)
-}
-
 /// (périphérique, inode) d'un fichier.
 fn inode(p: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
@@ -371,7 +329,7 @@ fn inode(p: &Path) -> Option<(u64, u64)> {
 
 /// Le socle en cours tourne-t-il un programme remplacé depuis ?
 pub fn socle_périmé() -> bool {
-    let Some(pid) = pid_de(UNITÉ_SOCLE) else {
+    let Some(pid) = bus::pid_du_nom(crate::portal_socle::BUS_NAME) else {
         return false;
     };
     let exe = PathBuf::from(format!("/proc/{pid}/exe"));
@@ -497,8 +455,7 @@ const NŒUD_XDPH: &str = "xdg-desktop-portal-hyprland";
 /// Préfixe des objets `Session` (`session/<envoyeur>/<jeton>`).
 const PRÉFIXE_SESSION: &str = "/org/freedesktop/portal/desktop/session/";
 
-/// Sessions ouvertes chez une implémentation (sortie de `busctl tree
-/// --list`) : chez xdph, un partage d'écran, ou des raccourcis globaux
+/// Sessions ouvertes chez une implémentation ([`crate::bus::arbre`]) : chez xdph, un partage d'écran, ou des raccourcis globaux
 /// qu'une application tient. Une relance les fermerait.
 pub fn sessions(liste: &str) -> usize {
     chemins_de_session(liste).len()
@@ -522,27 +479,24 @@ pub fn chemins_de_session(liste: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Une session du socle (sortie de `busctl introspect` de son chemin) est-
-/// elle celle de raccourcis globaux ? Le socle publie aussi les sessions de
+/// Une session du socle (`interfaces` : celles de son chemin) est-elle
+/// celle de raccourcis globaux ? Le socle publie aussi les sessions de
 /// l'écoute de fin de session (Inhibit, qui porte cette interface à son
 /// chemin) : celles-là ne retiennent pas la relance. Introspection
 /// illisible : comptée, par prudence.
-pub fn session_de_raccourcis(introspection: Option<&str>) -> bool {
-    introspection.is_none_or(|t| {
-        !t.lines()
-            .any(|l| l.split_whitespace().next() == Some(crate::portal_socle::INHIBIT))
-    })
+pub fn session_de_raccourcis(interfaces: Option<&[String]>) -> bool {
+    interfaces.is_none_or(|v| !v.iter().any(|i| i == crate::portal_socle::INHIBIT))
 }
 
 /// Sessions de raccourcis globaux tenues par le socle `nom` (MLG-431). Sans
 /// propriétaire : aucune, et personne n'est activé.
 pub fn sessions_de_raccourcis(nom: &str) -> usize {
-    let Some(liste) = objets(nom) else {
+    let Some(liste) = bus::arbre(nom) else {
         return 0;
     };
     chemins_de_session(&liste)
         .into_iter()
-        .filter(|c| session_de_raccourcis(busctl(&["introspect", nom, c]).as_deref()))
+        .filter(|c| session_de_raccourcis(bus::interfaces(Activation::Jamais, nom, c).as_deref()))
         .count()
 }
 
@@ -571,7 +525,7 @@ pub fn xdph_tient_quelque_chose() -> bool {
 /// L'implémentation `nom` tient-elle une demande ou une session ? Sans
 /// propriétaire : rien, et personne n'est activé.
 pub fn tient_quelque_chose(nom: &str) -> bool {
-    objets(nom).is_some_and(|l| demandes(&l) + sessions(&l) > 0)
+    bus::arbre(nom).is_some_and(|l| demandes(&l) + sessions(&l) > 0)
 }
 
 /// Un flux de xdph est-il publié dans PipeWire ?
@@ -587,20 +541,7 @@ fn flux_en_cours() -> bool {
 
 /// Démarrage de xdph en cours (secondes depuis l'époque), s'il tourne.
 pub fn xdph_démarré() -> Option<u64> {
-    pid_de(UNITÉ_XDPH)?;
-    let out = std::process::Command::new("systemctl")
-        .args([
-            "--user",
-            "show",
-            "-p",
-            "ExecMainStartTimestamp",
-            "--timestamp=unix",
-            "--value",
-            UNITÉ_XDPH,
-        ])
-        .output()
-        .ok()?;
-    crate::portal_screencast::horodatage_systemd(&String::from_utf8_lossy(&out.stdout))
+    crate::procfs::démarré_à(bus::pid_du_nom(XDPH)?)
 }
 
 fn écrit_à(p: &Path) -> Option<u64> {
@@ -1104,13 +1045,13 @@ mod tests {
         );
         // Une session du socle : raccourcis globaux, sauf l'écoute de fin de
         // session (Inhibit à son chemin) ; illisible, comptée.
-        let gs = "NAME TYPE SIGNATURE RESULT/VALUE FLAGS\n\
-org.freedesktop.DBus.Introspectable interface - - -\n\
-org.freedesktop.impl.portal.Session interface - - -\n\
-.Close method - - -\n";
-        assert!(session_de_raccourcis(Some(gs)));
-        let monitor = format!("{gs}org.freedesktop.impl.portal.Inhibit interface - - -\n");
-        assert!(!session_de_raccourcis(Some(&monitor)));
+        let mut ifaces = vec![
+            "org.freedesktop.DBus.Introspectable".to_string(),
+            "org.freedesktop.impl.portal.Session".to_string(),
+        ];
+        assert!(session_de_raccourcis(Some(&ifaces)));
+        ifaces.push(crate::portal_socle::INHIBIT.into());
+        assert!(!session_de_raccourcis(Some(&ifaces)));
         assert!(session_de_raccourcis(None));
         // Relevé de `pw-cli ls Node` : le nœud de xdph compté, les autres non.
         let pw = "\tid 29, type PipeWire:Interface:Node/3\n \t\tnode.name = \"Dummy-Driver\"\n\

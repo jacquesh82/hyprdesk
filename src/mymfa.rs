@@ -559,21 +559,7 @@ pub fn gnome_keyring_in_use() -> bool {
 /// Programme qui tient `org.freedesktop.secrets` : (nom, pid). Le nom de
 /// processus tronqué de gnome-keyring (`gnome-keyring-d`) est rendu entier.
 pub fn secret_service_holder() -> Option<(String, u32)> {
-    let out = std::process::Command::new("busctl")
-        .args(["--user", "status", "org.freedesktop.secrets"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let field = |k: &str| {
-        text.lines()
-            .find_map(|l| l.strip_prefix(k))
-            .map(|v| v.trim().to_string())
-    };
-    let pid = field("PID=")?.parse().ok()?;
-    let comm = field("Comm=")?;
+    let (pid, comm) = crate::bus::teneur("org.freedesktop.secrets")?;
     let name = if comm == "gnome-keyring-d" {
         "gnome-keyring-daemon".to_string()
     } else {

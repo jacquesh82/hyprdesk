@@ -332,8 +332,8 @@ pub fn client_de<'a>(f: &Fenêtre, clients: &'a Value) -> Option<&'a Value> {
 }
 
 /// L'application qui demande le partage : xdph ne la nomme pas au
-/// sélecteur. Elle se lit dans l'arbre du frontend (`busctl tree --list
-/// org.freedesktop.portal.Desktop`) : l'expéditeur qui a à la fois une
+/// sélecteur. Elle se lit dans l'arbre du frontend ([`crate::bus::arbre`] de
+/// `org.freedesktop.portal.Desktop`) : l'expéditeur qui a à la fois une
 /// session (`session/<expéditeur>/…`) et une demande en cours
 /// (`request/<expéditeur>/…`, celle de SelectSources). Les noms uniques
 /// trouvés (`:1.42`), dans l'ordre de l'arbre ; plusieurs : on ne sait pas
@@ -623,12 +623,6 @@ pub fn poser(conf: &Path, lanceur: &Path, socle: &Path) -> std::io::Result<Pose>
         pose.conf = true;
     }
     Ok(pose)
-}
-
-/// Un horodatage de `systemctl show --timestamp=unix` (`@1795891588`), en
-/// secondes ; vide ou `n/a` : `None`.
-pub fn horodatage_systemd(s: &str) -> Option<u64> {
-    s.trim().strip_prefix('@')?.parse().ok()
 }
 
 /// xdph doit-il être relancé pour lire `xdph.conf` ? Seulement s'il tourne
@@ -1000,9 +994,6 @@ mod tests {
 
     #[test]
     fn relecture_par_xdph() {
-        assert_eq!(horodatage_systemd("@1795891588\n"), Some(1795891588));
-        assert_eq!(horodatage_systemd(""), None);
-        assert_eq!(horodatage_systemd("n/a"), None);
         // xdph lancé avant l'écriture : à relancer ; après, ou absent, non.
         assert!(à_relire(Some(100), Some(200)));
         assert!(!à_relire(Some(200), Some(200)));
