@@ -1845,6 +1845,12 @@ impl App {
                     return self.update(Message::Pasted(id, Some(quoted_paths(&paths))));
                 }
             }
+            // Un texte lâché se colle, avec les mêmes précautions.
+            Message::Dnd(hyprdesk_dnd::Event::Text { window, at, text }) => {
+                if let Some(id) = self.term_at(window, at) {
+                    return self.update(Message::Pasted(id, Some(text)));
+                }
+            }
             Message::Dnd(_) => {}
             Message::OpenUrl(url) => open_url(&url),
             Message::OpenPath(id, paths) => {
