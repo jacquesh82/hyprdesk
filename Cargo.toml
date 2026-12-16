@@ -66,6 +66,8 @@ members = [
     "crates/hyprdesk-helper",
     "crates/hyprdesk-perfmon",
     "crates/hyprdesk-store",
+    "crates/hyprdesk-calc",
+    "crates/hyprdesk-note",
 ]
 default-members = [
     ".",

@@ -1,0 +1,33 @@
+[package]
+name = "hyprdesk-calc"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+description = "HyprCalc, the calculator of hyprdesk: standard, scientific and graphing, for Linux"
+publish = false
+
+# Crate autonome : ni hyprdesk, ni Lua. La bibliothèque (analyse, calcul,
+# mise en forme, échantillonnage des courbes) n'a aucune dépendance : le
+# lanceur de hyprdesk peut la reprendre sans la fonction « ui ». Le binaire
+# (src/main.rs) demande « ui » (iced, tokio, theme-client).
+[lib]
+name = "hyprdesk_calc"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "hyprdesk-calc"
+path = "src/main.rs"
+required-features = ["ui"]
+
+[features]
+default = ["ui"]
+ui = ["dep:iced", "dep:tokio", "dep:hyprdesk-theme-client", "dep:serde", "dep:serde_json"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
+iced = { version = "0.14", features = ["canvas", "tokio"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "sync"], optional = true }

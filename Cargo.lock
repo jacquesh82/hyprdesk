@@ -1844,6 +1844,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyprdesk-calc"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-theme-client",
+ "iced",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "hyprdesk-dnd"
 version = "0.1.0"
 dependencies = [
@@ -1931,6 +1942,20 @@ dependencies = [
  "tokio",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "hyprdesk-note"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-theme-client",
+ "iced",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "trash",
 ]
 
 [[package]]

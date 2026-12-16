@@ -1,0 +1,552 @@
+//! Vues de HyprNote : la liste des notes, l'éditeur, l'aperçu.
+
+pub mod style;
+
+use std::time::SystemTime;
+
+use hyprdesk_note::depot::{self, Erreur};
+use hyprdesk_note::texte::Prefixe;
+use iced::widget::text_editor::{self, Action, Binding, Edit};
+use iced::widget::{
+    Space, button, column, container, markdown, opaque, responsive, row, rule, scrollable, stack,
+    text, text_input,
+};
+use iced::{Alignment, Element, Fill, Font, Length, Padding, font, keyboard};
+
+use crate::app::{App, CHAMP_NOTE, CHAMP_NOTES, Conflit, EDITEUR, Message, Reponse, Suite};
+use crate::coloration::{self, Coloration, Reglages};
+use crate::config::Affichage;
+use crate::langue::{fr, t, tf};
+use style::Design;
+
+const MINDLOG: Font = Font::with_name("Mindlog");
+
+pub fn vue(app: &App) -> Element<'_, Message> {
+    let fond = app.design.fond;
+    let corps = responsive(|taille| {
+        let note = note(app, taille.width);
+        if app.config.volet {
+            let l = if taille.width < 720.0 { 190.0 } else { 250.0 };
+            row![volet(app, l), note].spacing(12).into()
+        } else {
+            note
+        }
+    });
+    let page = container(corps)
+        .padding(12)
+        .width(Fill)
+        .height(Fill)
+        .style(move |_| container::Style {
+            background: Some(fond.into()),
+            ..Default::default()
+        });
+    match &app.dialogue {
+        Some(_) => stack![page, opaque(dialogue(app))].into(),
+        None => page.into(),
+    }
+}
+
+fn petit<'a>(
+    d: &Design,
+    nom: impl text::IntoFragment<'a>,
+    choisi: bool,
+    m: Option<Message>,
+) -> Element<'a, Message> {
+    button(text(nom).size(13).wrapping(text::Wrapping::None))
+        .padding([4, 9])
+        .style(d.element(choisi))
+        .on_press_maybe(m)
+        .into()
+}
+
+// ---- Liste ----
+
+fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
+    let d = &app.design;
+    let tete = row![
+        text(t("Notes")).size(15).font(Font {
+            weight: font::Weight::Bold,
+            ..MINDLOG
+        }),
+        Space::new().width(Fill),
+        button(text("+").size(18).line_height(1.0))
+            .padding([3, 10])
+            .style(d.principal())
+            .on_press(Message::Aller(Suite::Nouvelle)),
+    ]
+    .align_y(Alignment::Center);
+    let champ = container(
+        text_input(t("Rechercher dans les notes"), &app.requete)
+            .id(CHAMP_NOTES)
+            .on_input(Message::Requete)
+            .size(14)
+            .padding([6, 8])
+            .style(d.champ()),
+    )
+    .style(d.carte());
+    let maintenant = SystemTime::now();
+    let ligne = |chemin: &std::path::Path, dessous: String| {
+        let choisie = app.note.chemin.as_deref() == Some(chemin);
+        let une = |s: text::Text<'static>| s.wrapping(text::Wrapping::None);
+        button(
+            column![
+                une(text(depot::nom(chemin)).size(14)),
+                une(text(dessous).size(12).color(d.discret)),
+            ]
+            .spacing(1),
+        )
+        .clip(true)
+        .width(Fill)
+        .padding([6, 8])
+        .style(d.element(choisie))
+        .on_press(Message::Aller(Suite::Ouvrir(chemin.to_path_buf())))
+        .into()
+    };
+    let lignes: Vec<Element<'_, Message>> = match &app.trouvees {
+        Some(l) => l
+            .iter()
+            .map(|r| ligne(&r.chemin, r.extrait.clone()))
+            .collect(),
+        None => app
+            .notes
+            .iter()
+            .map(|n| {
+                let quand = il_y_a(n.modifiee, maintenant);
+                let s = if n.dossier.is_empty() {
+                    quand
+                } else {
+                    format!("{} · {quand}", n.dossier)
+                };
+                ligne(&n.chemin, s)
+            })
+            .collect(),
+    };
+    let liste: Element<'_, Message> = if lignes.is_empty() {
+        let s = if app.trouvees.is_some() {
+            t("Aucune note trouvée")
+        } else {
+            t("Aucune note. Écrivez : la note se crée d'elle-même.")
+        };
+        container(text(s).size(13).color(d.discret))
+            .padding(8)
+            .height(Fill)
+            .into()
+    } else {
+        scrollable(column(lignes).spacing(2).padding(Padding::ZERO.right(8)))
+            .height(Fill)
+            .into()
+    };
+    let pied = petit(
+        d,
+        t("Ouvrir le dossier"),
+        false,
+        Some(Message::OuvrirDossier),
+    );
+    container(column![tete, champ, liste, pied].spacing(10))
+        .padding(12)
+        .width(Length::Fixed(largeur))
+        .height(Fill)
+        .style(d.carte())
+        .into()
+}
+
+/// Âge d'une note ; au-delà d'un mois, sa date.
+fn il_y_a(t0: SystemTime, maintenant: SystemTime) -> String {
+    let s = maintenant
+        .duration_since(t0)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    match s {
+        0..60 => t("à l'instant").into(),
+        60..3600 => tf("il y a {} min", &[&(s / 60)]),
+        3600..86_400 => tf("il y a {} h", &[&(s / 3600)]),
+        86_400..2_592_000 => tf("il y a {} j", &[&(s / 86_400)]),
+        _ => {
+            let jours = t0
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() / 86_400);
+            let (a, m, j) = date(jours);
+            format!("{a}-{m:02}-{j:02}")
+        }
+    }
+}
+
+/// Année, mois, jour depuis le nombre de jours écoulés (calendrier
+/// grégorien, algorithme de Howard Hinnant).
+fn date(jours: u64) -> (u64, u64, u64) {
+    let z = jours + 719_468;
+    let ere = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (
+        yoe + ere * 400 + u64::from(m <= 2),
+        m,
+        doy - (153 * mp + 2) / 5 + 1,
+    )
+}
+
+// ---- Note ----
+
+fn note(app: &App, largeur: f32) -> Element<'_, Message> {
+    let d = &app.design;
+    let md = app.note.markdown;
+    let affichage = if md {
+        app.config.affichage
+    } else {
+        Affichage::Edition
+    };
+    let place = largeur - if app.config.volet { 250.0 } else { 0.0 };
+    let mut col = column![tete(app, place > 560.0)].spacing(8);
+    if affichage != Affichage::Lecture {
+        col = col.push(outils(app));
+    }
+    if let Some(c) = &app.conflit {
+        col = col.push(bandeau(d, c));
+    }
+    if let Some(e) = &app.erreur {
+        col = col.push(text(e.as_str()).size(13).color(d.danger));
+    }
+    if app.recherche.is_some() {
+        col = col.push(barre_recherche(app));
+    }
+    let corps: Element<'_, Message> = match affichage {
+        Affichage::Edition => feuille(d, editeur(app)),
+        Affichage::Lecture => feuille(d, apercu(app)),
+        // Côte à côte si la place le permet, sinon l'un sous l'autre.
+        Affichage::Double if place > 560.0 => {
+            row![feuille(d, editeur(app)), feuille(d, apercu(app))]
+                .spacing(10)
+                .into()
+        }
+        Affichage::Double => column![feuille(d, editeur(app)), feuille(d, apercu(app))]
+            .spacing(10)
+            .into(),
+    };
+    col.push(corps).push(pied(app)).width(Fill).into()
+}
+
+fn feuille<'a>(d: &Design, e: Element<'a, Message>) -> Element<'a, Message> {
+    container(e)
+        .width(Fill)
+        .height(Fill)
+        .style(d.carte())
+        .into()
+}
+
+/// Nom de la note et façon de la voir ; sur deux rangs quand c'est étroit.
+fn tete(app: &App, large: bool) -> Element<'_, Message> {
+    let d = &app.design;
+    let nom = row![
+        petit(d, "☰", app.config.volet, Some(Message::Volet)),
+        text_input(t("Sans titre"), &app.nom)
+            .on_input(Message::Nom)
+            .on_submit(Message::NomValide)
+            .size(18)
+            .padding([4, 6])
+            .style(d.champ()),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    let format = if app.note.markdown { ".md" } else { ".txt" };
+    let mut boutons = row![petit(d, format, false, Some(Message::Format))].spacing(4);
+    if app.note.markdown {
+        for (a, nom) in [
+            (Affichage::Edition, t("Écrire")),
+            (Affichage::Double, t("Les deux")),
+            (Affichage::Lecture, t("Lire")),
+        ] {
+            let choisi = app.config.affichage == a;
+            boutons = boutons.push(petit(d, nom, choisi, Some(Message::Affichage(a))));
+        }
+    }
+    boutons = boutons.push(petit(d, t("Corbeille"), false, Some(Message::Corbeille)));
+    if large {
+        nom.push(boutons).into()
+    } else {
+        column![nom, boutons.wrap()].spacing(6).into()
+    }
+}
+
+fn outils(app: &App) -> Element<'_, Message> {
+    let d = &app.design;
+    let h = &app.historique;
+    let mut r = row![
+        petit(
+            d,
+            t("Annuler"),
+            false,
+            h.peut_annuler().then_some(Message::Annuler)
+        ),
+        petit(
+            d,
+            t("Rétablir"),
+            false,
+            h.peut_retablir().then_some(Message::Retablir)
+        ),
+    ]
+    .spacing(2);
+    if app.note.markdown {
+        for (nom, m) in [
+            (t("Titre"), Message::Prefixer(Prefixe::Titre)),
+            (t("Gras"), Message::Entourer("**")),
+            (t("Italique"), Message::Entourer("*")),
+            (t("Code"), Message::Entourer("`")),
+            (t("Liste"), Message::Prefixer(Prefixe::Liste)),
+            (t("Case"), Message::Prefixer(Prefixe::Case)),
+            (t("Citation"), Message::Prefixer(Prefixe::Citation)),
+            (t("Lien"), Message::InsererLien),
+        ] {
+            r = r.push(petit(d, nom, false, Some(m)));
+        }
+    }
+    r.push(petit(
+        d,
+        t("Chasse fixe"),
+        app.config.chasse_fixe,
+        Some(Message::ChasseFixe),
+    ))
+    .wrap()
+    .into()
+}
+
+fn editeur(app: &App) -> Element<'_, Message> {
+    let reglages = Reglages {
+        markdown: app.note.markdown,
+        motif: app
+            .recherche
+            .as_ref()
+            .map(|r| r.motif.clone())
+            .unwrap_or_default(),
+        courante: app
+            .recherche
+            .as_ref()
+            .and_then(|r| r.trouvees.get(r.i).cloned()),
+    };
+    text_editor::TextEditor::new(&app.contenu)
+        .id(EDITEUR)
+        .placeholder(t("Écrivez ici…"))
+        .on_action(Message::Edition)
+        .key_binding(touche)
+        .font(if app.config.chasse_fixe {
+            Font::MONOSPACE
+        } else {
+            MINDLOG
+        })
+        .size(app.config.taille)
+        .line_height(1.5)
+        .padding([12, 16])
+        .height(Fill)
+        .style(app.design.editeur())
+        .highlight_with::<Coloration>(reglages, coloration::format)
+        .into()
+}
+
+/// Raccourcis propres à l'éditeur ; le reste garde son sens habituel.
+fn touche(k: text_editor::KeyPress) -> Option<Binding<Message>> {
+    use keyboard::key::Named;
+    if !matches!(k.status, text_editor::Status::Focused { .. }) {
+        return None;
+    }
+    let m = k.modifiers;
+    if m.control() && !m.alt() {
+        let message = match (k.key.to_latin(k.physical_key), m.shift()) {
+            (Some('z'), false) => Some(Message::Annuler),
+            (Some('z'), true) | (Some('y'), false) => Some(Message::Retablir),
+            (Some('b'), false) => Some(Message::Entourer("**")),
+            (Some('i'), false) => Some(Message::Entourer("*")),
+            (Some('e'), false) => Some(Message::Entourer("`")),
+            (Some('k'), false) => Some(Message::InsererLien),
+            _ => None,
+        };
+        if let Some(m) = message {
+            return Some(Binding::Custom(m));
+        }
+    }
+    let edition = |e| Some(Binding::Custom(Message::Edition(Action::Edit(e))));
+    match &k.key {
+        keyboard::Key::Named(Named::Tab) if m.shift() => edition(Edit::Unindent),
+        keyboard::Key::Named(Named::Tab) if m.is_empty() => edition(Edit::Indent),
+        keyboard::Key::Named(Named::Enter) if m.is_empty() => {
+            Some(Binding::Custom(Message::Entree))
+        }
+        // Échap ferme la recherche, sans faire perdre le clavier.
+        keyboard::Key::Named(Named::Escape) => None,
+        _ => Binding::from_key_press(k),
+    }
+}
+
+fn apercu(app: &App) -> Element<'_, Message> {
+    let theme = app.design.theme();
+    let mut style = markdown::Style::from_palette(theme.palette());
+    style.font = MINDLOG;
+    style.inline_code_color = app.design.succes;
+    style.code_block_font = Font::MONOSPACE;
+    let mut reglages = markdown::Settings::with_text_size(app.config.taille, style);
+    reglages.code_size = (app.config.taille * 0.9).into();
+    scrollable(
+        container(markdown::view(app.apercu.items(), reglages).map(Message::Lien))
+            .padding([12, 18])
+            .width(Fill),
+    )
+    .height(Fill)
+    .into()
+}
+
+fn barre_recherche(app: &App) -> Element<'_, Message> {
+    let d = &app.design;
+    let Some(r) = &app.recherche else {
+        return Space::new().into();
+    };
+    let n = r.trouvees.len();
+    let pas = |m| (n > 0).then_some(m);
+    container(
+        row![
+            text_input(t("Rechercher dans la note"), &r.motif)
+                .id(CHAMP_NOTE)
+                .on_input(Message::Motif)
+                .on_submit(Message::Occurrence(true))
+                .size(14)
+                .padding([4, 6])
+                .style(d.champ()),
+            text(format!("{}/{n}", if n == 0 { 0 } else { r.i + 1 }))
+                .size(13)
+                .color(d.discret),
+            petit(d, t("Précédent"), false, pas(Message::Occurrence(false))),
+            petit(d, t("Suivant"), false, pas(Message::Occurrence(true))),
+            petit(d, t("Fermer"), false, Some(Message::Echap)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 6])
+    .style(d.carte())
+    .into()
+}
+
+fn bandeau<'a>(d: &Design, c: &Erreur) -> Element<'a, Message> {
+    let disparu = *c == Erreur::Disparu;
+    let (quoi, prendre) = if disparu {
+        (
+            t("Ce fichier n'est plus sur le disque."),
+            t("Fermer la note"),
+        )
+    } else {
+        (
+            t("Ce fichier a changé sur le disque depuis son ouverture."),
+            t("Prendre celle du disque"),
+        )
+    };
+    let choix = |nom, c| petit(d, nom, false, Some(Message::Conflit(c)));
+    container(
+        column![
+            text(quoi).size(14),
+            row![
+                choix(t("Garder ma version"), Conflit::Garder),
+                choix(prendre, Conflit::Prendre),
+                choix(t("Enregistrer une copie"), Conflit::Copie),
+            ]
+            .spacing(4)
+            .wrap(),
+        ]
+        .spacing(4),
+    )
+    .padding([8, 12])
+    .width(Fill)
+    .style(d.bandeau())
+    .into()
+}
+
+fn pied(app: &App) -> Element<'_, Message> {
+    let d = &app.design;
+    let etat = if let Some(i) = &app.info {
+        i.clone()
+    } else if app.note.modifiee && app.note.interne {
+        t("Modifiée").into()
+    } else if app.note.modifiee {
+        t("Modifiée : Ctrl+S pour enregistrer").into()
+    } else if app.note.chemin.is_some() {
+        t("Enregistrée").into()
+    } else {
+        String::new()
+    };
+    // Zéro est singulier en français, pluriel en anglais.
+    let un = |n: usize| n == 1 || (n == 0 && fr());
+    let (m, c) = (app.compte.mots, app.compte.caracteres);
+    let mots = if un(m) {
+        tf("{} mot", &[&m])
+    } else {
+        tf("{} mots", &[&m])
+    };
+    let caracteres = if un(c) {
+        tf("{} caractère", &[&c])
+    } else {
+        tf("{} caractères", &[&c])
+    };
+    let compte = format!("{mots}, {caracteres}");
+    row![
+        text(etat).size(12).color(d.discret),
+        Space::new().width(Fill),
+        text(compte).size(12).color(d.discret),
+    ]
+    .padding([0, 6])
+    .into()
+}
+
+fn dialogue(app: &App) -> Element<'_, Message> {
+    let d = &app.design;
+    let nom = if app.nom.is_empty() {
+        t("Sans titre")
+    } else {
+        &app.nom
+    };
+    let repondre = |nom, r| petit(d, nom, false, Some(Message::Repondre(r)));
+    let boite = container(
+        column![
+            text(tf("Enregistrer les modifications de « {} » ?", &[&nom])).size(16),
+            rule::horizontal(1),
+            row![
+                repondre(t("Revenir"), Reponse::Revenir),
+                Space::new().width(Fill),
+                repondre(t("Ne pas enregistrer"), Reponse::Abandonner),
+                button(text(t("Enregistrer")).size(13))
+                    .padding([5, 12])
+                    .style(d.principal())
+                    .on_press(Message::Repondre(Reponse::Enregistrer)),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(14),
+    )
+    .padding(18)
+    .max_width(460)
+    .style(d.carte());
+    container(boite)
+        .center(Fill)
+        .padding(20)
+        .style(|_| container::Style {
+            background: Some(iced::Color::from_rgba(0.0, 0.0, 0.0, 0.5).into()),
+            ..Default::default()
+        })
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn dates() {
+        assert_eq!(date(0), (1970, 1, 1));
+        assert_eq!(date(19_782), (2024, 2, 29));
+        assert_eq!(date(20_803), (2026, 12, 16));
+        let t0 = SystemTime::UNIX_EPOCH;
+        assert_eq!(il_y_a(t0, t0 + Duration::from_secs(7200)), "il y a 2 h");
+        // Une horloge en retard ne fait pas paniquer.
+        assert_eq!(il_y_a(t0 + Duration::from_secs(9), t0), "à l'instant");
+    }
+}

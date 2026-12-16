@@ -270,6 +270,19 @@ mod tests {
             hyprdesk_helper::policy::ACTIONS_DIR,
             hyprdesk_helper::policy::file_name(hyprdesk_helper::trust::PACKAGED)
         )));
+        // Applications qui n'ont que leur dépôt et leur installeur ; les
+        // paquets de hyprdesk les prendront avec MLG-679 et MLG-683.
+        for (seul, app) in [("hyprdesk-note", "hyprnote"), ("hyprdesk-calc", "hyprcalc")] {
+            assert!(workspace.remove(seul), "{seul} absent du workspace");
+            for f in [
+                format!("packaging/{app}/install.sh"),
+                format!("packaging/miroirs/{app}.liste"),
+            ] {
+                let chemin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&f);
+                let texte = std::fs::read_to_string(&chemin).expect(&f);
+                assert!(texte.contains(seul), "{f} : {seul}");
+            }
+        }
         assert!(workspace.contains("hyprdesk-scout"), "{workspace:?}");
         assert_eq!(
             binaires
