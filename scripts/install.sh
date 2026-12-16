@@ -1085,6 +1085,10 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     sed -e "s#Exec=/usr/bin/hyprdesk-portal#Exec=$BIN_DIR/hyprdesk-portal#" \
         assets/hyprdesk-portal.dbus.service \
         > "$DBUS_DIR/org.freedesktop.impl.portal.desktop.hyprdesk.service"
+elif [[ -e /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service ]]; then
+    # Reste d'une compilation ou du portail seul : il nommerait un binaire
+    # absent, et l'unit retirée ci-dessus. Plus aucun portail ne démarrerait.
+    rm -f "$DBUS_DIR/org.freedesktop.impl.portal.desktop.hyprdesk.service"
 fi
 # La déclaration du backend auprès du portail : copie du paquet en /usr/share
 # ; sinon, copie de l'utilisateur (données) ou copie système par root.
