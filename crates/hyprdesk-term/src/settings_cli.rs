@@ -264,6 +264,10 @@ fn describe(store: &Store, s: Setting, path: String, k: &config::Key) -> Value {
             v["min"] = config::number(min);
             v["max"] = config::number(max);
             v["step"] = config::number(step);
+            // 0 : la taille du thème ; les boutons partent de celle-ci.
+            if k.name == "size" {
+                v["auto"] = config::number(crate::app::DEFAULT_SIZE.into());
+            }
         }
         Kind::Text => v["type"] = json!("text"),
         Kind::Color => v["type"] = json!("color"),

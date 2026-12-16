@@ -369,7 +369,7 @@ impl Keymap {
         }
         match b {
             Bound::Action(a) if !a.name().is_some_and(|n| self.replaced.contains(&n)) => {
-                label(*a).map(|l| tr(l).to_owned())
+                Some(Combo::parse(shown(*a)?)?.label())
             }
             _ => None,
         }
@@ -488,31 +488,31 @@ pub fn action(key: &Key, physical: Physical, m: Modifiers) -> Option<Action> {
     }
 }
 
-/// Raccourci affiché dans les menus.
-pub fn label(a: Action) -> Option<&'static str> {
+/// Raccourci de départ montré dans les menus, écrit comme dans les réglages.
+fn shown(a: Action) -> Option<&'static str> {
     use Action::*;
     Some(match a {
-        NewTab => "Ctrl+Maj+T",
-        NewWindow => "Ctrl+Maj+N",
-        SplitAuto => "Ctrl+Maj+Entrée",
-        ClosePane => "Ctrl+Maj+W",
-        CloseTab => "Ctrl+Maj+Q",
-        NextTab => "Ctrl+PgSuiv",
-        PrevTab => "Ctrl+PgPréc",
-        MoveTab(1) => "Ctrl+Maj+PgSuiv",
-        MoveTab(-1) => "Ctrl+Maj+PgPréc",
-        NextPane => "Ctrl+Maj+]",
-        PrevPane => "Ctrl+Maj+[",
-        Zoom => "Ctrl+Maj+L",
-        Fullscreen => "F11",
-        Maximize => "Ctrl+Maj+F10",
-        FontBigger => "Ctrl++",
-        FontSmaller => "Ctrl+-",
-        FontReset => "Ctrl+0",
-        ContextMenu => "Maj+F10",
-        Palette => "Ctrl+Maj+P",
-        ChooseProfile => "Ctrl+Maj+O",
-        Preferences => "Ctrl+,",
+        NewTab => "ctrl+shift+t",
+        NewWindow => "ctrl+shift+n",
+        SplitAuto => "ctrl+shift+enter",
+        ClosePane => "ctrl+shift+w",
+        CloseTab => "ctrl+shift+q",
+        NextTab => "ctrl+pagedown",
+        PrevTab => "ctrl+pageup",
+        MoveTab(1) => "ctrl+shift+pagedown",
+        MoveTab(-1) => "ctrl+shift+pageup",
+        NextPane => "ctrl+shift+]",
+        PrevPane => "ctrl+shift+[",
+        Zoom => "ctrl+shift+l",
+        Fullscreen => "f11",
+        Maximize => "ctrl+shift+f10",
+        FontBigger => "ctrl++",
+        FontSmaller => "ctrl+-",
+        FontReset => "ctrl+0",
+        ContextMenu => "shift+f10",
+        Palette => "ctrl+shift+p",
+        ChooseProfile => "ctrl+shift+o",
+        Preferences => "ctrl+,",
         _ => return None,
     })
 }
@@ -598,6 +598,29 @@ mod tests {
             action(&n(Named::PageUp), A, Modifiers::SHIFT),
             Some(Action::ScrollPages(1))
         );
+    }
+
+    #[test]
+    fn raccourcis_montres() {
+        let map = Keymap::default();
+        for (a, ..) in ACTIONS {
+            assert_eq!(
+                map.label(&Bound::Action(*a)).is_some(),
+                shown(*a).is_some(),
+                "{a:?}"
+            );
+        }
+        // Ce que le menu annonce est ce que la touche fait.
+        for (a, ..) in ACTIONS {
+            let Some(c) = shown(*a).and_then(Combo::parse) else {
+                continue;
+            };
+            let key = NAMED
+                .iter()
+                .find(|(n, ..)| *n == c.key)
+                .map_or_else(|| ch(&c.key), |(_, k, _)| n(*k));
+            assert_eq!(action(&key, place(&c.key), c.mods).as_ref(), Some(a));
+        }
     }
 
     #[test]
