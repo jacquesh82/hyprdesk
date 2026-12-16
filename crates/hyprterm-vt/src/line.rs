@@ -6,8 +6,11 @@
 //! Une ligne est une tranche de [`Cell`] ; les tampons ([`crate::linebuf`],
 //! [`crate::history`]) les rangent. [`Line`] est une copie autonome.
 
+use crate::ansi::{AnsiWriter, Neighbour};
 use crate::cell::{Cell, CellStyle, LineAttrs};
+use crate::multicell::{char_columns, continues_from_above};
 use crate::store::{MAX_NUM_CODEPOINTS_PER_CELL, Store, TextCache};
+use std::ops::Range;
 
 /// Copie d'une ligne.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -65,12 +68,48 @@ pub fn text_in_range(
     skip_zero_cells: bool,
     out: &mut String,
 ) {
+    let skip = |_: usize, _: &Cell| true;
+    range_text(
+        cells,
+        text,
+        start..limit,
+        include_cc,
+        skip_zero_cells,
+        skip,
+        out,
+    );
+}
+
+/// [`text_in_range`] quand la rangée du dessus est connue : un caractère dont
+/// elle n'a rien donne son texte ici, par la première rangée qui en reste.
+pub(crate) fn text_in_range_below(
+    cells: &[Cell],
+    above: Option<&[Cell]>,
+    text: &TextCache,
+    range: Range<usize>,
+    out: &mut String,
+) {
+    let skip = |x: usize, c: &Cell| continues_from_above(c, above, x);
+    range_text(cells, text, range, true, false, skip, out);
+}
+
+fn range_text(
+    cells: &[Cell],
+    text: &TextCache,
+    Range { start, end: limit }: Range<usize>,
+    include_cc: bool,
+    skip_zero_cells: bool,
+    skip_lower_row: impl Fn(usize, &Cell) -> bool,
+    out: &mut String,
+) {
     let mut lc = Vec::new();
     let limit = limit.min(cells.len());
     let mut i = start;
     while i < limit {
         let c = &cells[i];
-        if !c.is_char_start() {
+        if c.is_multicell()
+            && (c.x > 0 && char_columns(cells, i).start != i || c.y > 0 && skip_lower_row(i, c))
+        {
             i += 1;
             continue;
         }
@@ -166,40 +205,16 @@ pub fn set_text(cells: &mut [Cell], x: usize, chars: &str, style: u32) {
     }
 }
 
-/// Texte de la ligne avec ses SGR, en partant du style `prev` (mis à jour) :
-/// pas de remise à zéro à la fin, comme `line_as_ansi` de kitty.
+/// Texte de la ligne avec ses SGR et ses tailles de texte, en partant du
+/// style `prev` (mis à jour) : pas de remise à zéro à la fin, comme
+/// `line_as_ansi` de kitty. Les rangées voisines ne sont pas connues : les
+/// caractères de plusieurs lignes sont censés être entiers.
 pub fn line_as_ansi(cells: &[Cell], store: &Store, prev: &mut CellStyle, out: &mut String) {
-    let limit = xlimit(cells);
-    let mut lc = Vec::new();
-    let mut i = 0;
-    while i < limit {
-        let c = &cells[i];
-        if !c.is_char_start() {
-            i += 1;
-            continue;
-        }
-        let st = store.styles.get(c.style);
-        if st != prev {
-            out.push_str("\x1b[");
-            out.push_str(&st.as_sgr(prev));
-            out.push('m');
-            *prev = *st;
-        }
-        cell_text(c, &store.text, &mut lc);
-        if lc.is_empty() {
-            out.push(' ');
-        } else if lc[0] == '\t' as u32 {
-            out.push('\t');
-            let mut skip = lc.get(1).copied().unwrap_or(0);
-            while skip > 0 && i + 1 < limit && cells[i + 1].single_char() == Some(' ' as u32) {
-                i += 1;
-                skip -= 1;
-            }
-        } else {
-            out.extend(lc.iter().filter_map(|&c| char::from_u32(c)));
-        }
-        i += 1;
-    }
+    let mut w = AnsiWriter::default();
+    w.prev = *prev;
+    let neighbours = |_| Neighbour::Unknown;
+    w.line(cells, cells.len(), store, &neighbours, true, out);
+    *prev = w.prev;
 }
 
 #[cfg(test)]

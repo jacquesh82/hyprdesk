@@ -23,6 +23,7 @@ use crate::graphics::placeholders::PLACEHOLDER;
 use crate::history::HistoryBuf;
 use crate::line;
 use crate::linebuf::LineBuf;
+use crate::multicell::{char_columns, nuke_in_line, x_limit};
 use crate::parser::{Handler, Region};
 use crate::resize::{Row, Tracked, rewrap};
 use crate::store::{MAX_NUM_CODEPOINTS_PER_CELL, Store};
@@ -31,6 +32,7 @@ use unicode_segmentation::GraphemeCursor;
 use unicode_width::UnicodeWidthChar;
 
 mod graphics;
+mod multicell;
 
 const BEL: u32 = 0x07;
 const BS: u32 = 0x08;
@@ -41,6 +43,7 @@ const FF: u32 = 0x0c;
 const CR: u32 = 0x0d;
 const SO: u32 = 0x0e;
 const SI: u32 = 0x0f;
+const VS15: u32 = 0xfe0e;
 const VS16: u32 = 0xfe0f;
 const CSI_REP_MAX_REPETITIONS: u32 = 65535;
 
@@ -324,44 +327,6 @@ pub fn char_width(ch: u32) -> Option<usize> {
     Some(c.width().unwrap_or(1))
 }
 
-/// Efface les morceaux de caractères multicell incomplets d'une ligne
-/// (après un décalage ou une troncature).
-fn fix_incomplete_multicell_chars(cells: &mut [Cell], replace_with_spaces: bool) {
-    let columns = cells.len();
-    let mut x = 0;
-    while x < columns {
-        let c = cells[x];
-        if !c.is_multicell() {
-            x += 1;
-            continue;
-        }
-        let span = (c.width as usize * c.scale.max(1) as usize).max(1);
-        let complete = c.x == 0
-            && x + span <= columns
-            && (1..span).all(|i| {
-                let n = &cells[x + i];
-                n.is_multicell() && n.x as usize == i && n.raw_text() == c.raw_text()
-            });
-        if complete {
-            x += span;
-            continue;
-        }
-        // Orphelin : jusqu'au prochain début de caractère.
-        let mut e = x + 1;
-        while e < columns && cells[e].is_multicell() && cells[e].x != 0 {
-            e += 1;
-        }
-        for cell in &mut cells[x..e] {
-            let style = cell.style;
-            *cell = Cell::blank(style);
-            if replace_with_spaces {
-                cell.set_char(' ' as u32);
-            }
-        }
-        x = e;
-    }
-}
-
 fn init_tabstops(columns: usize) -> Vec<bool> {
     (0..columns).map(|i| i % 8 == 0).collect()
 }
@@ -416,6 +381,9 @@ pub struct Screen {
     response: Vec<u8>,
     events: Vec<ScreenEvent>,
     chars_scratch: Vec<u32>,
+    /// Un OSC 66 a dessiné un caractère de plusieurs lignes depuis la
+    /// dernière remise à zéro : les défilements les cherchent.
+    multiline_chars_used: bool,
 }
 
 impl Screen {
@@ -461,6 +429,7 @@ impl Screen {
             response: Vec::new(),
             events: Vec::new(),
             chars_scratch: Vec::new(),
+            multiline_chars_used: false,
         }
     }
 
@@ -759,7 +728,7 @@ impl Screen {
     fn index_up(&mut self) {
         let (top, bottom) = (self.margin_top, self.margin_bottom);
         let add_to_history = !self.on_alt && top == 0;
-        self.nuke_multiline_chars_torn(top, bottom);
+        self.nuke_multiline_chars_torn(top, bottom, true, add_to_history);
         self.lb().index(top, bottom);
         if add_to_history {
             self.scrolled_total += 1;
@@ -796,11 +765,6 @@ impl Screen {
         }
     }
 
-    /// Les caractères agrandis sur plusieurs lignes ne survivent pas à un
-    /// défilement qui les coupe (protocole de taille de texte, étape 4) :
-    /// rien à faire tant que seuls les caractères larges d'une ligne existent.
-    fn nuke_multiline_chars_torn(&mut self, _top: usize, _bottom: usize) {}
-
     /// SU : fait monter la zone de `count` lignes sans bouger le curseur.
     pub fn scroll(&mut self, count: u32) {
         let count = (count as usize).min(self.lines);
@@ -817,6 +781,10 @@ impl Screen {
             (count as usize).min(self.lines)
         };
         for _ in 0..count {
+            // Avant de reprendre la ligne : un caractère peut y commencer.
+            let (top, bottom) = (self.margin_top, self.margin_bottom);
+            let adjoins = fill && !self.history.is_empty();
+            self.nuke_multiline_chars_torn(top, bottom, false, adjoins);
             let line = if fill { self.history.pop() } else { None };
             if line.is_some() {
                 self.scrolled_total -= 1;
@@ -830,55 +798,6 @@ impl Screen {
 
     // }}}
 
-    // Caractères larges {{{
-
-    /// Efface (en blanc, ou en espaces) le caractère multicell qui couvre la
-    /// colonne `x` de la ligne `y`.
-    fn nuke_multicell_char_at(&mut self, y: usize, x: usize, replace_with_spaces: bool) {
-        let columns = self.columns;
-        let cells = self.lb().line_mut(y);
-        let c = cells[x];
-        if !c.is_multicell() {
-            return;
-        }
-        let start = x.saturating_sub(c.x as usize);
-        let span = (c.width as usize * c.scale.max(1) as usize).max(1);
-        let end = (start + span).min(columns);
-        let text = c.raw_text();
-        for cell in &mut cells[start..end] {
-            if cell.is_multicell() && cell.raw_text() == text {
-                let style = cell.style;
-                *cell = Cell::blank(style);
-                if replace_with_spaces {
-                    cell.set_char(' ' as u32);
-                }
-            }
-        }
-    }
-
-    /// Efface les caractères multicell qui touchent `[start, end)`.
-    fn nuke_multicell_chars_in_range(
-        &mut self,
-        y: usize,
-        start: usize,
-        end: usize,
-        replace_with_spaces: bool,
-    ) {
-        let end = end.min(self.columns);
-        for x in start..end {
-            if self.linebuf().line(y)[x].is_multicell() {
-                self.nuke_multicell_char_at(y, x, replace_with_spaces);
-            }
-        }
-    }
-
-    /// Efface les morceaux de caractères multicell laissés par un décalage.
-    fn nuke_incomplete_multicell_chars(&mut self, y: usize, replace_with_spaces: bool) {
-        fix_incomplete_multicell_chars(self.lb().line_mut(y), replace_with_spaces);
-    }
-
-    // }}}
-
     // Dessin {{{
 
     /// Cellule qui précède le curseur sur sa ligne (début du caractère), à
@@ -887,16 +806,9 @@ impl Screen {
         if self.cursor.x == 0 || self.cursor.y >= self.lines {
             return None;
         }
-        let x = self.cursor.x.min(self.columns) - 1;
-        let c = &self.linebuf().line(self.cursor.y)[x];
-        let start = if c.is_multicell() {
-            x.saturating_sub(c.x as usize)
-        } else {
-            x
-        };
-        self.linebuf().line(self.cursor.y)[start]
-            .has_text()
-            .then_some(start)
+        let cells = self.linebuf().line(self.cursor.y);
+        let start = char_columns(cells, self.cursor.x.min(self.columns) - 1).start;
+        cells[start].has_text().then_some(start)
     }
 
     fn cell_string(&self, y: usize, x: usize, out: &mut String) {
@@ -916,71 +828,6 @@ impl Screen {
         scratch.push(ch);
         let mut gc = GraphemeCursor::new(at, scratch.len(), true);
         !matches!(gc.is_boundary(scratch, 0), Ok(true))
-    }
-
-    fn add_combining_char(&mut self, x: usize, ch: u32) {
-        let y = self.cursor.y;
-        let (lb, text) = if self.on_alt {
-            (&mut self.alt, &mut self.store.text)
-        } else {
-            (&mut self.main, &mut self.store.text)
-        };
-        let cells = lb.line_mut(y);
-        let c = cells[x];
-        let mut lc = Vec::new();
-        line::cell_text(&c, text, &mut lc);
-        if lc.len() >= MAX_NUM_CODEPOINTS_PER_CELL {
-            return;
-        }
-        lc.push(ch);
-        let idx = text.get_or_insert(&lc);
-        let span = if c.is_multicell() {
-            (c.width as usize * c.scale.max(1) as usize).max(1)
-        } else {
-            1
-        };
-        for cell in cells.iter_mut().skip(x).take(span) {
-            cell.set_text_index(idx);
-        }
-        // VS16 : présentation emoji, le caractère devient large s'il y a la
-        // place.
-        if ch == VS16
-            && !c.is_multicell()
-            && c.single_char().is_some_and(|b| char_width(b) == Some(1))
-        {
-            let s: String = lc.iter().filter_map(|&c| char::from_u32(c)).collect();
-            if unicode_width::UnicodeWidthStr::width(s.as_str()) == 2 && x + 1 < self.columns {
-                self.write_wide(y, x, idx, true);
-                if self.cursor.x == x + 1 {
-                    self.cursor.x = x + 2;
-                }
-            }
-        }
-    }
-
-    /// Écrit un caractère large (deux cellules) en `x` ; `is_index` : `ch`
-    /// est un index du cache de texte.
-    fn write_wide(&mut self, y: usize, x: usize, ch: u32, is_index: bool) {
-        if self.linebuf().line(y)[x + 1].is_multicell() {
-            self.nuke_multicell_char_at(y, x + 1, true);
-        }
-        let style = self.linebuf().line(y)[x].style;
-        let link = self.linebuf().line(y)[x].hyperlink;
-        let cells = self.lb().line_mut(y);
-        for (i, cell) in cells[x..x + 2].iter_mut().enumerate() {
-            *cell = Cell::blank(style);
-            if is_index {
-                cell.set_text_index(ch);
-            } else {
-                cell.set_char(ch);
-            }
-            cell.hyperlink = link;
-            cell.set_multicell(true);
-            cell.set_natural_width(true);
-            cell.width = 2;
-            cell.scale = 1;
-            cell.x = i as u8;
-        }
     }
 
     fn draw_control_char(&mut self, ch: u32) {
@@ -1010,6 +857,7 @@ impl Screen {
 
     /// Dessine du texte (caractères de contrôle C0 compris).
     pub fn draw(&mut self, chars: &[u32]) {
+        self.collect_text_cache();
         let style = self.cursor_style_idx();
         let link = self.active_hyperlink;
         let mut scratch = String::new();
@@ -1062,8 +910,14 @@ impl Screen {
                 && let Some(px) = self.prev_cell_x()
                 && (width == 0 || self.extends_grapheme(px, c, &mut scratch))
             {
-                self.add_combining_char(px, ch);
-                continue;
+                // Les lignes basses d'un caractère agrandi ne prennent pas de
+                // marque : elle est perdue, ou a sa propre cellule si elle
+                // en occupe une.
+                let lower_row = self.linebuf().line(self.cursor.y)[px].y > 0;
+                if !lower_row || width != 1 {
+                    self.add_combining_char(px, ch);
+                    continue;
+                }
             }
             if width == 0 {
                 // Sans cellule où se rattacher : une marque d'espacement prend
@@ -1073,13 +927,7 @@ impl Screen {
                 }
                 width = 1;
             }
-            if self.cursor.x < self.columns
-                && self.linebuf().line(self.cursor.y)[self.cursor.x].is_multicell()
-            {
-                let (y, x) = (self.cursor.y, self.cursor.x);
-                let inside = self.linebuf().line(y)[x].x != 0;
-                self.nuke_multicell_char_at(y, x, inside);
-            }
+            self.clear_multicell_at_cursor(1);
             self.last_graphic_char = ch;
             if self.columns < self.cursor.x + width {
                 if width > self.columns {
@@ -1090,27 +938,59 @@ impl Screen {
                 } else {
                     self.cursor.x = self.columns - width;
                 }
-                if self.linebuf().line(self.cursor.y)[self.cursor.x].is_multicell() {
-                    let (y, x) = (self.cursor.y, self.cursor.x);
-                    let inside = self.linebuf().line(y)[x].x != 0;
-                    self.nuke_multicell_char_at(y, x, inside);
+                self.clear_multicell_at_cursor(width);
+            }
+            if self.modes.irm {
+                let (x, y) = (self.cursor.x, self.cursor.y);
+                self.insert_chars_at(x, width, y, true);
+            }
+            if width == 2 {
+                let second = self.linebuf().line(self.cursor.y)[self.cursor.x + 1];
+                if second.is_multicell() {
+                    if second.y > 0 {
+                        self.cursor.x += 1;
+                        self.move_cursor_past_multicell(2);
+                    } else {
+                        let (x, y) = (self.cursor.x, self.cursor.y);
+                        self.nuke_multicell_char_at(y, x + 1, true);
+                    }
                 }
             }
             let (x, y) = (self.cursor.x, self.cursor.y);
-            if self.modes.irm {
-                self.insert_chars_at(x, width, y, true);
+            let mut cell = Cell::blank(style);
+            cell.set_char(ch);
+            cell.hyperlink = link;
+            if width == 2 {
+                cell.set_multicell(true);
+                cell.set_natural_width(true);
+                cell.width = 2;
+                cell.scale = 1;
+                self.write_block_row(y, x, 2, cell);
+            } else {
+                self.lb().line_mut(y)[x] = cell;
             }
-            let cells = self.lb().line_mut(y);
-            cells[x] = Cell::blank(style);
-            cells[x].set_char(ch);
-            cells[x].hyperlink = link;
             if ch == PLACEHOLDER {
                 self.lb().attrs_mut(y).has_image_placeholders = true;
             }
-            if width == 2 {
-                self.write_wide(y, x, ch, false);
-            }
             self.cursor.x += width;
+        }
+    }
+
+    /// Libère la cellule du curseur d'un caractère multicell avant d'y
+    /// écrire : le caractère s'en va, sauf si c'est une de ses lignes basses,
+    /// que le curseur dépasse jusqu'à `width` cellules libres.
+    fn clear_multicell_at_cursor(&mut self, width: usize) {
+        let (x, y) = (self.cursor.x, self.cursor.y);
+        let Some(&c) = self.linebuf().line(y).get(x) else {
+            return;
+        };
+        if !c.is_multicell() {
+            return;
+        }
+        if c.y > 0 {
+            self.move_cursor_past_multicell(width);
+        } else {
+            self.nuke_multicell_char_at(y, x, c.x != 0);
         }
     }
 
@@ -1131,9 +1011,9 @@ impl Screen {
         if x < self.columns {
             let y = self.cursor.y;
             let diff = found - x;
-            let ok = self.linebuf().line(y)[x..found]
-                .iter()
-                .all(|c| !c.has_text() || c.single_char() == Some(' ' as u32));
+            let ok = self.linebuf().line(y)[x..found].iter().all(|c| {
+                !c.has_text() || (c.single_char() == Some(' ' as u32) && !c.is_multicell())
+            });
             if ok {
                 let idx = self
                     .store
@@ -1154,32 +1034,22 @@ impl Screen {
     // Effacements et insertions {{{
 
     fn insert_chars_at(&mut self, at: usize, num: usize, y: usize, replace_with_spaces: bool) {
-        // Le caractère coupé à gauche de `at` disparaît.
-        if at < self.columns
-            && self.linebuf().line(y)[at].is_multicell()
-            && self.linebuf().line(y)[at].x > 0
-        {
-            self.nuke_multicell_char_at(y, at, replace_with_spaces);
-        }
+        self.nuke_chars_split_by_shift(at, y, replace_with_spaces);
         let columns = self.columns;
         let cells = self.lb().line_mut(y);
         if at + num < columns {
             cells.copy_within(at..columns - num, at + num);
         }
-        self.nuke_incomplete_multicell_chars(y, replace_with_spaces);
+        let end = (at + num).min(columns);
+        self.nuke_incomplete_multicell_chars(y, at..end, replace_with_spaces);
+        self.nuke_char_split_at_right_edge(y, replace_with_spaces);
     }
 
     fn remove_chars_at(&mut self, at: usize, num: usize, y: usize, replace_with_spaces: bool) {
-        if at < self.columns
-            && self.linebuf().line(y)[at].is_multicell()
-            && self.linebuf().line(y)[at].x > 0
-        {
-            self.nuke_multicell_char_at(y, at, replace_with_spaces);
-        }
+        self.nuke_chars_split_by_shift(at, y, replace_with_spaces);
         let columns = self.columns;
-        let cells = self.lb().line_mut(y);
-        cells.copy_within(at + num..columns, at);
-        self.nuke_incomplete_multicell_chars(y, replace_with_spaces);
+        self.lb().line_mut(y).copy_within(at + num..columns, at);
+        self.nuke_incomplete_multicell_chars(y, at..columns, replace_with_spaces);
     }
 
     fn erase_cells(&mut self, y: usize, at: usize, num: usize, private: bool) {
@@ -1222,6 +1092,9 @@ impl Screen {
             self.graphics_mut().clear(how == 3);
         }
         if b > a {
+            if how < 3 {
+                self.nuke_multiline_chars_split_by_erase(how, a, b);
+            }
             if private {
                 for y in a..b {
                     let columns = self.columns;
@@ -1250,8 +1123,7 @@ impl Screen {
             }
         }
         if how == 3 && !self.on_alt {
-            self.history.clear();
-            self.scrolled_by = 0;
+            self.clear_scrollback();
         }
     }
 
@@ -1378,7 +1250,27 @@ impl Screen {
         let mut alt = LineBuf::new(lines, columns);
         for y in 0..lines.min(self.lines) {
             alt.set_line(y, self.alt.line(y), self.alt.attrs(y));
-            fix_incomplete_multicell_chars(alt.line_mut(y), false);
+            // Caractère coupé par le bord droit.
+            let cells = alt.line_mut(y);
+            let c = cells[columns - 1];
+            if columns < self.columns && c.is_multicell() && c.x as usize + 1 < x_limit(&c) {
+                let start = char_columns(cells, columns - 1).start;
+                nuke_in_line(cells, start..columns, false);
+            }
+        }
+        // Caractères coupés par le bas, ou qui l'étaient et ne le sont plus.
+        let content = (0..self.lines)
+            .rev()
+            .find(|&y| line::xlimit(self.alt.line(y)) > 0)
+            .map_or(0, |y| y + 1);
+        let kept = content.min(lines);
+        if kept > 0 && (kept < content || kept < lines) {
+            for x in 0..columns {
+                let c = &alt.line(kept - 1)[x];
+                if c.is_multicell() && c.y + 1 < c.scale {
+                    multicell::nuke_char_at(&mut alt, None, x, kept - 1, false);
+                }
+            }
         }
         self.alt = alt;
         let clamp = |c: &mut Cursor| {
@@ -1706,6 +1598,7 @@ impl Screen {
             self.main_graphics.clear(false);
             self.alt_graphics.clear(true);
             self.scrolled_by = 0;
+            self.multiline_chars_used = false;
             self.hyperlinks.clear();
         }
         self.colors.reset();
@@ -1902,6 +1795,9 @@ impl Handler for Screen {
     fn graphics_command(&mut self, payload: &[u8]) {
         self.run_graphics_command(payload);
     }
+    fn multicell_command(&mut self, payload: &[u8]) {
+        self.run_multicell_command(payload);
+    }
     fn report_error(&mut self, msg: &str) {
         self.events.push(ScreenEvent::ParseError(msg.to_owned()));
     }
@@ -1921,6 +1817,8 @@ impl Handler for Screen {
     }
     fn reverse_index(&mut self) {
         if self.cursor.y == self.margin_top {
+            let (top, bottom) = (self.margin_top, self.margin_bottom);
+            self.nuke_multiline_chars_torn(top, bottom, false, false);
             self.index_down_region(None);
         } else {
             self.cursor_up(1, false, -1);
@@ -2278,7 +2176,9 @@ impl Handler for Screen {
         let (top, bottom) = (self.margin_top, self.margin_bottom);
         if top <= self.cursor.y && self.cursor.y <= bottom {
             let y = self.cursor.y;
-            self.lb().insert_lines(count.max(1) as usize, y, bottom);
+            let count = count.max(1) as usize;
+            self.nuke_multiline_chars_torn_by_insert(count, bottom);
+            self.lb().insert_lines(count, y, bottom);
             self.carriage_return();
         }
     }
@@ -2286,7 +2186,9 @@ impl Handler for Screen {
         let (top, bottom) = (self.margin_top, self.margin_bottom);
         if top <= self.cursor.y && self.cursor.y <= bottom {
             let y = self.cursor.y;
-            self.lb().delete_lines(count.max(1) as usize, y, bottom);
+            let count = count.max(1) as usize;
+            self.nuke_multiline_chars_torn_by_delete(count, bottom);
+            self.lb().delete_lines(count, y, bottom);
             self.carriage_return();
         }
     }
@@ -2549,5 +2451,7 @@ impl Handler for Screen {
     }
 }
 
+#[cfg(test)]
+mod multicell_tests;
 #[cfg(test)]
 mod tests;

@@ -17,9 +17,12 @@
 //!   `history.c`, `cursor.c`).
 //! - [`graphics`] : images du protocole graphique (`graphics.c`). Les
 //!   fichiers passent par un [`graphics::io::GraphicsIo`] de l'appelant.
+//! - [`multicell`] : caractères agrandis du protocole de taille de texte
+//!   (OSC 66, `parse-multicell-command.h`, `screen.c`).
 //! - [`screen`] : l'écran, qui reçoit les commandes de l'analyseur
 //!   (`screen.c`).
 
+mod ansi;
 pub mod cell;
 pub mod charsets;
 pub mod colors;
@@ -30,6 +33,7 @@ pub mod line;
 pub mod linebuf;
 pub mod links;
 pub mod mouse;
+pub mod multicell;
 pub mod parser;
 pub mod paths;
 mod resize;

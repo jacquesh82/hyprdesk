@@ -14,12 +14,13 @@ Moteur de terminal de HyprTerm : portage en Rust du cœur de
 | `screen` | `kitty/screen.c` : dessin, curseur, défilement, marges, modes, écran alternatif, réponses | porté (MLG-449, étape 2) |
 | `resize`, `Screen::resize` | `screen_resize`, `rewrap.h` | porté (MLG-449, étape 3), d'après les tests |
 | `colors`, liens, OSC 133, évènements | `kitty/colors.c`, gestionnaires de `kitty/window.py`, `screen.c` | porté (MLG-449, étape 4) |
-| protocole de taille de texte (OSC 66) | `parse-multicell-command.h`, `screen.c` | MLG-455, avec le protocole graphique |
+| `multicell`, `ansi`, `Screen::text_blocks` | protocole de taille de texte (OSC 66) : `parse-multicell-command.h`, partie multicell de `screen.c`, `line.c` et `resize.c` | porté (MLG-455) |
 | `graphics`, `Screen::image_placements` | `kitty/graphics.c`, `graphics.h`, `parse-graphics-command.h`, `png-reader.c`, partie graphique de `screen.c` | porté (MLG-455) |
 
 Référence : kitty au commit `8769fd7` (2026-11-29). Les tests de
 `kitty_tests/parser.py` et `kitty_tests/keys.py` sont traduits dans `tests/`,
-ceux de `kitty_tests/graphics.py` dans `src/graphics/tests.rs`.
+ceux de `kitty_tests/graphics.py` dans `src/graphics/tests.rs`, ceux de
+`kitty_tests/multicell.py` dans `src/screen/multicell_tests.rs`.
 
 ## Images
 
@@ -35,6 +36,24 @@ fichier de lui-même. L'appelant :
    révision change ;
 4. appelle `Screen::tick_animations` à l'heure que donne
    `Screen::next_animation_deadline`.
+
+## Texte agrandi
+
+Un OSC 66 dessine un caractère (ou plusieurs, réunis dans une largeur donnée)
+dans un bloc de `échelle × largeur` colonnes sur `échelle` lignes. À chaque
+rendu, l'appelant :
+
+1. saute, dans le texte des lignes, les cellules où `Cell::is_sized_text` est
+   vrai ;
+2. dessine `Screen::text_blocks(défilement)` : le texte de chaque bloc à
+   `TextBlock::scale` fois la taille de police, multiplié par
+   `subscale_n / subscale_d` si la fraction est donnée (`n < d`), aligné selon
+   `valign` et `halign` dans le bloc entier (`row`, `column`), et rogné aux
+   cellules présentes (`rows`, `columns`).
+
+`Screen::text_block_at` donne le bloc d'une cellule, pour le curseur ou la
+souris. Un bloc peut être incomplet : coupé par un bord de l'écran ou de
+l'historique, ou dessiné en partie par le programme.
 
 ## Licence
 
@@ -69,5 +88,10 @@ est donc en `GPL-3.0-only`. Chaque fichier porté garde la mention
   d'images d'animation. Les images posées par U+10EEEE sont déduites des
   cellules à chaque rendu au lieu d'être retenues. Les formats indexés
   (`f=8`, `f=16`) sont refusés. Les profils ICC des PNG sont ignorés.
+- Taille de texte : les largeurs et les graphèmes viennent aussi
+  d'`unicode-width` et d'`unicode-segmentation` ; une marque d'espacement
+  (SARA AM) n'élargit pas le caractère qui la précède. Après un
+  redimensionnement, le curseur peut rester juste après la dernière colonne,
+  où kitty le ramène sur elle.
 - `convert_kp_key_to_normal_key` traite tous les chiffres du pavé numérique
   (kitty n'écrit que `KP_0` et `KP_9`).

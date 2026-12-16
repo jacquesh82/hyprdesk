@@ -8,9 +8,10 @@
 //! défile. Elle ne vaut que pour la [`Screen::generation`] où elle a été
 //! faite (contenu remplacé : effacement, écran alternatif, taille).
 
-use crate::cell::Cell;
 use crate::line;
+use crate::multicell::{char_columns, continues_from_above};
 use crate::screen::Screen;
+use std::collections::VecDeque;
 
 /// Caractères qui font partie d'un mot au double clic, en plus des lettres
 /// et des chiffres (`select_by_word_characters` de kitty).
@@ -62,10 +63,11 @@ impl Selection {
 
     /// Début et fin (comprise), étendus aux mots ou aux lignes.
     pub fn bounds(&self, screen: &Screen) -> (Point, Point) {
-        let (mut a, mut b) = if self.anchor <= self.cursor {
-            (self.anchor, self.cursor)
+        let cursor = self.cursor_in_tall_text(screen);
+        let (mut a, mut b) = if self.anchor <= cursor {
+            (self.anchor, cursor)
         } else {
-            (self.cursor, self.anchor)
+            (cursor, self.anchor)
         };
         match self.mode {
             Mode::Char => {}
@@ -92,6 +94,26 @@ impl Selection {
         (a, b)
     }
 
+    /// Fin de la sélection : dans du texte agrandi, glisser d'une rangée à
+    /// l'autre des mêmes caractères reste sur la même ligne de texte.
+    fn cursor_in_tall_text(&self, screen: &Screen) -> Point {
+        let cell = |p: Point| screen.absolute_line(p.y)?.get(p.x);
+        match (cell(self.anchor), cell(self.cursor)) {
+            (Some(a), Some(c))
+                if a.scale > 1
+                    && (a.scale, a.subscale_n, a.subscale_d)
+                        == (c.scale, c.subscale_n, c.subscale_d)
+                    && self.anchor.y - i64::from(a.y) == self.cursor.y - i64::from(c.y) =>
+            {
+                Point {
+                    y: self.anchor.y,
+                    ..self.cursor
+                }
+            }
+            _ => self.cursor,
+        }
+    }
+
     /// Colonnes sélectionnées de la ligne `y` (`start..end`), s'il y en a.
     pub fn columns_in(&self, screen: &Screen, y: i64) -> Option<(usize, usize)> {
         let (a, b) = self.bounds(screen);
@@ -99,14 +121,22 @@ impl Selection {
             return None;
         }
         let cols = screen.columns();
-        Some(match self.mode {
+        let (mut start, mut end) = match self.mode {
             Mode::Rect => (a.x, (b.x + 1).min(cols)),
             _ => {
                 let start = if y == a.y { a.x } else { 0 };
                 let end = if y == b.y { (b.x + 1).min(cols) } else { cols };
                 (start, end)
             }
-        })
+        };
+        // Les caractères larges ou agrandis des bords sont pris en entier.
+        if start < end
+            && let Some(cells) = screen.absolute_line(y)
+        {
+            start = char_columns(cells, start).start;
+            end = end.max(char_columns(cells, end - 1).end);
+        }
+        Some((start, end))
     }
 
     /// La sélection est-elle vide (un simple clic) ?
@@ -118,6 +148,14 @@ impl Selection {
     /// recollées sans saut de ligne.
     pub fn text(&self, screen: &Screen) -> String {
         let (a, b) = self.bounds(screen);
+        let multiline = |y| {
+            screen
+                .absolute_line(y)
+                .is_some_and(|cells| cells.iter().any(|c| c.scale > 1))
+        };
+        if (a.y..=b.y).any(multiline) {
+            return self.text_with_multiline_chars(screen, a.y, b.y);
+        }
         let mut out = String::new();
         for y in a.y..=b.y {
             let Some(cells) = screen.absolute_line(y) else {
@@ -144,6 +182,90 @@ impl Selection {
         }
         out
     }
+
+    /// [`Self::text`] quand des caractères agrandis occupent plusieurs des
+    /// lignes `first..=last` : choisir une de leurs rangées, c'est choisir
+    /// leur texte, qui va avec la plus haute de celles qui sont présentes.
+    fn text_with_multiline_chars(&self, screen: &Screen, first: i64, last: i64) -> String {
+        let cols = screen.columns();
+        let mut selected: VecDeque<Vec<bool>> = VecDeque::new();
+        // Ligne de `selected[0]`.
+        let mut top = first;
+        for y in first..=last {
+            selected.push_back(vec![false; cols]);
+            let (Some(cells), Some((start, end))) =
+                (screen.absolute_line(y), self.columns_in(screen, y))
+            else {
+                continue;
+            };
+            for x in start..end.min(cols) {
+                let mut row = y;
+                selected[(row - top) as usize][x] = true;
+                let mut c = cells.get(x);
+                while let Some(cell) = c {
+                    let above = screen.absolute_line(row - 1);
+                    if !continues_from_above(cell, above, x) {
+                        break;
+                    }
+                    row -= 1;
+                    if row < top {
+                        selected.push_front(vec![false; cols]);
+                        top = row;
+                    }
+                    selected[(row - top) as usize][x] = true;
+                    c = above.and_then(|a| a.get(x));
+                }
+            }
+        }
+        // Les dernières lignes n'ont rien en propre si elles ne font que
+        // continuer des caractères.
+        while let Some(row) = selected.back() {
+            let y = top + selected.len() as i64 - 1;
+            let above = screen.absolute_line(y - 1);
+            let own_text = screen.absolute_line(y).is_some_and(|cells| {
+                cells
+                    .iter()
+                    .enumerate()
+                    .any(|(x, c)| row[x] && c.has_text() && !continues_from_above(c, above, x))
+            });
+            if own_text {
+                break;
+            }
+            selected.pop_back();
+        }
+        let mut out = String::new();
+        let n = selected.len();
+        for (i, row) in selected.iter().enumerate() {
+            let y = top + i as i64;
+            let cells = screen.absolute_line(y).unwrap_or_default();
+            let above = (i > 0).then(|| screen.absolute_line(y - 1)).flatten();
+            let mut s = String::new();
+            let mut x = 0;
+            while x < cells.len() {
+                let end = row[x..]
+                    .iter()
+                    .position(|&v| v != row[x])
+                    .map_or(cols, |n| x + n);
+                if row[x] {
+                    let range = x..end.min(cells.len());
+                    line::text_in_range_below(cells, above, &screen.store.text, range, &mut s);
+                }
+                x = end;
+            }
+            let wraps = self.mode != Mode::Rect
+                && row.last() == Some(&true)
+                && screen.absolute_line_wraps(y);
+            if wraps && i + 1 < n {
+                out.push_str(&s);
+            } else {
+                out.push_str(s.trim_end());
+                if i + 1 < n {
+                    out.push('\n');
+                }
+            }
+        }
+        out
+    }
 }
 
 fn is_word_char(c: char) -> bool {
@@ -156,29 +278,24 @@ pub fn word_bounds(screen: &Screen, p: Point) -> (usize, usize) {
     let Some(cells) = screen.absolute_line(p.y) else {
         return (p.x, p.x);
     };
-    let ch = |x: usize| -> Option<char> {
-        let c: &Cell = cells.get(x)?;
-        char::from_u32(line::cell_char(c, &screen.store.text)).filter(|&c| c != '\0')
+    // Une cellule vaut par le caractère qui l'occupe, même large ou agrandi.
+    let in_word = |x: usize| {
+        cells.get(x).is_some_and(|c| {
+            let first = match c.text_index() {
+                Some(i) => screen.store.text.get(i).first().copied(),
+                None => Some(c.raw_text()),
+            };
+            first.and_then(char::from_u32).is_some_and(is_word_char)
+        })
     };
-    // Seconde moitié d'un caractère large : son début.
-    let x = cells
-        .get(p.x)
-        .filter(|c| c.is_multicell())
-        .map_or(p.x, |c| p.x.saturating_sub(c.x as usize));
-    if !ch(x).is_some_and(is_word_char) {
+    if !in_word(p.x) {
         return (p.x, p.x);
     }
-    let mut s = x;
-    while s > 0
-        && (ch(s - 1).is_some_and(is_word_char)
-            || cells.get(s - 1).is_some_and(|c| !c.is_char_start()))
-    {
+    let (mut s, mut e) = (p.x, p.x);
+    while s > 0 && in_word(s - 1) {
         s -= 1;
     }
-    let mut e = x;
-    while e + 1 < cells.len()
-        && (ch(e + 1).is_some_and(is_word_char) || !cells[e + 1].is_char_start())
-    {
+    while in_word(e + 1) {
         e += 1;
     }
     (s, e)
