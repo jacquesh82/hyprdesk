@@ -891,6 +891,9 @@ pub static OPEN_WIZARD_AT_START: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 pub fn run(config_path: PathBuf) -> Result<(), iced_layershell::Error> {
+    // Fichiers lâchés par une application Flatpak (MLG-643) : ses chemins ne
+    // s'ouvrent pas ici, le portail donne les vrais.
+    iced_layershell::reexport::set_dnd_portal(hyprdesk_dnd::portal_files);
     daemon(
         move || App::boot(config_path.clone()),
         || NAMESPACE.to_string(),

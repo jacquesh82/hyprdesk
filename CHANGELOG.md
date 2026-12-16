@@ -61,6 +61,15 @@ and this project adheres to
 
 ### Fixed
 
+- **Copy and drag between any applications** — files copied in HyprFiles (or
+  with “Copy file” on the desktop) now paste into Flatpak applications, which
+  get access to them through the document portal, and Nautilus and Dolphin
+  know whether they were cut or copied. Cut files from Dolphin move instead of
+  being copied, and files dropped or pasted from a sandbox arrive with a path
+  that opens. Files copied in a Qt application paste as paths in HyprTerm and
+  in text fields, and old X11 applications find a text type they know. An
+  application that stops answering no longer freezes the window you paste
+  into (MLG-643).
 - Switching windows could leave the keyboard with the previous window: the
   switcher now waits until its card has closed (MLG-633).
 - The first window opened on an empty full desktop, for instance a terminal
