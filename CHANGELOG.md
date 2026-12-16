@@ -49,6 +49,14 @@ and this project adheres to
   adds subscribers, channel views, comments, the 50 latest videos and the
   next milestone. Gains are computed from readings kept on the computer
   (MLG-619).
+- **The installer offers the programs of the Network, Bluetooth and power
+  widgets** — one question, checked by default, in both setup assistants
+  (`--widget-deps`, `--no-widget-deps`). It installs NetworkManager, BlueZ,
+  power-profiles-daemon and brightnessctl, then starts their services, with
+  systemd or OpenRC. NetworkManager is left out when another program already
+  runs the network. The deb and rpm packages now recommend these programs
+  instead of suggesting them; on Arch, where `bluez` was missing from the
+  optional dependencies, the package prints the command (MLG-645).
 - **`hyprdesk power <suspend|hibernate|reboot|poweroff>`** — asks logind, or
   elogind, over D-Bus. The Panorama shortcuts, the Stream Deck keys, the
   Session widget and the idle settings now use it; commands already saved as

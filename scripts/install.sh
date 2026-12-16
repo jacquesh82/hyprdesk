@@ -66,6 +66,11 @@
 #                            dépendances facultatives absentes (veille, captures,
 #                            écran de connexion…) : proposées à l'étape dédiée
 #                            (ask, par défaut au terminal), toutes installées, ou non
+#   --widget-deps | --no-widget-deps  programmes des widgets Réseau, Bluetooth et
+#                            énergie (NetworkManager, bluez, power-profiles-daemon,
+#                            brightnessctl) : installés et leurs services démarrés
+#                            (coché dans l'assistant), ou laissés de côté ; sans
+#                            l'un ni l'autre : avec les dépendances facultatives
 #   --lyra | --no-lyra       installer LYRA, l'assistante IA, ou non (sans l'un ni
 #                            l'autre : gardée si déjà là ; compilée depuis
 #                            mindlog.hyprland_tools, à la release de
@@ -114,6 +119,7 @@ NO_GUI=0
 REMOVE_HYPRPAPER_SET=0
 GREETER_KEEP=0
 OPT_DEPS=""
+WIDGET_DEPS=""
 LYRA=auto
 MYMFA=auto
 HYPRBARS=1
@@ -141,6 +147,8 @@ while [ $# -gt 0 ]; do
         --plan) PLAN_ONLY=1 ;;
         --no-gui) NO_GUI=1 ;;
         --optional-deps) OPT_DEPS="${2:?--optional-deps ask|all|none}"; shift ;;
+        --widget-deps) WIDGET_DEPS=1 ;;
+        --no-widget-deps) WIDGET_DEPS=0 ;;
         --lyra) LYRA=1 ;;
         --no-lyra) LYRA=0 ;;
         --mymfa) MYMFA=1 ;;
@@ -149,7 +157,7 @@ while [ $# -gt 0 ]; do
         --fingerprint) FINGERPRINT=1 ;;
         --no-fingerprint) FINGERPRINT=0 ;;
         --verbose) export HYPRDESK_VERBOSE=1 ;;
-        -h|--help) sed -n '7,87p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '7,92p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2 ;;
     esac
     shift
@@ -976,6 +984,15 @@ AUR="$( [[ "$PM" == pacman ]] && hyprdesk_aur_helper || true)"
 # OPT_PKGS (installables depuis les dépôts), OPT_MANUAL (hors des dépôts) et
 # OPT_NUM (choix par numéros) : scripts/deps.sh, hyprdesk_optdeps_scan.
 "$BIN" doctor >>"$HD_LOG" 2>&1 || true
+# Ceux des widgets d'abord, sans autre question : choisis dans l'assistant ou
+# par --widget-deps (MLG-645). Refusés : absents de la liste qui suit.
+if [[ "$WIDGET_DEPS" == 1 ]]; then
+    HYPRDESK_DEPS_ONLY="$HYPRDESK_WIDGET_DEPS" hyprdesk_optdeps_scan "$PM"
+    hyprdesk_optdeps_offer all "$PM" \
+        || hd_warn "$(t "programmes des widgets non installés : le reste continue sans eux" "widget programs not installed: the rest goes on without them")"
+elif [[ "$WIDGET_DEPS" == 0 ]]; then
+    HYPRDESK_DEPS_SKIP="$HYPRDESK_WIDGET_DEPS"
+fi
 DOCTOR="$(hyprdesk_optdeps_count)"
 hyprdesk_optdeps_scan "$PM"
 if ((${#OPT_PKGS[@]} == 0 && ${#OPT_MANUAL[@]} == 0)); then
@@ -992,8 +1009,11 @@ else
     else
         hd_warn "$(t "installation incomplète : le reste continue sans elles" "install incomplete: the rest goes on without them")"
     fi
-    # Relevé à jour pour le bilan.
-    ((${#OPT_CHOSEN[@]} == 0)) || hyprdesk_optdeps_scan "$PM" >/dev/null
+fi
+# Relevé à jour pour le bilan, ceux des widgets refusés compris.
+if ((${#OPT_CHOSEN[@]} > 0)) || [[ -n "${HYPRDESK_DEPS_SKIP:-}" ]]; then
+    HYPRDESK_DEPS_SKIP=""
+    hyprdesk_optdeps_scan "$PM" >/dev/null
 fi
 # Ce que ce relevé change pour la suite.
 has_cmd() { command -v "$1" >/dev/null 2>&1; }
@@ -1543,6 +1563,11 @@ esac
 if ((${#OPT_PKGS[@]} > 0)); then
     optional "$(t "dépendances facultatives absentes (voir l'étape Dépendances facultatives)" "missing optional dependencies (see the Optional dependencies step)")" \
         "$(hyprdesk_install_hint "$PM") ${OPT_PKGS[*]}"
+fi
+if ! has_cmd nmcli && NET_HOLDER="$(hyprdesk_network_holder)"; then
+    mapfile -t NM_PKGS < <(hyprdesk_with_companions "$PM" "$(hyprdesk_pkg_name "$PM" networkmanager)")
+    optional "$(t "widget Réseau : il lui faut NetworkManager, à activer à la place de $NET_HOLDER, qui tient le réseau" "Network widget: it needs NetworkManager, to enable instead of $NET_HOLDER, which runs the network")" \
+        "$(hyprdesk_install_hint "$PM") ${NM_PKGS[*]}"
 fi
 if ((${#OPT_MANUAL[@]} > 0)); then
     if [[ -n "$AUR" ]]; then

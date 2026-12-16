@@ -255,6 +255,20 @@ plan_choices() {
             "$(hyprdesk_t "Déverrouiller au doigt" "Unlock with a finger")" \
             "$(hyprdesk_t "aucun lecteur détecté" "no reader detected")"
     fi
+    # Programmes des widgets de la barre (MLG-645) : cochés quand il en manque.
+    local manquants tenu
+    manquants="$(HYPRDESK_DEPS_ONLY="$HYPRDESK_WIDGET_DEPS" hyprdesk_optdeps_missing "$(hyprdesk_pm)" | cut -f1 | paste -sd, - | sed 's/,/, /g')"
+    if [[ -n "$manquants" ]]; then
+        state=offered v=1 detail="$(hyprdesk_t "absents : $manquants" "missing: $manquants")"
+        [[ "${WIDGET_DEPS:-}" == 0 ]] && v=0
+    else
+        state=kept v=1 detail="$(hyprdesk_t "déjà là" "already there")"
+    fi
+    if ! hyprdesk_probe prog:nmcli && tenu="$(hyprdesk_network_holder)"; then
+        detail+="$(hyprdesk_t " ; sans NetworkManager, $tenu tient le réseau" "; without NetworkManager, $tenu runs the network")"
+    fi
+    plan_line choice widget_deps bool "$state" "$v" "--widget-deps|--no-widget-deps" \
+        "$(hyprdesk_t "Programmes des widgets (réseau, Bluetooth, énergie)" "Widget programs (network, Bluetooth, power)")" "$detail"
     # Réglages de l'installation.
     plan_line choice deps bool offered "$([[ "${HYPRDESK_NO_DEPS:-0}" == 1 ]] && echo 0 || echo 1)" "|--no-deps" \
         "$(hyprdesk_t "Installer les prérequis manquants (paquets, Rust récente)" "Install missing prerequisites (packages, recent Rust)")" ""

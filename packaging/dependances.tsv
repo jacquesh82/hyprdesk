@@ -32,6 +32,7 @@ hyprctl	requis	prog:hyprctl	hyprland	hyprland	hyprland	hyprland	Hyprland : fenê
 wpctl	facultatif	prog:wpctl	wireplumber	wireplumber	wireplumber	wireplumber	Son : volume, sorties et entrées	Sound: volume, outputs and inputs
 nmcli	facultatif	prog:nmcli	networkmanager	network-manager	NetworkManager	NetworkManager	Réseau : Wi-Fi, Ethernet, VPN	Network: Wi-Fi, Ethernet, VPN
 bluetoothctl	facultatif	prog:bluetoothctl	bluez-utils	bluez	bluez	bluez	Bluetooth	Bluetooth
+bluetoothd	facultatif	fichier:/usr/lib/bluetooth/bluetoothd,/usr/libexec/bluetooth/bluetoothd	bluez	bluez	bluez	bluez	Bluetooth : service des appareils (BlueZ)	Bluetooth: device service (BlueZ)
 powerprofilesctl	facultatif	prog:powerprofilesctl	power-profiles-daemon	power-profiles-daemon	power-profiles-daemon	power-profiles-daemon	Profils d'énergie	Power profiles
 hypridle	facultatif	prog:hypridle	hypridle	hypridle	hypridle	hypridle	Veille et verrouillage automatique	Idle and automatic locking
 checkupdates	facultatif	prog:checkupdates	pacman-contrib	-	-	-	Mises à jour en attente (Arch)	Pending updates (Arch)
@@ -95,6 +96,7 @@ lspci	facultatif	prog:lspci	pciutils	pciutils	pciutils	pciutils	Cartes graphique
 openssl	facultatif	prog:openssl	openssl	openssl	openssl	openssl	Bureau à distance par VNC : connexion chiffrée	Remote desktop over VNC: encrypted connection
 pactl	facultatif	prog:pactl	libpulse	pulseaudio-utils	pulseaudio-utils	pulseaudio-utils	Son : volume suivi en direct (sinon relu toutes les 2 s)	Sound: volume followed live (otherwise read every 2 s)
 wayle	facultatif	prog:wayle	wayle	-	-	-	Notifications par wayle (sans lui, hyprdesk les affiche)	Notifications by wayle (without it, hyprdesk shows them)
+python-gobject	suggéré	-	python-gobject	-	-	-	Profils d'énergie : powerprofilesctl (Arch ; ailleurs, son paquet l'entraîne)	Power profiles: powerprofilesctl (Arch; elsewhere its package pulls it in)
 nm-connection-editor	suggéré	-	nm-connection-editor	network-manager-gnome	nm-connection-editor	NetworkManager-connection-editor	Réglages réseau avancés	Advanced network settings
 blueman	suggéré	-	blueman	blueman	blueman	blueman	Réglages Bluetooth avancés	Advanced Bluetooth settings
 pavucontrol	suggéré	-	pavucontrol	pavucontrol	pavucontrol	pavucontrol	Réglages du son avancés	Advanced sound settings

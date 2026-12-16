@@ -353,7 +353,8 @@ if [[ " ${PENDING[*]} " == *" hyprdesk "* ]]; then
     OPTS=()
     if [[ -f "$STATE_DIR/install-options" ]]; then
         while IFS= read -r o; do
-            [[ -z "$o" || "$o" == --greeter ]] && continue
+            # --widget-deps : fait à l'installation, rien à réinstaller.
+            [[ -z "$o" || "$o" == --greeter || "$o" == --widget-deps ]] && continue
             OPTS+=("$o")
         done < "$STATE_DIR/install-options"
     fi
