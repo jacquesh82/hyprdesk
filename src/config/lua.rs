@@ -4542,7 +4542,7 @@ mod tests {
             hd.exe = "/usr/bin/hyprdesk"
             hd.gpus = function() return { { address = "0000:01:00.0", name = "GeForce RTX 3070",
                 driver = "vfio-pci", state = "vfio", boot = "vfio", boot_default = "vfio",
-                boot_saved = false, nvidia_module = true, busy = false, ready = true } } end
+                boot_saved = false, nvidia_module = true, busy = false, ready = true, can_keep = true } } end
             "#,
         )
         .exec()

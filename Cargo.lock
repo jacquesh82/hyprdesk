@@ -1732,6 +1732,7 @@ dependencies = [
 name = "hyprdesk-helper"
 version = "0.1.0"
 dependencies = [
+ "hyprdesk-hote",
  "hyprdesk-i18n",
  "libc",
  "serde",

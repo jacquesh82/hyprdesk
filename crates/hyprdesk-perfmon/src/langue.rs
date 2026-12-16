@@ -35,6 +35,14 @@ const EN: &[(&str, &str)] = &[
     ("Processus", "Processes"),
     ("Groupes", "Groups"),
     ("Règles", "Rules"),
+    (
+        "Groupes et règles indisponibles ici",
+        "Groups and rules unavailable here",
+    ),
+    (
+        "C'est systemd qui range chaque application dans son groupe et sait le plafonner, le geler ou l'arrêter. Ce système n'en a pas : toute la session vit dans un seul groupe. Performances et Processus marchent en entier.",
+        "systemd is what puts each application in its own group and can cap, freeze or stop it. This system does not have it: the whole session lives in a single group. Performance and Processes work fully.",
+    ),
     ("Fluide", "Smooth"),
     ("Sous tension", "Under pressure"),
     ("Saturé", "Saturated"),

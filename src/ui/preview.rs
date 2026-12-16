@@ -2919,6 +2919,7 @@ impl Preview {
                 local_rtc: false,
                 zones: vec!["Europe/London".into(), "Europe/Paris".into()],
                 loaded: true,
+                can_set: true,
                 error: None,
             };
         }

@@ -246,6 +246,10 @@ fn ligne_app<'a>(app: &'a App, a: &Application) -> Element<'a, Message> {
     .spacing(0)
     .align_y(Alignment::Center);
     if choisi {
+        let protegee = app
+            .procs
+            .iter()
+            .any(|p| a.pids.contains(&p.pid) && hyprdesk_perfmon::coupables::protege(p));
         r = r.push(
             row![
                 a.fenetres.first().map(|w| {
@@ -254,10 +258,12 @@ fn ligne_app<'a>(app: &'a App, a: &Application) -> Element<'a, Message> {
                         .style(iced::widget::button::primary)
                         .on_press(Message::AllerFenetre(w.adresse.clone()))
                 }),
+                // Hyprland ou le bureau dedans (`session-2.scope`) : tout
+                // terminer fermerait la session.
                 button(text(t("Terminer l'application")).size(12))
                     .padding([3, 8])
                     .style(iced::widget::button::secondary)
-                    .on_press(Message::TerminerApp(a.pids.clone())),
+                    .on_press_maybe((!protegee).then(|| Message::TerminerApp(a.pids.clone()))),
             ]
             .spacing(6),
         );
@@ -392,7 +398,8 @@ fn actions<'a>(app: &'a App, p: &'a Proc) -> Element<'a, Message> {
                         .style(iced::widget::button::secondary)
                         .on_press(Message::AllerFenetre(w.adresse.clone()))
                 }),
-                bouton("Voir le groupe", Message::VoirGroupe(p.cgroup.clone())),
+                hyprdesk_perfmon::cgroup::groupes_disponibles()
+                    .then(|| bouton("Voir le groupe", Message::VoirGroupe(p.cgroup.clone()))),
             ]
             .spacing(6)
             .align_y(Alignment::Center),

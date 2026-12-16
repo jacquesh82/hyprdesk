@@ -234,6 +234,23 @@ impl App {
                 .into()
         };
 
+        // L'écran de connexion est un service posé par hyprdesk : systemd
+        // seulement (MLG-628).
+        if !hyprdesk_hote::hote().pose_au_demarrage() {
+            return column![
+                small(
+                    crate::i18n::tr(
+                        "L'écran de connexion de hyprdesk demande systemd : sur ce système, le gestionnaire de connexion en place reste. L'essai marche quand même.",
+                    )
+                    .to_string(),
+                    dim,
+                ),
+                self.login_button("Essayer l'écran (démo)", Some(Msg::Demo)),
+            ]
+            .spacing(10)
+            .into();
+        }
+
         // En service.
         let current = match s.dm.as_deref() {
             None => crate::i18n::tr("aucun : connexion en console").to_string(),

@@ -2302,6 +2302,8 @@ fn main() -> ExitCode {
                 .and_then(|c| c.bar.map(|b| b.global_menu))
                 .unwrap_or_default();
             println!("\n{}", block_on(hyprdesk::globalmenu::rapport(menu_global)));
+            // système hôte (MLG-628) : logind, bus de session, services, groupes
+            println!("\n{}", hyprdesk::hote::rapport(&hyprdesk::hote::constat()));
             // services freedesktop (MLG-419) : qui tient chacun, hyprdesk par défaut
             let fdo = config::lua::load_settings_only(&config_path)
                 .map(|c| hyprdesk::fdo_services::Settings {

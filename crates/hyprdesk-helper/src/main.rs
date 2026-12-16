@@ -150,6 +150,7 @@ fn execute(s: &Step) -> Result<(), String> {
                 ))
             }
         }
+        Step::Refuse(pourquoi) => Err(tr(pourquoi).into()),
         Step::Write { path, contents } => write_atomic(Path::new(path), contents),
         Step::Remove { path } => match std::fs::remove_file(path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{path} : {e}")),

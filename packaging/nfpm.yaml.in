@@ -242,8 +242,7 @@ archlinux:
 # - chargées à l'exécution : Wayland, xkbcommon, Vulkan, et EGL + wayland-egl
 #   (rendu de secours sans pilote Vulkan) ; X11 seulement hors Wayland, non requis ;
 # - programmes : xdg-mime / xdg-open (applications par défaut, ouverture des
-#   fichiers), tar (partage, thèmes), systemctl / loginctl / timedatectl
-#   (session, veille, date), fc-list (polices) ; wl-copy / wl-paste
+#   fichiers), tar (partage, thèmes), loginctl (verrouillage), fc-list (polices) ; wl-copy / wl-paste
 #   (copier-coller) ; notify-send (notifications des captures, de la batterie,
 #   de LYRA) ; xdg-user-dir (dossiers Images et Vidéos des captures) ;
 #   greetd et cage (écran de connexion, Réglages → Écran de connexion) :

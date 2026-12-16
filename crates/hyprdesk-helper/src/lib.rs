@@ -39,8 +39,6 @@ pub const PROTOCOL: u32 = 1;
 pub const PACKAGE_CACHE_KEEP: u32 = 2;
 /// Taille gardée des journaux (`journalctl --vacuum-size`).
 pub const JOURNAL_KEEP: &str = "500M";
-/// Découverte des imprimantes (DNS-SD).
-pub const AVAHI: &str = "avahi-daemon.service";
 /// Règle polkit « un seul mot de passe par mise à jour » (MLG-160).
 pub const UPDATES_RULE_PATH: &str = "/etc/polkit-1/rules.d/50-hyprdesk-updates.rules";
 pub const UPDATES_RULE: &str = include_str!("../../../packaging/polkit/50-hyprdesk-updates.rules");

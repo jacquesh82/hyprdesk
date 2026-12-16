@@ -55,6 +55,7 @@ pub mod greeter_setup;
 pub mod greeter_ui;
 pub mod gsettings;
 pub mod history;
+pub mod hote;
 pub mod hypr;
 pub mod hyprbars;
 pub mod hyprbars_build;

@@ -225,7 +225,7 @@ system and shows the selected options before making changes.
 
 | Requirement     | Details                                                                        |
 | --------------- | ------------------------------------------------------------------------------ |
-| System          | Linux on x86_64 or aarch64, systemd, a regular user session, and `sudo` access |
+| System          | Linux on x86_64 or aarch64, systemd or OpenRC with elogind, and `sudo` access   |
 | Desktop         | Hyprland 0.57+ and a Vulkan or GL driver                                       |
 | Package manager | pacman (Arch), apt (Debian/Ubuntu), dnf (Fedora), or zypper (openSUSE)         |
 | Build           | Rust and ~4 GiB free, only to build the repository or LYRA and myMFA           |

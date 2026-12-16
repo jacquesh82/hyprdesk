@@ -245,7 +245,7 @@ ce soit.
 
 | Critère | Détails |
 | --- | --- |
-| Système | Linux x86_64 ou aarch64, systemd, une session utilisateur ordinaire, et un accès `sudo` |
+| Système | Linux x86_64 ou aarch64, systemd, ou OpenRC avec elogind, une session utilisateur ordinaire, et un accès `sudo` |
 | Bureau | Hyprland 0.57+ et un pilote Vulkan ou GL |
 | Gestionnaire de paquets | pacman (Arch), apt (Debian/Ubuntu), dnf (Fedora) ou zypper (openSUSE) |
 | Construction | Rust et ~4 Gio libres, seulement pour compiler le dépôt ou LYRA et myMFA |

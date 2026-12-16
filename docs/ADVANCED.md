@@ -76,6 +76,15 @@ of them depends on iced or Lua.
   that is not restarted; `hyprdesk restart` (76) comes back at once. The log is
   `~/.local/state/hyprdesk/hyprdesk.log` (`hyprdesk logs [-f]`).
   `hyprdesk.service` remains for one version and only runs `hyprdesk start`.
+  Sleep, power off and inhibitors go through logind or elogind. Machine
+  services (Avahi, RustDesk, the firewall state) go through one crate,
+  `crates/hyprdesk-hote`, with one file per init system; `tests/init_confine.rs`
+  fails if a command of an init system is run from anywhere else. Without
+  systemd, three things are greyed out: HyprPerf's groups and rules, the
+  hyprdesk login screen, and the GPU driver kept for boot. Setting the time
+  zone needs `timedate1` (`openrc-settingsd` on OpenRC). `hyprdesk doctor`
+  shows all this under “Host system”; without a session bus, start Hyprland
+  with `dbus-run-session start-hyprland`.
 - **Nothing blocks rendering.** Hyprland calls that move windows go through
   a sequential actor. Widget data is collected off the UI thread, and only
   while the desktop is visible. External commands run with a time limit, a

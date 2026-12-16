@@ -634,6 +634,8 @@ CPU for the focused window, a warning when a background application holds
 several cores for minutes, a memory guard for the desktop, Background
 groups slowed down in power-saver mode, and 24 hours of history shown in
 Performance. From a terminal: `hyprperf run <group> -- <command>`.
+Groups and rules need systemd: on OpenRC their tabs are greyed out, while
+Performance and Processes work fully.
 
 **Adding your own shortcuts.** At the top of **Settings → Shortcuts**, the
 **Add a shortcut** button (the Settings search finds it too) first captures

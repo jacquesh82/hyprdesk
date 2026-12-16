@@ -325,12 +325,16 @@ pub fn enabled_units(out: &str) -> Vec<String> {
         .collect()
 }
 
-/// Services systemd de l'utilisateur ([`parse_units`]) ; rien sans systemd.
+/// Services systemd de l'utilisateur ([`parse_units`]) ; rien si
+/// l'hôte n'a pas de services d'utilisateur.
 fn systemd_units() -> (Vec<(String, String)>, bool) {
+    let Some(services) = hyprdesk_hote::hote().service_utilisateur() else {
+        return Default::default();
+    };
     let run = |args: &[&str]| {
-        std::process::Command::new("systemctl")
-            .arg("--user")
-            .args(args)
+        services
+            .appel(args)
+            .préparer()
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .output()

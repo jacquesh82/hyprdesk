@@ -1291,6 +1291,10 @@ if greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit && "$GREET
 elif greeter_ours; then
     hd_ok "$(t "déjà l'écran de hyprdesk (greetd)" "already the hyprdesk login screen (greetd)")"
     GREETER=no
+elif [[ ! -d /run/systemd/system ]]; then
+    GREETER_WHY="$(t "l'écran de connexion de hyprdesk demande systemd" "the hyprdesk login screen needs systemd")"
+    hd_info "$(t "non proposé :" "not offered:") $GREETER_WHY"
+    GREETER=no
 elif [[ "$GREETER_READY" == 0 && "$GREETER_INSTALLABLE" == 0 ]]; then
     # Sans greetd ni cage, et rien pour les installer : pas de proposition.
     GREETER_WHY="$(t "greetd ou cage absent, et pas dans les dépôts de ${PM:-la distribution}" "greetd or cage missing, and not in the ${PM:-distribution} repositories")"

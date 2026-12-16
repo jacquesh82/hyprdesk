@@ -654,7 +654,9 @@ plus de processeur pour la fenêtre active, une alerte quand une application
 d'arrière-plan tient plusieurs cœurs pendant des minutes, une garde mémoire
 pour le bureau, les groupes Arrière-plan freinés en économie d'énergie, et
 24 h d'historique montrées dans Performances. Depuis un terminal :
-`hyprperf run <groupe> -- <commande>`.
+`hyprperf run <groupe> -- <commande>`. Groupes et règles demandent
+systemd : sous OpenRC leurs onglets sont grisés, Performances et Processus
+marchent en entier.
 
 **Ajouter ses propres raccourcis.** En tête de **Réglages → Raccourcis**, le
 bouton **Ajouter un raccourci** (la recherche des Réglages le trouve aussi)
