@@ -35,7 +35,7 @@ reach: no daemon, no Lua, no SQLite, no file index.
 | lock screen | `hyprdesk-lock` | the daemon, logind, hypridle, the laptop lid | a **separate** process that runs no Lua |
 | login screen | `hyprdesk-greeter` | greetd | before any user session exists |
 | polkit agent | `hyprdesk-polkit` | the daemon (supervised component) | authentication dialogs, no Lua |
-| root helper | `hyprdesk-helper` | `pkexec`, when you confirm an administrator action | the only hyprdesk binary run as root: one checked verb per action (printers, groups, cleanup, languages, updates password rule, GPU driver, system updates, login screen setup; `hyprdesk-gpu.service` at boot), its own polkit actions; no iced, no Lua. `hyprdesk doctor` shows which one is used |
+| root helper | `hyprdesk-helper` | `pkexec`, when you confirm an administrator action | the only hyprdesk binary run as root: one checked verb per action (printers, groups, cleanup, languages, updates password rule, GPU driver, system updates, login screen setup; the `hyprdesk-gpu` service at boot), its own polkit actions; no iced, no Lua. `hyprdesk doctor` shows which one is used |
 | theme engine | `hyprdesk-theme-engine` | you, a script, LYRA; `watch` stays resident | resolves packs, writes each app's files, publishes `palette.json`; no iced, no Lua. The daemon calls the same library in process |
 
 `hyprdesk lock`, `hyprdesk greeter` and `hyprdesk polkit-ui` are still valid
@@ -79,10 +79,11 @@ of them depends on iced or Lua.
   Sleep, power off and inhibitors go through logind or elogind. Machine
   services (Avahi, RustDesk, the firewall state) go through one crate,
   `crates/hyprdesk-hote`, with one file per init system; `tests/init_confine.rs`
-  fails if a command of an init system is run from anywhere else. Without
-  systemd, two things are greyed out: the hyprdesk login screen and the GPU
-  driver kept for boot. Setting the time
-  zone needs `timedate1` (`openrc-settingsd` on OpenRC). `hyprdesk doctor`
+  fails if a command of an init system is run from anywhere else. The GPU
+  driver kept for boot is a service of the machine, `hyprdesk-gpu`: a systemd
+  unit, or `/etc/init.d/hyprdesk-gpu` on OpenRC, started before the login
+  screen. Without systemd, the hyprdesk login screen is greyed out. Setting the
+  time zone needs `timedate1` (`openrc-settingsd` on OpenRC). `hyprdesk doctor`
   shows all this under “Host system”; without a session bus, start Hyprland
   with `dbus-run-session start-hyprland`.
 - **HyprPerf's groups have two engines.** The kernel wants a single writer per

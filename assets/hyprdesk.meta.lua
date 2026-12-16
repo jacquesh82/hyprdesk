@@ -364,7 +364,7 @@ function hd.batteries() end
 ---@field boot "nvidia"|"display"|"vfio" # pilote des prochains démarrages
 ---@field boot_default "nvidia"|"vfio" # celui du démarrage sans choix de hyprdesk
 ---@field boot_saved boolean # un choix de hyprdesk est gardé pour le démarrage
----@field can_keep boolean # le choix peut être gardé au démarrage (systemd seulement)
+---@field can_keep boolean # le choix peut être gardé au démarrage (systemd ou OpenRC)
 ---@field nvidia_module boolean # le pilote nvidia est installé pour ce noyau
 ---@field display boolean # la carte a ses sorties d'affichage (nvidia_drm)
 ---@field busy boolean # une bascule `hyprdesk gpu` est en cours

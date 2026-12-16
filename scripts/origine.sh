@@ -58,6 +58,8 @@ ORIGINE_SYS_PATHS=(
     /etc/polkit-1/rules.d/50-hyprdesk-updates.rules
     /etc/hyprdesk
     /etc/systemd/system/hyprdesk-gpu.service
+    /etc/runlevels/default/hyprdesk-gpu
+    /etc/init.d/hyprdesk-gpu
     /etc/vconsole.conf
     /etc/X11/xorg.conf.d/00-keyboard.conf
     /usr/local/bin/hyprdesk

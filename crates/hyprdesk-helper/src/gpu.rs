@@ -2,7 +2,7 @@
 //! bascule à chaud vers `nvidia` et retour (MLG-162). Partie commune à
 //! hyprdesk (lecture, widget « gpu ») et au helper root, qui seul bascule
 //! (`hyprdesk-helper gpu apply …`) et applique les choix du démarrage
-//! (`hyprdesk-helper gpu boot`, hyprdesk-gpu.service) : MLG-507. La
+//! (`hyprdesk-helper gpu boot`, service hyprdesk-gpu) : MLG-507. La
 //! description complète des cibles et des choix est en tête de
 //! `src/gpu.rs` (hyprdesk).
 
@@ -242,7 +242,7 @@ pub fn parse_boot(s: &str) -> BTreeMap<String, Target> {
 fn render_boot(m: &BTreeMap<String, Target>) -> String {
     let mut s = String::from(
         "# Pilote du GPU aux prochains démarrages, choisi dans hyprdesk (widget « gpu »).\n\
-         # Appliqué par hyprdesk-gpu.service ; une adresse absente garde le pilote du démarrage.\n",
+         # Appliqué par le service hyprdesk-gpu ; une adresse absente garde le pilote du démarrage.\n",
     );
     for (a, t) in m {
         s.push_str(&format!("{a}={}\n", t.as_str()));
@@ -529,10 +529,10 @@ fn set_display(dev: &Path, on: bool) -> Result<(), String> {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        return Err(hyprdesk_i18n::tr(
-            "nvidia est chargé, mais nvidia_drm n'a pas créé de sortie d'affichage (voir journalctl -k)",
-        )
-        .to_string());
+        return Err(hyprdesk_i18n::tr!(
+            "nvidia est chargé, mais nvidia_drm n'a pas créé de sortie d'affichage (voir {c})",
+            c = hote_de_la_machine().messages_du_noyau()
+        ));
     }
     if run("rmmod", &["nvidia_drm"]) {
         Ok(())
@@ -573,10 +573,10 @@ fn to_nvidia(r: &Roots, dev: &Path, address: &str, display: bool) -> Result<(), 
     }
     let back = to_vfio(r, dev);
     Err(match back {
-        Ok(()) => hyprdesk_i18n::tr(
-            "Échec du chargement de nvidia, GPU rendu à vfio-pci (voir journalctl -k)",
-        )
-        .to_string(),
+        Ok(()) => hyprdesk_i18n::tr!(
+            "Échec du chargement de nvidia, GPU rendu à vfio-pci (voir {c})",
+            c = hote_de_la_machine().messages_du_noyau()
+        ),
         Err(e) => hyprdesk_i18n::tr!(
             "Échec du chargement de nvidia, et retour à vfio-pci impossible : {e}",
             e = e
@@ -681,7 +681,7 @@ pub fn apply(target: Target, address: &str, persist: Persist) -> Result<(), Stri
     Ok(())
 }
 
-/// `hyprdesk-helper gpu boot` (root, hyprdesk-gpu.service) : applique les choix gardés.
+/// `hyprdesk-helper gpu boot` (root, service hyprdesk-gpu) : applique les choix gardés.
 pub fn boot() -> Result<(), String> {
     let r = Roots::default();
     let saved = parse_boot(&read(&r.etc.join("hyprdesk/gpu-boot")));

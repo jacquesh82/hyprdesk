@@ -38,7 +38,7 @@ pub enum Step {
         address: String,
         persist: Persist,
     },
-    /// Choix du démarrage appliqués (hyprdesk-gpu.service).
+    /// Choix du démarrage appliqués (service hyprdesk-gpu).
     GpuBoot,
     /// Écran de connexion (module [`crate::greeter`]).
     GreeterPackages,
@@ -68,10 +68,11 @@ pub const SYSTEM_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 
 /// Aucun gestionnaire de services connu.
 const SANS_SERVICES: &str = "ce système ne laisse pas hyprdesk piloter ses services";
-/// L'écran de connexion et la carte graphique au démarrage sont des services
-/// que hyprdesk écrit lui-même : pour systemd seulement.
+/// Le pilote de la carte graphique au démarrage est un service que hyprdesk
+/// écrit lui-même.
 const SANS_DEMARRAGE: &str =
-    "hyprdesk ne sait poser ses services au démarrage de la machine qu'avec systemd";
+    "hyprdesk ne sait poser ses services au démarrage de la machine qu'avec systemd ou OpenRC";
+const SANS_ECRAN: &str = "hyprdesk ne sait poser son écran de connexion qu'avec systemd";
 
 /// Avec systemd, l'arbre des cgroups est à lui.
 const DEJA_DELEGUE: &str = "systemd tient déjà les groupes de cette session : rien à déléguer";
@@ -95,18 +96,18 @@ pub fn plan_pour(v: &Verb, hote: &dyn Hote) -> Vec<Step> {
                 .collect(),
             None => vec![Step::Refuse(SANS_SERVICES)],
         };
-    let permis = match v {
+    let refus = match v {
         Verb::GreeterInstall { .. } | Verb::GreeterEnable | Verb::GreeterRestore => {
-            hote.pose_l_ecran_de_connexion()
+            (!hote.pose_l_ecran_de_connexion()).then_some(SANS_ECRAN)
         }
         Verb::GpuApply {
             persist: Persist::Boot | Persist::Next,
             ..
-        } => hote.garde_le_pilote(),
-        _ => true,
+        } => (!hote.garde_le_pilote()).then_some(SANS_DEMARRAGE),
+        _ => None,
     };
-    if !permis {
-        return vec![Step::Refuse(SANS_DEMARRAGE)];
+    if let Some(raison) = refus {
+        return vec![Step::Refuse(raison)];
     }
     let run = |program: &'static str, args: &[&str]| Step::Run {
         program,
@@ -402,19 +403,28 @@ mod tests {
             address: "0000:01:00.0".into(),
             persist,
         };
-        for v in [Verb::GreeterEnable, gpu(Persist::Boot), gpu(Persist::Next)] {
+        for h in ["openrc", "aucun"] {
             assert_eq!(
-                plan_pour(&v, hote("openrc")),
-                [Step::Refuse(SANS_DEMARRAGE)]
+                plan_pour(&Verb::GreeterEnable, hote(h)),
+                [Step::Refuse(SANS_ECRAN)]
             );
-            assert_ne!(
-                plan_pour(&v, hote("systemd")),
-                [Step::Refuse(SANS_DEMARRAGE)]
-            );
+        }
+        assert_eq!(
+            plan_pour(&Verb::GreeterEnable, hote("systemd")),
+            [Step::GreeterEnable]
+        );
+        for v in [gpu(Persist::Boot), gpu(Persist::Next)] {
+            for h in ["systemd", "openrc"] {
+                assert!(matches!(
+                    plan_pour(&v, hote(h))[..],
+                    [Step::GpuApply { .. }]
+                ));
+            }
+            assert_eq!(plan_pour(&v, hote("aucun")), [Step::Refuse(SANS_DEMARRAGE)]);
         }
         // La bascule à chaud ne demande rien au démarrage.
         assert!(matches!(
-            plan_pour(&gpu(Persist::Session), hote("openrc"))[..],
+            plan_pour(&gpu(Persist::Session), hote("aucun"))[..],
             [Step::GpuApply { .. }]
         ));
     }

@@ -148,7 +148,7 @@ pub enum Verb {
         address: String,
         persist: gpu::Persist,
     },
-    /// Applique les choix gardés pour le démarrage (hyprdesk-gpu.service :
+    /// Applique les choix gardés pour le démarrage (service hyprdesk-gpu :
     /// lancé par systemd, pas par pkexec).
     GpuBoot,
     /// Met à jour les paquets du système, sans question.

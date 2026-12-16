@@ -37,8 +37,8 @@ impl Hote for Systemd {
         true
     }
 
-    fn garde_le_pilote(&self) -> bool {
-        true
+    fn messages_du_noyau(&self) -> &'static str {
+        "journalctl -k"
     }
 }
 

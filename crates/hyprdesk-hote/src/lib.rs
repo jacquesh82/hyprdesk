@@ -90,10 +90,13 @@ pub trait Hote: Sync {
     fn pose_l_ecran_de_connexion(&self) -> bool {
         false
     }
-    /// Y garde-t-il le pilote de la carte graphique au démarrage ? Même
-    /// réserve (MLG-654).
+    /// Y garde-t-il le pilote de la carte graphique au démarrage ?
     fn garde_le_pilote(&self) -> bool {
-        false
+        self.demarrage().is_some()
+    }
+    /// Où lire les messages du noyau, pour un message d'erreur.
+    fn messages_du_noyau(&self) -> &'static str {
+        "dmesg"
     }
 }
 
@@ -358,11 +361,14 @@ mod tests {
     #[test]
     fn ce_que_chaque_hote_pose() {
         for h in HOTES {
-            let voulu = h.id() == "systemd";
-            assert_eq!(h.pose_l_ecran_de_connexion(), voulu, "{}", h.id());
-            assert_eq!(h.garde_le_pilote(), voulu, "{}", h.id());
-            assert!(!h.pose_l_ecran_de_connexion() || h.connexion().is_some());
-            assert!(!h.garde_le_pilote() || h.demarrage().is_some());
+            let (ecran, pilote) = match h.id() {
+                "systemd" => (true, true),
+                "openrc" => (false, true),
+                _ => (false, false),
+            };
+            assert_eq!(h.pose_l_ecran_de_connexion(), ecran, "{}", h.id());
+            assert_eq!(h.garde_le_pilote(), pilote, "{}", h.id());
+            assert!(!ecran || h.connexion().is_some());
         }
         assert!(aucun::Aucun.connexion().is_none());
         assert!(aucun::Aucun.demarrage().is_none());

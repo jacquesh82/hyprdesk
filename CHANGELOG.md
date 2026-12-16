@@ -119,8 +119,10 @@ and this project adheres to
   discovery, remote control and the firewall state use `rc-service` and
   `rc-update` there, the date page reads the time zone itself, and `hyprdesk
   doctor` gains a “Host system” section. What only systemd can do is greyed
-  out, with the reason: the hyprdesk login screen, the GPU driver kept for
-  boot (MLG-628).
+  out, with the reason: the hyprdesk login screen (MLG-628).
+- **GPU driver kept for boot on OpenRC** — the `gpu` widget can keep its choice
+  for the next boots there too: hyprdesk installs `/etc/init.d/hyprdesk-gpu`,
+  which runs before the login screen (MLG-654).
 - **HyprPerf: groups and rules without systemd** — where systemd does not run,
   HyprPerf manages cgroups v2 itself: one group per application, caps, freeze,
   stop, presets, rules, foreground boost and memory guard. `hyprdesk-helper
