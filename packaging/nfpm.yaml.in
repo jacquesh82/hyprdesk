@@ -253,6 +253,8 @@ archlinux:
 #   Dépendances) et les renvois des menus : gio (corbeille), rfkill (mode
 #   avion), pkexec (mises à jour, assistant d'installation), checkupdates / flatpak (mises à jour).
 # Le binaire ne lie que glibc, libgcc et PAM (objdump -p : NEEDED).
+# Pas de systemd dans depends (MLG-627) : le même paquet sert avec un autre
+# système d'init (Artix, Devuan…), où elogind rend les services de logind.
 # recommends et suggests (deb, rpm), depends et suggests (archlinux) suivent
 # packaging/dependances.tsv, la source unique (MLG-442 ; tests de
 # src/doctor.rs) : une dépendance s'y ajoute d'abord.
@@ -268,7 +270,6 @@ overrides:
       - libvulkan1
       - libegl1
       - xdg-utils
-      - systemd
       - fontconfig
     recommends:
       - hyprland
@@ -351,7 +352,6 @@ overrides:
       - libglvnd-egl
       - xdg-utils
       - tar
-      - systemd
       - fontconfig
     recommends:
       - hyprland
@@ -440,7 +440,6 @@ overrides:
       - libglvnd
       - xdg-utils
       - tar
-      - systemd
       - fontconfig
       - hyprland
     # optdepends : « paquet: raison ».

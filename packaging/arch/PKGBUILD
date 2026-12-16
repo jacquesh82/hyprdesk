@@ -15,6 +15,7 @@ url='https://github.com/jacquesh82/hyprdesk'
 license=('GPL-3.0-or-later AND OFL-1.1')
 # Relevé de scripts/package.sh : liées (glibc, libgcc, PAM), chargées à
 # l'exécution (Wayland, xkbcommon, Vulkan, EGL), programmes appelés.
+# Pas de systemd : le même paquet sert Artix, avec OpenRC et elogind (MLG-627).
 depends=(
   'fontconfig'
   'glibc'
@@ -23,7 +24,6 @@ depends=(
   'libglvnd'
   'libxkbcommon'
   'pam'
-  'systemd'
   'tar'
   'vulkan-icd-loader'
   'wayland'
