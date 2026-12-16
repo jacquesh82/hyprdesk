@@ -57,6 +57,7 @@ members = [
     "crates/hyprterm-vt",
     "crates/hyprterm-pty",
     "crates/hyprterm-view",
+    "crates/hyprterm-plugin",
     "crates/hyprdesk-term",
     "crates/hyprdesk-index",
     "crates/hyprdesk-screensaver",
