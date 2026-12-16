@@ -237,6 +237,15 @@ pub enum Bound {
     Plugin(String, String),
 }
 
+/// Codes physiques d'une touche écrite par sa lettre ou son chiffre : assez
+/// pour relire une combinaison comme si elle était tapée.
+fn place(key: &str) -> Physical {
+    PLACES
+        .iter()
+        .find(|(n, _)| *n == key)
+        .map_or(Physical::Code(Code::Lang5), |(_, c)| Physical::Code(*c))
+}
+
 /// Raccourcis en vigueur : ceux des réglages, des plugins, puis ceux de
 /// départ.
 #[derive(Debug, Clone, Default)]
@@ -291,6 +300,17 @@ impl Keymap {
             }
         }
         map
+    }
+
+    /// Ce que fait déjà cette combinaison.
+    pub fn taken(&self, c: &Combo) -> Option<Bound> {
+        let key = NAMED
+            .iter()
+            .find(|(n, ..)| *n == c.key)
+            .map_or_else(|| Key::Character(c.key.as_str().into()), |(_, n, _)| {
+                Key::Named(*n)
+            });
+        self.find(&key, place(&c.key), c.mods)
     }
 
     pub fn find(&self, key: &Key, physical: Physical, m: Modifiers) -> Option<Bound> {

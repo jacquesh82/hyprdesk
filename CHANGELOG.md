@@ -58,6 +58,11 @@ and this project adheres to
   belongs to the advanced settings, folded at the bottom of each page. In the
   basic configuration, the foot of a pane names what it hides and shows it in
   one click (MLG-620).
+- **HyprFiles talks to the keyring directly** — passwords of remembered network
+  connections no longer go through `secret-tool` (package `libsecret`):
+  HyprFiles speaks to the Secret Service itself, over an encrypted session.
+  Passwords already saved are found as before, and a locked keyring now leaves
+  two minutes to answer its prompt (MLG-447).
 
 ### Fixed
 

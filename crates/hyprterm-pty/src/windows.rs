@@ -145,6 +145,11 @@ impl Pty {
         self.pid
     }
 
+    /// La console ne le dit pas sous Windows.
+    pub fn awaiting_password(&self) -> bool {
+        false
+    }
+
     pub fn foreground(&self) -> io::Result<Foreground> {
         // SAFETY : le handle de processus est ouvert pendant cet appel.
         match unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } {

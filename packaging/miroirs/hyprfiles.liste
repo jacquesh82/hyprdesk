@@ -7,6 +7,8 @@ membre  crates/hyprdesk-scout
 membre  crates/hyprdesk-theme-client
 # Règles des objets fichiers communes avec le bureau (MLG-509).
 membre  crates/hyprdesk-files
+# Trousseau de la session : mots de passe des connexions réseau (MLG-447).
+membre  crates/hyprdesk-keyring
 # Glisser-déposer Wayland, vers les applications et reçu (MLG-561, MLG-562).
 membre  crates/hyprdesk-dnd
 # Rendus de l'aperçu, communs au Coup d'œil (MLG-463), et leurs textes.
@@ -17,6 +19,8 @@ patch   iced_graphics
 patch   iced_tiny_skia
 # Fichiers glissés reçus par le presse-papiers de iced (MLG-562).
 patch   smithay-clipboard
+# Fenêtres figées au réveil (MLG-588) ; API de plateforme utilisée par le code.
+patch   iced_winit
 chemin  assets/fonts/mindlog
 chemin  locales/en.toml
 chemin  packaging/hyprfiles

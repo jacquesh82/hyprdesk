@@ -7,8 +7,10 @@
 mod app;
 mod cli;
 mod complete;
+mod config;
 mod dock;
 mod env;
+mod finder;
 mod history;
 mod hypr;
 #[cfg(unix)]
@@ -16,8 +18,16 @@ mod integration;
 #[cfg(unix)]
 mod ipc;
 mod journal;
+mod notify;
 mod options;
+mod picker;
+mod plugins;
+mod prefs;
+#[cfg(unix)]
+mod remote;
 mod request;
+mod secrets;
+mod settings_cli;
 mod shortcuts;
 mod suggest;
 mod term;
@@ -45,6 +55,17 @@ fn main() -> std::process::ExitCode {
         Ok(cli::Cli::Print(msg)) => {
             println!("{}", hyprdesk_i18n::tr_lines(&msg));
             return std::process::ExitCode::SUCCESS;
+        }
+        Ok(cli::Cli::Settings(a)) => return settings_cli::run(&a),
+        #[cfg(unix)]
+        Ok(cli::Cli::Remote(a)) => return remote::client(a),
+        #[cfg(windows)]
+        Ok(cli::Cli::Remote(_)) => {
+            eprintln!(
+                "hyprterm : {}",
+                hyprdesk_i18n::tr("la commande à distance n'existe pas encore sous Windows")
+            );
+            return std::process::ExitCode::from(2);
         }
         Err(e) => {
             eprintln!("hyprterm : {}", hyprdesk_i18n::tr_lines(&e));
