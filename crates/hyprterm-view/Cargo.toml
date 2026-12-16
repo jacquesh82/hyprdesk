@@ -10,4 +10,4 @@ publish = false
 [dependencies]
 hyprterm-vt = { path = "../hyprterm-vt" }
 regex = "1"
-iced = { version = "0.14", features = ["advanced"] }
+iced = { version = "0.14", features = ["advanced", "image-without-codecs"] }

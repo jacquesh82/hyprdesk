@@ -363,6 +363,7 @@ fn panes<'a>(
                 c.accent,
             )
             .on_select(move |s| Message::Selected(tid, s))
+            .on_animate(move || Message::Animate(tid))
             .on_hint(move |at| {
                 app.plugins
                     .hint_at(&t.screen, at)

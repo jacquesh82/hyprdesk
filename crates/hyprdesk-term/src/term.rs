@@ -135,7 +135,12 @@ impl Term {
         };
         Term {
             id,
-            screen: Screen::new(24, 80, profile.scrollback),
+            screen: {
+                let mut s = Screen::new(24, 80, profile.scrollback);
+                // Images transmises par fichier ou mémoire partagée.
+                s.set_graphics_io(hyprterm_vt::graphics::io::system());
+                s
+            },
             parser: Parser::new(),
             pty: None,
             pending: Some(spec),

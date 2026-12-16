@@ -149,6 +149,8 @@ pub enum Message {
     OpenPath(TermId, Vec<String>),
     /// Ctrl + clic sur le motif `n` d'un plugin, et le texte reconnu.
     Hint(TermId, usize, String),
+    /// Une image animée de ce terminal passe à la suivante.
+    Animate(TermId),
     /// Sélection faite à la souris, ou défaite.
     Selected(TermId, Option<String>),
     /// Appel d'un plugin.
@@ -1857,6 +1859,11 @@ impl App {
                         &h.plugin,
                         Event::Hint(h.index, text, self.plugin_context(id)),
                     );
+                }
+            }
+            Message::Animate(t) => {
+                if let Some(t) = self.terms.get_mut(&t) {
+                    t.screen.tick_animations(std::time::Instant::now());
                 }
             }
             Message::Selected(id, text) => {
