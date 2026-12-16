@@ -98,7 +98,7 @@ return {
             return { icon = "night-light-symbolic",
                      tooltip = string.format(hd.t("Éclairage nocturne géré par %s"), other) }
         end
-        if hd.exec("command -v hyprsunset") == "" then return { state = "hidden" } end
+        if not hd.has("hyprsunset") then return { state = "hidden" } end
         local on = wanted(o)
         -- hyprsunset relancé (ou Hyprland rechargé) : l'état est renvoyé.
         if hd.exec("pgrep -x hyprsunset 2>/dev/null") == "" then applied = nil end
@@ -121,7 +121,7 @@ return {
                               hd.spawn(string.format("%q ask %q %q", hd.exe, hd.t("Éclairage nocturne"),
                                   string.format(hd.t("Dans ma session Hyprland, hyprdesk ne peut pas prendre en charge « Éclairage nocturne » : %s le fait déjà. Trouve d'où il est lancé (hyprland.lua, exec-once, services systemd --user, ~/.config/autostart…), explique-moi, puis propose la modification qui laisse hyprdesk s'en charger sans rien casser. Demande-moi avant de modifier quoi que ce soit, et ne touche jamais à inputs.lua ni à monitors.lua."), other)))
                           end }
-            if hd.exec("command -v hyprsunset") ~= "" then
+            if hd.has("hyprsunset") then
                 m[#m + 1] = { label = hd.t("Laisser hyprdesk le gérer (cette session)"),
                               confirm = string.format(hd.t("Arrêter %s jusqu'à la prochaine session ?"), other),
                               action = function() hd.exec("pkill -x " .. other); applied = nil end }

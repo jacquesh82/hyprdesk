@@ -449,6 +449,8 @@ impl App {
 #[derive(Debug, Clone)]
 pub enum AMsg {
     P(PMsg),
+    /// Carte affichée : son champ existe, il peut prendre le clavier.
+    Opened,
     Closed(Id),
 }
 
@@ -482,13 +484,13 @@ impl Agent {
     fn update(&mut self, m: AMsg) -> Task<AMsg> {
         match m {
             AMsg::P(PMsg::Event(Event::State)) => Task::none(),
+            AMsg::Opened => iced::widget::operation::focus(INPUT_ID),
             AMsg::P(PMsg::Event(Event::Prompt {
                 req,
                 text,
                 echo,
                 reply,
             })) => {
-                let focus = iced::widget::operation::focus(INPUT_ID);
                 if let Some(d) = self.dialog.as_mut() {
                     // Nouvelle tentative : même carte, message gardé.
                     d.req = req;
@@ -496,7 +498,7 @@ impl Agent {
                     d.echo = echo;
                     crate::lock::pam::wipe(&mut d.input);
                     d.reply = Some(reply);
-                    return focus;
+                    return iced::widget::operation::focus(INPUT_ID);
                 }
                 let win = Id::unique();
                 self.dialog = Some(Dialog {
@@ -509,28 +511,27 @@ impl Agent {
                     reply: Some(reply),
                     show_details: false,
                 });
-                Task::batch([
-                    Task::done(AMsg::NewLayerShell {
-                        settings: NewLayerShellSettings {
-                            size: Some((
-                                (WIDTH + 2.0 * SHADOW) as u32,
-                                (HEIGHT + 2.0 * SHADOW) as u32,
-                            )),
-                            layer: Layer::Overlay,
-                            // Sans ancre : centrée par le compositeur.
-                            anchor: LsAnchor::empty(),
-                            exclusive_zone: Some(-1),
-                            // À la demande (comme la carte myMFA, MLG-106) : un clic
-                            // ailleurs reprend le clavier, jamais de session figée.
-                            keyboard_interactivity: KeyboardInteractivity::OnDemand,
-                            output_option: OutputOption::Active,
-                            namespace: Some(NAMESPACE.into()),
-                            ..Default::default()
-                        },
-                        id: win,
-                    }),
-                    focus,
-                ])
+                // Le champ est désigné à l'ouverture (`Opened`) : avant, il
+                // n'existe pas encore.
+                Task::done(AMsg::NewLayerShell {
+                    settings: NewLayerShellSettings {
+                        size: Some((
+                            (WIDTH + 2.0 * SHADOW) as u32,
+                            (HEIGHT + 2.0 * SHADOW) as u32,
+                        )),
+                        layer: Layer::Overlay,
+                        // Sans ancre : centrée par le compositeur.
+                        anchor: LsAnchor::empty(),
+                        exclusive_zone: Some(-1),
+                        // À la demande (comme la carte myMFA, MLG-106) : un clic
+                        // ailleurs reprend le clavier, jamais de session figée.
+                        keyboard_interactivity: KeyboardInteractivity::OnDemand,
+                        output_option: OutputOption::Active,
+                        namespace: Some(NAMESPACE.into()),
+                        ..Default::default()
+                    },
+                    id: win,
+                })
             }
             AMsg::P(PMsg::Event(Event::Show { text, error })) => {
                 if let Some(d) = self.dialog.as_mut() {
@@ -624,6 +625,7 @@ impl Agent {
     fn subscription(&self) -> iced::Subscription<AMsg> {
         iced::Subscription::batch([
             iced::Subscription::run(stream).map(|e| AMsg::P(PMsg::Event(e))),
+            iced::window::open_events().map(|_| AMsg::Opened),
             iced::window::close_events().map(AMsg::Closed),
             // Échap annule la demande, comme « Annuler » (HIG PRES-01).
             iced::event::listen_with(|e, _, _| touche(e)),

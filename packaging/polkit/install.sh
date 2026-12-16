@@ -2,8 +2,8 @@
 # Agent d'authentification polkit de hyprdesk seul (hyprdesk-polkit,
 # MLG-461), sans le démon : la carte du mot de passe administrateur (pkexec,
 # gestionnaires de paquets, udisks…), au thème par défaut. Avec hyprdesk,
-# c'est le démon qui le lance et le supervise ; seul, il lui faut son propre
-# service utilisateur.
+# c'est le démon qui le lance et le supervise ; seul, il démarre par son
+# service systemd utilisateur ou, sans systemd, par une ligne de hyprland.lua.
 #
 #   bash packaging/polkit/install.sh            compile, pose, active le service
 #   bash packaging/polkit/install.sh --dry-run  dit ce qui serait fait
@@ -38,10 +38,12 @@ done
 
 comp_banner "hyprdesk-polkit" "Agent polkit, sans le démon." "Polkit agent, without the daemon."
 comp_packaged hyprdesk-polkit && exit 0
-if [[ -z "$COMP_PREFIX" ]] && systemctl --user -q is-enabled hyprdesk.service 2>/dev/null; then
+if [[ -z "$COMP_PREFIX" ]] && comp_bureau; then
     hd_ok "$(hyprdesk_t "hyprdesk est installé : son démon tient déjà l'agent polkit, rien à poser" "hyprdesk is installed: its daemon already runs the polkit agent, nothing to install")"
     exit 0
 fi
+# Sans systemd : la ligne de hyprland.lua, dite plus bas, suffit.
+if [[ -z "$COMP_PREFIX" ]] && ! command -v systemctl >/dev/null 2>&1; then SERVICE=0; fi
 comp_build hyprdesk-polkit
 hd_step "📥" "Pose" "Install"
 comp_place "$COMP_BUILT/hyprdesk-polkit" "$COMP_BIN_DIR"
@@ -81,6 +83,7 @@ comp_optdeps polkit-agent-helper-1 pkexec
 hd_section "🔑" "Vérifier" "Check"
 holder="$(pgrep -a -u "$(id -u)" -f 'polkit-.*agent|hyprpolkitagent|lxpolkit' 2>/dev/null | grep -v hyprdesk-polkit | head -1 || true)"
 [[ -z "$holder" ]] || hd_warn "$(hyprdesk_t "un autre agent tourne (${holder#* }) : polkit le garde, retirez-le de l'autostart" "another agent runs (${holder#* }): polkit keeps it, remove it from autostart")"
-hd_note "$(hyprdesk_t "sous Hyprland sans graphical-session.target (pas d'uwsm), à mettre dans hyprland.lua :" "under Hyprland without graphical-session.target (no uwsm), put in hyprland.lua:")"
-hd_cmd 'hl.exec_cmd("systemctl --user start hyprdesk-polkit.service")'
+hd_note "$(hyprdesk_t "sous Hyprland sans graphical-session.target (pas d'uwsm) ou sans systemd, à mettre dans hyprland.lua :" "under Hyprland without graphical-session.target (no uwsm) or without systemd, put in hyprland.lua:")"
+if [[ -n "$COMP_PREFIX" ]]; then agent=/usr/bin/hyprdesk-polkit; else agent="$COMP_BIN_DIR/hyprdesk-polkit"; fi
+hd_cmd "hl.exec_cmd(\"$agent\")"
 hd_note "$(hyprdesk_t "essai : pkexec true (la carte demande le mot de passe)" "try it: pkexec true (the card asks for the password)")"

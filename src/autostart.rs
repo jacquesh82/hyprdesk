@@ -139,6 +139,7 @@ pub fn components_of(cfg: &crate::config::Config) -> Vec<(String, String)> {
         crate::idle::component(&cfg.general.idle),
         crate::clipboard::component(cfg.general.clipboard_history),
         crate::a11y::desktop::component(cfg.general.screen_reader),
+        crate::assistant::component(),
     ];
     for d in extra.into_iter().flatten() {
         if !out.iter().any(|(n, _)| *n == d.name) {
@@ -324,12 +325,16 @@ pub fn enabled_units(out: &str) -> Vec<String> {
         .collect()
 }
 
-/// Services systemd de l'utilisateur ([`parse_units`]) ; rien sans systemd.
+/// Services systemd de l'utilisateur ([`parse_units`]) ; rien si
+/// l'hôte n'a pas de services d'utilisateur.
 fn systemd_units() -> (Vec<(String, String)>, bool) {
+    let Some(services) = hyprdesk_hote::hote().service_utilisateur() else {
+        return Default::default();
+    };
     let run = |args: &[&str]| {
-        std::process::Command::new("systemctl")
-            .arg("--user")
-            .args(args)
+        services
+            .appel(args)
+            .préparer()
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .output()

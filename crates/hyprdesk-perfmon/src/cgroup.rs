@@ -40,6 +40,15 @@ pub fn gestionnaire() -> String {
     format!("{}/user@{}.service", slice_utilisateur(), uid())
 }
 
+/// Les groupes de la personne existent-ils ? Seul systemd range chaque
+/// application dans son cgroup et sait le régler ; ailleurs (OpenRC…), toute
+/// la session vit dans le même : groupes, plafonds, gel et règles n'ont rien
+/// sur quoi agir, et HyprPerf les montre grisés.
+pub fn groupes_disponibles() -> bool {
+    static OUI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OUI.get_or_init(|| Path::new(RACINE).join(gestionnaire()).is_dir())
+}
+
 /// Plafonds en place sur un cgroup ; `None` : pas de plafond.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Plafonds {

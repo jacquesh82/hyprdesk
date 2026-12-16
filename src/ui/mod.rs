@@ -1734,17 +1734,15 @@ impl App {
             {
                 defs.push(d);
             }
-            // Capot tenu par hyprdesk : inhibiteur logind (`crate::lid`).
-            if let Some(d) = crate::lid::component(&n.idle)
-                && !defs.iter().any(|c| c.name == d.name)
-            {
-                defs.push(d);
-            }
+            // Capot tenu par hyprdesk : inhibiteur logind et raccourcis.
             let idle = n.idle.clone();
             tasks.push(Task::perform(
                 async move {
-                    let _ =
-                        tokio::task::spawn_blocking(move || crate::lid::install_binds(&idle)).await;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::lid::tenir(&idle);
+                        crate::lid::install_binds(&idle)
+                    })
+                    .await;
                 },
                 |_| Msg::Noop,
             ));
@@ -1762,6 +1760,13 @@ impl App {
             }
             // Lecteur d'écran : Orca, tant que le réglage est en place (MLG-483).
             if let Some(d) = crate::a11y::desktop::component(n.screen_reader)
+                && !defs.iter().any(|c| c.name == d.name)
+            {
+                defs.push(d);
+            }
+            // Serveur d'outils de LYRA, sauf s'il tourne déjà sans hyprdesk.
+            if let Some(d) = crate::assistant::component()
+                && !self.preview
                 && !defs.iter().any(|c| c.name == d.name)
             {
                 defs.push(d);
@@ -5085,7 +5090,7 @@ impl App {
                     m => self.set_mode(m),
                 },
                 control::Command::Reload => self.load_config(),
-                control::Command::Quit => {
+                control::Command::Quit | control::Command::Restart => {
                     if self.in_submap {
                         drop(self.windows.submap(false));
                     }
@@ -7478,6 +7483,23 @@ impl App {
                         self.cfg.general.self_update_hours,
                     ),
                     crate::self_update::stream,
+                )
+                .map(|()| Msg::Noop),
+            );
+        }
+        // Copies automatiques (MLG-626).
+        let sauvegarde = crate::backup::options(&self.cfg.general);
+        if sauvegarde.schedule != crate::backup::Schedule::Off
+            && !sauvegarde.destination.trim().is_empty()
+        {
+            subs.push(
+                Subscription::run_with(
+                    (
+                        self.config_path.clone(),
+                        sauvegarde.destination.trim().to_string(),
+                        sauvegarde.schedule.id(),
+                    ),
+                    crate::backup::echeance::stream,
                 )
                 .map(|()| Msg::Noop),
             );

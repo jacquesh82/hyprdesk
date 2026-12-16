@@ -300,25 +300,36 @@ if [[ "$MYMFA" == 1 ]]; then
 fi
 if [[ "$LYRA" == 1 ]]; then
     hd_section "🤖" "LYRA" "LYRA"
-    do_ "$(t "hyprpanel.service arrêté et désactivé" "hyprpanel.service stopped and disabled")" \
-        systemctl --user disable --now hyprpanel.service || true
+    if [[ -f "$UNIT_DIR/hyprpanel.service" ]]; then
+        do_ "$(t "hyprpanel.service arrêté et désactivé" "hyprpanel.service stopped and disabled")" \
+            systemctl --user disable --now hyprpanel.service || true
+    fi
     # shellcheck disable=SC2046
     rm_path $(lyra_bins) "$UNIT_DIR/hyprpanel.service" "$DATA/hyprdesk/src/mindlog.hyprland_tools"
 fi
 
 # -- 3. Service et démon ------------------------------------------------------------------
-hd_section "⚙" "Service" "Service"
+hd_section "⚙" "Arrêt de hyprdesk" "Stopping hyprdesk"
 if [[ "$IN_SESSION" == 1 && -x "$BIN" && "$DRY" == 0 ]] && "$BIN" status >/dev/null 2>&1; then
     # Fenêtres rendues au tiling avant l'arrêt (mode « pas de bureau »).
     "$BIN" hide >/dev/null 2>&1 || true
     sleep 0.5
 fi
-do_ "$(t "hyprdesk.service arrêté et désactivé" "hyprdesk.service stopped and disabled")" \
-    systemctl --user disable --now hyprdesk.service || true
-# Le backend de portail arrêté et retiré avec lui (MLG-384) : le socle ne
-# tourne plus, son activation D-Bus saute avec le fichier ci-dessous.
-do_ "$(t "hyprdesk-portal.service arrêté et désactivé" "hyprdesk-portal.service stopped and disabled")" \
-    systemctl --user disable --now hyprdesk-portal.service || true
+# Le superviseur d'abord : lui en vie, le démon reviendrait.
+stop_hyprdesk() {
+    systemctl --user disable --now hyprdesk.service hyprdesk-portal.service >/dev/null 2>&1 || true
+    pkill -u "$(id -u)" -f '(^|/)hyprdesk( .*)? start$' 2>/dev/null || true
+    for _ in $(seq 1 30); do
+        pgrep -u "$(id -u)" -f '(^|/)hyprdesk( .*)? start$' >/dev/null || break
+        sleep 0.5
+    done
+    if "$BIN" status >/dev/null 2>&1; then "$BIN" quit >/dev/null 2>&1 || true; fi
+    # Le backend de portail aussi (MLG-384) ; son activation D-Bus part avec
+    # le fichier retiré ci-dessous.
+    pkill -u "$(id -u)" -x hyprdesk-portal 2>/dev/null || true
+}
+do_ "$(t "hyprdesk et son portail arrêtés, plus lancés à la connexion" "hyprdesk and its portal stopped, no longer started at login")" \
+    stop_hyprdesk || true
 rm_path "$UNIT_DIR/hyprdesk.service" "$UNIT_DIR/hyprdesk.service.d" \
     "$UNIT_DIR/hyprdesk-portal.service" \
     "$DATA/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service" \
@@ -337,6 +348,7 @@ clean_lua() {
         skip && /^[[:space:]]*--/ { next }
         { skip = 0 }
         /systemctl --user start hyprdesk\.service/ { next }
+        /^[[:space:]]*hl\.exec_cmd\("[^"]*hyprdesk start"\)/ { next }
         /^[[:space:]]*-- hyprdesk : verrouillage \(écrit par scripts\/install\.sh\)/ { next }
         # Services mis en commentaire par hyprdesk : remis en marche.
         /^[[:space:]]*-- hl\.exec_cmd\(.*\)[[:space:]]*--.*(géré par hyprdesk|retiré : hyprdesk)/ {

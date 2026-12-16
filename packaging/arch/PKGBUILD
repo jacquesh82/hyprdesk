@@ -15,6 +15,7 @@ url='https://github.com/jacquesh82/hyprdesk'
 license=('GPL-3.0-or-later AND OFL-1.1')
 # Relevé de scripts/package.sh : liées (glibc, libgcc, PAM), chargées à
 # l'exécution (Wayland, xkbcommon, Vulkan, EGL), programmes appelés.
+# Pas de systemd : le même paquet sert Artix, avec OpenRC et elogind (MLG-627).
 depends=(
   'fontconfig'
   'glibc'
@@ -23,7 +24,6 @@ depends=(
   'libglvnd'
   'libxkbcommon'
   'pam'
-  'systemd'
   'tar'
   'vulkan-icd-loader'
   'wayland'
@@ -97,6 +97,11 @@ optdepends=(
   'wvkbd: on-screen keyboard'
   'fprintd: fingerprint at the lock screen'
   'pavucontrol: advanced sound settings'
+  'libarchive: HyprFiles: open and create archives; icon pack import'
+  '7zip: HyprFiles: 7z and RAR archives'
+  'pciutils: Graphics cards: model name'
+  'openssl: Remote desktop over VNC: encrypted connection'
+  'libpulse: Sound: volume followed live (otherwise read every 2 s)'
   'unzip: .zip themes'
   'git: plugins from a git repository'
   'kitty: application theme (terminal)'
@@ -146,16 +151,19 @@ package() {
   for b in hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver; do
     [[ ! -x "target/release/$b" ]] || install -Dm0755 -t "$pkgdir/usr/bin/" "target/release/$b"
   done
-  # Backend de portail : sa déclaration, son activation D-Bus et son unité
-  # systemd utilisateur, Exec sur /usr/bin (comme scripts/package.sh).
+  # Backend de portail : sa déclaration et son activation D-Bus, Exec sur
+  # /usr/bin (comme scripts/package.sh). Une version qui a encore son unité
+  # systemd (jusqu'à la 0.4) l'installe aussi : l'activation la nomme.
   if [[ -x target/release/hyprdesk-portal ]]; then
     install -Dm0644 assets/hyprdesk.portal "$pkgdir/usr/share/xdg-desktop-portal/portals/hyprdesk.portal"
     install -Dm0644 assets/hyprdesk-portal.dbus.service \
       "$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service"
-    sed -e 's#%h/\.local/bin/hyprdesk-portal#/usr/bin/hyprdesk-portal#' \
-      assets/hyprdesk-portal.service > hyprdesk-portal.service
-    grep -q '^ExecStart=/usr/bin/hyprdesk-portal$' hyprdesk-portal.service
-    install -Dm0644 -t "$pkgdir/usr/lib/systemd/user/" hyprdesk-portal.service
+    if [[ -f assets/hyprdesk-portal.service ]]; then
+      sed -e 's#%h/\.local/bin/hyprdesk-portal#/usr/bin/hyprdesk-portal#' \
+        assets/hyprdesk-portal.service > hyprdesk-portal.service
+      grep -q '^ExecStart=/usr/bin/hyprdesk-portal$' hyprdesk-portal.service
+      install -Dm0644 -t "$pkgdir/usr/lib/systemd/user/" hyprdesk-portal.service
+    fi
   fi
 
   # Helper root (MLG-507, à partir de la 0.3.4) et sa politique polkit,
@@ -174,10 +182,10 @@ package() {
   # HyprStore (MLG-532) : centre logiciel, lien hyprstore.
   bash packaging/hyprstore/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-store
 
-  # Unit systemd utilisateur : celle du dépôt vise ~/.local/bin (scripts/install.sh).
+  # Unit systemd utilisateur, transition vers `hyprdesk start` (MLG-627) :
+  # celle du dépôt vise ~/.local/bin (scripts/install.sh).
   sed -e 's#%h/\.local/bin/hyprdesk#/usr/bin/hyprdesk#' \
-      -e 's#déposée par scripts/install.sh#installée par le paquet hyprdesk#' \
-      -e 's#(qui précise WAYLAND_DISPLAY détecté)\.#(environnement de session : systemctl --user import-environment).#' \
+      -e 's#posée par scripts/install.sh#installée par le paquet hyprdesk#' \
       assets/hyprdesk.service > hyprdesk.service
   grep -q '^ExecStart=/usr/bin/hyprdesk ' hyprdesk.service
   install -Dm0644 -t "$pkgdir/usr/lib/systemd/user/" hyprdesk.service

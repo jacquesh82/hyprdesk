@@ -594,10 +594,11 @@ hyprdesk_preflight() {
         *) _pf_ko "$(hyprdesk_t "architecture non prise en charge :" "unsupported architecture:") $(uname -m)" \
             "$(hyprdesk_t "hyprdesk se construit pour x86_64 et aarch64" "hyprdesk builds for x86_64 and aarch64")" ;;
     esac
-    if systemctl --user show-environment >/dev/null 2>&1; then
-        hd_ok "$(hyprdesk_t "systemd utilisateur" "systemd user manager")"
+    # Ouverte par logind ou elogind : systemd n'est pas requis (MLG-627).
+    if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -w "$XDG_RUNTIME_DIR" ]; then
+        hd_ok "$(hyprdesk_t "session ouverte :" "logged-in session:") $XDG_RUNTIME_DIR"
     else
-        _pf_ko "$(hyprdesk_t "systemd utilisateur injoignable" "systemd user manager unreachable")" \
+        _pf_ko "$(hyprdesk_t "session utilisateur absente (XDG_RUNTIME_DIR)" "no user session (XDG_RUNTIME_DIR)")" \
             "$(hyprdesk_t "lancer depuis une session ouverte (pas su ni sudo -i)" "run from a logged-in session (not su or sudo -i)")"
     fi
     v="$(hyprdesk_hyprland_installed || true)"

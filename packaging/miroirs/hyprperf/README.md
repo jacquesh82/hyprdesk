@@ -23,6 +23,8 @@ also manages **cgroups** through your systemd user manager.
   the next login.
 - **Rules**: run a program in a group (`hyprperf run <group> -- <command>`),
   and program → group rules applied by hyprdesk's launcher.
+- **Without systemd** (OpenRC…): Performance and Processes work fully; Groups
+  and Rules are greyed out, as every application shares the session's cgroup.
 - **Suggestions**: groups proposed from what is running (builds, browsers,
   virtual machines…), checked before anything is created.
 - **One window**: opening HyprPerf again raises the open window on the tab

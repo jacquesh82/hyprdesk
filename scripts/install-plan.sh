@@ -124,6 +124,9 @@ plan_probe() {
     pm="$(hyprdesk_pm)"
     if plan_greeter_ours; then
         PLAN_GREETER=ours
+    elif [[ ! -d /run/systemd/system ]]; then
+        PLAN_GREETER=unavailable
+        PLAN_GREETER_WHY="$(hyprdesk_t "l'écran de connexion de hyprdesk demande systemd" "the hyprdesk login screen needs systemd")"
     elif command -v greetd >/dev/null 2>&1 && command -v cage >/dev/null 2>&1; then
         PLAN_GREETER=ready
     elif [[ -n "$pm" ]] && hyprdesk_pkg_available "$pm" greetd && hyprdesk_pkg_available "$pm" cage; then
@@ -331,7 +334,7 @@ hyprbars|🪟|Hyprbars, les barres de titre|Hyprbars, the title bars
 language|🌍|Langue|Language
 keyboard|⌨|Clavier|Keyboard
 optional|🩺|Dépendances facultatives|Optional dependencies
-service|🔁|Service systemd utilisateur|systemd user service
+service|🔁|Supervision de hyprdesk|hyprdesk supervision
 portal|🧩|Backend de portail|Portal backend
 autostart|🚀|Démarrage à la connexion|Start at login
 lockkey|🔐|Raccourci de verrouillage (SUPER + L)|Lock shortcut (SUPER + L)

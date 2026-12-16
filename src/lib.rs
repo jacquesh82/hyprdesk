@@ -16,6 +16,7 @@ pub mod backup;
 pub mod bar_offer;
 pub mod binds_file;
 pub mod brightness;
+pub mod bus;
 pub mod capture;
 pub mod charview;
 pub mod chat;
@@ -54,6 +55,7 @@ pub mod greeter_setup;
 pub mod greeter_ui;
 pub mod gsettings;
 pub mod history;
+pub mod hote;
 pub mod hypr;
 pub mod hyprbars;
 pub mod hyprbars_build;
@@ -75,6 +77,7 @@ pub mod launch;
 pub mod layout;
 pub mod lid;
 pub mod lock;
+pub mod logind;
 pub mod menage;
 pub use hyprdesk_preview::media_player;
 pub mod media_use;
@@ -151,6 +154,7 @@ pub mod smartui_pack;
 pub mod sources;
 pub mod span;
 pub mod storage;
+pub mod superviseur;
 pub mod switcher;
 pub mod takeover;
 pub mod textrender;
@@ -186,7 +190,9 @@ hyprdesk — bureau à la demande pour Hyprland
 Usage : hyprdesk [--config <fichier>] [commande]
 
 Commandes :
-  daemon            lance le démon (par défaut) ; une seule instance par session
+  start             lance hyprdesk et le garde en marche : la ligne de démarrage
+                    à mettre dans hyprland.lua
+  daemon            lance le démon seul (par défaut) ; une seule instance par session
   daemon --replace  remplace proprement l'instance en place
   toggle            full-desktop, ou no-desktop s'il y est déjà
   toggle-launcher   launcher-only, ou no-desktop s'il y est déjà
@@ -219,10 +225,10 @@ Commandes :
   perfmon [--tab <onglet>]
                     ouvre HyprPerf, le moniteur système : performances, processus, groupes
                     (raccourci keys.perfmon, SUPER + ALT + Delete)
-  backup [status]   sauvegarde des données (restic) : état, destination, mot de passe au trousseau, minuteur
+  backup [status]   sauvegarde des données (restic) : état, destination, mot de passe au trousseau, prochaine copie
   backup init [--password-stdin] | run | schedule | snapshots
                     crée le dépôt ou s'y relie (mot de passe tiré au hasard, montré une fois), copie maintenant,
-                    pose ou retire le minuteur selon backup.schedule, liste les copies
+                    dit ce que donne backup.schedule, liste les copies
   backup status --follow | stop | check
                     suit la copie en cours en direct ; l'arrête proprement (dépôt déverrouillé, copie
                     notée interrompue) ; vérifie le dépôt (restic check)
@@ -333,6 +339,9 @@ Commandes :
   reload            relit la configuration
   status            état du démon
   quit              arrête le démon
+  restart           relance le démon
+  logs [-f] [-n <lignes>]
+                    journal de hyprdesk (-f : en direct)
   chat-mock         faux moteur d'assistant (protocole serve, pour essais)
   preview [dossier] aperçu isolé ; capture les vues si un dossier est fourni
   check [fichier]   exécute et vérifie la configuration sans modifier le démon
@@ -356,6 +365,8 @@ Commandes :
                     un changement de volume les rallume (idle_wake_volume)
   colors [list | set <écran> <réglage> <valeur> | reset <écran> | calibration <écran> <fichier>|none | diag | free [--disable]]
                     couleurs de chaque écran (luminosité, contraste, gamma, canaux, calibration)
+  power <suspend|hibernate|reboot|poweroff>
+                    veille, hibernation, redémarrage, extinction (logind ou elogind)
   lid [status | close | open]
                     capot du portable : état et effet de sa fermeture (Réglages → Verrouillage → Veille)
   window minimize | maximize | close | hide | snap <left|right|up|down|restore>
@@ -379,10 +390,10 @@ Configuration : $HYPRDESK_CONFIG, sinon ~/.config/hypr/hyprdesk.lua";
 /// Extrait de `hyprland.lua` (`hyprdesk snippet`).
 pub const SNIPPET: &str = r#"-- hyprdesk : à ajouter dans ~/.config/hypr/hyprland.lua
 
--- Démarrage : SEULEMENT si le service systemd utilisateur n'est pas activé
--- (une seule instance tourne de toute façon : la seconde s'arrête aussitôt),
--- dans le bloc hl.on("hyprland.start", …) ; hyprdesk remplace hyprpaper.
-hl.exec_cmd("hyprdesk")
+-- Démarrage, dans le bloc hl.on("hyprland.start", …), avec systemd, OpenRC ou
+-- un autre : hyprdesk se relance seul après un plantage et remplace hyprpaper.
+-- Une seule instance tourne : une ligne de trop ne fait rien.
+hl.exec_cmd("hyprdesk start")
 
 -- Les raccourcis de hyprdesk (SUPER + D par défaut) sont installés par
 -- hyprdesk lui-même : voir hd.config({ keys = … }) ou Réglages → Bureau.

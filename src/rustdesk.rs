@@ -18,8 +18,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-pub use hyprdesk_helper::remote::{Approve, LAN, LOOPBACK, PORT, PROGRAM, SERVICE};
+pub use hyprdesk_helper::remote::{Approve, LAN, LOOPBACK, PORT, PROGRAM};
 use hyprdesk_helper::{Verb, client};
+
+use crate::hote;
 
 /// État du service `rustdesk.service`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -36,7 +38,7 @@ pub struct État {
     /// `rustdesk` installé.
     pub installé: bool,
     pub service: Service,
-    /// Allumé au démarrage (`systemctl is-enabled`).
+    /// Allumé au démarrage de la machine.
     pub au_démarrage: bool,
     /// `[options]` de la configuration de l'utilisateur.
     pub options: BTreeMap<String, String>,
@@ -165,19 +167,15 @@ fn installé() -> bool {
         .any(|d| std::path::Path::new(d).join(PROGRAM).is_file())
 }
 
-fn unité_active(unité: &str) -> bool {
-    sortie("systemctl", &["is-active", unité]).as_deref() == Some("active")
-}
-
 /// Lit l'état (bloquant, court : à lancer hors du fil de l'interface).
 pub fn lire() -> État {
     let installé = installé();
-    let service = match sortie("systemctl", &["is-active", SERVICE]).as_deref() {
-        Some("active") => Service::Actif,
-        Some(_) => Service::Arrêté,
+    let service = match hote::actif(hyprdesk_hote::Service::RustDesk) {
+        Some(true) => Service::Actif,
+        Some(false) => Service::Arrêté,
         None => Service::Inconnu,
     };
-    let au_démarrage = sortie("systemctl", &["is-enabled", SERVICE]).as_deref() == Some("enabled");
+    let au_démarrage = hote::au_démarrage(hyprdesk_hote::Service::RustDesk);
     let d = dossier();
     let options = std::fs::read_to_string(d.join("RustDesk2.toml"))
         .map(|t| options_de(&t))
@@ -186,10 +184,13 @@ pub fn lire() -> État {
         .map(|t| mot_de_passe_posé(&t))
         .unwrap_or(false);
     let adresse = adresse_locale().or_else(|| options.get("local-ip-addr").cloned());
-    let pare_feu = [("ufw", "ufw.service"), ("firewalld", "firewalld.service")]
-        .into_iter()
-        .find(|(_, u)| unité_active(u))
-        .map(|(n, _)| n);
+    let pare_feu = [
+        ("ufw", hyprdesk_hote::Service::Ufw),
+        ("firewalld", hyprdesk_hote::Service::Firewalld),
+    ]
+    .into_iter()
+    .find(|(_, s)| hote::actif(*s) == Some(true))
+    .map(|(n, _)| n);
     État {
         installé,
         service,

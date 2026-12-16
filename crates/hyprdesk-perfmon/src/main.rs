@@ -167,6 +167,14 @@ fn lancer(args: &[String]) -> std::process::ExitCode {
         eprintln!("usage : hyprperf run <groupe> -- <commande>…");
         return std::process::ExitCode::from(2);
     };
+    if !hyprdesk_perfmon::cgroup::groupes_disponibles() {
+        eprintln!("hyprdesk-perfmon run : pas de groupes ici (systemd absent), lancé sans");
+        let err = std::process::Command::new(&commande[0])
+            .args(&commande[1..])
+            .exec();
+        eprintln!("{} : {err}", commande[0]);
+        return std::process::ExitCode::FAILURE;
+    }
     let slice = hyprdesk_perfmon::regles::unite_de_groupe(groupe);
     let err = std::process::Command::new("systemd-run")
         .args(["--user", "--scope", "--quiet", "--collect"])

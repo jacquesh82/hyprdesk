@@ -36,19 +36,13 @@ const POIDS_DEFAUT: u32 = 100;
 /// Période de la veille.
 pub const PERIODE: Duration = Duration::from_secs(30);
 
-fn systemctl(args: &[&str]) -> bool {
-    std::process::Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
 fn poser(unite: &str, propriete: &str) -> bool {
-    systemctl(&["set-property", "--runtime", "--", unite, propriete])
+    hyprdesk_hote::hote()
+        .service_utilisateur()
+        .is_some_and(|s| {
+            s.appel(&["set-property", "--runtime", "--", unite, propriete])
+                .réussit()
+        })
 }
 
 /// Chemin du cgroup d'un processus (`/proc/<pid>/cgroup`, ligne `0::`).
@@ -84,6 +78,9 @@ static PREMIER: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// scope, la précédente revient. Bloquant (systemctl) : hors du fil de
 /// l'interface.
 pub fn premier_plan(pid: Option<u32>) {
+    if !cgroup::groupes_disponibles() {
+        return;
+    }
     let cfg = Config::lire();
     let mut garde = PREMIER.lock().unwrap_or_else(|p| p.into_inner());
     let gestionnaire = cgroup::gestionnaire();
@@ -189,7 +186,8 @@ impl Veille {
             && self
                 .dernier_journal
                 .is_none_or(|t| maintenant.duration_since(t) >= Duration::from_secs(59))
-            && !arbre.is_empty()
+            // Un arbre vide : pas encore lu. Sans groupes, il le reste.
+            && (!arbre.is_empty() || !cgroup::groupes_disponibles())
         {
             self.dernier_journal = Some(maintenant);
             let mut groupes: Vec<(String, f32, u64)> = arbre
@@ -473,10 +471,10 @@ async fn annoncer(a: Alerte) {
             );
         }
         "geler" => {
-            systemctl(&["freeze", "--", &u]);
+            let _ = cgroup::geler(&u, true);
         }
         "terminer" => {
-            systemctl(&["stop", "--", &u]);
+            let _ = cgroup::arreter(&u);
         }
         "ignorer" => {
             let mut c = Config::lire();

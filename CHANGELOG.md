@@ -77,6 +77,14 @@ and this project adheres to
   adds subscribers, channel views, comments, the 50 latest videos and the
   next milestone. Gains are computed from readings kept on the computer
   (MLG-619).
+- **`hyprdesk power <suspend|hibernate|reboot|poweroff>`** — asks logind, or
+  elogind, over D-Bus. The Panorama shortcuts, the Stream Deck keys, the
+  Session widget and the idle settings now use it; commands already saved as
+  `systemctl suspend` keep working (MLG-625).
+- **`hyprdesk start`: hyprdesk supervises itself** — one startup line for
+  every init system. It restarts the daemon after a crash and runs wayvnc, so
+  restarting the daemon no longer cuts a VNC connection. `hyprdesk restart`
+  restarts the daemon, `hyprdesk logs [-f]` shows its log (MLG-626).
 
 ### Changed
 
@@ -86,6 +94,26 @@ and this project adheres to
   opens Quick Look (MLG-641).
 - HyprFiles: the menu of a file lists its default application first, in bold,
   as does *Open with…* (MLG-641).
+- **hyprdesk starts without systemd** — the installer writes one line,
+  `hl.exec_cmd("<path>/hyprdesk start")`, and replaces the one of earlier
+  versions. The user services of hyprdesk, its portal and LYRA's tool server
+  are no longer needed: D-Bus starts the portal, hyprdesk runs the tool server.
+  A startup line you wrote yourself keeps working: `hyprdesk.service` stays for
+  one version and runs `hyprdesk start`. The log is now `hyprdesk logs`
+  (MLG-627).
+- **hyprdesk runs on OpenRC** (tried on Artix, with elogind) — printer
+  discovery, remote control and the firewall state use `rc-service` and
+  `rc-update` there, the date page reads the time zone itself, and `hyprdesk
+  doctor` gains a “Host system” section. What only systemd can do is greyed
+  out, with the reason: HyprPerf's groups and rules, the hyprdesk login
+  screen, the GPU driver kept for boot (MLG-628).
+- **Automatic backups are launched by hyprdesk**, not by a systemd timer: a
+  missed one is caught up when the session opens. The timer and the wayvnc
+  unit of earlier versions are taken over, then removed (MLG-626).
+- **No more `busctl`, `systemd-inhibit` or `systemctl suspend`** — hyprdesk
+  talks to D-Bus and logind itself, a first step towards running without
+  systemd. The lid and video inhibitors are taken again when logind restarts
+  (MLG-624, MLG-625).
 - **Settings: everyday settings first in Bar, Launcher, Theme and Backup** —
   fine-tuning (bar shape, margins, layer and colours, launcher dimensions,
   per-surface material and opacity, backup exclusions and retention) now
@@ -122,6 +150,18 @@ and this project adheres to
   unloads the title bars; toggling full desktop quickly, or restarting after
   a crash, no longer leaves windows without their title bar (MLG-632).
 - A maximized window is no longer remembered as a place you chose (MLG-633).
+- **The password window takes the keyboard as soon as it opens** — its field
+  was focused before it existed, so a click was needed first (MLG-628).
+- **HyprPerf no longer offers to end a group that holds the session** — “End
+  the application” on the background group of Hyprland would have closed
+  everything (MLG-628).
+- **No more warnings in the bar on a first start** — the Network, Bluetooth
+  and Battery widgets hide when NetworkManager, bluetoothctl or
+  power-profiles-daemon is absent, instead of reporting an error; on Debian
+  and Ubuntu, Night light, Capture and On-screen keyboard did it too. Plugins
+  get `hd.has("program")`. The starting desktop now offers HyprTerm and
+  HyprPerf, which come with hyprdesk, instead of kitty and htop. bsdtar, 7z,
+  lspci, openssl and pactl join the optional dependencies (MLG-635).
 - **HyprFiles, HyprTerm: pasting works again after a window is closed** —
   once the first window of the application was closed, nothing could be
   pasted into the search field, the address bar or any other field until it

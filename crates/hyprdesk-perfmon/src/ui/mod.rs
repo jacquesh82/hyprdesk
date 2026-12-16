@@ -17,14 +17,26 @@ use iced::{Alignment, Color, Element, Fill, Length, mouse};
 use crate::app::{App, Message, Onglet};
 use crate::langue::t;
 
+/// Onglets sans objet quand la session n'a pas de groupes.
+fn sans_groupes(o: Onglet) -> bool {
+    matches!(o, Onglet::Groupes | Onglet::Regles)
+        && !hyprdesk_perfmon::cgroup::groupes_disponibles()
+}
+
 pub fn vue(app: &App) -> Element<'_, Message> {
     let d = &app.design;
     let onglets = row(Onglet::TOUS.iter().map(|&o| {
-        button(text(o.titre()).size(14))
-            .padding([6, 14])
-            .style(d.element(app.onglet == o))
-            .on_press(Message::Onglet(o))
-            .into()
+        // Grisé, mais ouvrable : l'onglet dit pourquoi.
+        let titre = text(o.titre()).size(14);
+        button(if sans_groupes(o) {
+            titre.color(d.discret)
+        } else {
+            titre
+        })
+        .padding([6, 14])
+        .style(d.element(app.onglet == o))
+        .on_press(Message::Onglet(o))
+        .into()
     }))
     .spacing(4);
     let sante = app.releve.as_ref().map(|r| r.pression.sante());
@@ -64,6 +76,21 @@ pub fn vue(app: &App) -> Element<'_, Message> {
         .spacing(10)
         .align_y(Alignment::Center);
     let corps = match app.onglet {
+        o if sans_groupes(o) => center(
+            column![
+                text(t("Groupes et règles indisponibles ici")).size(18),
+                text(t(
+                    "C'est systemd qui range chaque application dans son groupe et sait le plafonner, le geler ou l'arrêter. Ce système n'en a pas : toute la session vit dans un seul groupe. Performances et Processus marchent en entier."
+                ))
+                .size(13)
+                .color(d.discret)
+                .align_x(Alignment::Center)
+                .width(Length::Fixed(520.0)),
+            ]
+            .spacing(10)
+            .align_x(Alignment::Center),
+        )
+        .into(),
         Onglet::Performances => perf::vue(app),
         Onglet::Processus => procs::vue(app),
         Onglet::Groupes => groupes::vue(app),

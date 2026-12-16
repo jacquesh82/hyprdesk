@@ -29,7 +29,8 @@ reach: no daemon, no Lua, no SQLite, no file index.
 
 | Process | Binary | Started by | Role |
 |---|---|---|---|
-| `hyprdesk daemon` | `hyprdesk` | the systemd user service | draws every surface, runs the Lua config, supervises the session |
+| `hyprdesk start` | `hyprdesk` | one line of `hyprland.lua` | supervisor: restarts the daemon after a crash, runs wayvnc, writes the log |
+| `hyprdesk daemon` | `hyprdesk` | `hyprdesk start` | draws every surface, runs the Lua config, supervises the session |
 | `hyprdesk <command>` | `hyprdesk` | a key binding, a script, you | short-lived client: sends one line to the daemon and exits |
 | lock screen | `hyprdesk-lock` | the daemon, logind, hypridle, the laptop lid | a **separate** process that runs no Lua |
 | login screen | `hyprdesk-greeter` | greetd | before any user session exists |
@@ -66,11 +67,24 @@ of them depends on iced or Lua.
 
 - **Single instance.** The daemon takes an exclusive `flock` on
   `$XDG_RUNTIME_DIR/hypr/<instance>/hyprdesk.lock` for its whole lifetime.
-  Starting two daemons at the same moment (systemd plus a manual launch) is
+  Starting two daemons at the same moment (`hyprdesk start` plus a manual launch) is
   safe: the kernel arbitrates, and the lock disappears with the process, even
   after a `kill -9`. `hyprdesk daemon --replace` hands over cleanly.
-- **systemd.** The user service runs with `Restart=always`. `hyprdesk quit` is
-  the only exit that is not restarted.
+- **No init system needed.** `hyprdesk start` supervises the daemon, with
+  systemd, OpenRC or anything else: 3 seconds after a crash it is back, at
+  most 20 times in 2 minutes. `hyprdesk quit` (exit code 75) is the only exit
+  that is not restarted; `hyprdesk restart` (76) comes back at once. The log is
+  `~/.local/state/hyprdesk/hyprdesk.log` (`hyprdesk logs [-f]`).
+  `hyprdesk.service` remains for one version and only runs `hyprdesk start`.
+  Sleep, power off and inhibitors go through logind or elogind. Machine
+  services (Avahi, RustDesk, the firewall state) go through one crate,
+  `crates/hyprdesk-hote`, with one file per init system; `tests/init_confine.rs`
+  fails if a command of an init system is run from anywhere else. Without
+  systemd, three things are greyed out: HyprPerf's groups and rules, the
+  hyprdesk login screen, and the GPU driver kept for boot. Setting the time
+  zone needs `timedate1` (`openrc-settingsd` on OpenRC). `hyprdesk doctor`
+  shows all this under “Host system”; without a session bus, start Hyprland
+  with `dbus-run-session start-hyprland`.
 - **Nothing blocks rendering.** Hyprland calls that move windows go through
   a sequential actor. Widget data is collected off the UI thread, and only
   while the desktop is visible. External commands run with a time limit, a
@@ -330,8 +344,8 @@ so that a plugin can neither block it nor unlock it:
   `sessionlockev` for that (`vendor/sessionlockev/HYPRDESK.md`);
 - it moves itself into its **own systemd scope**
   (`hyprdesk-lock-<pid>.scope`) before anything else. Started by hypridle,
-  it would otherwise live in the cgroup of `hyprdesk.service`, and an
-  update or a restart of the service would kill it, leaving Hyprland locked
+  it would otherwise live in the cgroup of `hyprdesk.service` where that
+  service is still used, and an update or a restart would kill it, leaving Hyprland locked
   with no screen to unlock it. Without a systemd user instance, it stays
   where it is: locking comes first;
 - it is a separate binary with **no Lua**. It reads values the daemon has
@@ -582,7 +596,8 @@ hd.on("workspace", function(e) print(e.monitor, e.workspace) end)
 
 Helpers available in the config and in plugins: `hd.spawn(cmd)` (launch
 through Hyprland, without waiting), `hd.exec(cmd)` (run a command and return
-its stdout), `hd.exe` (path of the running hyprdesk binary),
+its stdout), `hd.has(prog, …)` (first of these programs installed, or
+`nil`: ask before `hd.exec`, where a missing program is an error), `hd.exe` (path of the running hyprdesk binary),
 `hd.t(text)` and `hd.lang()` (interface language), and `hd.version`.
 
 ## Widget plugins

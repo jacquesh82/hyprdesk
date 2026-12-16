@@ -516,11 +516,12 @@ impl App {
                     let releve = e.systeme.relever(onglet == Onglet::Performances);
                     let procs = (onglet == Onglet::Processus || coupables)
                         .then(|| processus::sample(&mut e.processus, gpu_par_processus));
-                    let groupes = coupables
+                    let groupes = (coupables && cgroup::groupes_disponibles())
                         .then(|| procs.as_deref().map(|p| coupables::groupes(p, &garder)))
                         .flatten();
-                    let noeuds = matches!(onglet, Onglet::Groupes | Onglet::Regles)
-                        .then(|| cgroup::arbre(&mut e.cgroups, &racine));
+                    let noeuds = (matches!(onglet, Onglet::Groupes | Onglet::Regles)
+                        && cgroup::groupes_disponibles())
+                    .then(|| cgroup::arbre(&mut e.cgroups, &racine));
                     let fenetres = (onglet == Onglet::Processus).then(applications::fenetres);
                     let jour = lire_jour.then(Jour::lire);
                     Lot {

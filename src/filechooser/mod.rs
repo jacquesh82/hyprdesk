@@ -856,12 +856,10 @@ pub fn portal_file() -> String {
 
 /// Service D-Bus qui démarre le socle du backend (`hyprdesk-portal`,
 /// MLG-384) quand le portail appelle l'implémentation avant qu'il ne tienne
-/// son nom ; supervisé sinon par son unit systemd de l'utilisateur.
+/// son nom. Sans `SystemdService=` : le bus le lance lui-même, quel que soit
+/// l'init, et le démon ne le tient pas.
 pub fn dbus_service(exe: &Path) -> String {
-    format!(
-        "[D-BUS Service]\nName={BUS_NAME}\nExec={}\nSystemdService=hyprdesk-portal.service\n",
-        exe.display()
-    )
+    format!("[D-BUS Service]\nName={BUS_NAME}\nExec={}\n", exe.display())
 }
 
 #[cfg(test)]
@@ -1493,6 +1491,6 @@ mod tests {
         assert!(s.starts_with("[D-BUS Service]\n"));
         assert!(s.contains(&format!("Name={BUS_NAME}\n")));
         assert!(s.contains("Exec=/usr/bin/hyprdesk-portal\n"));
-        assert!(s.contains("SystemdService=hyprdesk-portal.service\n"));
+        assert!(!s.contains("SystemdService="));
     }
 }

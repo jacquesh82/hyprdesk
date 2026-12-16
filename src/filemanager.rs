@@ -160,31 +160,23 @@ pub fn reveal(
 }
 
 fn run(plan: Reveal) -> Result<(), String> {
-    use std::process::{Command, Stdio};
     match plan {
         Reveal::Xfce { folder_uri, name } => {
-            let ok = Command::new("busctl")
-                .args(["--user", "--timeout=3", "call"])
-                .args([
-                    "org.xfce.FileManager",
-                    "/org/xfce/FileManager",
-                    "org.xfce.FileManager",
-                    "DisplayFolderAndSelect",
-                    "ssss",
-                    &folder_uri,
-                    &name,
-                    "",
-                    "",
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success());
-            if ok {
+            let r: Result<(), String> = crate::bus::appeler(
+                crate::bus::Bus::Session,
+                crate::bus::Activation::Permise,
+                crate::bus::Cible {
+                    nom: "org.xfce.FileManager",
+                    chemin: "/org/xfce/FileManager",
+                    iface: "org.xfce.FileManager",
+                },
+                "DisplayFolderAndSelect",
+                &(folder_uri.as_str(), name.as_str(), "", ""),
+            );
+            if r.is_ok() {
                 return Ok(());
             }
-            // Sans busctl, ou Thunar injoignable : le dossier, sans sélection.
+            // Thunar injoignable : le dossier, sans sélection.
             match crate::filechooser::path_of_uri(&folder_uri) {
                 Some(dir) => crate::launch::open_path_checked(&dir),
                 None => Err(folder_uri),

@@ -15,11 +15,24 @@ done
 if command -v shellcheck >/dev/null; then
     shellcheck scripts/*.sh packaging/*.sh packaging/*/*.sh
 fi
+bash scripts/verifier-demarrage.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --workspace
 bash scripts/verifier-composants.sh target/debug
 if command -v dbus-run-session >/dev/null && [[ "${HYPRDESK_SKIP_DBUS:-0}" != "1" ]]; then
+    dbus-run-session -- cargo test --locked bus::tests::appels_sur_le_bus -- --ignored --test-threads=1
+    if command -v dbus-test-tool >/dev/null; then
+        # Service activable d'essai, lu par le bus privé à son démarrage.
+        essai_bus="$(mktemp -d)"
+        mkdir -p "$essai_bus/dbus-1/services"
+        printf '[D-BUS Service]\nName=%s\nExec=/usr/bin/dbus-test-tool echo --name=%s\n' \
+            today.mindlog.hyprdesk.Relance today.mindlog.hyprdesk.Relance \
+            > "$essai_bus/dbus-1/services/today.mindlog.hyprdesk.Relance.service"
+        XDG_DATA_HOME="$essai_bus" dbus-run-session -- cargo test --locked bus::tests::relance_sur_le_bus -- --ignored --test-threads=1
+    fi
+    # Le bus « système » de cet essai est le bus privé : jamais le vrai logind.
+    dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec cargo test --locked logind::tests::logind_factice_sur_le_bus -- --ignored --test-threads=1'
     dbus-run-session -- cargo test --locked tray::tests::native_watcher_lifecycle -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked notifications::tests::serveur_sur_le_bus -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked a11y::bus::tests::pont_sur_le_bus -- --ignored --test-threads=1

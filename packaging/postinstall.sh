@@ -1,6 +1,6 @@
 #!/bin/sh
 # Après installation du paquet hyprdesk (deb, rpm, archlinux).
-# Rien n'est activé d'office : le service est utilisateur, chacun l'active.
+# Rien n'est activé d'office : chacun ajoute sa ligne de démarrage.
 if command -v fc-cache >/dev/null 2>&1; then
     fc-cache -f /usr/share/fonts/hyprdesk >/dev/null 2>&1 || true
 fi
@@ -22,9 +22,8 @@ fi
 cat <<'EOF'
 hyprdesk installé. Deux modes, au choix :
   Dans Hyprland : votre session Hyprland et votre gestionnaire de connexion restent.
-    systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
-    systemctl --user enable --now hyprdesk.service
-    hyprdesk snippet   (lignes de hyprland.lua : démarrage, SUPER + D)
+    hl.exec_cmd("hyprdesk start")   dans hl.on("hyprland.start", …) de hyprland.lua
+    hyprdesk snippet                (cette ligne et les autres, à copier)
   Bureau complet : la même chose, plus l'écran de connexion hyprdesk (greetd et cage requis).
     sudo hyprdesk greeter setup enable
   Mode montré par hyprdesk doctor : hyprdesk config set install_mode hyprland|full

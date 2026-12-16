@@ -4,9 +4,8 @@
 cat <<'MSG'
 hyprdesk is installed. Two modes, your choice:
   Inside Hyprland: your Hyprland session and login manager stay.
-    systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
-    systemctl --user enable --now hyprdesk.service
-    hyprdesk snippet   (hyprland.lua lines: start at login, SUPER + D)
+    hl.exec_cmd("hyprdesk start")   in hl.on("hyprland.start", …) of hyprland.lua
+    hyprdesk snippet                (this line and the others, ready to copy)
   Full desktop: the same, plus the hyprdesk login screen (needs greetd and cage).
     sudo hyprdesk greeter setup enable
   Mode shown by hyprdesk doctor: hyprdesk config set install_mode hyprland|full

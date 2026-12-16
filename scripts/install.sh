@@ -260,6 +260,8 @@ source scripts/versions.sh
 source scripts/release.sh
 # shellcheck source=install-plan.sh disable=SC1091
 source scripts/install-plan.sh
+# shellcheck source=demarrage.sh disable=SC1091
+source scripts/demarrage.sh
 t() { hyprdesk_t "$@"; }
 
 # Environnement de la session transmis à systemd avant d'y lancer un service :
@@ -267,6 +269,8 @@ t() { hyprdesk_t "$@"; }
 # XDG_CURRENT_DESKTOP seulement s'il nomme hyprdesk. Sinon c'est celui dont
 # le terminal a hérité (« Hyprland », d'avant env.lua) : celui de systemd,
 # posé par env.lua ou réparé par le démon (MLG-421), fait foi.
+# Appelée par relancer, lui-même passé par nom à hd_run.
+# shellcheck disable=SC2329,SC2317
 import_session_env() {
     local vars=(WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE) d="${XDG_CURRENT_DESKTOP:-}"
     case ":${d,,}:" in *:hyprdesk:*) vars+=(XDG_CURRENT_DESKTOP) ;; esac
@@ -659,23 +663,12 @@ if [[ "$LYRA" == 1 ]]; then
     if [[ -n "$HP" ]]; then
         # Sortie tue : hyprpanel init affiche son jeton d'accès.
         hd_run "$(t "configuration de LYRA" "LYRA configuration")" bash -c "'$HP' init >/dev/null 2>&1 && '$(lyra_bin)' init >/dev/null 2>&1"
-        mkdir -p "$UNIT_DIR/hyprdesk.service.d"
-        if [[ ! -f "$UNIT_DIR/hyprpanel.service" ]] && [[ -f "$LYRA_SRC/assets/hyprpanel.service" ]]; then
-            # Sans WAYLAND_DISPLAY figé : transmis par la session, comme pour hyprdesk.
-            grep -v "^# (qui précise" "$LYRA_SRC/assets/hyprpanel.service" > "$UNIT_DIR/hyprpanel.service"
-        fi
+        # hyprdesk lance et relance ce serveur lui-même (src/assistant.rs) : le
+        # service systemd des versions d'avant s'efface.
         if [[ -f "$UNIT_DIR/hyprpanel.service" ]]; then
-            # Démarré avec hyprdesk : graphical-session.target n'est pas toujours actif sous Hyprland.
-            printf '# Écrit par scripts/install.sh : le service de LYRA démarre avec hyprdesk.\n[Unit]\nWants=hyprpanel.service\n' \
-                > "$UNIT_DIR/hyprdesk.service.d/lyra.conf"
-            systemctl --user daemon-reload
-            systemctl --user enable hyprpanel.service >/dev/null 2>&1 || true
-            if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
-                import_session_env
-                systemctl --user start hyprpanel.service 2>/dev/null || true
-            fi
-            hd_ok "$(t "service de LYRA (hyprpanel) : démarre avec hyprdesk" "LYRA service (hyprpanel): starts with hyprdesk")"
+            systemctl --user disable --now hyprpanel.service >/dev/null 2>&1 || true
         fi
+        hd_ok "$(t "serveur d'outils de LYRA (hyprpanel) : lancé par hyprdesk" "LYRA tool server (hyprpanel): started by hyprdesk")"
     fi
     if ! command -v claude >/dev/null 2>&1 && ! command -v codex >/dev/null 2>&1 && ! command -v zcode >/dev/null 2>&1; then
         hd_warn "$(t "aucun abonnement trouvé (Claude Code, Codex ou Zcode) : LYRA en a besoin pour répondre" "no subscription found (Claude Code, Codex or Zcode): LYRA needs one to answer")"
@@ -1022,26 +1015,25 @@ fi
 ((${#OPT_PKGS[@]} + ${#OPT_MANUAL[@]} > 0)) \
     && hd_note "$I_DOT $(t "fonctions encore inopérantes : leurs dépendances restent dans « Ce qu'il reste à faire »" "features still off: their dependencies stay in “What is left to do”")"
 
-# -- Service ---------------------------------------------------------------------------
+# -- Supervision -------------------------------------------------------------------------
+# `hyprdesk start` tient le démon et le relance après un plantage, avec ou sans
+# systemd (MLG-626). hyprland.lua le lance ; l'unit systemd ne reste que pour
+# une session sans cette ligne, ou dont la ligne, écrite à la main, la démarre.
+START_CMD="hl.exec_cmd(\"$BIN start\")"
+START_STATE="$(demarrage_etat "$HYPR_CONF" "$START_CMD")"
+SYSTEMD_USER=0
+if systemctl --user show-environment >/dev/null 2>&1; then SYSTEMD_USER=1; fi
+UNIT=0
+case "$START_STATE" in
+    absent | utilisateur) UNIT=1 ;;
+    ancien | vide) [[ "$AUTOSTART" == 1 ]] || UNIT=1 ;;
+esac
 plan_step service \
-    "hyprdesk.service, relancé s'il s'arrête." "hyprdesk.service, restarted if it stops."
-HD_HINT="$(t "le service ne démarre pas : journalctl --user -u hyprdesk -n 50" "the service does not start: journalctl --user -u hyprdesk -n 50")"
-mkdir -p "$UNIT_DIR"
-# Pas de WAYLAND_DISPLAY figé : il change d'un poste et d'une session à
-# l'autre ; Hyprland le transmet à systemd au démarrage.
-# Paquet : ExecStart sur /usr/bin/hyprdesk (comme l'unit du paquet), pas sur
-# une copie de ~/.local/bin.
-if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
-    install -m644 assets/hyprdesk.service "$UNIT_DIR/hyprdesk.service"
-else
-    sed -e 's#%h/\.local/bin/hyprdesk#/usr/bin/hyprdesk#' assets/hyprdesk.service > "$UNIT_DIR/hyprdesk.service"
-    chmod 644 "$UNIT_DIR/hyprdesk.service"
-fi
-if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-    import_session_env
-fi
-# Surcharges locales (relance, environnement…) : jamais écrasées ici.
-mkdir -p "$UNIT_DIR/hyprdesk.service.d"
+    "hyprdesk start relance hyprdesk s'il s'arrête, avec ou sans systemd." \
+    "hyprdesk start restarts hyprdesk if it stops, with or without systemd."
+HD_HINT="$(t "hyprdesk ne démarre pas : hyprdesk logs -n 50" "hyprdesk does not start: hyprdesk logs -n 50")"
+# Le portail et LYRA ne démarrent plus par l'unit de hyprdesk.
+rm -f "$UNIT_DIR/hyprdesk.service.d/portail.conf" "$UNIT_DIR/hyprdesk.service.d/lyra.conf"
 # Agent polkit posé seul avant (packaging/polkit, MLG-461) : le démon tient
 # désormais l'agent, son service s'efface, jamais deux agents à la fois.
 if [[ -f "$UNIT_DIR/hyprdesk-polkit.service" ]]; then
@@ -1049,24 +1041,40 @@ if [[ -f "$UNIT_DIR/hyprdesk-polkit.service" ]]; then
     rm -f "$UNIT_DIR/hyprdesk-polkit.service"
     hd_note "$(t "agent polkit seul (hyprdesk-polkit.service) retiré : le démon le lance désormais" "standalone polkit agent (hyprdesk-polkit.service) removed: the daemon runs it from now on")"
 fi
-systemctl --user daemon-reload
-systemctl --user enable hyprdesk.service >/dev/null 2>&1
-hd_ok "$(t "service installé et activé" "service installed and enabled")"
+if ((UNIT && SYSTEMD_USER)); then
+    # Paquet : ExecStart sur /usr/bin/hyprdesk (comme l'unit du paquet), pas
+    # sur une copie de ~/.local/bin. Surcharges locales (hyprdesk.service.d) :
+    # jamais écrasées.
+    mkdir -p "$UNIT_DIR"
+    if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
+        install -m644 assets/hyprdesk.service "$UNIT_DIR/hyprdesk.service"
+    else
+        sed -e 's#%h/\.local/bin/hyprdesk#/usr/bin/hyprdesk#' assets/hyprdesk.service > "$UNIT_DIR/hyprdesk.service"
+        chmod 644 "$UNIT_DIR/hyprdesk.service"
+    fi
+    systemctl --user daemon-reload
+    systemctl --user enable hyprdesk.service >/dev/null 2>&1
+    hd_ok "$(t "service systemd gardé : hyprland.lua ne lance pas hyprdesk start" "systemd service kept: hyprland.lua does not run hyprdesk start")"
+elif ((UNIT)); then
+    hd_warn "$(t "rien ne lancera hyprdesk à la connexion ; à ajouter dans hl.on(\"hyprland.start\", …) :" "nothing will start hyprdesk at login; add inside hl.on(\"hyprland.start\", …):")"
+    hd_cmd "$START_CMD"
+else
+    hd_ok "$(t "hyprdesk se relance lui-même, sans service systemd" "hyprdesk restarts itself, without a systemd service")"
+fi
 
 # -- Backend de portail -------------------------------------------------------------------
 # Le socle du backend (MLG-384) : hyprdesk-portal tient le nom du backend sur
-# le bus de session, démarré avec le service de hyprdesk (Wants=) ou activé
-# par D-Bus ; redémarrer ou mettre à jour le démon ne le coupe pas.
+# le bus de session, qui le lance à la première demande ; redémarrer ou mettre
+# à jour le démon ne le coupe pas.
 plan_step portal \
     "hyprdesk-portal tient le nom du backend ; les interfaces servies par hyprdesk s'y branchent." \
     "hyprdesk-portal holds the backend name; hyprdesk's portal interfaces plug into it."
-# L'unit systemd utilisateur, ExecStart sur le binaire en place.
-if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
-    install -m644 assets/hyprdesk-portal.service "$UNIT_DIR/hyprdesk-portal.service"
-else
-    sed -e 's#%h/\.local/bin/hyprdesk-portal#/usr/bin/hyprdesk-portal#' \
-        assets/hyprdesk-portal.service > "$UNIT_DIR/hyprdesk-portal.service"
-    chmod 644 "$UNIT_DIR/hyprdesk-portal.service"
+# L'unit des versions d'avant (MLG-627) : retirée sans arrêter le socle, une
+# demande peut être en cours. Le démon le relance à son démarrage.
+if [[ -f "$UNIT_DIR/hyprdesk-portal.service" ]]; then
+    systemctl --user disable hyprdesk-portal.service >/dev/null 2>&1 || true
+    rm -f "$UNIT_DIR/hyprdesk-portal.service"
+    if ((SYSTEMD_USER)); then systemctl --user daemon-reload; fi
 fi
 # L'activation D-Bus : la copie du paquet est en /usr/share (Exec sur
 # /usr/bin) ; en source, la copie de l'utilisateur, Exec sur le compagnon
@@ -1077,6 +1085,10 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     sed -e "s#Exec=/usr/bin/hyprdesk-portal#Exec=$BIN_DIR/hyprdesk-portal#" \
         assets/hyprdesk-portal.dbus.service \
         > "$DBUS_DIR/org.freedesktop.impl.portal.desktop.hyprdesk.service"
+elif [[ -e /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service ]]; then
+    # Reste d'une compilation ou du portail seul : il nommerait un binaire
+    # absent, et l'unit retirée ci-dessus. Plus aucun portail ne démarrerait.
+    rm -f "$DBUS_DIR/org.freedesktop.impl.portal.desktop.hyprdesk.service"
 fi
 # La déclaration du backend auprès du portail : copie du paquet en /usr/share
 # ; sinon, copie de l'utilisateur (données) ou copie système par root.
@@ -1100,22 +1112,40 @@ else
     install -m644 assets/hyprdesk.portal "$PORTALS_DIR/hyprdesk.portal"
     hd_ok "$(t "backend déclaré dans" "backend declared in") ${PORTALS_DIR/#$HOME/\~}"
 fi
-# Démarré avec le service de hyprdesk, sans lier sa vie à la sienne :
-# redémarrer ou mettre à jour le démon ne coupe pas le backend.
-printf '# Écrit par scripts/install.sh : le backend de portail démarre avec hyprdesk.\n[Unit]\nWants=hyprdesk-portal.service\n' \
-    > "$UNIT_DIR/hyprdesk.service.d/portail.conf"
-systemctl --user daemon-reload
-systemctl --user enable hyprdesk-portal.service >/dev/null 2>&1
-hd_ok "$(t "backend de portail installé et activé" "portal backend installed and enabled")"
+hd_ok "$(t "backend de portail installé, lancé par D-Bus" "portal backend installed, started by D-Bus")"
 
 if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
     # Le socle et le portail ne sont pas relancés ici : le démon, à son
     # démarrage, relance un hyprdesk-portal remplacé d'abord, puis
     # xdg-desktop-portal, sans demande en cours (MLG-439).
+    # Le superviseur lancé depuis $BIN reste en place, et avec lui une prise
+    # en main par VNC : seul le démon est relancé. Un autre (ancienne unit,
+    # autre copie du programme) s'arrête, puis Hyprland lance le bon.
+    # shellcheck disable=SC2329,SC2317
+    relancer() {
+        local sup='(^|/)hyprdesk( .*)? start$'
+        if ((UNIT && SYSTEMD_USER)); then
+            import_session_env
+            systemctl --user restart hyprdesk.service
+            return
+        fi
+        if systemctl --user -q is-active hyprdesk.service 2>/dev/null; then
+            systemctl --user stop hyprdesk.service
+        elif pgrep -u "$(id -u)" -f "^$BIN( .*)? start\$" >/dev/null && "$BIN" restart >/dev/null 2>&1; then
+            return 0
+        fi
+        pkill -u "$(id -u)" -f "$sup" 2>/dev/null || true
+        for _ in $(seq 1 30); do
+            pgrep -u "$(id -u)" -f "$sup" >/dev/null || break
+            sleep 0.5
+        done
+        hyprctl dispatch "hl.dsp.exec_cmd(\"$BIN start\")" >/dev/null
+    }
     # Passée par nom à hd_run juste après.
     # shellcheck disable=SC2329,SC2317
     wait_ready() {
-        systemctl --user restart hyprdesk.service
+        relancer || return 1
+        sleep 1
         for _ in $(seq 1 20); do
             "$BIN" status >/dev/null 2>&1 && return 0
             sleep 0.5
@@ -1125,45 +1155,47 @@ if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
     hd_run "$(t "démarrage de hyprdesk" "starting hyprdesk")" wait_ready \
         || hd_warn "$(t "hyprdesk ne répond pas encore : voir le bilan" "hyprdesk does not answer yet: see the report")"
 else
-    hd_info "$(t "hors d'une session Hyprland : le service démarrera à la prochaine connexion" \
-                 "outside a Hyprland session: the service starts at next login")"
+    hd_info "$(t "hors d'une session Hyprland : hyprdesk démarrera à la prochaine connexion" \
+                 "outside a Hyprland session: hyprdesk starts at next login")"
 fi
 
-START_MARK="hyprdesk : démarrage à la connexion"
-START_CMD="hl.exec_cmd(\"sh -c 'systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP; systemctl --user start hyprdesk.service'\")"
 if [[ "$AUTOSTART" == 1 ]]; then
     plan_step autostart \
-        "Une ligne dans hyprland.lua, sans dépendre de graphical-session.target." \
-        "One line in hyprland.lua, without depending on graphical-session.target."
+        "Une ligne dans hyprland.lua, la même avec systemd, OpenRC ou un autre." \
+        "One line in hyprland.lua, the same with systemd, OpenRC or another one."
     if [[ ! -f "$HYPR_CONF" ]]; then
         hd_warn "$(t "hyprland.lua absent" "hyprland.lua missing")"
         hd_hint "$(t "ajoutez dans hl.on(\"hyprland.start\", …) :" "add inside hl.on(\"hyprland.start\", …):")"
         hd_cmd "$START_CMD"
-    elif grep -q "$START_MARK" "$HYPR_CONF"; then
+    elif [[ "$START_STATE" == bon ]]; then
         hd_ok "$(t "déjà en place" "already set")"
+    elif [[ "$START_STATE" == utilisateur ]]; then
+        hd_ok "$(t "votre ligne démarre hyprdesk.service : gardée, elle marche encore" "your line starts hyprdesk.service: kept, it still works")"
+        hd_note "$(t "la nouvelle forme, sans systemd :" "the new form, without systemd:")"
+        hd_cmd "$START_CMD"
     else
         backup demarrage
-        if grep -qE '^hl\.on\("hyprland\.start", function\(\)' "$HYPR_CONF"; then
-            # Bloc de démarrage existant (celui du modèle de Hyprland) : la ligne y entre en tête.
-            START_LINE="    -- $START_MARK (écrit par scripts/install.sh) : environnement
-    -- transmis à systemd, puis le service, sans attendre graphical-session.target.
-    $START_CMD"
-            awk -v line="$START_LINE" '
-                !done && /^hl\.on\("hyprland\.start", function\(\)/ { print; print line; done = 1; next }
-                { print }' "$HYPR_CONF" > "$HYPR_CONF.hyprdesk-tmp" && mv -f "$HYPR_CONF.hyprdesk-tmp" "$HYPR_CONF"
+        demarrage_poser "$HYPR_CONF" "$START_CMD" > "$HYPR_CONF.hyprdesk-tmp" \
+            && mv -f "$HYPR_CONF.hyprdesk-tmp" "$HYPR_CONF"
+        if [[ "$START_STATE" == ancien ]]; then
+            hd_ok "$(t "ligne remplacée : hyprdesk start, sans systemd" "line replaced: hyprdesk start, without systemd")"
         else
-            cat >> "$HYPR_CONF" <<LUA
-
--- $START_MARK (écrit par scripts/install.sh) : environnement de la session
--- transmis à systemd, puis le service, sans attendre graphical-session.target,
--- que toutes les distributions n'activent pas sous Hyprland.
-hl.on("hyprland.start", function()
-    $START_CMD
-end)
-LUA
+            hd_ok "$(t "ajouté à hyprland.lua" "added to hyprland.lua")"
         fi
-        hd_ok "$(t "ajouté à hyprland.lua" "added to hyprland.lua")"
     fi
+fi
+
+# L'unit des versions d'avant s'en va en dernier, la ligne en place : une
+# installation interrompue laisse toujours de quoi démarrer.
+if ((!UNIT)) && grep -v '^[[:space:]]*--' "$HYPR_CONF" | grep -F -- "$START_CMD" >/dev/null; then
+    if ((SYSTEMD_USER)); then
+        systemctl --user disable hyprdesk.service >/dev/null 2>&1 || true
+    fi
+    rm -f "$UNIT_DIR/hyprdesk.service"
+    if [[ -d "$UNIT_DIR/hyprdesk.service.d" ]] && ! rmdir "$UNIT_DIR/hyprdesk.service.d" 2>/dev/null; then
+        hd_note "$(t "réglages gardés mais sans effet : $UNIT_DIR/hyprdesk.service.d (une variable se pose par hl.env dans hyprland.lua)" "settings kept but no longer used: $UNIT_DIR/hyprdesk.service.d (set a variable with hl.env in hyprland.lua)")"
+    fi
+    if ((SYSTEMD_USER)); then systemctl --user daemon-reload; fi
 fi
 
 LOCK_CMD="$BIN lock"
@@ -1258,6 +1290,10 @@ if greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit && "$GREET
     fi
 elif greeter_ours; then
     hd_ok "$(t "déjà l'écran de hyprdesk (greetd)" "already the hyprdesk login screen (greetd)")"
+    GREETER=no
+elif [[ ! -d /run/systemd/system ]]; then
+    GREETER_WHY="$(t "l'écran de connexion de hyprdesk demande systemd" "the hyprdesk login screen needs systemd")"
+    hd_info "$(t "non proposé :" "not offered:") $GREETER_WHY"
     GREETER=no
 elif [[ "$GREETER_READY" == 0 && "$GREETER_INSTALLABLE" == 0 ]]; then
     # Sans greetd ni cage, et rien pour les installer : pas de proposition.
@@ -1383,7 +1419,7 @@ check() {
     fi
     return 0
 }
-JOURNAL="journalctl --user -u hyprdesk -n 50"
+JOURNAL="hyprdesk logs -n 50"
 check 1 "binaire $BIN ($("$BIN" --version 2>/dev/null))" "binary $BIN ($("$BIN" --version 2>/dev/null))" \
     "relancez l'installation" "run the install again" test -x "$BIN"
 # Tous les binaires du dépôt, et le lien hyprfiles, là où ils doivent être
@@ -1396,9 +1432,11 @@ check 1 "binaires du dépôt dans $BINS_DIR (${HYPRDESK_BINARIES[*]}, hyprfiles)
     test -z "$(hyprdesk_bins_missing "$BINS_DIR")"
 check 1 "configuration valide" "valid configuration" \
     "corrigez ~/.config/hypr/hyprdesk.lua (hyprdesk check dit où)" "fix ~/.config/hypr/hyprdesk.lua (hyprdesk check says where)" "$BIN" check
-check 1 "service activé à la connexion" "service enabled at login" \
-    "activez-le : systemctl --user enable hyprdesk" "enable it: systemctl --user enable hyprdesk" \
-    systemctl --user is-enabled hyprdesk.service
+if ((UNIT && SYSTEMD_USER)); then
+    check 1 "service activé à la connexion" "service enabled at login" \
+        "activez-le : systemctl --user enable hyprdesk" "enable it: systemctl --user enable hyprdesk" \
+        systemctl --user is-enabled hyprdesk.service
+fi
 IN_SESSION=0
 [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && IN_SESSION=1
 HYPR_RUN=""
@@ -1419,7 +1457,7 @@ fi
 if [[ "$AUTOSTART" == 1 ]]; then
     check 1 "démarrage à la connexion dans hyprland.lua" "start at login in hyprland.lua" \
         "ajoutez la ligne de démarrage (voir l'étape « Démarrage à la connexion »)" "add the start line (see the “Start at login” step)" \
-        grep -q "$START_MARK" "$HYPR_CONF"
+        grep -Eq "^[^-]*(hyprdesk start|hyprdesk[.]service)" "$HYPR_CONF"
 fi
 if [[ "$LOCK_KEY" == 1 ]]; then
     check 0 "SUPER + L verrouille avec hyprdesk" "SUPER + L locks with hyprdesk" \
@@ -1443,10 +1481,10 @@ if [[ "$LYRA" == 1 ]]; then
     check 0 "LYRA, l'assistante IA" "LYRA, the AI assistant" \
         "relancez l'installation (voir l'étape LYRA)" "run the install again (see the LYRA step)" \
         bash -c "[[ -n \"\$(command -v hyprpanel-chat || ls '$BIN_DIR/hyprpanel-chat' 2>/dev/null)\" ]]"
-    if [[ "$IN_SESSION" == 1 ]] && [[ -f "$UNIT_DIR/hyprpanel.service" ]]; then
-        check 0 "service de LYRA (hyprpanel) en marche" "LYRA service (hyprpanel) running" \
-            "voir pourquoi : journalctl --user -u hyprpanel -n 50" "see why: journalctl --user -u hyprpanel -n 50" \
-            systemctl --user is-active hyprpanel.service
+    if [[ "$IN_SESSION" == 1 ]] && [[ -n "$(lyra_serveur)" ]]; then
+        check 0 "serveur d'outils de LYRA (hyprpanel) en marche" "LYRA tool server (hyprpanel) running" \
+            "voir pourquoi : $JOURNAL" "see why: $JOURNAL" \
+            pgrep -u "$(id -u)" -f 'hyprpanel serve$'
     fi
 fi
 if [[ "$MYMFA" == 1 ]]; then

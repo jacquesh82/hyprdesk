@@ -537,6 +537,41 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "bsdtar",
+        probe: Probe::Program(&["bsdtar"]),
+        package: "libarchive",
+        feature: "HyprFiles : ouvrir et créer des archives ; import de packs d'icônes",
+        essential: false,
+    },
+    Dep {
+        name: "7z",
+        probe: Probe::Program(&["7z", "7za", "7zz"]),
+        package: "7zip",
+        feature: "HyprFiles : archives 7z et RAR",
+        essential: false,
+    },
+    Dep {
+        name: "lspci",
+        probe: Probe::Program(&["lspci"]),
+        package: "pciutils",
+        feature: "Cartes graphiques : nom du modèle",
+        essential: false,
+    },
+    Dep {
+        name: "openssl",
+        probe: Probe::Program(&["openssl"]),
+        package: "openssl",
+        feature: "Bureau à distance par VNC : connexion chiffrée",
+        essential: false,
+    },
+    Dep {
+        name: "pactl",
+        probe: Probe::Program(&["pactl"]),
+        package: "libpulse",
+        feature: "Son : volume suivi en direct (sinon relu toutes les 2 s)",
+        essential: false,
+    },
+    Dep {
         name: "wayle",
         probe: Probe::Program(&["wayle"]),
         package: "wayle",
@@ -894,6 +929,46 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Un widget livré ne lance que des programmes de la table, ou du socle
+    /// de toute distribution, et ne cherche pas un programme par le shell
+    /// (`hd.has` le fait) : un oubli se voyait par un triangle dans la barre.
+    #[test]
+    fn les_programmes_des_widgets_sont_declares() {
+        const SOCLE: &[&str] = &["sh", "cat", "mkdir", "pgrep", "pkill", "lsblk", "%q"];
+        let connus: Vec<&str> = DEPS
+            .iter()
+            .flat_map(|d| match d.probe {
+                Probe::Program(p) => p.to_vec(),
+                _ => Vec::new(),
+            })
+            .chain(table().iter().map(|l| l.nom))
+            // Réglages avancés du paquet « blueman ».
+            .chain(["blueman-manager"])
+            .collect();
+        let dossier = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/widgets/integres");
+        let mut vus = 0;
+        for f in std::fs::read_dir(dossier).unwrap().flatten() {
+            let texte = std::fs::read_to_string(f.path()).unwrap();
+            for appel in ["hd.exec(", "hd.spawn("] {
+                for reste in texte.split(appel).skip(1) {
+                    let reste = reste.strip_prefix("string.format(").unwrap_or(reste);
+                    let Some(cmd) = reste.strip_prefix('"') else {
+                        continue;
+                    };
+                    let cmd = cmd.strip_prefix("LC_ALL=C ").unwrap_or(cmd);
+                    let prog = cmd.split([' ', '"']).next().unwrap_or_default();
+                    vus += 1;
+                    assert!(
+                        SOCLE.contains(&prog) || connus.contains(&prog),
+                        "{} : « {prog} » absent de packaging/dependances.tsv",
+                        f.path().display()
+                    );
+                }
+            }
+        }
+        assert!(vus > 30, "appels des widgets non reconnus : {vus}");
     }
 
     /// Les paquets d'une colonne de la table, hors de ceux toujours là.

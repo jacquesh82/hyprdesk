@@ -1,13 +1,12 @@
-# Rien n'est activé d'office : le service est utilisateur, chacun l'active.
+# Rien n'est activé d'office : chacun ajoute sa ligne de démarrage.
 # Le cache des polices est refait par le hook de fontconfig. Messages en
 # anglais, comme les autres paquets de l'AUR.
 post_install() {
   cat <<'EOF'
 hyprdesk is installed. Two modes, your choice:
   Inside Hyprland: your Hyprland session and login manager stay.
-    systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
-    systemctl --user enable --now hyprdesk.service
-    hyprdesk snippet   (hyprland.lua lines: start at login, SUPER + D)
+    hl.exec_cmd("hyprdesk start")   in hl.on("hyprland.start", …) of hyprland.lua
+    hyprdesk snippet                (this line and the others, ready to copy)
   Full desktop: the same, plus the hyprdesk login screen (needs greetd and cage).
     sudo hyprdesk greeter setup enable
   Mode shown by hyprdesk doctor: hyprdesk config set install_mode hyprland|full
@@ -18,14 +17,15 @@ EOF
 }
 
 post_upgrade() {
-  echo 'hyprdesk upgraded: systemctl --user restart hyprdesk.service'
+  echo 'hyprdesk upgraded: hyprdesk restart'
 }
 
-# Le service et la configuration sont à l'utilisateur : rappel de ce qui reste.
+# La ligne de démarrage et la configuration sont à l'utilisateur : rappel de ce qui reste.
 post_remove() {
   cat <<'EOF'
 hyprdesk is removed. Per user, if it was set up:
-  systemctl --user disable hyprdesk.service
+  remove the "hyprdesk start" line from ~/.config/hypr/hyprland.lua
+  systemctl --user disable hyprdesk.service   (versions up to 0.4)
 Your configuration stays in ~/.config/hypr/hyprdesk.lua and ~/.config/hypr/hyprdesk/.
 EOF
 }

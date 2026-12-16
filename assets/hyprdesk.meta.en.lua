@@ -281,6 +281,12 @@ function hd.component(name, spec) end
 ---@param cmd string
 function hd.spawn(cmd) end
 
+--- The first of these programs found in the PATH, or nil. Ask before hd.exec:
+--- there, a missing program is an error, shown in the bar.
+---@param ... string
+---@return string?
+function hd.has(...) end
+
 --- Runs a shell command and returns its standard output.
 ---@param cmd string
 ---@return string
@@ -358,6 +364,7 @@ function hd.batteries() end
 ---@field boot "nvidia"|"display"|"vfio" # driver at the next boots
 ---@field boot_default "nvidia"|"vfio" # the boot driver without a hyprdesk choice
 ---@field boot_saved boolean # a hyprdesk choice is kept for boot
+---@field can_keep boolean # the choice can be kept for boot (systemd only)
 ---@field nvidia_module boolean # the nvidia driver is installed for this kernel
 ---@field display boolean # the card has its display outputs (nvidia_drm)
 ---@field busy boolean # a `hyprdesk gpu` switch is running

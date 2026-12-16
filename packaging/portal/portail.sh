@@ -45,14 +45,15 @@ portail_ecrire() {
     hd_ok "${f/#$HOME/\~}"
 }
 
-# portail_dbus_service <Exec> <avec le service 1|0> : l'activation D-Bus ;
-# sans service systemd, D-Bus lance le binaire lui-même.
-portail_dbus_service() {
-    if (($2)); then
-        sed -e "s#^Exec=.*#Exec=$1#" assets/hyprdesk-portal.dbus.service
-    else
-        sed -e "s#^Exec=.*#Exec=$1#" -e '/^SystemdService=/d' assets/hyprdesk-portal.dbus.service
-    fi
+# portail_unit_retirer : l'unit systemd des versions d'avant (MLG-627).
+portail_unit_retirer() {
+    local unit
+    unit="$(comp_unit_dir)/$PORTAIL_UNIT"
+    [[ -z "$COMP_PREFIX" && -e "$unit" ]] || return 0
+    comp_act "$(hyprdesk_t "service d'avant désactivé" "former service disabled")" \
+        systemctl --user disable "$PORTAIL_UNIT" || true
+    comp_remove "$unit"
+    ((COMP_DRY)) || systemctl --user daemon-reload 2>/dev/null || true
 }
 
 # portail_declaration : assets/hyprdesk.portal sans Wallpaper. Le fond

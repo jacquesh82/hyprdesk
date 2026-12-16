@@ -120,13 +120,12 @@ contents:
   - src: "@STAGE@/usr/share/licenses/hyprdesk-store/OFL-Mindlog.txt"
     dst: /usr/share/licenses/hyprdesk-store/OFL-Mindlog.txt
   # Backend de portail (MLG-384) : le socle tient le nom du backend sur le
-  # bus de session, activé par D-Bus ou supervisé par systemd.
+  # bus de session, activé par D-Bus.
   - src: "@STAGE@/usr/bin/hyprdesk-portal"
     dst: /usr/bin/hyprdesk-portal
     file_info:
       mode: 0755
-  # Déclaration du backend auprès du portail, son activation D-Bus et son
-  # unité systemd utilisateur.
+  # Déclaration du backend auprès du portail et son activation D-Bus.
   - src: "@STAGE@/usr/share/xdg-desktop-portal/portals/hyprdesk.portal"
     dst: /usr/share/xdg-desktop-portal/portals/hyprdesk.portal
     file_info:
@@ -135,11 +134,7 @@ contents:
     dst: /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service
     file_info:
       mode: 0644
-  - src: "@STAGE@/usr/lib/systemd/user/hyprdesk-portal.service"
-    dst: /usr/lib/systemd/user/hyprdesk-portal.service
-    file_info:
-      mode: 0644
-  # Unit systemd utilisateur : ExecStart sur /usr/bin (la version de
+  # Unit systemd utilisateur, transition vers `hyprdesk start` : ExecStart sur /usr/bin (la version de
   # scripts/install.sh vise ~/.local/bin).
   - src: "@STAGE@/usr/lib/systemd/user/hyprdesk.service"
     dst: /usr/lib/systemd/user/hyprdesk.service
@@ -247,8 +242,7 @@ archlinux:
 # - chargées à l'exécution : Wayland, xkbcommon, Vulkan, et EGL + wayland-egl
 #   (rendu de secours sans pilote Vulkan) ; X11 seulement hors Wayland, non requis ;
 # - programmes : xdg-mime / xdg-open (applications par défaut, ouverture des
-#   fichiers), tar (partage, thèmes), systemctl / loginctl / timedatectl
-#   (session, veille, date), fc-list (polices) ; wl-copy / wl-paste
+#   fichiers), tar (partage, thèmes), loginctl (verrouillage), fc-list (polices) ; wl-copy / wl-paste
 #   (copier-coller) ; notify-send (notifications des captures, de la batterie,
 #   de LYRA) ; xdg-user-dir (dossiers Images et Vidéos des captures) ;
 #   greetd et cage (écran de connexion, Réglages → Écran de connexion) :
@@ -258,6 +252,8 @@ archlinux:
 #   Dépendances) et les renvois des menus : gio (corbeille), rfkill (mode
 #   avion), pkexec (mises à jour, assistant d'installation), checkupdates / flatpak (mises à jour).
 # Le binaire ne lie que glibc, libgcc et PAM (objdump -p : NEEDED).
+# Pas de systemd dans depends (MLG-627) : le même paquet sert avec un autre
+# système d'init (Artix, Devuan…), où elogind rend les services de logind.
 # recommends et suggests (deb, rpm), depends et suggests (archlinux) suivent
 # packaging/dependances.tsv, la source unique (MLG-442 ; tests de
 # src/doctor.rs) : une dépendance s'y ajoute d'abord.
@@ -273,7 +269,6 @@ overrides:
       - libvulkan1
       - libegl1
       - xdg-utils
-      - systemd
       - fontconfig
     recommends:
       - hyprland
@@ -336,6 +331,11 @@ overrides:
       - wvkbd
       - fprintd
       - pavucontrol
+      - libarchive-tools
+      - 7zip
+      - pciutils
+      - openssl
+      - pulseaudio-utils
       - unzip
       - git
       - curl
@@ -356,7 +356,6 @@ overrides:
       - libglvnd-egl
       - xdg-utils
       - tar
-      - systemd
       - fontconfig
     recommends:
       - hyprland
@@ -418,6 +417,11 @@ overrides:
       - wvkbd
       - fprintd
       - pavucontrol
+      - bsdtar
+      - 7zip
+      - pciutils
+      - openssl
+      - pulseaudio-utils
       - unzip
       - git
       - curl
@@ -445,7 +449,6 @@ overrides:
       - libglvnd
       - xdg-utils
       - tar
-      - systemd
       - fontconfig
       - hyprland
     # optdepends : « paquet: raison ».
@@ -507,6 +510,11 @@ overrides:
       - "wvkbd: clavier virtuel"
       - "fprintd: empreinte digitale au verrouillage"
       - "pavucontrol: réglages du son avancés"
+      - "libarchive: HyprFiles : ouvrir et créer des archives ; import de packs d'icônes"
+      - "7zip: HyprFiles : archives 7z et RAR"
+      - "pciutils: cartes graphiques : nom du modèle"
+      - "openssl: bureau à distance par VNC : connexion chiffrée"
+      - "libpulse: son : volume suivi en direct (sinon relu toutes les 2 s)"
       - "unzip: thèmes au format .zip"
       - "git: plugins depuis un dépôt git"
       - "curl: widget météo d'exemple (hyprdesk.lua)"

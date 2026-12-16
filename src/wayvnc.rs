@@ -12,10 +12,10 @@
 //!   (`tls_key.pem`, `tls_cert.pem`, certificat auto-signé) et RSA-AES
 //!   (`rsa_key.pem`, PEM PKCS#1), créées par openssl au premier allumage,
 //!   mode 0600 ;
-//! - `~/.config/systemd/user/hyprdesk-wayvnc.service` : wayvnc dans la session
-//!   graphique (`graphical-session.target`), écoute sur le réseau local
-//!   (`0.0.0.0:5900`), lecture seule (`--disable-input`) et écran
-//!   (`--output`) au choix.
+//! - `lancement`, au même endroit : allumé ou non, lecture seule
+//!   (`--disable-input`), écran (`--output`). Le superviseur
+//!   ([`crate::superviseur`]) le lit et tient wayvnc, qui écoute sur le réseau
+//!   local (`0.0.0.0:5900`).
 //!
 //! L'accord : le mot de passe du compte (PAM, `enable_pam`), ou un mot de
 //! passe VNC propre (`username`, `password` : en clair dans `config`, 0600 ;
@@ -25,9 +25,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Le programme, l'unité et le port.
+/// Le programme et le port.
 pub const PROGRAM: &str = "wayvnc";
-pub const UNIT: &str = "hyprdesk-wayvnc.service";
 pub const PORT: u16 = 5900;
 /// Écoute : toutes les interfaces (le réseau local ; Internet seulement si
 /// la box redirige le port).
@@ -57,7 +56,7 @@ pub struct Réglages {
     pub compatible: bool,
 }
 
-/// État de l'unité.
+/// État du serveur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Service {
     #[default]
@@ -115,8 +114,8 @@ pub fn dossier() -> PathBuf {
     config_home().join("hyprdesk/wayvnc")
 }
 
-fn unité() -> PathBuf {
-    config_home().join("systemd/user").join(UNIT)
+fn fichier_lancement() -> PathBuf {
+    dossier().join("lancement")
 }
 
 /// Le fichier `config` de wayvnc pour ces réglages. `mot` : le mot de
@@ -253,49 +252,149 @@ fn mot_brut(texte: &str) -> Option<String> {
     })
 }
 
-/// L'unité systemd de l'utilisateur pour ces réglages.
-pub fn unité_texte(exe: &str, config: &str, r: &Réglages) -> String {
-    // `info` : connexions, comptes authentifiés et erreurs des clients
-    // entrent au journal (`warning`, le défaut, n'en dit rien).
-    let mut args = format!("--config={config} --log-level=info");
-    if r.lecture_seule {
-        args.push_str(" --disable-input");
-    }
-    if let Some(é) = &r.écran {
-        args.push_str(&format!(" --output={é}"));
-    }
-    format!(
-        "# Écrit par hyprdesk (Réglages → Bureau à distance) : refait à chaque\n\
-         # changement ; retiré quand la prise en main par VNC est coupée.\n\
-         [Unit]\n\
-         Description=hyprdesk : bureau à distance par VNC (wayvnc)\n\
-         PartOf=graphical-session.target\n\
-         After=graphical-session.target\n\
-         \n\
-         [Service]\n\
-         Type=simple\n\
-         ExecStart={exe} {args}\n\
-         Restart=on-failure\n\
-         RestartSec=3\n\
-         Slice=session.slice\n\
-         \n\
-         [Install]\n\
-         WantedBy=graphical-session.target\n"
-    )
+/// Ce que dit le fichier `lancement`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lancement {
+    /// wayvnc est voulu, maintenant et à chaque session.
+    pub allumé: bool,
+    pub lecture_seule: bool,
+    pub écran: Option<String>,
 }
 
-/// Relit lecture seule et écran de l'unité écrite par hyprdesk.
-pub fn lire_unité(texte: &str) -> (bool, Option<String>) {
+impl Lancement {
+    pub fn texte(&self) -> String {
+        let oui = |b| if b { "oui" } else { "non" };
+        let mut s = format!(
+            "# Écrit par hyprdesk (Réglages → Bureau à distance) : refait à chaque changement.\n\
+             allume={}\nlecture_seule={}\n",
+            oui(self.allumé),
+            oui(self.lecture_seule)
+        );
+        if let Some(é) = &self.écran {
+            s.push_str(&format!("ecran={é}\n"));
+        }
+        s
+    }
+
+    pub fn lire(texte: &str) -> Lancement {
+        let val = |k: &str| {
+            texte
+                .lines()
+                .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
+        };
+        Lancement {
+            allumé: val("allume") == Some("oui"),
+            lecture_seule: val("lecture_seule") == Some("oui"),
+            écran: val("ecran").filter(|é| écran_valable(é)).map(Into::into),
+        }
+    }
+
+    /// La commande shell de wayvnc pour ces choix.
+    fn commande(&self, exe: &str, config: &str) -> String {
+        use crate::launch::sh_quote;
+        // `info` : connexions, comptes authentifiés et erreurs des clients
+        // entrent au journal (`warning`, le défaut, n'en dit rien).
+        let mut c = format!(
+            "{} {} --log-level=info",
+            sh_quote(exe),
+            sh_quote(&format!("--config={config}"))
+        );
+        if self.lecture_seule {
+            c.push_str(" --disable-input");
+        }
+        if let Some(é) = &self.écran {
+            c.push_str(&format!(" --output={é}"));
+        }
+        c
+    }
+}
+
+/// La commande que le superviseur doit tenir (`None` : VNC éteint, ou wayvnc
+/// absent).
+pub fn commande() -> Option<String> {
+    let l = Lancement::lire(&std::fs::read_to_string(fichier_lancement()).ok()?);
+    let exe = programme()?;
+    l.allumé.then(|| {
+        l.commande(
+            &exe.to_string_lossy(),
+            &dossier().join("config").to_string_lossy(),
+        )
+    })
+}
+
+/// Le wayvnc de hyprdesk (celui qui lit son `config`), s'il tourne.
+fn pid() -> Option<u32> {
+    let config = format!("--config={}", dossier().join("config").display());
+    crate::procfs::mine()
+        .into_iter()
+        .find(|p| {
+            p.comm() == PROGRAM
+                && p.cmdline()
+                    .is_some_and(|c| c.split(|o| *o == 0).any(|a| a == config.as_bytes()))
+        })
+        .map(|p| p.pid)
+}
+
+/// Le superviseur relit `lancement` ; attend que `fini` soit vrai, 5 s au
+/// plus.
+fn relancer(fini: impl Fn() -> bool) -> Result<(), String> {
+    if !crate::superviseur::relire_vnc() {
+        return Err(crate::i18n::tr(
+            "enregistré ; pris en compte au prochain démarrage de hyprdesk (hyprdesk start)",
+        )
+        .into());
+    }
+    let limite = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !fini() {
+        if std::time::Instant::now() >= limite {
+            return Err(crate::i18n::tr("wayvnc ne répond pas : hyprdesk logs").into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// Reprend l'unité systemd des versions d'avant (MLG-626) : ses choix passent
+/// dans `lancement`, et elle est retirée.
+pub fn migrer() {
+    const UNITÉ: &str = "hyprdesk-wayvnc.service";
+    let unités = config_home().join("systemd/user");
+    let unité = unités.join(UNITÉ);
+    let Ok(texte) = std::fs::read_to_string(&unité) else {
+        return;
+    };
+    if !fichier_lancement().exists() {
+        let allumé = unités
+            .join("graphical-session.target.wants")
+            .join(UNITÉ)
+            .is_symlink();
+        let l = lancement_de_l_unité(&texte, allumé);
+        if let Err(e) = écrire_privé(&fichier_lancement(), &l.texte()) {
+            tracing::warn!("wayvnc : reprise de {UNITÉ} : {e}");
+            return;
+        }
+    }
+    if let Some(s) = hyprdesk_hote::hote().service_utilisateur() {
+        let _ = s.couper(UNITÉ).préparer().status();
+    }
+    let _ = std::fs::remove_file(&unité);
+    tracing::info!("wayvnc : {UNITÉ} reprise par hyprdesk start");
+}
+
+fn lancement_de_l_unité(texte: &str, allumé: bool) -> Lancement {
     let exec = texte
         .lines()
         .find_map(|l| l.strip_prefix("ExecStart="))
         .unwrap_or("");
-    let lecture_seule = exec.split_whitespace().any(|a| a == "--disable-input");
-    let écran = exec
-        .split_whitespace()
-        .find_map(|a| a.strip_prefix("--output="))
-        .map(str::to_string);
-    (lecture_seule, écran)
+    Lancement {
+        allumé,
+        lecture_seule: exec.split_whitespace().any(|a| a == "--disable-input"),
+        écran: exec
+            .split_whitespace()
+            .find_map(|a| a.strip_prefix("--output="))
+            .filter(|é| écran_valable(é))
+            .map(str::to_string),
+    }
 }
 
 /// Écran valable pour `--output` (nom de connecteur de Hyprland).
@@ -376,28 +475,21 @@ fn programme() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-fn systemctl(args: &[&str]) -> bool {
-    Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
 /// Lit l'état (bloquant, court).
 pub fn lire() -> État {
     let d = dossier();
     let config = std::fs::read_to_string(d.join("config")).ok();
     let (auth, mot_de_passe) = config.as_deref().map(lire_config).unwrap_or_default();
     let compatible = config.as_deref().is_some_and(lire_compatible);
-    let (lecture_seule, écran) = std::fs::read_to_string(unité())
-        .map(|t| lire_unité(&t))
+    let Lancement {
+        lecture_seule,
+        écran,
+        ..
+    } = std::fs::read_to_string(fichier_lancement())
+        .map(|t| Lancement::lire(&t))
         .unwrap_or_default();
-    let service = match sortie("systemctl", &["--user", "is-active", UNIT]).as_deref() {
-        Some("active") => Service::Actif,
+    let service = match pid() {
+        Some(_) => Service::Actif,
         _ if programme().is_some() => Service::Arrêté,
         _ => Service::Inconnu,
     };
@@ -525,12 +617,13 @@ fn clés(d: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Écrit `config` et l'unité pour ces réglages. `mot` : nouveau mot de
+/// Écrit `config` et `lancement` pour ces réglages. `mot` : nouveau mot de
 /// passe VNC (`None` : celui déjà posé est gardé).
-fn écrire(r: &Réglages, mot: Option<&str>) -> Result<bool, String> {
+fn écrire(r: &Réglages, mot: Option<&str>, allumé: bool) -> Result<bool, String> {
     use std::os::unix::fs::PermissionsExt;
-    let exe = programme()
-        .ok_or_else(|| crate::i18n::tr("wayvnc n'est pas installé (paquet wayvnc).").to_string())?;
+    if programme().is_none() {
+        return Err(crate::i18n::tr("wayvnc n'est pas installé (paquet wayvnc).").into());
+    }
     if let Some(é) = &r.écran
         && !écran_valable(é)
     {
@@ -561,18 +654,15 @@ fn écrire(r: &Réglages, mot: Option<&str>) -> Result<bool, String> {
     if changé {
         écrire_privé(&d.join("config"), &config)?;
     }
-    let u = unité();
-    let texte = unité_texte(
-        &exe.to_string_lossy(),
-        &d.join("config").to_string_lossy(),
-        r,
-    );
-    if std::fs::read_to_string(&u).ok().as_deref() != Some(texte.as_str()) {
-        if let Some(p) = u.parent() {
-            std::fs::create_dir_all(p).map_err(|e| format!("{} : {e}", p.display()))?;
-        }
-        std::fs::write(&u, texte).map_err(|e| format!("{} : {e}", u.display()))?;
-        systemctl(&["daemon-reload"]);
+    let lancement = Lancement {
+        allumé,
+        lecture_seule: r.lecture_seule,
+        écran: r.écran.clone(),
+    }
+    .texte();
+    let f = fichier_lancement();
+    if std::fs::read_to_string(&f).ok().as_deref() != Some(lancement.as_str()) {
+        écrire_privé(&f, &lancement)?;
         changé = true;
     }
     Ok(changé)
@@ -580,32 +670,39 @@ fn écrire(r: &Réglages, mot: Option<&str>) -> Result<bool, String> {
 
 /// Allume la prise en main par VNC (et à l'ouverture de session).
 pub fn allumer(r: &Réglages) -> Result<(), String> {
-    écrire(r, None)?;
-    if !systemctl(&["enable", UNIT]) || !systemctl(&["restart", UNIT]) {
-        return Err(crate::tr!("activation de {u} impossible", u = UNIT));
-    }
-    Ok(())
+    écrire(r, None, true)?;
+    let avant = pid();
+    relancer(|| pid().is_some_and(|p| Some(p) != avant))
 }
 
-/// Applique des réglages changés ; le service, s'il tourne, redémarre
+/// Applique des réglages changés ; le serveur, s'il tourne, redémarre
 /// (les clients connectés sont coupés).
 pub fn appliquer(r: &Réglages, mot: Option<&str>, actif: bool) -> Result<(), String> {
     if let Some(m) = mot {
         mot_valable(m)?;
     }
-    if écrire(r, mot)? && actif && !systemctl(&["restart", UNIT]) {
-        return Err(crate::tr!("redémarrage de {u} impossible", u = UNIT));
+    if !écrire(r, mot, actif)? || !actif {
+        return Ok(());
     }
-    Ok(())
+    let avant = pid();
+    relancer(|| pid().is_some_and(|p| Some(p) != avant))
 }
 
 /// Éteint la prise en main par VNC (et à l'ouverture de session). Les
 /// fichiers restent (clés et certificat : même empreinte au retour).
 pub fn éteindre() -> Result<(), String> {
-    if unité().exists() && !systemctl(&["disable", "--now", UNIT]) {
-        return Err(crate::tr!("arrêt de {u} impossible", u = UNIT));
+    let Ok(texte) = std::fs::read_to_string(fichier_lancement()) else {
+        return Ok(());
+    };
+    let l = Lancement {
+        allumé: false,
+        ..Lancement::lire(&texte)
+    };
+    écrire_privé(&fichier_lancement(), &l.texte())?;
+    if pid().is_none() {
+        return Ok(());
     }
-    Ok(())
+    relancer(|| pid().is_none())
 }
 
 /// Coupe un client (`wayvncctl client-disconnect`).
@@ -697,26 +794,40 @@ mod tests {
     }
 
     #[test]
-    fn unite_aller_retour() {
-        let r = Réglages {
-            auth: Auth::Compte,
+    fn lancement_aller_retour() {
+        let l = Lancement {
+            allumé: true,
             lecture_seule: true,
             écran: Some("DP-2".into()),
-            compatible: false,
         };
-        let u = unité_texte(
-            "/usr/bin/wayvnc",
-            "/home/j/.config/hyprdesk/wayvnc/config",
-            &r,
-        );
-        assert!(u.contains(
-            "ExecStart=/usr/bin/wayvnc --config=/home/j/.config/hyprdesk/wayvnc/config --log-level=info --disable-input --output=DP-2\n"
-        ));
-        assert!(u.contains("WantedBy=graphical-session.target"));
-        assert_eq!(lire_unité(&u), (true, Some("DP-2".into())));
+        assert_eq!(Lancement::lire(&l.texte()), l);
         assert_eq!(
-            lire_unité(&unité_texte("/usr/bin/wayvnc", "/c", &Réglages::default())),
-            (false, None)
+            Lancement::lire(&Lancement::default().texte()),
+            Lancement::default()
+        );
+        assert_eq!(
+            l.commande("/usr/bin/wayvnc", "/home/j/a b/config"),
+            "'/usr/bin/wayvnc' '--config=/home/j/a b/config' --log-level=info --disable-input --output=DP-2"
+        );
+        // Écran abîmé : ignoré, jamais glissé dans la commande.
+        assert_eq!(Lancement::lire("allume=oui\necran=DP-1; rm\n").écran, None);
+    }
+
+    /// Unité écrite par la 0.4.0.
+    #[test]
+    fn ancienne_unite_reprise() {
+        let u = "[Service]\nType=simple\nExecStart=/usr/bin/wayvnc --config=/c --log-level=info --disable-input --output=DP-2\nRestart=on-failure\n";
+        assert_eq!(
+            lancement_de_l_unité(u, true),
+            Lancement {
+                allumé: true,
+                lecture_seule: true,
+                écran: Some("DP-2".into()),
+            }
+        );
+        assert_eq!(
+            lancement_de_l_unité("ExecStart=/usr/bin/wayvnc --config=/c\n", false),
+            Lancement::default()
         );
     }
 

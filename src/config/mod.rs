@@ -29,13 +29,14 @@ pub const EXAMPLE_EN: &str = include_str!("../../assets/hyprdesk.en.lua");
 /// Bureau de départ : icônes, widgets et barre d'une première installation.
 /// Écrit dans `settings.lua` (et non plus dans `hyprdesk.lua`) : tout s'y
 /// règle dans les Réglages, rien n'est « fixé dans hyprdesk.lua ».
+/// Les icônes n'ouvrent que des applications livrées avec hyprdesk.
 fn starter_lua() -> String {
     let home = hyprpanel_core::ipc::lua_escape(crate::i18n::tr("Dossier perso"));
     format!(
         r#"hd.config({{ workspaces = 5 }})
-hd.icon({{ app = "kitty" }})
+hd.icon({{ app = "io.github.jacquesh82.HyprTerm" }})
 hd.icon({{ label = "{home}", path = "~", icon = "user-home" }})
-hd.icon({{ label = "htop", exec = "htop", terminal = true, icon = "utilities-system-monitor" }})
+hd.icon({{ app = "io.github.jacquesh82.HyprPerf" }})
 hd.widget("clock", {{ id = "clock", anchor = "top-right", size = 72, card = false }})
 hd.widget("calendar", {{ id = "calendar", anchor = "right" }})
 hd.widget("system", {{ id = "system", anchor = "bottom-right" }})

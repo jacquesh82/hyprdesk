@@ -4,10 +4,10 @@ return {
     description = hd.t("Verrouiller, mettre en veille, se déconnecter, redémarrer, éteindre."),
     interval    = 3600,
     anchor      = "top-right",
-    -- Commandes de la session (à changer pour un autre gestionnaire que
-    -- systemd ou une sortie propre à son setup), confirmation des gestes lourds.
-    options     = { confirmer = true, veille = "systemctl suspend", deconnexion = "hyprctl dispatch 'hl.dsp.exit()'",
-                    redemarrer = "systemctl reboot", eteindre = "systemctl poweroff" },
+    -- Commandes de la session (à changer pour une sortie propre à son setup),
+    -- confirmation des gestes lourds.
+    options     = { confirmer = true, veille = "hyprdesk power suspend", deconnexion = "hyprctl dispatch 'hl.dsp.exit()'",
+                    redemarrer = "hyprdesk power reboot", eteindre = "hyprdesk power poweroff" },
     render = function()
         return { icon = "system-shutdown-symbolic", tooltip = hd.t("Session") }
     end,

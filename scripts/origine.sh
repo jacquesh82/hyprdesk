@@ -128,7 +128,7 @@ origine_capture() {
     {
         echo "date $(date -Iseconds)"
         # hyprdesk déjà passé par là : « comme avant » ramènera à cet instant.
-        if [[ -e "$HOME/.config/hypr/hyprdesk.lua" || -e "$HOME/.config/systemd/user/hyprdesk.service" ]]; then
+        if [[ -e "$HOME/.config/hypr/hyprdesk.lua" ]]; then
             echo "partielle 1"
         fi
     } > "$tmp/manifest"

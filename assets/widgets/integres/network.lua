@@ -7,6 +7,7 @@
 -- session), lu par `nmcli connection up … passwd-file`, puis effacé.
 local function lines(cmd)
     local t = {}
+    if not hd.has("nmcli") then return t end
     for l in (hd.exec(cmd) .. "\n"):gmatch("(.-)\n") do
         if l ~= "" then t[#t + 1] = l end
     end
@@ -90,13 +91,14 @@ local function saved()
 end
 
 local function airplane()
-    local out = hd.exec("rfkill -n -o SOFT 2>/dev/null")
+    local out = hd.has("rfkill") and hd.exec("rfkill -n -o SOFT 2>/dev/null") or ""
     if out ~= "" then return not out:find("unblocked") end
+    if not hd.has("nmcli") then return false end
     return hd.exec("LC_ALL=C nmcli -t radio 2>/dev/null"):match("^%a+:(%a+)") == "disabled"
 end
 
 local function set_airplane(on)
-    if hd.exec("command -v rfkill") ~= "" then
+    if hd.has("rfkill") then
         hd.spawn("rfkill " .. (on and "block" or "unblock") .. " all")
     else
         hd.spawn("nmcli radio all " .. (on and "off" or "on"))
@@ -134,6 +136,8 @@ return {
         -- NetworkManager joignable par D-Bus : aucun processus ; sinon nmcli.
         local net = hd.network()
         local wifi, wired, strength, toggled
+        -- Sans NetworkManager, rien à montrer.
+        if not net and not hd.has("nmcli") then return { state = "hidden" } end
         if net then
             wifi, wired, strength = dbus_connections(net)
             toggled = net.wifi_enabled
