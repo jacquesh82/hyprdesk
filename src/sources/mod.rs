@@ -661,7 +661,7 @@ pub fn install(lua: &Lua, hd: &Table) -> mlua::Result<()> {
                 e.set("busy", busy)?;
                 e.set("ready", ready)?;
                 // Seul systemd sait garder le choix au démarrage (MLG-628).
-                e.set("can_keep", hyprdesk_hote::hote().pose_au_demarrage())?;
+                e.set("can_keep", hyprdesk_hote::hote().garde_le_pilote())?;
                 t.set(i + 1, e)?;
             }
             Ok(t)

@@ -1,6 +1,10 @@
 //! systemd.
 
-use crate::{Commande, Hote, Service, ServiceUtilisateur, Services, activation_dbus};
+use crate::{
+    Commande, Connexion, Demarrage, Fichier, GREETD, Hote, Service, ServiceDemarrage,
+    ServiceUtilisateur, Services, activation_dbus,
+};
+use std::path::Path;
 
 pub struct Systemd;
 
@@ -21,7 +25,19 @@ impl Hote for Systemd {
         Some(self)
     }
 
-    fn pose_au_demarrage(&self) -> bool {
+    fn connexion(&self) -> Option<&dyn Connexion> {
+        Some(self)
+    }
+
+    fn demarrage(&self) -> Option<&dyn Demarrage> {
+        Some(self)
+    }
+
+    fn pose_l_ecran_de_connexion(&self) -> bool {
+        true
+    }
+
+    fn garde_le_pilote(&self) -> bool {
         true
     }
 }
@@ -75,4 +91,88 @@ impl ServiceUtilisateur for Systemd {
 
 fn utilisateur(arguments: &[&str]) -> Commande {
     Commande::new("systemctl", ["--user"].iter().chain(arguments))
+}
+
+/// Alias du gestionnaire de connexion activé.
+const LIEN: &str = "etc/systemd/system/display-manager.service";
+
+impl Connexion for Systemd {
+    fn nom(&self, court: &str) -> String {
+        format!("{court}.service")
+    }
+
+    fn en_place(&self, racine: &Path) -> Option<String> {
+        std::fs::read_link(racine.join(LIEN))
+            .ok()?
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+    }
+
+    fn installe(&self, dm: &str) -> Commande {
+        Commande::new("systemctl", ["cat", "--", dm])
+    }
+
+    fn actif(&self, dm: &str) -> Commande {
+        Commande::new("systemctl", ["is-active", "--quiet", dm])
+    }
+
+    /// L'ancien d'abord : il tient l'alias, qu'`enable` ne prend pas de force.
+    fn prendre(&self, ancien: Option<&str>) -> Vec<Commande> {
+        ancien
+            .map(|dm| Commande::new("systemctl", ["disable", dm]))
+            .into_iter()
+            .chain([Commande::new("systemctl", ["enable", &self.nom(GREETD)])])
+            .collect()
+    }
+
+    fn rendre(&self, dm: &str) -> Vec<Commande> {
+        vec![
+            // `--force` : l'alias passe de greetd à `dm`.
+            Commande::new("systemctl", ["enable", "--force", dm]),
+            Commande::new("systemctl", ["disable", &self.nom(GREETD)]),
+        ]
+    }
+}
+
+impl Demarrage for Systemd {
+    fn fichier(&self, s: &ServiceDemarrage) -> Fichier {
+        Fichier {
+            chemin: format!("/etc/systemd/system/{}.service", s.nom),
+            contenu: format!(
+                "# {}\n\
+                 [Unit]\n\
+                 Description={}\n\
+                 After=systemd-modules-load.service systemd-udev-settle.service\n\
+                 Before=display-manager.service greetd.service\n\
+                 ConditionPathExists={}\n\
+                 \n\
+                 [Service]\n\
+                 Type=oneshot\n\
+                 ExecStart={}\n\
+                 \n\
+                 [Install]\n\
+                 WantedBy=multi-user.target\n",
+                s.origine, s.description, s.si_fichier, s.commande
+            ),
+            mode: 0o644,
+        }
+    }
+
+    fn poser(&self, s: &ServiceDemarrage) -> Vec<Commande> {
+        vec![
+            Commande::new("systemctl", ["daemon-reload"]),
+            Commande::new("systemctl", ["enable", &format!("{}.service", s.nom)]),
+        ]
+    }
+
+    fn avant_retrait(&self, s: &ServiceDemarrage) -> Vec<Commande> {
+        vec![Commande::new(
+            "systemctl",
+            ["disable", &format!("{}.service", s.nom)],
+        )]
+    }
+
+    fn apres_retrait(&self) -> Vec<Commande> {
+        vec![Commande::new("systemctl", ["daemon-reload"])]
+    }
 }

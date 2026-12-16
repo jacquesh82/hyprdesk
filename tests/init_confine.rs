@@ -23,12 +23,6 @@ const PERMIS: &[(&str, &str)] = &[
         "sa part de processeur, sinon repli",
     ),
     (
-        "crates/hyprdesk-helper/src/greeter.rs",
-        "écran de connexion",
-    ),
-    ("src/greeter_setup.rs", "écran de connexion"),
-    ("crates/hyprdesk-helper/src/gpu.rs", "pilote au démarrage"),
-    (
         "src/hyprcheck.rs",
         "reconnaît d'anciennes lignes de hyprland.lua, ne lance rien",
     ),

@@ -20,6 +20,7 @@
 //! réécrits d'un coup (temporaire, fsync, renommage).
 
 use crate::trust::root_owned;
+use hyprdesk_hote::{COURANTS, Commande, Connexion, GREETD, hote_de_la_machine, nom_court};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -47,7 +48,6 @@ pub const SYSTEM_BIN: &str = "/usr/local/bin/hyprdesk";
 pub const PACKAGED_BIN: &str = "/usr/bin/hyprdesk";
 /// Gestionnaire de connexion d'avant la bascule (`restore` y revient).
 pub const PREVIOUS: &str = "/etc/greetd/hyprdesk-precedent";
-pub const DM_LINK: &str = "/etc/systemd/system/display-manager.service";
 /// Repère de l'en-tête du fichier écrit par hyprdesk.
 pub const HEADER: &str = "# Écrit par hyprdesk (Réglages → Écran de connexion).";
 /// Repère des lignes PAM de hyprdesk : la ligne qui le suit est à lui.
@@ -596,34 +596,19 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     res
 }
 
-/// Unité systemd connue (`systemctl cat`) : on ne bascule pas vers une unité
-/// absente.
-pub fn unit_exists(unit: &str) -> bool {
-    Command::new("systemctl")
-        .args(["cat", "--", unit])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
 /// Gestionnaire à rétablir : celui retenu à la bascule, sinon le premier
-/// installé des courants ; aucun : `None` (rien n'est changé).
-pub fn previous_dm(saved: Option<String>, exists: impl Fn(&str) -> bool) -> Option<String> {
+/// installé des courants, au nom que l'hôte leur donne ; aucun : `None` (rien
+/// n'est changé).
+pub fn previous_dm(
+    saved: Option<String>,
+    nom: impl Fn(&str) -> String,
+    exists: impl Fn(&str) -> bool,
+) -> Option<String> {
     saved
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && s != "greetd.service")
+        .filter(|s| !s.is_empty() && nom_court(s) != GREETD)
         .into_iter()
-        .chain(
-            [
-                "gdm.service",
-                "sddm.service",
-                "lightdm.service",
-                "ly.service",
-            ]
-            .into_iter()
-            .map(String::from),
-        )
+        .chain(COURANTS.into_iter().map(nom))
         .find(|u| exists(u))
 }
 
@@ -1016,12 +1001,24 @@ pub fn install(profile: Option<&str>, images: &Images) -> Result<(), String> {
     Ok(())
 }
 
-/// Unité derrière display-manager.service (« gdm.service »).
+/// Gestionnaire de connexion qui part au démarrage (« gdm.service », « gdm »
+/// sous OpenRC).
 pub fn display_manager() -> Option<String> {
-    std::fs::read_link(DM_LINK)
-        .ok()?
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
+    hote_de_la_machine().connexion()?.en_place(Path::new("/"))
+}
+
+/// Ce qui pilote le gestionnaire de connexion de cette machine.
+fn connexion() -> Result<&'static dyn Connexion, String> {
+    hote_de_la_machine().connexion().ok_or_else(|| {
+        hyprdesk_i18n::tr("ce système ne laisse pas hyprdesk piloter ses services").to_string()
+    })
+}
+
+fn lancer(c: &Commande) -> Result<(), String> {
+    let argv: Vec<&str> = std::iter::once(c.programme)
+        .chain(c.arguments.iter().map(String::as_str))
+        .collect();
+    run(&argv)
 }
 
 /// Tout est en place pour basculer sur greetd sans risque : greetd, un
@@ -1047,26 +1044,38 @@ pub fn enable() -> Result<(), String> {
         )
         .to_string());
     }
-    if let Some(dm) = display_manager().filter(|d| d != "greetd.service") {
+    let ancien = display_manager().filter(|d| nom_court(d) != GREETD);
+    let commandes = connexion()?.prendre(ancien.as_deref());
+    if let Some(dm) = ancien {
         std::fs::write(PREVIOUS, format!("{dm}\n")).map_err(|e| e.to_string())?;
-        run(&["systemctl", "disable", &dm])?;
     }
-    run(&["systemctl", "enable", "greetd.service"])
+    commandes.iter().try_for_each(lancer)
 }
 
 /// Revient au gestionnaire d'avant : il est activé d'abord, greetd n'est
 /// coupé qu'ensuite ; sans gestionnaire installé, rien ne change (le poste
 /// ne doit jamais rester sans écran de connexion).
 pub fn restore() -> Result<(), String> {
-    let prev = previous_dm(std::fs::read_to_string(PREVIOUS).ok(), unit_exists).ok_or_else(|| {
+    let c = connexion()?;
+    let prev = previous_dm(
+        std::fs::read_to_string(PREVIOUS).ok(),
+        |court| c.nom(court),
+        |dm| c.installe(dm).réussit(),
+    )
+    .ok_or_else(|| {
         hyprdesk_i18n::tr(
             "Aucun autre gestionnaire de connexion installé (GDM, SDDM, LightDM, ly) : greetd reste en place.",
         )
         .to_string()
     })?;
-    run(&["systemctl", "enable", "--force", &prev])?;
-    let _ = run(&["systemctl", "disable", "greetd.service"]);
-    // Le lien display-manager.service vise maintenant `prev` (enable --force).
+    // La première pose `prev` ; retirer greetd ensuite ne peut rien casser.
+    let commandes = c.rendre(&prev);
+    if let Some((pose, retrait)) = commandes.split_first() {
+        lancer(pose)?;
+        for c in retrait {
+            let _ = lancer(c);
+        }
+    }
     Ok(())
 }
 
@@ -1103,20 +1112,39 @@ mod tests {
     #[test]
     fn gestionnaire_a_retablir() {
         let only = |names: &'static [&'static str]| move |u: &str| names.contains(&u);
+        let nom = |court: &str| format!("{court}.service");
         assert_eq!(
-            previous_dm(Some("sddm.service\n".into()), only(&["sddm.service"])).as_deref(),
+            previous_dm(Some("sddm.service\n".into()), nom, only(&["sddm.service"])).as_deref(),
             Some("sddm.service")
         );
         assert_eq!(
-            previous_dm(Some("sddm.service".into()), only(&["lightdm.service"])).as_deref(),
+            previous_dm(Some("sddm.service".into()), nom, only(&["lightdm.service"])).as_deref(),
             Some("lightdm.service"),
             "unité retenue absente : une autre installée"
         );
         assert_eq!(
-            previous_dm(Some("greetd.service".into()), only(&["greetd.service"])),
+            previous_dm(
+                Some("greetd.service".into()),
+                nom,
+                only(&["greetd.service"])
+            ),
             None
         );
-        assert_eq!(previous_dm(None, only(&[])), None, "rien : greetd reste");
+        assert_eq!(
+            previous_dm(None, nom, only(&[])),
+            None,
+            "rien : greetd reste"
+        );
+        // OpenRC : des noms sans suffixe.
+        assert_eq!(
+            previous_dm(
+                Some("greetd".into()),
+                str::to_string,
+                only(&["greetd", "ly"])
+            )
+            .as_deref(),
+            Some("ly")
+        );
     }
 
     /// Écriture atomique : contenu remplacé, mode d'origine gardé, pas de

@@ -95,17 +95,17 @@ pub fn plan_pour(v: &Verb, hote: &dyn Hote) -> Vec<Step> {
                 .collect(),
             None => vec![Step::Refuse(SANS_SERVICES)],
         };
-    let au_demarrage = matches!(
-        v,
-        Verb::GreeterInstall { .. }
-            | Verb::GreeterEnable
-            | Verb::GreeterRestore
-            | Verb::GpuApply {
-                persist: Persist::Boot | Persist::Next,
-                ..
-            }
-    );
-    if au_demarrage && !hote.pose_au_demarrage() {
+    let permis = match v {
+        Verb::GreeterInstall { .. } | Verb::GreeterEnable | Verb::GreeterRestore => {
+            hote.pose_l_ecran_de_connexion()
+        }
+        Verb::GpuApply {
+            persist: Persist::Boot | Persist::Next,
+            ..
+        } => hote.garde_le_pilote(),
+        _ => true,
+    };
+    if !permis {
         return vec![Step::Refuse(SANS_DEMARRAGE)];
     }
     let run = |program: &'static str, args: &[&str]| Step::Run {

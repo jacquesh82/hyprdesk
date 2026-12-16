@@ -236,7 +236,7 @@ impl App {
 
         // L'écran de connexion est un service posé par hyprdesk : systemd
         // seulement (MLG-628).
-        if !hyprdesk_hote::hote().pose_au_demarrage() {
+        if !hyprdesk_hote::hote().pose_l_ecran_de_connexion() {
             return column![
                 small(
                     crate::i18n::tr(
@@ -254,10 +254,10 @@ impl App {
         // En service.
         let current = match s.dm.as_deref() {
             None => crate::i18n::tr("aucun : connexion en console").to_string(),
-            Some("greetd.service") if s.ours => {
+            Some(_) if s.on_greetd() && s.ours => {
                 crate::i18n::tr("greetd, avec l'écran de hyprdesk").to_string()
             }
-            Some("greetd.service") => crate::tr!(
+            Some(_) if s.on_greetd() => crate::tr!(
                 "greetd, avec un autre écran ({c})",
                 c = s.command.as_deref().unwrap_or("?")
             ),
