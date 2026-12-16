@@ -29,6 +29,15 @@ and this project adheres to
   basic configuration, the foot of a pane names what it hides and shows it in
   one click (MLG-620).
 
+### Fixed
+
+- **HyprFiles, HyprTerm: pasting works again after a window is closed** —
+  once the first window of the application was closed, nothing could be
+  pasted into the search field, the address bar or any other field until it
+  was restarted: Hyprland sent the clipboard to the drag-and-drop connection
+  instead. In HyprFiles, Ctrl+L or Ctrl+F followed by Ctrl+V without
+  releasing Ctrl now pastes into the field, not into the folder (MLG-621).
+
 ## [0.4.0] - 2026-12-15
 
 hyprdesk 0.4 brings HyprPerf, a system monitor that tunes the session's

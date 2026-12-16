@@ -1454,6 +1454,7 @@ impl App {
             Message::Modifiers(id, modifiers) => {
                 if let Some(browser) = self.browsers.get_mut(&id) {
                     browser.modifiers = modifiers;
+                    browser.field_ctrl &= modifiers.control();
                 }
             }
             Message::Key {
@@ -3219,6 +3220,43 @@ impl App {
         }
     }
 
+    /// Touches d'édition d'un champ ouvert par un raccourci dont Ctrl est
+    /// encore tenu ([`Browser::field_ctrl`]) : sans cela elles iraient aux
+    /// fichiers, et Ctrl+V en collerait dans le dossier. Le champ s'ouvre tout
+    /// sélectionné : le collage remplace son texte.
+    fn held_field_key(
+        &self,
+        id: window::Id,
+        browser: &Browser,
+        key: &Key,
+    ) -> Option<Task<Message>> {
+        let (name, value): (_, &str) = match &browser.path_input {
+            Some(path) => ("path", path),
+            None if browser.show_search => ("search", &browser.search_input),
+            None => return None,
+        };
+        let input: fn(String) -> NavAction = if name == "path" {
+            NavAction::PathInput
+        } else {
+            NavAction::SearchInput
+        };
+        let Key::Character(c) = key else {
+            return None;
+        };
+        let field = input_id(id, name);
+        Some(match c.to_lowercase().as_str() {
+            "a" => operation::select_all(field),
+            "c" => iced::clipboard::write(value.to_string()),
+            "v" => iced::clipboard::read()
+                .and_then(move |text| {
+                    let text = text.chars().filter(|c| !c.is_control()).collect();
+                    Task::done(Message::Act(id, Action::Nav(input(text))))
+                })
+                .chain(operation::move_cursor_to_end(field)),
+            _ => return None,
+        })
+    }
+
     fn key(
         &mut self,
         id: window::Id,
@@ -3285,6 +3323,12 @@ impl App {
             if captured {
                 return Task::none();
             }
+            if browser.field_ctrl
+                && modifiers.control()
+                && let Some(task) = app.held_field_key(id, browser, &key)
+            {
+                return task;
+            }
             if key == Key::Named(Named::Tab) && !modifiers.control() {
                 return if modifiers.shift() {
                     operation::focus_previous()
@@ -3323,6 +3367,8 @@ impl App {
             }
             // Raccourcis du jeu choisi (MLG-559), puis le déplacement.
             if let Some(command) = app.settings.keymap.resolve(&key, modifiers) {
+                browser.field_ctrl =
+                    modifiers.control() && matches!(command, Command::EditPath | Command::Search);
                 let action = app.command_action(browser, command);
                 return app.action(id, browser, action);
             }

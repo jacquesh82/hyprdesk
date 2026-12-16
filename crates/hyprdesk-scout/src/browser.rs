@@ -379,6 +379,10 @@ pub struct Browser {
     pub path_pick: Option<usize>,
     pub search_input: String,
     pub show_search: bool,
+    /// Ctrl n'a pas été relâché depuis que Ctrl+L ou Ctrl+F a ouvert un
+    /// champ : né après l'appui, ce champ ignore que Ctrl est tenu et ne
+    /// prend ni Ctrl+V ni Ctrl+A (MLG-621).
+    pub field_ctrl: bool,
     pub status: Option<String>,
     pub quicklook: Option<window::Id>,
     pub sidebar_sections: [bool; 6],
@@ -460,6 +464,7 @@ impl Browser {
             path_pick: None,
             search_input: String::new(),
             show_search: false,
+            field_ctrl: false,
             status: None,
             quicklook: None,
             sidebar_sections: [true; 6],

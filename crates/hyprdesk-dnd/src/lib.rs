@@ -6,7 +6,7 @@
 //! fait les deux sur la connexion Wayland des fenêtres :
 //!
 //! - **source** ([`start`]) : un glissé qui offre `text/uri-list`, en copie,
-//!   sur un `wl_data_device` à lui ;
+//!   sur un `wl_data_device` à lui, ouvert le temps du glissé ;
 //! - **cible** : les fichiers lâchés sur une fenêtre enregistrée arrivent en
 //!   [`Event::Received`]. Hyprland n'envoie les glisser qu'au premier
 //!   `wl_data_device` du client, celui du presse-papiers de iced : la copie

@@ -2,9 +2,12 @@
 //!
 //! Sur la connexion de la fenêtre (comme le presse-papiers de iced), une file
 //! d'événements à part, servie par un fil dédié, avec son propre `wl_pointer`
-//! (pour la série du dernier appui) et son `wl_data_device`. Hyprland ne sert
-//! les entrées de glisser qu'au premier périphérique du client : celui-ci ne
-//! sert qu'à lancer des glissés, ce que Hyprland accepte de n'importe lequel.
+//! (pour la série du dernier appui). Hyprland ne sert le presse-papiers et
+//! les entrées de glisser qu'au premier `wl_data_device` du client, qui doit
+//! rester celui du presse-papiers de iced : le nôtre ne sert qu'à lancer des
+//! glissés (Hyprland l'accepte de n'importe lequel) et ne vit que le temps de
+//! chacun. Gardé ouvert, il passait premier dès que iced recréait le sien, et
+//! plus rien ne se collait dans les champs de saisie (MLG-621).
 
 use crate::{Event, registry};
 use iced::window;
@@ -40,13 +43,25 @@ struct Shared {
     conn: Connection,
     qh: QueueHandle<State>,
     manager: WlDataDeviceManager,
-    device: WlDataDevice,
+    seat: WlSeat,
 }
 
 /// `None` : pas de Wayland, ou un compositeur sans glisser-déposer.
 static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
 /// Série du dernier appui reçu par le pointeur de HyprFiles.
 static SERIAL: Mutex<Option<u32>> = Mutex::new(None);
+/// Périphérique du glissé en cours, rendu dès qu'il finit.
+static DEVICE: Mutex<Option<WlDataDevice>> = Mutex::new(None);
+
+/// Remplace le périphérique du glissé ; l'ancien est rendu au compositeur.
+fn set_device(next: Option<WlDataDevice>) {
+    let old = std::mem::replace(&mut *DEVICE.lock().unwrap_or_else(|e| e.into_inner()), next);
+    if let Some(old) = old
+        && old.version() >= 2
+    {
+        old.release();
+    }
+}
 
 #[derive(Default)]
 struct State {
@@ -62,7 +77,7 @@ struct Source {
     uris: String,
 }
 
-/// Lie le pointeur et le périphérique de données sur la connexion de la
+/// Lie le pointeur et le gestionnaire de données sur la connexion de la
 /// fenêtre ; une seule fois par processus. À appeler dès l'ouverture de la
 /// première fenêtre, pour que le pointeur ait déjà vu l'appui qui lance le
 /// glissé.
@@ -85,12 +100,11 @@ fn connect(display: usize) -> Option<Shared> {
     queue.roundtrip(&mut state).ok()?;
     let manager = state.manager.clone()?;
     let seat = state.seat.clone()?;
-    let device = manager.get_data_device(&seat, &qh, ());
     let shared = Shared {
         conn,
         qh,
         manager,
-        device,
+        seat,
     };
     std::thread::Builder::new()
         .name("hyprfiles-dnd".into())
@@ -137,9 +151,9 @@ pub fn start(window: window::Id, surface: usize, paths: &[PathBuf]) -> bool {
         source.set_actions(DndAction::Copy | DndAction::Move | DndAction::Ask);
     }
     crate::trace(&format!("source : glissé de {} élément(s)", paths.len()));
-    shared
-        .device
-        .start_drag(Some(&source), &origin, None, serial);
+    let device = shared.manager.get_data_device(&shared.seat, &shared.qh, ());
+    device.start_drag(Some(&source), &origin, None, serial);
+    set_device(Some(device));
     shared.conn.flush().is_ok()
 }
 
@@ -373,11 +387,13 @@ impl Dispatch<WlDataSource, Source> for State {
             wl_data_source::Event::DndFinished => {
                 crate::trace("source : dépôt fini");
                 source.destroy();
+                set_device(None);
                 registry::emit(Event::Dropped(data.window));
             }
             wl_data_source::Event::Cancelled => {
                 crate::trace("source : annulé (personne n'a pris le dépôt)");
                 source.destroy();
+                set_device(None);
                 registry::emit(Event::Refused(data.window));
             }
             _ => {}

@@ -81,6 +81,16 @@ impl Bench {
         let _ = self.app.update(Message::Modifiers(self.id, modifiers));
     }
 
+    /// Touche qu'aucun champ n'a prise.
+    fn key(&mut self, key: &str, modifiers: Modifiers) {
+        let _ = self.app.update(Message::Key {
+            window: self.id,
+            key: iced::keyboard::Key::Character(key.into()),
+            modifiers,
+            captured: false,
+        });
+    }
+
     fn browser(&self) -> &Browser {
         &self.app.browsers[&self.id]
     }
@@ -387,6 +397,24 @@ fn escape_closes_the_dialog_first_then_clears_the_selection() {
     assert_eq!(bench.selected(), bench.names(&["a.txt"]));
     bench.act(Action::Panel(PanelAction::Dismiss));
     assert!(bench.selected().is_empty());
+}
+
+/// Ctrl tenu depuis Ctrl+L ou Ctrl+F : le champ, né après l'appui, laisse
+/// passer Ctrl+A et Ctrl+V. Elles ne doivent pas viser les fichiers (MLG-621).
+#[test]
+fn held_control_keeps_editing_keys_in_the_field_it_opened() {
+    for opener in ["l", "f"] {
+        let mut bench = Bench::new();
+        bench.modifiers(Modifiers::CTRL);
+        bench.key(opener, Modifiers::CTRL);
+        bench.key("a", Modifiers::CTRL);
+        assert!(bench.selected().is_empty(), "Ctrl+{opener}");
+        // Relâché puis repris hors du champ : Ctrl+A vise les fichiers.
+        bench.modifiers(Modifiers::empty());
+        bench.modifiers(Modifiers::CTRL);
+        bench.key("a", Modifiers::CTRL);
+        assert_eq!(bench.selected().len(), FILES.len() + 1, "Ctrl+{opener}");
+    }
 }
 
 #[test]

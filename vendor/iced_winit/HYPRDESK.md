@@ -17,6 +17,14 @@ ramené à la centaine de ms inférieure. Le journal de HyprTerm
 (`~/.local/state/hyprterm/hyprterm.log`) le garde, ce qui montre combien de
 temps le fil est resté bloqué au réveil d'une veille.
 
+Correction : le presse-papiers survit à la fenêtre qui l'a ouvert
+(`src/clipboard.rs`, `src/lib.rs`, MLG-621). L'original refait la connexion
+quand cette fenêtre se ferme ; or Hyprland n'envoie la sélection qu'au
+changement de focus ou de contenu, et qu'au premier `wl_data_device` du
+client : la fenêtre restante ne pouvait plus rien coller.
+`Clipboard::reattach` garde la connexion et la rattache à une autre fenêtre
+ouverte (toutes partagent le même affichage).
+
 Ajout : le `xdg_toplevel` de chaque fenêtre (`src/platform.rs`, MLG-600).
 iced ne donne d'une fenêtre que ses poignées `raw-window-handle`
 (`wl_display`, `wl_surface`) ; or les protocoles qui lient une fenêtre à
