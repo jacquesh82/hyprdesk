@@ -133,6 +133,7 @@ pub(crate) fn rewrap(rows: Vec<Row>, columns: usize, tracked: &[Tracked]) -> Rew
                     }
                 }
                 let first = b.cur.len();
+                b.cur_attrs.has_image_placeholders |= row.attrs.has_image_placeholders;
                 for k in 0..n {
                     let mut c = row.cells[x + k];
                     c.set_next_char_was_wrapped(false);

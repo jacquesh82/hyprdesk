@@ -10,6 +10,15 @@ description = "Moteur de terminal de HyprTerm : analyseur VT, jeux de caractère
 publish = false
 
 [dependencies]
+flate2 = "1.1.11"
 memchr = "2"
+png = "0.18"
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
+
+# Fichiers et mémoire partagée du protocole graphique (graphics::io::unix).
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["fs", "shm"] }
+
+[dev-dependencies]
+tempfile = "3"

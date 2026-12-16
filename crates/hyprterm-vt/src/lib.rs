@@ -15,12 +15,15 @@
 //! - [`cell`], [`store`], [`line`], [`linebuf`], [`history`] : cellules,
 //!   styles, lignes, grille et historique (`line.c`, `line-buf.c`,
 //!   `history.c`, `cursor.c`).
+//! - [`graphics`] : images du protocole graphique (`graphics.c`). Les
+//!   fichiers passent par un [`graphics::io::GraphicsIo`] de l'appelant.
 //! - [`screen`] : l'écran, qui reçoit les commandes de l'analyseur
 //!   (`screen.c`).
 
 pub mod cell;
 pub mod charsets;
 pub mod colors;
+pub mod graphics;
 pub mod history;
 pub mod keys;
 pub mod line;

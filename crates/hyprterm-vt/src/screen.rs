@@ -17,6 +17,9 @@ use crate::cell::PromptKind;
 use crate::cell::{Cell, CellStyle, LineAttrs};
 use crate::charsets::translation_table;
 use crate::colors::{ColorProfile, Dynamic, color_report, parse_color};
+use crate::graphics::GraphicsManager;
+use crate::graphics::io::{GraphicsIo, Unsupported};
+use crate::graphics::placeholders::PLACEHOLDER;
 use crate::history::HistoryBuf;
 use crate::line;
 use crate::linebuf::LineBuf;
@@ -26,6 +29,8 @@ use crate::store::{MAX_NUM_CODEPOINTS_PER_CELL, Store};
 use std::collections::HashMap;
 use unicode_segmentation::GraphemeCursor;
 use unicode_width::UnicodeWidthChar;
+
+mod graphics;
 
 const BEL: u32 = 0x07;
 const BS: u32 = 0x08;
@@ -405,6 +410,9 @@ pub struct Screen {
     /// Taille d'une cellule en pixels (rapports CSI 14/16 t).
     pub cell_width: usize,
     pub cell_height: usize,
+    main_graphics: GraphicsManager,
+    alt_graphics: GraphicsManager,
+    graphics_io: Box<dyn GraphicsIo>,
     response: Vec<u8>,
     events: Vec<ScreenEvent>,
     chars_scratch: Vec<u32>,
@@ -447,6 +455,9 @@ impl Screen {
             fill_enlarged_window: false,
             cell_width: 10,
             cell_height: 20,
+            main_graphics: GraphicsManager::new(0),
+            alt_graphics: GraphicsManager::new(1 << 48),
+            graphics_io: Box::new(Unsupported),
             response: Vec::new(),
             events: Vec::new(),
             chars_scratch: Vec::new(),
@@ -610,6 +621,12 @@ impl Screen {
         self.response.extend_from_slice(b"\x1b\\");
     }
 
+    fn write_apc(&mut self, s: &str) {
+        self.response.extend_from_slice(b"\x1b_");
+        self.response.extend_from_slice(s.as_bytes());
+        self.response.extend_from_slice(b"\x1b\\");
+    }
+
     /// Début de la saisie de la commande à l'invite (OSC 133 ; B) : ligne
     /// absolue et colonne. `None` sans intégration du shell, pendant qu'une
     /// commande tourne, ou sur l'écran alternatif.
@@ -756,15 +773,18 @@ impl Screen {
             }
         }
         self.lb().clear_line(bottom, true);
+        self.scroll_graphics(-1, add_to_history);
     }
 
     fn index_down_region(&mut self, fill: Option<(Vec<Cell>, LineAttrs)>) {
         let (top, bottom) = (self.margin_top, self.margin_bottom);
         self.lb().reverse_index(top, bottom);
+        let from_history = fill.is_some();
         match fill {
             Some((cells, attrs)) => self.lb().set_line(top, &cells, attrs),
             None => self.lb().clear_line(top, true),
         }
+        self.scroll_graphics(1, from_history);
     }
 
     /// IND : descend d'une ligne, en faisant défiler en bas de la zone.
@@ -1084,6 +1104,9 @@ impl Screen {
             cells[x] = Cell::blank(style);
             cells[x].set_char(ch);
             cells[x].hyperlink = link;
+            if ch == PLACEHOLDER {
+                self.lb().attrs_mut(y).has_image_placeholders = true;
+            }
             if width == 2 {
                 self.write_wide(y, x, ch, false);
             }
@@ -1196,6 +1219,7 @@ impl Screen {
         };
         if how >= 2 {
             self.bump_generation();
+            self.graphics_mut().clear(how == 3);
         }
         if b > a {
             if private {
@@ -1218,7 +1242,11 @@ impl Screen {
             self.erase_in_line_impl(how, private);
             if how == 1 {
                 let y = self.cursor.y;
-                *self.lb().attrs_mut(y) = LineAttrs::default();
+                let attrs = self.lb().attrs_mut(y);
+                *attrs = LineAttrs {
+                    has_image_placeholders: attrs.has_image_placeholders,
+                    ..LineAttrs::default()
+                };
             }
         }
         if how == 3 && !self.on_alt {
@@ -1339,6 +1367,12 @@ impl Screen {
         }
         self.history = history;
         self.main = main;
+        // Les images suivent les lignes passées dans l'historique ou
+        // redescendues ; si le texte est replié autrement, seulement ces
+        // dernières, comme kitty.
+        if columns == self.columns || start < first_screen {
+            self.main_graphics.shift(first_screen as i64 - start as i64);
+        }
 
         // Écran alternatif : recopié, les programmes le redessinent.
         let mut alt = LineBuf::new(lines, columns);
@@ -1586,6 +1620,7 @@ impl Screen {
         if !self.on_alt {
             if clear_alt_screen {
                 self.alt.clear();
+                self.alt_graphics.clear(true);
             }
             if save_cursor {
                 self.save_cursor_impl();
@@ -1667,6 +1702,9 @@ impl Screen {
             self.lb().clear();
             self.history.clear();
             self.alt.clear();
+            // Les images passées dans l'historique restent.
+            self.main_graphics.clear(false);
+            self.alt_graphics.clear(true);
             self.scrolled_by = 0;
             self.hyperlinks.clear();
         }
@@ -1861,6 +1899,9 @@ fn percent_decode(s: &str) -> String {
 }
 
 impl Handler for Screen {
+    fn graphics_command(&mut self, payload: &[u8]) {
+        self.run_graphics_command(payload);
+    }
     fn report_error(&mut self, msg: &str) {
         self.events.push(ScreenEvent::ParseError(msg.to_owned()));
     }

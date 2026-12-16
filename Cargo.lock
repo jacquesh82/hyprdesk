@@ -1918,7 +1918,11 @@ dependencies = [
 name = "hyprterm-vt"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "memchr",
+ "png 0.18.1",
+ "rustix 1.1.6",
+ "tempfile",
  "unicode-segmentation",
  "unicode-width",
 ]
