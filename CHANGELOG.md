@@ -203,6 +203,8 @@ drive the whole desktop.
   unloads the title bars; toggling full desktop quickly, or restarting after
   a crash, no longer leaves windows without their title bar (MLG-632).
 - A maximized window is no longer remembered as a place you chose (MLG-633).
+- `hyprdesk preview` no longer loads the title bars into the running Hyprland
+  session, where they stayed on every window (MLG-685).
 - **The password window takes the keyboard as soon as it opens** — its field
   was focused before it existed, so a click was needed first (MLG-628).
 - **HyprPerf no longer offers to end a group that holds the session** — “End

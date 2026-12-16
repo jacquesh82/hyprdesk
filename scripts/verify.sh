@@ -2,6 +2,8 @@
 # Boucle de vérification reproductible, sans démarrer le démon de la session.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Aucun essai ne s'adresse au Hyprland de la session.
+unset HYPRLAND_INSTANCE_SIGNATURE
 cargo fmt --all -- --check
 # Scripts d'installation (MLG-442) : syntaxe, puis shellcheck comme la CI.
 # La table des dépendances et la liste des binaires sont comparées aux
