@@ -52,6 +52,8 @@ Correction : surface reconfigurée après un échec de présentation
 avant d'échouer en `Timeout`, pour toujours : le démon ne traitait plus rien,
 lanceur et raccourcis muets. La taille mémorisée est désormais oubliée et un
 nouveau dessin demandé : la surface est reconfigurée au dessin suivant.
+Si les échecs se suivent, `WindowState::present_failed` (vendor/layershellev)
+espace les essais et dit quand reconfigurer (MLG-630).
 
 ## Redessin après le chargement d'une image (MLG-596)
 

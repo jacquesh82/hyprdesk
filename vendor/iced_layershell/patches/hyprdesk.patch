@@ -516,7 +516,7 @@
          };
          self
      }
-@@ -594,7 +659,14 @@
+@@ -594,7 +659,17 @@
                      panic!("{error:?}");
                  }
                  _ => {
@@ -524,14 +524,17 @@
 +                    // bloquée (`Timeout` à chaque dessin au réveil d'une
 +                    // veille, pilote NVIDIA) : la reconfigurer au prochain
 +                    // dessin, sinon chaque image attend une seconde pour
-+                    // rien et le démon ne répond plus (MLG-588).
++                    // rien et le démon ne répond plus (MLG-588). De moins en
++                    // moins souvent si les échecs se suivent : chaque chaîne
++                    // refaite peut garder sa mémoire (MLG-630).
                      tracing::error!("Error {error:?} when presenting surface.");
-+                    self.cached_layer_dimensions.remove(&iced_id);
-+                    ev.request_refresh(layer_shell_id, RefreshRequest::NextFrame);
++                    if ev.present_failed(layer_shell_id) {
++                        self.cached_layer_dimensions.remove(&iced_id);
++                    }
                  }
              },
          }
-@@ -952,16 +1024,28 @@
+@@ -952,16 +1027,28 @@
          }
  
          if !self.messages.is_empty() {
@@ -562,7 +565,7 @@
  
              for (_, window) in self.window_manager.iter_mut() {
                  window.state.synchronize(application);
-@@ -1226,6 +1310,25 @@
+@@ -1226,6 +1313,25 @@
                      let _ = channel.send(window.state.wayland_scale_factor() as f32);
                  };
              }

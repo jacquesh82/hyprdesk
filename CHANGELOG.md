@@ -17,6 +17,13 @@ and this project adheres to
   basic configuration, the foot of a pane names what it hides and shows it in
   one click (MLG-620).
 
+### Fixed
+
+- **Memory no longer fills up while the screens are off** — hyprdesk kept
+  drawing on screens turned off and rebuilt its image buffers about once a
+  second, until the system killed it. Nothing is drawn on a screen that is
+  off; everything is redrawn when it comes back (MLG-630).
+
 ## [0.4.0] - 2026-12-15
 
 hyprdesk 0.4 brings HyprPerf, a system monitor that tunes the session's
