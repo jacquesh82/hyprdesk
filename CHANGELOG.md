@@ -56,6 +56,10 @@ and this project adheres to
 - **Bar: the urgent-window diamond shows up** — Hyprland announces an urgent
   window without the `0x` of its address, which never matched a known window
   (MLG-623).
+- **Memory no longer fills up while the screens are off** — hyprdesk kept
+  drawing on screens turned off and rebuilt its image buffers about once a
+  second, until the system killed it. Nothing is drawn on a screen that is
+  off; everything is redrawn when it comes back (MLG-630).
 
 ## [0.4.0] - 2026-12-15
 

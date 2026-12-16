@@ -290,7 +290,7 @@
 +
 +    #[test]
 +    fn lecture_servie_une_fois_puis_gardee_pour_le_depot() {
-+        let id = wayland_client::backend::Backend::null_id();
++        let id = wayland_client::backend::ObjectId::null();
 +        let mut dnd = DndState::default();
 +        let (tx, rx) = mpsc::channel();
 +        dnd.reading = Some((id.clone(), rx));
@@ -393,15 +393,17 @@
                  serial,
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -116,6 +116,7 @@
+@@ -116,7 +116,9 @@
  pub use waycrate_xkbkeycode::xkb_keyboard;
  
  pub mod dpi;
 +mod dnd;
  mod events;
++mod power;
  mod seat;
  mod strtoshape;
-@@ -212,6 +213,14 @@
+ use events::DispatchMessageInner;
+@@ -212,6 +214,14 @@
      zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
      zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
  };
@@ -416,7 +418,7 @@
  
  pub use calloop;
  use calloop::{
-@@ -331,6 +340,25 @@
+@@ -331,6 +341,25 @@
  /// This is the unit, binding to per screen.
  /// Because layer_shell is so unique, on surface bind to only one
  /// wl_output, only one buffer, only one output, so it will store
@@ -442,7 +444,7 @@
  /// includes the information of ZxdgOutput, size, and layer_shell
  ///
  /// and it can set a binding, you to store the related data. like
-@@ -340,7 +368,14 @@
+@@ -340,7 +369,14 @@
  enum Shell {
      LayerShell(ZwlrLayerSurfaceV1),
      PopUp((XdgPopup, XdgSurface)),
@@ -458,7 +460,7 @@
      InputPanel(#[allow(unused)] ZwpInputPanelSurfaceV1),
  }
  
-@@ -365,7 +400,7 @@
+@@ -365,7 +401,7 @@
  impl PartialEq<XdgSurface> for Shell {
      fn eq(&self, other: &XdgSurface) -> bool {
          match self {
@@ -467,7 +469,7 @@
              _ => false,
          }
      }
-@@ -373,7 +408,7 @@
+@@ -373,7 +409,7 @@
  impl PartialEq<XdgToplevel> for Shell {
      fn eq(&self, other: &XdgToplevel) -> bool {
          match self {
@@ -476,7 +478,7 @@
              _ => false,
          }
      }
-@@ -385,7 +420,8 @@
+@@ -385,7 +421,8 @@
                  popup.destroy();
                  xdg_surface.destroy();
              }
@@ -486,7 +488,7 @@
                  if let Some(decoration) = decoration {
                      decoration.destroy();
                  }
-@@ -399,12 +435,18 @@
+@@ -399,12 +436,18 @@
  
      fn top_level(&self) -> Option<XdgToplevel> {
          match self {
@@ -506,70 +508,88 @@
  /// The state of if we can call a `present` for the window.
  #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
  enum PresentAvailableState {
-@@ -452,6 +494,7 @@
+@@ -452,6 +495,9 @@
                  scale: 120,
                  request_flag: Default::default(),
                  present_available_state: Default::default(),
 +                present_requested_at: None,
++                output_off: false,
++                present_failures: Default::default(),
              },
          }
      }
-@@ -544,6 +587,8 @@
+@@ -544,6 +590,11 @@
      scale: u32,
      request_flag: WindowStateUnitRequestFlag,
      present_available_state: PresentAvailableState,
 +    /// When the pending `wl_surface.frame` request was sent (hyprdesk: see `FRAME_STALL`).
 +    present_requested_at: Option<Instant>,
++    /// hyprdesk: the output showing this surface is turned off.
++    output_off: bool,
++    present_failures: power::PresentFailures,
  }
  
  impl<T> WindowStateUnit<T> {
-@@ -787,18 +832,16 @@
+@@ -786,19 +837,11 @@
+         }
  
          match self.request_flag.refresh {
-             RefreshRequest::NextFrame => {
+-            RefreshRequest::NextFrame => {
 -                if self.present_available_state == PresentAvailableState::Available {
-+                if self.present_available() {
-                     Some(Duration::ZERO)
-                 } else {
+-                    Some(Duration::ZERO)
+-                } else {
 -                    None
-+                    self.stall_timeout()
-                 }
-             }
+-                }
+-            }
++            RefreshRequest::NextFrame => self.present_wait(),
              RefreshRequest::At(instant) => {
                  let timeout = instant.saturating_duration_since(Instant::now());
 -                if timeout.is_zero()
 -                    && self.present_available_state != PresentAvailableState::Available
 -                {
 -                    None
-+                if timeout.is_zero() && !self.present_available() {
-+                    self.stall_timeout()
++                if timeout.is_zero() {
++                    self.present_wait()
                  } else {
                      Some(timeout)
                  }
-@@ -807,11 +850,33 @@
+@@ -807,11 +850,46 @@
          }
      }
  
-+    /// hyprdesk: the present slot is free, or its frame callback is overdue
-+    /// (see `FRAME_STALL`).
 +    fn present_available(&self) -> bool {
-+        match self.present_available_state {
-+            PresentAvailableState::Available => true,
-+            PresentAvailableState::Requested => self
-+                .present_requested_at
-+                .is_some_and(|t| t.elapsed() >= FRAME_STALL),
-+            PresentAvailableState::Taken => false,
-+        }
++        self.present_wait() == Some(Duration::ZERO)
 +    }
 +
-+    /// hyprdesk: time left before a pending frame callback counts as lost.
-+    fn stall_timeout(&self) -> Option<Duration> {
-+        match self.present_available_state {
-+            PresentAvailableState::Requested => self
-+                .present_requested_at
-+                .map(|t| FRAME_STALL.saturating_sub(t.elapsed())),
-+            _ => None,
++    /// hyprdesk: time left before the present slot is free: at once, when a
++    /// late frame callback counts as lost (see `FRAME_STALL`), or after the
++    /// delay left by failed presentations. `None`: only an event frees it.
++    fn present_wait(&self) -> Option<Duration> {
++        if self.output_off {
++            return None;
 +        }
++        let slot = match self.present_available_state {
++            PresentAvailableState::Available => Duration::ZERO,
++            PresentAvailableState::Requested => {
++                FRAME_STALL.saturating_sub(self.present_requested_at?.elapsed())
++            }
++            PresentAvailableState::Taken => return None,
++        };
++        Some(slot.max(self.present_failures.wait(Instant::now())))
++    }
++
++    /// hyprdesk: follow the power state of the output (see `power`). Back on,
++    /// the surface is redrawn without waiting for a callback asked for while
++    /// the output was off: it may never come.
++    fn set_output_off(&mut self, off: bool) {
++        if self.output_off && !off {
++            if self.present_available_state == PresentAvailableState::Requested {
++                self.present_available_state = PresentAvailableState::Available;
++            }
++            self.present_failures.clear();
++            self.request_refresh(RefreshRequest::NextFrame);
++        }
++        self.output_off = off;
 +    }
 +
      pub fn take_present_slot(&mut self) -> bool {
@@ -581,7 +601,7 @@
              return false;
          }
          self.request_flag.refresh = RefreshRequest::Wait;
-@@ -834,6 +899,7 @@
+@@ -834,6 +912,7 @@
          match self.present_available_state {
              PresentAvailableState::Taken => {
                  self.present_available_state = PresentAvailableState::Requested;
@@ -589,7 +609,7 @@
                  self.wl_surface
                      .frame(&self.qh, (self.id, PresentAvailableState::Available));
              }
-@@ -938,6 +1004,8 @@
+@@ -938,6 +1017,8 @@
      seat_state: Option<SeatState>,
      seats: HashMap<ObjectId, SeatStorage>,
      seat_back: Option<WlSeat>,
@@ -598,7 +618,16 @@
  
      virtual_keyboard: Option<ZwpVirtualKeyboardV1>,
  
-@@ -976,6 +1044,8 @@
+@@ -967,6 +1048,8 @@
+     button_serial: Option<u32>,
+ 
+     xdg_info_cache: Vec<(wl_output::WlOutput, ZxdgOutputInfo)>,
++    /// hyprdesk: outputs turned off.
++    output_powers: power::OutputPowers,
+ 
+     start_mode: StartMode,
+     init_finished: bool,
+@@ -976,6 +1059,8 @@
      text_inputs: Vec<ZwpTextInputV3>,
  
      xdg_decoration_manager: Option<ZxdgDecorationManagerV1>,
@@ -607,7 +636,15 @@
  
      ime_purpose: ImePurpose,
      ime_allowed: bool,
-@@ -1487,6 +1557,7 @@
+@@ -1477,6 +1562,7 @@
+             cursor_manager: None,
+             viewporter: None,
+             xdg_output_manager: None,
++            output_powers: Default::default(),
+             globals: None,
+             fractional_scale_manager: None,
+             virtual_keyboard: None,
+@@ -1487,6 +1573,7 @@
              seat_state: None,
              seats: HashMap::new(),
              seat_back: None,
@@ -615,7 +652,7 @@
  
              namespace: "".to_owned(),
              keyboard_interactivity: zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand,
-@@ -1523,6 +1594,8 @@
+@@ -1523,6 +1610,8 @@
              ime_allowed: false,
  
              xdg_decoration_manager: None,
@@ -624,7 +661,60 @@
          }
      }
  }
-@@ -2140,6 +2213,12 @@
+@@ -1621,6 +1710,24 @@
+         }
+     }
+ 
++    /// hyprdesk: the surface could not be presented. It will be drawn again,
++    /// later and later if it keeps failing; returns whether its swapchain
++    /// should be rebuilt first (see `power`).
++    pub fn present_failed(&mut self, id: id::Id) -> bool {
++        let Some(unit) = self.get_mut_unit_with_id(id) else {
++            return false;
++        };
++        unit.request_refresh(RefreshRequest::NextFrame);
++        unit.present_failures.note(Instant::now())
++    }
++
++    fn sync_output_power(&mut self) {
++        for unit in &mut self.units {
++            let off = self.output_powers.is_off(unit.wl_output.as_ref());
++            unit.set_output_off(off);
++        }
++    }
++
+     pub fn request_close(&mut self, id: id::Id) {
+         self.get_mut_unit_with_id(id)
+             .map(WindowStateUnit::request_close);
+@@ -1646,9 +1753,10 @@
+     fn new_output(
+         &mut self,
+         _conn: &Connection,
+-        _qh: &QueueHandle<Self>,
++        qh: &QueueHandle<Self>,
+         output: wl_output::WlOutput,
+     ) {
++        self.output_powers.watch(&output, qh);
+         self.outputs.push(output.clone());
+         self.message
+             .push((None, DispatchMessageInner::NewDisplay(output)));
+@@ -1675,6 +1783,7 @@
+         }
+         let outputs_removed = self.outputs.extract_if(.., |o| o == &output);
+         for output_removed in outputs_removed {
++            self.output_powers.forget(&output_removed);
+             self.xdg_info_cache
+                 .retain(|info| info.0.id() != output_removed.id());
+         }
+@@ -2087,6 +2196,7 @@
+             && let Some(unit) = state.get_mut_unit_with_id(data.0)
+         {
+             unit.present_available_state = data.1;
++            unit.present_failures.clear();
+         }
+     }
+ }
+@@ -2140,6 +2250,12 @@
  
  delegate_noop!(@<T> WindowState<T>: ignore ZxdgDecorationManagerV1);
  delegate_noop!(@<T> WindowState<T>: ignore ZxdgToplevelDecorationV1);
@@ -637,7 +727,7 @@
  
  impl<T: 'static> WindowState<T> {
      /// build a new WindowState
-@@ -2167,6 +2246,17 @@
+@@ -2167,6 +2283,17 @@
          let shm = globals.bind::<WlShm, _, _>(&qh, 1..=1, ())?;
          self.shm = Some(shm);
          self.seat_back = Some(globals.bind::<WlSeat, _, _>(&qh, 1..=1, ())?);
@@ -655,7 +745,7 @@
  
          let wmbase = globals.bind::<XdgWmBase, _, _>(&qh, 2..=6, ())?;
          self.wmbase = Some(wmbase);
-@@ -2186,6 +2276,10 @@
+@@ -2186,6 +2313,10 @@
              .ok();
  
          self.xdg_decoration_manager = decoration_manager;
@@ -666,7 +756,18 @@
  
          let fractional_scale_manager = globals
              .bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ())
-@@ -2434,6 +2528,8 @@
+@@ -2195,6 +2326,10 @@
+             .ok();
+ 
+         self.text_input_manager = text_input_manager;
++        self.output_powers.bind(&globals, &qh);
++        for output in &self.outputs {
++            self.output_powers.watch(output, &qh);
++        }
+         event_queue.blocking_dispatch(&mut self)?; // then make a dispatch
+ 
+         // do the step before, you get empty list
+@@ -2434,6 +2569,8 @@
          let wmbase = self.wmbase.take().unwrap();
          let viewporter = self.viewporter.take();
          let zxdg_decoration_manager = self.xdg_decoration_manager.take();
@@ -675,7 +776,7 @@
  
          let cursor_update_context = CursorUpdateContext {
              cursor_manager,
-@@ -2808,8 +2904,11 @@
+@@ -2808,8 +2945,11 @@
                          ReturnData::NewXdgBase((
                              NewXdgWindowSettings {
                                  title,
@@ -687,7 +788,7 @@
                              },
                              id,
                              info,
-@@ -2819,6 +2918,9 @@
+@@ -2819,6 +2959,9 @@
                              let toplevel = wl_xdg_surface.get_toplevel(&qh, ());
  
                              toplevel.set_title(title.unwrap_or("".to_owned()));
@@ -697,7 +798,7 @@
  
                              let decoration = if let Some(decoration_manager) =
                                  &zxdg_decoration_manager
-@@ -2835,6 +2937,25 @@
+@@ -2835,6 +2978,25 @@
                              } else {
                                  None
                              };
@@ -723,7 +824,7 @@
                              let mut fractional_scale = None;
                              if let Some(ref fractional_scale_manager) = fractional_scale_manager {
                                  fractional_scale =
-@@ -2855,7 +2976,12 @@
+@@ -2855,7 +3017,12 @@
                                      qh.clone(),
                                      connection.display(),
                                      wl_surface,
@@ -737,3 +838,195 @@
                                  )
                                  .size(size.unwrap_or((300, 300)))
                                  .viewport(viewport)
+@@ -3038,6 +3205,7 @@
+         // normal timeout to preserve standard lifecycle.
+         let mut force_first_tick = state.raw.units.is_empty();
+         loop {
++            state.raw.sync_output_power();
+             let timeout = if force_first_tick {
+                 Some(Duration::ZERO)
+             } else {
+@@ -3064,6 +3232,7 @@
+             // flush() sends any outgoing requests queued by event handlers:
+             // https://docs.rs/wayland-client/latest/wayland_client/struct.EventQueue.html#method.flush
+             event_queue_origin.dispatch_pending(window_state)?;
++            window_state.sync_output_power();
+             let event_handler = &mut r_window_state.fun;
+             if process_window_state(window_state, event_handler) {
+                 break;
+--- a/src/power.rs
++++ b/src/power.rs
+@@ -0,0 +1,173 @@
++//! hyprdesk (MLG-630): when a surface may be drawn.
++//!
++//! An output turned off (DPMS) releases no buffer: drawing there blocks on
++//! the swapchain, and every rebuilt swapchain stays allocated until the
++//! output is back. `wlr-output-power-management` says which outputs are off;
++//! their surfaces wait, then are redrawn as soon as the output is on.
++
++use std::time::{Duration, Instant};
++
++use wayland_client::{
++    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, globals::GlobalList,
++    protocol::wl_output::WlOutput,
++};
++use wayland_protocols_wlr::output_power_management::v1::client::{
++    zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1,
++    zwlr_output_power_v1::{self, ZwlrOutputPowerV1},
++};
++
++use crate::WindowState;
++
++/// Longest wait between two attempts on a surface that keeps failing.
++const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
++
++/// Power state of the outputs, when the compositor tells it.
++#[derive(Debug, Default)]
++pub(crate) struct OutputPowers {
++    manager: Option<ZwlrOutputPowerManagerV1>,
++    outputs: Vec<(WlOutput, ZwlrOutputPowerV1, bool)>,
++}
++
++impl OutputPowers {
++    pub(crate) fn bind<T: 'static>(
++        &mut self,
++        globals: &GlobalList,
++        qh: &QueueHandle<WindowState<T>>,
++    ) {
++        self.manager = globals
++            .bind::<ZwlrOutputPowerManagerV1, _, _>(qh, 1..=1, ())
++            .ok();
++    }
++
++    pub(crate) fn watch<T: 'static>(
++        &mut self,
++        output: &WlOutput,
++        qh: &QueueHandle<WindowState<T>>,
++    ) {
++        if let Some(manager) = &self.manager
++            && !self.outputs.iter().any(|(o, ..)| o == output)
++        {
++            let power = manager.get_output_power(output, qh, output.clone());
++            self.outputs.push((output.clone(), power, false));
++        }
++    }
++
++    pub(crate) fn forget(&mut self, output: &WlOutput) {
++        for (_, power, _) in self.outputs.extract_if(.., |(o, ..)| o == output) {
++            power.destroy();
++        }
++    }
++
++    fn set_off(&mut self, output: &WlOutput, off: bool) {
++        for entry in self.outputs.iter_mut().filter(|(o, ..)| o == output) {
++            entry.2 = off;
++        }
++    }
++
++    /// Is the output of a surface off? A surface that is on no known output
++    /// waits only when all of them are off.
++    pub(crate) fn is_off(&self, output: Option<&WlOutput>) -> bool {
++        match output {
++            Some(output) => self.outputs.iter().any(|(o, _, off)| o == output && *off),
++            None => !self.outputs.is_empty() && self.outputs.iter().all(|(.., off)| *off),
++        }
++    }
++}
++
++impl<T: 'static> Dispatch<ZwlrOutputPowerV1, WlOutput> for WindowState<T> {
++    fn event(
++        state: &mut Self,
++        _proxy: &ZwlrOutputPowerV1,
++        event: <ZwlrOutputPowerV1 as Proxy>::Event,
++        output: &WlOutput,
++        _conn: &Connection,
++        _qh: &QueueHandle<Self>,
++    ) {
++        match event {
++            zwlr_output_power_v1::Event::Mode { mode } => {
++                let off = mode == WEnum::Value(zwlr_output_power_v1::Mode::Off);
++                log::debug!(
++                    "output {:?}: {}",
++                    output.id(),
++                    if off { "off" } else { "on" }
++                );
++                state.output_powers.set_off(output, off);
++            }
++            // No longer told: drawn as before.
++            zwlr_output_power_v1::Event::Failed => state.output_powers.forget(output),
++            _ => {}
++        }
++    }
++}
++
++delegate_noop!(@<T> WindowState<T>: ignore ZwlrOutputPowerManagerV1);
++
++/// Failed presentations of a surface since the compositor last showed it.
++#[derive(Debug, Default)]
++pub(crate) struct PresentFailures {
++    count: u32,
++    retry_at: Option<Instant>,
++}
++
++impl PresentFailures {
++    /// Notes a failure; returns whether the swapchain should be rebuilt. The
++    /// first failure is retried at once on a new swapchain (MLG-588), the
++    /// next ones less and less often: each rebuild may hold memory until the
++    /// output shows the surface again.
++    pub(crate) fn note(&mut self, now: Instant) -> bool {
++        self.count = self.count.saturating_add(1);
++        self.retry_at = Some(now + retry_delay(self.count));
++        self.count.is_power_of_two()
++    }
++
++    pub(crate) fn clear(&mut self) {
++        *self = Self::default();
++    }
++
++    /// Time left before the next attempt.
++    pub(crate) fn wait(&self, now: Instant) -> Duration {
++        self.retry_at
++            .map_or(Duration::ZERO, |at| at.saturating_duration_since(now))
++    }
++}
++
++/// 0 s, then 2, 4, 8, 16, 30, 30… s.
++fn retry_delay(count: u32) -> Duration {
++    match count {
++        0 | 1 => Duration::ZERO,
++        n => Duration::from_secs(1 << (n - 1).min(5)).min(MAX_RETRY_DELAY),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn first_failure_is_repaired_at_once() {
++        let now = Instant::now();
++        let mut f = PresentFailures::default();
++        assert_eq!(f.wait(now), Duration::ZERO);
++        assert!(f.note(now));
++        assert_eq!(f.wait(now), Duration::ZERO);
++    }
++
++    #[test]
++    fn repeated_failures_rebuild_rarely() {
++        let mut now = Instant::now();
++        let start = now;
++        let mut f = PresentFailures::default();
++        let mut rebuilt = 0;
++        // A whole night with the output off, on a compositor that does not
++        // tell it.
++        while now - start < Duration::from_secs(8 * 3600) {
++            rebuilt += u32::from(f.note(now));
++            now += f.wait(now).max(Duration::from_secs(1));
++        }
++        assert!(rebuilt <= 11, "{rebuilt}");
++        assert_eq!(f.wait(now - MAX_RETRY_DELAY), MAX_RETRY_DELAY);
++        f.clear();
++        assert!(f.note(now));
++        assert_eq!(f.wait(now), Duration::ZERO);
++    }
++}

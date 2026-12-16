@@ -663,10 +663,13 @@ where
                     // bloquée (`Timeout` à chaque dessin au réveil d'une
                     // veille, pilote NVIDIA) : la reconfigurer au prochain
                     // dessin, sinon chaque image attend une seconde pour
-                    // rien et le démon ne répond plus (MLG-588).
+                    // rien et le démon ne répond plus (MLG-588). De moins en
+                    // moins souvent si les échecs se suivent : chaque chaîne
+                    // refaite peut garder sa mémoire (MLG-630).
                     tracing::error!("Error {error:?} when presenting surface.");
-                    self.cached_layer_dimensions.remove(&iced_id);
-                    ev.request_refresh(layer_shell_id, RefreshRequest::NextFrame);
+                    if ev.present_failed(layer_shell_id) {
+                        self.cached_layer_dimensions.remove(&iced_id);
+                    }
                 }
             },
         }

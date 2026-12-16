@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn lecture_servie_une_fois_puis_gardee_pour_le_depot() {
-        let id = wayland_client::backend::Backend::null_id();
+        let id = wayland_client::backend::ObjectId::null();
         let mut dnd = DndState::default();
         let (tx, rx) = mpsc::channel();
         dnd.reading = Some((id.clone(), rx));

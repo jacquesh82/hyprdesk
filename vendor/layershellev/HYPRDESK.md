@@ -33,6 +33,16 @@ l'heure du déverrouillage, Panorama qui ne montre plus rien de ce qu'on touche)
 Un rappel sans réponse depuis une seconde est tenu pour perdu : la surface
 redessine, et en redemande un.
 
+Ajout : écran éteint et échecs répétés (`src/power.rs`, MLG-630). Écran éteint
+(DPMS), Hyprland ne rend plus les tampons : `FRAME_STALL` faisait dessiner quand
+même, la présentation échouait, la chaîne d'échange était refaite (MLG-588) et
+l'ancienne gardait sa mémoire, environ 5 Mo/s jusqu'à l'arrêt du démon.
+`wlr-output-power-management` (facultatif) dit quels écrans sont éteints : leurs
+surfaces attendent, puis sont redessinées dès le rallumage. Pour toute autre
+panne, `WindowState::present_failed` espace les essais (0, 2, 4… 30 s) et ne fait
+refaire la chaîne d'échange qu'aux échecs 1, 2, 4, 8… depuis le dernier rappel
+de trame.
+
 ## Origine
 
 - Archive de départ : `layershellev-0.19.1.crate`, https://static.crates.io/crates/layershellev/layershellev-0.19.1.crate
