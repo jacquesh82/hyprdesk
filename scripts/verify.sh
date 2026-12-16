@@ -32,6 +32,8 @@ if command -v dbus-run-session >/dev/null && [[ "${HYPRDESK_SKIP_DBUS:-0}" != "1
         XDG_DATA_HOME="$essai_bus" dbus-run-session -- cargo test --locked bus::tests::relance_sur_le_bus -- --ignored --test-threads=1
     fi
     # Le bus « système » de cet essai est le bus privé : jamais le vrai logind.
+    # L'adresse n'est connue que dans le bus privé : guillemets simples voulus.
+    # shellcheck disable=SC2016
     dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec cargo test --locked logind::tests::logind_factice_sur_le_bus -- --ignored --test-threads=1'
     dbus-run-session -- cargo test --locked tray::tests::native_watcher_lifecycle -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked notifications::tests::serveur_sur_le_bus -- --ignored --test-threads=1

@@ -8,6 +8,18 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+hyprdesk 0.5 runs without systemd: one startup line, `hyprdesk start`, serves
+every init system, and the whole desktop, login screen and resource groups
+included, has been tried on OpenRC (Artix). Two applications join it:
+HyprNote, a notepad for plain text and Markdown, and HyprCalc, a scientific
+calculator with graphs. In full desktop, windows can behave the Windows 11 or
+the macOS way, with matching title bars and snapping by keyboard or mouse.
+HyprTerm gains profiles, preferences, plugins and images, HyprFiles behavior
+profiles and video thumbnails, the Panorama a YouTube module, and LYRA can
+drive the whole desktop.
+
 ### Added
 
 - **HyprNote and HyprCalc** — two new applications, each with its own

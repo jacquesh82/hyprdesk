@@ -42,7 +42,10 @@ Hyprland checks every write, and any change can be rolled back.
 
 <sub>70-second film; click it for the video with sound.</sub>
 
-Hyprdesk includes [HyprFiles](docs/hyprfiles/README.md), its native Rust and Iced file manager, and [HyprTerm](docs/hyprterm/README.md), its terminal with kitty's engine. Both install on their own or with Hyprdesk, and each has a public mirror: [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) and [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm).
+**New in 0.5:** hyprdesk runs [without systemd](#with-or-without-systemd), on
+OpenRC; two applications join it, [HyprNote and HyprCalc](#its-own-applications);
+and windows can behave [the Windows 11 or the macOS way](#windows-your-way).
+[Release notes](https://github.com/jacquesh82/hyprdesk/wiki/Release-Notes-0.5.0)
 
 ## Highlights
 
@@ -60,6 +63,31 @@ in the center, status icons, the control center and the clock on the right.
 Widgets never overlap: when the screen changes size or the Settings drawer
 opens, each one moves to the free spot nearest its anchor. A desktop icon's
 name wraps onto two lines, and the selection covers all of it.
+
+### Its own applications
+
+hyprdesk comes with native applications that share its theme. Each one also
+runs without hyprdesk and has its own repository.
+
+| Application | What it does |
+| --- | --- |
+| **[HyprFiles](docs/hyprfiles/README.md)** ([repository](https://github.com/jacquesh82/hyprfiles)) | File manager: tabs, four views, thumbnails for images and videos, Quick Look, encrypted archives, and a hyprdesk, macOS, or Windows 11 behavior in one click |
+| **[HyprTerm](docs/hyprterm/README.md)** ([repository](https://github.com/jacquesh82/hyprterm)) | Terminal with kitty's engine: profiles, split tabs, command palette, sandboxed Lua plugins, images, passwords from the keyring |
+| **HyprPerf** ([repository](https://github.com/jacquesh82/hyprperf)) | System monitor that caps, freezes, or stops each application as a group |
+| **HyprNote**, new in 0.5 ([repository](https://github.com/jacquesh82/hyprnote)) | Notepad for plain text and Markdown: live preview, search across notes, and notes that stay ordinary files |
+| **HyprCalc**, new in 0.5 ([repository](https://github.com/jacquesh82/hyprcalc)) | Standard and scientific calculator with graphs of up to six functions, also usable from the terminal (`hyprcalc '2*(3+4)'`) |
+
+| ![HyprNote: a Markdown note with its text on the left and its preview on the right, next to the list of notes](packaging/miroirs/hyprnote/screenshots/split.png) | ![HyprCalc in scientific mode: the keys and the history on the left, three functions drawn in different colors on the right](packaging/miroirs/hyprcalc/screenshots/scientific.png) |
+| --- | --- |
+
+### With or without systemd
+
+hyprdesk also runs on **OpenRC** with elogind; it has been tried on Artix.
+One startup line, `hyprdesk start`, works the same on every init system: it
+restarts the desktop after a crash and keeps its log (`hyprdesk logs`).
+Sleep and power off go through logind or elogind. The installer, the login
+screen, backups, the GPU choice kept at boot, and HyprPerf's groups all work
+there too, and `hyprdesk doctor` describes the host system.
 
 ### Hyprland, configured from Settings
 
@@ -88,9 +116,9 @@ the [Theme engine](#theme-engine) chapter.
 A very wide screen (2560×720, 1920×480…), touch or not, becomes a full
 screen of pages you swipe through. It can show a media player, video and
 music services, web radios, system graphs with a task manager, clocks, and
-touch shortcuts. Compositions are free (forest, telemetry, studio,
-cinematic) and the screen splits into up to nine zones. No strip screen?
-Reserve a Panorama band on an ordinary monitor, or try it in a window with
+touch shortcuts. A YouTube module follows the views and pace of one channel.
+Compositions are free (forest, telemetry, studio, cinematic) and the screen
+splits into up to nine zones. No strip screen? Reserve a Panorama band on an ordinary monitor, or try it in a window with
 `hyprdesk panorama preview`. A video playing in the Panorama keeps the
 session awake, picture-in-picture included.
 
@@ -129,7 +157,13 @@ for Quick Look, and `CTRL + F` to search the index.
 | --- | --- |
 | ![Quick Look on a folder: a bar by file category (images, videos, documents, code) and its largest subfolders](assets/screenshots/quick-look-folder.png) | ![hyprdesk's Open dialog for Firefox: sidebar, file list filtered to images, preview panel, and Quick Look and Search buttons](assets/screenshots/file-dialog-open.png) |
 
-### Windows and menus, the macOS way
+### Windows, your way
+
+In full desktop, pick how windows behave in **Settings → Windows → Style**:
+Hyprland, **Windows 11**, or **macOS**. Each style sets the title bars and
+their buttons, what brings a window to the front, and its keys. Snap a window
+to a half, a quarter, or the whole screen with the arrow keys, or by dragging
+its title bar to an edge. Tiled workspaces are never touched.
 
 **Exposé** (`CTRL + Down`) lays the workspace's windows out as thumbnails.
 **Hot corners** trigger an action, optionally only while a modifier is held.
@@ -251,7 +285,8 @@ In both modes, the file dialog, default apps, and portals follow hyprdesk.
 Run the installer again (`--mode full|hyprland`) to switch; going back to
 *inside Hyprland* gives back your previous login manager. The assistant then
 asks for your language, keyboard, and integrations. By default it installs
-the desktop only: LYRA and myMFA stay off until you pick them.
+the desktop with HyprNote and HyprCalc (`--no-note-calc` leaves them out):
+LYRA and myMFA stay off until you pick them.
 
 Under Wayland the assistant is a hyprdesk window. On a first install, the
 release package is downloaded and verified first to open it, and nothing is
@@ -262,11 +297,15 @@ keyboard, theme, bar, and default apps.
 
 ### Packages
 
-| Distribution              | 0.4.0 release package                                                                                                                       |
+| Distribution              | 0.5.0 release package                                                                                                                       |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Debian, Ubuntu (amd64)    | [hyprdesk_0.4.0-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.4.0/hyprdesk_0.4.0-1_amd64.deb)                   |
-| Fedora, openSUSE (x86_64) | [hyprdesk-0.4.0-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.4.0/hyprdesk-0.4.0-1.x86_64.rpm)                 |
-| Arch Linux (x86_64)       | [hyprdesk-0.4.0-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.4.0/hyprdesk-0.4.0-1-x86_64.pkg.tar.zst) |
+| Debian, Ubuntu (amd64)    | [hyprdesk_0.5.0-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.0/hyprdesk_0.5.0-1_amd64.deb)                   |
+| Fedora, openSUSE (x86_64) | [hyprdesk-0.5.0-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.0/hyprdesk-0.5.0-1.x86_64.rpm)                 |
+| Arch Linux (x86_64)       | [hyprdesk-0.5.0-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.0/hyprdesk-0.5.0-1-x86_64.pkg.tar.zst) |
+
+HyprNote and HyprCalc come in a separate package, `hyprdesk-apps`, on the
+[same release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.0);
+the installer adds it when you keep them checked.
 
 Each release also carries `SHA256SUMS`, its Sigstore signature, and a
 CycloneDX bill of materials (`hyprdesk.cdx.json`). On Arch,
@@ -278,8 +317,9 @@ build of the repository in `~/.local/bin`: `hyprdesk` (the daemon and its
 commands), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals),
 `hyprdesk-index` (the file index behind `:f`, MLG-465), and `hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link. The
-0.4.0 package has them all, along with the HyprTerm terminal
-(`hyprdesk-term`, `hyprterm` link). `install.sh`,
+0.5.0 package has them all, along with the HyprTerm terminal
+(`hyprdesk-term`, `hyprterm` link) and the HyprPerf system monitor
+(`hyprdesk-perfmon`, `hyprperf` link). `install.sh`,
 `update.sh`, and `uninstall.sh` handle them all the same way, and the
 install report checks each one.
 
@@ -294,12 +334,19 @@ same for `hyprdesk-term` and its `hyprterm` link (`makepkg -si`, or
 `bash packaging/hyprterm/install.sh` after
 `cargo build --release --locked -p hyprdesk-term`).
 
-**Public mirrors.** HyprFiles, HyprTerm and HyprIndex (the file index
-daemon, `crates/hyprdesk-index`) each have their own repository,
-[jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles),
-[jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm) and
-[jacquesh82/hyprindex](https://github.com/jacquesh82/hyprindex), with their
-packaging, CI and releases. This repository stays the source of truth: every
+**HyprNote and HyprCalc alone.** [`packaging/hyprnote/`](packaging/hyprnote/)
+and [`packaging/hyprcalc/`](packaging/hyprcalc/) each have an `install.sh`, to
+run after `cargo build --release --locked -p hyprdesk-note -p hyprdesk-calc`.
+
+**Public mirrors.** HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc and
+HyprIndex (the file index daemon, `crates/hyprdesk-index`) each have their own
+repository ([hyprfiles](https://github.com/jacquesh82/hyprfiles),
+[hyprterm](https://github.com/jacquesh82/hyprterm),
+[hyprperf](https://github.com/jacquesh82/hyprperf),
+[hyprnote](https://github.com/jacquesh82/hyprnote),
+[hyprcalc](https://github.com/jacquesh82/hyprcalc),
+[hyprindex](https://github.com/jacquesh82/hyprindex)), with their
+packaging and CI. This repository stays the source of truth: every
 push to `main` touching them is synced by `scripts/miroir.sh`
 (`.github/workflows/miroirs.yml`, manifests in `packaging/miroirs/`), one
 commit per sync citing the hyprdesk commit. Issues and pull requests go here.
@@ -418,6 +465,8 @@ widgets and bar modules.
 | `hyprdesk export` / `import <archive>`           | Share or restore a whole setup (`--theme` for the theme only)  |
 | `hyprdesk check [file]`                          | Validate a Lua configuration without touching the daemon       |
 | `hyprdesk status` / `doctor`                     | Inspect the session, or diagnose missing dependencies          |
+| `hyprdesk start` / `restart` / `logs [-f]`       | Start hyprdesk, restart its daemon, or read its log            |
+| `hyprdesk window snap <left\|right\|up\|down>`     | Snap the active window in full desktop                         |
 | `hyprdesk --help`                                | See every command                                              |
 
 ## Theme engine
