@@ -2555,17 +2555,6 @@ impl App {
             }
         } else if entry.kind == Kind::Special {
             self.quicklook(id, browser)
-        } else if self.settings.quick_look_media
-            && target == OpenTarget::Current
-            && is_picture_or_video(&entry)
-        {
-            // Réglage « double clic sur une image ou une vidéo : Coup
-            // d'œil » (MLG-595) ; ouvert, il suit déjà l'élément choisi.
-            if browser.quicklook.is_some() {
-                Task::none()
-            } else {
-                self.quicklook(id, browser)
-            }
         } else if self.settings.plugins.archive && crate::archive::is_archive(&entry.path) {
             // Plugin Compression : une archive ouverte montre son contenu,
             // où l'on choisit quoi extraire et où (MLG-592) ; « Extraire
@@ -3762,9 +3751,7 @@ pub fn default_app<'a>(
     apps: &'a crate::apps::Catalog,
     path: &Path,
 ) -> Option<&'a crate::apps::DesktopApp> {
-    apps.for_mime(&crate::apps::mime_of(path, false))
-        .into_iter()
-        .find(|app| app.id != crate::desktop::APP_ID)
+    apps.default_for(&[crate::apps::mime_of(path, false)])
 }
 
 fn external(
@@ -3873,25 +3860,6 @@ pub fn palette_actions(
         .into_iter()
         .map(|(_, label, action)| (label, action))
         .collect()
-}
-
-/// Une image, ou une vidéo (pas un son) : ce que le Coup d'œil montre à la
-/// place de l'application par défaut (MLG-595).
-pub(crate) fn is_picture_or_video(entry: &Entry) -> bool {
-    match entry.kind {
-        Kind::Image => true,
-        Kind::Media => entry
-            .path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| {
-                matches!(
-                    e.to_ascii_lowercase().as_str(),
-                    "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v" | "ogv"
-                )
-            }),
-        _ => false,
-    }
 }
 
 /// Inscrit des fichiers ouverts ou choisis dans la liste partagée des

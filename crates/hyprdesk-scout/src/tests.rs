@@ -1834,7 +1834,7 @@ fn a_heavy_animation_shrinks_instead_of_being_cut() {
     let frames = || {
         image::Frames::new(Box::new((0..20).map(|_| {
             Ok(Frame::from_parts(
-                RgbaImage::new(1280, 720),
+                RgbaImage::new(960, 540),
                 0,
                 0,
                 Delay::from_numer_denom_ms(50, 1),
@@ -1842,7 +1842,7 @@ fn a_heavy_animation_shrinks_instead_of_being_cut() {
         })))
     };
     let sizes = |budget| {
-        preview::collect_frames(frames(), (1280, 720), 1600, budget, &Cancel::default())
+        preview::collect_frames(frames(), (960, 540), 1600, budget, &Cancel::default())
             .unwrap()
             .into_iter()
             .map(|(handle, _)| match handle {
@@ -1851,10 +1851,88 @@ fn a_heavy_animation_shrinks_instead_of_being_cut() {
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(sizes(usize::MAX / 8), vec![(1280, 720); 20]);
-    let full = 1280 * 720 * 4;
-    assert_eq!(sizes(full * 8), vec![(640, 360); 20], "réduite de moitié");
+    assert_eq!(sizes(usize::MAX / 8), vec![(960, 540); 20]);
+    let full = 960 * 540 * 4;
+    assert_eq!(sizes(full * 8), vec![(480, 270); 20], "réduite de moitié");
     // Déjà petite : coupée au budget.
     let small = sizes(full);
-    assert_eq!(small, vec![(320, 180); 16]);
+    assert_eq!(small, vec![(480, 270); 4]);
+}
+
+/// Une image d'animation trop grande arriverait en retard sur le GPU :
+/// l'animation clignoterait.
+#[test]
+fn animation_frames_are_small_enough_to_be_drawn_at_once() {
+    let frames = image::Frames::new(Box::new(
+        (0..2).map(|_| Ok(image::Frame::new(image::RgbaImage::new(1920, 1080)))),
+    ));
+    let out = preview::collect_frames(
+        frames,
+        (1920, 1080),
+        1600,
+        usize::MAX / 8,
+        &Cancel::default(),
+    )
+    .unwrap();
+    assert_eq!(out.len(), 2);
+    for (handle, _) in out {
+        let iced::widget::image::Handle::Rgba { width, height, .. } = handle else {
+            panic!("trame non décodée");
+        };
+        assert!(((width * height * 4) as usize) < crate::bands::SYNC_UPLOAD);
+        assert!(width > 900, "{width} × {height}");
+    }
+}
+
+/// « Toujours utiliser » l'emporte aussi sur le fichier propre au bureau,
+/// lu avant `mimeapps.list` ; les autres types de ce fichier sont gardés.
+#[test]
+fn set_default_also_updates_the_desktop_file_that_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("hyprdesk-mimeapps.list");
+    fs::write(
+        &own,
+        "[Default Applications]\ninode/directory=files.desktop\nvideo/mp4=old.desktop\n",
+    )
+    .unwrap();
+    let desktops = ["hyprdesk".to_owned(), "Hyprland".to_owned()];
+    crate::apps::set_default_in(
+        dir.path(),
+        &desktops,
+        &["video/mp4".into(), "image/png".into()],
+        "vlc",
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(&own).unwrap(),
+        "[Default Applications]\ninode/directory=files.desktop\nvideo/mp4=vlc.desktop;\n"
+    );
+    let common = fs::read_to_string(dir.path().join("mimeapps.list")).unwrap();
+    assert!(common.contains("video/mp4=vlc.desktop;"));
+    assert!(common.contains("image/png=vlc.desktop;"));
+    assert!(!dir.path().join("hyprland-mimeapps.list").exists());
+}
+
+/// L'application en gras du menu est celle que lance le double clic, et il
+/// n'y en a pas quand les types choisis n'ont pas la même.
+#[test]
+fn the_default_app_is_shared_by_every_selected_type() {
+    let catalog = crate::apps::Catalog::with(
+        vec![
+            desktop_app("vlc", "VLC", "vlc %U", &["video/mp4", "audio/flac"]),
+            desktop_app("mpv", "mpv", "mpv %U", &["video/mp4", "audio/flac"]),
+            desktop_app(crate::desktop::APP_ID, "HyprFiles", "f %U", &["video/mp4"]),
+        ],
+        &[
+            "[Default Applications]\nvideo/mp4=io.github.jacquesh82.HyprFiles.desktop;mpv.desktop\naudio/flac=vlc.desktop\n",
+        ],
+    );
+    let default = |mimes: &[&str]| {
+        let mimes: Vec<String> = mimes.iter().map(|m| (*m).into()).collect();
+        catalog.default_for(&mimes).map(|app| app.id.clone())
+    };
+    assert_eq!(default(&["video/mp4"]).as_deref(), Some("mpv"));
+    assert_eq!(default(&["audio/flac"]).as_deref(), Some("vlc"));
+    assert_eq!(default(&["video/mp4", "audio/flac"]), None);
+    assert_eq!(default(&[]), None);
 }

@@ -52,6 +52,12 @@ and this project adheres to
 
 ### Changed
 
+- **HyprFiles: double-clicking an image or a video opens its default
+  application again** — Quick Look took its place (MLG-595), so *Always use
+  for this file type* seemed to do nothing. The setting is gone; Space still
+  opens Quick Look (MLG-641).
+- HyprFiles: the menu of a file lists its default application first, in bold,
+  as does *Open with…* (MLG-641).
 - **Settings: everyday settings first in Bar, Launcher, Theme and Backup** —
   fine-tuning (bar shape, margins, layer and colours, launcher dimensions,
   per-surface material and opacity, backup exclusions and retention) now
@@ -61,6 +67,11 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprFiles: videos and large animated images no longer flicker in Quick
+  Look** — each image reached the graphics card one or two frames late and
+  left a blank in the meantime (MLG-640).
+- HyprFiles: *Always use for this file type* also applies when hyprdesk had
+  already set another application for that type (MLG-641).
 - **HyprFiles gives back the memory of a preview you closed** — closing Quick
   Look or Get Info kept the preview loaded, up to 384 MiB for an animated
   image, and kept redrawing the window at the pace of the animation. A long

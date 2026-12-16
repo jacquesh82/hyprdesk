@@ -856,7 +856,6 @@ pub enum PrefAction {
     InspectorWidth(f32),
     RestoreSession(bool),
     /// Double clic sur une image ou une vidéo : le Coup d'œil (MLG-595).
-    QuickLookMedia(bool),
     PreviewHex(bool),
 }
 

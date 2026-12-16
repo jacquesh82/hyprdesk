@@ -834,21 +834,31 @@ fn extraction_destination_expands_home_and_refuses_a_relative_path() {
     assert_eq!(destination_path("", home), None);
 }
 
-// MLG-595 : double clic sur une image ou une vidéo, le Coup d'œil ; un son
-// ou un document gardent leur application.
+// Le double clic lance l'application par défaut, image et vidéo comprises :
+// le Coup d'œil à sa place (MLG-595) rendait « Toujours utiliser » sans effet.
 #[test]
-fn quick_look_takes_pictures_and_videos_only() {
-    let bench = Bench::new();
-    let kind = |name: &str| {
-        let path = bench.folder.join(name);
-        std::fs::write(&path, b"x").unwrap();
-        crate::app::is_picture_or_video(&crate::fs::entry(path).unwrap())
-    };
-    assert!(bench.app.settings.quick_look_media);
-    assert!(kind("photo.JPG"));
-    assert!(kind("film.mkv"));
-    assert!(!kind("chanson.flac"));
-    assert!(!kind("notes.txt"));
+fn double_clicking_a_video_does_not_open_the_quick_look() {
+    let mut bench = Bench::new();
+    let film = bench.folder.join("film.mkv");
+    std::fs::write(&film, b"x").unwrap();
+    let entry = scout_fs::entry(film.clone()).unwrap();
+    let id = bench.id;
+    let browser = bench.app.browsers.get_mut(&id).unwrap();
+    browser.tab_mut().slot_mut().entries.push(entry);
+    let index = bench.index("film.mkv");
+    let (tab, slot) = (bench.browser().tab().id, bench.browser().tab().active);
+    bench.act(Action::Pick(PickAction::Entry {
+        tab,
+        slot,
+        index,
+        path: film,
+        open: true,
+        menu: false,
+    }));
+    assert!(bench.browser().quicklook.is_none());
+    // Espace l'ouvre toujours.
+    bench.act(Action::Peek(PeekAction::QuickLook));
+    assert!(bench.browser().quicklook.is_some());
 }
 
 // MLG-636 : un aperçu que plus rien ne montre est rendu.

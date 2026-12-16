@@ -127,8 +127,15 @@ pub(crate) fn collect_frames(
     cancel: &AtomicBool,
 ) -> Result<Vec<(Handle, Duration)>, String> {
     let bytes = |(w, h): (u32, u32)| w as usize * h as usize * 4;
-    let scale = (f64::from(edge) / f64::from(width.max(height).max(1))).min(1.);
-    let side = |v: u32| ((f64::from(v) * scale).round() as u32).max(1);
+    // Chaque image tient sous le seuil d'un téléversement immédiat : au-delà,
+    // elle arrive en retard et l'animation clignote (voir `bands`).
+    let sync = ((crate::bands::SYNC_UPLOAD - 1) as f64
+        / (f64::from(width) * f64::from(height) * 4.).max(1.))
+    .sqrt();
+    let scale = (f64::from(edge) / f64::from(width.max(height).max(1)))
+        .min(sync)
+        .min(1.);
+    let side = |v: u32| ((f64::from(v) * scale) as u32).max(1);
     let mut size = (side(width), side(height));
     let mut out: Vec<(image::RgbaImage, Duration)> = Vec::new();
     for frame in frames {
