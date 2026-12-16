@@ -19,18 +19,17 @@ pub const FONCTIONS: usize = 6;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Standard,
+    /// Avec le graphe, en volet.
     Scientifique,
-    Graphique,
 }
 
 impl Mode {
-    pub const TOUS: [Mode; 3] = [Mode::Standard, Mode::Scientifique, Mode::Graphique];
+    pub const TOUS: [Mode; 2] = [Mode::Standard, Mode::Scientifique];
 
     pub fn titre(self) -> &'static str {
         match self {
             Mode::Standard => t("Standard"),
             Mode::Scientifique => t("Scientifique"),
-            Mode::Graphique => t("Graphique"),
         }
     }
 
@@ -38,16 +37,21 @@ impl Mode {
         Some(match s {
             "standard" | "basic" | "simple" => Mode::Standard,
             "scientifique" | "scientific" | "sci" => Mode::Scientifique,
-            "graphique" | "graphe" | "graph" => Mode::Graphique,
+            _ if Self::graphe(s) => Mode::Scientifique,
             _ => return None,
         })
+    }
+
+    /// Le graphe, un mode à part dans les premières versions : le mode
+    /// scientifique, courbes devant.
+    pub fn graphe(s: &str) -> bool {
+        matches!(s, "graphique" | "graphe" | "graph")
     }
 
     fn id(self) -> &'static str {
         match self {
             Mode::Standard => "standard",
             Mode::Scientifique => "scientifique",
-            Mode::Graphique => "graphique",
         }
     }
 }
@@ -56,6 +60,8 @@ impl Mode {
 #[derive(Debug, Clone, Default)]
 pub struct Demande {
     pub mode: Option<Mode>,
+    /// Les courbes devant, même dans une petite fenêtre.
+    pub graphe: bool,
     pub radians: bool,
     pub fonctions: Vec<String>,
 }
@@ -114,6 +120,9 @@ pub enum Message {
     Mode(Mode),
     Angle(Angle),
     BasculerHistorique,
+    /// Montre ou cache le graphe ; `true` : la fenêtre est trop petite pour
+    /// lui et les touches ensemble, l'un remplace l'autre.
+    BasculerGraphe(bool),
     ViderHistorique,
     /// Reprend l'expression, ou le résultat, d'un calcul passé.
     Reprendre(usize, bool),
@@ -143,6 +152,12 @@ pub struct App {
     pub copie: bool,
     pub historique: Vec<(String, f64)>,
     pub historique_visible: bool,
+    /// Le graphe, à côté ou au-dessus des touches.
+    pub graphe_visible: bool,
+    /// Le graphe à la place des touches (petite fenêtre).
+    pub graphe_seul: bool,
+    /// La dernière frappe allait à une fonction, pas à l'expression.
+    dans_une_fonction: bool,
     pub fonctions: Vec<Trace>,
     pub vue: Vue,
     pub dessin: canvas::Cache,
@@ -175,8 +190,9 @@ impl App {
         let mode = d.mode.unwrap_or(if d.fonctions.is_empty() {
             Mode::lire(&e.mode).unwrap_or(Mode::Standard)
         } else {
-            Mode::Graphique
+            Mode::Scientifique
         });
+        let graphe = d.graphe || !d.fonctions.is_empty();
         Self {
             design,
             mode,
@@ -194,10 +210,19 @@ impl App {
             copie: false,
             historique: e.historique,
             historique_visible: e.historique_visible,
+            graphe_visible: graphe || e.graphe_visible,
+            graphe_seul: graphe,
+            dans_une_fonction: false,
             fonctions,
             vue: Vue::default(),
             dessin: canvas::Cache::default(),
         }
+    }
+
+    /// Une application d'essai, sans lire ni l'état ni le thème.
+    #[cfg(test)]
+    pub fn essai(d: Demande) -> Self {
+        Self::new(d, Etat::default(), Design::new(None))
     }
 
     fn etat(&self) -> Etat {
@@ -205,6 +230,7 @@ impl App {
             mode: self.mode.id().into(),
             radians: self.angle == Angle::Radians,
             historique_visible: self.historique_visible,
+            graphe_visible: self.graphe_visible,
             historique: self.historique.clone(),
             fonctions: self
                 .fonctions
@@ -251,6 +277,7 @@ impl App {
         }
         match m {
             Message::Saisie(v) => {
+                self.dans_une_fonction = false;
                 // Après un résultat, un seul caractère ajouté à la fin.
                 let ajout = v
                     .strip_prefix(self.saisie.as_str())
@@ -262,9 +289,12 @@ impl App {
                 }
             }
             Message::Touche(s) => return self.ajouter(s),
-            Message::Frappe(s) if self.mode != Mode::Graphique => return self.ajouter(&s),
-            Message::Frappe(_) => {}
-            Message::Echap if self.mode == Mode::Graphique => {}
+            Message::Frappe(s) => return self.ajouter(&s),
+            // Quitte la fonction, sans effacer l'expression d'à côté.
+            Message::Echap if self.dans_une_fonction => {
+                self.dans_une_fonction = false;
+                return focus();
+            }
             Message::Effacer | Message::Echap => {
                 self.poser(String::new());
                 return focus();
@@ -282,11 +312,8 @@ impl App {
             Message::Memoire(m) => return self.memoriser(m),
             Message::Mode(m) => {
                 self.mode = m;
-                return if m == Mode::Graphique {
-                    Task::none()
-                } else {
-                    focus()
-                };
+                self.graphe_seul = false;
+                return focus();
             }
             Message::Angle(a) => {
                 self.angle = a;
@@ -294,6 +321,13 @@ impl App {
                 return focus();
             }
             Message::BasculerHistorique => self.historique_visible = !self.historique_visible,
+            Message::BasculerGraphe(seul) => {
+                if seul {
+                    self.graphe_seul = !self.graphe_seul;
+                } else {
+                    self.graphe_visible = !self.graphe_visible;
+                }
+            }
             Message::ViderHistorique => {
                 self.historique.clear();
                 self.garder();
@@ -317,8 +351,10 @@ impl App {
                     f.analyser();
                     self.dessin.clear();
                 }
+                self.dans_une_fonction = true;
             }
             Message::AjouterFonction if self.fonctions.len() < FONCTIONS => {
+                self.dans_une_fonction = true;
                 self.fonctions.push(Trace::new(String::new()));
                 return operation::focus(champ_fonction(self.fonctions.len() - 1));
             }
@@ -364,6 +400,42 @@ impl App {
         }
     }
 
+    /// L'expression dépend de x : `=` la trace au lieu de la calculer.
+    pub fn tracable(&self) -> bool {
+        self.mode == Mode::Scientifique
+            && matches!(
+                evaluer(&self.saisie, syntaxe(), &self.contexte()),
+                Err(e) if e.genre == Genre::SansValeur("x".into())
+            )
+    }
+
+    /// Met l'expression au graphe : dans la première ligne vide, sinon à la
+    /// suite. Déjà tracée, elle redevient seulement visible.
+    fn tracer(&mut self) {
+        let vide = |f: &Trace| f.source.trim().is_empty();
+        let i = self
+            .fonctions
+            .iter()
+            .position(|f| f.source == self.saisie)
+            .or_else(|| self.fonctions.iter().position(vide))
+            .unwrap_or(self.fonctions.len());
+        if i >= FONCTIONS {
+            self.erreur = Some(t("Six fonctions au plus : retirez-en une").into());
+            return;
+        }
+        let f = Trace::new(std::mem::take(&mut self.saisie));
+        if i == self.fonctions.len() {
+            self.fonctions.push(f);
+        } else {
+            self.fonctions[i] = f;
+        }
+        self.poser(String::new());
+        self.graphe_visible = true;
+        self.graphe_seul = true;
+        self.dessin.clear();
+        self.garder();
+    }
+
     /// Remplace l'expression.
     fn poser(&mut self, s: String) {
         self.saisie = s;
@@ -403,6 +475,9 @@ impl App {
     fn egal(&mut self) {
         if self.saisie.trim().is_empty() {
             return;
+        }
+        if self.tracable() {
+            return self.tracer();
         }
         match evaluer(&self.saisie, syntaxe(), &self.contexte()) {
             Ok(v) => {
@@ -611,7 +686,8 @@ mod tests {
             ..Default::default()
         };
         let mut a = App::new(d, Etat::default(), Design::new(None));
-        assert_eq!(a.mode, Mode::Graphique);
+        assert_eq!(a.mode, Mode::Scientifique);
+        assert!(a.graphe_visible && a.graphe_seul);
         let _ = a.update(Message::AjouterFonction);
         let _ = a.update(Message::Fonction(1, "sin(x".into()));
         assert!(a.fonctions[1].expr.is_some());
@@ -628,5 +704,50 @@ mod tests {
         }
         assert_eq!(a.fonctions.len(), 1);
         assert!(a.etat().fonctions.is_empty());
+    }
+
+    #[test]
+    fn egal_trace_une_expression_en_x() {
+        let mut a = app();
+        // En standard, x n'a pas de sens : une erreur, rien de tracé.
+        taper(&mut a, &["x", "="]);
+        assert!(a.erreur.is_some() && a.fonctions[0].source.is_empty());
+        let _ = a.update(Message::Mode(Mode::Scientifique));
+        taper(&mut a, &["C", "x", "²", "="]);
+        assert_eq!(a.fonctions[0].source, "x²");
+        assert!(a.fonctions[0].expr.is_some() && a.saisie.is_empty());
+        assert!(a.historique.is_empty() && a.graphe_visible);
+        // La même : pas de doublon. D'autres : jusqu'à six.
+        taper(&mut a, &["x", "²", "="]);
+        assert_eq!(a.fonctions.len(), 1);
+        for s in ["x+1", "x+2", "x+3", "x+4", "x+5"] {
+            taper(&mut a, &[s, "="]);
+        }
+        assert_eq!(a.fonctions.len(), FONCTIONS);
+        taper(&mut a, &["x+6", "="]);
+        assert!(a.erreur.is_some() && a.saisie == "x+6");
+        assert_eq!(a.fonctions.len(), FONCTIONS);
+    }
+
+    #[test]
+    fn echap_quitte_la_fonction_avant_d_effacer() {
+        let mut a = app();
+        taper(&mut a, &["1", "2"]);
+        let _ = a.update(Message::Fonction(0, "x".into()));
+        let _ = a.update(Message::Echap);
+        assert_eq!(a.saisie, "12");
+        let _ = a.update(Message::Echap);
+        assert!(a.saisie.is_empty());
+    }
+
+    #[test]
+    fn ancien_mode_graphique() {
+        let e = Etat {
+            mode: "graphique".into(),
+            ..Default::default()
+        };
+        let a = App::new(Demande::default(), e, Design::new(None));
+        assert_eq!(a.mode, Mode::Scientifique);
+        assert!(a.graphe_visible && !a.graphe_seul);
     }
 }

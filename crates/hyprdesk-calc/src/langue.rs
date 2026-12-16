@@ -55,7 +55,7 @@ pub fn t(s: &'static str) -> &'static str {
 const EN: &[(&str, &str)] = &[
     ("Standard", "Standard"),
     ("Scientifique", "Scientific"),
-    ("Graphique", "Graph"),
+    ("Graphe", "Graph"),
     ("Historique", "History"),
     ("Vider", "Clear"),
     ("Copier", "Copy"),
@@ -71,6 +71,12 @@ const EN: &[(&str, &str)] = &[
         "Drag to move, scroll to zoom (Shift: y axis only, Ctrl: x axis only).",
     ),
     ("Expression", "Expression"),
+    ("Entrée : tracer la courbe", "Enter: draw the curve"),
+    ("x en radians", "x in radians"),
+    (
+        "Six fonctions au plus : retirez-en une",
+        "Six functions at most: remove one",
+    ),
 ];
 
 #[cfg(test)]

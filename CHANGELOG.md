@@ -14,8 +14,11 @@ and this project adheres to
   repository. [HyprNote](https://github.com/jacquesh82/hyprnote) is a notepad
   for plain text and Markdown, whose notes are ordinary files.
   [HyprCalc](https://github.com/jacquesh82/hyprcalc) is a standard, scientific
-  and graphing calculator, also usable from the terminal. They are not in the
-  hyprdesk packages yet (MLG-677, MLG-678, MLG-681, MLG-682).
+  and graphing calculator, also usable from the terminal. The
+  installer offers both, checked by default (`--no-note-calc` leaves them
+  out); releases ship them as a separate `hyprdesk-apps` package. Your default
+  application for text and Markdown files is kept (MLG-677, MLG-678, MLG-679,
+  MLG-681, MLG-682, MLG-683).
 - **HyprFiles behavior profiles** — Settings → Behavior sets HyprFiles up the
   hyprdesk, macOS or Windows 11 way in one click: shortcuts, default view and
   place of the path bar. Your own changes are kept for each profile, and

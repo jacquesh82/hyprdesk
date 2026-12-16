@@ -7,8 +7,10 @@
 #                               celle qu'on installe, pas la dernière publiée —
 #                               les scripts relus et le paquet vont ensemble
 #   release_latest            → la dernière release publiée (information)
-#   release_pkg_url <v> <pm>  → URL du paquet pour ce gestionnaire (vide : rien
-#                               pour cette architecture ou distribution)
+#   release_pkg_url <v> <pm> [<paquet>]
+#                             → URL du paquet pour ce gestionnaire (vide : rien
+#                               pour cette architecture ou distribution) ;
+#                               <paquet> : hyprdesk (défaut) ou hyprdesk-apps
 #   release_verify <v> <fichier>
 #                             → vérifie le paquet téléchargé (MLG-151) :
 #                               empreinte dans SHA256SUMS de la release,
@@ -45,7 +47,7 @@ release_arch() {
 }
 
 release_pkg_url() {
-    local version="$1" pm="$2" arch debarch pat
+    local version="$1" pm="$2" name="${3:-hyprdesk}" arch debarch pat
     arch="$(release_arch)" || return 1
     case "$arch" in
         x86_64) debarch=amd64 ;;
@@ -53,10 +55,10 @@ release_pkg_url() {
         *) return 1 ;;
     esac
     case "$pm" in
-        pacman) pat="hyprdesk-${version}-[0-9]+-${arch}\\.pkg\\.tar\\.zst$" ;;
-        apt-get) pat="hyprdesk_${version}-[0-9]+_${debarch}\\.deb$" ;;
-        dnf) pat="hyprdesk-${version}-[0-9]+\\.${arch}\\.rpm$" ;;
-        zypper) pat="hyprdesk-${version}-[0-9]+\\.${arch}\\.rpm$" ;;
+        pacman) pat="/${name}-${version}-[0-9]+-${arch}\\.pkg\\.tar\\.zst$" ;;
+        apt-get) pat="/${name}_${version}-[0-9]+_${debarch}\\.deb$" ;;
+        dnf) pat="/${name}-${version}-[0-9]+\\.${arch}\\.rpm$" ;;
+        zypper) pat="/${name}-${version}-[0-9]+\\.${arch}\\.rpm$" ;;
         *) return 1 ;;
     esac
     curl -fsSL --proto '=https' --max-time 30 "https://api.github.com/repos/$RELEASE_REPO/releases/tags/v${version}" 2>/dev/null \

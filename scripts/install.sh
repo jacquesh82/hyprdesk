@@ -71,6 +71,9 @@
 #                            brightnessctl) : installés et leurs services démarrés
 #                            (coché dans l'assistant), ou laissés de côté ; sans
 #                            l'un ni l'autre : avec les dépendances facultatives
+#   --note-calc | --no-note-calc  installer HyprNote (bloc-notes) et HyprCalc
+#                            (calculatrice), ou non (installés par défaut, cochés
+#                            dans l'assistant ; non : des copies déjà là restent)
 #   --lyra | --no-lyra       installer LYRA, l'assistante IA, ou non (sans l'un ni
 #                            l'autre : gardée si déjà là ; compilée depuis
 #                            mindlog.hyprland_tools, à la release de
@@ -120,6 +123,7 @@ REMOVE_HYPRPAPER_SET=0
 GREETER_KEEP=0
 OPT_DEPS=""
 WIDGET_DEPS=""
+NOTE_CALC=1
 LYRA=auto
 MYMFA=auto
 HYPRBARS=1
@@ -149,6 +153,8 @@ while [ $# -gt 0 ]; do
         --optional-deps) OPT_DEPS="${2:?--optional-deps ask|all|none}"; shift ;;
         --widget-deps) WIDGET_DEPS=1 ;;
         --no-widget-deps) WIDGET_DEPS=0 ;;
+        --note-calc) NOTE_CALC=1 ;;
+        --no-note-calc) NOTE_CALC=0 ;;
         --lyra) LYRA=1 ;;
         --no-lyra) LYRA=0 ;;
         --mymfa) MYMFA=1 ;;
@@ -157,7 +163,7 @@ while [ $# -gt 0 ]; do
         --fingerprint) FINGERPRINT=1 ;;
         --no-fingerprint) FINGERPRINT=0 ;;
         --verbose) export HYPRDESK_VERBOSE=1 ;;
-        -h|--help) sed -n '7,92p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '7,95p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2 ;;
     esac
     shift
@@ -506,6 +512,57 @@ else
         || hd_warn "$(t "absents du paquet, dans /usr/bin :" "missing from the package, in /usr/bin:") $BINS_ABSENT"
 fi
 hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
+
+# -- HyprNote et HyprCalc --------------------------------------------------------------
+# Au choix, cochés par défaut (MLG-679, MLG-683) : compilés avec le dépôt, ou
+# par leur paquet de la release (hyprdesk-apps), vérifié comme celui de
+# hyprdesk. Jamais bloquant : sans eux, hyprdesk est complet. L'application
+# qui ouvrait les fichiers texte et Markdown le reste.
+APPS_OK=0
+if [[ "$NOTE_CALC" == 1 ]]; then
+    plan_step apps \
+        "le bloc-notes (texte et Markdown) et la calculatrice (scientifique, courbes)." \
+        "the notepad (text and Markdown) and the calculator (scientific, graphs)."
+    TEXT_DEFAULTS="$(hyprdesk_text_defaults)"
+    if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
+        APPS_DIR="$BIN_DIR"
+        hd_run "$(t "compilation de HyprNote et HyprCalc" "building HyprNote and HyprCalc")" \
+                cargo build --release --locked -p hyprdesk-note -p hyprdesk-calc \
+            && hd_run "$(t "pose dans" "installing into") ${BIN_DIR/#$HOME/\~}" \
+                hyprdesk_apps_place "${CARGO_TARGET_DIR:-target}/release" "$BIN_DIR" \
+            && APPS_OK=1
+    else
+        APPS_DIR=/usr/bin
+        APPS_URL="$(release_pkg_url "$REL" "$PM" hyprdesk-apps || true)"
+        if [[ -z "$APPS_URL" ]]; then
+            hd_note "$(t "la release $REL n'a pas encore le paquet hyprdesk-apps" "the $REL release does not have the hyprdesk-apps package yet")"
+        else
+            APPS_FILE="$(mktemp -d)/$(basename "$APPS_URL")"
+            hd_run "$(t "téléchargement de" "downloading") hyprdesk-apps $REL" \
+                    curl -fsSL --proto '=https' --max-time 300 -o "$APPS_FILE" "$APPS_URL" \
+                && hd_run "$(t "empreinte et signature du paquet" "package checksum and signature")" release_verify "$REL" "$APPS_FILE" \
+                && hd_sudo_ready "$(t "installer le paquet hyprdesk-apps $REL" "install the hyprdesk-apps $REL package")" \
+                && hd_run "$(t "installation du paquet" "installing the package")" release_pkg_install "$APPS_FILE" "$PM" \
+                && APPS_OK=1
+            rm -rf -- "$(dirname "$APPS_FILE")"
+        fi
+        # Copies de l'utilisateur : elles passeraient devant /usr/bin.
+        while IFS= read -r b; do
+            hd_note "$(t "ancienne copie retirée : $BIN_DIR/$b (le paquet fait foi)" "old copy removed: $BIN_DIR/$b (the package is the reference)")"
+        done < <(hyprdesk_apps_remove "$BIN_DIR" --si-paquet)
+    fi
+    if [[ "$APPS_OK" == 1 ]]; then
+        if [[ "$APPS_DIR" == "$BIN_DIR" ]] && command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" >>"$HD_LOG" 2>&1 || true
+        fi
+        while IFS= read -r b; do
+            hd_note "$(t "application par défaut gardée pour" "default application kept for") $b"
+        done < <(hyprdesk_text_defaults_keep "$TEXT_DEFAULTS")
+        hd_ok "hyprnote, hyprcalc → ${APPS_DIR/#$HOME/\~}"
+    else
+        hd_warn "$(t "HyprNote et HyprCalc non installés : hyprdesk continue sans eux" "HyprNote and HyprCalc not installed: hyprdesk goes on without them")"
+    fi
+fi
 
 # -- Helper root -----------------------------------------------------------------------
 # MLG-507 : le seul binaire que hyprdesk lance en root, posé par root dans
@@ -1590,6 +1647,9 @@ if [[ "$MYMFA" == 1 ]] && [[ -n "$(mymfa_bin)" ]] && [[ "$("$(mymfa_bin)" status
 fi
 if [[ "$MYMFA" == 1 ]] && ! mymfa_ready; then
     optional "$(t "myMFA : dépôt public non joint à l'installation, à retenter (réseau, ou HYPRDESK_MYMFA_SRC)" "myMFA: public repository not reached during install, try again (network, or HYPRDESK_MYMFA_SRC)")" "./scripts/install.sh --mymfa"
+fi
+if [[ "$APPS_OK" == 0 && -n "$(hyprdesk_apps_missing "$BIN_DIR")" && -n "$(hyprdesk_apps_missing /usr/bin)" ]]; then
+    optional "$(t "HyprNote et HyprCalc (bloc-notes, calculatrice)" "HyprNote and HyprCalc (notepad, calculator)")" "./scripts/$([[ "${FROM_SOURCE:-0}" == 1 ]] && echo install_nightly_build.sh || echo install.sh) --note-calc"
 fi
 if [[ "$LYRA" == 0 ]]; then
     optional "$(t "LYRA, l'assistante IA (tiroir du dock, « Demander à LYRA »)" "LYRA, the AI assistant (dock drawer, “Ask LYRA”)")" "./scripts/install.sh --lyra"

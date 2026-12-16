@@ -11,10 +11,11 @@ pub const HISTORIQUE: usize = 100;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Etat {
-    /// `standard`, `scientifique` ou `graphique`.
+    /// `standard` ou `scientifique`.
     pub mode: String,
     pub radians: bool,
     pub historique_visible: bool,
+    pub graphe_visible: bool,
     /// (expression, résultat), du plus ancien au plus récent.
     pub historique: Vec<(String, f64)>,
     pub fonctions: Vec<String>,
@@ -26,6 +27,7 @@ impl Default for Etat {
             mode: "standard".into(),
             radians: false,
             historique_visible: true,
+            graphe_visible: true,
             historique: Vec::new(),
             fonctions: Vec::new(),
         }

@@ -270,17 +270,37 @@ mod tests {
             hyprdesk_helper::policy::ACTIONS_DIR,
             hyprdesk_helper::policy::file_name(hyprdesk_helper::trust::PACKAGED)
         )));
-        // Applications qui n'ont que leur dépôt et leur installeur ; les
-        // paquets de hyprdesk les prendront avec MLG-679 et MLG-683.
-        for (seul, app) in [("hyprdesk-note", "hyprnote"), ("hyprdesk-calc", "hyprcalc")] {
+        // HyprNote et HyprCalc (MLG-679, MLG-683) : au choix à l'installation,
+        // dans leur paquet hyprdesk-apps, jamais dans celui de hyprdesk.
+        let apps = tableau_bash(deps, "HYPRDESK_APPS");
+        let liens_apps = tableau_bash(deps, "HYPRDESK_APP_LINKS");
+        assert_eq!(apps, ["hyprdesk-note", "hyprdesk-calc"]);
+        assert_eq!(
+            liens_apps,
+            ["hyprnote:hyprdesk-note", "hyprcalc:hyprdesk-calc"]
+        );
+        let nfpm_apps = include_str!("../packaging/nfpm-apps.yaml.in");
+        for l in &liens_apps {
+            let (lien, seul) = l.split_once(':').unwrap();
             assert!(workspace.remove(seul), "{seul} absent du workspace");
             for f in [
-                format!("packaging/{app}/install.sh"),
-                format!("packaging/miroirs/{app}.liste"),
+                format!("packaging/{lien}/install.sh"),
+                format!("packaging/miroirs/{lien}.liste"),
             ] {
                 let chemin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&f);
                 let texte = std::fs::read_to_string(&chemin).expect(&f);
                 assert!(texte.contains(seul), "{f} : {seul}");
+            }
+            for n in [lien, seul] {
+                let dst = format!("    dst: /usr/bin/{n}\n");
+                assert!(nfpm_apps.contains(&dst), "nfpm-apps : {n}");
+                assert!(!include_str!("../packaging/nfpm.yaml.in").contains(&dst));
+            }
+            for (quoi, texte) in [
+                ("scripts/package.sh", include_str!("../scripts/package.sh")),
+                ("scripts/install.sh", include_str!("../scripts/install.sh")),
+            ] {
+                assert!(texte.contains(&format!("-p {seul}")), "{quoi} : {seul}");
             }
         }
         assert!(workspace.contains("hyprdesk-scout"), "{workspace:?}");

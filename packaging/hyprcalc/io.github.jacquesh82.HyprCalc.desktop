@@ -3,8 +3,8 @@ Type=Application
 Name=HyprCalc
 GenericName=Calculator
 GenericName[fr]=Calculatrice
-Comment=Standard, scientific and graphing calculator
-Comment[fr]=Calculatrice standard, scientifique et graphique
+Comment=Standard and scientific calculator, with graphs
+Comment[fr]=Calculatrice standard et scientifique, avec graphe
 Keywords=calculator;math;scientific;graph;plot;function;
 Keywords[fr]=calculatrice;calcul;maths;scientifique;graphe;courbe;fonction;
 Exec=hyprcalc
@@ -23,5 +23,5 @@ Exec=hyprcalc --mode scientific
 
 [Desktop Action graph]
 Name=Graph
-Name[fr]=Graphique
+Name[fr]=Graphe
 Exec=hyprcalc --mode graph

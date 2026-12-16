@@ -1,9 +1,9 @@
-//! Mode graphique : la liste des fonctions, et le repère (canvas).
+//! Le graphe du mode scientifique : le repère (canvas) et ses fonctions.
 
 use hyprdesk_calc::courbe::{self, Fenetre, Vue};
 use hyprdesk_calc::format;
 use iced::widget::canvas::{self, Canvas, Frame, Path, Stroke};
-use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use iced::widget::{Space, button, column, container, row, scrollable, text, text_input, tooltip};
 use iced::{
     Alignment, Color, Element, Event, Fill, Length, Pixels, Point, Rectangle, Renderer, Size,
     Theme, keyboard, mouse,
@@ -13,8 +13,9 @@ use super::style::Design;
 use crate::app::{App, FONCTIONS, Message, champ_fonction};
 use crate::langue::{fr, t};
 
-/// Les fonctions à côté du repère, ou au-dessus quand la fenêtre est étroite.
-pub fn vue(app: &App, large: bool) -> Element<'_, Message> {
+/// Le repère, ses fonctions dessous : la liste défile au-delà d'un tiers de
+/// la hauteur.
+pub fn vue(app: &App, hauteur: f32) -> Element<'_, Message> {
     let repere = container(
         Canvas::new(Repere {
             app,
@@ -24,20 +25,16 @@ pub fn vue(app: &App, large: bool) -> Element<'_, Message> {
         .height(Fill),
     )
     .padding(1)
+    .height(Fill)
     .style(app.design.carte());
-    if large {
-        row![fonctions(app, Length::Fixed(250.0)), repere]
-            .spacing(12)
-            .height(Fill)
-            .into()
-    } else {
-        column![container(fonctions(app, Fill)).max_height(220.0), repere]
-            .spacing(12)
-            .into()
-    }
+    column![repere, fonctions(app, (hauteur * 0.34).max(96.0))]
+        .spacing(10)
+        .width(Fill)
+        .height(Fill)
+        .into()
 }
 
-fn fonctions(app: &App, largeur: Length) -> Element<'_, Message> {
+fn fonctions(app: &App, hauteur: f32) -> Element<'_, Message> {
     let d = &app.design;
     let lignes = app.fonctions.iter().enumerate().map(|(i, f)| {
         let c = d.courbe(i);
@@ -66,31 +63,39 @@ fn fonctions(app: &App, largeur: Length) -> Element<'_, Message> {
         if let Some(e) = &f.erreur {
             col = col.push(text(e.as_str()).size(12).color(d.danger));
         }
-        container(col).padding([4, 6]).style(d.carte()).into()
+        container(col).padding([2, 6]).style(d.carte()).into()
     });
     let actions = row![
         button(text(t("Ajouter une fonction")).size(13))
-            .padding([5, 10])
+            .padding([4, 9])
             .style(d.element(false))
             .on_press_maybe((app.fonctions.len() < FONCTIONS).then_some(Message::AjouterFonction)),
-        button(text(t("Recentrer")).size(13))
-            .padding([5, 10])
-            .style(d.element(false))
-            .on_press(Message::Vue(Vue::default())),
+        tooltip(
+            button(text(t("Recentrer")).size(13))
+                .padding([4, 9])
+                .style(d.element(false))
+                .on_press(Message::Vue(Vue::default())),
+            container(
+                text(t(
+                    "Glisser pour se déplacer, molette pour zoomer (Maj : axe y seul, Ctrl : axe x seul)."
+                ))
+                .size(12),
+            )
+            .padding([6, 10])
+            .max_width(320.0)
+            .style(d.carte()),
+            tooltip::Position::Top,
+        ),
+        Space::new().width(Fill),
+        text(t("x en radians")).size(12).color(d.discret),
     ]
     .spacing(4)
-    .wrap();
+    .align_y(Alignment::Center);
     column![
-        scrollable(column(lignes).spacing(8)).height(Length::Shrink),
+        container(scrollable(column(lignes).spacing(6)).height(Length::Shrink)).max_height(hauteur),
         actions,
-        text(t(
-            "Glisser pour se déplacer, molette pour zoomer (Maj : axe y seul, Ctrl : axe x seul)."
-        ))
-        .size(12)
-        .color(d.discret),
     ]
-    .spacing(10)
-    .width(largeur)
+    .spacing(6)
     .into()
 }
 

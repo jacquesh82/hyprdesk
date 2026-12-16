@@ -161,11 +161,14 @@ pkg_owned() {
     esac
 }
 pkg_remove_cmd() {
+    local p=hyprdesk
+    # HyprNote et HyprCalc ont leur paquet (MLG-679, MLG-683).
+    pkg_owned /usr/bin/hyprdesk-note && p="hyprdesk hyprdesk-apps"
     case "$(hyprdesk_pm)" in
-        pacman) echo "sudo pacman -R hyprdesk" ;;
-        apt-get) echo "sudo apt-get remove hyprdesk" ;;
-        dnf) echo "sudo dnf remove hyprdesk" ;;
-        zypper) echo "sudo zypper remove hyprdesk" ;;
+        pacman) echo "sudo pacman -R $p" ;;
+        apt-get) echo "sudo apt-get remove $p" ;;
+        dnf) echo "sudo dnf remove $p" ;;
+        zypper) echo "sudo zypper remove $p" ;;
     esac
 }
 # rm_system <fichier> <description> : fichier système posé par install.sh,
@@ -501,6 +504,11 @@ for l in "${HYPRDESK_BIN_LINKS[@]}"; do
     fi
 done
 for b in "${HYPRDESK_BINARIES[@]}"; do rm_path "$BIN_DIR/$b"; done
+# HyprNote et HyprCalc (MLG-679, MLG-683) ; les notes restent.
+for l in "${HYPRDESK_APP_LINKS[@]}"; do
+    [[ -e "$BIN_DIR/${l#*:}" ]] || continue
+    do_ "$(t "${l%%:*} retiré" "${l%%:*} removed")" bash "packaging/${l%%:*}/uninstall.sh" --bin-dir "$BIN_DIR" || true
+done
 rm_path "$DATA/fonts/hyprdesk" "$CFG/hyprpanel/context.d/hyprdesk.md" "$CFG/hyprdesk-mimeapps.list"
 scout_id=io.github.jacquesh82.HyprFiles
 rm_path "$DATA/applications/$scout_id.desktop" "$DATA/icons/hicolor/scalable/apps/$scout_id.svg" \

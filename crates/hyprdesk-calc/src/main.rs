@@ -1,5 +1,5 @@
-//! HyprCalc (`hyprdesk-calc`) : calculatrice de hyprdesk — standard,
-//! scientifique et graphique. Avec une expression en argument, elle calcule
+//! HyprCalc (`hyprdesk-calc`) : calculatrice de hyprdesk — standard, ou
+//! scientifique avec son graphe. Avec une expression en argument, elle calcule
 //! en ligne de commande, sans fenêtre.
 
 mod app;
@@ -11,13 +11,14 @@ use app::{Demande, Mode};
 use hyprdesk_calc::{Angle, Contexte, Syntaxe, evaluer, format};
 
 const AIDE: &str = "\
-hyprdesk-calc (HyprCalc) — calculatrice : standard, scientifique, graphique
+hyprdesk-calc (HyprCalc) — calculatrice : standard, scientifique avec graphe
 
-Usage : hyprcalc [--mode standard|scientifique|graphique] [--plot <f(x)>]…
+Usage : hyprcalc [--mode standard|scientifique|graphe] [--plot <f(x)>]…
         hyprcalc [--rad] <expression>     calcule et écrit le résultat
 
-  --mode   mode ouvert au départ (sinon celui de la dernière fois)
-  --plot   trace une fonction de x (mode graphique), plusieurs fois au besoin
+  --mode   mode ouvert au départ (sinon celui de la dernière fois) ;
+           graphe : scientifique, les courbes devant
+  --plot   trace une fonction de x, plusieurs fois au besoin
   --rad    angles en radians (degrés par défaut)
 
 Exemples : hyprcalc '2*(3+4)'   hyprcalc --rad 'sin(pi/6)'   hyprcalc --plot 'x^2-1'
@@ -53,6 +54,7 @@ fn lire(args: &[String]) -> Result<Option<Ligne>, String> {
             }
             "--mode" => {
                 let v = valeur()?;
+                l.demande.graphe = Mode::graphe(&v);
                 l.demande.mode = Some(Mode::lire(&v).ok_or_else(|| format!("mode inconnu : {v}"))?);
             }
             "--plot" | "--tracer" => l.demande.fonctions.push(valeur()?),
@@ -132,7 +134,7 @@ fn main() -> std::process::ExitCode {
     .subscription(app::App::subscription)
     .exit_on_close_request(false)
     .window(iced::window::Settings {
-        size: iced::Size::new(820.0, 600.0),
+        size: iced::Size::new(960.0, 700.0),
         min_size: Some(iced::Size::new(340.0, 480.0)),
         platform_specific: iced::window::settings::PlatformSpecific {
             application_id: hyprdesk_calc::APP_ID.into(),
@@ -164,7 +166,8 @@ mod tests {
         let a = l(&["--mode", "graph", "--plot=x^2", "--plot", "sin(x)"])
             .unwrap()
             .unwrap();
-        assert_eq!(a.demande.mode, Some(Mode::Graphique));
+        assert_eq!(a.demande.mode, Some(Mode::Scientifique));
+        assert!(a.demande.graphe);
         assert_eq!(a.demande.fonctions, ["x^2", "sin(x)"]);
         assert!(a.expression.is_none());
         let e = |v: &[&str]| l(v).unwrap().unwrap().expression.unwrap();

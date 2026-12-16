@@ -1,24 +1,26 @@
 # HyprCalc
 
-A calculator for Linux, written in Rust with iced: standard, scientific and
-graphing.
+A calculator for Linux, written in Rust with iced: standard, or scientific
+with graphs.
 
-![Graph mode: three functions drawn in different colors, with the coordinates of the point under the pointer](screenshots/graph.png)
+![Scientific mode: the keys and the history on the left, three functions drawn in different colors on the right](screenshots/scientific.png)
 
 - **Write it as you think it**: `2π`, `3(1+2)`, `√9`, `5!`, `200+10%`. The
   result shows while you type, and Enter keeps it in the history.
 - **Scientific**: trigonometry in degrees or radians, hyperbolic functions,
   logarithms in any base, powers, roots, factorials, combinations.
-- **Graph**: up to six functions of `x`. Drag to move, scroll to zoom (one
+- **Graph, next to the keys**: type an expression with `x`, press Enter, and it
+  is drawn. Up to six functions. Drag to move, scroll to zoom (one
   axis at a time with Shift or Ctrl), point at a curve to read its
   coordinates. Curves are cut where the function jumps: no false vertical line
   in `tan(x)` or `1/x`.
+- **Fits any window**: keys keep a comfortable size, and the graph and the
+  history take the rest. In a small window, the Graph button swaps the keys for
+  the curves.
 - **Honest results**: `0.1 + 0.2 − 0.3` is 0, `sin(180°)` is 0, `tan(90°)` is
   an error. 12 digits are shown, and the next operation uses the full
   precision.
 - **In the terminal too**: `hyprcalc '2*(3+4)'` prints 14.
-
-![Scientific mode: function keys next to the number pad, and the history on the right](screenshots/scientific.png)
 
 ![Standard mode](screenshots/standard.png)
 
@@ -47,7 +49,7 @@ bash packaging/hyprcalc/install.sh        # ~/.local: binary, hyprcalc link, men
 
 ```sh
 hyprcalc                                # the window, in the last mode used
-hyprcalc --mode scientific              # standard, scientific, graph
+hyprcalc --mode scientific              # standard, scientific, graph (curves first)
 hyprcalc --plot 'x^2-1' --plot 'sin(x)' # draw functions
 hyprcalc '2*(3+4)'                      # print the result, no window
 hyprcalc --rad 'sin(pi/6)'              # angles in radians (degrees otherwise)
