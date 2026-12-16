@@ -504,7 +504,8 @@ est en bureau complet, ils valent aussi pour un écran voisin en mosaïque.
 
 **Barres de titre.** Style Windows 11 : titre à gauche, réduire, agrandir et
 fermer à droite. Style macOS : pastilles rouge, jaune et verte à gauche, titre
-au centre. Un double clic sur la barre maximise la fenêtre. Si une application
+au centre ; la verte met en plein écran, Super + F en sort. Un double clic sur
+la barre maximise la fenêtre. Si une application
 dessine déjà sa barre, coupez celle de hyprdesk dans **Style**
 (`hyprbars_exclude`).
 

@@ -144,6 +144,19 @@ pub fn restore() -> Result<(), String> {
     }
 }
 
+/// Valeur d'une option avant la pose du style : celle de la config de
+/// l'utilisateur. `None` : rien n'est posé, celle en vigueur est la sienne.
+pub fn replaced(key: &str) -> Option<String> {
+    of(SAVED.lock().ok()?.as_ref()?, key)
+}
+
+fn of(values: &Values, key: &str) -> Option<String> {
+    values
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v.clone())
+}
+
 /// Met la fenêtre active au premier plan. Le focus qui suit la souris ne le
 /// fait pas dans Hyprland : seul un clic fait passer une fenêtre devant.
 pub fn raise_active() {
@@ -214,6 +227,9 @@ mod tests {
     #[test]
     fn d_un_style_a_l_autre() {
         let saved: Values = OPTIONS.iter().map(|(k, d)| (*k, d.to_string())).collect();
+        // Le menu global de la barre suit la config, pas le style.
+        assert_eq!(of(&saved, "input:follow_mouse").as_deref(), Some("1"));
+        assert_eq!(of(&saved, "input:autre"), None);
         let mut p = Style::Windows.preset();
         assert_eq!(
             get(&over(&saved, &values(&p)), "general:resize_on_border"),

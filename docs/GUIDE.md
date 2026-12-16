@@ -489,7 +489,8 @@ tiled screen next to it.
 
 **Title bars.** Windows 11 style: title on the left; minimize, maximize and
 close on the right. macOS style: red, yellow and green dots on the left,
-centered title. Double-click the bar to maximize the window. If an application
+centered title; the green one goes full screen, Super + F leaves it.
+Double-click the bar to maximize the window. If an application
 already draws its own bar, turn off hyprdesk's in **Style**
 (`hyprbars_exclude`).
 

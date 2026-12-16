@@ -64,9 +64,15 @@ pub fn auto_reason(
     )
 }
 
-/// Valeur en vigueur de `input:follow_mouse` (appel à Hyprland).
+/// Valeur de `input:follow_mouse` (appel à Hyprland). Celle de la config :
+/// le style du plein bureau en pose une autre le temps d'un écran, et la
+/// barre ne change pas avec lui (MLG-631).
 pub fn follow_mouse() -> Option<i64> {
-    crate::inputs::option("input:follow_mouse").and_then(|v| v.as_i64())
+    const KEY: &str = "input:follow_mouse";
+    match crate::desktop_focus::replaced(KEY) {
+        Some(v) => v.parse().ok(),
+        None => crate::inputs::option(KEY).and_then(|v| v.as_i64()),
+    }
 }
 
 /// Inscriptions gardées au plus : au-delà, la plus ancienne part.
