@@ -18,6 +18,11 @@ pub enum Mode {
 
 impl Mode {
     pub const ALL: [Self; 4] = [Self::Icons, Self::List, Self::Columns, Self::Gallery];
+
+    /// La vue montre d'elle-même l'aperçu de l'élément choisi.
+    pub fn previews(self) -> bool {
+        matches!(self, Self::Columns | Self::Gallery)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

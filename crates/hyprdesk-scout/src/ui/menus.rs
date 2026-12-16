@@ -27,17 +27,15 @@ impl<'a> Ui<'a> {
                 list = list.push(container(self.rule()).padding([4, 6]));
                 rules += 1;
             }
-            for (label, hint, action, danger) in group {
+            for (label, hint, action, tone) in group {
                 rows += 1;
                 let label: Cow<'static, str> = match label {
                     Cow::Borrowed(label) => Cow::Borrowed(self.tr_label(label)),
                     owned => owned,
                 };
                 let mut line = row![
-                    text(label)
+                    self.menu_label(label, tone)
                         .size(size)
-                        .font(d.typography.body)
-                        .color(if danger { d.danger } else { d.ink })
                         .width(Fill)
                         .wrapping(text::Wrapping::None)
                 ]
@@ -55,7 +53,7 @@ impl<'a> Ui<'a> {
         }
         // Place du menu : sous le pointeur, ramené dans la fenêtre ; ouvert
         // vers le haut quand il déborderait en bas.
-        const WIDTH: f32 = 260.;
+        const WIDTH: f32 = 300.;
         const MARGIN: f32 = 6.;
         let window = browser.size;
         let height = rows as f32 * (size * 1.35 + 11.) + rules as f32 * 9. + 12.;
@@ -111,7 +109,8 @@ impl<'a> Ui<'a> {
         let trash = matches!(place, Place::Trash);
         let local = matches!(place, Place::Local(_));
         let paste = local && self.app.can_paste();
-        let item = |label: &'static str, hint, action| (Cow::Borrowed(label), hint, action, false);
+        let item =
+            |label: &'static str, hint, action| (Cow::Borrowed(label), hint, action, Tone::Plain);
         match menu {
             // Une coche par colonne montrée ; le nom est toujours là.
             Menu::Columns => {
@@ -124,7 +123,7 @@ impl<'a> Ui<'a> {
                             Cow::Borrowed(entry.column.label()),
                             entry.visible.then_some("✓"),
                             Action::Tab(TabAction::ToggleColumn(entry.column)),
-                            false,
+                            Tone::Plain,
                         )
                     })
                     .collect();
@@ -296,7 +295,7 @@ impl<'a> Ui<'a> {
                         "Delete permanently".into(),
                         self.keys(Command::Erase),
                         Action::File(FileAction::Purge),
-                        true,
+                        Tone::Danger,
                     ),
                 ],
             ],
@@ -329,23 +328,35 @@ impl<'a> Ui<'a> {
                     }
                 }
                 // Applications qui ouvrent tous les types choisis (MLG-564) :
-                // trois au plus (deux pour un dossier), l'application par défaut écartée pour un
-                // fichier (« Ouvrir » la lance déjà), HyprFiles écarté pour
-                // un dossier.
+                // celle par défaut d'abord, en gras, puis trois au plus (deux
+                // pour un dossier). HyprFiles, qui l'affiche déjà, n'y est pas.
                 let mimes = crate::app::selection_mimes(browser);
-                let apps = self.app.apps.for_mimes(&mimes);
-                let skip_default = !folder && !apps.is_empty();
-                for app in apps
-                    .iter()
-                    .skip(usize::from(skip_default))
+                // Un dossier s'ouvre ici, et une archive aussi avec le plugin
+                // Compression : rien en gras.
+                let here = slot.entries.iter().any(|entry| {
+                    slot.selected.contains(&entry.path)
+                        && (entry.is_dir()
+                            || self.app.settings.plugins.archive
+                                && crate::archive::is_archive(&entry.path))
+                });
+                let default = self.app.apps.default_for(&mimes).filter(|_| !here);
+                for app in self
+                    .app
+                    .apps
+                    .for_mimes(&mimes)
+                    .into_iter()
                     .filter(|app| app.id != crate::desktop::APP_ID)
-                    .take(if folder { 2 } else { 3 })
+                    .take(if folder { 2 } else { 4 })
                 {
                     open.push((
                         Cow::Owned(format!("{} {}", self.tr_label("Open with"), app.name)),
                         None,
                         Action::File(FileAction::OpenWith(app.id.clone())),
-                        false,
+                        if default.is_some_and(|d| d.id == app.id) {
+                            Tone::Default
+                        } else {
+                            Tone::Plain
+                        },
                     ));
                 }
                 if !trash {
@@ -464,7 +475,7 @@ impl<'a> Ui<'a> {
                         "Move to Trash".into(),
                         self.keys(Command::Trash),
                         Action::File(FileAction::Trash),
-                        true,
+                        Tone::Danger,
                     )],
                     vec![item(
                         "Get Info",
@@ -534,7 +545,7 @@ impl<'a> Ui<'a> {
                         "Empty Trash".into(),
                         self.keys(Command::EmptyTrash),
                         Action::File(FileAction::EmptyTrash),
-                        true,
+                        Tone::Danger,
                     ));
                 }
                 if matches!(place, Place::Search { .. }) {

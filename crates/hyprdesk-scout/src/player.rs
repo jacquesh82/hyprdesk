@@ -5,8 +5,9 @@
 //! sa demande est dans les abonnements de HyprFiles et il est tué quand elle
 //! en sort (autre fichier, aperçu fermé).
 
+use crate::bands::Bands;
 use hyprdesk_preview::media_player as mp;
-use iced::{widget::image::Handle, window};
+use iced::window;
 use std::{
     hash::{Hash, Hasher},
     path::PathBuf,
@@ -40,7 +41,7 @@ impl Hash for Request {
 pub enum Event {
     /// Il tourne : ses commandes passent par là.
     Commands(tokio::sync::mpsc::UnboundedSender<mp::Commande>),
-    Frame(Handle),
+    Frame(Bands),
     State(mp::État),
     /// Il s'est arrêté ; la raison s'il n'a pas pu démarrer.
     Stopped(Option<String>),
@@ -52,7 +53,7 @@ pub struct Player {
     pub request: Request,
     pub commands: Option<tokio::sync::mpsc::UnboundedSender<mp::Commande>>,
     pub state: Option<mp::État>,
-    pub frame: Option<Handle>,
+    pub frame: Option<Bands>,
     pub stopped: bool,
     pub failure: Option<String>,
 }
@@ -81,7 +82,7 @@ impl Player {
     pub fn apply(&mut self, event: Event) {
         match event {
             Event::Commands(tx) => self.commands = Some(tx),
-            Event::Frame(handle) => self.frame = Some(handle),
+            Event::Frame(frame) => self.frame = Some(frame),
             Event::State(state) => self.state = Some(state),
             Event::Stopped(reason) => {
                 self.stopped = true;
@@ -208,7 +209,7 @@ pub fn stream(request: &Request) -> impl iced::futures::Stream<Item = Update> + 
                         largeur,
                         hauteur,
                         rgba,
-                    }) => Event::Frame(Handle::from_rgba(largeur, hauteur, rgba)),
+                    }) => Event::Frame(Bands::from_rgba(largeur, hauteur, rgba)),
                     Ok(mp::Message::État(state)) => Event::State(state),
                     Err(_) => {
                         let _ = child.wait().await;
