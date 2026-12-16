@@ -848,6 +848,10 @@ pub enum TagAction {
 #[derive(Debug, Clone)]
 pub enum PrefAction {
     Appearance(crate::config::Appearance),
+    /// Profil de comportement (MLG-647).
+    Behavior(crate::behavior::Profile),
+    /// Rend les préréglages du profil en vigueur.
+    BehaviorReset,
     DefaultMode(Mode),
     Keymap(crate::keymap::Keymap),
     IconSize(f32),

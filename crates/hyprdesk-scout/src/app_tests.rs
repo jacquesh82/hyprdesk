@@ -6,7 +6,7 @@ use crate::{
     app::{App, Message},
     browser::{
         Action, Browser, Dialog, Drag, Menu, NavAction, Pane, PanelAction, PeekAction, PickAction,
-        Tab, TabAction, TextCommand,
+        PrefAction, Tab, TabAction, TextCommand,
     },
     cli::Request,
     config::Roots,
@@ -925,4 +925,68 @@ fn closing_the_properties_releases_the_preview() {
     bench.act(Action::Panel(PanelAction::Dismiss));
     assert!(bench.browser().dialog.is_none());
     assert!(!bench.has_preview());
+}
+
+/// MLG-647 : changer de profil change la vue sous les Réglages restés
+/// ouverts, les raccourcis et la disposition ; revenir rend les retouches.
+#[test]
+fn a_behavior_profile_changes_view_shortcuts_and_layout_at_once() {
+    use crate::{behavior::Profile, keymap::Keymap};
+    let mut bench = Bench::new();
+    bench.app.settings = crate::config::Settings::default();
+    bench.act(Action::Pref(PrefAction::Keymap(Keymap::Nautilus)));
+    bench.act(Action::Tab(TabAction::Mode(Mode::Icons)));
+    bench.act(Action::Panel(PanelAction::Settings));
+
+    bench.act(Action::Pref(PrefAction::Behavior(Profile::Windows)));
+    assert!(matches!(bench.browser().dialog, Some(Dialog::Settings)));
+    assert_eq!(bench.browser().tab().mode, Mode::List);
+    assert_eq!(bench.app.settings.keymap, Keymap::Explorer);
+    assert_eq!(bench.app.settings.layout, Profile::Windows.preset().layout);
+
+    bench.act(Action::Pref(PrefAction::Behavior(Profile::Hyprdesk)));
+    assert_eq!(bench.browser().tab().mode, Mode::Icons);
+    assert_eq!(bench.app.settings.keymap, Keymap::Nautilus);
+    bench.act(Action::Pref(PrefAction::BehaviorReset));
+    assert_eq!(bench.app.settings.keymap, Keymap::Hyprfiles);
+}
+
+/// Avec le jeu du Finder, Entrée renomme ; dans un dialogue Ouvrir, elle
+/// valide quand même (MLG-647).
+#[test]
+fn enter_renames_like_the_finder_but_never_in_a_file_dialog() {
+    use crate::{behavior::Profile, chooser::Chooser};
+    let mut bench = Bench::new();
+    bench.app.settings = crate::config::Settings::default();
+    bench.act(Action::Pref(PrefAction::Behavior(Profile::Macos)));
+    bench.click("b.txt");
+    let enter = |bench: &mut Bench| {
+        let _ = bench.app.update(Message::Key {
+            window: bench.id,
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+            modifiers: Modifiers::empty(),
+            captured: false,
+        });
+    };
+    enter(&mut bench);
+    assert!(matches!(
+        bench.browser().dialog,
+        Some(Dialog::Text {
+            command: TextCommand::Rename,
+            ..
+        })
+    ));
+    bench.act(Action::Panel(PanelAction::Dismiss));
+
+    let chooser = Chooser::new(hyprdesk_files::chooser::Ask::default(), None);
+    let id = bench.id;
+    bench.app.browsers.get_mut(&id).unwrap().chooser = Some(Box::new(chooser));
+    enter(&mut bench);
+    assert!(
+        !bench
+            .app
+            .browsers
+            .get(&id)
+            .is_some_and(|b| matches!(b.dialog, Some(Dialog::Text { .. })))
+    );
 }

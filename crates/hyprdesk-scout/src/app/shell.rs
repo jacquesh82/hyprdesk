@@ -71,8 +71,10 @@ impl App {
                 }
             }
             ShellAction::ArrangeReset => {
-                if self.settings.layout != crate::layout::Layout::default() {
-                    self.settings.layout = crate::layout::Layout::default();
+                // Celle du profil de comportement (MLG-647).
+                let origin = self.settings.behavior.preset().layout;
+                if self.settings.layout != origin {
+                    self.settings.layout = origin;
                     return self.save_settings(id);
                 }
             }

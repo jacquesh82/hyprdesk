@@ -3399,7 +3399,15 @@ impl App {
                 return Task::none();
             }
             // Raccourcis du jeu choisi (MLG-559), puis le déplacement.
-            if let Some(command) = app.settings.keymap.resolve(&key, modifiers) {
+            // Dans un dialogue Ouvrir ou Enregistrer, Entrée valide toujours,
+            // même quand le jeu en fait « Renommer » (Finder, MLG-647).
+            let validate = browser.chooser.is_some()
+                && key == Key::Named(Named::Enter)
+                && modifiers.is_empty();
+            if let Some(command) = validate
+                .then_some(Command::Open)
+                .or_else(|| app.settings.keymap.resolve(&key, modifiers))
+            {
                 browser.field_ctrl =
                     modifiers.control() && matches!(command, Command::EditPath | Command::Search);
                 let action = app.command_action(browser, command);

@@ -502,6 +502,16 @@ impl Lang {
             "Sections" => "Sections",
             "hidden" => "masqué",
             "Default view" => "Vue par défaut",
+            "Behavior" => "Comportement",
+            "Restore this profile" => "Rétablir ce profil",
+            "With your changes" => "Avec vos retouches",
+            "Keys" => "Touches",
+            "View" => "Vue",
+            "at the top" => "en haut",
+            "at the bottom" => "en bas",
+            "The view, shortcuts and layout below belong to the chosen profile; each profile keeps its own." => {
+                "La vue, les raccourcis et la disposition ci-dessous sont ceux du profil choisi ; chaque profil garde les siens."
+            }
             "Keyboard shortcuts" => "Raccourcis clavier",
             "Explorer" => "Explorateur",
             "Fit" => "Ajuster",
