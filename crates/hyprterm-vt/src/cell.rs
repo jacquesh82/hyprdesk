@@ -399,6 +399,33 @@ impl Cell {
         self.set_flag(NATURAL_WIDTH, v);
     }
 
+    /// Redevient une cellule ordinaire : aucun réglage de caractère
+    /// multicell ne traîne, le texte et le style restent.
+    pub(crate) fn clear_multicell(&mut self) {
+        self.set_flag(IS_MULTICELL | NATURAL_WIDTH, false);
+        self.width = 0;
+        self.scale = 0;
+        self.subscale_n = 0;
+        self.subscale_d = 0;
+        self.valign = 0;
+        self.halign = 0;
+        self.x = 0;
+        self.y = 0;
+    }
+
+    /// Cellule d'un caractère dont la taille vient d'un OSC 66 : il
+    /// s'affiche par bloc ([`crate::multicell::TextBlock`]), pas avec le
+    /// texte de sa ligne.
+    pub fn is_sized_text(&self) -> bool {
+        self.is_multicell()
+            && (self.scale > 1
+                || self.subscale_n > 0
+                || self.subscale_d > 0
+                || self.valign > 0
+                || self.halign > 0
+                || !self.natural_width())
+    }
+
     fn set_flag(&mut self, bit: u8, v: bool) {
         if v {
             self.flags |= bit;

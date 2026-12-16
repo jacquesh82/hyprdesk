@@ -59,6 +59,7 @@ pub mod screentime;
 pub mod share;
 pub mod sound;
 pub mod storage;
+pub mod terminal;
 pub mod theme;
 pub mod theme_icons;
 pub mod users;
@@ -117,6 +118,7 @@ pub const BUILTIN: &[PluginInfo] = &[
     icons::INFO,
     widgets::INFO,
     apps::INFO,
+    terminal::INFO,
     windows::INFO,
     workspaces::INFO,
     layouts::INFO,
@@ -218,7 +220,7 @@ pub const GROUPS: &[Group] = &[
     // les applications par défaut.
     Group {
         label: "Bureau et Dock",
-        ids: &["desktop", "dock", "icons", "widgets", "apps"],
+        ids: &["desktop", "dock", "icons", "widgets", "apps", "terminal"],
     },
     // macOS range le tuilage dans Bureau et Dock ; le tuilage de Hyprland
     // mérite son groupe.
@@ -826,6 +828,7 @@ pub fn find(id: &str) -> Option<&'static PluginInfo> {
         "economiseur" | "saver" => "screensaver",
         "compte" | "utilisateur" | "utilisateurs" => "users",
         "goa" | "internet" => "accounts",
+        "hyprterm" | "console" | "shell" => "terminal",
         "imprimante" | "cups" => "printers",
         "disque" | "stockage" => "storage",
         "langue" | "region" | "locale" => "language",
@@ -849,6 +852,7 @@ pub enum PluginMsg {
     Plugins(plugins::Msg),
     Share(share::Msg),
     Remote(remote::Msg),
+    Terminal(terminal::Msg),
     Lock(lock::Msg),
     Screensaver(screensaver::Msg),
     Wallpaper(wallpaper::Msg),
@@ -902,6 +906,7 @@ pub(in crate::ui) fn update(app: &mut App, m: PluginMsg) -> Task<Msg> {
         PluginMsg::Plugins(m) => app.plugins_update(m),
         PluginMsg::Share(m) => app.share_update(m),
         PluginMsg::Remote(m) => app.remote_update(m),
+        PluginMsg::Terminal(m) => app.terminal_update(m),
         PluginMsg::Lock(m) => app.lock_update(m),
         PluginMsg::Screensaver(m) => app.screensaver_update(m),
         PluginMsg::Wallpaper(m) => app.wallpaper_update(m),
@@ -1016,6 +1021,7 @@ fn page<'a>(app: &'a App, p: &'a Panel, id: &str) -> Element<'a, Msg> {
         "about" => app.about_page(),
         "share" => app.share_page(),
         "remote" => app.remote_page(),
+        "terminal" => app.terminal_page(),
         "lock" => app.lock_page(),
         "wallpaper" => app.tab_wallpaper(p),
         "widgets" => app.tab_widgets(p),
@@ -1105,6 +1111,7 @@ pub(in crate::ui) fn on_show(app: &mut App, id: &str) -> Task<Msg> {
         "accounts" => accounts::load(),
         "printers" => printers::load(),
         "remote" => remote::load(),
+        "terminal" => terminal::load(),
         "input" => input::load(),
         "autostart" => autostart::load(app.config_path.clone()),
         "hyprconfig" => Task::batch([hyprconfig::load(app), hyprconfig::load_hyprpm(app)]),

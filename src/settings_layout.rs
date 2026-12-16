@@ -100,7 +100,7 @@ pub struct Categorie {
     pub ids: &'static [&'static str],
 }
 
-/// Les 50 paquets intégrés en neuf catégories (canevas de MLG-616).
+/// Les paquets intégrés en neuf catégories (canevas de MLG-616).
 pub const CATEGORIES: &[Categorie] = &[
     Categorie {
         id: "reseau",
@@ -177,6 +177,7 @@ pub const CATEGORIES: &[Categorie] = &[
             "backup",
             "history",
             "apps",
+            "terminal",
         ],
     },
     Categorie {

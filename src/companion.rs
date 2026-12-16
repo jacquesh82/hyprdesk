@@ -36,6 +36,10 @@ pub const IDLE_VIDEO: &str = "hyprdesk-idle-video";
 /// les Réglages sur un paquet facultatif qui manque.
 pub const STORE: &str = "hyprdesk-store";
 
+/// HyprTerm (`crates/hyprdesk-term`) : le terminal, réglé par Réglages →
+/// Terminal et par LYRA avec `hyprdesk-term config`.
+pub const TERM: &str = "hyprdesk-term";
+
 /// Commande shell lançant l'application dédiée `name` avec `args`, si elle
 /// est installée (à côté de hyprdesk ou dans le PATH).
 fn app_command(name: &str, args: &[&str]) -> Option<String> {
@@ -60,6 +64,12 @@ pub fn perfmon_command(args: &[&str]) -> Option<String> {
 /// est installé. HyprStore n'installe rien sans un clic de l'utilisateur.
 pub fn store_command(args: &[&str]) -> Option<String> {
     app_command(STORE, args)
+}
+
+/// Commande shell ouvrant HyprTerm avec `args` (`--preferences`), s'il est
+/// installé.
+pub fn term_command(args: &[&str]) -> Option<String> {
+    app_command(TERM, args)
 }
 
 /// HyprPerf installé (vérifié une fois : sert au rendu du Panorama).

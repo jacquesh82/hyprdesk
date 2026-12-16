@@ -9,8 +9,10 @@
 //! Le texte passe par le rendu de texte d'iced, par suites de cellules de
 //! même style ; un caractère large est dessiné seul, à sa cellule.
 
+mod images;
 mod keys;
 mod pointer;
+pub mod search;
 
 use hyprterm_vt::cell::{Cell, CellStyle};
 use hyprterm_vt::colors::Dynamic;
@@ -84,6 +86,8 @@ type KeyHook<'a, Message> = Box<
 pub struct Context {
     /// Position du clic dans la fenêtre.
     pub position: Point,
+    /// Cellule cliquée.
+    pub cell: hyprterm_vt::selection::Point,
     /// Lien sous le clic (OSC 8 ou adresse reconnue).
     pub link: Option<String>,
     /// Chemins possibles sous le clic, du plus long recollé au plus court
@@ -110,9 +114,21 @@ pub struct TerminalView<'a, Message> {
     on_open: Option<Callback<'a, String, Message>>,
     on_word: Option<Callback<'a, String, Message>>,
     on_path: Option<Callback<'a, Vec<String>, Message>>,
+    on_hint: Option<HintHook<'a, Message>>,
+    on_select: Option<Callback<'a, Option<String>, Message>>,
+    on_animate: Option<Box<dyn Fn() -> Message + 'a>>,
     /// Texte fantôme à montrer après le curseur.
     ghost: Option<&'a str>,
+    /// Résultats de recherche, celui choisi, et sa couleur.
+    matches: &'a [search::Match],
+    current: Option<usize>,
+    highlight: Color,
+    /// Forme du curseur quand le programme n'en demande pas.
+    cursor_shape: CursorShape,
 }
+
+/// Motif d'un plugin sous la cellule cliquée : le message, s'il y en a un.
+type HintHook<'a, Message> = Box<dyn Fn(hyprterm_vt::selection::Point) -> Option<Message> + 'a>;
 
 impl<'a, Message> TerminalView<'a, Message> {
     pub fn new(screen: &'a Screen) -> Self {
@@ -130,7 +146,14 @@ impl<'a, Message> TerminalView<'a, Message> {
             on_open: None,
             on_word: None,
             on_path: None,
+            on_hint: None,
+            on_select: None,
+            on_animate: None,
             ghost: None,
+            matches: &[],
+            current: None,
+            highlight: Color::from_rgb8(0xff, 0xc1, 0x45),
+            cursor_shape: CursorShape::Block,
         }
     }
 
@@ -215,6 +238,48 @@ impl<'a, Message> TerminalView<'a, Message> {
         self
     }
 
+    /// Ctrl + clic : un motif des plugins est-il sous la cellule ? Vu après
+    /// les liens, avant les chemins et les mots.
+    pub fn on_hint(
+        mut self,
+        f: impl Fn(hyprterm_vt::selection::Point) -> Option<Message> + 'a,
+    ) -> Self {
+        self.on_hint = Some(Box::new(f));
+        self
+    }
+
+    /// La sélection à la souris est finie : son texte (`None` : défaite).
+    pub fn on_select(mut self, f: impl Fn(Option<String>) -> Message + 'a) -> Self {
+        self.on_select = Some(Box::new(f));
+        self
+    }
+
+    /// Résultats de recherche à surligner, dans l'ordre de l'écran.
+    pub fn matches(
+        mut self,
+        matches: &'a [search::Match],
+        current: Option<usize>,
+        color: Color,
+    ) -> Self {
+        self.matches = matches;
+        self.current = current;
+        self.highlight = color;
+        self
+    }
+
+    /// Forme du curseur tant que le programme n'en choisit pas.
+    pub fn cursor_shape(mut self, shape: CursorShape) -> Self {
+        self.cursor_shape = shape;
+        self
+    }
+
+    /// Une image animée visible doit passer à la suivante : l'application
+    /// appelle `Screen::tick_animations`.
+    pub fn on_animate(mut self, f: impl Fn() -> Message + 'a) -> Self {
+        self.on_animate = Some(Box::new(f));
+        self
+    }
+
     /// Défilement de la vue dans l'historique (lignes, positif vers le haut).
     pub fn on_scroll(mut self, f: impl Fn(i32) -> Message + 'a) -> Self {
         self.on_scroll = Some(Box::new(f));
@@ -226,8 +291,8 @@ impl<'a, Message> TerminalView<'a, Message> {
 struct State {
     /// Terminal à qui cet état appartient (`TerminalView::id`).
     owner: u64,
-    metrics: Option<(u32, Metrics)>,
-    reported: Option<(u16, u16)>,
+    metrics: Option<((Font, u32, u32), Metrics)>,
+    reported: Option<((u16, u16), Metrics)>,
     wheel: f32,
     /// Sélection en cours ou finie.
     selection: Option<hyprterm_vt::selection::Selection>,
@@ -239,6 +304,8 @@ struct State {
     /// Dernière cellule rapportée au programme (pas de doublon).
     last_cell: Option<(u32, u32)>,
     modifiers: keyboard::Modifiers,
+    /// Textures des images montrées (remplies au dessin).
+    textures: std::cell::RefCell<images::Textures>,
 }
 
 /// Mesure d'une cellule pour une police et une taille.
@@ -308,8 +375,12 @@ fn cell_colors(screen: &Screen, st: &CellStyle) -> (Color, Option<Color>) {
 
 impl<'a, Message> TerminalView<'a, Message> {
     fn metrics(&self, state: &mut State) -> Metrics {
-        let key =
-            (self.appearance.size * 100.0) as u32 ^ (self.appearance.line_height * 1000.0) as u32;
+        let a = &self.appearance;
+        let key = (
+            a.font,
+            (a.size * 100.0) as u32,
+            (a.line_height * 1000.0) as u32,
+        );
         match state.metrics {
             Some((k, m)) if k == key => m,
             _ => {
@@ -395,8 +466,8 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
         let state = tree.state.downcast_mut::<State>();
         let m = self.metrics(state);
         let size = self.grid_size(layout.bounds(), m);
-        if state.reported != Some(size) {
-            state.reported = Some(size);
+        if state.reported != Some((size, m)) {
+            state.reported = Some((size, m));
             if let Some(f) = &self.on_resize {
                 shell.publish(f(GridSize {
                     columns: size.0,
@@ -413,6 +484,16 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
         }
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(mods)) = event {
             state.modifiers = *mods;
+        }
+        if let Event::Window(iced::window::Event::RedrawRequested(now)) = event
+            && let Some(f) = &self.on_animate
+            && let Some(due) = self.screen.next_animation_deadline()
+        {
+            if due <= *now {
+                shell.publish(f());
+            } else {
+                shell.request_redraw_at(due);
+            }
         }
         if let Event::Mouse(e) = event
             && self.handle_mouse(state, e, cursor, layout.bounds(), m, clipboard, shell)
@@ -597,6 +678,26 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
             default_bg,
         );
 
+        // Images : sous les fonds, sous le texte, par-dessus.
+        let shown = s.image_placements(s.scrolled_by);
+        let mut textures = state.textures.borrow_mut();
+        textures.keep(&shown);
+        let images =
+            |textures: &mut images::Textures, renderer: &mut iced::Renderer, from: i32, to: i32| {
+                let l = shown.iter().filter(|p| (from..=to).contains(&p.z));
+                self.draw_images(textures, renderer, origin, bounds, l);
+            };
+        const BEHIND: i32 = i32::MIN / 2;
+        // Dans une couche d'iced, une image est toujours par-dessus les
+        // fonds : celles qui passent dessous ont leur couche.
+        let behind = shown.iter().any(|p| p.z < BEHIND);
+        if behind {
+            images(&mut textures, renderer, i32::MIN, BEHIND - 1);
+            renderer.start_layer(bounds);
+        }
+        images(&mut textures, renderer, BEHIND, -1);
+
+        let blocks = s.text_blocks(s.scrolled_by);
         let styles = &s.store.styles;
         let mut lc = Vec::new();
         let mut run = String::new();
@@ -655,11 +756,43 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
                     sel_bg,
                 );
             }
+            // Résultats de recherche : un voile, plus franc sur celui choisi.
+            let abs = s.absolute_line_of_visible(y);
+            let from = self.matches.partition_point(|m| m.end.y < abs);
+            for (i, found) in self.matches.iter().enumerate().skip(from) {
+                let Some((a, b)) = found.columns_in(abs, s.columns()) else {
+                    break;
+                };
+                let chosen = self.current == Some(i);
+                let r = Rectangle::new(
+                    Point::new(origin.x + a as f32 * cw, top),
+                    Size::new(b.saturating_sub(a) as f32 * cw, ch),
+                );
+                renderer.fill_quad(
+                    Quad {
+                        bounds: r,
+                        border: iced::Border {
+                            color: if chosen {
+                                self.highlight
+                            } else {
+                                Color::TRANSPARENT
+                            },
+                            width: if chosen { 1.0 } else { 0.0 },
+                            radius: 2.0.into(),
+                        },
+                        ..Quad::default()
+                    },
+                    Color {
+                        a: if chosen { 0.55 } else { 0.25 },
+                        ..self.highlight
+                    },
+                );
+            }
             // Texte, par suites de même style.
             let mut x = 0;
             while x < cells.len() {
                 let c = &cells[x];
-                if !c.is_char_start() {
+                if !c.is_char_start() || c.is_sized_text() {
                     x += 1;
                     continue;
                 }
@@ -705,7 +838,11 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
                         break;
                     }
                     let n = &cells[x];
-                    if n.is_multicell() || n.style != c.style || in_sel(x) != selected {
+                    if n.is_multicell()
+                        || n.is_sized_text()
+                        || n.style != c.style
+                        || in_sel(x) != selected
+                    {
                         break;
                     }
                 }
@@ -764,8 +901,30 @@ impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for TerminalView<
                 }
             }
         }
-        self.draw_cursor(renderer, origin, m);
-        self.draw_ghost(renderer, origin, m);
+        if !blocks.is_empty() {
+            let selected = |y: usize, x: usize| {
+                selection
+                    .and_then(|sel| sel.columns_in(s, s.absolute_line_of_visible(y)))
+                    .is_some_and(|(a, b)| x >= a && x < b)
+            };
+            self.draw_blocks(renderer, origin, m, &blocks, selected, sel_fg);
+        }
+        if behind {
+            renderer.end_layer();
+        }
+        if !shown.is_empty() {
+            renderer.with_layer(bounds, |r| {
+                images(&mut textures, r, 0, i32::MAX);
+            });
+            // Le curseur reste visible sur une image.
+            renderer.with_layer(bounds, |r| {
+                self.draw_cursor(r, origin, m);
+                self.draw_ghost(r, origin, m);
+            });
+        } else {
+            self.draw_cursor(renderer, origin, m);
+            self.draw_ghost(renderer, origin, m);
+        }
     }
 }
 
@@ -806,7 +965,10 @@ impl<'a, Message> TerminalView<'a, Message> {
         let (fg, bg) = (rgb(s.colors.foreground()), rgb(s.colors.background()));
         let block = self.focused
             && self.active
-            && matches!(s.cursor.shape, CursorShape::Default | CursorShape::Block);
+            && match s.cursor.shape {
+                CursorShape::Default => self.cursor_shape == CursorShape::Block,
+                shape => shape == CursorShape::Block,
+            };
         let mut draw = |content: String, at: usize, cells: usize, color: Color| {
             let pos = Point::new(origin.x + at as f32 * cw, origin.y + y as f32 * ch);
             let width = cells as f32 * cw;
@@ -860,7 +1022,26 @@ impl<'a, Message> TerminalView<'a, Message> {
         } else {
             1.0
         };
-        let pos = Point::new(origin.x + x as f32 * cw, origin.y + y as f32 * ch);
+        // Sur du texte agrandi, le curseur en fait le tour.
+        let block = if cell.is_sized_text() {
+            s.text_block_at(0, y, x)
+        } else {
+            None
+        };
+        let (x, y, cw, ch, width) = match &block {
+            Some(b) => (
+                b.columns.start,
+                b.rows.start,
+                cw,
+                ch * b.rows.len() as f32,
+                b.columns.len() as f32,
+            ),
+            None => (x, y, cw, ch, width),
+        };
+        let pos = Point::new(
+            origin.x + x as f32 * cw,
+            origin.y + y as f32 * m.cell_height,
+        );
         let color = s
             .colors
             .dynamic(Dynamic::Cursor)
@@ -876,10 +1057,10 @@ impl<'a, Message> TerminalView<'a, Message> {
             )
         };
         let shape = match s.cursor.shape {
-            CursorShape::Default => CursorShape::Block,
+            CursorShape::Default => self.cursor_shape,
             other => other,
         };
-        let thick = (ch / 12.0).round().max(1.0);
+        let thick = (m.cell_height / 12.0).round().max(1.0);
         match (shape, self.focused && self.active) {
             (CursorShape::Beam, _) => {
                 quad(renderer, Rectangle::new(pos, Size::new(thick.max(2.0), ch)))
@@ -891,7 +1072,7 @@ impl<'a, Message> TerminalView<'a, Message> {
                     Size::new(width * cw, thick),
                 ),
             ),
-            (CursorShape::Block, true) => {
+            (CursorShape::Block, true) if block.is_none() => {
                 quad(renderer, Rectangle::new(pos, Size::new(width * cw, ch)));
                 let mut lc = Vec::new();
                 cell_text(&cell, &s.store.text, &mut lc);

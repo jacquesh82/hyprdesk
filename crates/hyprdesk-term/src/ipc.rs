@@ -10,6 +10,7 @@
 
 use crate::cli::Args;
 use crate::request::Request;
+use crate::secrets::Secret;
 use iced::futures::{SinkExt, Stream};
 use iced::stream;
 use rustix::fs::{CWD, FlockOperation, Mode, OFlags};
@@ -29,6 +30,10 @@ const VERSION: u16 = 1;
 /// Taille maximale d'une demande (l'environnement y passe).
 const LIMIT: usize = 1 << 20;
 const WAIT: Duration = Duration::from_secs(3);
+/// Attente de la réponse à une commande à distance.
+const ANSWER: Duration = Duration::from_secs(130);
+/// Texte d'un écran et de son historique compris.
+const ANSWER_LIMIT: usize = 64 << 20;
 
 #[derive(Serialize, Deserialize)]
 struct Frame {
@@ -39,6 +44,58 @@ struct Frame {
     hold: bool,
     tab: bool,
     env: Vec<(Vec<u8>, Vec<u8>)>,
+    #[serde(default)]
+    profile: Option<String>,
+    #[serde(default)]
+    preferences: bool,
+}
+
+/// Commande à distance (`hyprterm @ …`).
+#[derive(Serialize, Deserialize)]
+struct RemoteFrame {
+    remote: Vec<String>,
+    #[serde(default)]
+    password: String,
+}
+
+/// Réponse à une commande à distance.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Answer {
+    #[serde(default)]
+    pub ok: Option<serde_json::Value>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// Ce qui arrive par le socket.
+#[derive(Debug, Clone)]
+pub enum Incoming {
+    Open(Box<Request>),
+    Remote {
+        args: Vec<String>,
+        password: Secret,
+        reply: Answering,
+    },
+}
+
+/// Où répondre à une commande à distance ; une seule réponse part.
+#[derive(Debug, Clone)]
+pub struct Answering(tokio::sync::mpsc::Sender<Answer>);
+
+impl Answering {
+    pub fn send(&self, r: Result<serde_json::Value, String>) {
+        let a = match r {
+            Ok(v) => Answer {
+                ok: Some(v),
+                error: None,
+            },
+            Err(e) => Answer {
+                ok: None,
+                error: Some(e),
+            },
+        };
+        let _ = self.0.try_send(a);
+    }
 }
 
 impl Frame {
@@ -53,6 +110,8 @@ impl Frame {
             hold: r.args.hold,
             tab: r.args.tab,
             env: r.env.iter().map(|(k, v)| (bytes(k), bytes(v))).collect(),
+            profile: r.args.profile.clone(),
+            preferences: r.args.preferences,
         }
     }
 
@@ -92,6 +151,8 @@ impl Frame {
                 hold: self.hold,
                 tab: self.tab,
                 standalone: false,
+                profile: self.profile,
+                preferences: self.preferences,
             },
             cwd,
             env,
@@ -212,10 +273,7 @@ fn forward(socket: &Path, request: &Request) -> io::Result<()> {
             }
         }
     };
-    c.set_read_timeout(Some(WAIT))?;
-    c.set_write_timeout(Some(WAIT))?;
-    c.write_all(&(data.len() as u32).to_be_bytes())?;
-    c.write_all(&data)?;
+    send(&mut c, &data)?;
     let mut status = [0];
     c.read_exact(&mut status)?;
     if status[0] == 1 {
@@ -225,8 +283,41 @@ fn forward(socket: &Path, request: &Request) -> io::Result<()> {
     }
 }
 
+fn send(c: &mut UnixStream, data: &[u8]) -> io::Result<()> {
+    c.set_read_timeout(Some(WAIT))?;
+    c.set_write_timeout(Some(WAIT))?;
+    c.write_all(&(data.len() as u32).to_be_bytes())?;
+    c.write_all(data)
+}
+
+/// Passe une commande à distance au HyprTerm qui tourne.
+pub fn remote(args: Vec<String>, password: String) -> io::Result<Answer> {
+    let none = || io::Error::other(hyprdesk_i18n::tr("aucun HyprTerm ne tourne"));
+    let mut c =
+        UnixStream::connect(folder().ok_or_else(none)?.join("control.sock")).map_err(|_| none())?;
+    let data = serde_json::to_vec(&RemoteFrame {
+        remote: args,
+        password,
+    })?;
+    if data.len() > LIMIT {
+        return Err(io::Error::other("demande trop grande"));
+    }
+    send(&mut c, &data)?;
+    // Un trousseau verrouillé demande son mot de passe : il faut le temps.
+    c.set_read_timeout(Some(ANSWER))?;
+    let mut size = [0; 4];
+    c.read_exact(&mut size)?;
+    let size = u32::from_be_bytes(size) as usize;
+    if size > ANSWER_LIMIT {
+        return Err(io::Error::other("réponse trop grande"));
+    }
+    let mut data = vec![0; size];
+    c.read_exact(&mut data)?;
+    Ok(serde_json::from_slice(&data)?)
+}
+
 /// Demandes reçues par le serveur.
-pub fn subscription(server: &Arc<Server>) -> impl Stream<Item = Request> + use<> {
+pub fn subscription(server: &Arc<Server>) -> impl Stream<Item = Incoming> + use<> {
     let server = server.clone();
     stream::channel(12, async move |mut out| {
         let Ok(listener) = server
@@ -246,11 +337,25 @@ pub fn subscription(server: &Arc<Server>) -> impl Stream<Item = Request> + use<>
                 .ok()
                 .flatten();
             let status = match request {
-                Some(r) => {
-                    if out.send(r).await.is_err() {
+                Some(Received::Open(r)) => {
+                    if out.send(Incoming::Open(r)).await.is_err() {
                         return;
                     }
                     1
+                }
+                Some(Received::Remote(f)) => {
+                    let (tx, rx) = tokio::sync::mpsc::channel(1);
+                    let m = Incoming::Remote {
+                        args: f.remote,
+                        password: Secret::new(f.password),
+                        reply: Answering(tx),
+                    };
+                    if out.send(m).await.is_err() {
+                        return;
+                    }
+                    // La réponse attend à part : d'autres demandes passent.
+                    tokio::spawn(answer(c, rx));
+                    continue;
                 }
                 None => 0,
             };
@@ -259,14 +364,36 @@ pub fn subscription(server: &Arc<Server>) -> impl Stream<Item = Request> + use<>
     })
 }
 
-async fn receive(c: &mut tokio::net::UnixStream) -> Option<Request> {
+enum Received {
+    Open(Box<Request>),
+    Remote(RemoteFrame),
+}
+
+async fn answer(
+    mut c: tokio::net::UnixStream,
+    mut rx: tokio::sync::mpsc::Receiver<Answer>,
+) -> Option<()> {
+    let a = tokio::time::timeout(ANSWER, rx.recv()).await.ok()??;
+    let data = serde_json::to_vec(&a).ok()?;
+    let sent = async {
+        c.write_all(&(data.len() as u32).to_be_bytes()).await?;
+        c.write_all(&data).await
+    };
+    tokio::time::timeout(WAIT, sent).await.ok()?.ok()
+}
+
+async fn receive(c: &mut tokio::net::UnixStream) -> Option<Received> {
     let size = c.read_u32().await.ok()? as usize;
     if size == 0 || size > LIMIT {
         return None;
     }
     let mut data = vec![0; size];
     c.read_exact(&mut data).await.ok()?;
-    serde_json::from_slice::<Frame>(&data).ok()?.decode()
+    if let Ok(f) = serde_json::from_slice::<RemoteFrame>(&data) {
+        return Some(Received::Remote(f));
+    }
+    let r = serde_json::from_slice::<Frame>(&data).ok()?.decode()?;
+    Some(Received::Open(Box::new(r)))
 }
 
 #[cfg(test)]
@@ -281,6 +408,8 @@ mod tests {
                 hold: true,
                 tab: true,
                 standalone: false,
+                profile: Some("Serveurs".into()),
+                preferences: false,
             },
             cwd: Some("/home/moi".into()),
             env: vec![("SSH_AUTH_SOCK".into(), "/run/agent".into())],
@@ -337,7 +466,32 @@ mod tests {
             (got, sender.join().unwrap())
         });
         assert!(got.1.unwrap(), "seconde instance transmise");
-        assert_eq!(got.0.unwrap().unwrap(), demande());
+        let Some(Incoming::Open(r)) = got.0.unwrap() else {
+            panic!("pas une ouverture")
+        };
+        assert_eq!(*r, demande());
+        // Une commande à distance reçoit sa réponse.
+        let answer = rt.block_on(async {
+            use iced::futures::StreamExt;
+            let mut s = Box::pin(subscription(&server));
+            let sender = std::thread::spawn(|| remote(vec!["ls".into()], "clé".into()));
+            let m = tokio::time::timeout(Duration::from_secs(5), s.next()).await;
+            let Some(Incoming::Remote {
+                args,
+                password,
+                reply,
+            }) = m.unwrap()
+            else {
+                panic!("pas une commande")
+            };
+            assert_eq!((args, password.expose()), (vec!["ls".to_owned()], "clé"));
+            reply.send(Ok(serde_json::json!([1])));
+            while !sender.is_finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            sender.join().unwrap().unwrap()
+        });
+        assert_eq!(answer.ok, Some(serde_json::json!([1])));
         drop(server);
         let _ = fs::remove_dir_all(&dir);
     }

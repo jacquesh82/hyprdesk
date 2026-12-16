@@ -14,24 +14,37 @@ pub struct Args {
     pub tab: bool,
     /// Processus à part, sans passer par le serveur.
     pub standalone: bool,
+    /// Profil à prendre (`--profile`) ; celui de départ sinon.
+    pub profile: Option<String>,
+    /// Ouvrir les préférences plutôt qu'un terminal.
+    pub preferences: bool,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Cli {
     Run(Args),
     Print(String),
+    /// `hyprterm config …`, `hyprterm plugin …`.
+    Settings(Vec<String>),
+    /// `hyprterm @ …` : commande à distance.
+    Remote(Vec<String>),
 }
 
-const USAGE: &str = "\
+pub const USAGE: &str = "\
 Usage : hyprterm [options] [-e programme [arguments…]]
+        hyprterm config [list|get|set|unset] …   réglages
+        hyprterm plugin [list|enable|disable] …  plugins
+        hyprterm @ commande …                    commande à distance
 
   -e, --                       lance ce programme au lieu du shell
   -d, --working-directory DIR  dossier de départ
-      --hold                   garde la fenêtre ouverte à la fin du programme\n";
+  -p, --profile NOM            profil à prendre
+      --hold                   garde la fenêtre ouverte à la fin du programme
+      --preferences            ouvre les préférences\n";
 
 #[cfg(unix)]
 const SERVER_OPTIONS: &str = "\
-      --tab                    ouvre un onglet dans la dernière fenêtre
+\x20     --tab                    ouvre un onglet dans la dernière fenêtre
       --standalone             processus à part (sans le serveur commun)\n";
 #[cfg(windows)]
 const SERVER_OPTIONS: &str = "";
@@ -39,14 +52,30 @@ const SERVER_OPTIONS: &str = "";
 fn usage() -> String {
     format!(
         "{USAGE}{SERVER_OPTIONS}\
-  -h, --help                   cette aide
+\x20 -h, --help                   cette aide
   -V, --version                version"
     )
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let mut a = Args::default();
-    let mut it = args.into_iter();
+    let mut it = args.into_iter().peekable();
+    // Les sous-commandes : un programme se lance toujours par « -e ».
+    let first = it.peek().and_then(|a| a.to_str()).map(str::to_owned);
+    if let Some(sub @ ("config" | "plugin" | "@")) = first.as_deref() {
+        let mut rest = it
+            .skip(usize::from(sub == "@"))
+            .map(|a| {
+                a.into_string()
+                    .map_err(|_| hyprdesk_i18n::tr("argument illisible (pas de l'UTF-8)").into())
+            })
+            .collect::<Result<Vec<String>, String>>()?;
+        return Ok(if sub == "@" {
+            Cli::Remote(std::mem::take(&mut rest))
+        } else {
+            Cli::Settings(rest)
+        });
+    }
     while let Some(arg) = it.next() {
         match arg.to_str() {
             Some("-e" | "--" | "--execute") => {
@@ -62,7 +91,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                         .into(),
                 );
             }
+            Some("-p" | "--profile") => {
+                a.profile = Some(
+                    it.next()
+                        .and_then(|p| p.into_string().ok())
+                        .ok_or(hyprdesk_i18n::tr("--profile attend un nom de profil"))?,
+                );
+            }
             Some("--hold") => a.hold = true,
+            Some("--preferences") => a.preferences = true,
             #[cfg(unix)]
             Some("--tab") => a.tab = true,
             Some("--standalone") => a.standalone = true,
@@ -72,6 +109,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     "hyprterm {}",
                     env!("CARGO_PKG_VERSION")
                 )));
+            }
+            Some(s) if s.starts_with("--profile=") => {
+                a.profile = Some(s["--profile=".len()..].into());
             }
             Some(s) if s.starts_with("--working-directory=") => {
                 a.working_directory = Some(s["--working-directory=".len()..].into());
@@ -115,6 +155,13 @@ mod tests {
             a.command,
             vec![OsString::from("htop"), OsString::from("-d")]
         );
+        assert!(
+            matches!(p(&["--profile=Serveurs"]), Ok(Cli::Run(a)) if a.profile.as_deref() == Some("Serveurs"))
+        );
+        assert!(matches!(p(&["config", "list"]), Ok(Cli::Settings(v)) if v == ["config", "list"]));
+        assert!(matches!(p(&["@", "ls"]), Ok(Cli::Remote(v)) if v == ["ls"]));
+        // Un programme nommé « config » se lance par -e.
+        assert!(matches!(p(&["-e", "config"]), Ok(Cli::Run(_))));
         assert!(p(&["-e"]).is_err());
         assert!(p(&["--nimporte"]).is_err());
         assert!(matches!(p(&["--help"]), Ok(Cli::Print(_))));

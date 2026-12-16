@@ -91,6 +91,7 @@ mod tests {
         "label: ",
         "summary: ",
         "hd.t(",
+        "ht.t(",
     ];
 
     /// Littéral Rust ou Lua qui commence à `src` (après le guillemet ouvrant),
@@ -135,6 +136,8 @@ mod tests {
         walk(&root.join("src"), "rs", &mut files);
         // Crates du dépôt (authentification, langue) : mêmes textes affichés.
         walk(&root.join("crates"), "rs", &mut files);
+        // Plugins livrés avec HyprTerm.
+        walk(&root.join("crates"), "lua", &mut files);
         walk(&root.join("assets"), "lua", &mut files);
         let mut out = Vec::new();
         for f in files {

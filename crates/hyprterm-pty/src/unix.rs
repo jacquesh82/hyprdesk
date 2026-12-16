@@ -146,6 +146,14 @@ impl Pty {
         })
     }
 
+    /// Un programme attend un mot de passe : il a coupé l'écho en gardant la
+    /// lecture par lignes (les shells coupent les deux pour leur invite).
+    pub fn awaiting_password(&self) -> bool {
+        tcgetattr(&self.master).is_ok_and(|t| {
+            !t.local_modes.contains(LocalModes::ECHO) && t.local_modes.contains(LocalModes::ICANON)
+        })
+    }
+
     /// Envoie un signal au groupe de processus au premier plan (fermeture
     /// d'un onglet : SIGHUP).
     pub fn hangup(&self) -> io::Result<()> {

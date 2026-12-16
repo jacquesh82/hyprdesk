@@ -31,6 +31,8 @@ hyprterm                         une fenêtre, le shell de l'utilisateur
 hyprterm -d ~/projet             dans ce dossier
 hyprterm -e htop                 ce programme au lieu du shell (--hold : garder la fenêtre)
 hyprterm --tab                   un onglet dans la dernière fenêtre
+hyprterm -p Serveurs             avec ce profil
+hyprterm --preferences           les préférences
 hyprterm --standalone            un processus à part
 ```
 
@@ -97,9 +99,8 @@ lien, Ctrl+clic ouvre toujours le lien.
 
 La liste ne s'offre qu'au shell : pas dans vim, less ou un programme lancé
 depuis lui. HyprTerm ne demande rien au shell et ne lit pas son historique.
-L'option se coupe dans le menu ≡ → « Complétion à la saisie » (Ctrl+clic sur
-un mot compris) ; le choix est retenu dans
-`~/.local/state/hyprterm/options.json`.
+L'option se coupe dans **Préférences → Comportement** (Ctrl+clic sur un mot
+compris).
 
 ## Suggestion de l'historique (texte fantôme)
 
@@ -127,8 +128,8 @@ curseur, la suite la plus probable — comme un éditeur de code. Rien n'est
   c'est donc bash ; fish a son propre texte fantôme.
 - Quand une suite est proposée, la liste de complétion ne s'ouvre plus
   d'elle-même ; `Ctrl+Espace` l'ouvre toujours.
-- L'option se coupe dans le menu ≡ → « Suggestion de l'historique » ; coupée,
-  HyprTerm ne note plus les commandes.
+- L'option se coupe dans **Préférences → Comportement** ; coupée, HyprTerm ne
+  note plus les commandes.
 
 ## Intégration au shell
 
@@ -147,8 +148,8 @@ commande lancée et son code de sortie (OSC 133), et annoncer son dossier
 - fish (4 et suivants) émet déjà ces marques : rien n'y est chargé. Les
   autres shells (zsh compris, pour l'instant) et les commandes lancées par
   `-e` ne reçoivent rien.
-- L'option se coupe dans le menu ≡ → « Intégration au shell » ; elle vaut
-  pour les terminaux ouverts ensuite.
+- L'option se coupe dans **Préférences → Comportement** ; elle vaut pour les
+  terminaux ouverts ensuite.
 
 ## Raccourcis
 
@@ -184,5 +185,94 @@ sur le clavier : Alt+1 est la touche « & » d'un clavier AZERTY.
 | Maj+F10, touche Menu | Menu contextuel | gnome-terminal |
 | Ctrl+clic | Ouvrir le lien ; sur un autre mot, l'insérer à l'invite | les deux, HyprTerm |
 | Ctrl+Espace | Ouvrir la liste de complétion | HyprTerm |
+| Ctrl+Maj+P | Palette : toutes les commandes, cherchées par leur nom | HyprTerm |
+| Ctrl+Maj+O | Nouvel onglet avec un profil (Maj+Entrée : dans un panneau) | HyprTerm |
+| Ctrl+, | Préférences | gnome-terminal |
+| Ctrl+Maj+F | Rechercher (plugin `search`) | gnome-terminal |
+| Ctrl+Maj+G | Sessions GNU Screen (plugin `screen`) | HyprTerm |
+| Ctrl+Maj+K | Remplir un mot de passe (plugin `keyring`) | HyprTerm |
+| Ctrl+Maj+S | Se connecter par SSH (plugin `ssh`) | HyprTerm |
 
-Les profils (MLG-453) les rendront réglables.
+Tous se changent dans **Préférences → Raccourcis** : cliquer sur une ligne,
+taper la combinaison. Une combinaison déjà prise est signalée avant.
+
+## Préférences et profils
+
+**≡ → Préférences** (Ctrl+,) règle le comportement, les profils, les
+raccourcis, les plugins et les mots de passe ; tout s'applique aussitôt aux
+fenêtres ouvertes. Sous hyprdesk, **Réglages → Terminal** montre l'essentiel.
+
+Un profil réunit police, taille, couleurs, curseur, historique, programme et
+dossier de départ. Ce qu'il ne dit pas vient du profil « Par défaut ». Les
+profils se choisissent par Ctrl+Maj+O, le menu ≡, ou `hyprterm -p NOM`.
+
+En ligne de commande :
+
+```sh
+hyprterm config list                          # réglages et valeurs
+hyprterm config set completion false
+hyprterm config add-profile Serveurs
+hyprterm config set profile.Serveurs.size 13
+hyprterm config unset completion              # revient à la valeur de départ
+```
+
+Deux fichiers dans `~/.config/hyprterm/`, qui rendent chacun une table Lua :
+`settings.lua`, écrit par les préférences, et `hyprterm.lua`, le vôtre, que
+HyprTerm ne modifie jamais. Quand les deux disent la même chose,
+`settings.lua` l'emporte ; « revenir à la valeur de départ » rend la main au
+vôtre. Une valeur fausse est signalée, jamais bloquante.
+
+```lua
+-- ~/.config/hyprterm/hyprterm.lua
+return {
+    default_profile = "default",
+    shortcuts = { new_tab = { "ctrl+shift+t", "ctrl+t" } },
+    plugins = { ["notify-done"] = { after = 30 } },
+    profiles = {
+        default = { size = 12, cursor = "beam" },
+        Serveurs = { command = { "ssh", "web1" }, background = "#1d1020" },
+    },
+}
+```
+
+## Plugins
+
+Recherche, alerte de fin de commande, SSH, GNU Screen, conteneurs et trousseau
+sont des plugins, allumés au départ. Les vôtres s'écrivent en Lua :
+[PLUGINS.md](PLUGINS.md).
+
+### GNU Screen
+
+Ctrl+Maj+G liste les sessions : Entrée en reprend une dans un onglet,
+Maj+Entrée dans un panneau, et la dernière ligne en ouvre une nouvelle. Une
+session déjà attachée ailleurs est partagée ; l'option « Détacher la session
+des autres terminaux » du plugin la prend pour soi.
+
+### Mots de passe
+
+Quand un programme demande un mot de passe (`sudo`, `ssh`…), Ctrl+Maj+K en
+remplit un du trousseau de la session (GNOME Keyring, KWallet, KeePassXC…).
+Hors d'une telle demande, HyprTerm refuse : le mot de passe s'afficherait. Ils
+se rangent et se retirent dans **Préférences → Mots de passe**.
+
+## Images et texte agrandi
+
+HyprTerm affiche les images du protocole graphique de kitty, animations
+comprises (`kitten icat`, `yazi`, `timg`…), et le texte de taille variable
+(OSC 66).
+
+## Commande à distance
+
+`hyprterm @` pilote les terminaux ouverts depuis un script :
+
+```sh
+hyprterm @ ls                                   # fenêtres, onglets, panneaux (JSON)
+n=$(hyprterm @ split --right --cwd ~/projet)    # rend le numéro du terminal
+hyprterm @ send-text --pane "$n" --enter 'make test'
+hyprterm @ get-text --pane "$n" --lines 50
+```
+
+Elle est refusée au départ, parce qu'elle permet de lire et de taper dans vos
+terminaux. **Préférences → Comportement** la permet, avec ou sans mot de passe
+(`HYPRTERM_PASSWORD`, ou `--password-file`). `hyprterm @ --help` liste les
+commandes.

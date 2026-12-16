@@ -136,6 +136,16 @@ impl<'a, Message> TerminalView<'a, Message> {
                         }
                         if state.modifiers.control()
                             && !state.modifiers.alt()
+                            && let Some(m) = self
+                                .on_hint
+                                .as_ref()
+                                .and_then(|f| f(Point { y: abs, x: cell.0 }))
+                        {
+                            shell.publish(m);
+                            return true;
+                        }
+                        if state.modifiers.control()
+                            && !state.modifiers.alt()
                             && let Some(f) = &self.on_path
                         {
                             let paths = hyprterm_vt::paths::path_candidates(s, abs, cell.0);
@@ -195,6 +205,7 @@ impl<'a, Message> TerminalView<'a, Message> {
                             .filter(|t| !t.is_empty());
                         shell.publish(f(crate::Context {
                             position: pos,
+                            cell: Point { y: abs, x: cell.0 },
                             link: hyprterm_vt::links::link_at(s, abs, cell.0),
                             paths: hyprterm_vt::paths::path_candidates(s, abs, cell.0),
                             selection,
@@ -218,6 +229,13 @@ impl<'a, Message> TerminalView<'a, Message> {
                             state.selection = None;
                         } else {
                             self.copy_primary(state, clipboard);
+                        }
+                        if let Some(f) = &self.on_select {
+                            let text = state
+                                .selection
+                                .map(|sel| sel.text(s))
+                                .filter(|t| !t.is_empty());
+                            shell.publish(f(text));
                         }
                         true
                     }
@@ -325,6 +343,10 @@ impl<'a, Message> TerminalView<'a, Message> {
         let (x, y) = self.cell_at(bounds, m, pos);
         let abs = self.screen.absolute_line_of_visible(y);
         hyprterm_vt::links::link_at(self.screen, abs, x).is_some()
+            || self
+                .on_hint
+                .as_ref()
+                .is_some_and(|f| f(Point { y: abs, x }).is_some())
             || (self.on_path.is_some()
                 && !hyprterm_vt::paths::path_candidates(self.screen, abs, x).is_empty())
             || (self.on_word.is_some()

@@ -127,11 +127,36 @@ fn socket() -> Option<std::path::PathBuf> {
 /// Une requête JSON (`j/<commande>`) sur la socket de commande.
 #[cfg(unix)]
 async fn ask(command: &str) -> Option<Vec<u8>> {
+    request(format!("j/{command}")).await
+}
+
+/// Amène une fenêtre devant, avec le clavier : sous Wayland, une
+/// application ne se le donne pas elle-même. Écrit pour la configuration
+/// Lua de Hyprland, sinon pour l'ancienne, qui refuse la première.
+pub async fn focus(address: String) {
+    #[cfg(unix)]
+    if address
+        .strip_prefix("0x")
+        .is_some_and(|a| a.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        let sent = request(format!(
+            "/dispatch hl.dsp.focus({{ window = \"address:{address}\" }})"
+        ));
+        if sent.await.is_none_or(|r| r.trim_ascii() != b"ok") {
+            request(format!("/dispatch focuswindow address:{address}")).await;
+        }
+    }
+    #[cfg(windows)]
+    let _ = address;
+}
+
+#[cfg(unix)]
+async fn request(command: String) -> Option<Vec<u8>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let path = socket()?;
     let exchange = async {
         let mut s = tokio::net::UnixStream::connect(path).await.ok()?;
-        s.write_all(format!("j/{command}").as_bytes()).await.ok()?;
+        s.write_all(command.as_bytes()).await.ok()?;
         let mut buf = Vec::new();
         s.read_to_end(&mut buf).await.ok()?;
         Some(buf)

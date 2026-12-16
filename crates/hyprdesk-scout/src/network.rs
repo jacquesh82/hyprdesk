@@ -309,7 +309,9 @@ pub async fn connect(
         if use_keyring && password_protocol && credentials.password.get().is_empty() {
             credentials.password = keyring::lookup(&server.uri)
                 .await
-                .map_err(|()| keyring_error.to_owned())?;
+                .ok()
+                .flatten()
+                .ok_or_else(|| keyring_error.to_owned())?;
         }
         mount_gvfs(&server, credentials).await?;
         let path = gvfs_path(&server.uri).await;
