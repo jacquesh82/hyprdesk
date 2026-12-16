@@ -48,10 +48,6 @@ impl App {
                 self.settings.restore_session = value;
                 self.save_settings(id)
             }
-            PrefAction::QuickLookMedia(value) => {
-                self.settings.quick_look_media = value;
-                self.save_settings(id)
-            }
             PrefAction::PreviewHex(value) => {
                 self.settings.preview_hex = value;
                 // L'aperçu en place est refait avec le nouveau choix.

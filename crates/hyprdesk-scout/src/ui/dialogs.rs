@@ -198,7 +198,11 @@ impl<'a> Ui<'a> {
                     .filter(|app| wanted(app) && !recommended.iter().any(|r| r.id == app.id))
                     .collect();
                 let line = |app: &'a crate::apps::DesktopApp, default: bool| {
-                    let mut label = row![self.body(app.name.as_str()), Space::new().width(Fill)]
+                    let name = self.menu_label(
+                        Cow::Owned(app.name.clone()),
+                        if default { Tone::Default } else { Tone::Plain },
+                    );
+                    let mut label = row![name.size(self.size()), Space::new().width(Fill)]
                         .spacing(8)
                         .align_y(Alignment::Center);
                     if default {
@@ -213,13 +217,9 @@ impl<'a> Ui<'a> {
                 };
                 if !recommended.is_empty() {
                     content = content.push(self.caption(self.tr_label("Recommended applications")));
-                    let first = needle
-                        .is_empty()
-                        .then(|| self.app.apps.for_mimes(mimes).first().map(|a| a.id.clone()))
-                        .flatten();
+                    let default = self.app.apps.default_for(mimes);
                     for app in &recommended {
-                        content =
-                            content.push(line(app, first.as_deref() == Some(app.id.as_str())));
+                        content = content.push(line(app, default.is_some_and(|d| d.id == app.id)));
                     }
                 }
                 if !others.is_empty() {
