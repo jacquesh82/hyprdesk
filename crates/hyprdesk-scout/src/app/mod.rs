@@ -743,6 +743,28 @@ impl App {
         Task::batch([listing, free])
     }
 
+    /// L'inspecteur, le Coup d'œil ou les Propriétés montrent l'aperçu, quelle
+    /// que soit la vue.
+    fn previews_open(inspector: bool, browser: &Browser) -> bool {
+        inspector
+            || browser.quicklook.is_some()
+            || matches!(browser.dialog, Some(Dialog::Properties))
+    }
+
+    /// Rend les aperçus que plus rien ne montre (Coup d'œil ou Propriétés
+    /// fermés) : une image animée tient des dizaines de Mio, et la redessiner
+    /// réveillait la fenêtre à chaque image (MLG-636).
+    fn release_previews(inspector: bool, browser: &mut Browser) {
+        if Self::previews_open(inspector, browser) {
+            return;
+        }
+        for tab in browser.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            if !tab.mode.previews() {
+                tab.clear_preview();
+            }
+        }
+    }
+
     fn update_preview(
         &mut self,
         id: window::Id,
@@ -751,11 +773,8 @@ impl App {
     ) -> Task<Message> {
         Self::chooser_follow(browser);
         let enabled = force
-            || self.settings.inspector
-            || browser.quicklook.is_some()
-            || matches!(browser.dialog, Some(Dialog::Properties))
-            || browser.tab().mode == Mode::Gallery
-            || browser.tab().mode == Mode::Columns;
+            || Self::previews_open(self.settings.inspector, browser)
+            || browser.tab().mode.previews();
         let tab = browser.tab_mut();
         let current = tab
             .slot()
@@ -1483,6 +1502,7 @@ impl App {
                     for tab in browser.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
                         tab.player = None;
                     }
+                    Self::release_previews(self.settings.inspector, browser);
                 }
                 if self.browsers.is_empty() && self.looks.is_empty() && self.archives.is_empty() {
                     return iced::exit();
@@ -2299,6 +2319,7 @@ impl App {
             return Task::none();
         };
         let task = f(self, &mut browser);
+        Self::release_previews(self.settings.inspector, &mut browser);
         self.browsers.insert(id, browser);
         task
     }

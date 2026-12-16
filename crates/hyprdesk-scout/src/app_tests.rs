@@ -5,8 +5,8 @@
 use crate::{
     app::{App, Message},
     browser::{
-        Action, Browser, Dialog, Drag, Menu, NavAction, Pane, PanelAction, PickAction, Tab,
-        TabAction, TextCommand,
+        Action, Browser, Dialog, Drag, Menu, NavAction, Pane, PanelAction, PeekAction, PickAction,
+        Tab, TabAction, TextCommand,
     },
     cli::Request,
     config::Roots,
@@ -849,4 +849,70 @@ fn quick_look_takes_pictures_and_videos_only() {
     assert!(kind("film.mkv"));
     assert!(!kind("chanson.flac"));
     assert!(!kind("notes.txt"));
+}
+
+// MLG-636 : un aperçu que plus rien ne montre est rendu.
+
+impl Bench {
+    /// Un aperçu chargé dans l'onglet, comme à la réponse du décodage.
+    fn previewed(&mut self) {
+        let path = self.folder.join("a.txt");
+        let browser = self.app.browsers.get_mut(&self.id).unwrap();
+        browser.tab_mut().preview = Some((path, Ok(crate::preview::Preview::Details)));
+    }
+
+    fn has_preview(&self) -> bool {
+        self.browser().tab().preview.is_some()
+    }
+}
+
+#[test]
+fn closing_the_quick_look_releases_the_preview() {
+    let mut bench = Bench::new();
+    bench.app.settings.inspector = false;
+    bench.click("a.txt");
+    bench.act(Action::Peek(PeekAction::QuickLook));
+    let look = bench.browser().quicklook.expect("Coup d'œil ouvert");
+    bench.previewed();
+    // Une action pendant qu'il est ouvert garde l'aperçu.
+    bench.act(Action::Tab(TabAction::Mode(Mode::List)));
+    assert!(
+        bench.has_preview(),
+        "gardé tant que le Coup d'œil est ouvert"
+    );
+    let _ = bench.app.update(Message::Closed(look));
+    assert!(bench.browser().quicklook.is_none());
+    assert!(!bench.has_preview(), "rendu à la fermeture");
+}
+
+#[test]
+fn the_preview_stays_while_the_inspector_or_the_view_shows_it() {
+    for (inspector, mode) in [
+        (true, Mode::List),
+        (false, Mode::Gallery),
+        (false, Mode::Columns),
+    ] {
+        let mut bench = Bench::new();
+        bench.app.settings.inspector = inspector;
+        bench.click("a.txt");
+        bench.act(Action::Peek(PeekAction::QuickLook));
+        let look = bench.browser().quicklook.expect("Coup d'œil ouvert");
+        let browser = bench.app.browsers.get_mut(&bench.id).unwrap();
+        browser.tab_mut().mode = mode;
+        bench.previewed();
+        let _ = bench.app.update(Message::Closed(look));
+        assert!(bench.has_preview(), "{inspector} {mode:?}");
+    }
+}
+
+#[test]
+fn closing_the_properties_releases_the_preview() {
+    let mut bench = Bench::new();
+    bench.app.settings.inspector = false;
+    bench.click("a.txt");
+    bench.act(Action::Panel(PanelAction::Properties));
+    bench.previewed();
+    bench.act(Action::Panel(PanelAction::Dismiss));
+    assert!(bench.browser().dialog.is_none());
+    assert!(!bench.has_preview());
 }

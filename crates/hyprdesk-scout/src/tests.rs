@@ -1825,3 +1825,36 @@ fn animated_gif_and_apng_play_their_frames() {
         ));
     }
 }
+
+/// MLG-636 : une animation trop lourde est réduite, pas coupée ; toutes ses
+/// images gardent la même taille, dans le budget.
+#[test]
+fn a_heavy_animation_shrinks_instead_of_being_cut() {
+    use image::{Delay, Frame, RgbaImage};
+    let frames = || {
+        image::Frames::new(Box::new((0..20).map(|_| {
+            Ok(Frame::from_parts(
+                RgbaImage::new(1280, 720),
+                0,
+                0,
+                Delay::from_numer_denom_ms(50, 1),
+            ))
+        })))
+    };
+    let sizes = |budget| {
+        preview::collect_frames(frames(), (1280, 720), 1600, budget, &Cancel::default())
+            .unwrap()
+            .into_iter()
+            .map(|(handle, _)| match handle {
+                iced::widget::image::Handle::Rgba { width, height, .. } => (width, height),
+                _ => panic!("trame non décodée"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sizes(usize::MAX / 8), vec![(1280, 720); 20]);
+    let full = 1280 * 720 * 4;
+    assert_eq!(sizes(full * 8), vec![(640, 360); 20], "réduite de moitié");
+    // Déjà petite : coupée au budget.
+    let small = sizes(full);
+    assert_eq!(small, vec![(320, 180); 16]);
+}

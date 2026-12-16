@@ -203,12 +203,17 @@ impl Tab {
         self.clear_previews();
     }
 
-    pub fn clear_previews(&mut self) {
+    /// Rend l'aperçu et sa lecture, et abandonne celui qui se prépare.
+    pub fn clear_preview(&mut self) {
         self.preview = None;
         self.player = None;
         if let Some(cancel) = self.preview_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
+    }
+
+    pub fn clear_previews(&mut self) {
+        self.clear_preview();
         self.clear_occupancy();
         self.clear_checksums();
         self.thumbnail_range = 0..0;

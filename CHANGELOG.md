@@ -61,6 +61,15 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprFiles gives back the memory of a preview you closed** — closing Quick
+  Look or Get Info kept the preview loaded, up to 384 MiB for an animated
+  image, and kept redrawing the window at the pace of the animation. A long
+  animation is now also kept within 192 MiB by showing it smaller, instead
+  of being cut short (MLG-636).
+- The colour of the media widget no longer decodes every cover again at each
+  reading when two players are open (MLG-637).
+- A wallpaper that cannot be read is tried, and reported, once until the file
+  changes, instead of again at each workspace change (MLG-638).
 - Switching windows could leave the keyboard with the previous window: the
   switcher now waits until its card has closed (MLG-633).
 - The first window opened on an empty full desktop, for instance a terminal
