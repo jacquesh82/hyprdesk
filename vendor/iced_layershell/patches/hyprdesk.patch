@@ -296,7 +296,15 @@
                  match state {
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -45,6 +45,121 @@
+@@ -17,6 +17,7 @@
+     pub use layershellev::OutputOption;
+     pub use layershellev::PopupPlacement;
+     pub use layershellev::WithConnection;
++    pub use layershellev::set_dnd_portal;
+     pub use layershellev::reexport::Anchor;
+     pub use layershellev::reexport::KeyboardInteractivity;
+     pub use layershellev::reexport::Layer;
+@@ -45,6 +46,121 @@
      clipboard::set_disabled();
  }
  

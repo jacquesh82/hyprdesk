@@ -15,7 +15,7 @@ pub fn spawn(
     name: String,
     display: Connection,
     rx_chan: Channel<Command>,
-    worker_replier: Sender<Result<String>>,
+    worker_replier: Sender<(u64, Result<String>)>,
 ) -> Option<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
         .name(name)
@@ -32,10 +32,10 @@ pub enum Command {
     Store(String),
     /// Store data to a primary selection.
     StorePrimary(String),
-    /// Load data from a clipboard.
-    Load,
+    /// Load data from a clipboard; the number comes back with the reply.
+    Load(u64),
     /// Load primary selection.
-    LoadPrimary,
+    LoadPrimary(u64),
     /// Shutdown the worker.
     Exit,
 }
@@ -44,7 +44,7 @@ pub enum Command {
 fn worker_impl(
     connection: Connection,
     rx_chan: Channel<Command>,
-    reply_tx: Sender<Result<String>>,
+    reply_tx: Sender<(u64, Result<String>)>,
 ) {
     let (globals, event_queue) = match registry_queue_init(&connection) {
         Ok(data) => data,
@@ -70,20 +70,20 @@ fn worker_impl(
                     Command::Store(contents) => {
                         state.store_selection(SelectionTarget::Clipboard, contents);
                     },
-                    Command::Load if state.data_device_manager_state.is_some() => {
-                        if let Err(err) = state.load_selection(SelectionTarget::Clipboard) {
-                            let _ = state.reply_tx.send(Err(err));
+                    Command::Load(id) if state.data_device_manager_state.is_some() => {
+                        if let Err(err) = state.load_selection(SelectionTarget::Clipboard, id) {
+                            let _ = state.reply_tx.send((id, Err(err)));
                         }
                     },
-                    Command::LoadPrimary if state.data_device_manager_state.is_some() => {
-                        if let Err(err) = state.load_selection(SelectionTarget::Primary) {
-                            let _ = state.reply_tx.send(Err(err));
+                    Command::LoadPrimary(id) if state.data_device_manager_state.is_some() => {
+                        if let Err(err) = state.load_selection(SelectionTarget::Primary, id) {
+                            let _ = state.reply_tx.send((id, Err(err)));
                         }
                     },
-                    Command::Load | Command::LoadPrimary => {
+                    Command::Load(id) | Command::LoadPrimary(id) => {
                         let _ = state
                             .reply_tx
-                            .send(Err(Error::other("requested selection is not supported")));
+                            .send((id, Err(Error::other("requested selection is not supported"))));
                     },
                     Command::Exit => state.exit = true,
                 }

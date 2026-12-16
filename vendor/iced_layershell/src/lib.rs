@@ -17,6 +17,7 @@ pub mod reexport {
     pub use layershellev::OutputOption;
     pub use layershellev::PopupPlacement;
     pub use layershellev::WithConnection;
+    pub use layershellev::set_dnd_portal;
     pub use layershellev::reexport::Anchor;
     pub use layershellev::reexport::KeyboardInteractivity;
     pub use layershellev::reexport::Layer;
