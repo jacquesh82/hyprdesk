@@ -743,6 +743,28 @@ impl App {
         Task::batch([listing, free])
     }
 
+    /// L'inspecteur, le Coup d'œil ou les Propriétés montrent l'aperçu, quelle
+    /// que soit la vue.
+    fn previews_open(inspector: bool, browser: &Browser) -> bool {
+        inspector
+            || browser.quicklook.is_some()
+            || matches!(browser.dialog, Some(Dialog::Properties))
+    }
+
+    /// Rend les aperçus que plus rien ne montre (Coup d'œil ou Propriétés
+    /// fermés) : une image animée tient des dizaines de Mio, et la redessiner
+    /// réveillait la fenêtre à chaque image (MLG-636).
+    fn release_previews(inspector: bool, browser: &mut Browser) {
+        if Self::previews_open(inspector, browser) {
+            return;
+        }
+        for tab in browser.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            if !tab.mode.previews() {
+                tab.clear_preview();
+            }
+        }
+    }
+
     fn update_preview(
         &mut self,
         id: window::Id,
@@ -751,11 +773,8 @@ impl App {
     ) -> Task<Message> {
         Self::chooser_follow(browser);
         let enabled = force
-            || self.settings.inspector
-            || browser.quicklook.is_some()
-            || matches!(browser.dialog, Some(Dialog::Properties))
-            || browser.tab().mode == Mode::Gallery
-            || browser.tab().mode == Mode::Columns;
+            || Self::previews_open(self.settings.inspector, browser)
+            || browser.tab().mode.previews();
         let tab = browser.tab_mut();
         let current = tab
             .slot()
@@ -1483,6 +1502,7 @@ impl App {
                     for tab in browser.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
                         tab.player = None;
                     }
+                    Self::release_previews(self.settings.inspector, browser);
                 }
                 if self.browsers.is_empty() && self.looks.is_empty() && self.archives.is_empty() {
                     return iced::exit();
@@ -2300,6 +2320,7 @@ impl App {
             return Task::none();
         };
         let task = f(self, &mut browser);
+        Self::release_previews(self.settings.inspector, &mut browser);
         self.browsers.insert(id, browser);
         task
     }
@@ -2535,17 +2556,6 @@ impl App {
             }
         } else if entry.kind == Kind::Special {
             self.quicklook(id, browser)
-        } else if self.settings.quick_look_media
-            && target == OpenTarget::Current
-            && is_picture_or_video(&entry)
-        {
-            // Réglage « double clic sur une image ou une vidéo : Coup
-            // d'œil » (MLG-595) ; ouvert, il suit déjà l'élément choisi.
-            if browser.quicklook.is_some() {
-                Task::none()
-            } else {
-                self.quicklook(id, browser)
-            }
         } else if self.settings.plugins.archive && crate::archive::is_archive(&entry.path) {
             // Plugin Compression : une archive ouverte montre son contenu,
             // où l'on choisit quoi extraire et où (MLG-592) ; « Extraire
@@ -3742,9 +3752,7 @@ pub fn default_app<'a>(
     apps: &'a crate::apps::Catalog,
     path: &Path,
 ) -> Option<&'a crate::apps::DesktopApp> {
-    apps.for_mime(&crate::apps::mime_of(path, false))
-        .into_iter()
-        .find(|app| app.id != crate::desktop::APP_ID)
+    apps.default_for(&[crate::apps::mime_of(path, false)])
 }
 
 fn external(
@@ -3853,25 +3861,6 @@ pub fn palette_actions(
         .into_iter()
         .map(|(_, label, action)| (label, action))
         .collect()
-}
-
-/// Une image, ou une vidéo (pas un son) : ce que le Coup d'œil montre à la
-/// place de l'application par défaut (MLG-595).
-pub(crate) fn is_picture_or_video(entry: &Entry) -> bool {
-    match entry.kind {
-        Kind::Image => true,
-        Kind::Media => entry
-            .path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| {
-                matches!(
-                    e.to_ascii_lowercase().as_str(),
-                    "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v" | "ogv"
-                )
-            }),
-        _ => false,
-    }
 }
 
 /// Inscrit des fichiers ouverts ou choisis dans la liste partagée des

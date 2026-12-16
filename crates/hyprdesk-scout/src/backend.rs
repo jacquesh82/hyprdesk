@@ -42,21 +42,6 @@ pub async fn run(
     run_with_stdin(command, Some(seconds), limit, answers, None).await
 }
 
-pub async fn run_with_secret(
-    command: Command,
-    seconds: u64,
-    password: Password,
-) -> Result<Output, String> {
-    run_with_stdin(
-        command,
-        Some(seconds),
-        4096,
-        None,
-        Some(password.get().as_bytes()),
-    )
-    .await
-}
-
 pub async fn run_with_input(
     command: Command,
     seconds: Option<u64>,

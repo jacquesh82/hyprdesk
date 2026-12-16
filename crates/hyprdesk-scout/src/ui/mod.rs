@@ -74,10 +74,19 @@ pub fn view(app: &App, id: window::Id) -> Element<'_, Message> {
 
 type El<'a> = Element<'a, Message>;
 
-/// Entrée de menu : libellé, raccourci, action, et si elle détruit.
 /// Entrée de menu : libellé (traduit au rendu s'il est fixe, tel quel s'il
-/// est composé, comme « Ouvrir avec Firefox »), raccourci, action, danger.
-type MenuItem = (Cow<'static, str>, Option<&'static str>, Action, bool);
+/// est composé, comme « Ouvrir avec Firefox »), raccourci, action, ton.
+type MenuItem = (Cow<'static, str>, Option<&'static str>, Action, Tone);
+
+/// Ce qu'une entrée de menu fait remarquer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Plain,
+    /// Elle détruit.
+    Danger,
+    /// L'application par défaut, en gras.
+    Default,
+}
 
 #[derive(Clone, Copy)]
 struct Ui<'a> {
@@ -111,6 +120,25 @@ impl<'a> Ui<'a> {
 
     fn size(self) -> f32 {
         self.design.typography.body_size
+    }
+
+    /// Libellé d'une entrée de menu, au ton qu'elle demande.
+    fn menu_label(self, label: Cow<'static, str>, tone: Tone) -> widget::Text<'a> {
+        let d = self.design;
+        let body = d.typography.body;
+        text(label)
+            .font(match tone {
+                Tone::Default => iced::Font {
+                    weight: iced::font::Weight::Bold,
+                    ..body
+                },
+                _ => body,
+            })
+            .color(if tone == Tone::Danger {
+                d.danger
+            } else {
+                d.ink
+            })
     }
 
     fn caption(self, value: impl widget::text::IntoFragment<'a>) -> widget::Text<'a> {

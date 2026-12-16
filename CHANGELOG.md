@@ -10,6 +10,34 @@ and this project adheres to
 
 ### Added
 
+- **HyprTerm: profiles, preferences and a command palette** — `Ctrl + ,`
+  opens a Preferences window for behavior, profiles (font, colors, cursor,
+  program, starting folder), shortcuts, plugins and passwords; changes apply
+  at once to open windows. `Ctrl + Shift + P` searches every command,
+  `Ctrl + Shift + O` opens a tab or a pane with a profile. hyprdesk gets a
+  Settings → Terminal page with the essentials, and `hyprterm config` does it
+  all from a script (MLG-453, MLG-454).
+- **HyprTerm plugins** — search in the history (`Ctrl + Shift + F`), an alert
+  when a long command ends in a terminal you are not looking at, SSH hosts,
+  containers, and copying commit ids, IP addresses or colors with a click.
+  Write your own in Lua, sandboxed, with permissions you grant one by one
+  (MLG-453).
+- **GNU Screen sessions in HyprTerm** — `Ctrl + Shift + G` lists them: Enter
+  resumes one in a tab, Shift + Enter in a pane, or start a new one (MLG-642).
+- **Passwords in HyprTerm** — when `sudo` or `ssh` asks for one,
+  `Ctrl + Shift + K` fills it in from the session keyring. HyprTerm refuses
+  when nothing is asking, so it is never shown on screen (MLG-447).
+- **Images and larger text in HyprTerm** — the kitty graphics protocol, with
+  animations (`kitten icat`, `yazi`, `timg`), and text sizing (OSC 66)
+  (MLG-455).
+- **Drive HyprTerm from a script** — `hyprterm @` lists, opens, reads and
+  types in terminals. It is off until you allow it in Preferences → Behavior,
+  with a password if you want one (MLG-455).
+- **LYRA knows the whole desktop** — it can now arrange windows, take
+  screenshots, manage notifications, themes, backups and the Panorama, go
+  back in the configuration history, find files, and set up HyprTerm. Reading
+  or typing in a terminal and anything that replaces settings always asks you
+  first. Needs the matching version of mindlog.hyprland_tools (MLG-644).
 - **Window styles: Hyprland, Windows 11 or macOS** — Settings → Windows →
   Style picks how windows behave, with presets for what brings a window to
   the front, what the first click does, title bars, edges and snapping. The
@@ -52,12 +80,23 @@ and this project adheres to
 
 ### Changed
 
+- **HyprFiles: double-clicking an image or a video opens its default
+  application again** — Quick Look took its place (MLG-595), so *Always use
+  for this file type* seemed to do nothing. The setting is gone; Space still
+  opens Quick Look (MLG-641).
+- HyprFiles: the menu of a file lists its default application first, in bold,
+  as does *Open with…* (MLG-641).
 - **Settings: everyday settings first in Bar, Launcher, Theme and Backup** —
   fine-tuning (bar shape, margins, layer and colours, launcher dimensions,
   per-surface material and opacity, backup exclusions and retention) now
   belongs to the advanced settings, folded at the bottom of each page. In the
   basic configuration, the foot of a pane names what it hides and shows it in
   one click (MLG-620).
+- **HyprFiles talks to the keyring directly** — passwords of remembered network
+  connections no longer go through `secret-tool` (package `libsecret`):
+  HyprFiles speaks to the Secret Service itself, over an encrypted session.
+  Passwords already saved are found as before, and a locked keyring now leaves
+  two minutes to answer its prompt (MLG-447).
 
 ### Fixed
 
@@ -67,9 +106,24 @@ and this project adheres to
   know whether they were cut or copied. Cut files from Dolphin move instead of
   being copied, and files dropped or pasted from a sandbox arrive with a path
   that opens. Files copied in a Qt application paste as paths in HyprTerm and
-  in text fields, and old X11 applications find a text type they know. An
+  in text fields, text dragged from any application onto HyprTerm is typed
+  at the prompt, and old X11 applications find a text type they know. An
   application that stops answering no longer freezes the window you paste
   into (MLG-643).
+- **HyprFiles: videos and large animated images no longer flicker in Quick
+  Look** — each image reached the graphics card one or two frames late and
+  left a blank in the meantime (MLG-640).
+- HyprFiles: *Always use for this file type* also applies when hyprdesk had
+  already set another application for that type (MLG-641).
+- **HyprFiles gives back the memory of a preview you closed** — closing Quick
+  Look or Get Info kept the preview loaded, up to 384 MiB for an animated
+  image, and kept redrawing the window at the pace of the animation. A long
+  animation is now also kept within 192 MiB by showing it smaller, instead
+  of being cut short (MLG-636).
+- The colour of the media widget no longer decodes every cover again at each
+  reading when two players are open (MLG-637).
+- A wallpaper that cannot be read is tried, and reported, once until the file
+  changes, instead of again at each workspace change (MLG-638).
 - Switching windows could leave the keyboard with the previous window: the
   switcher now waits until its card has closed (MLG-633).
 - The first window opened on an empty full desktop, for instance a terminal

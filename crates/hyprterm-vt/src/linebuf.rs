@@ -7,6 +7,7 @@
 //! ligne physique de chaque ligne affichée, si bien que faire défiler une
 //! zone ne déplace que des index, comme dans kitty.
 
+use crate::ansi::{AnsiWriter, Neighbour};
 use crate::cell::{Cell, CellStyle, LineAttrs};
 use crate::line::{self, Line};
 use crate::store::Store;
@@ -53,6 +54,11 @@ impl LineBuf {
     pub fn line_mut(&mut self, y: usize) -> &mut [Cell] {
         let r = self.range(y);
         &mut self.cells[r]
+    }
+
+    /// Toutes les cellules, dans l'ordre de rangement.
+    pub(crate) fn cells_mut(&mut self) -> &mut [Cell] {
+        &mut self.cells
     }
 
     pub fn attrs(&self, y: usize) -> LineAttrs {
@@ -214,10 +220,14 @@ impl LineBuf {
     /// Les lignes avec leurs SGR, une chaîne par ligne, `\n` à la fin de
     /// celles qui ne continuent pas sur la suivante.
     pub fn as_ansi(&self, store: &Store, mut out: impl FnMut(String)) {
-        let mut prev = CellStyle::default();
+        let mut w = AnsiWriter::default();
         for y in 0..self.ynum {
             let mut s = String::new();
-            line::line_as_ansi(self.line(y), store, &mut prev, &mut s);
+            let neighbours = |dy: i64| match usize::try_from(y as i64 + dy) {
+                Ok(y) if y < self.ynum => Neighbour::Row(self.line(y)),
+                _ => Neighbour::Absent,
+            };
+            w.line(self.line(y), self.xnum, store, &neighbours, true, &mut s);
             if !self.line(y).last().is_some_and(Cell::next_char_was_wrapped) {
                 s.push('\n');
             }

@@ -10,7 +10,8 @@
 //! leur mémoire d'une ligne à l'autre : pas d'allocation en régime établi,
 //! et un historique de 100 000 lignes courtes reste petit.
 
-use crate::cell::{Cell, CellStyle, LineAttrs};
+use crate::ansi::{AnsiWriter, Neighbour};
+use crate::cell::{Cell, LineAttrs};
 use crate::line;
 use crate::store::Store;
 
@@ -111,6 +112,18 @@ impl HistoryBuf {
         &self.rows[self.physical(lnum)]
     }
 
+    /// Toutes les lignes, dans l'ordre de rangement.
+    pub(crate) fn rows_mut(&mut self) -> impl Iterator<Item = &mut [Cell]> {
+        self.rows.iter_mut().map(Vec::as_mut_slice)
+    }
+
+    /// Cellules de la ligne `lnum`, à modifier sans changer sa longueur.
+    pub(crate) fn line_mut(&mut self, lnum: usize) -> &mut [Cell] {
+        assert!(lnum < self.count, "ligne {lnum} hors de l'historique");
+        let phys = self.physical(lnum);
+        &mut self.rows[phys]
+    }
+
     pub fn attrs(&self, lnum: usize) -> LineAttrs {
         self.attrs[self.physical(lnum)]
     }
@@ -158,11 +171,17 @@ impl HistoryBuf {
     /// Les lignes avec leurs SGR, de la plus ancienne à la plus récente, `\n`
     /// à la fin de celles qui ne continuent pas sur la suivante.
     pub fn as_ansi(&self, store: &Store, mut out: impl FnMut(String)) {
-        let mut prev = CellStyle::default();
+        let mut w = AnsiWriter::default();
         for lnum in (0..self.count).rev() {
             let cells = self.line(lnum);
             let mut s = String::new();
-            line::line_as_ansi(cells, store, &mut prev, &mut s);
+            // Sous la ligne la plus récente, c'est l'écran.
+            let neighbours = |dy: i64| match usize::try_from(lnum as i64 - dy) {
+                Ok(l) if l < self.count => Neighbour::Row(self.line(l)),
+                Ok(_) => Neighbour::Absent,
+                Err(_) => Neighbour::Unknown,
+            };
+            w.line(cells, self.xnum, store, &neighbours, true, &mut s);
             if !cells.last().is_some_and(Cell::next_char_was_wrapped) {
                 s.push('\n');
             }

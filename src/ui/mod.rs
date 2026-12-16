@@ -133,6 +133,14 @@ type WallKey = (
     Option<(u32, u32)>,
 );
 
+/// État d'un fichier de fond (date, taille) ; rien s'il manque.
+type WallStamp = Option<(std::time::SystemTime, u64)>;
+
+fn wall_stamp(path: &std::path::Path) -> WallStamp {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
 /// Mode verre : l'image est décodée à 1/BLUR_DOWNSCALE de sa taille puis
 /// légèrement floutée ; l'agrandissement par le GPU achève le flou, pour un
 /// coût négligeable.
@@ -288,7 +296,8 @@ pub enum Msg {
     ConfigLoaded(Result<Arc<Config>, String>),
     /// Génération, icônes du bureau, puis icônes des commandes média.
     IconsResolved(u64, Vec<launch::Resolved>, Vec<Option<PathBuf>>),
-    WallLoaded(WallKey, Result<DecodedWall, String>),
+    /// Fond décodé, ou l'erreur et l'état du fichier au début de la lecture.
+    WallLoaded(WallKey, Result<DecodedWall, (String, WallStamp)>),
     /// Capture de l'écran sous une surface (menu, Réglages) : le fond de sa
     /// lentille (MLG-275).
     Behind(Id, Option<Arc<behind::Behind>>),
@@ -571,6 +580,9 @@ pub struct App {
     /// elles, le fond clignote).
     video_walls: HashMap<WallKey, crate::video::Tiles>,
     loading: HashSet<WallKey>,
+    /// Fonds illisibles, avec l'état du fichier à l'échec : ni relus ni
+    /// annoncés de nouveau tant qu'il n'a pas changé (MLG-638).
+    wall_failed: HashMap<PathBuf, WallStamp>,
     shown: HashMap<String, Shown>,
     /// Capture sous la surface ouverte qui en a demandé une (MLG-275).
     behind: Option<(Id, Arc<behind::Behind>)>,
@@ -1253,6 +1265,7 @@ impl App {
             walls: HashMap::new(),
             video_walls: HashMap::new(),
             loading: HashSet::new(),
+            wall_failed: HashMap::new(),
             shown: HashMap::new(),
             behind: None,
             rot: HashMap::new(),
@@ -3799,15 +3812,28 @@ impl App {
                     // fond est affiché tout de suite (couleur de fond, puis
                     // premières trames) et l'ancien fond reste en fondu.
                 } else if !self.walls.contains_key(key) {
-                    // On garde l'ancien fond jusqu'à la fin du décodage.
+                    // On garde l'ancien fond jusqu'à la fin du décodage, et
+                    // tant qu'un fichier illisible n'a pas changé.
+                    if self
+                        .wall_failed
+                        .get(&key.0)
+                        .is_some_and(|s| *s == wall_stamp(&key.0))
+                    {
+                        continue;
+                    }
                     if self.loading.insert(key.clone()) {
                         let k = key.clone();
                         tasks.push(Task::perform(
                             async move {
                                 let k2 = k.clone();
-                                let r = tokio::task::spawn_blocking(move || decode_wall(&k2))
-                                    .await
-                                    .unwrap_or_else(|e| Err(e.to_string()));
+                                let r = tokio::task::spawn_blocking(move || {
+                                    // L'état d'avant la lecture : un fichier
+                                    // complété entre-temps sera relu.
+                                    let stamp = wall_stamp(&k2.0);
+                                    decode_wall(&k2).map_err(|e| (e, stamp))
+                                })
+                                .await
+                                .unwrap_or_else(|e| Err((e.to_string(), wall_stamp(&k.0))));
                                 (k, r)
                             },
                             |(k, r)| Msg::WallLoaded(k, r),
@@ -5945,12 +5971,18 @@ impl App {
                 self.loading.remove(&key);
                 match r {
                     Ok(decoded) => {
+                        self.wall_failed.remove(&key.0);
                         self.launcher_runtime
                             .backdrops
                             .insert(key.clone(), decoded.backdrop);
                         self.walls.insert(key, decoded.handle);
                     }
-                    Err(e) => {
+                    Err((e, stamp)) => {
+                        // Un même fichier échoue une fois par écran : une
+                        // seule annonce.
+                        if self.wall_failed.insert(key.0, stamp) == Some(stamp) {
+                            return Task::none();
+                        }
                         tracing::warn!("{}", crate::tr!("fond d'écran : {e}", e = e));
                         hypr::notify(
                             0,
@@ -10310,5 +10342,41 @@ mod regression_tests {
         let _ = app.update_inner(Msg::Expose(expose::ExMsg::Grab(1)));
         let _ = app.update_inner(Msg::Released);
         assert!(app.expose.as_ref().is_none_or(|e| e.visibility.to == 0.0));
+    }
+
+    /// Fond illisible (MLG-638) : ni relu ni annoncé de nouveau tant que le
+    /// fichier n'a pas changé ; complété, il est relu.
+    #[test]
+    fn fond_illisible_pas_relu_en_boucle() {
+        let path =
+            std::env::temp_dir().join(format!("hyprdesk-fond-casse-{}.png", std::process::id()));
+        std::fs::write(&path, b"pas une image").unwrap();
+        let mut a = app();
+        a.test_mode(DesktopMode::FullDesktop);
+        let mut cfg = (*a.cfg).clone();
+        cfg.wallpapers = vec![config::WallpaperRule {
+            origin: config::Origin::User,
+            sel: config::Selector::default(),
+            source: WallSource::Path(path.clone()),
+            fit: Fit::Cover,
+            span: false,
+            span_lock: false,
+        }];
+        a.cfg = Arc::new(cfg);
+        a.loading.clear();
+        let _ = a.refresh_walls();
+        let key = a.loading.iter().next().cloned().expect("décodage lancé");
+        assert!(decode_wall(&key).is_err());
+        // Échec déjà retenu (par un autre écran) : pas de seconde annonce.
+        let stamp = wall_stamp(&path);
+        a.wall_failed.insert(path.clone(), stamp);
+        let _ = a.update_inner(Msg::WallLoaded(key, Err(("illisible".into(), stamp))));
+        a.loading.clear();
+        let _ = a.refresh_walls();
+        assert!(a.loading.is_empty(), "pas relu tant qu'il n'a pas changé");
+        std::fs::write(&path, "un contenu plus long, changé depuis").unwrap();
+        let _ = a.refresh_walls();
+        assert_eq!(a.loading.len(), 1, "relu après un changement");
+        let _ = std::fs::remove_file(&path);
     }
 }

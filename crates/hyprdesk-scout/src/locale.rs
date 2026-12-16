@@ -462,9 +462,6 @@ impl Lang {
             "Give the file a name" => "Donnez un nom au fichier",
             "This name is reserved" => "Ce nom est réservé",
             "This folder does not exist" => "Ce dossier n'existe pas",
-            "Double-click an image or a video: Quick Look" => {
-                "Double clic sur une image ou une vidéo : Coup d'œil"
-            }
             "uncompressed" => "décompressés",
             "Its names are encrypted: open it to give the password." => {
                 "Ses noms sont chiffrés : l'ouvrir pour donner le mot de passe."

@@ -634,7 +634,9 @@ binds.lua:<ligne>` met la ligne en commentaire.
 le terminal de hyprdesk, y figure dès qu'il est installé, à côté de kitty ou
 foot. Le raccourci se règle dans **Réglages → Raccourcis** (`keys.terminal`,
 `none` le coupe) ; une ligne de `hyprland.lua` déjà sur `SUPER + Return` est
-signalée par `hyprdesk hyprland-check` comme pour `SUPER + E`.
+signalée par `hyprdesk hyprland-check` comme pour `SUPER + E`. **Réglages →
+Terminal** réunit l'essentiel de HyprTerm, ses profils et ses plugins ; ses
+Préférences (`Ctrl + ,`) ont le reste.
 
 **Moniteur système.** `SUPER + ALT + Suppr` ouvre HyprPerf (`hyprdesk
 perfmon`, ou `hyprperf`) : performances, processus, groupes de ressources.

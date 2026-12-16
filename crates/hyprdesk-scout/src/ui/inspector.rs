@@ -136,7 +136,7 @@ impl<'a> Ui<'a> {
         for group in self.menu_groups(browser, Menu::Items) {
             let mut line = row![].spacing(4);
             let mut any = false;
-            for (label, _, action, danger) in group {
+            for (label, _, action, tone) in group {
                 if matches!(action, Action::Panel(PanelAction::Properties)) {
                     continue;
                 }
@@ -147,10 +147,7 @@ impl<'a> Ui<'a> {
                 any = true;
                 line = line.push(
                     self.button(
-                        text(label)
-                            .size(self.size() - 1.)
-                            .font(d.typography.body)
-                            .color(if danger { d.danger } else { d.ink }),
+                        self.menu_label(label, tone).size(self.size() - 1.),
                         Some(action),
                         false,
                     )
@@ -381,15 +378,7 @@ impl<'a> Ui<'a> {
                 let player = tab.player.as_ref();
                 let frame = player.and_then(|p| p.frame.as_ref());
                 let art: El<'a> = match (frame, image) {
-                    (Some(frame), _) => container(
-                        widget::image(frame.clone())
-                            .content_fit(ContentFit::Contain)
-                            .width(Fill)
-                            .height(Fill),
-                    )
-                    .center(Fill)
-                    .padding(10)
-                    .into(),
+                    (Some(frame), _) => container(frame.view()).center(Fill).padding(10).into(),
                     (None, Some((handle, dimensions))) => {
                         self.picture(handle, *dimensions, zoom, turns)
                     }

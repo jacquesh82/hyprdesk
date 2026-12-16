@@ -5,6 +5,7 @@ mod archive;
 mod archive_content;
 mod backend;
 mod backup;
+mod bands;
 mod browser;
 mod checksum;
 mod chooser;
