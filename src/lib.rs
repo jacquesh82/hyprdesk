@@ -169,6 +169,7 @@ pub mod volumes;
 pub mod wallpaper_fx;
 pub mod wayvnc;
 pub mod widgets;
+pub mod window_profile;
 pub mod windows;
 pub mod xdg_desktop;
 pub mod zones;

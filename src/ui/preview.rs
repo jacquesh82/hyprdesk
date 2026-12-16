@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 254] = [
+const SCENES: [&str; 257] = [
     "desktop",
     "typography",
     "icons",
@@ -216,6 +216,9 @@ const SCENES: [&str; 254] = [
     "wizard-9",
     "wizard-10",
     "performance",
+    "fenetres-style",
+    "fenetres-style-windows",
+    "fenetres-style-macos",
     "fenetres-apparence",
     "fenetres-regles",
     "curseur",
@@ -1222,7 +1225,11 @@ impl Preview {
             "son" => Some("sound"),
             "energie" => Some("energy"),
             "performance" => Some("performance"),
-            "fenetres-apparence" | "fenetres-regles" => Some("windows"),
+            "fenetres-style"
+            | "fenetres-style-windows"
+            | "fenetres-style-macos"
+            | "fenetres-apparence"
+            | "fenetres-regles" => Some("windows"),
             "curseur" | "gestes" => Some("input"),
             "environnement" => Some("hyprconfig"),
             "date-heure" => Some("datetime"),
@@ -2200,6 +2207,20 @@ impl Preview {
             h.gestures_added.clear();
             crate::hyprset::seed_gestures(h);
             self.app.subtabs.insert("input", "gestes");
+        }
+        // Style des fenêtres (MLG-631) : chaque profil, macOS retouché.
+        if SCENES[self.scene].starts_with("fenetres-style") {
+            use crate::window_profile::Profile;
+            self.app.subtabs.insert("windows", "style");
+            let g = &mut Arc::make_mut(&mut self.app.cfg).general;
+            match SCENES[self.scene] {
+                "fenetres-style-windows" => g.window_profile = Profile::Windows,
+                "fenetres-style-macos" => {
+                    g.window_profile = Profile::Macos;
+                    g.desktop_styles.macos.edges = false;
+                }
+                _ => {}
+            }
         }
         // Fenêtres, curseur, environnement (MLG-141, 142, 144) : valeurs
         // d'exemple, l'aperçu ne lit pas Hyprland.

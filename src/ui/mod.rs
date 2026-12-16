@@ -612,9 +612,9 @@ pub struct App {
     last_click: Option<(Id, usize, Instant)>,
     /// Hyprbars chargé par hyprdesk (plein bureau, option `hyprbars`).
     hyprbars_on: bool,
-    /// Focus en plein bureau posé dans Hyprland (`desktop_focus`) : les
-    /// valeurs posées, rien quand celles de Hyprland sont en place.
-    focus_applied: Option<[String; 6]>,
+    /// Focus et bords posés dans Hyprland en plein bureau (`desktop_focus`) :
+    /// vide quand ses valeurs sont en place.
+    focus_applied: crate::desktop_focus::Values,
     hovered: Option<(Id, usize)>,
     cursor: HashMap<Id, Point>,
     drag: Option<Drag>,
@@ -1269,7 +1269,7 @@ impl App {
             last_click: None,
             // État réel : une instance précédente a pu le laisser chargé.
             hyprbars_on: !preview && crate::hyprbars::loaded(),
-            focus_applied: None,
+            focus_applied: Vec::new(),
             hovered: None,
             cursor: HashMap::new(),
             drag: None,
@@ -1635,7 +1635,8 @@ impl App {
         } else if o.running_apps != n.running_apps || o.launcher.pinned != n.launcher.pinned {
             tasks.push(self.resolve_class_icons());
         }
-        if o.show_on != n.show_on || o.primary != n.primary {
+        if o.show_on != n.show_on || o.primary != n.primary || o.window_profile != n.window_profile
+        {
             tasks.push(self.sync_raised());
         }
         // Premier chargement (catalogue vide avant), raccourcis ou flou modifiés.
@@ -1979,9 +1980,9 @@ impl App {
         Self::window_result(self.windows.submap(want))
     }
 
-    /// Focus en plein bureau (`focus`) : posé tant qu'un écran est en plein
-    /// bureau, les valeurs d'avant rendues en sortant (hors du fil de
-    /// l'interface). Comme Hyprbars, les options de Hyprland sont globales.
+    /// Focus et bords du style en vigueur (`window_profile`) : posés tant
+    /// qu'un écran est en plein bureau, les valeurs d'avant rendues en sortant
+    /// (hors du fil de l'interface). Comme Hyprbars, les options de Hyprland sont globales.
     fn sync_desktop_focus(&mut self) -> Task<Msg> {
         if self.preview {
             return Task::none();
@@ -1990,18 +1991,23 @@ impl App {
             .applied
             .values()
             .any(|(m, _)| *m == DesktopMode::FullDesktop);
-        let want = full
-            .then(|| crate::desktop_focus::values(&self.cfg.general.desktop_focus))
-            .flatten();
+        let want = if full {
+            crate::desktop_focus::values(&crate::window_profile::prefs(&self.cfg))
+        } else {
+            Vec::new()
+        };
         if want == self.focus_applied {
             return Task::none();
         }
         self.focus_applied = want.clone();
         Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || match want {
-                    Some(v) => crate::desktop_focus::apply(&v),
-                    None => crate::desktop_focus::restore(),
+                tokio::task::spawn_blocking(move || {
+                    if want.is_empty() {
+                        crate::desktop_focus::restore()
+                    } else {
+                        crate::desktop_focus::apply(&want)
+                    }
                 })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
@@ -2018,14 +2024,20 @@ impl App {
     /// Hyprbars : chargé en plein bureau si l'option est active, déchargé
     /// sinon (hors du fil de l'interface).
     fn sync_hyprbars(&mut self) -> Task<Msg> {
-        // Recompilé dès que Hyprland est mis à jour, sauf chemin réglé.
+        let bars = crate::window_profile::prefs(&self.cfg).bars;
+        // Recompilé dès que Hyprland est mis à jour, sauf chemin réglé ; rien
+        // tant que le plein bureau n'a pas servi (le style par défaut a des
+        // barres, même pour qui reste en mosaïque).
         crate::hyprbars_build::watch(
             !self.preview
-                && self.cfg.general.hyprbars
+                && bars
+                && (self.hyprbars_on
+                    || self.cfg.general.hyprbars
+                    || self.cfg.general.window_profile.full_desktop())
                 && self.cfg.general.hyprbars_path.trim().is_empty(),
         );
         // Plugin global : chargé dès qu'un écran est en plein bureau.
-        let want = self.cfg.general.hyprbars
+        let want = bars
             && self
                 .applied
                 .values()
@@ -2431,12 +2443,22 @@ impl App {
         self.quicklook.as_ref().is_some_and(|q| q.fenetre)
     }
 
-    /// Mode mémorisé d'un workspace (no-desktop par défaut).
+    /// Mode d'un workspace que rien n'a réglé : celui du profil de fenêtres
+    /// (MLG-631). Les scratchpads n'ont pas de bureau à eux.
+    fn default_mode(&self, ws: &str) -> DesktopMode {
+        if self.cfg.general.window_profile.full_desktop() && !ws.starts_with("special:") {
+            DesktopMode::FullDesktop
+        } else {
+            DesktopMode::NoDesktop
+        }
+    }
+
+    /// Mode mémorisé d'un workspace, sinon celui du profil.
     fn ws_mode(&self, ws: &str) -> DesktopMode {
         self.ws_modes
             .get(ws)
             .copied()
-            .unwrap_or(DesktopMode::NoDesktop)
+            .unwrap_or_else(|| self.default_mode(ws))
     }
 
     /// Mode voulu d'un écran : celui du workspace affiché ; écran imposé en
@@ -2453,6 +2475,13 @@ impl App {
         if self.cfg.general.forced_mode(name, ws) == Some("no-desktop") {
             return DesktopMode::NoDesktop;
         }
+        // Le Panorama tient son écran : le profil n'y met pas de bureau.
+        if self.cfg.general.window_profile.full_desktop()
+            && !self.ws_modes.contains_key(ws)
+            && self.is_panorama(name)
+        {
+            return DesktopMode::NoDesktop;
+        }
         self.ws_mode(ws)
     }
 
@@ -2466,7 +2495,8 @@ impl App {
 
     /// Retient le mode d'un workspace (et l'écrit, hors aperçu).
     fn store_mode(&mut self, ws: &str, mode: DesktopMode) {
-        let changed = if mode == DesktopMode::NoDesktop {
+        // Le mode du profil ne s'écrit pas : changer de profil le change.
+        let changed = if mode == self.default_mode(ws) {
             self.ws_modes.remove(ws).is_some()
         } else {
             self.ws_modes.insert(ws.to_string(), mode) != Some(mode)
@@ -5190,8 +5220,9 @@ impl App {
                 // fenêtres de même classe et de même titre ne se distinguent
                 // pas, et l'active déjà devant n'en bouge pas.
                 if self.active_window.is_some()
-                    && self.focus_applied.is_some()
-                    && self.cfg.general.desktop_focus.mode == crate::config::FocusMode::Mouse
+                    && !self.focus_applied.is_empty()
+                    && crate::window_profile::prefs(&self.cfg).focus.mode
+                        == crate::config::FocusMode::Mouse
                 {
                     return Task::batch([
                         global,
@@ -5411,7 +5442,7 @@ impl App {
                 // Le focus du bureau est revenu à celui des fichiers : reposé
                 // au passage suivant, d'après un nouvel instantané.
                 crate::desktop_focus::forget();
-                self.focus_applied = None;
+                self.focus_applied.clear();
                 let idle = self.cfg.general.idle.clone();
                 let bars = self.hyprbars_on;
                 let (fg, bg) = (self.cfg.general.theme.fg, self.cfg.general.theme.bg);
@@ -8705,6 +8736,47 @@ mod regression_tests {
         assert!(app.visible);
         let _ = app.set_monitors(vec![on("2")]);
         assert_eq!(app.mode(), DesktopMode::LauncherOnly, "le 2 aussi");
+    }
+
+    /// Profil Windows 11 ou macOS (MLG-631) : plein bureau d'office, la
+    /// mosaïque à la demande — et retenue ; un mode imposé garde le dernier mot.
+    #[test]
+    fn profil_en_plein_bureau_d_office() {
+        use crate::window_profile::Profile;
+        let mut app = app();
+        let on = |ws: &str| Monitor {
+            dpms_off: false,
+            workspace: ws.into(),
+            ..monitor("A", true)
+        };
+        let set = |app: &mut App, p: Profile| {
+            let mut cfg = (*app.cfg).clone();
+            cfg.general.window_profile = p;
+            cfg.general
+                .forced_modes
+                .insert("ws:9".into(), "no-desktop".into());
+            let _ = app.install_config(std::sync::Arc::new(cfg));
+        };
+        app.surfaces.insert(Id::unique(), "A".into());
+        let _ = app.set_monitors(vec![on("1")]);
+        assert_eq!(app.mode(), DesktopMode::NoDesktop);
+        set(&mut app, Profile::Windows);
+        assert_eq!(app.applied_mode("A"), DesktopMode::FullDesktop, "aussitôt");
+        // Super+D : mosaïque, retenue en revenant sur ce workspace.
+        let _ = app.set_mode(DesktopMode::NoDesktop);
+        assert_eq!(app.ws_modes.get("1"), Some(&DesktopMode::NoDesktop));
+        let _ = app.set_monitors(vec![on("2")]);
+        assert_eq!(app.mode(), DesktopMode::FullDesktop);
+        let _ = app.set_monitors(vec![on("1")]);
+        assert_eq!(app.mode(), DesktopMode::NoDesktop);
+        // Le mode du profil ne se retient pas : il suit le profil.
+        let _ = app.set_mode(DesktopMode::FullDesktop);
+        assert!(app.ws_modes.is_empty());
+        let _ = app.set_monitors(vec![on("9")]);
+        assert_eq!(app.mode(), DesktopMode::NoDesktop, "imposé");
+        let _ = app.set_monitors(vec![on("1")]);
+        set(&mut app, Profile::Hyprland);
+        assert_eq!(app.applied_mode("A"), DesktopMode::NoDesktop);
     }
 
     /// Scratchpad (workspace spécial) ouvert par-dessus : le sélecteur de mode

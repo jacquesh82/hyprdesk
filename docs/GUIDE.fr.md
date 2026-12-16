@@ -481,6 +481,27 @@ Modes imposés** fixe le mode d'un écran ou d'un workspace précis. Une fenêtr
 déplacée ou redimensionnée en bureau complet garde sa place, par application
 et par workspace ; « Oublier ces places » les efface (**Réglages → Bureau**).
 
+**Style des fenêtres : Hyprland, Windows 11 ou macOS.** **Réglages →
+Fenêtres → Style** choisit le comportement des fenêtres, et d'elles seules :
+la barre, le dock, le thème et le fond d'écran restent les vôtres.
+
+| Profil | Un workspace s'ouvre | En bureau complet |
+| --- | --- | --- |
+| Hyprland (défaut) | en mosaïque | à la manière de Windows 11 ; macOS ou vos réglages au choix |
+| Windows 11 | en bureau complet | un clic met la fenêtre devant et agit dedans |
+| macOS | en bureau complet | le premier clic ne fait que mettre la fenêtre devant |
+
+Un workspace en mosaïque garde toujours le comportement de Hyprland, et un
+mode imposé l'emporte toujours sur le profil. Les deux styles ajoutent des
+barres de titre, redimensionnent les fenêtres par leurs bords et les
+aimantent entre elles. Ce que vous changez (dans **Style**, ou le focus dans
+**Réglages → Bureau**) est gardé pour ce style ; **Rétablir** rend ses
+préréglages. **Mes réglages** reprend le focus et les barres de titre réglés
+avant les profils. En ligne de commande : `hyprdesk config set
+window_profile windows`, `hyprdesk config set full_desktop_style macos`. Le
+focus et les bords sont des options globales de Hyprland : tant qu'un écran
+est en bureau complet, ils valent aussi pour un écran voisin en mosaïque.
+
 **Navigation au clavier dans le dock.** Ouvrez le dock en mode lanceur seul,
 ou par Tab depuis le bureau complet, pour lui donner le clavier. Flèches, Tab
 et Maj + Tab changent de case, Début et Fin vont aux bouts, Entrée ou Espace

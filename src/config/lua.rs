@@ -427,8 +427,9 @@ fn parse_tiling(t: &Table, tiling: &mut crate::tiling::Tiling) -> mlua::Result<(
 }
 
 /// `hd.config({ focus = { mode, threshold, swallow_click, on_activate,
-/// on_close } })` : le focus en plein bureau.
-fn desktop_focus(f: &Table) -> mlua::Result<DesktopFocus> {
+/// on_close } })` : le focus en plein bureau ; ce qui n'est pas dit vient de
+/// `base`.
+fn desktop_focus(f: &Table, base: DesktopFocus) -> mlua::Result<DesktopFocus> {
     const C: &str = "hd.config.focus";
     check_keys(
         f,
@@ -441,7 +442,7 @@ fn desktop_focus(f: &Table) -> mlua::Result<DesktopFocus> {
         ],
         C,
     )?;
-    let mut d = DesktopFocus::default();
+    let mut d = base;
     if let Some(s) = opt_string(f, "mode", C)? {
         d.mode = FocusMode::parse(&s).ok_or_else(|| {
             err(crate::tr!(
@@ -470,6 +471,36 @@ fn desktop_focus(f: &Table) -> mlua::Result<DesktopFocus> {
         })?;
     }
     Ok(d)
+}
+
+/// `hd.config({ desktop_styles = { windows = { focus, hyprbars, edges },
+/// macos = { … } } })` : retouches des styles du plein bureau (MLG-631) ; ce
+/// qui n'est pas dit garde le préréglage.
+fn desktop_styles(t: &Table, all: &mut crate::window_profile::Styles) -> mlua::Result<()> {
+    use crate::window_profile::Style;
+    const C: &str = "hd.config.desktop_styles";
+    check_keys(t, &["windows", "macos"], C)?;
+    for style in [Style::Windows, Style::Macos] {
+        let Some(s) = t.get::<Option<Table>>(style.as_str())? else {
+            continue;
+        };
+        let ctx = format!("{C}.{}", style.as_str());
+        check_keys(&s, &["focus", "hyprbars", "edges"], &ctx)?;
+        let mut p = style.preset();
+        if let Some(f) = s.get::<Option<Table>>("focus")? {
+            p.focus = desktop_focus(&f, p.focus)?;
+        }
+        if let Some(v) = opt_bool(&s, "hyprbars", &ctx)? {
+            p.bars = v;
+        }
+        if let Some(v) = opt_bool(&s, "edges", &ctx)? {
+            p.edges = v;
+        }
+        if let Some(slot) = all.get_mut(style) {
+            *slot = p;
+        }
+    }
+    Ok(())
 }
 
 /// Un raccourci personnel de `keys.custom` (MLG-445).
@@ -720,6 +751,9 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "autostart",
             "desktop_files",
             "float_launched",
+            "window_profile",
+            "full_desktop_style",
+            "desktop_styles",
             "focus",
             "hyprbars",
             "hyprbars_path",
@@ -906,8 +940,29 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
     if let Some(v) = opt_bool(t, "float_launched", CTX)? {
         g.float_launched = v;
     }
+    if let Some(s) = opt_string(t, "window_profile", CTX)? {
+        g.window_profile = crate::window_profile::Profile::parse(&s).ok_or_else(|| {
+            err(crate::tr!(
+                "{C} : window_profile « {s} » inconnu (hyprland, windows, macos)",
+                C = CTX,
+                s = s
+            ))
+        })?;
+    }
+    if let Some(s) = opt_string(t, "full_desktop_style", CTX)? {
+        g.full_desktop_style = crate::window_profile::Style::parse(&s).ok_or_else(|| {
+            err(crate::tr!(
+                "{C} : full_desktop_style « {s} » inconnu (windows, macos, custom)",
+                C = CTX,
+                s = s
+            ))
+        })?;
+    }
+    if let Some(d) = t.get::<Option<Table>>("desktop_styles")? {
+        desktop_styles(&d, &mut g.desktop_styles)?;
+    }
     if let Some(f) = t.get::<Option<Table>>("focus")? {
-        g.desktop_focus = desktop_focus(&f)?;
+        g.desktop_focus = desktop_focus(&f, DesktopFocus::default())?;
     }
     if let Some(v) = opt_bool(t, "hyprbars", CTX)? {
         g.hyprbars = v;

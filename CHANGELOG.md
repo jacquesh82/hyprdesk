@@ -10,6 +10,15 @@ and this project adheres to
 
 ### Added
 
+- **Window styles: Hyprland, Windows 11 or macOS** — Settings → Windows →
+  Style picks how windows behave, with presets for what brings a window to
+  the front, what the first click does, title bars, edges and snapping. The
+  Windows 11 and macOS profiles open every workspace in full desktop; with
+  the Hyprland profile, a workspace in full desktop now behaves the
+  Windows 11 way by default (macOS and your previous settings, “My
+  settings”, are one click away). Tiled workspaces are never touched, nor are
+  the bar, dock, theme and wallpaper. Each style keeps your changes, and
+  Restore gives its presets back (MLG-631).
 - **YouTube module in the Panorama** — follows one channel: views gained,
   pace of each video, engagement, publishing rhythm, and every video
   compared with the median of its format (videos and Shorts apart), with a
