@@ -10,6 +10,12 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles behavior profiles** — Settings → Behavior sets HyprFiles up the
+  hyprdesk, macOS or Windows 11 way in one click: shortcuts, default view and
+  place of the path bar. Your own changes are kept for each profile, and
+  “Restore this profile” brings its presets back. Existing settings stay as
+  they are. In Open and Save dialogs, Enter now always confirms, even with
+  the Finder shortcuts (MLG-647).
 - **HyprTerm: profiles, preferences and a command palette** — `Ctrl + ,`
   opens a Preferences window for behavior, profiles (font, colors, cursor,
   program, starting folder), shortcuts, plugins and passwords; changes apply

@@ -195,7 +195,7 @@ impl<'a> Ui<'a> {
 
     /// Bandeau du mode Disposition : ce qu'on y fait, et comment en sortir.
     pub(super) fn arrange_banner(self) -> El<'a> {
-        let reset = self.app.settings.layout != crate::layout::Layout::default();
+        let reset = self.app.settings.layout != self.app.settings.behavior.preset().layout;
         let content = row![
             glyph("grip", 17., self.design.accent),
             column![
