@@ -4580,6 +4580,7 @@ mod tests {
             hd.exec = function(cmd) ran[#ran + 1] = cmd; return "" end
             hd.network = function() return nil end
             hd.bluetooth = function() return nil end
+            hd.has = function(programme) return programme end
             "#,
         )
         .exec()
@@ -4591,6 +4592,17 @@ mod tests {
         let ran: Vec<String> = lua.globals().get("ran").unwrap();
         assert!(ran.iter().any(|c| c.contains("nmcli")), "{ran:?}");
         assert!(ran.iter().any(|c| c.contains("bluetoothctl")), "{ran:?}");
+
+        // Programmes absents aussi (MLG-635) : cachés, sans rien lancer.
+        lua.load("ran = {}; hd.has = function() return nil end")
+            .exec()
+            .unwrap();
+        for id in ["network", "bluetooth"] {
+            let r = render(&lua, id).unwrap();
+            assert_eq!(r.get::<String>("state").unwrap(), "hidden", "{id}");
+        }
+        let ran: Vec<String> = lua.globals().get("ran").unwrap();
+        assert!(ran.is_empty(), "{ran:?}");
     }
 
     #[test]
