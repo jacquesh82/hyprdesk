@@ -166,6 +166,9 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprFiles shows a picture from each video instead of a generic icon** — in
+  the Icons and Gallery views, as it already did for images. Needs
+  `ffmpegthumbnailer` or `ffmpeg` (MLG-686).
 - **HyprFiles: videos and large animated images no longer flicker in Quick
   Look** — each image reached the graphics card one or two frames late and
   left a blank in the meantime (MLG-640).
