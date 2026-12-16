@@ -14,10 +14,12 @@ pub(in crate::ui) mod corners;
 mod ghost;
 pub(in crate::ui) mod layout;
 mod selection;
+mod snap_preview;
 mod surface;
 
 pub(in crate::ui) use ghost::{FILES_GHOST_TICK, FilesGhost, Ghost};
 pub(in crate::ui) use selection::DeskLasso;
+pub(in crate::ui) use snap_preview::SnapDrag;
 
 use crate::i18n::text;
 use iced::widget::{Space, button, column, container, pick_list, radio, row};

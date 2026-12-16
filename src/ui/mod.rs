@@ -389,6 +389,10 @@ pub enum Msg {
     FilesGhostTick,
     /// Pointeur relevé pour le fantôme de HyprFiles (global).
     FilesGhostAt(Option<(f32, f32)>),
+    /// Fenêtre glissée par sa barre de titre : trame, puis pointeur relevé
+    /// (MLG-634).
+    SnapDragTick,
+    SnapDragAt(Option<(f32, f32)>),
     /// Image de l'élément glissé hors de HyprFiles : chemin glissé, image,
     /// extension en pastille.
     FilesGhostImage(
@@ -608,6 +612,8 @@ pub struct App {
     drag_ghost: Option<plugins::desktop::Ghost>,
     /// Éléments glissés hors de HyprFiles, dessinés par le bureau (MLG-515).
     files_ghost: Option<plugins::desktop::FilesGhost>,
+    /// Fenêtre glissée par sa barre de titre, et la zone qu'elle vise.
+    snap_drag: Option<plugins::desktop::SnapDrag>,
     /// Dernier clic sur une icône (surface, icône, instant) : double clic.
     last_click: Option<(Id, usize, Instant)>,
     /// Hyprbars chargé par hyprdesk (plein bureau, option `hyprbars`).
@@ -1268,6 +1274,7 @@ impl App {
             desk_lasso: None,
             drag_ghost: None,
             files_ghost: None,
+            snap_drag: None,
             last_click: None,
             // État réel : une instance précédente a pu le laisser chargé.
             hyprbars_on: !preview && crate::hyprbars::loaded(),
@@ -2798,21 +2805,9 @@ impl App {
     fn snap_window(&mut self, key: crate::window_snap::Key) -> Task<Msg> {
         let style = crate::window_profile::style(&self.cfg);
         let desks = self
-            .monitors
-            .iter()
-            .filter(|m| {
-                matches!(self.applied.get(&m.name), Some((DesktopMode::FullDesktop, ws)) if *ws == m.workspace)
-            })
-            .map(|m| {
-                let (l, t, r, b) = m.reserved;
-                let area = (
-                    (m.x + l) as i32,
-                    (m.y + t) as i32,
-                    (m.width as f32 - l - r) as i32,
-                    (m.height as f32 - t - b) as i32,
-                );
-                (m.workspace.clone(), area)
-            })
+            .full_desks()
+            .into_iter()
+            .map(|(m, _, area)| (m.workspace.clone(), area))
             .collect();
         Self::window_result(self.windows.snap(crate::windows::Snap {
             key,
@@ -4920,7 +4915,13 @@ impl App {
         match msg {
             Msg::Noop | Msg::DrawerFullscreen(..) | Msg::DrawerFloats(..) => Damage::None,
             // Fantôme de HyprFiles : sa surface seule, à chaque trame.
-            Msg::FilesGhostTick => Damage::None,
+            Msg::FilesGhostTick | Msg::SnapDragTick => Damage::None,
+            Msg::SnapDragAt(at) => match self.snap_drag_damage(*at) {
+                Some(id) => Damage::Only(vec![id]),
+                None => Damage::None,
+            },
+            // Seule la zone d'ancrage change, et sa surface se ferme.
+            Msg::Hypr(hypr::Update::TitleDrag(_)) => Damage::None,
             Msg::FilesGhostAt(_) => match self.files_ghost_surface() {
                 Some(id) => Damage::Only(vec![id]),
                 None => Damage::None,
@@ -5328,6 +5329,7 @@ impl App {
                     Task::none()
                 }
             }
+            Msg::Hypr(hypr::Update::TitleDrag(d)) => self.title_drag(d),
             Msg::Hypr(hypr::Update::Urgent(addr)) => {
                 // La relecture des fenêtres suit dans le flux : la barre saura
                 // où placer son losange.
@@ -7279,6 +7281,8 @@ impl App {
                 self.desk_press(win);
                 Task::none()
             }
+            Msg::SnapDragTick => self.snap_drag_tick(),
+            Msg::SnapDragAt(at) => self.snap_drag_at(at),
             Msg::FilesGhostTick => self.files_ghost_tick(),
             Msg::FilesGhostAt(at) => self.files_ghost_at(at),
             Msg::FilesGhostImage(path, image, badge) => {
@@ -7562,6 +7566,11 @@ impl App {
         }
         if self.osd.is_some() {
             subs.push(iced::time::every(Duration::from_millis(250)).map(|_| Msg::OsdTick));
+        }
+        if self.snap_drag.is_some() {
+            subs.push(
+                iced::time::every(plugins::desktop::FILES_GHOST_TICK).map(|_| Msg::SnapDragTick),
+            );
         }
         if self.files_ghost.is_some() {
             subs.push(
@@ -7856,6 +7865,9 @@ impl App {
         }
         if self.is_drag_ghost(id) {
             return self.view_drag_ghost();
+        }
+        if self.is_snap_preview(id) {
+            return self.view_snap_preview();
         }
         if self.is_files_ghost(id) {
             return self.view_files_ghost();
@@ -8203,6 +8215,7 @@ fn msg_name(m: &Msg) -> &'static str {
         Msg::Hypr(hypr::Update::ActiveWindow(_)) => "Hypr::ActiveWindow",
         Msg::Hypr(hypr::Update::Reloaded) => "Hypr::Reloaded",
         Msg::Hypr(hypr::Update::Screencasts(_)) => "Hypr::Screencasts",
+        Msg::Hypr(hypr::Update::TitleDrag(_)) => "Hypr::TitleDrag",
         Msg::Poll => "Poll",
         Msg::Frame => "Frame",
         Msg::Rotate => "Rotate",

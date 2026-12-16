@@ -11,6 +11,11 @@
 //!
 //! Un exemplaire par ABI, `$XDG_DATA_HOME/hyprdesk/hyprbars/<abi>/hyprbars.so` :
 //! celui de la session en cours reste en place pendant une mise à jour.
+//!
+//! Le source reçoit un ajout (`EDITS`) : la barre de titre annonce le début et
+//! la fin d'un glissé sur le socket d'événements de Hyprland, qui n'en dit
+//! rien lui-même. C'est ce qui permet d'ancrer une fenêtre à la souris
+//! (MLG-634). Un source qui a changé est compilé tel quel.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,6 +29,145 @@ const ROOTS: [&str; 2] = ["/usr/include", "/usr/local/include"];
 /// Rythme de la surveillance ; c'est aussi le calme attendu après la pose
 /// des en-têtes, le temps que la mise à jour des paquets se termine.
 const TICK: Duration = Duration::from_secs(60);
+
+/// Événement ajouté : `hyprdeskdrag>>move,<adresse>,<x>,<y>` au début d'un
+/// glissé par la barre de titre, `drop,…` à la fin (pointeur compris).
+pub const DRAG_EVENT: &str = "hyprdeskdrag";
+
+/// Version de l'ajout, notée à côté du plugin : une autre le fait recompiler.
+const REVISION: &str = "1";
+
+/// Ce que `barDeco.cpp` reçoit en tête.
+const DRAG_CPP: &str = r#"#include "barDeco.hpp"
+#include <format>
+extern "C" {
+#include <lua.h>
+}
+#include <hyprland/src/ipc/s2/S2.hpp>
+#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/layout/LayoutManager.hpp>
+#include <hyprland/src/managers/input/InputManager.hpp>
+#include "globals.hpp"
+
+// hyprdesk : fenêtre glissée par sa barre de titre.
+static PHLWINDOWREF hyprdeskDragged;
+
+static void hyprdeskDrag(const char* what, PHLWINDOW w) {
+    if (!w)
+        return;
+    const auto AT = g_pInputManager->getMouseCoordsInternal();
+    IPC::Socket2::sock()->postEvent({.event = "hyprdeskdrag", .data = std::format("{},{:x},{},{}", what, (uintptr_t)w.get(), (int)AT.x, (int)AT.y)});
+}
+
+// Donne cette taille à la fenêtre glissée, sa barre de titre sous le pointeur
+// (fx : où, de 0 à 1), et reprend le glissé de là.
+static void hyprdeskRegrab(PHLWINDOW w, const Vector2D& size, double fx) {
+    const auto   AT  = g_pInputManager->getMouseCoordsInternal();
+    const double BAR = g_pGlobalState->config.barHeight->value();
+    g_layoutManager->endDragTarget();
+    (void)Config::Actions::resize(size, false, w);
+    (void)Config::Actions::move(Vector2D{AT.x - size.x * fx, AT.y + BAR / 2.0}, false, w);
+    g_layoutManager->beginDragTarget(w->layoutTarget(), MBIND_MOVE);
+}
+
+int hyprdeskGrab(lua_State* L) {
+    const auto   W  = hyprdeskDragged.lock();
+    const double SX = lua_tonumber(L, 1), SY = lua_tonumber(L, 2), FX = lua_tonumber(L, 3);
+    if (W && W->layoutTarget() && SX >= 1 && SY >= 1 && FX >= 0 && FX <= 1)
+        hyprdeskRegrab(W, {SX, SY}, FX);
+    return 0;
+}
+"#;
+
+/// Début d'un glissé. Une fenêtre maximisée reprend sa taille : Hyprland la
+/// centre sur le pointeur, qui tiendrait son milieu et non sa barre.
+const MOVE_CPP: &str = r#"void CHyprBar::handleMovement() {
+    const auto HDW    = m_pWindow.lock();
+    const auto HDFROM = HDW->layoutTarget()->position();
+    const auto HDAT   = g_pInputManager->getMouseCoordsInternal();
+    hyprdeskDragged   = HDW;
+    Hyprutils::Utils::CScopeGuard hyprdeskThen([&] {
+        const auto HDNOW = HDW->layoutTarget()->position();
+        if (HDW->layoutTarget()->floating() && HDFROM.w >= 1 && (HDNOW.w != HDFROM.w || HDNOW.h != HDFROM.h))
+            hyprdeskRegrab(HDW, {HDNOW.w, HDNOW.h}, std::clamp((HDAT.x - HDFROM.x) / HDFROM.w, 0.0, 1.0));
+        hyprdeskDrag("move", HDW);
+    });
+"#;
+
+/// Ajouts : (fichier, repère présent une seule fois, remplacement).
+const EDITS: [(&str, &str, &str); 6] = [
+    ("barDeco.cpp", "#include \"barDeco.hpp\"\n", DRAG_CPP),
+    // Relâchée au-dessus d'une barre ou d'un dock, la fenêtre glissée l'est
+    // quand même.
+    (
+        "barDeco.cpp",
+        "IPointer::SButtonEvent e) {\n    if (!inputIsValid())\n        return;\n",
+        r#"IPointer::SButtonEvent e) {
+    if (m_bDraggingThis && e.state != WL_POINTER_BUTTON_STATE_PRESSED) {
+        handleUpEvent(info);
+        return;
+    }
+
+    if (!inputIsValid())
+        return;
+"#,
+    ),
+    (
+        "barDeco.cpp",
+        "void CHyprBar::handleMovement() {\n",
+        MOVE_CPP,
+    ),
+    (
+        "barDeco.cpp",
+        "        g_layoutManager->endDragTarget();\n        m_bDraggingThis = false;\n        if (m_bTouchEv)\n",
+        r#"        g_layoutManager->endDragTarget();
+        m_bDraggingThis = false;
+        // Pas un bord tiré pour redimensionner.
+        if (hyprdeskDragged.lock() == m_pWindow.lock())
+            hyprdeskDrag("drop", m_pWindow.lock());
+        hyprdeskDragged.reset();
+        if (m_bTouchEv)
+"#,
+    ),
+    (
+        "main.cpp",
+        "int setLuaTitle(lua_State* L) {\n",
+        "int hyprdeskGrab(lua_State* L);\n\nint setLuaTitle(lua_State* L) {\n",
+    ),
+    (
+        "main.cpp",
+        "    HyprlandAPI::addLuaFunction(PHANDLE, \"hyprbars\", \"set_title\", ::setLuaTitle);\n",
+        "    HyprlandAPI::addLuaFunction(PHANDLE, \"hyprbars\", \"set_title\", ::setLuaTitle);\n    \
+         HyprlandAPI::addLuaFunction(PHANDLE, \"hyprbars\", \"hyprdesk_grab\", ::hyprdeskGrab);\n",
+    ),
+];
+
+/// Un source avec ses ajouts, ou `None` si un repère manque.
+fn edited(file: &str, source: &str) -> Option<String> {
+    EDITS
+        .iter()
+        .filter(|(f, ..)| *f == file)
+        .try_fold(source.to_string(), |s, (_, from, to)| {
+            (s.matches(from).count() == 1).then(|| s.replacen(from, to, 1))
+        })
+}
+
+/// Les sources ajoutés, tous ou aucun.
+fn add_edits(dir: &Path) -> std::io::Result<bool> {
+    let mut out = Vec::new();
+    for file in ["barDeco.cpp", "main.cpp"] {
+        let path = dir.join(file);
+        let Some(s) = edited(file, &std::fs::read_to_string(&path)?) else {
+            return Ok(false);
+        };
+        out.push((path, s));
+    }
+    for (path, s) in out {
+        std::fs::write(path, s)?;
+    }
+    Ok(true)
+}
 
 fn base(var: &str, fallback: &str) -> PathBuf {
     std::env::var_os(var)
@@ -118,6 +262,11 @@ pub fn built(abi: &str) -> Option<PathBuf> {
     (safe(abi) && p.is_file()).then_some(p)
 }
 
+/// Ce plugin a les ajouts de cette version de hyprdesk.
+fn current(plugin: &Path) -> bool {
+    std::fs::read_to_string(plugin.with_file_name("revision")).is_ok_and(|r| r.trim() == REVISION)
+}
+
 /// Révision du dépôt associée à ce commit de Hyprland.
 fn pin(manifest: &str, commit: &str) -> Option<String> {
     let v: toml::Value = toml::from_str(manifest).ok()?;
@@ -197,18 +346,40 @@ fn build(root: &Path, abi: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&pc_dir).map_err(|e| e.to_string())?;
     std::fs::write(pc_dir.join("hyprland.pc"), private_pc(&pc, root)).map_err(|e| e.to_string())?;
 
-    run(Command::new("nice")
-        .args(["-n", "19", "make", "-C"])
-        .arg(src.join("hyprbars"))
-        .arg("all")
-        .env("PKG_CONFIG_PATH", &pc_dir)
-        .env("LC_ALL", "C"))?;
+    let dir = src.join("hyprbars");
+    let make = || {
+        run(Command::new("nice")
+            .args(["-n", "19", "make", "-C"])
+            .arg(&dir)
+            .arg("all")
+            .env("PKG_CONFIG_PATH", &pc_dir)
+            .env("LC_ALL", "C"))
+    };
+    // Source changé, ou ajouts qui ne compilent plus avec ce Hyprland : les
+    // barres de titre comptent plus que l'ancrage à la souris.
+    let added = match add_edits(&dir) {
+        Ok(true) => make().map(|_| ()),
+        Ok(false) => Err("barDeco.cpp".to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    if let Err(e) = added {
+        tracing::warn!(
+            "{}",
+            crate::tr!(
+                "Hyprbars compilé tel quel, sans l'ancrage des fenêtres à la souris : {e}",
+                e = e
+            )
+        );
+        run(git(&src).args(["checkout", "-q", "-f", "--detach", &rev]))?;
+        make()?;
+    }
 
     let dir = data_dir().join(abi);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let (tmp, out) = (dir.join(".hyprbars.so.new"), dir.join("hyprbars.so"));
     std::fs::copy(src.join("hyprbars/hyprbars.so"), &tmp).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("revision"), REVISION).map_err(|e| e.to_string())?;
     Ok(out)
 }
 
@@ -250,7 +421,7 @@ fn ensure() -> Result<(PathBuf, String, bool), String> {
     let Some((root, abi)) = headers() else {
         return Err(crate::i18n::tr("en-têtes de Hyprland introuvables").to_string());
     };
-    if let Some(p) = built(&abi) {
+    if let Some(p) = built(&abi).filter(|p| current(p)) {
         return Ok((p, abi, false));
     }
     tracing::info!("Hyprbars : compilation pour {abi}");
@@ -341,13 +512,14 @@ fn tick(retry: &mut Retry) {
     let Some((root, abi)) = headers() else {
         return;
     };
-    if built(&abi).is_some() || !settled(&root) || !retry.due(&abi, Instant::now()) {
+    let old = built(&abi);
+    if old.as_deref().is_some_and(current) || !settled(&root) || !retry.due(&abi, Instant::now()) {
         return;
     }
     // Une mise à jour, pas la première compilation.
     let update = std::fs::read_dir(data_dir()).is_ok_and(|mut d| d.next().is_some());
     match ensure() {
-        Ok((_, _, true)) if update => crate::hypr::notify(
+        Ok((_, _, true)) if update && old.is_none() => crate::hypr::notify(
             3,
             6000,
             crate::i18n::tr("Hyprland mis à jour : barres de titre Hyprbars recompilées"),
@@ -355,7 +527,8 @@ fn tick(retry: &mut Retry) {
         Ok(_) => {}
         Err(e) => {
             tracing::warn!("{}", crate::tr!("Hyprbars : {r}", r = e));
-            if retry.failed(Instant::now()) {
+            // Un exemplaire d'avant sert encore : rien à signaler.
+            if retry.failed(Instant::now()) && old.is_none() {
                 crate::hypr::notify(
                     0,
                     10000,
@@ -419,6 +592,26 @@ commit_pins = [
         assert!(pc.contains("Cflags: -I/usr/include "), "{pc}");
     }
 
+    /// Les ajouts visent des lignes uniques ; un source changé n'est pas
+    /// modifié à moitié.
+    #[test]
+    fn ajouts_au_source() {
+        for file in ["barDeco.cpp", "main.cpp"] {
+            let edits = EDITS.iter().filter(|(f, ..)| *f == file);
+            let src: String = edits.clone().map(|(_, from, _)| *from).collect();
+            let out = edited(file, &src).expect("repères uniques");
+            for (_, _, to) in edits {
+                assert!(out.contains(to));
+            }
+            assert_eq!(
+                edited(file, &src.replace("void", "int").replace("lua_State", "x")),
+                None
+            );
+            assert_eq!(edited(file, &format!("{src}{src}")), None);
+        }
+        assert!(DRAG_CPP.contains(&format!("\"{DRAG_EVENT}\"")));
+    }
+
     #[test]
     fn essais_espaces_puis_remis_a_zero() {
         let (mut r, t) = (Retry::default(), Instant::now());
@@ -443,6 +636,21 @@ commit_pins = [
         }
         let (p, abi, fresh) = ensure().unwrap();
         assert!(fresh && p.is_file() && built(&abi) == Some(p));
+        // Les ajouts y sont : sinon le source d'hyprwm a changé.
+        let bar = tmp.join("cache/hyprdesk/hyprbars/src/hyprbars/barDeco.cpp");
+        assert!(std::fs::read_to_string(bar).unwrap().contains(DRAG_EVENT));
+        // Un nom C++ à la place d'une fonction C de Lua : Hyprland quitterait
+        // au premier appel.
+        let names = run(Command::new("nm")
+            .args(["-D", "--undefined-only"])
+            .arg(built(&abi).unwrap()))
+        .unwrap();
+        assert!(names.contains("lua_tonumberx"));
+        assert!(
+            !names
+                .lines()
+                .any(|l| l.contains("_Z") && l.contains("9lua_State") && l.contains("lua_to"))
+        );
         assert!(!ensure().unwrap().2, "déjà là");
         let _ = std::fs::remove_dir_all(tmp);
     }

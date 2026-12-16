@@ -40,6 +40,11 @@ enum Request {
     ),
     /// Ancre la fenêtre active (`hyprdesk window snap`).
     Snap(Snap, oneshot::Sender<Result<(), String>>),
+    /// Fenêtre saisie par sa barre de titre, à ce point : ancrée, elle
+    /// reprend sa taille d'avant sous le pointeur.
+    Grab(String, (i32, i32), oneshot::Sender<Result<(), String>>),
+    /// Fenêtre relâchée : ancrée là où elle l'a été.
+    Drop(Dropped, oneshot::Sender<Result<(), String>>),
     /// Sortie du plein bureau : positions mémorisées par workspace, puis les
     /// fenêtres qu'il a fait flotter reprennent leur configuration d'origine ;
     /// `Some(workspaces)` : seulement celles de ces workspaces (un écran).
@@ -66,6 +71,26 @@ pub struct Snap {
     /// En mosaïque, échanger avec la voisine au lieu d'y passer (style
     /// macOS, dont les touches sont celles de l'échange).
     pub swap: bool,
+}
+
+/// Fenêtre glissée par sa barre de titre, relâchée.
+#[derive(Debug, Clone)]
+pub struct Dropped {
+    pub address: String,
+    /// Zone visée et zone utile de son écran ; `None` : simple déplacement.
+    pub target: Option<(Zone, hypr::Rect)>,
+    /// Comme dans [`Snap`].
+    pub title: Option<String>,
+    pub bare: Vec<String>,
+}
+
+/// Fenêtre en cours de glissé par sa barre de titre.
+struct Grabbed {
+    address: String,
+    /// Sa place avant le glissé (avant l'ancrage si elle était ancrée).
+    before: hypr::Rect,
+    /// Taille ancrée qu'elle quitte.
+    left: Option<(i32, i32)>,
 }
 
 /// Fenêtre ancrée : où, sa place d'avant, celle qu'elle a reçue.
@@ -124,6 +149,11 @@ fn moved(a: hypr::Rect, b: hypr::Rect) -> bool {
     d(a.0, b.0) || d(a.1, b.1) || d(a.2, b.2) || d(a.3, b.3)
 }
 
+/// Une fenêtre encore à la taille reçue d'un ancrage.
+fn same_size(size: (i32, i32), now: hypr::Rect) -> bool {
+    !moved((0, 0, size.0, size.1), (0, 0, now.2, now.3))
+}
+
 pub struct WindowManager(std::sync::mpsc::SyncSender<Request>);
 
 impl WindowManager {
@@ -152,6 +182,12 @@ impl WindowManager {
                     }
                     Request::Snap(snap, reply) => {
                         let _ = reply.send(desk.snap(&snap));
+                    }
+                    Request::Grab(address, at, reply) => {
+                        let _ = reply.send(desk.grab(address, at));
+                    }
+                    Request::Drop(drop, reply) => {
+                        let _ = reply.send(desk.drop_at(&drop));
                     }
                     Request::Release(scope, reply) => {
                         let _ = reply.send(desk.release(scope.as_deref()));
@@ -209,6 +245,8 @@ impl WindowManager {
                 | Request::Float(_, _, _, reply)
                 | Request::Arrange(_, _, _, reply)
                 | Request::Snap(_, reply)
+                | Request::Grab(_, _, reply)
+                | Request::Drop(_, reply)
                 | Request::Release(_, reply)
                 | Request::Unpark(reply)
                 | Request::Forget(reply) => {
@@ -251,6 +289,16 @@ impl WindowManager {
     /// Ancre la fenêtre active.
     pub fn snap(&self, snap: Snap) -> oneshot::Receiver<Result<(), String>> {
         self.enqueue(|reply| Request::Snap(snap, reply))
+    }
+
+    /// Fenêtre saisie par sa barre de titre.
+    pub fn grab(&self, address: String, at: (i32, i32)) -> oneshot::Receiver<Result<(), String>> {
+        self.enqueue(|reply| Request::Grab(address, at, reply))
+    }
+
+    /// Fenêtre relâchée après un glissé par sa barre de titre.
+    pub fn drop_at(&self, drop: Dropped) -> oneshot::Receiver<Result<(), String>> {
+        self.enqueue(|reply| Request::Drop(drop, reply))
     }
 
     pub fn release(&self) -> oneshot::Receiver<Result<(), String>> {
@@ -300,6 +348,8 @@ struct Floating {
     places: Option<HashMap<String, hypr::Rect>>,
     /// Fenêtres ancrées aux bords.
     snapped: HashMap<String, Snapped>,
+    /// Fenêtre glissée par sa barre de titre.
+    grabbed: Option<Grabbed>,
 }
 
 /// Zone où une fenêtre est encore ancrée : `None` si l'utilisateur l'a
@@ -486,11 +536,7 @@ impl Floating {
         let target = match step {
             Step::To(zone) => {
                 let class = active["class"].as_str().unwrap_or_default();
-                let title = if s.bare.iter().any(|b| b.eq_ignore_ascii_case(class)) {
-                    0
-                } else {
-                    title_height(s.title.as_deref())
-                };
+                let title = title_of(class, &s.bare, s.title.as_deref());
                 window_snap::rect(zone, area, title, border()).map(|r| (Some(zone), r))
             }
             _ => before.map(|b| (None, b)),
@@ -499,18 +545,28 @@ impl Floating {
             // Elle était seulement maximisée : c'est fait.
             return Ok(());
         };
+        self.put(address, rect, zone.map(|z| (z, before.unwrap_or(own))))
+    }
+
+    /// Pose une fenêtre et retient sa zone, avec sa place d'avant.
+    fn put(
+        &mut self,
+        address: String,
+        rect: hypr::Rect,
+        zone: Option<(Zone, hypr::Rect)>,
+    ) -> Result<(), String> {
         hypr::place(&address, rect)?;
         // Sa place réelle (taille minimale de l'application) : elle n'est pas
         // prise pour un déplacement de l'utilisateur.
         let real = Self::settled(&address).unwrap_or(rect);
         self.applied.insert(address.clone(), real);
         match zone {
-            Some(zone) => {
+            Some((zone, before)) => {
                 self.snapped.insert(
                     address,
                     Snapped {
                         zone,
-                        before: before.unwrap_or(own),
+                        before,
                         rect: real,
                     },
                 );
@@ -520,6 +576,70 @@ impl Floating {
             }
         }
         Ok(())
+    }
+
+    /// Fenêtre saisie par sa barre de titre. La fenêtre maximisée est l'affaire
+    /// du plugin ; l'ancrée reprend ici sa taille d'avant.
+    fn grab(&mut self, address: String, at: (i32, i32)) -> Result<(), String> {
+        self.grabbed = None;
+        let Some(g) = Self::clients()?
+            .into_iter()
+            .find(|g| g.address == address && g.floating && !g.fullscreen)
+        else {
+            return Ok(());
+        };
+        // Le glissé l'a déjà déplacée : sa taille dit si elle était ancrée.
+        let known = self
+            .snapped
+            .remove(&address)
+            .filter(|k| same_size((k.rect.2, k.rect.3), g.rect));
+        self.grabbed = Some(Grabbed {
+            address,
+            before: known.map_or(g.rect, |k| k.before),
+            left: known.map(|k| (k.rect.2, k.rect.3)),
+        });
+        let Some(k) = known else {
+            return Ok(());
+        };
+        // Le pointeur garde sa place relative sur la barre de titre.
+        let fx = (f64::from(at.0 - k.rect.0) / f64::from(k.rect.2.max(1))).clamp(0.05, 0.95);
+        hyprpanel_core::ipc::eval(&format!(
+            "hl.plugin.hyprbars.hyprdesk_grab({}, {}, {fx:.3})",
+            k.before.2, k.before.3
+        ))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    /// Fenêtre relâchée après un glissé.
+    fn drop_at(&mut self, d: &Dropped) -> Result<(), String> {
+        let grabbed = self.grabbed.take().filter(|g| g.address == d.address);
+        let Some(g) = Self::clients()?
+            .into_iter()
+            .find(|g| g.address == d.address && g.floating && !g.fullscreen)
+        else {
+            return Ok(());
+        };
+        let Some((zone, area)) = d.target else {
+            // Relâchée avant d'avoir repris sa taille d'avant.
+            if let Some(b) = grabbed
+                && b.left.is_some_and(|s| same_size(s, g.rect))
+                && !same_size((b.before.2, b.before.3), g.rect)
+            {
+                return hypr::place(&d.address, (g.rect.0, g.rect.1, b.before.2, b.before.3));
+            }
+            return Ok(());
+        };
+        let before = window_snap::home(grabbed.map_or(g.rect, |b| b.before), area);
+        let title = title_of(&g.class, &d.bare, d.title.as_deref());
+        match window_snap::rect(zone, area, title, border()) {
+            Some(rect) => self.put(d.address.clone(), rect, Some((zone, before))),
+            // Maximisée : Hyprland lui rendra la place d'où elle part.
+            None => {
+                hypr::place(&d.address, before)?;
+                hypr::set_maximized(&d.address, true)
+            }
+        }
     }
 
     /// Place d'une fenêtre une fois la dernière demande appliquée.
@@ -595,6 +715,15 @@ fn neighbour(s: &Snap) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Celle d'une application : rien si elle est de celles qui n'en ont pas.
+fn title_of(class: &str, bare: &[String], bars: Option<&str>) -> i32 {
+    if bare.iter().any(|b| b.eq_ignore_ascii_case(class)) {
+        0
+    } else {
+        title_height(bars)
+    }
+}
+
 /// Place que prend la barre de titre : rien si elles ne sont pas voulues, ou
 /// si le plugin manque.
 fn title_height(bars: Option<&str>) -> i32 {
@@ -613,6 +742,13 @@ fn border() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pendant un glissé, la place change : seule la taille dit l'ancrage.
+    #[test]
+    fn taille_ancree_pendant_un_glisse() {
+        assert!(same_size((958, 1000), (300, 200, 955, 1000)));
+        assert!(!same_size((958, 1000), (1, 35, 608, 294)));
+    }
 
     /// Une fenêtre ancrée puis déplacée à la main redevient ordinaire.
     #[test]

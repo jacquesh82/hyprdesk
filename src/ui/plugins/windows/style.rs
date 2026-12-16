@@ -487,7 +487,7 @@ impl App {
         }
         if style != Style::Custom {
             col = col.push(self.field(
-                "Redimensionner par les bords et aimanter les fenêtres",
+                "Bords : redimensionner, aimanter, ancrer à la souris",
                 "window_edges",
                 self.focusable(self.toggle(prefs.edges).on_toggle(|v| wrap(Msg::Edges(v)))),
             ));

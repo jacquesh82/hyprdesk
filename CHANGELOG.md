@@ -34,6 +34,12 @@ and this project adheres to
   are listed in the Style tab with a Take button. With Windows 11, the window
   switcher also shows minimized windows. New commands: `hyprdesk window snap
   <left|right|up|down|restore>` and `hyprdesk window hide` (MLG-633).
+- **Snap windows with the mouse** — in full desktop, drag a window by its
+  title bar to the left or right edge for a half, to a corner for a quarter,
+  to the top to maximize it: the area lights up before you let go. Drag it
+  away and it takes its previous size back, title bar under the pointer. It
+  needs the Hyprbars built by hyprdesk, which rebuilds it once by itself;
+  the window edges option in the Style tab turns it off (MLG-634).
 - **YouTube module in the Panorama** — follows one channel: views gained,
   pace of each video, engagement, publishing rhythm, and every video
   compared with the median of its format (videos and Shorts apart), with a

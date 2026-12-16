@@ -376,6 +376,8 @@ pub enum Update {
     /// Une fenêtre est marquée urgente (`urgent>>adresse`) : la barre place
     /// son losange sur son workspace tant qu'il n'est pas redevenu visible.
     Urgent(String),
+    /// Fenêtre glissée par sa barre de titre (ajout de hyprdesk à Hyprbars).
+    TitleDrag(TitleDrag),
     /// Hyprland a relu sa config : ses raccourcis d'exécution ont disparu.
     Reloaded,
     /// Nombre de partages d'écran en cours (`screencast>>`, MLG-479) : à la
@@ -451,6 +453,35 @@ pub fn parse_screencast(line: &str) -> Option<Partage> {
     Some(Partage::V2 { actif, quoi })
 }
 
+/// Début ou fin du glissé d'une fenêtre par sa barre de titre (MLG-634).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleDrag {
+    pub address: String,
+    /// Pointeur, en coordonnées globales.
+    pub at: (i32, i32),
+    /// Relâchée.
+    pub dropped: bool,
+}
+
+/// `hyprdeskdrag>>move,<adresse>,<x>,<y>` ou `drop,…`.
+pub fn parse_title_drag(line: &str) -> Option<TitleDrag> {
+    let data = line
+        .strip_prefix(crate::hyprbars_build::DRAG_EVENT)?
+        .strip_prefix(">>")?;
+    let mut f = data.trim().split(',');
+    let dropped = match f.next()? {
+        "move" => false,
+        "drop" => true,
+        _ => return None,
+    };
+    let address = f.next().filter(|a| !a.is_empty())?;
+    Some(TitleDrag {
+        address: format!("0x{address}"),
+        at: (f.next()?.parse().ok()?, f.next()?.parse().ok()?),
+        dropped,
+    })
+}
+
 /// Événement qui change la liste des fenêtres.
 pub fn is_window_event(line: &str) -> bool {
     let name = line.split(">>").next().unwrap_or("");
@@ -471,6 +502,8 @@ pub struct Pending {
     pub reloaded: bool,
     /// Dernière fenêtre active annoncée (`activewindow>>classe,titre`).
     pub active: Option<Option<(String, String)>>,
+    /// Glissés par la barre de titre, dans l'ordre.
+    pub drags: Vec<TitleDrag>,
     pub urgent: Vec<String>,
     /// Partages d'écran commencés (`true`) ou arrêtés (`screencast>>`, v1
     /// seule : la v2 du même changement ne compte pas deux fois).
@@ -487,6 +520,7 @@ impl Pending {
         if line.starts_with("configreloaded>>") {
             self.reloaded = true;
         }
+        self.drags.extend(parse_title_drag(line));
         if is_window_event(line) {
             self.clients = true;
             self.workspaces = true;
@@ -690,6 +724,9 @@ pub fn stream() -> impl Stream<Item = Update> {
                             }
                             for addr in p.urgent {
                                 let _ = out.send(Update::Urgent(addr)).await;
+                            }
+                            for d in p.drags {
+                                let _ = out.send(Update::TitleDrag(d)).await;
                             }
                             if p.clients {
                                 let (clients, geos) = clients_and_geos_async().await;
@@ -2707,6 +2744,36 @@ pub fn notify(icon: u8, ms: u32, msg: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn glisse_par_la_barre_de_titre() {
+        let d = |address: &str, at, dropped| super::TitleDrag {
+            address: address.into(),
+            at,
+            dropped,
+        };
+        // Début et fin d'une même rafale : dans l'ordre.
+        let mut p = super::Pending::default();
+        p.note("hyprdeskdrag>>move,5639efd04620,905,40");
+        p.note("hyprdeskdrag>>drop,5639efd04620,-12,240");
+        assert_eq!(
+            p.drags,
+            [
+                d("0x5639efd04620", (905, 40), false),
+                d("0x5639efd04620", (-12, 240), true)
+            ]
+        );
+        assert!(!p.clients && !p.workspaces, "rien d'autre à relire");
+        for bad in [
+            "hyprdeskdrag>>",
+            "hyprdeskdrag>>move,,1,2",
+            "hyprdeskdrag>>move,ab,1",
+            "hyprdeskdrag>>resize,ab,1,2",
+            "activewindow>>move,ab",
+        ] {
+            assert_eq!(super::parse_title_drag(bad), None, "{bad}");
+        }
+    }
+
     /// Les événements de Hyprland omettent le « 0x » des adresses.
     #[test]
     fn adresse_urgente_comme_dans_clients() {

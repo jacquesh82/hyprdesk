@@ -511,6 +511,13 @@ configuration has nothing: **Style** lists the others, with **Take** to hand
 them over. On the command line: `hyprdesk window snap
 <left|right|up|down|restore>`, `hyprdesk window hide`.
 
+**Snap a window with the mouse.** In full desktop, drag the window by its
+title bar: against the left or right edge it takes half of the screen; in a
+corner, a quarter; at the top, it is maximized. The area lights up before you
+let go. Dragged elsewhere, the window takes its previous size back. The edges
+option in **Style** turns this off (`window_edges`). It needs the Hyprbars
+built by hyprdesk: a window without that title bar snaps with the keyboard.
+
 **Keyboard navigation in the dock.** Open the dock in launcher-only mode or
 press Tab from the full desktop to focus it. Use the arrow keys, Tab, and
 Shift + Tab to move between items, Home and End to jump to either end, and

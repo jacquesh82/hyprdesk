@@ -526,6 +526,14 @@ que là où votre configuration n'a rien : **Style** liste les autres, avec
 **Prendre** pour les lui donner. En ligne de commande : `hyprdesk window snap
 <left|right|up|down|restore>`, `hyprdesk window hide`.
 
+**Ancrer une fenêtre à la souris.** En bureau complet, glissez la fenêtre par
+sa barre de titre : contre le bord gauche ou droit, elle prend une moitié de
+l'écran ; dans un coin, un quart ; en haut, elle est maximisée. La zone
+s'éclaire avant le relâchement. Glissée ailleurs, la fenêtre reprend sa taille
+d'avant. L'option des bords, dans **Style**, coupe cet ancrage
+(`window_edges`). Il demande le Hyprbars compilé par hyprdesk : une fenêtre
+sans cette barre de titre s'ancre au clavier.
+
 **Navigation au clavier dans le dock.** Ouvrez le dock en mode lanceur seul,
 ou par Tab depuis le bureau complet, pour lui donner le clavier. Flèches, Tab
 et Maj + Tab changent de case, Début et Fin vont aux bouts, Entrée ou Espace

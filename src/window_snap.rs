@@ -112,21 +112,71 @@ pub fn step(from: Option<Zone>, key: Key, minimize: bool) -> Step {
 /// de la fenêtre ; `border` : épaisseur du bord, dessiné autour. Rien pour
 /// `Max`, que Hyprland place lui-même.
 pub fn rect(zone: Zone, area: Rect, title: i32, border: i32) -> Option<Rect> {
+    if zone == Zone::Max {
+        return None;
+    }
+    let (x, y, w, h) = cell(zone, area);
+    Some(under_title(
+        (x + border, y + border, w - 2 * border, h - 2 * border),
+        title,
+    ))
+}
+
+/// Part de la zone utile que couvre une zone, barre de titre comprise.
+pub fn cell(zone: Zone, area: Rect) -> Rect {
     let (x, y, w, h) = area;
     let (left, top) = (w / 2, h / 2);
-    let (cx, cy, cw, ch) = match zone {
+    match zone {
         Zone::Left => (x, y, left, h),
         Zone::Right => (x + left, y, w - left, h),
         Zone::TopLeft => (x, y, left, top),
         Zone::TopRight => (x + left, y, w - left, top),
         Zone::BottomLeft => (x, y + top, left, h - top),
         Zone::BottomRight => (x + left, y + top, w - left, h - top),
-        Zone::Max => return None,
-    };
-    Some(under_title(
-        (cx + border, cy + border, cw - 2 * border, ch - 2 * border),
-        title,
-    ))
+        Zone::Max => area,
+    }
+}
+
+/// Place à rendre à une fenêtre ancrée dans `area` : celle d'avant, sauf si
+/// elle est sur un autre écran ; sa taille y est alors centrée.
+pub fn home(before: Rect, area: Rect) -> Rect {
+    let (x, y, w, h) = before;
+    let (ax, ay, aw, ah) = area;
+    let (cx, cy) = (x + w / 2, y + h / 2);
+    if cx >= ax && cx < ax + aw && cy >= ay && cy < ay + ah {
+        return before;
+    }
+    let (w, h) = (w.min(aw), h.min(ah));
+    (ax + (aw - w) / 2, ay + (ah - h) / 2, w, h)
+}
+
+/// Distance au bord de l'écran où une fenêtre glissée s'ancre. Entre deux
+/// écrans, le pointeur ne bute pas : il faut une bande, pas une ligne.
+const EDGE: i32 = 12;
+
+/// Zone que vise une fenêtre glissée à la souris : bord gauche ou droit, une
+/// moitié ; près d'un coin, un quart ; bord haut, maximisée. `screen` :
+/// l'écran entier ; `area` : sa zone utile (passer sur une barre du haut
+/// compte comme toucher le bord).
+pub fn zone_at((px, py): (i32, i32), screen: Rect, area: Rect) -> Option<Zone> {
+    let (x, y, w, h) = screen;
+    if px < x || py < y || px >= x + w || py >= y + h {
+        return None;
+    }
+    let corner = h.min(w) / 5;
+    let (left, right) = (px < x + EDGE, px >= x + w - EDGE);
+    if left || right {
+        let (top, bottom) = (py < y + corner, py >= y + h - corner);
+        return Some(match (left, top, bottom) {
+            (true, true, _) => Zone::TopLeft,
+            (true, _, true) => Zone::BottomLeft,
+            (true, ..) => Zone::Left,
+            (false, true, _) => Zone::TopRight,
+            (false, _, true) => Zone::BottomRight,
+            (false, ..) => Zone::Right,
+        });
+    }
+    (py < (y + EDGE).max(area.1)).then_some(Zone::Max)
 }
 
 /// Une place, une fois la barre de titre comptée dedans.
@@ -137,6 +187,42 @@ pub fn under_title((x, y, w, h): Rect, title: i32) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn place_d_avant_sur_l_ecran_d_arrivee() {
+        let area = (1280, 0, 1280, 622);
+        assert_eq!(home((1400, 100, 608, 294), area), (1400, 100, 608, 294));
+        // Venue de l'écran de gauche : même taille, au milieu de celui-ci.
+        assert_eq!(home((300, 200, 608, 294), area), (1616, 164, 608, 294));
+        assert_eq!(
+            home((0, 0, 1900, 1000), (3000, 0, 800, 600)),
+            (3000, 0, 800, 600)
+        );
+    }
+
+    #[test]
+    fn zone_sous_le_pointeur() {
+        // Deuxième écran, une barre de 40 en haut.
+        let screen = (1920, 0, 1920, 1080);
+        let area = (1920, 40, 1920, 1040);
+        let at = |x, y| zone_at((x, y), screen, area);
+        assert_eq!(at(1920, 540), Some(Zone::Left));
+        assert_eq!(at(3839, 540), Some(Zone::Right));
+        assert_eq!(at(1925, 100), Some(Zone::TopLeft));
+        assert_eq!(at(3835, 1079), Some(Zone::BottomRight));
+        assert_eq!(at(1920, 1000), Some(Zone::BottomLeft));
+        assert_eq!(at(3839, 0), Some(Zone::TopRight));
+        assert_eq!(at(2800, 0), Some(Zone::Max));
+        assert_eq!(at(2800, 39), Some(Zone::Max), "au-dessus de la barre");
+        // Sous la barre, au milieu, en bas : un déplacement ordinaire.
+        assert_eq!(at(2800, 41), None);
+        assert_eq!(at(2800, 540), None);
+        assert_eq!(at(2800, 1079), None);
+        // L'écran voisin.
+        assert_eq!(at(1919, 540), None);
+        // Sans barre, il reste une bande en haut.
+        assert_eq!(zone_at((2800, 5), screen, screen), Some(Zone::Max));
+    }
 
     const AREA: Rect = (0, 40, 1921, 1000);
 

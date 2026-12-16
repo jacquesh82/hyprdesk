@@ -377,7 +377,7 @@ pub static KEYS: &[Key] = keys![
         |c| c.general.full_desktop_style.as_str().into(),
         |s, v, _c| { s.full_desktop_style = Some(choice(v, crate::window_profile::Style::parse, "windows, macos, custom")?); Ok(()) },
         |s| s.full_desktop_style = None;
-    "window_edges", "desktop", "on | off — plein bureau : bords tirés à la souris pour redimensionner, fenêtres aimantées (style Windows 11 ou macOS)",
+    "window_edges", "desktop", "on | off — plein bureau : bords tirés à la souris pour redimensionner, fenêtres aimantées, et ancrées quand on les glisse contre un bord de l'écran (style Windows 11 ou macOS)",
         |c| on_off(crate::window_profile::prefs(c).edges),
         |s, v, c| { crate::window_profile::set_edges(s, c, parse_bool(v)?); Ok(()) },
         |s| crate::window_profile::unset_edges(s);
