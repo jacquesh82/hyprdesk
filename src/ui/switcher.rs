@@ -67,6 +67,9 @@ impl App {
         let h = height(SHOWN) + 2.0 * SHADOW;
         // Plein bureau : aussi les fenêtres que le bureau a mises de côté.
         let full = self.mode() == super::DesktopMode::FullDesktop;
+        // Les réduites aussi, en plein bureau façon Windows 11.
+        let minimized = full
+            && crate::window_profile::style(&self.cfg) == crate::window_profile::Style::Windows;
         Task::batch([
             // La boîte « Forcer à quitter » se referme (HIG ENT-10) : deux
             // cartes à clavier exclusif ne se superposent pas.
@@ -86,7 +89,7 @@ impl App {
             }),
             Task::perform(
                 async move {
-                    tokio::task::spawn_blocking(move || crate::switcher::read_with(full))
+                    tokio::task::spawn_blocking(move || crate::switcher::read_with(full, minimized))
                         .await
                         .unwrap_or_default()
                 },
@@ -122,7 +125,14 @@ impl App {
         let _ = stashed;
         let focus = Task::perform(
             async move {
-                let _ = tokio::task::spawn_blocking(move || crate::hypr::focus_window(&a)).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    // En se fermant, la carte fait rendre le clavier à la
+                    // fenêtre d'avant : le choix vient après.
+                    crate::hypr::wait_layer_gone(NAMESPACE);
+                    crate::hypr::focus_window(&a)?;
+                    hyprpanel_core::ipc::dispatch("hl.dsp.window.bring_to_top()")
+                })
+                .await;
             },
             |_| Msg::Noop,
         );
@@ -210,7 +220,9 @@ impl App {
                                 .font(self.font)
                                 .size(crate::ui::tokens::ts(13.0))
                                 .color(fg),
-                            text(if w.stashed {
+                            text(if w.minimized {
+                                crate::tr!("{c} · réduite", c = w.class)
+                            } else if w.stashed {
                                 crate::tr!("{c} · cachée par le bureau", c = w.class)
                             } else {
                                 format!("{} · {}", w.class, w.workspace)

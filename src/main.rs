@@ -2225,7 +2225,14 @@ fn main() -> ExitCode {
             let keys = &cfg.general.keys;
             let source = keymap::load_source(&config_path);
             let layouts = hyprdesk::tiling::in_use(&cfg.general.tiling);
-            match hypr::key_report(keys, cfg.general.apps_launcher.unified, &source, &layouts) {
+            let look = hyprdesk::window_profile::style(&cfg);
+            match hypr::key_report(
+                keys,
+                cfg.general.apps_launcher.unified,
+                &source,
+                &layouts,
+                look,
+            ) {
                 Ok(r) => {
                     print!("{}", keymap::text_report(keys, &r));
                     if r.issues.is_empty() {

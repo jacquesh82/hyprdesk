@@ -487,6 +487,30 @@ existed. On the command line: `hyprdesk config set window_profile windows`,
 Hyprland options: while one screen is in full desktop, they also apply to a
 tiled screen next to it.
 
+**Title bars.** Windows 11 style: title on the left; minimize, maximize and
+close on the right. macOS style: red, yellow and green dots on the left,
+centered title. Double-click the bar to maximize the window. If an application
+already draws its own bar, turn off hyprdesk's in **Style**
+(`hyprbars_exclude`).
+
+**Snap a window with the keyboard.** In full desktop, the arrow keys send the
+window to half of the screen, to a quarter, or maximize it; toward the opposite
+edge, it takes its previous size back.
+
+| | Windows 11 | macOS |
+| --- | --- | --- |
+| Snap | Super + arrows | Ctrl + Super + arrows |
+| Close the window | Alt + F4 | Super + W |
+| Switch windows | Alt + Tab, minimized ones included | Super + Tab |
+| Minimize | Super + Down, on an ordinary window | Super + M |
+| Hide the application | | Super + H |
+
+On a tiled workspace, the snapping keys move to the next window (Windows 11)
+or swap with it (macOS). hyprdesk sets these shortcuts only where your
+configuration has nothing: **Style** lists the others, with **Take** to hand
+them over. On the command line: `hyprdesk window snap
+<left|right|up|down|restore>`, `hyprdesk window hide`.
+
 **Keyboard navigation in the dock.** Open the dock in launcher-only mode or
 press Tab from the full desktop to focus it. Use the arrow keys, Tab, and
 Shift + Tab to move between items, Home and End to jump to either end, and

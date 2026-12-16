@@ -13,6 +13,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::hypr;
+use crate::window_snap::{self, Key, Step, Zone};
 use tokio::sync::oneshot;
 
 enum Request {
@@ -30,8 +31,15 @@ enum Request {
     ),
     /// Plein bureau sur un workspace : ses fenêtres passent en flottant,
     /// à la place mémorisée pour ce workspace, sinon organisées dans la zone
-    /// utile de l'écran.
-    Arrange(String, hypr::Rect, oneshot::Sender<Result<(), String>>),
+    /// utile de l'écran ; `Some(chemin réglé)` : barres de titre à loger.
+    Arrange(
+        String,
+        hypr::Rect,
+        Option<String>,
+        oneshot::Sender<Result<(), String>>,
+    ),
+    /// Ancre la fenêtre active (`hyprdesk window snap`).
+    Snap(Snap, oneshot::Sender<Result<(), String>>),
     /// Sortie du plein bureau : positions mémorisées par workspace, puis les
     /// fenêtres qu'il a fait flotter reprennent leur configuration d'origine ;
     /// `Some(workspaces)` : seulement celles de ces workspaces (un écran).
@@ -40,6 +48,32 @@ enum Request {
     Unpark(oneshot::Sender<Result<(), String>>),
     /// Oublie les places choisies par l'utilisateur (Réglages → Bureau).
     Forget(oneshot::Sender<Result<(), String>>),
+}
+
+/// Ancrage demandé, avec ce que l'interface sait du bureau.
+#[derive(Debug, Clone)]
+pub struct Snap {
+    pub key: Key,
+    /// Workspaces affichés en plein bureau et leur zone utile : ailleurs, la
+    /// touche passe à la fenêtre voisine.
+    pub desks: Vec<(String, hypr::Rect)>,
+    /// Barres de titre voulues : chemin réglé du plugin (vide : trouvé seul).
+    pub title: Option<String>,
+    /// Classes sans barre de titre.
+    pub bare: Vec<String>,
+    /// La flèche bas finit par réduire la fenêtre (style Windows 11).
+    pub minimize: bool,
+    /// En mosaïque, échanger avec la voisine au lieu d'y passer (style
+    /// macOS, dont les touches sont celles de l'échange).
+    pub swap: bool,
+}
+
+/// Fenêtre ancrée : où, sa place d'avant, celle qu'elle a reçue.
+#[derive(Debug, Clone, Copy)]
+struct Snapped {
+    zone: Zone,
+    before: hypr::Rect,
+    rect: hypr::Rect,
 }
 
 /// Fichier des places choisies par l'utilisateur en plein bureau.
@@ -113,8 +147,11 @@ impl WindowManager {
                     Request::Float(addresses, size, launched, reply) => {
                         let _ = reply.send(desk.float(addresses, size, launched));
                     }
-                    Request::Arrange(workspace, area, reply) => {
-                        let _ = reply.send(desk.arrange(&workspace, area));
+                    Request::Arrange(workspace, area, title, reply) => {
+                        let _ = reply.send(desk.arrange(&workspace, area, title_height(title.as_deref())));
+                    }
+                    Request::Snap(snap, reply) => {
+                        let _ = reply.send(desk.snap(&snap));
                     }
                     Request::Release(scope, reply) => {
                         let _ = reply.send(desk.release(scope.as_deref()));
@@ -170,7 +207,8 @@ impl WindowManager {
                 | Request::RestoreOne(_, reply)
                 | Request::Submap(_, reply)
                 | Request::Float(_, _, _, reply)
-                | Request::Arrange(_, _, reply)
+                | Request::Arrange(_, _, _, reply)
+                | Request::Snap(_, reply)
                 | Request::Release(_, reply)
                 | Request::Unpark(reply)
                 | Request::Forget(reply) => {
@@ -205,8 +243,14 @@ impl WindowManager {
         &self,
         workspace: String,
         area: hypr::Rect,
+        title: Option<String>,
     ) -> oneshot::Receiver<Result<(), String>> {
-        self.enqueue(|reply| Request::Arrange(workspace, area, reply))
+        self.enqueue(|reply| Request::Arrange(workspace, area, title, reply))
+    }
+
+    /// Ancre la fenêtre active.
+    pub fn snap(&self, snap: Snap) -> oneshot::Receiver<Result<(), String>> {
+        self.enqueue(|reply| Request::Snap(snap, reply))
     }
 
     pub fn release(&self) -> oneshot::Receiver<Result<(), String>> {
@@ -254,6 +298,17 @@ struct Floating {
     touched: HashSet<String>,
     /// Places choisies (fichier), lues au premier besoin.
     places: Option<HashMap<String, hypr::Rect>>,
+    /// Fenêtres ancrées aux bords.
+    snapped: HashMap<String, Snapped>,
+}
+
+/// Zone où une fenêtre est encore ancrée : `None` si l'utilisateur l'a
+/// déplacée depuis.
+fn zone_of(snapped: Option<&Snapped>, now: hypr::Rect, maximized: bool) -> Option<Zone> {
+    if maximized {
+        return Some(Zone::Max);
+    }
+    snapped.filter(|s| !moved(s.rect, now)).map(|s| s.zone)
 }
 
 impl Floating {
@@ -288,7 +343,8 @@ impl Floating {
     /// préférence (workspace, application).
     fn note_user_moves(&mut self, list: &[hypr::Geometry]) {
         let mut changed = false;
-        for g in list.iter().filter(|g| g.floating) {
+        // Maximisée ou en plein écran : ce n'est pas une place choisie.
+        for g in list.iter().filter(|g| g.floating && !g.fullscreen) {
             let Some(was) = self.applied.get(&g.address) else {
                 continue;
             };
@@ -317,7 +373,7 @@ impl Floating {
         }
     }
 
-    fn arrange(&mut self, workspace: &str, area: hypr::Rect) -> Result<(), String> {
+    fn arrange(&mut self, workspace: &str, area: hypr::Rect, title: i32) -> Result<(), String> {
         let all = Self::clients()?;
         self.note_user_moves(&all);
         let list: Vec<hypr::Geometry> = all
@@ -362,6 +418,7 @@ impl Floating {
             }
         }
         for (a, rect) in fresh.iter().zip(hypr::arrange(fresh.len(), area, GAP)) {
+            let rect = window_snap::under_title(rect, title);
             if let Err(e) = hypr::place(a, rect) {
                 errors.push(e);
             }
@@ -373,6 +430,106 @@ impl Floating {
         } else {
             Err(errors.join(" ; "))
         }
+    }
+
+    /// Ancre la fenêtre active, ou passe à sa voisine en mosaïque.
+    fn snap(&mut self, s: &Snap) -> Result<(), String> {
+        let active = hyprpanel_core::ipc::query_json("activewindow").map_err(|e| e.to_string())?;
+        let address = active["address"].as_str().unwrap_or_default().to_string();
+        let workspace = active["workspace"]["name"].as_str().unwrap_or_default();
+        let desk = s
+            .desks
+            .iter()
+            .find(|(ws, _)| ws == workspace)
+            .map(|(_, area)| *area);
+        let (Some(area), false) = (desk, address.is_empty()) else {
+            return neighbour(s);
+        };
+        if active["floating"].as_bool() != Some(true) {
+            return neighbour(s);
+        }
+        // En plein écran (vidéo, jeu) : on n'y touche pas.
+        let full = active["fullscreen"].as_i64().unwrap_or(0);
+        if full > 1 {
+            return Ok(());
+        }
+        let maximized = full == 1;
+        let n = |v: &serde_json::Value, i: usize| v[i].as_i64().unwrap_or(0) as i32;
+        let now = (
+            n(&active["at"], 0),
+            n(&active["at"], 1),
+            n(&active["size"], 0),
+            n(&active["size"], 1),
+        );
+        let known = self.snapped.get(&address).copied();
+        let from = zone_of(known.as_ref(), now, maximized);
+        if from.is_none() {
+            self.snapped.remove(&address);
+        }
+        let step = window_snap::step(from, s.key, s.minimize);
+        match step {
+            Step::Stay => return Ok(()),
+            Step::Minimize => {
+                return hypr::minimize_active().map(|_| ());
+            }
+            Step::To(Zone::Max) => return hypr::set_maximized(&address, true),
+            Step::To(_) | Step::Restore => {}
+        }
+        // Maximisée : sa place d'avant revient d'abord.
+        let mut own = now;
+        if maximized {
+            hypr::set_maximized(&address, false)?;
+            own = Self::settled(&address).unwrap_or(now);
+        }
+        // Encore à sa place ancrée : celle d'avant reste connue.
+        let before = known.filter(|k| !moved(k.rect, own)).map(|k| k.before);
+        let target = match step {
+            Step::To(zone) => {
+                let class = active["class"].as_str().unwrap_or_default();
+                let title = if s.bare.iter().any(|b| b.eq_ignore_ascii_case(class)) {
+                    0
+                } else {
+                    title_height(s.title.as_deref())
+                };
+                window_snap::rect(zone, area, title, border()).map(|r| (Some(zone), r))
+            }
+            _ => before.map(|b| (None, b)),
+        };
+        let Some((zone, rect)) = target else {
+            // Elle était seulement maximisée : c'est fait.
+            return Ok(());
+        };
+        hypr::place(&address, rect)?;
+        // Sa place réelle (taille minimale de l'application) : elle n'est pas
+        // prise pour un déplacement de l'utilisateur.
+        let real = Self::settled(&address).unwrap_or(rect);
+        self.applied.insert(address.clone(), real);
+        match zone {
+            Some(zone) => {
+                self.snapped.insert(
+                    address,
+                    Snapped {
+                        zone,
+                        before: before.unwrap_or(own),
+                        rect: real,
+                    },
+                );
+            }
+            None => {
+                self.snapped.remove(&address);
+            }
+        }
+        Ok(())
+    }
+
+    /// Place d'une fenêtre une fois la dernière demande appliquée.
+    fn settled(address: &str) -> Option<hypr::Rect> {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        Self::clients()
+            .ok()?
+            .into_iter()
+            .find(|g| g.address == address)
+            .map(|g| g.rect)
     }
 
     fn release(&mut self, scope: Option<&[String]>) -> Result<(), String> {
@@ -390,6 +547,7 @@ impl Floating {
             if let Some(g) = list
                 .iter()
                 .find(|g| &g.address == address && &g.workspace == workspace && g.floating)
+                .filter(|g| !g.fullscreen)
             {
                 self.memory
                     .entry(workspace.clone())
@@ -402,6 +560,8 @@ impl Floating {
             places.retain(|a, _| list.iter().any(|g| &g.address == a));
         }
         self.memory.retain(|_, places| !places.is_empty());
+        self.snapped
+            .retain(|a, _| list.iter().any(|g| &g.address == a));
         // Fenêtres que le plein bureau a fait flotter, sur ces workspaces.
         let (floated, keep): (HashSet<String>, HashSet<String>) = std::mem::take(&mut self.floated)
             .into_iter()
@@ -418,9 +578,58 @@ impl Floating {
     }
 }
 
+/// Mosaïque : la touche passe à la fenêtre voisine, ou échange avec elle.
+fn neighbour(s: &Snap) -> Result<(), String> {
+    if s.key == Key::Restore {
+        return Ok(());
+    }
+    let d = s.key.name();
+    let lua = if s.swap {
+        format!("hl.dsp.window.swap({{ direction = \"{d}\" }})")
+    } else {
+        format!("hl.dsp.focus({{ direction = \"{d}\" }})")
+    };
+    // Pas de voisine de ce côté : Hyprland le dit, ce n'est pas une erreur.
+    hyprpanel_core::ipc::dispatch(&lua)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Place que prend la barre de titre : rien si elles ne sont pas voulues, ou
+/// si le plugin manque.
+fn title_height(bars: Option<&str>) -> i32 {
+    bars.and_then(crate::hyprbars::find)
+        .map_or(0, |_| crate::hyprbars::HEIGHT as i32)
+}
+
+/// Épaisseur du bord des fenêtres.
+fn border() -> i32 {
+    hyprpanel_core::ipc::query_json("getoption general:border_size")
+        .ok()
+        .and_then(|v| v["int"].as_i64())
+        .map_or(0, |b| b.clamp(0, 40) as i32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une fenêtre ancrée puis déplacée à la main redevient ordinaire.
+    #[test]
+    fn ancrage_oublie_une_fois_deplacee() {
+        let s = Snapped {
+            zone: Zone::Left,
+            before: (100, 100, 600, 400),
+            rect: (1, 35, 958, 1000),
+        };
+        assert_eq!(
+            zone_of(Some(&s), (2, 35, 955, 1000), false),
+            Some(Zone::Left)
+        );
+        assert_eq!(zone_of(Some(&s), (300, 200, 958, 1000), false), None);
+        assert_eq!(zone_of(None, (1, 35, 958, 1000), false), None);
+        assert_eq!(zone_of(Some(&s), s.rect, true), Some(Zone::Max));
+    }
 
     #[test]
     fn deplacement_par_l_utilisateur() {

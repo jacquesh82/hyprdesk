@@ -502,6 +502,30 @@ window_profile windows`, `hyprdesk config set full_desktop_style macos`. Le
 focus et les bords sont des options globales de Hyprland : tant qu'un écran
 est en bureau complet, ils valent aussi pour un écran voisin en mosaïque.
 
+**Barres de titre.** Style Windows 11 : titre à gauche, réduire, agrandir et
+fermer à droite. Style macOS : pastilles rouge, jaune et verte à gauche, titre
+au centre. Un double clic sur la barre maximise la fenêtre. Si une application
+dessine déjà sa barre, coupez celle de hyprdesk dans **Style**
+(`hyprbars_exclude`).
+
+**Ancrer une fenêtre au clavier.** En bureau complet, les flèches envoient la
+fenêtre sur une moitié de l'écran, un quart, ou la maximisent ; vers le bord
+opposé, elle reprend sa taille d'avant.
+
+| | Windows 11 | macOS |
+| --- | --- | --- |
+| Ancrer | Super + flèches | Ctrl + Super + flèches |
+| Fermer la fenêtre | Alt + F4 | Super + W |
+| Changer de fenêtre | Alt + Tab, réduites comprises | Super + Tab |
+| Réduire | Super + bas, sur une fenêtre ordinaire | Super + M |
+| Masquer l'application | | Super + H |
+
+Sur un workspace en mosaïque, les touches d'ancrage passent à la fenêtre
+voisine (Windows 11) ou l'échangent (macOS). hyprdesk ne pose ces raccourcis
+que là où votre configuration n'a rien : **Style** liste les autres, avec
+**Prendre** pour les lui donner. En ligne de commande : `hyprdesk window snap
+<left|right|up|down|restore>`, `hyprdesk window hide`.
+
 **Navigation au clavier dans le dock.** Ouvrez le dock en mode lanceur seul,
 ou par Tab depuis le bureau complet, pour lui donner le clavier. Flèches, Tab
 et Maj + Tab changent de case, Début et Fin vont aux bouts, Entrée ou Espace

@@ -19,6 +19,21 @@ and this project adheres to
   settings”, are one click away). Tiled workspaces are never touched, nor are
   the bar, dock, theme and wallpaper. Each style keeps your changes, and
   Restore gives its presets back (MLG-631).
+- **Title bars that match the window style** — in full desktop, Windows 11
+  puts the title on the left and minimize, maximize, close on the right;
+  macOS puts red, yellow and green dots on the left, with a centered title.
+  A double click on the title bar maximizes. A list in Settings → Windows →
+  Style turns the bar off for applications that draw their own. New windows
+  leave room for their title bar (MLG-632).
+- **Snap windows with the keyboard** — in full desktop, the arrow keys send
+  a window to a half, a quarter, maximized, and back to its previous size:
+  Super + arrows with the Windows 11 style, Ctrl + Super + arrows with macOS.
+  On a tiled workspace the same keys move to the next window, or swap with
+  it. Each style also brings its own keys (Alt + Tab, Alt + F4; or Super + W,
+  Super + H), only where your Hyprland configuration has nothing: the others
+  are listed in the Style tab with a Take button. With Windows 11, the window
+  switcher also shows minimized windows. New commands: `hyprdesk window snap
+  <left|right|up|down|restore>` and `hyprdesk window hide` (MLG-633).
 - **YouTube module in the Panorama** — follows one channel: views gained,
   pace of each video, engagement, publishing rhythm, and every video
   compared with the median of its format (videos and Shorts apart), with a
@@ -40,6 +55,14 @@ and this project adheres to
 
 ### Fixed
 
+- Switching windows could leave the keyboard with the previous window: the
+  switcher now waits until its card has closed (MLG-633).
+- The first window opened on an empty full desktop, for instance a terminal
+  from a Hyprland shortcut, now gets the keyboard (MLG-633).
+- `hyprdesk quit` in full desktop gives back Hyprland's focus options and
+  unloads the title bars; toggling full desktop quickly, or restarting after
+  a crash, no longer leaves windows without their title bar (MLG-632).
+- A maximized window is no longer remembered as a place you chose (MLG-633).
 - **HyprFiles, HyprTerm: pasting works again after a window is closed** —
   once the first window of the application was closed, nothing could be
   pasted into the search field, the address bar or any other field until it

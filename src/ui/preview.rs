@@ -1377,7 +1377,13 @@ impl Preview {
             ]);
             let keys = &self.app.cfg.general.keys;
             let mut r = crate::keymap::analyse(keys, true, &binds, &source).0;
-            r.essentials = crate::essentials::plan(keys, &binds, &source, &["dwindle".into()]);
+            r.essentials = crate::essentials::plan(
+                keys,
+                &binds,
+                &source,
+                &["dwindle".into()],
+                crate::window_profile::style(&self.app.cfg),
+            );
             r.hyprland = crate::essentials::inventory(&binds, &source);
             if SCENES[self.scene] == "raccourcis-essentiels" {
                 self.app.subtabs.insert("keys", "essentiels");
@@ -2221,6 +2227,22 @@ impl Preview {
                 }
                 _ => {}
             }
+            // Ses raccourcis : deux déjà pris par un hyprland.lua d'exemple.
+            let source = crate::keymap::parse_source(
+                "hl.bind(\"SUPER + left\", hl.dsp.focus({ workspace = \"e-1\" }))\n\
+                 hl.bind(\"SUPER + H\", hl.dsp.focus({ direction = \"left\" }))\n",
+            );
+            let binds = serde_json::json!([
+                { "modmask": 64, "key": "left", "submap": "", "description": "", "dispatcher": "HL.Dispatcher(focus)" },
+                { "modmask": 64, "key": "H", "submap": "", "description": "", "dispatcher": "HL.Dispatcher(focus)" },
+            ]);
+            self.app.key_report.essentials = crate::essentials::plan(
+                &self.app.cfg.general.keys,
+                &binds,
+                &source,
+                &[],
+                crate::window_profile::style(&self.app.cfg),
+            );
         }
         // Fenêtres, curseur, environnement (MLG-141, 142, 144) : valeurs
         // d'exemple, l'aperçu ne lit pas Hyprland.
@@ -3534,6 +3556,7 @@ impl Preview {
                 workspace: ws.into(),
                 focus: 0,
                 stashed: ws == crate::hypr::STASH,
+                minimized: false,
             };
             self.app.switcher = Some(super::switcher::Switcher {
                 win: iced::window::Id::unique(),

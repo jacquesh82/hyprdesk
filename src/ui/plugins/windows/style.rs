@@ -8,9 +8,10 @@ use iced::widget::{Space, button, canvas, column, radio, row};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Size, Task};
 
 use crate::config::{FocusMode, FocusOnClose};
+use crate::essentials::{self, State};
 use crate::i18n::text;
 use crate::ui::panel::PanelMsg;
-use crate::ui::plugins::PluginMsg;
+use crate::ui::plugins::{PluginMsg, keys};
 use crate::ui::{App, Msg as UiMsg, color};
 use crate::window_profile::{self as wp, Prefs, Profile, Style};
 
@@ -29,6 +30,16 @@ pub enum Msg {
 
 fn wrap(m: Msg) -> UiMsg {
     UiMsg::Panel(PanelMsg::Plugin(PluginMsg::Windows(m)))
+}
+
+const CARD_PADDING: f32 = 12.0;
+const CARD_SPACING: f32 = 8.0;
+/// Hauteur du dessin d'une carte.
+const SKETCH: f32 = 84.0;
+
+/// Hauteur de `n` lignes de texte à la taille `size` du thème.
+fn lines_height(size: f32, n: f32) -> f32 {
+    crate::ui::tokens::ts(size) * 1.3 * n
 }
 
 /// Ce que dit la carte d'un profil.
@@ -193,7 +204,7 @@ impl App {
                         accent,
                     })
                     .width(Length::Fill)
-                    .height(84),
+                    .height(SKETCH),
                     text(p.label())
                         .font(self.title_font())
                         .size(crate::ui::tokens::ts(15.0))
@@ -203,11 +214,11 @@ impl App {
                         .size(crate::ui::tokens::ts(12.0))
                         .color(ink.dim),
                 ]
-                .spacing(8),
+                .spacing(CARD_SPACING),
             )
-            .padding(12)
+            .padding(CARD_PADDING)
             .width(Length::FillPortion(1))
-            // Les trois à la hauteur de la plus haute.
+            // Les trois de même hauteur : celle de la rangée.
             .height(Length::Fill)
             .on_press(wrap(Msg::Profile(p)))
             .style(move |_, status| button::Style {
@@ -270,6 +281,73 @@ impl App {
         )
     }
 
+    /// Raccourcis du style : ce qui est posé, ce qui est déjà pris et peut
+    /// être donné à hyprdesk. hyprland.lua n'est pas modifié.
+    fn style_keys(&self) -> Element<'_, UiMsg> {
+        let ink = self.ink();
+        let warn = crate::ui::tone::warning();
+        let small = |s: String, c: Color| {
+            text(s)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(c)
+        };
+        let mut list = column![].spacing(8);
+        for l in self
+            .key_report
+            .essentials
+            .iter()
+            .filter(|l| essentials::OF_STYLE.contains(&l.id))
+        {
+            let (combo, c) = match &l.state {
+                State::Present { combo, .. } => (combo, ink.fg),
+                State::Taken { .. } => (&l.combo, warn),
+                State::Off => (&l.combo, ink.dim),
+                State::Installed | State::TakenOver => (&l.combo, ink.accent),
+            };
+            let mut r = row![
+                small(essentials::pretty(combo), c).width(130),
+                column![
+                    small(essentials::line_label(l), ink.fg),
+                    small(
+                        l.state.describe(),
+                        if matches!(l.state, State::Taken { .. }) {
+                            warn
+                        } else {
+                            ink.dim
+                        }
+                    ),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center);
+            let give = match &l.state {
+                State::Taken { by, .. } if !by.starts_with("hyprdesk") => {
+                    Some(("Prendre", keys::Msg::TakeKey(l.combo.clone())))
+                }
+                State::TakenOver => Some((
+                    "Rendre la combinaison",
+                    keys::Msg::ReleaseKey(l.combo.clone()),
+                )),
+                _ => None,
+            };
+            if let Some((label, m)) = give {
+                r = r.push(
+                    self.focusable(
+                        button(small(crate::i18n::tr(label).to_string(), ink.fg))
+                            .padding([4, 10])
+                            .style(button::secondary)
+                            .on_press(UiMsg::Panel(PanelMsg::Plugin(PluginMsg::Keys(m)))),
+                    ),
+                );
+            }
+            list = list.push(r);
+        }
+        self.field("Raccourcis du style", "keys.essentials", list)
+    }
+
     pub(in crate::ui) fn window_style_page(&self) -> Element<'_, UiMsg> {
         let g = &self.cfg.general;
         let ink = self.ink();
@@ -282,13 +360,21 @@ impl App {
         };
         let style = wp::style(&self.cfg);
         let prefs = wp::prefs(&self.cfg);
+        // Le résumé d'une carte passe à la ligne dans un volet étroit.
+        let text_lines = if self.panel_width() < 760.0 { 7.0 } else { 3.0 };
         let mut col = column![
             self.field(
                 "Se comporter comme",
                 "window_profile",
                 row(Profile::ALL.map(|p| self.profile_card(p, p == g.window_profile)))
                     .spacing(12)
-                    .height(Length::Shrink),
+                    .height(
+                        CARD_PADDING * 2.0
+                            + SKETCH
+                            + lines_height(15.0, 1.0)
+                            + lines_height(12.0, text_lines)
+                            + 2.0 * CARD_SPACING
+                    ),
             ),
             help(
                 crate::i18n::tr(
@@ -404,6 +490,15 @@ impl App {
                 "Redimensionner par les bords et aimanter les fenêtres",
                 "window_edges",
                 self.focusable(self.toggle(prefs.edges).on_toggle(|v| wrap(Msg::Edges(v)))),
+            ));
+        }
+        if style != Style::Custom && !self.key_report.essentials.is_empty() {
+            col = col.push(self.style_keys()).push(help(
+                crate::i18n::tr(
+                    "Posés là où votre configuration n'a rien. En mosaïque, les touches \
+                     d'ancrage passent à la fenêtre voisine ou l'échangent.",
+                )
+                .into(),
             ));
         }
         col.push(help(

@@ -265,6 +265,18 @@ pub fn focus_window(address: &str) -> Result<(), ipc::IpcError> {
     Ok(())
 }
 
+/// Attend qu'une de nos surfaces ait quitté l'écran (une demi-seconde au plus).
+pub fn wait_layer_gone(namespace: &str) {
+    for _ in 0..25 {
+        let there = ipc::query_json("layers")
+            .is_ok_and(|v| v.to_string().contains(&format!("\"{namespace}\"")));
+        if !there {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Met une fenêtre au premier plan : focus, devant les autres, et la souris
 /// dessus si elle n'y est pas déjà. `cursor:no_warps` est respecté : la
 /// souris ne bouge alors pas.
@@ -1182,9 +1194,10 @@ pub fn install_keys(
     blurred: &[&str],
     source: &[crate::keymap::SourceBind],
     layouts: &[String],
+    look: crate::window_profile::Style,
 ) -> Result<KeyReport, ipc::IpcError> {
     let binds = ipc::query_json("binds")?;
-    let (mut report, mut plan) = plan_keys(keys, unified, &binds, source, layouts);
+    let (mut report, mut plan) = plan_keys(keys, unified, &binds, source, layouts, look);
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "hyprdesk".into());
@@ -1214,13 +1227,14 @@ fn plan_keys(
     binds: &Value,
     source: &[crate::keymap::SourceBind],
     layouts: &[String],
+    look: crate::window_profile::Style,
 ) -> (KeyReport, crate::keymap::Plan) {
     let (report, mut plan) = crate::keymap::analyse(keys, unified, binds, source);
     let mut layouts = layouts.to_vec();
     if let Some(l) = crate::tiling::current().get("general.layout") {
         layouts.push(l.clone());
     }
-    plan.essentials = crate::essentials::plan(keys, binds, source, &layouts);
+    plan.essentials = crate::essentials::plan(keys, binds, source, &layouts, look);
     for c in crate::essentials::taken_combos(&plan.essentials) {
         if !plan.take.iter().any(|t| t == &c) {
             plan.take.push(c);
@@ -1235,9 +1249,10 @@ pub fn key_report(
     unified: bool,
     source: &[crate::keymap::SourceBind],
     layouts: &[String],
+    look: crate::window_profile::Style,
 ) -> Result<KeyReport, ipc::IpcError> {
     let binds = ipc::query_json("binds")?;
-    let (mut report, mut plan) = plan_keys(keys, unified, &binds, source, layouts);
+    let (mut report, mut plan) = plan_keys(keys, unified, &binds, source, layouts, look);
     report.universal = universal_binds(&binds);
     report.essentials = std::mem::take(&mut plan.essentials);
     report.hyprland = crate::essentials::inventory(&binds, source);
@@ -2093,6 +2108,8 @@ pub struct Geometry {
     /// Classe de la fenêtre (application).
     pub class: String,
     pub floating: bool,
+    /// Maximisée ou en plein écran : `rect` n'est pas sa place à elle.
+    pub fullscreen: bool,
     pub rect: Rect,
 }
 
@@ -2112,6 +2129,7 @@ pub fn geometries(clients: &Value) -> Vec<Geometry> {
                 workspace: c["workspace"]["name"].as_str()?.to_string(),
                 class: c["class"].as_str().unwrap_or_default().to_string(),
                 floating: c["floating"].as_bool().unwrap_or(false),
+                fullscreen: c["fullscreen"].as_i64().unwrap_or(0) > 0,
                 rect: (
                     n(&c["at"], 0),
                     n(&c["at"], 1),
@@ -2247,6 +2265,41 @@ pub fn set_floating(address: &str, floating: bool) -> Result<(), String> {
             "hl.dsp.window.float({ action = \"disable\", window = \"address:{w}\" })"
         },
     )
+}
+
+/// Maximise une fenêtre, ou lui rend sa taille.
+pub fn set_maximized(address: &str, on: bool) -> Result<(), String> {
+    on_window(
+        address,
+        &format!(
+            "hl.dsp.window.fullscreen({{ mode = \"maximized\", action = \"{}\", window = \"address:{{w}}\" }})",
+            if on { "set" } else { "unset" }
+        ),
+    )
+}
+
+/// Masque l'application active (façon macOS) : toutes ses fenêtres du
+/// workspace partent avec les réduites ; le dock les rappelle.
+pub fn hide_active_app() -> Result<usize, String> {
+    let active = ipc::query_json("activewindow").map_err(|e| e.to_string())?;
+    let class = active["class"].as_str().unwrap_or_default();
+    let ws = active["workspace"]["name"].as_str().unwrap_or_default();
+    if active["address"].as_str().is_none_or(str::is_empty) {
+        return Err(crate::i18n::tr("aucune fenêtre active").to_string());
+    }
+    if ws.starts_with("special:") {
+        return Err(crate::i18n::tr("fenêtre déjà dans un workspace spécial").to_string());
+    }
+    let list = geometries(&ipc::query_json("clients").map_err(|e| e.to_string())?);
+    let mut n = 0;
+    for g in list
+        .iter()
+        .filter(|g| g.workspace == ws && g.class == class)
+    {
+        move_window(&g.address, MINIMIZED).map_err(|e| e.to_string())?;
+        n += 1;
+    }
+    Ok(n)
 }
 
 /// Place une fenêtre flottante (position puis taille).
@@ -2695,6 +2748,7 @@ mod tests {
             workspace: ws.into(),
             class: "brave".into(),
             floating,
+            fullscreen: false,
             rect,
         }
     }
@@ -2893,6 +2947,7 @@ mod tests {
                 workspace: "2".into(),
                 class: String::new(),
                 floating: true,
+                fullscreen: false,
                 rect: (10, 20, 300, 200)
             }]
         );

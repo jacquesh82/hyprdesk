@@ -1073,6 +1073,7 @@ mod tests {
             workspace: "1".into(),
             focus: 0,
             stashed: false,
+            minimized: false,
         };
         app.switcher = Some(crate::ui::switcher::Switcher {
             win: Id::unique(),

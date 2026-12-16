@@ -38,6 +38,9 @@ const OPTIONS: &[(&str, &str)] = &[
 /// Valeurs posées ou à poser, par option ; vide : Hyprland garde les siennes.
 pub type Values = Vec<(&'static str, String)>;
 
+/// Poses et restitutions, dans l'ordre demandé.
+pub static ORDER: crate::in_order::Queue = crate::in_order::Queue::new();
+
 /// Valeurs relevées avant la première pose, rendues en sortant.
 static SAVED: Mutex<Option<Values>> = Mutex::new(None);
 

@@ -17,6 +17,7 @@ use serde_json::Value;
 use crate::config::Keys;
 use crate::hypr::{modmask_name, physical_key};
 use crate::keymap::{Foreign, SourceBind};
+use crate::window_profile::Style;
 
 /// Rubrique des Réglages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +71,32 @@ const fn e(id: &'static str, group: Group, label: &'static str, desktop: bool) -
 /// Les essentiels, dans l'ordre des Réglages.
 pub const CATALOGUE: &[Essential] = &[
     e("close", Group::Windows, "Fermer la fenêtre", false),
+    // Touches du style du plein bureau (MLG-633), avant celles du focus et de
+    // l'échange : l'ancrage fait la même chose qu'elles en mosaïque.
+    e(
+        "snap",
+        Group::Windows,
+        "Ancrer la fenêtre au bord de l'écran",
+        false,
+    ),
+    e(
+        "style-switch",
+        Group::Windows,
+        "Passer d'une fenêtre à l'autre (touche du style)",
+        true,
+    ),
+    e(
+        "style-close",
+        Group::Windows,
+        "Fermer la fenêtre (touche du style)",
+        false,
+    ),
+    e(
+        "style-hide",
+        Group::Windows,
+        "Masquer l'application (touche du style)",
+        false,
+    ),
     e(
         "focus",
         Group::Windows,
@@ -174,6 +201,10 @@ pub const CATALOGUE: &[Essential] = &[
     e("capture", Group::Captures, "Capturer", true),
 ];
 
+/// Essentiels que donne le style du plein bureau (onglet Réglages → Fenêtres
+/// → Style).
+pub const OF_STYLE: &[&str] = &["snap", "style-switch", "style-close", "style-hide"];
+
 /// Précisions d'un raccourci (direction, sens), traduites à l'affichage.
 #[cfg_attr(not(test), allow(dead_code))]
 const DETAILS: &[&str] = &[
@@ -274,6 +305,9 @@ struct Want {
     key_like: Option<&'static str>,
     /// Rangée des chiffres : (code physique, dispatcher de `j/binds`).
     number: Option<(u32, &'static str)>,
+    /// Déjà fait seulement si c'est sur cette combinaison : une touche de
+    /// style s'ajoute à un autre raccourci pour la même action.
+    exact: bool,
 }
 
 fn want(detail: &str, combo: String, lua: &str, calls: &[&str]) -> Want {
@@ -285,6 +319,7 @@ fn want(detail: &str, combo: String, lua: &str, calls: &[&str]) -> Want {
         calls: calls.iter().map(|c| c.to_string()).collect(),
         key_like: None,
         number: None,
+        exact: false,
     }
 }
 
@@ -296,6 +331,8 @@ struct Ctx {
     ws_move: String,
     /// Combinaisons du focus par direction (gauche, droite, haut, bas).
     focus: [Option<(u32, String)>; 4],
+    /// Style du plein bureau : ses touches d'ancrage, de fermeture…
+    look: Style,
 }
 
 const DIRS: [(&str, &str); 4] = [
@@ -310,7 +347,18 @@ fn popcount(m: u32) -> u32 {
 }
 
 impl Ctx {
-    fn read(binds: &Value, foreign: &[Foreign], source: &[SourceBind]) -> Ctx {
+    /// Sans config lue, pour les deux styles qui ont leurs touches : ce que
+    /// hyprdesk sait poser.
+    fn bare() -> [Ctx; 2] {
+        [Style::Windows, Style::Macos].map(|look| Ctx {
+            ws: "SUPER".into(),
+            ws_move: "SUPER + ALT".into(),
+            focus: [None, None, None, None],
+            look,
+        })
+    }
+
+    fn read(binds: &Value, foreign: &[Foreign], source: &[SourceBind], look: Style) -> Ctx {
         let ws = crate::hypr::workspace_modifier(binds);
         let ws_mask = crate::hypr::parse_combo(&format!("{ws} + x"))
             .map(|(m, _)| m)
@@ -353,6 +401,70 @@ impl Ctx {
             ws,
             ws_move: modmask_name(ws_move as u64),
             focus,
+            look,
+        }
+    }
+
+    /// Touches du style du plein bureau ; rien avec « Mes réglages ».
+    fn style_wants(&self, id: &str) -> Vec<Want> {
+        let exec = |arg: &str| format!("hl.dsp.exec_cmd(\"hyprdesk {arg}\")");
+        match (id, self.look) {
+            // En mosaïque, Hyprland passe à la voisine (ou l'échange, là où
+            // macOS prend ces touches) sans attendre hyprdesk.
+            ("snap", Style::Windows | Style::Macos) => {
+                let (mods, tiled) = if self.look == Style::Windows {
+                    ("SUPER", "focus")
+                } else {
+                    ("SUPER + CTRL", "window.swap")
+                };
+                DIRS.iter()
+                    .map(|(d, fr)| {
+                        want(
+                            fr,
+                            format!("{mods} + {d}"),
+                            &format!(
+                                "function() local w = hl.get_active_window() \
+                                 if w and w.floating then hl.dispatch({}) \
+                                 else hl.dispatch(hl.dsp.{tiled}({{ direction = \"{d}\" }})) end end",
+                                exec(&format!("window snap {d}"))
+                            ),
+                            &[&format!("exec_cmd(&hyprdesk&window&snap&{d}")],
+                        )
+                    })
+                    .collect()
+            }
+            ("style-switch", Style::Windows) => vec![
+                want(
+                    "suivant",
+                    "ALT + Tab".into(),
+                    &exec("switch"),
+                    &["exec_cmd(&hyprdesk&switch"],
+                ),
+                want(
+                    "précédent",
+                    "ALT + SHIFT + Tab".into(),
+                    &exec("switch prev"),
+                    &["exec_cmd(&hyprdesk&switch&prev"],
+                ),
+            ],
+            ("style-close", Style::Windows | Style::Macos) => vec![want(
+                "",
+                if self.look == Style::Windows {
+                    "ALT + F4"
+                } else {
+                    "SUPER + W"
+                }
+                .into(),
+                "hl.dsp.window.close()",
+                &["window.close(", "window.kill("],
+            )],
+            ("style-hide", Style::Macos) => vec![want(
+                "",
+                "SUPER + H".into(),
+                &exec("window hide"),
+                &["exec_cmd(&hyprdesk&window&hide"],
+            )],
+            _ => Vec::new(),
         }
     }
 
@@ -378,6 +490,13 @@ impl Ctx {
                 "hl.dsp.window.close()",
                 &["window.close(", "window.kill("],
             )],
+            "snap" | "style-switch" | "style-close" | "style-hide" => {
+                let mut v = self.style_wants(id);
+                for w in &mut v {
+                    w.exact = true;
+                }
+                v
+            }
             "focus" => dir_wants(
                 &|_, d| format!("SUPER + {d}"),
                 "hl.dsp.focus({ direction = \"{d}\" })",
@@ -499,6 +618,7 @@ impl Ctx {
                         calls: Vec::new(),
                         key_like: None,
                         number: Some((code, dsp)),
+                        exact: false,
                     }
                 })
                 .collect(),
@@ -659,21 +779,17 @@ fn slot_of(id: &str, w: &Want) -> String {
 
 /// Identifiants réglables (`keys.essential_keys`), dans l'ordre des Réglages.
 pub fn slots() -> Vec<String> {
-    let ctx = Ctx {
-        ws: "SUPER".into(),
-        ws_move: "SUPER + ALT".into(),
-        focus: [None, None, None, None],
-    };
-    CATALOGUE
-        .iter()
-        .flat_map(|e| {
-            ctx.wants(e.id)
-                .into_iter()
-                .map(|w| slot_of(e.id, &w))
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    let styles = Ctx::bare();
+    let mut out: Vec<String> = Vec::new();
+    for e in CATALOGUE {
+        for w in styles.iter().flat_map(|ctx| ctx.wants(e.id)) {
+            let s = slot_of(e.id, &w);
+            if !s.is_empty() && !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out
 }
 
 /// Même touche : identique, ou même touche physique (`1`, `ampersand`, `code:10`).
@@ -731,10 +847,17 @@ fn inert_layout(call: &str, layouts: &[String]) -> Option<String> {
 }
 
 /// Les essentiels face à Hyprland (`j/binds`), à hyprland.lua et aux
-/// raccourcis de hyprdesk. `layouts` : les layouts en usage (dwindle…).
-pub fn plan(keys: &Keys, binds: &Value, source: &[SourceBind], layouts: &[String]) -> Vec<Line> {
+/// raccourcis de hyprdesk. `layouts` : les layouts en usage (dwindle…) ;
+/// `look` : style du plein bureau, qui a ses touches à lui.
+pub fn plan(
+    keys: &Keys,
+    binds: &Value,
+    source: &[SourceBind],
+    layouts: &[String],
+    look: Style,
+) -> Vec<Line> {
     let foreign = crate::keymap::foreign(binds);
-    let ctx = Ctx::read(binds, &foreign, source);
+    let ctx = Ctx::read(binds, &foreign, source, look);
     let shifted = digits_shifted(&foreign);
     // Raccourcis de hyprdesk : hors plein bureau et bureau affiché.
     let mine: Vec<((u32, String), bool, bool, &'static str)> = crate::keymap::actions(keys)
@@ -765,6 +888,10 @@ pub fn plan(keys: &Keys, binds: &Value, source: &[SourceBind], layouts: &[String
             let Some(n) = crate::keymap::norm(&w.combo) else {
                 continue;
             };
+            // Le sélecteur de fenêtres est déjà réglé sur cette touche.
+            if ess.id == "style-switch" && mine.iter().any(|(m, _, _, _)| same_combo(m, &n)) {
+                continue;
+            }
             // Déjà fait par hyprland.lua : sur la rangée des chiffres, d'après
             // Hyprland (boucles comprises) ; sinon d'après les appels lus.
             let present = if let Some((code, dsp)) = w.number {
@@ -782,6 +909,7 @@ pub fn plan(keys: &Keys, binds: &Value, source: &[SourceBind], layouts: &[String
                 source
                     .iter()
                     .filter(|s| w.key_like.is_none_or(|k| s.combo.1.starts_with(k)))
+                    .filter(|s| !w.exact || same_combo(&s.combo, &n))
                     .find(|s| w.calls.iter().any(|p| call_matches(&s.call, p)))
                     .map(|s| (s.combo.clone(), Some((s.file.clone(), s.line))))
             };
@@ -834,8 +962,19 @@ pub fn plan(keys: &Keys, binds: &Value, source: &[SourceBind], layouts: &[String
                 l.state.installs()
                     && crate::keymap::norm(&l.combo).is_some_and(|c| same_combo(&c, &n))
             }) {
+                let covered = o.id == "snap"
+                    && match look {
+                        Style::Windows => ess.id == "focus",
+                        Style::Macos => ess.id == "swap",
+                        Style::Custom => false,
+                    };
                 State::Taken {
-                    by: crate::i18n::tr(o.label).to_string(),
+                    by: if covered {
+                        crate::i18n::tr("hyprdesk : l'ancrage, qui fait la même chose en mosaïque")
+                            .to_string()
+                    } else {
+                        crate::i18n::tr(o.label).to_string()
+                    },
                     inert: None,
                 }
             } else if let Some(f) = holder {
@@ -1059,13 +1198,9 @@ pub fn known_action(call: &str) -> Option<String> {
     if let Some(n) = call.strip_prefix("window.move({workspace=").and_then(num) {
         return Some(crate::tr!("Envoyer la fenêtre au workspace {n}", n = n));
     }
-    let ctx = Ctx {
-        ws: "SUPER".into(),
-        ws_move: "SUPER + ALT".into(),
-        focus: [None, None, None, None],
-    };
+    let styles = Ctx::bare();
     CATALOGUE.iter().find_map(|e| {
-        ctx.wants(e.id).into_iter().find_map(|w| {
+        styles.iter().flat_map(|c| c.wants(e.id)).find_map(|w| {
             w.calls.iter().any(|p| call_matches(call, p)).then(|| {
                 if w.detail.is_empty() {
                     crate::i18n::tr(e.label).to_string()
@@ -1362,7 +1497,7 @@ hl.bind("Print", hl.dsp.exec_cmd("hyprshot -m region --clipboard-only"), { subma
             { "submap": "", "dispatcher": "HL.Dispatcher(focus)", "key": "h", "modmask": 64 },
         ]);
         let keys = Keys::default();
-        let lines = plan(&keys, &binds, &src(lua), &["dwindle".into()]);
+        let lines = plan(&keys, &binds, &src(lua), &["dwindle".into()], Style::Custom);
         // Workspace 1 : SUPER + & déjà là ; 8 : posé, même modificateur.
         assert!(matches!(
             find(&lines, "ws", "1").state,
@@ -1446,12 +1581,12 @@ hl.bind("Print", hl.dsp.exec_cmd("hyprshot -m region --clipboard-only"), { subma
             take: vec!["SUPER + mouse_down".into()],
             ..Default::default()
         };
-        let lines = plan(&keys, &binds, &[], &[]);
+        let lines = plan(&keys, &binds, &[], &[], Style::Custom);
         assert_eq!(find(&lines, "pin", "").state, State::Off);
         assert_eq!(find(&lines, "ws-wheel", "suivant").state, State::TakenOver);
         assert_eq!(taken_combos(&lines), ["SUPER + mouse_down"]);
         keys.essentials = false;
-        let lines = plan(&keys, &binds, &[], &[]);
+        let lines = plan(&keys, &binds, &[], &[], Style::Custom);
         assert!(lines.iter().all(|l| !l.state.installs()));
     }
 
@@ -1462,7 +1597,7 @@ hl.bind("Print", hl.dsp.exec_cmd("hyprshot -m region --clipboard-only"), { subma
         let mut keys = Keys::default();
         keys.essential_keys
             .insert("swap.left".into(), "SUPER + ALT + h".into());
-        let lines = plan(&keys, &Value::Null, &[], &[]);
+        let lines = plan(&keys, &Value::Null, &[], &[], Style::Custom);
         let l = find(&lines, "swap", "gauche");
         assert_eq!(l.slot, "swap.left");
         assert_eq!(l.combo, "SUPER + ALT + h");
@@ -1480,7 +1615,7 @@ hl.bind("Print", hl.dsp.exec_cmd("hyprshot -m region --clipboard-only"), { subma
             overview: "SUPER + G".into(),
             ..Default::default()
         };
-        let lines = plan(&keys, &Value::Null, &[], &[]);
+        let lines = plan(&keys, &Value::Null, &[], &[], Style::Custom);
         assert!(matches!(
             find(&lines, "group", "").state,
             State::Taken { .. }
@@ -1561,7 +1696,13 @@ hl.bind(mainMod .. " + ampersand", hl.dsp.focus({ workspace = 1 }))
 hl.bind(mainMod .. " + M", hl.dsp.exec_cmd("hyprdesk window minimize"))"#,
             r#"hl.bind("SUPER + m", hl.dsp.window.move({ workspace = "special:hyprdesk-reduites", follow = false }))"#,
         ] {
-            let lines = plan(&Keys::default(), &serde_json::json!([]), &src(lua), &[]);
+            let lines = plan(
+                &Keys::default(),
+                &serde_json::json!([]),
+                &src(lua),
+                &[],
+                Style::Custom,
+            );
             let l = find(&lines, "minimize", "");
             assert!(matches!(l.state, State::Present { .. }), "{lua}");
             assert_eq!(l.combo, "SUPER + M");
@@ -1569,7 +1710,13 @@ hl.bind(mainMod .. " + M", hl.dsp.exec_cmd("hyprdesk window minimize"))"#,
         // Sans « follow = false », la fenêtre est suivie : ce n'est pas
         // réduire, hyprdesk pose quand même le sien.
         let lua = r#"hl.bind("SUPER + M", hl.dsp.window.move({ workspace = "special:hyprdesk-reduites" }))"#;
-        let lines = plan(&Keys::default(), &serde_json::json!([]), &src(lua), &[]);
+        let lines = plan(
+            &Keys::default(),
+            &serde_json::json!([]),
+            &src(lua),
+            &[],
+            Style::Custom,
+        );
         assert_eq!(find(&lines, "minimize", "").state, State::Installed);
     }
 
@@ -1577,5 +1724,89 @@ hl.bind(mainMod .. " + M", hl.dsp.exec_cmd("hyprdesk window minimize"))"#,
     fn libelles_traduits() {
         let missing = crate::i18n::untranslated("essentials", labels());
         assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    fn styled(look: Style, lua: &str, keys: &Keys) -> Vec<Line> {
+        plan(keys, &serde_json::json!([]), &src(lua), &[], look)
+    }
+
+    /// Chaque style a ses touches ; « Mes réglages » n'en ajoute aucune.
+    #[test]
+    fn touches_du_style() {
+        let keys = Keys::default();
+        let w = styled(Style::Windows, "", &keys);
+        assert_eq!(find(&w, "snap", "gauche").combo, "SUPER + left");
+        assert_eq!(find(&w, "style-switch", "suivant").combo, "ALT + Tab");
+        assert_eq!(find(&w, "style-close", "").combo, "ALT + F4");
+        assert!(w.iter().all(|l| l.id != "style-hide"));
+        let m = styled(Style::Macos, "", &keys);
+        assert_eq!(find(&m, "snap", "gauche").combo, "SUPER + CTRL + left");
+        assert_eq!(find(&m, "style-close", "").combo, "SUPER + W");
+        assert_eq!(find(&m, "style-hide", "").combo, "SUPER + H");
+        let c = styled(Style::Custom, "", &keys);
+        assert!(c.iter().all(|l| !OF_STYLE.contains(&l.id)));
+        for l in w.iter().chain(&m).filter(|l| OF_STYLE.contains(&l.id)) {
+            assert_eq!(l.state, State::Installed, "{} {}", l.id, l.detail);
+        }
+    }
+
+    /// L'ancrage tient les touches du focus (Windows) ou de l'échange
+    /// (macOS), et les remplace en mosaïque : rien n'est perdu ni posé deux
+    /// fois.
+    #[test]
+    fn ancrage_et_mosaique() {
+        let keys = Keys::default();
+        for (look, id, call) in [
+            (
+                Style::Windows,
+                "focus",
+                "hl.dsp.focus({ direction = \"left\" })",
+            ),
+            (
+                Style::Macos,
+                "swap",
+                "hl.dsp.window.swap({ direction = \"left\" })",
+            ),
+        ] {
+            let l = styled(look, "", &keys);
+            assert!(find(&l, "snap", "gauche").lua.contains(call));
+            assert!(!find(&l, id, "gauche").state.installs(), "{id}");
+            let mut combos: Vec<_> = l
+                .iter()
+                .filter(|l| l.state.installs())
+                .filter_map(|l| crate::keymap::norm(&l.combo))
+                .collect();
+            let n = combos.len();
+            combos.sort();
+            combos.dedup();
+            assert_eq!(combos.len(), n);
+        }
+    }
+
+    /// Alt+F4 s'ajoute à un autre raccourci qui ferme ; déjà écrit dans
+    /// hyprland.lua, il n'est pas reposé. Le sélecteur réglé sur Alt+Tab ne
+    /// se gêne pas lui-même.
+    #[test]
+    fn touche_de_style_deja_la() {
+        let mut keys = Keys::default();
+        let l = styled(
+            Style::Windows,
+            r#"hl.bind("SUPER + C", hl.dsp.window.close())"#,
+            &keys,
+        );
+        assert_eq!(find(&l, "style-close", "").state, State::Installed);
+        assert!(matches!(find(&l, "close", "").state, State::Present { .. }));
+        let l = styled(
+            Style::Windows,
+            r#"hl.bind("ALT + F4", hl.dsp.window.close())"#,
+            &keys,
+        );
+        assert!(matches!(
+            find(&l, "style-close", "").state,
+            State::Present { .. }
+        ));
+        keys.switch = "ALT + Tab".into();
+        let l = styled(Style::Windows, "", &keys);
+        assert!(l.iter().all(|l| l.id != "style-switch"));
     }
 }

@@ -1644,6 +1644,8 @@ impl App {
         }
         // Premier chargement (catalogue vide avant), raccourcis ou flou modifiés.
         if o.keys != n.keys
+            // Chaque style du plein bureau a ses touches.
+            || crate::window_profile::style(&old) != crate::window_profile::style(&self.cfg)
             || o.apps_launcher.unified != n.apps_launcher.unified
             || o.theme.blurred_namespaces() != n.theme.blurred_namespaces()
             || old.catalog.is_empty()
@@ -1881,11 +1883,12 @@ impl App {
         let blurred = self.cfg.general.theme.blurred_namespaces();
         let config_path = self.config_path.clone();
         let layouts = crate::tiling::in_use(&plugins::layouts::effective(&self.cfg));
+        let look = crate::window_profile::style(&self.cfg);
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
                     let source = crate::keymap::load_source(&config_path);
-                    hypr::install_keys(&keys, unified, &blurred, &source, &layouts)
+                    hypr::install_keys(&keys, unified, &blurred, &source, &layouts, look)
                         .map_err(|e| e.to_string())
                 })
                 .await
@@ -2003,18 +2006,15 @@ impl App {
             return Task::none();
         }
         self.focus_applied = want.clone();
+        let done = crate::desktop_focus::ORDER.run(move || {
+            if want.is_empty() {
+                crate::desktop_focus::restore()
+            } else {
+                crate::desktop_focus::apply(&want)
+            }
+        });
         Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || {
-                    if want.is_empty() {
-                        crate::desktop_focus::restore()
-                    } else {
-                        crate::desktop_focus::apply(&want)
-                    }
-                })
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()))
-            },
+            async move { done.await.unwrap_or_else(|e| Err(e.to_string())) },
             |r| {
                 if let Err(e) = r {
                     tracing::warn!("{}", crate::tr!("focus du bureau : {e}", e = e));
@@ -2056,16 +2056,7 @@ impl App {
         self.hyprbars_look = want.then_some(look);
         let custom = self.cfg.general.hyprbars_path.clone();
         let (fg, bg) = (self.cfg.general.theme.fg, self.cfg.general.theme.bg);
-        // Flou optimisé réglé (Hyprland : activé par défaut), rendu au
-        // déchargement de Hyprbars.
-        let blur_optimizations = !matches!(
-            self.cfg
-                .general
-                .fx
-                .options
-                .get("decoration.blur.new_optimizations"),
-            Some(crate::tiling::OptValue::Bool(false))
-        );
+        let blur_optimizations = self.blur_optimizations();
         // Étiquettes posées après le chargement (la règle doit exister) ;
         // toutes retirées au déchargement.
         let (tag, untag): (Vec<String>, Vec<String>) = if want {
@@ -2078,32 +2069,42 @@ impl App {
                 std::mem::take(&mut self.nobar).into_iter().collect(),
             )
         };
+        let done = crate::hyprbars::ORDER.run(move || {
+            if want {
+                let path = crate::hyprbars::find_or_build(&custom)?;
+                if reload {
+                    crate::hyprbars::unload(&custom, blur_optimizations)?;
+                }
+                crate::hyprbars::load(&path)?;
+                let r = crate::hyprbars::add_buttons(look, fg, bg);
+                crate::hyprbars::set_tags(&tag, &[], true);
+                r
+            } else {
+                crate::hyprbars::set_tags(&[], &untag, false);
+                crate::hyprbars::unload(&custom, blur_optimizations)
+            }
+        });
         Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || {
-                    if want {
-                        let path = crate::hyprbars::find_or_build(&custom)?;
-                        if reload {
-                            crate::hyprbars::unload(&custom, blur_optimizations)?;
-                        }
-                        crate::hyprbars::load(&path)?;
-                        let r = crate::hyprbars::add_buttons(look, fg, bg);
-                        crate::hyprbars::set_tags(&tag, &[], true);
-                        r
-                    } else {
-                        crate::hyprbars::set_tags(&[], &untag, false);
-                        crate::hyprbars::unload(&custom, blur_optimizations)
-                    }
-                })
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()))
-            },
+            async move { done.await.unwrap_or_else(|e| Err(e.to_string())) },
             |r| {
                 if let Err(e) = r {
                     tracing::warn!("{}", e);
                 }
                 Msg::Noop
             },
+        )
+    }
+
+    /// Flou optimisé réglé (Hyprland : activé par défaut), rendu au
+    /// déchargement de Hyprbars.
+    fn blur_optimizations(&self) -> bool {
+        !matches!(
+            self.cfg
+                .general
+                .fx
+                .options
+                .get("decoration.blur.new_optimizations"),
+            Some(crate::tiling::OptValue::Bool(false))
         )
     }
 
@@ -2149,15 +2150,8 @@ impl App {
         if add.is_empty() && remove.is_empty() {
             return Task::none();
         }
-        Task::perform(
-            async move {
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::hyprbars::set_tags(&add, &remove, false)
-                })
-                .await;
-            },
-            |_| Msg::Noop,
-        )
+        drop(crate::hyprbars::ORDER.run(move || crate::hyprbars::set_tags(&add, &remove, false)));
+        Task::none()
     }
 
     /// Écran où ouvrir les Réglages, LYRA ou le lanceur : celui du clic,
@@ -2786,7 +2780,48 @@ impl App {
             (m.width as f32 - l - r - 2.0 * MARGIN) as i32,
             (m.height as f32 - t - b - 2.0 * MARGIN) as i32,
         );
-        Self::window_result(self.windows.arrange(m.workspace.clone(), area))
+        Self::window_result(
+            self.windows
+                .arrange(m.workspace.clone(), area, self.title_bars()),
+        )
+    }
+
+    /// Barres de titre voulues : le chemin réglé de Hyprbars.
+    fn title_bars(&self) -> Option<String> {
+        crate::window_profile::prefs(&self.cfg)
+            .bars
+            .then(|| self.cfg.general.hyprbars_path.clone())
+    }
+
+    /// `hyprdesk window snap <touche>` (MLG-633) : ancre la fenêtre active en
+    /// plein bureau ; en mosaïque, la touche passe à la voisine.
+    fn snap_window(&mut self, key: crate::window_snap::Key) -> Task<Msg> {
+        let style = crate::window_profile::style(&self.cfg);
+        let desks = self
+            .monitors
+            .iter()
+            .filter(|m| {
+                matches!(self.applied.get(&m.name), Some((DesktopMode::FullDesktop, ws)) if *ws == m.workspace)
+            })
+            .map(|m| {
+                let (l, t, r, b) = m.reserved;
+                let area = (
+                    (m.x + l) as i32,
+                    (m.y + t) as i32,
+                    (m.width as f32 - l - r) as i32,
+                    (m.height as f32 - t - b) as i32,
+                );
+                (m.workspace.clone(), area)
+            })
+            .collect();
+        Self::window_result(self.windows.snap(crate::windows::Snap {
+            key,
+            desks,
+            title: self.title_bars(),
+            bare: self.cfg.general.hyprbars_exclude.clone(),
+            minimize: style != crate::window_profile::Style::Macos,
+            swap: style == crate::window_profile::Style::Macos,
+        }))
     }
 
     fn restore_stash(&mut self, monitor: Option<&str>) -> Task<Msg> {
@@ -5027,14 +5062,31 @@ impl App {
                     if self.in_submap {
                         drop(self.windows.submap(false));
                     }
+                    // Les barres de titre et le focus du style partent avec lui.
+                    let bars = std::mem::take(&mut self.hyprbars_on)
+                        .then(|| self.cfg.general.hyprbars_path.clone());
+                    let blur = self.blur_optimizations();
                     // Rien ne doit rester de côté après l'arrêt, ni caché avec le
                     // bureau, ni flottant à cause de lui.
                     Self::window_result(self.windows.release())
                         .chain(Self::window_result(self.windows.unpark()))
                         .chain(self.restore_stash(None))
                         .chain(Task::perform(
-                            async {
+                            async move {
                                 crate::session::stop_all().await;
+                                if let Ok(Err(e)) = crate::desktop_focus::ORDER
+                                    .run(crate::desktop_focus::restore)
+                                    .await
+                                {
+                                    tracing::warn!("{e}");
+                                }
+                                if let Some(custom) = bars
+                                    && let Ok(Err(e)) = crate::hyprbars::ORDER
+                                        .run(move || crate::hyprbars::unload(&custom, blur))
+                                        .await
+                                {
+                                    tracing::warn!("{e}");
+                                }
                                 let _ = tokio::task::spawn_blocking(hypr::remove_keys).await;
                                 let _ = tokio::task::spawn_blocking(hypr::remove_rules).await;
                                 let _ = tokio::task::spawn_blocking(|| {
@@ -5128,6 +5180,7 @@ impl App {
                 }
                 control::Command::Expose(all) => self.expose_toggle(all),
                 control::Command::Switch(back) => self.switch_windows(back),
+                control::Command::Snap(key) => self.snap_window(key),
                 // Boîte « Forcer à quitter » (HIG ENT-10) : ouvre, ou referme.
                 control::Command::ForceQuit => self.force_quit_toggle(),
                 // Coup d'œil (MLG-362) : le premier chemin, les autres en voisins.
@@ -5477,12 +5530,13 @@ impl App {
                             // La règle « sans barre » revient avec les boutons :
                             // étiquettes reposées pour la réévaluation.
                             if let Some(look) = bars
-                                && let Ok(Err(e)) = tokio::task::spawn_blocking(move || {
-                                    let r = crate::hyprbars::add_buttons(look, fg, bg);
-                                    crate::hyprbars::set_tags(&tagged, &[], true);
-                                    r
-                                })
-                                .await
+                                && let Ok(Err(e)) = crate::hyprbars::ORDER
+                                    .run(move || {
+                                        let r = crate::hyprbars::add_buttons(look, fg, bg);
+                                        crate::hyprbars::set_tags(&tagged, &[], true);
+                                        r
+                                    })
+                                    .await
                             {
                                 tracing::warn!("{}", e);
                             }
@@ -5610,8 +5664,16 @@ impl App {
                             self.desk_window_size(),
                             true,
                         ));
+                        // Première fenêtre de l'écran actif : le bureau, qui
+                        // tient le clavier, le lui laisse (terminal ouvert par un
+                        // raccourci de Hyprland).
+                        let first = self
+                            .monitors
+                            .iter()
+                            .any(|m| m.focused && m.workspace == c.workspace)
+                            && !self.clients.iter().any(|o| o.workspace == c.workspace);
                         // Lancée du bureau : devant, une fois à sa place.
-                        tasks.push(if self.launch_front.take(Instant::now()) {
+                        tasks.push(if self.launch_front.take(Instant::now()) || first {
                             float.chain(Self::bring_front(c.address.clone()))
                         } else {
                             float
@@ -8875,6 +8937,7 @@ mod regression_tests {
             },
             focus: 0,
             stashed,
+            minimized: false,
         };
         let open = |app: &mut App, wins: Vec<crate::switcher::Win>| {
             app.switcher = Some(switcher::Switcher {

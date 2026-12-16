@@ -77,6 +77,8 @@ pub enum Command {
     Apps,
     /// Vue d'ensemble des fenêtres (plugin de Hyprland, sinon le sélecteur).
     Overview,
+    /// Ancre la fenêtre active (MLG-633) : `window snap <touche>`.
+    Snap(crate::window_snap::Key),
     /// Exposé (MLG-363) : les fenêtres de l'espace en vignettes ; `true` :
     /// tous les espaces.
     Expose(bool),
@@ -151,6 +153,9 @@ impl Command {
             "characters" | "chars" | "emoji" => Command::Characters,
             "apps" => Command::Apps,
             "overview" => Command::Overview,
+            m if m.starts_with("window snap ") => {
+                Command::Snap(crate::window_snap::Key::parse(&m[12..])?)
+            }
             "expose" => Command::Expose(false),
             "expose all" => Command::Expose(true),
             "switch" | "switch next" => Command::Switch(false),
@@ -199,6 +204,7 @@ impl Command {
         match self {
             Command::Menu(m) => format!("menu {m}"),
             Command::Focus(t) => format!("focus {t}"),
+            Command::Snap(k) => format!("window snap {}", k.name()),
             Command::Settings(p) => format!("settings {p}"),
             Command::Osd(l) => format!("osd-show {l}"),
             Command::Problem(t) => format!(
@@ -259,6 +265,7 @@ impl Command {
             Command::Characters => "characters",
             Command::Apps => "apps",
             Command::Overview => "overview",
+            Command::Snap(_) => "window snap",
             Command::Expose(false) => "expose",
             Command::Expose(true) => "expose all",
             Command::Notifications(_) => "notifications",

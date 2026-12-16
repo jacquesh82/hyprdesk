@@ -90,6 +90,9 @@ fn hyprctl(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Chargements, déchargements et étiquettes, dans l'ordre demandé.
+pub static ORDER: crate::in_order::Queue = crate::in_order::Queue::new();
+
 /// Le plugin est chargé dans Hyprland.
 pub fn loaded() -> bool {
     hyprctl(&["plugin", "list"]).is_ok_and(|s| s.to_lowercase().contains("hyprbars"))
@@ -303,7 +306,7 @@ pub fn glyphs() -> [&'static str; 2] {
 }
 
 /// Hauteur de la barre et taille d'un bouton (pixels logiques).
-const HEIGHT: u32 = 34;
+pub const HEIGHT: u32 = 34;
 const BUTTON: u32 = 32;
 /// Bouton « réduire » : son trait arrive au bas des deux autres.
 const MINIMIZE: u32 = 38;
