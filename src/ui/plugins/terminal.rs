@@ -337,7 +337,8 @@ impl App {
                 col = col.push(
                     self.choosable(
                         pick_list(noms, Some(choix.clone()), |c| wrap(Msg::Profil(c.0)))
-                            .font(self.font),
+                            .font(self.font)
+                            .text_size(crate::ui::tokens::ts(13.0)),
                     ),
                 );
             }
@@ -438,7 +439,8 @@ impl App {
                     pick_list(choix.clone(), choisi, move |c| {
                         wrap(Msg::Set(clé.clone(), c.0))
                     })
-                    .font(self.font),
+                    .font(self.font)
+                    .text_size(crate::ui::tokens::ts(13.0)),
                 )
             }
         };
