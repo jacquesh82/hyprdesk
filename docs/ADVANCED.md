@@ -587,7 +587,8 @@ hd.on("workspace", function(e) print(e.monitor, e.workspace) end)
 
 Helpers available in the config and in plugins: `hd.spawn(cmd)` (launch
 through Hyprland, without waiting), `hd.exec(cmd)` (run a command and return
-its stdout), `hd.exe` (path of the running hyprdesk binary),
+its stdout), `hd.has(prog, …)` (first of these programs installed, or
+`nil`: ask before `hd.exec`, where a missing program is an error), `hd.exe` (path of the running hyprdesk binary),
 `hd.t(text)` and `hd.lang()` (interface language), and `hd.version`.
 
 ## Widget plugins

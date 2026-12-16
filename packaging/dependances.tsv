@@ -89,6 +89,11 @@ scanimage	facultatif	prog:scanimage	sane	sane-utils	sane-backends	sane-backends	
 sane-airscan	suggéré	-	sane-airscan	sane-airscan	sane-airscan	sane-airscan	Scanners réseau sans pilote (eSCL, WSD)	Driverless network scanners (eSCL, WSD)
 pacman	facultatif	prog:pacman	pacman	-	-	-	Menu de l'application : version et paquet de l'application active	Application menu: version and package of the active application
 rfkill	facultatif	prog:rfkill	util-linux	rfkill	util-linux	util-linux	Mode avion	Airplane mode
+bsdtar	facultatif	prog:bsdtar	libarchive	libarchive-tools	bsdtar	bsdtar	HyprFiles : ouvrir et créer des archives ; import de packs d'icônes	HyprFiles: open and create archives; icon pack import
+7z	facultatif	prog:7z,7za,7zz	7zip	7zip	7zip	7zip	HyprFiles : archives 7z et RAR	HyprFiles: 7z and RAR archives
+lspci	facultatif	prog:lspci	pciutils	pciutils	pciutils	pciutils	Cartes graphiques : nom du modèle	Graphics cards: model name
+openssl	facultatif	prog:openssl	openssl	openssl	openssl	openssl	Bureau à distance par VNC : connexion chiffrée	Remote desktop over VNC: encrypted connection
+pactl	facultatif	prog:pactl	libpulse	pulseaudio-utils	pulseaudio-utils	pulseaudio-utils	Son : volume suivi en direct (sinon relu toutes les 2 s)	Sound: volume followed live (otherwise read every 2 s)
 wayle	facultatif	prog:wayle	wayle	-	-	-	Notifications par wayle (sans lui, hyprdesk les affiche)	Notifications by wayle (without it, hyprdesk shows them)
 nm-connection-editor	suggéré	-	nm-connection-editor	network-manager-gnome	nm-connection-editor	NetworkManager-connection-editor	Réglages réseau avancés	Advanced network settings
 blueman	suggéré	-	blueman	blueman	blueman	blueman	Réglages Bluetooth avancés	Advanced Bluetooth settings

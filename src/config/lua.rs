@@ -3216,6 +3216,18 @@ fn install_api(lua: &Lua) -> mlua::Result<()> {
         "exec",
         lua.create_function(|_, cmd: String| shell_output(&cmd))?,
     )?;
+    // Le premier de ces programmes présent dans le PATH, sinon nil : sans
+    // shell, car `command -v` d'un absent rend 127 avec dash (Debian), que
+    // `hd.exec` prend pour une panne.
+    hd.set(
+        "has",
+        lua.create_function(|_, noms: mlua::Variadic<String>| {
+            Ok(noms
+                .iter()
+                .find(|n| crate::theme_engine::targets::in_path(n))
+                .cloned())
+        })?,
+    )?;
     // État système sans processus (réseau, Bluetooth, énergie, index,
     // notifications), tenu par D-Bus : voir `crate::sources`.
     crate::sources::install(lua, &hd)?;

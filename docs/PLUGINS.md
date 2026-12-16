@@ -962,7 +962,9 @@ qui est effacée de la mémoire de hyprdesk dès l'envoi. Une entrée `{ image =
 rien n'est téléchargé.
 
 Le même plugin sert sur le bureau et dans la barre (`hd.bar({ right = { "vpn" } })`).
-Aides disponibles : `hd.exec` (sortie d'une commande, temps borné) et
+Aides disponibles : `hd.has` (le premier des programmes nommés qui est
+installé, sinon `nil` ; à demander avant `hd.exec`, où un programme absent
+est une erreur), `hd.exec` (sortie d'une commande, temps borné) et
 `hd.spawn` (lancement par Hyprland) ; `hd.exe` est le chemin du hyprdesk en
 cours, pour l'appeler sans dépendre du PATH (`hd.spawn(hd.exe .. " lock")`). Le Lua s'exécute sur un thread dédié,
 avec un budget de temps par appel. Un plugin en erreur est signalé dans les

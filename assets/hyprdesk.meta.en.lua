@@ -281,6 +281,12 @@ function hd.component(name, spec) end
 ---@param cmd string
 function hd.spawn(cmd) end
 
+--- The first of these programs found in the PATH, or nil. Ask before hd.exec:
+--- there, a missing program is an error, shown in the bar.
+---@param ... string
+---@return string?
+function hd.has(...) end
+
 --- Runs a shell command and returns its standard output.
 ---@param cmd string
 ---@return string

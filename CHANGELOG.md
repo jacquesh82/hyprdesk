@@ -91,6 +91,14 @@ and this project adheres to
   unloads the title bars; toggling full desktop quickly, or restarting after
   a crash, no longer leaves windows without their title bar (MLG-632).
 - A maximized window is no longer remembered as a place you chose (MLG-633).
+- **No more warnings in the bar on a first start** — the Network, Bluetooth
+  and Battery widgets hide when NetworkManager, bluetoothctl or
+  power-profiles-daemon is absent, instead of reporting an error; on Debian
+  and Ubuntu, Night light, Capture and On-screen keyboard did it too. Plugins
+  get `hd.has("program")`. The starting desktop now offers HyprTerm and
+  HyprPerf, which come with hyprdesk, instead of kitty and htop. bsdtar, 7z,
+  lspci, openssl and pactl join the optional dependencies (MLG-635).
+
 - **HyprFiles, HyprTerm: pasting works again after a window is closed** —
   once the first window of the application was closed, nothing could be
   pasted into the search field, the address bar or any other field until it

@@ -332,6 +332,11 @@ overrides:
       - wvkbd
       - fprintd
       - pavucontrol
+      - libarchive-tools
+      - 7zip
+      - pciutils
+      - openssl
+      - pulseaudio-utils
       - unzip
       - git
       - curl
@@ -413,6 +418,11 @@ overrides:
       - wvkbd
       - fprintd
       - pavucontrol
+      - bsdtar
+      - 7zip
+      - pciutils
+      - openssl
+      - pulseaudio-utils
       - unzip
       - git
       - curl
@@ -501,6 +511,11 @@ overrides:
       - "wvkbd: clavier virtuel"
       - "fprintd: empreinte digitale au verrouillage"
       - "pavucontrol: réglages du son avancés"
+      - "libarchive: HyprFiles : ouvrir et créer des archives ; import de packs d'icônes"
+      - "7zip: HyprFiles : archives 7z et RAR"
+      - "pciutils: cartes graphiques : nom du modèle"
+      - "openssl: bureau à distance par VNC : connexion chiffrée"
+      - "libpulse: son : volume suivi en direct (sinon relu toutes les 2 s)"
       - "unzip: thèmes au format .zip"
       - "git: plugins depuis un dépôt git"
       - "curl: widget météo d'exemple (hyprdesk.lua)"
