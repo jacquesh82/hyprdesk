@@ -14,7 +14,7 @@ impl App {
     /// Ouvre la fenêtre d'une archive, ou lève celle déjà ouverte.
     pub(super) fn open_archive(&mut self, browser: window::Id, path: PathBuf) -> Task<Message> {
         if let Some((&id, _)) = self.archives.iter().find(|(_, view)| view.path == path) {
-            return window::gain_focus(id);
+            return self.bring_front(id);
         }
         let (id, open) = window::open(window_settings(
             Size::new(860., 620.),
@@ -202,10 +202,11 @@ impl App {
             ArchiveAction::Reveal(path) => {
                 let browser = view.browser;
                 if self.browsers.contains_key(&browser) {
+                    let front = self.bring_front(browser);
                     let reveal = self.with_browser(browser, |app, state| {
                         app.push_tab(browser, state, Place::Local(path), state.tab().mode)
                     });
-                    return Task::batch([reveal, window::gain_focus(browser)]);
+                    return Task::batch([reveal, front]);
                 }
                 let tab = self.new_tab(Place::Local(path), self.settings.default_mode);
                 return self.new_browser(vec![tab], 0);

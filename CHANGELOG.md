@@ -43,6 +43,19 @@ and this project adheres to
   reported it up to date. hyprdesk now builds the plugin itself, without root
   or `hyprpm`, as soon as Hyprland's headers change, and keeps one copy per
   Hyprland ABI; `update.sh` compares the ABI too (MLG-622).
+- **Full desktop: a launched program comes to the front** — its window takes
+  the focus and the pointer moves onto it, instead of staying on the icon and
+  giving the keyboard back to the window below. An application that was
+  already open brings its window back the same way. `cursor:no_warps` is
+  respected (MLG-623).
+- **HyprFiles comes to the front when asked for again** — opening a folder
+  from the desktop, the dock or another application while HyprFiles was
+  already open added a tab to a window left behind the others, without the
+  keyboard. Its window now comes to the front with the focus and the pointer
+  on it (`cursor:no_warps` is respected) (MLG-623).
+- **Bar: the urgent-window diamond shows up** — Hyprland announces an urgent
+  window without the `0x` of its address, which never matched a known window
+  (MLG-623).
 
 ## [0.4.0] - 2026-12-15
 

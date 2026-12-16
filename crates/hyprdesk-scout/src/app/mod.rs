@@ -1076,6 +1076,8 @@ impl App {
                     ));
                 }
                 if !windows && let Some(id) = self.request_window() {
+                    let look = self.browsers.get(&id).and_then(|b| b.quicklook);
+                    let front = self.bring_front(look.filter(|_| quicklook).unwrap_or(id));
                     return self.with_browser(id, |app, browser| {
                         let index = browser.pane().tabs.len();
                         browser.pane_mut().tabs.append(&mut tabs);
@@ -1085,12 +1087,10 @@ impl App {
                         }
                         let look = if quicklook && browser.quicklook.is_none() {
                             app.quicklook(id, browser)
-                        } else if let Some(look) = browser.quicklook.filter(|_| quicklook) {
-                            window::gain_focus(look)
                         } else {
                             Task::none()
                         };
-                        Task::batch([window::gain_focus(id), switch, look])
+                        Task::batch([front, switch, look])
                     });
                 }
                 let task = if windows {
@@ -2119,19 +2119,21 @@ impl App {
             let Some(id) = target else {
                 return Task::none();
             };
+            let front = self.bring_front(id);
             let dropped = self.with_browser(id, |app, browser| {
                 let Some(destination) = local_destination(browser) else {
                     return app.unavailable_destination(browser);
                 };
                 app.drop_into(browser, paths, destination, keys)
             });
-            return Task::batch([dropped, window::gain_focus(id)]);
+            return Task::batch([dropped, front]);
         }
         if matches!(
             request,
             Request::Restore | Request::Settings | Request::Plugins
         ) && let Some(id) = self.request_window()
         {
+            let front = self.bring_front(id);
             let panel = match request {
                 Request::Settings => self.with_browser(id, |app, browser| {
                     app.action(id, browser, Action::Panel(PanelAction::Settings))
@@ -2141,7 +2143,7 @@ impl App {
                 }),
                 _ => Task::none(),
             };
-            return Task::batch([panel, window::gain_focus(id)]);
+            return Task::batch([panel, front]);
         }
         let (place, dialog) = match request {
             Request::Restore => (Place::Local(self.roots.home.clone()), None),
@@ -2183,9 +2185,10 @@ impl App {
             Request::Choose { ask, reply } => return self.open_chooser(*ask, reply),
         };
         if let Some(id) = self.request_window() {
+            let front = self.bring_front(id);
             return self.with_browser(id, |app, browser| {
                 Task::batch([
-                    window::gain_focus(id),
+                    front,
                     app.push_tab(id, browser, place, app.settings.default_mode),
                 ])
             });
@@ -2251,6 +2254,26 @@ impl App {
             .chain(recent)
             .filter(|id| self.browsers.get(id).is_some_and(|b| b.chooser.is_none()))
             .find(|&id| titles.contains(&self.title(id)))
+    }
+
+    /// Fenêtre devant les autres, clavier et souris compris. `gain_focus` ne
+    /// fait rien sous Wayland : la demande passe par Hyprland. À appeler avant
+    /// de toucher à la fenêtre, reconnue à son titre actuel.
+    pub(super) fn bring_front(&self, id: window::Id) -> Task<Message> {
+        let focus = window::gain_focus(id);
+        let Some(address) = crate::hyprland::address_of(&self.title(id)) else {
+            return focus;
+        };
+        let front = Task::perform(
+            async move {
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::hyprland::bring_front(&address);
+                })
+                .await;
+            },
+            |_| Message::Noop,
+        );
+        Task::batch([focus, front])
     }
 
     fn target_window(&self) -> Option<window::Id> {

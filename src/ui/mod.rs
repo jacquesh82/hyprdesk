@@ -30,6 +30,7 @@ mod hyprset;
 // Le jeu de glyphes sert aussi à l'écran de verrouillage (HIG ICO-07).
 pub(crate) mod icons;
 mod kinetic;
+mod launch_front;
 mod lens;
 pub(crate) mod menu;
 mod mymfa;
@@ -661,6 +662,8 @@ pub struct App {
     windows: crate::windows::WindowManager,
     /// Fenêtres ouvertes pendant la session bureau : le bureau les contient.
     session_windows: HashSet<String>,
+    /// Programme lancé du plein bureau : sa fenêtre passe devant.
+    launch_front: launch_front::LaunchFront,
     /// Parmi elles, celles OUVERTES sur le bureau (pas celles qu'on y a
     /// ramenées) : flottantes, elles suivent le bureau quand il est masqué
     /// (`hypr::DESK`) et reviennent avec lui.
@@ -1299,6 +1302,7 @@ impl App {
                 crate::windows::WindowManager::spawn()
             },
             session_windows: HashSet::new(),
+            launch_front: launch_front::LaunchFront::default(),
             desk_windows: HashSet::new(),
             osd: None,
             polkit: None,
@@ -4395,6 +4399,20 @@ impl App {
         }
     }
 
+    /// Fenêtre au premier plan, la souris dessus.
+    fn bring_front(addr: String) -> Task<Msg> {
+        Task::perform(
+            async move {
+                if let Ok(Err(e)) =
+                    tokio::task::spawn_blocking(move || hypr::bring_front(&addr)).await
+                {
+                    tracing::warn!("{}", crate::tr!("focus : {e}", e = e));
+                }
+            },
+            |_| Msg::Noop,
+        )
+    }
+
     fn launch(&mut self, idx: usize) -> Task<Msg> {
         self.launch_from(None, idx)
     }
@@ -4451,11 +4469,17 @@ impl App {
             .flatten();
         let ws = target.map(|m| m.workspace.clone());
         tracing::info!("{}", crate::tr!("lancement : {cmd}", cmd = cmd));
+        let from = target.map_or_else(|| self.mode(), |m| self.monitor_mode(&m.name));
+        if from == DesktopMode::FullDesktop {
+            self.launch_front.arm(Instant::now());
+        }
         Task::perform(
             async move {
                 let r = tokio::task::spawn_blocking(move || {
                     // Une scope par application (HyprPerf, MLG-526) : le
                     // groupe de sa règle, sinon app.slice.
+                    // Sans XDG_ACTIVATION_TOKEN : GTK rejouerait celui de son premier
+                    // lancement, déjà consommé ; sans lui il en demande un neuf.
                     let cmd = hyprdesk_perfmon::regles::commande_de_lancement(&cmd, None);
                     match (size, ws) {
                         (Some((w, h)), ws) => hypr::exec_floating(&cmd, w, h, ws.as_deref()),
@@ -5202,7 +5226,16 @@ impl App {
             Msg::Hypr(hypr::Update::Urgent(addr)) => {
                 // La relecture des fenêtres suit dans le flux : la barre saura
                 // où placer son losange.
-                self.urgent.insert(addr);
+                self.urgent.insert(addr.clone());
+                // Application déjà ouverte, relancée du bureau : sa fenêtre
+                // revient devant, même mise de côté ou réduite.
+                if self.clients.iter().any(|c| c.address == addr)
+                    && self.launch_front.take(Instant::now())
+                {
+                    return self
+                        .update_inner(Msg::FocusWindow(addr.clone()))
+                        .chain(Self::bring_front(addr));
+                }
                 Task::none()
             }
             Msg::BarWorkspace(mon, ws) => {
@@ -5518,11 +5551,17 @@ impl App {
                         self.desk_windows.insert(c.address.clone());
                         // Ouverte sur le bureau : flottante et centrée (déjà le cas
                         // si hyprdesk l'a lancée) ; en mosaïque à la sortie.
-                        tasks.push(Self::window_result(self.windows.float(
+                        let float = Self::window_result(self.windows.float(
                             vec![c.address.clone()],
                             self.desk_window_size(),
                             true,
-                        )));
+                        ));
+                        // Lancée du bureau : devant, une fois à sa place.
+                        tasks.push(if self.launch_front.take(Instant::now()) {
+                            float.chain(Self::bring_front(c.address.clone()))
+                        } else {
+                            float
+                        });
                         for id in surfaces {
                             tasks.push(Task::done(Msg::KeyboardInteractivityChange {
                                 id,

@@ -1258,6 +1258,29 @@ fn windows_on_the_shown_workspace() {
     assert!(crate::hyprland::titles_shown(&serde_json::json!([]), &clients, 10).is_empty());
 }
 
+/// HyprFiles déjà ouvert, demandé depuis le bureau : sa fenêtre passe devant,
+/// la souris dessus.
+#[test]
+fn window_brought_to_front() {
+    let clients = serde_json::json!([
+        { "address": "0xa", "pid": 10, "title": "Home · HyprFiles", "focusHistoryID": 5,
+          "at": [0, 0], "size": [800, 600] },
+        { "address": "0xb", "pid": 10, "title": "Home · HyprFiles", "focusHistoryID": 2,
+          "at": [1000, 100], "size": [800, 600] },
+        { "address": "0xc", "pid": 11, "title": "Home · HyprFiles", "focusHistoryID": 0,
+          "at": [0, 0], "size": [800, 600] }
+    ]);
+    let find = |title, pid| crate::hyprland::address_in(&clients, title, pid);
+    assert_eq!(find("Home · HyprFiles", 10).as_deref(), Some("0xb"));
+    assert_eq!(find("Docs · HyprFiles", 10), None);
+    let warp = |x: i32, y: i32, address| {
+        crate::hyprland::warp_target(&clients, &serde_json::json!({ "x": x, "y": y }), address)
+    };
+    assert_eq!(warp(80, 70, "0xb"), Some((1400, 400)));
+    assert_eq!(warp(1000, 100, "0xb"), None);
+    assert_eq!(warp(80, 70, "0xd"), None);
+}
+
 /// Glissé sorti de HyprFiles (MLG-561) : au-dessus d'une autre fenêtre
 /// affichée, il devient un glissé Wayland ; au-dessus du bureau, non.
 #[test]

@@ -265,6 +265,38 @@ pub fn focus_window(address: &str) -> Result<(), ipc::IpcError> {
     Ok(())
 }
 
+/// Met une fenêtre au premier plan : focus, devant les autres, et la souris
+/// dessus si elle n'y est pas déjà. `cursor:no_warps` est respecté : la
+/// souris ne bouge alors pas.
+pub fn bring_front(address: &str) -> Result<(), ipc::IpcError> {
+    focus_window(address)?;
+    ipc::dispatch("hl.dsp.window.bring_to_top()")?;
+    let no_warps = ipc::query_json("getoption cursor:no_warps")
+        .is_ok_and(|v| v["bool"] == true || v["int"] == 1);
+    if no_warps {
+        return Ok(());
+    }
+    let rect = geometries(&ipc::query_json("clients")?)
+        .into_iter()
+        .find(|g| g.address == address)
+        .map(|g| g.rect);
+    let Some(cursor) = cursor_pos() else {
+        return Ok(());
+    };
+    if let Some((x, y)) = rect.and_then(|r| warp_target(r, cursor)) {
+        ipc::eval(&format!(
+            "hl.dispatch(hl.dsp.cursor.move({{ x = {x}, y = {y} }}))"
+        ))?;
+    }
+    Ok(())
+}
+
+/// Centre de la fenêtre, ou rien si la souris est déjà dessus.
+fn warp_target((x, y, w, h): Rect, (cx, cy): (f32, f32)) -> Option<(i32, i32)> {
+    let inside = cx >= x as f32 && cx < (x + w) as f32 && cy >= y as f32 && cy < (y + h) as f32;
+    (!inside && w > 0 && h > 0).then_some((x + w / 2, y + h / 2))
+}
+
 /// Ferme une fenêtre (comme son bouton de fermeture : l'application peut s'y opposer).
 pub fn close_window(address: &str) -> Result<(), ipc::IpcError> {
     let r = ipc::dispatch(&format!(
@@ -467,7 +499,10 @@ impl Pending {
             self.active = Some(parse_active_window(p));
         }
         if let Some(p) = line.strip_prefix("urgent>>") {
-            self.urgent.push(p.trim().to_string());
+            // Les événements donnent l'adresse sans « 0x », `clients` avec.
+            let a = p.trim();
+            self.urgent
+                .push(format!("0x{}", a.strip_prefix("0x").unwrap_or(a)));
             self.clients = true;
         }
         if let Some(Partage::V1 { actif, .. }) = parse_screencast(line) {
@@ -2619,6 +2654,24 @@ pub fn notify(icon: u8, ms: u32, msg: &str) {
 
 #[cfg(test)]
 mod tests {
+    /// Les événements de Hyprland omettent le « 0x » des adresses.
+    #[test]
+    fn adresse_urgente_comme_dans_clients() {
+        let mut p = super::Pending::default();
+        p.note("urgent>>5636745e3770");
+        p.note("urgent>>0xabc");
+        assert_eq!(p.urgent, ["0x5636745e3770", "0xabc"]);
+    }
+
+    #[test]
+    fn souris_amenee_au_centre_seulement_de_dehors() {
+        let r = (100, 50, 800, 600);
+        assert_eq!(super::warp_target(r, (10.0, 10.0)), Some((500, 350)));
+        assert_eq!(super::warp_target(r, (900.0, 60.0)), Some((500, 350)));
+        assert_eq!(super::warp_target(r, (100.0, 50.0)), None);
+        assert_eq!(super::warp_target((0, 0, 0, 0), (5.0, 5.0)), None);
+    }
+
     /// Vrai plein écran (mode 2, ou 3 : agrandie puis plein écran) ; une
     /// fenêtre seulement agrandie (mode 1) n'en est pas un (HIG PAT-01).
     #[test]
