@@ -140,8 +140,8 @@ distribution's command in the terminal), a `hyprdesk doctor` line.
 **Backup** (core, `src/backup.rs`; page `src/ui/plugins/backup.rs`, bar
 module `assets/widgets/integres/backup.lua`): Settings → Backup,
 `hyprdesk backup …`, `config set backup.*`. The home folder copied by
-`restic` to an external disk, a folder or `sftp:`, hourly or daily (systemd
-timer `hyprdesk-backup.timer`), the repository password in the keyring
+`restic` to an external disk, a folder or `sftp:`, hourly or daily (by
+hyprdesk; a missed copy is caught up when the session opens), the repository password in the keyring
 (`secret-tool`); a file or a folder restored next to the original. One state
 (`state.json`) read by the page, the bar module (`hd.backup_status`, added
 once to the bar: last backup, percentage, failure in red, disk not connected
@@ -682,7 +682,7 @@ each CLI key points to an existing package.
 | `apps` | Applications | default applications (browser, terminal, files, editor, images, video, audio, PDF, mail, AI), applied to the system (`xdg-mime`); only installed applications are offered (`TryExec` / `Exec` program present), recognized by the role's file type or by their freedesktop category (`WebBrowser`, `TextEditor`, `FileManager`, `Email`, `TerminalEmulator`); a choice that has gone missing is flagged “not installed” | `apps.rs` |
 | `assistant` | AI | tabs Assistant (LYRA, mindlog.hyprland_tools, with Claude Code, Codex or Zcode, and hyprdesk's context), Other AI services (providers, the provider of each feature, keys in the keyring) and SmartUI design (icons redrawn by AI, `hyprdesk-smartui` theme, automatic generation) | `assistant.rs`, `ai_services.rs`, `smartui.rs` |
 | `share` | Sharing | export / import of a setup or of the theme alone (archive) | `share.rs` |
-| `remote` | Remote desktop | control of the desktop from the local network, by wayvnc (VNC, `hyprdesk-wayvnc.service` user service, TLS or RSA-AES, account or VNC password, view only, screen, clients) or RustDesk (through the RemoteDesktop portal: approval card and Bar module; local network only, approval, permanent password, through `hyprdesk-helper remote`); one server at a time | `wayvnc.rs`, `rustdesk.rs` |
+| `remote` | Remote desktop | control of the desktop from the local network, by wayvnc (VNC, run by `hyprdesk start`, TLS or RSA-AES, account or VNC password, view only, screen, clients) or RustDesk (through the RemoteDesktop portal: approval card and Bar module; local network only, approval, permanent password, through `hyprdesk-helper remote`); one server at a time | `wayvnc.rs`, `rustdesk.rs` |
 | `plugins` | Plugins | state and activation of packages, Lua plugins: active, third-party, adding, removing | `widgets/plugins.rs` |
 | `about` | About | version, system, Hyprland, LYRA, configuration files, dependencies, SmartUI theme; copy for a bug report | `doctor.rs` |
 | `screentime` | Screen Time | today's time by hour and by application (name and icon from the desktop entry of the `app_id`), the week, break reminder and daily limit (notifications); recording per `remember-app-usage`, history can be cleared | `screentime.rs` (`Tracker`, inactivity from `ext-idle-notify-v1`) |

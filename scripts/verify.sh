@@ -15,6 +15,7 @@ done
 if command -v shellcheck >/dev/null; then
     shellcheck scripts/*.sh packaging/*.sh packaging/*/*.sh
 fi
+bash scripts/verifier-demarrage.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --workspace

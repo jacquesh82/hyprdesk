@@ -1751,6 +1751,13 @@ impl App {
             {
                 defs.push(d);
             }
+            // Serveur d'outils de LYRA, sauf s'il tourne déjà sans hyprdesk.
+            if let Some(d) = crate::assistant::component()
+                && !self.preview
+                && !defs.iter().any(|c| c.name == d.name)
+            {
+                defs.push(d);
+            }
             // Délais changés, composant identique : relire le fichier.
             let reload_idle = idle_changed
                 && crate::idle::effective(&o.idle).manage

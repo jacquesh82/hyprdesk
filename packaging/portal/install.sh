@@ -12,10 +12,8 @@
 #
 # Ce qui est posé :
 #   - hyprdesk-portal dans ~/.local/bin (--bin-dir, --prefix) ;
-#   - hyprdesk-portal.service dans ~/.config/systemd/user, activé
-#     (graphical-session.target), et son activation D-Bus
-#     (~/.local/share/dbus-1/services) : le frontend le démarre à la
-#     première demande, même sans graphical-session.target ;
+#   - son activation D-Bus (~/.local/share/dbus-1/services) : le frontend le
+#     démarre à la première demande, avec ou sans systemd ;
 #   - la déclaration du backend, ~/.local/share/xdg-desktop-portal/portals/
 #     hyprdesk.portal, sans Wallpaper (le fond d'écran se pose par le bureau
 #     hyprdesk) ;
@@ -29,10 +27,9 @@
 #     Coup d'œil proposés s'ils manquent (packaging/dependances.tsv).
 #
 # Options : --binary <hyprdesk-portal>, --bin-dir <dossier>, --prefix
-# <dossier> (paquet : l'unit, l'activation et la déclaration sous le
-# préfixe, Exec sur /usr/bin ; ni préférences ni relance), --dry-run,
-# --no-deps, --optional-deps ask|all|none, --no-service (sans l'unit
-# systemd : l'activation D-Bus seule), --no-preferences (sans
+# <dossier> (paquet : l'activation et la déclaration sous le préfixe, Exec
+# sur /usr/bin ; ni préférences ni relance), --dry-run, --no-deps,
+# --optional-deps ask|all|none, --no-preferences (sans
 # <bureau>-portals.conf).
 # Retrait : packaging/portal/uninstall.sh.
 set -euo pipefail
@@ -41,12 +38,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/../composant.sh"
 # shellcheck source=portail.sh disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/portail.sh"
 
-SERVICE=1
 PREFS=1
 comp_parse "$0" "$@"
 for a in "${COMP_REST[@]}"; do
     case "$a" in
-        --no-service) SERVICE=0 ;;
+        --no-service) ;; # option d'avant MLG-627 : toujours le cas
         --no-preferences) PREFS=0 ;;
         *) comp_unknown "$a" ;;
     esac
@@ -55,7 +51,7 @@ done
 
 comp_banner "hyprdesk-portal" "Portails freedesktop, sans le démon." "Freedesktop portals, without the daemon."
 comp_packaged hyprdesk-portal && exit 0
-if [[ -z "$COMP_PREFIX" ]] && systemctl --user -q is-enabled hyprdesk.service 2>/dev/null; then
+if [[ -z "$COMP_PREFIX" ]] && comp_bureau; then
     hd_ok "$(hyprdesk_t "hyprdesk est installé : son installation pose déjà le portail, rien à poser" "hyprdesk is installed: its installation already sets up the portal, nothing to install")"
     exit 0
 fi
@@ -66,19 +62,11 @@ comp_place "$COMP_BUILT/hyprdesk-portal" "$COMP_BIN_DIR"
 exec_bin="$COMP_BIN_DIR/hyprdesk-portal"
 [[ -z "$COMP_PREFIX" ]] || exec_bin=/usr/bin/hyprdesk-portal
 
-hd_step "⚙" "Service" "Service" \
-    "Activation D-Bus et service utilisateur : le frontend démarre le portail à la demande." \
-    "D-Bus activation and user service: the frontend starts the portal on demand."
-portail_ecrire "$(portail_dbus_dir)/$PORTAIL_DBUS" "$(portail_dbus_service "$exec_bin" "$SERVICE")"
-if ((SERVICE)); then
-    portail_ecrire "$(comp_unit_dir)/$PORTAIL_UNIT" \
-        "$(sed -e "s#^ExecStart=.*#ExecStart=$exec_bin#" -e 's#^Description=.*#Description=hyprdesk - backend des portails freedesktop (sans le démon)#' assets/hyprdesk-portal.service)"
-    if [[ -z "$COMP_PREFIX" ]]; then
-        comp_act "$(hyprdesk_t "units relues" "units reloaded")" systemctl --user daemon-reload
-        comp_act "$(hyprdesk_t "service activé à la connexion" "service enabled at login")" \
-            systemctl --user enable "$PORTAIL_UNIT"
-    fi
-fi
+hd_step "⚙" "Activation" "Activation" \
+    "D-Bus démarre le portail à la première demande." \
+    "D-Bus starts the portal on the first request."
+portail_ecrire "$(portail_dbus_dir)/$PORTAIL_DBUS" "$(sed -e "s#^Exec=.*#Exec=$exec_bin#" assets/hyprdesk-portal.dbus.service)"
+portail_unit_retirer
 
 hd_step "🧭" "Déclaration" "Declaration" \
     "hyprdesk.portal : les interfaces que le frontend confie à ce backend." \

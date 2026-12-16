@@ -42,7 +42,7 @@
 # ont changé ; copie du binaire de l'écran de connexion rafraîchie ; session
 # « hyprdesk » remise à jour ;
 # dépendances facultatives proposées ; bilan. Services : install.sh relance
-# hyprdesk.service seulement ; le démon, à son démarrage, relance le socle du
+# hyprdesk seulement ; le démon, à son démarrage, relance le socle du
 # portail remplacé, puis le frontend, sans demande en cours, et xdph sans
 # partage en cours (src/portal_relance.rs) : rien d'autre n'est relancé ici.
 # Un dépôt modifié localement n'est pas tiré (rien n'est écrasé).
@@ -379,7 +379,9 @@ if [[ -n "$LYRA_NEW" ]]; then
         && hd_run "$(t "compilation de LYRA" "building LYRA")" \
             cargo build --release --locked --manifest-path "$LYRA_SRC/Cargo.toml" -p hyprpanel-chat -p hyprpanel-server \
         && install -m755 "$LYRA_SRC/target/release/hyprpanel-chat" "$LYRA_SRC/target/release/hyprpanel" "$BIN_DIR/"; then
+        # hyprdesk relance son serveur d'outils ; s'il est encore tenu par systemd, lui.
         systemctl --user try-restart hyprpanel.service 2>/dev/null || true
+        pkill -u "$(id -u)" -f '/hyprpanel serve$' 2>/dev/null || true
         hd_ok "LYRA : $LYRA_NEW"
         DONE+=("LYRA")
     else

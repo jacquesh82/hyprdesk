@@ -9,7 +9,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecCondition=/bin/sh -c '! systemctl --user -q is-enabled hyprdesk.service'
+ExecCondition=/bin/sh -c '! [ -x %h/.local/bin/hyprdesk ] && ! [ -x /usr/bin/hyprdesk ]'
 ExecStart=%h/.local/bin/hyprdesk-polkit
 # Un autre agent hyprdesk déjà là : sortie propre, sans relance en boucle.
 Restart=on-failure

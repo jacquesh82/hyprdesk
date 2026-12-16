@@ -389,10 +389,10 @@ Configuration : $HYPRDESK_CONFIG, sinon ~/.config/hypr/hyprdesk.lua";
 /// Extrait de `hyprland.lua` (`hyprdesk snippet`).
 pub const SNIPPET: &str = r#"-- hyprdesk : à ajouter dans ~/.config/hypr/hyprland.lua
 
--- Démarrage : SEULEMENT si le service systemd utilisateur n'est pas activé
--- (une seule instance tourne de toute façon : la seconde s'arrête aussitôt),
--- dans le bloc hl.on("hyprland.start", …) ; hyprdesk remplace hyprpaper.
-hl.exec_cmd("hyprdesk")
+-- Démarrage, dans le bloc hl.on("hyprland.start", …), avec systemd, OpenRC ou
+-- un autre : hyprdesk se relance seul après un plantage et remplace hyprpaper.
+-- Une seule instance tourne : une ligne de trop ne fait rien.
+hl.exec_cmd("hyprdesk start")
 
 -- Les raccourcis de hyprdesk (SUPER + D par défaut) sont installés par
 -- hyprdesk lui-même : voir hd.config({ keys = … }) ou Réglages → Bureau.

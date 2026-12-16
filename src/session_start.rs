@@ -136,8 +136,17 @@ fn exec_line(line: &str) -> Option<(bool, String, Option<String>)> {
 pub fn locked(command: &str) -> bool {
     command.contains("import-environment")
         || command.contains("update-activation-environment")
-        || command.contains("hyprdesk.service")
-        || command.contains("hyprdesk daemon")
+        || starts_hyprdesk(command)
+}
+
+/// La commande démarre hyprdesk : `hyprdesk start`, le démon seul, ou la
+/// ligne d'avant, par `hyprdesk.service`.
+pub fn starts_hyprdesk(command: &str) -> bool {
+    let c = command.replace(['"', '\''], "");
+    c.contains("hyprdesk.service")
+        || c.contains("hyprdesk start")
+        || c.contains("hyprdesk daemon")
+        || c.trim().rsplit('/').next() == Some("hyprdesk")
 }
 
 /// Commandes des blocs `hl.on("hyprland.start", …)` de hyprland.lua.
@@ -364,6 +373,22 @@ hl.on("hyprland.start", function()
 end)
 hl.exec_cmd("hors-bloc")
 "#;
+
+    #[test]
+    fn lignes_qui_demarrent_hyprdesk() {
+        for c in [
+            "/home/x/.local/bin/hyprdesk start",
+            "\"$HOME/.local/bin/hyprdesk\" start",
+            "sh -c 'systemctl --user start hyprdesk.service'",
+            "hyprdesk daemon --replace",
+            "/usr/bin/hyprdesk",
+        ] {
+            assert!(starts_hyprdesk(c) && locked(c), "{c}");
+        }
+        for c in ["hyprdesk lock", "hyprdesk-scout", "hyprfiles start"] {
+            assert!(!starts_hyprdesk(c), "{c}");
+        }
+    }
 
     #[test]
     fn lignes_du_bloc_de_demarrage() {

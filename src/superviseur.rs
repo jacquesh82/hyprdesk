@@ -35,7 +35,7 @@ const VARIABLE: &str = "HYPRDESK_SUPERVISEUR";
 const REGISTRE: &str = "hyprdesk.superviseur";
 
 /// Variables de la session données aux programmes que D-Bus démarre.
-const SESSION: [&str; 4] = [
+pub const SESSION: [&str; 4] = [
     "WAYLAND_DISPLAY",
     "HYPRLAND_INSTANCE_SIGNATURE",
     "XDG_CURRENT_DESKTOP",

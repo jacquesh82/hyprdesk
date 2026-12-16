@@ -293,9 +293,9 @@ impl App {
             ),
             line(
                 st.service,
-                crate::i18n::tr("Service d'intégration Hyprland actif (hyprpanel.service)"),
+                crate::i18n::tr("Serveur d'outils de LYRA en marche (hyprpanel)"),
                 crate::i18n::tr(
-                    "Service hyprpanel.service arrêté : LYRA ne pourra pas agir sur Hyprland"
+                    "Serveur d'outils de LYRA arrêté (hyprpanel) : elle ne pourra pas agir sur Hyprland"
                 )
             ),
         ]

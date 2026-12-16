@@ -331,7 +331,7 @@ hyprbars|🪟|Hyprbars, les barres de titre|Hyprbars, the title bars
 language|🌍|Langue|Language
 keyboard|⌨|Clavier|Keyboard
 optional|🩺|Dépendances facultatives|Optional dependencies
-service|🔁|Service systemd utilisateur|systemd user service
+service|🔁|Supervision de hyprdesk|hyprdesk supervision
 portal|🧩|Backend de portail|Portal backend
 autostart|🚀|Démarrage à la connexion|Start at login
 lockkey|🔐|Raccourci de verrouillage (SUPER + L)|Lock shortcut (SUPER + L)

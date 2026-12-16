@@ -94,18 +94,14 @@ bash packaging/hyprfiles/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$
 bash packaging/hyprterm/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-term"
 bash packaging/hyprperf/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-perfmon"
 bash packaging/hyprstore/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-store"
-# Backend de portail (MLG-384) : le .portal du backend, son activation D-Bus
-# et son unité systemd utilisateur, Exec sur /usr/bin.
+# Backend de portail (MLG-384) : le .portal du backend et son activation
+# D-Bus, Exec sur /usr/bin.
 install -m644 assets/hyprdesk.portal "$STAGE/usr/share/xdg-desktop-portal/portals/hyprdesk.portal"
 install -m644 assets/hyprdesk-portal.dbus.service \
     "$STAGE/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service"
-sed -e 's#%h/\.local/bin/hyprdesk-portal#/usr/bin/hyprdesk-portal#' \
-    assets/hyprdesk-portal.service > "$STAGE/usr/lib/systemd/user/hyprdesk-portal.service"
-grep -q '^ExecStart=/usr/bin/hyprdesk-portal$' "$STAGE/usr/lib/systemd/user/hyprdesk-portal.service" \
-    || { echo "unit systemd du portail : ExecStart non réécrit" >&2; exit 1; }
+# Unit systemd utilisateur, transition vers `hyprdesk start` (MLG-627).
 sed -e 's#%h/\.local/bin/hyprdesk#/usr/bin/hyprdesk#' \
-    -e 's#déposée par scripts/install.sh#installée par le paquet hyprdesk#' \
-    -e 's#(qui précise WAYLAND_DISPLAY détecté)\.#(environnement de session : systemctl --user import-environment).#' \
+    -e 's#posée par scripts/install.sh#installée par le paquet hyprdesk#' \
     assets/hyprdesk.service > "$STAGE/usr/lib/systemd/user/hyprdesk.service"
 grep -q '^ExecStart=/usr/bin/hyprdesk ' "$STAGE/usr/lib/systemd/user/hyprdesk.service" \
     || { echo "unit systemd : ExecStart non réécrit" >&2; exit 1; }

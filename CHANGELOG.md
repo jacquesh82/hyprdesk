@@ -60,6 +60,13 @@ and this project adheres to
 
 ### Changed
 
+- **hyprdesk starts without systemd** — the installer writes one line,
+  `hl.exec_cmd("<path>/hyprdesk start")`, and replaces the one of earlier
+  versions. The user services of hyprdesk, its portal and LYRA's tool server
+  are no longer needed: D-Bus starts the portal, hyprdesk runs the tool server.
+  A startup line you wrote yourself keeps working: `hyprdesk.service` stays for
+  one version and runs `hyprdesk start`. The log is now `hyprdesk logs`
+  (MLG-627).
 - **Automatic backups are launched by hyprdesk**, not by a systemd timer: a
   missed one is caught up when the session opens. The timer and the wayvnc
   unit of earlier versions are taken over, then removed (MLG-626).

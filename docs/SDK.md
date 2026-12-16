@@ -111,7 +111,7 @@ seconde passe par `hd.spawn` ou par un fichier en cache.
 - `hyprdesk stubs [dossier]` : définitions LuaLS (`hyprdesk.meta.lua`) pour
   l'autocomplétion ;
 - `hyprdesk check [fichier]` : exécute la configuration sans toucher au démon ;
-- journal : `journalctl --user -u hyprdesk -f` (`print()` y arrive), plus de
+- journal : `hyprdesk logs -f` (`print()` y arrive), plus de
   détail avec `HYPRDESK_LOG=info,hyprdesk=debug`.
 
 **Distribution** : dossiers `~/.config/hypr/hyprdesk/widgets/`, puis

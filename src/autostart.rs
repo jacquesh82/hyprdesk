@@ -139,6 +139,7 @@ pub fn components_of(cfg: &crate::config::Config) -> Vec<(String, String)> {
         crate::idle::component(&cfg.general.idle),
         crate::clipboard::component(cfg.general.clipboard_history),
         crate::a11y::desktop::component(cfg.general.screen_reader),
+        crate::assistant::component(),
     ];
     for d in extra.into_iter().flatten() {
         if !out.iter().any(|(n, _)| *n == d.name) {

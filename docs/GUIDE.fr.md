@@ -61,8 +61,8 @@ par sudo au terminal, et le récapitulatif le dit. Hors Wayland, avec
 les questions sont posées au terminal et la raison est dite en une ligne.
 
 Installé par le paquet seul, hyprdesk affiche les deux modes après
-l'installation : dans Hyprland, le service utilisateur et les lignes de
-`hyprdesk snippet` ; bureau complet, en plus
+l'installation : dans Hyprland, les lignes de `hyprdesk snippet`
+(`hyprdesk start`) ; bureau complet, en plus
 `sudo hyprdesk greeter setup enable`. `hyprdesk config set install_mode
 hyprland|full` retient le mode pour doctor et Réglages.
 
@@ -87,8 +87,8 @@ Cinq d'entre eux s'installent aussi seuls, sans le bureau ni son démon :
 `bash packaging/lock/install.sh` (verrouillage et sa pile PAM),
 `packaging/greeter/install.sh` (écran de connexion par greetd ; le binaire
 `hyprdesk` l'accompagne dans `/usr/local/bin`, comme seul outil de mise en
-place), `packaging/polkit/install.sh` (agent polkit avec son propre service
-utilisateur), `packaging/theme-engine/install.sh` (moteur de thème) et
+place), `packaging/polkit/install.sh` (agent polkit, démarré par son
+propre service ou une ligne de hyprland.lua), `packaging/theme-engine/install.sh` (moteur de thème) et
 `packaging/portal/install.sh` (le backend des portails, MLG-462).
 Chacun a son `uninstall.sh`, `--dry-run` pour voir ce qui changerait,
 `--binary` pour un binaire déjà construit, et propose ses propres
@@ -100,7 +100,7 @@ Ctrl+F par l'index des fichiers, qu'il lance lui-même
 (`hyprdesk-portal index daemon`) —, au thème par défaut sans les réglages
 de hyprdesk. Le script pose le binaire (41,7 Mio, lié à la seule
 bibliothèque C ; Wayland, Vulkan, les polices et libmpv sont ouverts à
-l'exécution), `hyprdesk-portal.service` et son activation D-Bus,
+l'exécution), son activation D-Bus et
 `hyprdesk.portal`, puis relance le socle et le frontend sans demande en
 cours (`hyprdesk-portal relancer`). Wallpaper n'est pas déclaré : le fond
 d'écran se pose par le bureau hyprdesk. Le frontend n'emploie que le
@@ -136,7 +136,12 @@ celles qui manquent (`--optional-deps ask|all|none`), `update.sh` propose
 celles qui manquent encore après une mise à jour, et `hyprdesk doctor` comme
 les paquets suivent la même table.
 
-Le script met aussi en place le service systemd utilisateur. Il crée
+Le script ajoute aussi une ligne de démarrage à `hyprland.lua`, la même avec
+systemd, OpenRC ou un autre : `hl.exec_cmd("<chemin>/hyprdesk start")`.
+hyprdesk se supervise ensuite lui-même : il revient après un plantage et tient
+son journal (`hyprdesk logs`). La ligne des versions jusqu'à la 0.4, qui
+démarrait `hyprdesk.service`, est remplacée et le service retiré ; une ligne
+écrite par vous est gardée, avec le service qu'elle démarre. Le script crée
 `~/.config/hypr/hyprdesk.lua` s'il manque et sauvegarde `hyprland.lua`
 avant d'y toucher (`hyprland.lua.avant-hyprdesk-*.bak`). Le bilan final
 montre les composants en marche et ce qu'il reste à faire.
@@ -219,7 +224,7 @@ depuis le dépôt (`install_nightly_build.sh`), il recompile quand le dépôt a
 avancé depuis le commit de la compilation, ou qu'un binaire manque. Les
 dépendances facultatives absentes sont dites, puis proposées après la mise
 à jour (`--optional-deps ask|all|none` ; `none` sans terminal ou avec
-`--yes`). Seul `hyprdesk.service` est relancé : à son démarrage, hyprdesk
+`--yes`). Seul hyprdesk est relancé : à son démarrage, hyprdesk
 relance un backend de portail remplacé, puis le portail, sans demande en
 cours, et xdg-desktop-portal-hyprland sans partage d'écran en cours.
 
@@ -1409,7 +1414,7 @@ L'installateur place deux exemples modifiables, `meteo` et `notes`, dans
 
 - **L'installation échoue.** Le journal `~/.local/state/hyprdesk/install-<date>.log`
   montre l'étape fautive et sa sortie complète ; corrigez, puis relancez.
-- **hyprdesk ne démarre pas.** `journalctl --user -u hyprdesk -n 50`, puis
+- **hyprdesk ne démarre pas.** `hyprdesk logs -n 50`, puis
   `hyprdesk doctor`.
 - **Une erreur de configuration.** hyprdesk signale le fichier et la ligne et
   garde la dernière configuration valide. `hyprdesk check [fichier]` vérifie
