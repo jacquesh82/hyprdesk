@@ -99,7 +99,7 @@ pub const PAGES: [PageDef; 4] = [
     PageDef {
         label: "Composants",
         summary: "Ce qui s'ajoute à hyprdesk. Rien n'est installé sans être coché ; ce qui est déjà là est gardé.",
-        ids: &["lyra", "mymfa", "hyprbars", "fingerprint"],
+        ids: &["widget_deps", "lyra", "mymfa", "hyprbars", "fingerprint"],
     },
     PageDef {
         label: "Installation",

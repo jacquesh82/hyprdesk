@@ -278,16 +278,17 @@ overrides:
       - libnotify-bin
       - xdg-user-dirs
       - mesa-vulkan-drivers
+      # Widgets Réseau, Bluetooth et énergie de la barre (MLG-645).
+      - network-manager
+      - bluez
+      - power-profiles-daemon
+      - brightnessctl
     suggests:
       - greetd
       - cage
       - ffmpeg
-      - network-manager
       - network-manager-gnome
-      - bluez
       - blueman
-      - brightnessctl
-      - power-profiles-daemon
       - polkitd
       - pkexec
       - libglib2.0-bin
@@ -365,16 +366,17 @@ overrides:
       - libnotify
       - xdg-user-dirs
       - mesa-vulkan-drivers
+      # Widgets Réseau, Bluetooth et énergie de la barre (MLG-645).
+      - NetworkManager
+      - bluez
+      - power-profiles-daemon
+      - brightnessctl
     suggests:
       - greetd
       - cage
       - ffmpeg
-      - NetworkManager
       - nm-connection-editor
-      - bluez
       - blueman
-      - brightnessctl
-      - power-profiles-daemon
       - polkit
       - glib2
       - gsettings-desktop-schemas
@@ -465,10 +467,12 @@ overrides:
       - "nm-connection-editor: réglages réseau avancés"
       - "curl: services IA, SmartUI design, Météo du Panorama (appels aux API : wttr.in, Open-Meteo)"
       - "libsecret: services IA, clés API dans le trousseau (secret-tool)"
+      - "bluez: Bluetooth, service des appareils (bluetoothd)"
       - "bluez-utils: Bluetooth (bluetoothctl)"
       - "blueman: réglages Bluetooth avancés"
       - "brightnessctl: assombrir l'écran à l'inactivité"
       - "power-profiles-daemon: profils d'énergie"
+      - "python-gobject: profils d'énergie (powerprofilesctl)"
       - "polkit: authentification administrateur, mises à jour, assistant d'installation (pkexec)"
       - "glib2: corbeille du bureau (gio) ; accessibilité, confidentialité et temps d'écran passés aux applications (gsettings)"
       - "gsettings-desktop-schemas: schémas des réglages du bureau (contraste, mouvement, taille du texte, verrous caméra et micro, fichiers récents)"

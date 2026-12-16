@@ -120,6 +120,16 @@ pub const DEPS: &[Dep] = &[
         essential: false,
     },
     Dep {
+        name: "bluetoothd",
+        probe: Probe::File(&[
+            "/usr/lib/bluetooth/bluetoothd",
+            "/usr/libexec/bluetooth/bluetoothd",
+        ]),
+        package: "bluez",
+        feature: "Bluetooth : service des appareils (BlueZ)",
+        essential: false,
+    },
+    Dep {
         name: "powerprofilesctl",
         probe: Probe::Program(&["powerprofilesctl"]),
         package: "power-profiles-daemon",
@@ -1125,6 +1135,40 @@ mod tests {
                 colonne,
                 &noms(&liste_nfpm(nfpm, paquet, "depends")),
                 &proposés,
+            );
+        }
+    }
+
+    /// MLG-645 : les programmes des widgets Réseau, Bluetooth et énergie, que
+    /// l'installation propose cochés (`HYPRDESK_WIDGET_DEPS` de deps.sh), sont
+    /// recommandés, donc installés d'office, par les paquets deb et rpm.
+    #[test]
+    fn les_programmes_des_widgets_sont_recommandes() {
+        let deps = include_str!("../scripts/deps.sh");
+        let nfpm = include_str!("../packaging/nfpm.yaml.in");
+        let liste = deps
+            .lines()
+            .find_map(|l| l.strip_prefix("HYPRDESK_WIDGET_DEPS=\""))
+            .and_then(|l| l.strip_suffix('"'))
+            .expect("deps.sh : HYPRDESK_WIDGET_DEPS introuvable");
+        let deb = noms(&liste_nfpm(nfpm, "deb", "recommends"));
+        let rpm = noms(&liste_nfpm(nfpm, "rpm", "recommends"));
+        let t = table();
+        for nom in liste.split(' ') {
+            let l = t
+                .iter()
+                .find(|l| l.nom == nom)
+                .unwrap_or_else(|| panic!("{nom} : absent de packaging/dependances.tsv"));
+            assert_eq!(l.rôle, "facultatif", "{nom} : rôle");
+            assert!(
+                deb.contains(l.deb),
+                "{nom} : {} non recommandé (deb)",
+                l.deb
+            );
+            assert!(
+                rpm.contains(l.rpm),
+                "{nom} : {} non recommandé (rpm)",
+                l.rpm
             );
         }
     }

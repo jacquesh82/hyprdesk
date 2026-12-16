@@ -373,7 +373,10 @@ hyprdesk_pkg_pick() {
 # tabulations. Celles qui sont sans objet ici (« - ») ne sont pas dites.
 # HYPRDESK_DEPS_ONLY="<nom> <nom>…" : seulement ces lignes de la table,
 # requises comme facultatives (installation d'un composant autonome,
-# packaging/composant.sh, MLG-461).
+# packaging/composant.sh, MLG-461). HYPRDESK_DEPS_SKIP="<nom>…" : jamais
+# celles-ci (--no-widget-deps). Jamais proposés non plus : NetworkManager quand
+# un autre programme tient le réseau, power-profiles-daemon à côté d'un autre
+# gestionnaire d'énergie (MLG-645).
 hyprdesk_optdeps_missing() {
     local pm="${1-$(hyprdesk_pm)}" col name role probe fr en pkg line
     local -a c=()
@@ -386,10 +389,117 @@ hyprdesk_optdeps_missing() {
         else
             [[ "$role" == facultatif && "$pkg" != - ]] || continue
         fi
+        [[ " ${HYPRDESK_DEPS_SKIP:-} " == *" $name "* ]] && continue
         hyprdesk_probe "$probe" && continue
+        case "$name" in
+            nmcli) hyprdesk_network_holder >/dev/null && continue ;;
+            powerprofilesctl) hyprdesk_power_holder >/dev/null && continue ;;
+        esac
         printf '%s\t%s\t%s\n' "$name" "$pkg" "$(hyprdesk_t "$fr" "$en")"
     done < <(hyprdesk_deps_rows)
     return 0
+}
+
+# --- Programmes des widgets de la barre (MLG-645) -----------------------------
+# Réseau, Bluetooth, batterie et énergie : ces widgets se cachent sans eux.
+# L'installation les propose à part, cochés (--widget-deps), puis démarre
+# leurs services. Noms de packaging/dependances.tsv ; les paquets deb et rpm
+# les recommandent (test de src/doctor.rs).
+# shellcheck disable=SC2034 # lue par install.sh et install-plan.sh
+HYPRDESK_WIDGET_DEPS="nmcli bluetoothctl bluetoothd powerprofilesctl brightnessctl"
+
+# hyprdesk_network_holder : le programme, autre que NetworkManager, qui tient
+# le réseau ; code 1 s'il n'y en a pas. Deux gestionnaires à la fois peuvent
+# couper la connexion : changer de l'un à l'autre reste à l'utilisateur.
+hyprdesk_network_holder() {
+    local p
+    pgrep -x NetworkManager >/dev/null 2>&1 && return 1
+    # systemd-networkd : le noyau coupe les noms à 15 caractères.
+    for p in dhcpcd systemd-network connmand iwd wicd dhclient wpa_supplicant; do
+        pgrep -x "$p" >/dev/null 2>&1 || continue
+        [[ "$p" == systemd-network ]] && p=systemd-networkd
+        echo "$p"
+        return 0
+    done
+    # netifrc (OpenRC) : une interface réglée sans démon.
+    for p in /etc/runlevels/*/net.*; do
+        [[ -e "$p" && "$p" != */net.lo ]] && { echo netifrc; return 0; }
+    done
+    return 1
+}
+
+# hyprdesk_power_holder : un autre gestionnaire d'énergie, dont le paquet
+# entre en conflit avec power-profiles-daemon ; code 1 sinon.
+hyprdesk_power_holder() {
+    local p
+    for p in tlp tuned auto-cpufreq; do
+        type -P -- "$p" >/dev/null 2>&1 && { echo "$p"; return 0; }
+    done
+    return 1
+}
+
+# Système d'init, comme crates/hyprdesk-hote : systemd, openrc, ou rien.
+hyprdesk_init() {
+    if [[ -d /run/systemd/system ]]; then echo systemd
+    elif [[ -d /run/openrc ]]; then echo openrc; fi
+}
+
+# hyprdesk_with_companions <gestionnaire> <paquet…> : les paquets, et ceux
+# qu'Arch n'entraîne pas, un par ligne : python-gobject, sans lequel
+# powerprofilesctl ne démarre pas ; sous OpenRC, les services (Artix :
+# bluez → bluez-openrc).
+hyprdesk_with_companions() {
+    local pm="$1" p
+    shift
+    printf '%s\n' "$@"
+    [[ "$pm" == pacman ]] || return 0
+    for p in "$@"; do
+        [[ "$p" == power-profiles-daemon ]] && echo python-gobject
+    done
+    [[ "$(hyprdesk_init)" == openrc ]] || return 0
+    for p in "$@"; do
+        hyprdesk_pkg_available "$pm" "$p-openrc" && echo "$p-openrc"
+    done
+    return 0
+}
+
+# hyprdesk_services_of <paquet…> : les services à démarrer pour ces paquets,
+# un par ligne, au nom que leur donne l'init en place.
+hyprdesk_services_of() {
+    local init p s names
+    init="$(hyprdesk_init)"
+    for p in "$@"; do
+        case "$p" in
+            networkmanager|network-manager|NetworkManager) names="NetworkManager network-manager" ;;
+            bluez) names="bluetooth bluetoothd" ;;
+            power-profiles-daemon) names="power-profiles-daemon" ;;
+            *) continue ;;
+        esac
+        for s in $names; do
+            case "$init" in
+                systemd) systemctl cat "$s.service" >/dev/null 2>&1 || continue ;;
+                openrc) [[ -e "/etc/init.d/$s" ]] || continue ;;
+                *) continue ;;
+            esac
+            echo "$s"
+            break
+        done
+    done
+    return 0
+}
+
+# hyprdesk_services_start <service…> : démarrés, et à chaque démarrage. Un
+# seul geste root : sous pkexec, une seule autorisation.
+hyprdesk_services_start() {
+    case "$(hyprdesk_init)" in
+        systemd) hyprdesk_root systemctl enable --now "$@" ;;
+        openrc)
+            # shellcheck disable=SC2016 # évalué par le sh lancé en root
+            hyprdesk_root sh -c 'rc=0
+for s in "$@"; do rc-update add "$s" default && rc-service --ifstopped "$s" start || rc=1; done
+exit $rc' hyprdesk-services "$@" ;;
+        *) return 1 ;;
+    esac
 }
 
 # hyprdesk_optdeps_count : « présentes/sondées », comme le dit doctor.
@@ -460,9 +570,18 @@ hyprdesk_optdeps_offer() {
             esac ;;
     esac
     ((${#OPT_CHOSEN[@]} > 0)) || return 0
-    mapfile -t OPT_CHOSEN < <(printf '%s\n' "${OPT_CHOSEN[@]}" | awk '!seen[$0]++')
+    mapfile -t OPT_CHOSEN < <(hyprdesk_with_companions "$pm" "${OPT_CHOSEN[@]}" | awk '!seen[$0]++')
     hd_sudo_ready "$(hyprdesk_t "installer les dépendances facultatives" "install the optional dependencies")" \
-        && hd_run "$(hyprdesk_t "installation de" "installing") ${OPT_CHOSEN[*]}" hyprdesk_install_packages "$pm" "${OPT_CHOSEN[@]}"
+        && hd_run "$(hyprdesk_t "installation de" "installing") ${OPT_CHOSEN[*]}" hyprdesk_install_packages "$pm" "${OPT_CHOSEN[@]}" \
+        || return 1
+    # Sur Arch, un paquet installé ne démarre pas son service. Un échec ici
+    # n'annule rien : les programmes sont là.
+    local -a services=()
+    mapfile -t services < <(hyprdesk_services_of "${OPT_CHOSEN[@]}")
+    ((${#services[@]} == 0)) \
+        || hd_run "$(hyprdesk_t "démarrage des services" "starting the services") ${services[*]}" hyprdesk_services_start "${services[@]}" \
+        || hd_warn "$(hyprdesk_t "services à démarrer à la main :" "services to start by hand:") ${services[*]}"
+    return 0
 }
 
 # hyprdesk_check_commit <dossier> <commit attendu> <nom> (MLG-154) : la copie
