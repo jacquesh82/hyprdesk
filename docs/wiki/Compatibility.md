@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | Compositor | Hyprland **0.57+** | hyprdesk reads and writes Hyprland's Lua configuration (`hyprland.lua`) |
 | Architecture | x86_64, aarch64 | Release packages are x86_64; aarch64 builds from source |
-| Init and session | systemd, a regular user session | hyprdesk runs as a systemd user service |
+| Init and session | systemd, or OpenRC with elogind | Started by `hyprdesk start` from `hyprland.lua`; OpenRC tried on Artix |
 | Graphics | A Vulkan or GL driver | See [NVIDIA](#nvidia) below |
 | Building | Rust **1.99+**, ~4 GiB free | Only to build the repository, LYRA or myMFA |
 
