@@ -17,9 +17,19 @@ impl App {
             }
             PrefAction::Behavior(profile) => {
                 let mode = self.settings.default_mode;
-                if !self.settings.switch_behavior(profile) {
+                let followed = std::mem::take(&mut self.settings.behavior_follows_desktop);
+                if !self.settings.switch_behavior(profile) && !followed {
                     return Task::none();
                 }
+                self.behavior_changed(id, browser, mode)
+            }
+            PrefAction::BehaviorDesktop => {
+                let mode = self.settings.default_mode;
+                if std::mem::replace(&mut self.settings.behavior_follows_desktop, true) {
+                    return Task::none();
+                }
+                self.settings
+                    .follow_desktop(self.desktop.preferences.as_ref());
                 self.behavior_changed(id, browser, mode)
             }
             PrefAction::BehaviorReset => {
@@ -80,15 +90,47 @@ impl App {
         browser: &mut Browser,
         before: Mode,
     ) -> Task<Message> {
-        let mode = self.settings.default_mode;
-        let view = if mode == before {
+        let view = if self.settings.default_mode == before {
             Task::none()
         } else {
-            let dialog = browser.dialog.take();
-            let task = self.tabs_action(id, browser, TabAction::Mode(mode));
-            browser.dialog = dialog;
-            task
+            self.show_default_view(id, browser)
         };
         Task::batch([self.save_settings(id), view])
+    }
+
+    /// Met l'onglet dans la vue par défaut, sans fermer le dialogue ouvert.
+    fn show_default_view(&mut self, id: window::Id, browser: &mut Browser) -> Task<Message> {
+        let dialog = browser.dialog.take();
+        let mode = self.settings.default_mode;
+        let task = self.tabs_action(id, browser, TabAction::Mode(mode));
+        browser.dialog = dialog;
+        task
+    }
+
+    /// Le bureau a publié ses préférences : « Comme le bureau » suit son
+    /// profil (MLG-648). Les onglets montrés dans la vue par défaut quittée
+    /// passent à la nouvelle ; une vue choisie reste, et un dialogue Ouvrir
+    /// ou Enregistrer en cours n'est pas dérangé. Rien n'est écrit : le
+    /// profil se retrouve au démarrage suivant.
+    pub(super) fn follow_desktop(&mut self) -> Task<Message> {
+        let before = self.settings.default_mode;
+        if !self
+            .settings
+            .follow_desktop(self.desktop.preferences.as_ref())
+            || self.settings.default_mode == before
+        {
+            return Task::none();
+        }
+        let windows: Vec<_> = self
+            .browsers
+            .iter()
+            .filter(|(_, b)| b.chooser.is_none() && b.tab().mode == before)
+            .map(|(id, _)| *id)
+            .collect();
+        Task::batch(
+            windows
+                .into_iter()
+                .map(|id| self.with_browser(id, |app, browser| app.show_default_view(id, browser))),
+        )
     }
 }

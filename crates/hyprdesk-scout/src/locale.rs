@@ -505,6 +505,14 @@ impl Lang {
             "Behavior" => "Comportement",
             "Restore this profile" => "Rétablir ce profil",
             "With your changes" => "Avec vos retouches",
+            "Same as the desktop" => "Comme le bureau",
+            "Now:" => "En ce moment :",
+            "Changes with Settings → Windows → Style in hyprdesk." => {
+                "Change avec Réglages → Fenêtres → Style de hyprdesk."
+            }
+            "hyprdesk does not give its window profile: the hyprdesk profile is used." => {
+                "hyprdesk n’indique pas son profil de fenêtres : le profil hyprdesk s’applique."
+            }
             "Keys" => "Touches",
             "View" => "Vue",
             "at the top" => "en haut",

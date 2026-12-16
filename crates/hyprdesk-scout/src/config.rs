@@ -107,6 +107,11 @@ pub struct Settings {
     /// Profil de comportement (MLG-647). Ses valeurs en vigueur sont
     /// `keymap`, `default_mode` et `layout`.
     pub behavior: crate::behavior::Profile,
+    /// Profil « Comme le bureau » (MLG-648) : `behavior` suit celui de
+    /// hyprdesk. Vrai pour une nouvelle installation seulement : un fichier
+    /// de réglages qui n'en dit rien garde son profil.
+    #[serde(default = "no")]
+    pub behavior_follows_desktop: bool,
     /// Retouches des autres profils.
     pub behavior_kept: crate::behavior::Kept,
     /// Colonnes de la vue Liste : visibles, ordre, largeurs (MLG-577).
@@ -121,6 +126,10 @@ pub struct Settings {
     pub tags: Vec<crate::metadata::Tag>,
     pub plugins: crate::plugins::Plugins,
     pub tour_seen: bool,
+}
+
+fn no() -> bool {
+    false
 }
 
 impl Default for Settings {
@@ -143,6 +152,7 @@ impl Default for Settings {
             file_manager_dbus: false,
             default_mode: Mode::Icons,
             behavior: crate::behavior::Profile::default(),
+            behavior_follows_desktop: true,
             behavior_kept: crate::behavior::Kept::default(),
             list_columns: crate::columns::ListColumns::default(),
             keymap: crate::keymap::Keymap::Hyprfiles,

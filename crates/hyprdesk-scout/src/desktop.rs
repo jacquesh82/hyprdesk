@@ -131,6 +131,10 @@ impl Desktop {
     }
 
     pub fn initial() -> Self {
+        // Les essais ne dépendent pas des réglages du bureau du poste.
+        if cfg!(test) {
+            return Self::default();
+        }
         Self {
             preferences: Preferences::read(&desktop::published_path()),
             ..Self::default()
@@ -341,6 +345,7 @@ mod tests {
                 index_socket: None,
                 icons_stamp: 0,
                 smartui_pack: false,
+                window_profile: None,
             }),
             generation: 7,
             ..Desktop::default()
