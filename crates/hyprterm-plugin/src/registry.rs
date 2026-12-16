@@ -260,7 +260,7 @@ mod tests {
         std::fs::write(d.join("dossier/init.lua"), "return { name = 'D' }").unwrap();
         std::fs::write(d.join("casse.lua"), "return {").unwrap();
         std::fs::write(d.join("mauvais nom.lua"), "return {}").unwrap();
-        let mut r = Registry::scan(&[d.clone()], Grants::default());
+        let mut r = Registry::scan(std::slice::from_ref(&d), Grants::default());
         // Le plugin livré continue tant que le remplaçant n'est pas activé.
         let running = |r: &Registry| {
             r.running()
@@ -288,7 +288,7 @@ mod tests {
             "return { name = 'Autre', permissions = { 'exec', 'send_text' } }",
         )
         .unwrap();
-        let r = Registry::scan(&[d.clone()], grants.clone());
+        let r = Registry::scan(std::slice::from_ref(&d), grants.clone());
         let p = r.plugins.iter().find(|p| p.id == "search").unwrap();
         assert!(r.wants_more(p));
         assert_eq!(r.granted(p), [Permission::Exec]);

@@ -52,7 +52,24 @@ pub struct Plugins {
 /// Plugins installés et accords, lus du disque.
 pub fn registry() -> Registry {
     let grants = grants_file().map(|f| Grants::load(&f)).unwrap_or_default();
+    annotate();
     Registry::scan(&dirs(), grants)
+}
+
+/// Annotations de l'API à côté des plugins de l'utilisateur, pour son
+/// éditeur : seulement s'il en écrit. Le point de leur nom les écarte des
+/// plugins.
+fn annotate() {
+    let Some(d) = crate::config::dir().map(|d| d.join("plugins")) else {
+        return;
+    };
+    let file = d.join("hyprterm.meta.lua");
+    if !d.is_dir() || std::fs::read_to_string(&file).is_ok_and(|s| s == hyprterm_plugin::META) {
+        return;
+    }
+    if let Err(e) = std::fs::write(&file, hyprterm_plugin::META) {
+        log::warn!("{} : {e}", file.display());
+    }
 }
 
 pub fn save_grants(r: &Registry) -> std::io::Result<()> {

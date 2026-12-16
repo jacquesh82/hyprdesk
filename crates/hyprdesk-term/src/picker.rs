@@ -149,7 +149,7 @@ fn profiles(app: &App) -> Vec<Entry> {
             }),
         })
         .collect();
-    for (id, _) in &app.plugins.offers {
+    for id in app.plugins.offers.keys() {
         v.extend(offers(app, id));
     }
     v

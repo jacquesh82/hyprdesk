@@ -81,7 +81,8 @@ Sans permission, une fonction échoue avec un message qui dit laquelle manque.
 
 ### API `ht`
 
-`hyprterm.meta.lua` décrit chaque fonction pour l'éditeur (LuaLS) :
+`hyprterm.meta.lua`, que HyprTerm pose dans `~/.config/hyprterm/plugins`,
+décrit chaque fonction pour l'éditeur (LuaLS) :
 `ht.new_tab`, `ht.new_window`, `ht.split`, `ht.focus`, `ht.send_text`,
 `ht.notify`, `ht.clipboard`, `ht.search`, `ht.pick_profile`,
 `ht.fill_secret`, `ht.open_url`, `ht.screen_text`, `ht.theme`, `ht.option`,

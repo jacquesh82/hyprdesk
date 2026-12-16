@@ -708,7 +708,7 @@ pub fn check(kind: Kind, v: &Value) -> Result<Value, String> {
         Kind::Number(min, max, _) => v
             .as_f64()
             .filter(|n| (min..=max).contains(n))
-            .map(|n| number(n))
+            .map(number)
             .ok_or_else(|| hyprdesk_i18n::tr!("nombre de {a} à {b} attendu", a = min, b = max)),
         Kind::Text => v
             .as_str()
