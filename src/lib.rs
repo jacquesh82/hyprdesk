@@ -153,6 +153,7 @@ pub mod smartui_pack;
 pub mod sources;
 pub mod span;
 pub mod storage;
+pub mod superviseur;
 pub mod switcher;
 pub mod takeover;
 pub mod textrender;
@@ -188,7 +189,9 @@ hyprdesk — bureau à la demande pour Hyprland
 Usage : hyprdesk [--config <fichier>] [commande]
 
 Commandes :
-  daemon            lance le démon (par défaut) ; une seule instance par session
+  start             lance hyprdesk et le garde en marche : la ligne de démarrage
+                    à mettre dans hyprland.lua
+  daemon            lance le démon seul (par défaut) ; une seule instance par session
   daemon --replace  remplace proprement l'instance en place
   toggle            full-desktop, ou no-desktop s'il y est déjà
   toggle-launcher   launcher-only, ou no-desktop s'il y est déjà
@@ -221,10 +224,10 @@ Commandes :
   perfmon [--tab <onglet>]
                     ouvre HyprPerf, le moniteur système : performances, processus, groupes
                     (raccourci keys.perfmon, SUPER + ALT + Delete)
-  backup [status]   sauvegarde des données (restic) : état, destination, mot de passe au trousseau, minuteur
+  backup [status]   sauvegarde des données (restic) : état, destination, mot de passe au trousseau, prochaine copie
   backup init [--password-stdin] | run | schedule | snapshots
                     crée le dépôt ou s'y relie (mot de passe tiré au hasard, montré une fois), copie maintenant,
-                    pose ou retire le minuteur selon backup.schedule, liste les copies
+                    dit ce que donne backup.schedule, liste les copies
   backup status --follow | stop | check
                     suit la copie en cours en direct ; l'arrête proprement (dépôt déverrouillé, copie
                     notée interrompue) ; vérifie le dépôt (restic check)
@@ -335,6 +338,9 @@ Commandes :
   reload            relit la configuration
   status            état du démon
   quit              arrête le démon
+  restart           relance le démon
+  logs [-f] [-n <lignes>]
+                    journal de hyprdesk (-f : en direct)
   chat-mock         faux moteur d'assistant (protocole serve, pour essais)
   preview [dossier] aperçu isolé ; capture les vues si un dossier est fourni
   check [fichier]   exécute et vérifie la configuration sans modifier le démon

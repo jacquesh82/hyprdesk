@@ -1643,6 +1643,7 @@ dependencies = [
  "hyprdesk-auth",
  "hyprdesk-files",
  "hyprdesk-helper",
+ "hyprdesk-hote",
  "hyprdesk-i18n",
  "hyprdesk-index",
  "hyprdesk-perfmon",
@@ -1737,6 +1738,10 @@ dependencies = [
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
 ]
+
+[[package]]
+name = "hyprdesk-hote"
+version = "0.1.0"
 
 [[package]]
 name = "hyprdesk-i18n"

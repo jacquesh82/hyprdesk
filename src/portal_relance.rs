@@ -27,10 +27,6 @@ use crate::portal_socle::{VERSIONS, version_de};
 pub const FRONTEND: &str = "org.freedesktop.portal.Desktop";
 /// Le chemin des objets du portail, frontend et implémentations.
 pub const CHEMIN: &str = "/org/freedesktop/portal/desktop";
-/// L'unité systemd du socle.
-pub const UNITÉ_SOCLE: &str = "hyprdesk-portal.service";
-/// L'unité systemd du frontend.
-pub const UNITÉ_FRONTEND: &str = "xdg-desktop-portal.service";
 
 /// Préfixe des objets `Request` (frontend comme implémentation :
 /// `request/<envoyeur>/<jeton>`).
@@ -177,7 +173,7 @@ pub fn lignes(socle: bool, vues: &[Vue]) -> Vec<(bool, String)> {
                 None if v.ancienne => (
                     false,
                     crate::tr!(
-                        "{i} : le socle publie « Version » au lieu de « version », que lit le portail (ancien hyprdesk-portal : systemctl --user restart hyprdesk-portal xdg-desktop-portal, sans demande en cours)",
+                        "{i} : le socle publie « Version » au lieu de « version », que lit le portail (ancien hyprdesk-portal : hyprdesk restart, sans demande en cours)",
                         i = nom
                     )
                     .to_string(),
@@ -203,7 +199,7 @@ pub fn lignes(socle: bool, vues: &[Vue]) -> Vec<(bool, String)> {
                 Some(s) if v.frontend_en_retard() && v.vue.is_none() => (
                     false,
                     crate::tr!(
-                        "{i} : absente du portail, le socle la sert en version {s} : il a démarré avant elle — systemctl --user restart xdg-desktop-portal, sans demande en cours",
+                        "{i} : absente du portail, le socle la sert en version {s} : il a démarré avant elle — hyprdesk restart, sans demande en cours",
                         i = nom,
                         s = s
                     )
@@ -212,7 +208,7 @@ pub fn lignes(socle: bool, vues: &[Vue]) -> Vec<(bool, String)> {
                 Some(s) if v.frontend_en_retard() && v.cibles_socle.is_none() => (
                     false,
                     crate::tr!(
-                        "{i} : le portail voit la version {vu}, le socle sert la {s} : il a lu un socle d'avant ou une autre implémentation — systemctl --user restart xdg-desktop-portal, sans demande ni session en cours",
+                        "{i} : le portail voit la version {vu}, le socle sert la {s} : il a lu un socle d'avant ou une autre implémentation — hyprdesk restart, sans demande ni session en cours",
                         i = nom,
                         vu = v.vue.unwrap_or(0),
                         s = s
@@ -222,7 +218,7 @@ pub fn lignes(socle: bool, vues: &[Vue]) -> Vec<(bool, String)> {
                 Some(s) if v.frontend_en_retard() => (
                     false,
                     crate::tr!(
-                        "{i} : le portail voit la version {vu} ({cv} cibles), le socle sert la {s} ({cs} cibles) : il a lu un socle d'avant — systemctl --user restart xdg-desktop-portal, sans demande en cours",
+                        "{i} : le portail voit la version {vu} ({cv} cibles), le socle sert la {s} ({cs} cibles) : il a lu un socle d'avant — hyprdesk restart, sans demande en cours",
                         i = nom,
                         vu = v.vue.unwrap_or(0),
                         cv = v.cibles_vues.unwrap_or(0),
@@ -340,12 +336,9 @@ pub fn socle_périmé() -> bool {
     périmé(retiré, inode(&exe), inode(&chemin))
 }
 
-fn systemctl_try_restart(unité: &str) {
-    let r = std::process::Command::new("systemctl")
-        .args(["--user", "try-restart", unité])
-        .status();
-    if let Err(e) = r {
-        tracing::warn!("portail : relance de {unité} : {e}");
+fn relancer(nom: &str) {
+    if let Err(e) = bus::relancer(nom) {
+        tracing::warn!("portail : relance de {nom} : {e}");
     }
 }
 
@@ -424,7 +417,7 @@ fn passe(voulue: bool, attente: Duration) -> bool {
         tracing::info!(
             "portail : hyprdesk-portal remplacé depuis son démarrage : relancé avant le frontend"
         );
-        systemctl_try_restart(UNITÉ_SOCLE);
+        relancer(crate::portal_socle::BUS_NAME);
         let fin = Instant::now() + Duration::from_secs(5);
         while !crate::filedialog::socle_responds() && Instant::now() < fin {
             std::thread::sleep(Duration::from_millis(200));
@@ -436,7 +429,7 @@ fn passe(voulue: bool, attente: Duration) -> bool {
         frontend = true;
     }
     if frontend && attendre_sans_demande(attente) {
-        systemctl_try_restart(UNITÉ_FRONTEND);
+        relancer(FRONTEND);
         return true;
     }
     !frontend
@@ -444,8 +437,6 @@ fn passe(voulue: bool, attente: Duration) -> bool {
 
 // --- xdg-desktop-portal-hyprland (MLG-428) ------------------------------------
 
-/// L'unité systemd de xdph.
-pub const UNITÉ_XDPH: &str = "xdg-desktop-portal-hyprland.service";
 /// Le nom de xdph sur le bus de session.
 pub const XDPH: &str = "org.freedesktop.impl.portal.desktop.hyprland";
 /// Le programme de xdph.
@@ -609,7 +600,7 @@ fn passe_xdph(attente: Duration) {
         std::thread::sleep(Duration::from_secs(5));
     }
     tracing::info!("partage d'écran : xdph relancé pour lire le sélecteur de hyprdesk");
-    systemctl_try_restart(UNITÉ_XDPH);
+    relancer(XDPH);
 }
 
 /// Pose du sélecteur du partage d'écran (MLG-428), au démarrage du démon :

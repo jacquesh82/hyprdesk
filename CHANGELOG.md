@@ -53,9 +53,16 @@ and this project adheres to
   elogind, over D-Bus. The Panorama shortcuts, the Stream Deck keys, the
   Session widget and the idle settings now use it; commands already saved as
   `systemctl suspend` keep working (MLG-625).
+- **`hyprdesk start`: hyprdesk supervises itself** — one startup line for
+  every init system. It restarts the daemon after a crash and runs wayvnc, so
+  restarting the daemon no longer cuts a VNC connection. `hyprdesk restart`
+  restarts the daemon, `hyprdesk logs [-f]` shows its log (MLG-626).
 
 ### Changed
 
+- **Automatic backups are launched by hyprdesk**, not by a systemd timer: a
+  missed one is caught up when the session opens. The timer and the wayvnc
+  unit of earlier versions are taken over, then removed (MLG-626).
 - **No more `busctl`, `systemd-inhibit` or `systemctl suspend`** — hyprdesk
   talks to D-Bus and logind itself, a first step towards running without
   systemd. The lid and video inhibitors are taken again when logind restarts

@@ -5057,7 +5057,7 @@ impl App {
                     m => self.set_mode(m),
                 },
                 control::Command::Reload => self.load_config(),
-                control::Command::Quit => {
+                control::Command::Quit | control::Command::Restart => {
                     if self.in_submap {
                         drop(self.windows.submap(false));
                     }
@@ -7444,6 +7444,23 @@ impl App {
                         self.cfg.general.self_update_hours,
                     ),
                     crate::self_update::stream,
+                )
+                .map(|()| Msg::Noop),
+            );
+        }
+        // Copies automatiques (MLG-626).
+        let sauvegarde = crate::backup::options(&self.cfg.general);
+        if sauvegarde.schedule != crate::backup::Schedule::Off
+            && !sauvegarde.destination.trim().is_empty()
+        {
+            subs.push(
+                Subscription::run_with(
+                    (
+                        self.config_path.clone(),
+                        sauvegarde.destination.trim().to_string(),
+                        sauvegarde.schedule.id(),
+                    ),
+                    crate::backup::echeance::stream,
                 )
                 .map(|()| Msg::Noop),
             );

@@ -202,6 +202,45 @@ pub fn teneur(nom: &str) -> Option<(u32, String)> {
     (!comm.is_empty()).then(|| (pid, comm.to_string()))
 }
 
+/// Démarre le service `nom` par le bus de session, et attend qu'il prenne son
+/// nom. Déjà là : rien.
+pub fn démarrer(nom: &str) -> Result<(), String> {
+    appeler_sous::<_, u32>(
+        Duration::from_secs(10),
+        Bus::Session,
+        Activation::Jamais,
+        Cible {
+            nom: DBUS,
+            chemin: DBUS_CHEMIN,
+            iface: DBUS,
+        },
+        "StartServiceByName",
+        &(nom, 0u32),
+    )
+    .map(|_| ())
+}
+
+/// Relance le service activable `nom` s'il tourne : SIGTERM à son programme,
+/// puis démarrage par le bus une fois le nom libéré. Vaut pour tout init : le
+/// bus le lance lui-même, ou le confie à son unité.
+pub fn relancer(nom: &str) -> Result<(), String> {
+    let Some(pid) = pid_du_nom(nom) else {
+        return Ok(());
+    };
+    // SAFETY : signal au programme qui tient le nom sur le bus de l'utilisateur.
+    if unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } == -1 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let fin = std::time::Instant::now() + Duration::from_secs(5);
+    while pid_du_nom(nom) == Some(pid) {
+        if std::time::Instant::now() >= fin {
+            return Err(format!("pid {pid} ne s'arrête pas"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    démarrer(nom)
+}
+
 /// Le service répond-il à `Ping` ? Démarré au besoin par le bus.
 pub fn répond(nom: &str, chemin: &str) -> bool {
     appeler::<_, ()>(
@@ -457,5 +496,35 @@ mod tests {
         let a = arbre(NOM).unwrap();
         assert!(a.lines().any(|l| l == "/today/mindlog/essai"), "{a}");
         assert_eq!(arbre("today.mindlog.Personne"), None);
+    }
+
+    /// Un service activable est arrêté puis relancé par le bus, avec un autre
+    /// pid ; un service arrêté n'est pas démarré. Le service est posé par
+    /// scripts/verify.sh, avant le bus privé.
+    #[test]
+    #[ignore = "bus privé et service d'essai : scripts/verify.sh"]
+    fn relance_sur_le_bus() {
+        const NOM: &str = "today.mindlog.hyprdesk.Relance";
+        relancer(NOM).unwrap();
+        assert_eq!(pid_du_nom(NOM), None, "démarré sans raison");
+        démarrer(NOM).unwrap();
+        let avant = pid_du_nom(NOM).unwrap();
+        relancer(NOM).unwrap();
+        let après = pid_du_nom(NOM).unwrap();
+        assert_ne!(avant, après);
+        // Rien de ces appels ne reste en fond : le démon règle son
+        // environnement juste après, tant qu'il n'a qu'un fil.
+        let fils = || std::fs::read_dir("/proc/self/task").unwrap().count();
+        let au_repos = fils();
+        for _ in 0..5 {
+            let _ = pid_du_nom(NOM);
+        }
+        let fin = std::time::Instant::now() + Duration::from_secs(1);
+        while fils() > au_repos && std::time::Instant::now() < fin {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(fils() <= au_repos, "fils laissés par un appel");
+        // SAFETY : le service d'essai, lancé par ce bus privé.
+        unsafe { libc::kill(après as libc::pid_t, libc::SIGTERM) };
     }
 }

@@ -53,6 +53,7 @@ members = [
     "crates/hyprdesk-preview",
     "crates/hyprdesk-files",
     "crates/hyprdesk-dnd",
+    "crates/hyprdesk-hote",
     "crates/hyprdesk-scout",
     "crates/hyprterm-vt",
     "crates/hyprterm-pty",
@@ -83,6 +84,7 @@ hyprdesk-auth = { path = "crates/hyprdesk-auth" }
 hyprdesk-theme-client = { path = "crates/hyprdesk-theme-client" }
 # Gestes root par le helper (verbes vérifiés, pkexec, polkit : MLG-507).
 hyprdesk-helper = { path = "crates/hyprdesk-helper" }
+hyprdesk-hote = { path = "crates/hyprdesk-hote" }
 # Terminal de l'assistant d'installation : install.sh y tourne, sudo y
 # demande le mot de passe (moteur et widget de HyprTerm).
 hyprterm-pty = { path = "crates/hyprterm-pty" }

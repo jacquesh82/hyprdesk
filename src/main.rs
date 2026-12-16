@@ -114,6 +114,8 @@ fn init_tracing() {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_target(false)
+        // Pas de couleurs dans le journal de `hyprdesk start`.
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .init();
 }
 
@@ -132,7 +134,7 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
         .and_then(|c| hyprdesk::xdg_desktop::explicit(&c.general.hypr.env).map(str::to_string));
     let (bureau_vu, bureau_plan) = hyprdesk::xdg_desktop::prepare(bureau_explicite);
     // Hyprland trop ancien : rien ne lui est envoyé (un raccourci posé par
-    // hyprctl eval fait planter la 0.56). Code 75 : systemd ne relance pas.
+    // hyprctl eval fait planter la 0.56). Code 75 : pas de relance.
     if let Some((a, b, c)) = hypr::running_version()
         && (a, b) < hypr::MIN_HYPRLAND
     {
@@ -145,7 +147,7 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
         hypr::notify(0, 15000, &msg);
         // Laisse le temps au fil des notifications d'envoyer le message.
         std::thread::sleep(std::time::Duration::from_millis(300));
-        return ExitCode::from(75);
+        return ExitCode::from(control::QUIT_EXIT);
     }
     let lock = single::lock_path();
     let _guard = match single::acquire(&lock) {
@@ -181,7 +183,7 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
                     eprintln!(
                         "{}",
                         hyprdesk::tr!(
-                            "hyprdesk : l'instance en place{p0} ne s'arrête pas ; arrêtez-la (hyprdesk quit, ou systemctl --user stop hyprdesk)",
+                            "hyprdesk : l'instance en place{p0} ne s'arrête pas ; arrêtez-la (hyprdesk quit)",
                             p0 = pid.map(|p| format!(" (pid {p})")).unwrap_or_default()
                         )
                     );
@@ -190,8 +192,7 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             }
         }
         Err(pid) => {
-            // Sortie SANS erreur : systemd (Restart=on-failure) ne doit pas
-            // relancer en boucle un démon qui fait double emploi.
+            // Sortie sans erreur : un démon en double n'est pas un plantage.
             eprintln!(
                 "{}",
                 hyprdesk::tr!(
@@ -202,6 +203,9 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             return ExitCode::SUCCESS;
         }
     };
+    // Composants restés d'un démon tué net : avant de lancer les leurs.
+    hyprdesk::session::arrêter_orphelins(hyprdesk::session::COMPOSANTS);
+    backup::echeance::retirer_minuteur();
     let bureau = hyprdesk::xdg_desktop::repair(&bureau_vu, bureau_plan.as_ref());
     if !bureau.repaired.is_empty() {
         tracing::info!(
@@ -470,15 +474,11 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
     match (r, reason) {
         (Ok(()), Some(why)) => {
             tracing::info!("{}", hyprdesk::tr!("hyprdesk s'arrête : {why}", why = why));
-            // `hyprdesk quit` : code dédié, que systemd ne relance pas ;
-            // un signal (systemctl stop, Ctrl-C) : 0.
-            if control::QUIT_REQUESTED.load(std::sync::atomic::Ordering::Relaxed) {
-                ExitCode::from(control::QUIT_EXIT)
-            } else {
-                ExitCode::SUCCESS
-            }
+            // `quit` et `restart` : codes dédiés, que le superviseur
+            // comprend ; un signal : 0.
+            ExitCode::from(control::EXIT_CODE.load(std::sync::atomic::Ordering::Relaxed))
         }
-        // Fin sans demande d'arrêt : jamais un succès (systemd relance).
+        // Fin sans demande d'arrêt : jamais un succès (relance).
         (Ok(()), None) => {
             tracing::error!(
                 "{}",
@@ -613,12 +613,12 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
             println!(
                 "{}",
                 hyprdesk::tr!(
-                    "Fréquence : {f} ; minuteur {t}",
+                    "Fréquence : {f} ; copies automatiques : {t}",
                     f = o.schedule.id(),
-                    t = if backup::timer_active() {
-                        hyprdesk::i18n::tr("actif")
+                    t = if backup::echeance::prochaine(&o).is_some() {
+                        hyprdesk::i18n::tr("en marche")
                     } else {
-                        hyprdesk::i18n::tr("inactif")
+                        hyprdesk::i18n::tr("arrêtées")
                     }
                 )
             );
@@ -657,7 +657,7 @@ fn backup_cli(config_path: &std::path::Path, args: &[String]) -> ExitCode {
                 }
                 Ok(None) => {
                     println!("{}", hyprdesk::i18n::tr("Dépôt prêt."));
-                    // Le minuteur attendait le mot de passe : posé maintenant.
+                    // Les copies automatiques attendaient le mot de passe.
                     if let Ok(m) = backup::schedule(&o) {
                         println!("{m}");
                     }
@@ -933,6 +933,12 @@ fn main() -> ExitCode {
     render::init(&config_path, cmd == "daemon");
     match cmd {
         "daemon" => daemon(config_path, replace),
+        "start" => hyprdesk::superviseur::run(&config_path, init_tracing),
+        "logs" => {
+            let Err(e) = hyprdesk::superviseur::logs(&args[1..]);
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
         "-h" | "--help" | "help" => {
             println!("{}", i18n::tr_lines(USAGE));
             ExitCode::SUCCESS

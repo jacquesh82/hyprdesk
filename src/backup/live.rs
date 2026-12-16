@@ -228,7 +228,7 @@ impl Keyring {
         Some(match self {
             Keyring::Present => return None,
             Keyring::Missing => crate::tr!(
-                "Aucun mot de passe au trousseau pour le dépôt {r} : dans Réglages → Sauvegarde, « Créer le dépôt » ou « Relier » avec son mot de passe ; le minuteur reprend ensuite de lui-même",
+                "Aucun mot de passe au trousseau pour le dépôt {r} : dans Réglages → Sauvegarde, « Créer le dépôt » ou « Relier » avec son mot de passe ; les copies automatiques reprennent ensuite d'elles-mêmes",
                 r = repo
             ),
             Keyring::Locked => crate::tr!(
@@ -400,31 +400,7 @@ pub fn source_line(s: &Source, home: &Path) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Minuteur : prochaine copie
-
-/// `@1795946515` de `systemctl show --timestamp=unix`.
-pub fn parse_unix_timestamp(s: &str) -> Option<i64> {
-    s.trim().strip_prefix('@')?.parse().ok().filter(|t| *t > 0)
-}
-
-/// Prochaine copie prévue par le minuteur (horodatage Unix).
-pub fn next_run() -> Option<i64> {
-    let out = Command::new("systemctl")
-        .args([
-            "--user",
-            "show",
-            "--timestamp=unix",
-            "-p",
-            "NextElapseUSecRealtime",
-            "--value",
-            &format!("{}.timer", super::UNIT),
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    parse_unix_timestamp(&String::from_utf8_lossy(&out.stdout))
-}
+// Prochaine copie
 
 /// « Prochaine copie : 2026-11-29 11:01 (dans 42 min) ».
 pub fn next_text(next: i64, now: i64) -> String {
@@ -565,7 +541,7 @@ pub fn origin_arg(args: &[String]) -> String {
         .unwrap_or_else(|| "cli".into())
 }
 
-/// Binaire que lance le service du minuteur : celui qui tourne, sauf s'il
+/// Binaire que lancent les copies automatiques : celui qui tourne, sauf s'il
 /// a été remplacé depuis (« … (deleted) ») ou mis de côté sous un autre nom
 /// pendant une installation (`.hyprdesk-…`) ; alors `~/.local/bin/hyprdesk`.
 pub fn service_exe(current: &Path, home: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
@@ -967,9 +943,7 @@ pub fn status_lines(o: &super::Options) -> Vec<String> {
         out.extend(progress_lines(r, now));
         out.push(tr("Arrêter : hyprdesk backup stop").to_string());
     }
-    if super::timer_active()
-        && let Some(n) = next_run()
-    {
+    if let Some(n) = super::echeance::prochaine(o) {
         out.push(next_text(n, now));
     }
     let (list, error) = sources(o);
@@ -1093,9 +1067,6 @@ mod tests {
 
     #[test]
     fn prochaine_copie_et_binaire_du_service() {
-        assert_eq!(parse_unix_timestamp("@1795946515\n"), Some(1_795_946_515));
-        assert_eq!(parse_unix_timestamp("n/a"), None);
-        assert_eq!(parse_unix_timestamp("@0"), None);
         assert!(next_text(1_000 + 125, 1_000).contains('2'));
         let home = Path::new("/home/u");
         let installed = home.join(".local/bin/hyprdesk");
