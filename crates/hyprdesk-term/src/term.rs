@@ -98,6 +98,7 @@ pub fn spawn_spec(req: &Request, cwd: Option<PathBuf>, integrate: bool) -> Spawn
         env.extend(ours.iter().cloned());
         (env, remove)
     };
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut spec = Spawn {
         login: program.is_none(),
         program,

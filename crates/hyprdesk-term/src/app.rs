@@ -743,7 +743,8 @@ impl App {
         self.windows.get(&w)?.tab()?.focused_term()
     }
 
-    /// Ferme un terminal sans rien demander.
+    /// Ferme un terminal sans rien demander (commande à distance).
+    #[cfg(unix)]
     pub fn close_term(&mut self, id: TermId) -> Task<Message> {
         match self.locate(id) {
             Some((w, tab, pane)) => self.remove_pane(w, tab, pane),
