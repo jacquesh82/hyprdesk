@@ -52,6 +52,7 @@ pub fn description(f: Family) -> &'static str {
         Family::Updates => "Mettre à jour le système",
         Family::Greeter => "Configurer l'écran de connexion",
         Family::Remote => "Régler la prise en main à distance",
+        Family::Cgroup => "Donner ses groupes de processus à la session",
     }
 }
 
@@ -85,10 +86,15 @@ pub fn message(f: Family) -> &'static str {
         Family::Remote => {
             "Le mot de passe d'un administrateur est demandé pour régler la prise en main du bureau à distance (RustDesk)."
         }
+        Family::Cgroup => {
+            "Le mot de passe d'un administrateur est demandé pour donner à cette session la gestion de ses propres groupes de processus."
+        }
     }
 }
 
-/// Autorisation gardée quelques minutes (gestes répétés à la suite) ou
+/// Sans mot de passe pour la session active : le geste ne porte que sur le
+/// cgroup de l'appelant, vérifié par le helper, et c'est ce que systemd fait
+/// de lui-même à chaque connexion. Autorisation gardée quelques minutes (gestes répétés à la suite) ou
 /// redemandée à chaque fois (comptes et règles polkit).
 fn active(f: Family) -> &'static str {
     match f {
@@ -96,6 +102,7 @@ fn active(f: Family) -> &'static str {
             "auth_admin_keep"
         }
         Family::Group | Family::UpdatesRule | Family::Greeter | Family::Remote => "auth_admin",
+        Family::Cgroup => "yes",
     }
 }
 
@@ -184,6 +191,9 @@ mod tests {
             x.matches("<action ").count(),
             x.matches("</action>").count()
         );
+        // Un seul geste sans mot de passe, et jamais hors de la session active.
+        assert_eq!(x.matches("<allow_active>yes<").count(), 1);
+        assert!(!x.contains("<allow_any>yes<") && !x.contains("<allow_inactive>yes<"));
         let l = xml("/usr/local/bin/hyprdesk-helper");
         assert!(l.contains("io.github.jacquesh82.hyprdesk.helper-local.printer"));
         assert_eq!(

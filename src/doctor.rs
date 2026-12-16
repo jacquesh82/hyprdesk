@@ -193,7 +193,7 @@ pub const DEPS: &[Dep] = &[
         name: "pkexec",
         probe: Probe::Program(&["pkexec"]),
         package: "polkit",
-        feature: "Mises à jour et assistant d'installation : autorisation administrateur (pkexec)",
+        feature: "Mises à jour, assistant d'installation, groupes de HyprPerf sans systemd : autorisation (pkexec)",
         essential: false,
     },
     Dep {

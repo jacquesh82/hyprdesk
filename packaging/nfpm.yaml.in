@@ -254,6 +254,8 @@ archlinux:
 # Le binaire ne lie que glibc, libgcc et PAM (objdump -p : NEEDED).
 # Pas de systemd dans depends (MLG-627) : le même paquet sert avec un autre
 # système d'init (Artix, Devuan…), où elogind rend les services de logind.
+# deb : « default-logind | logind », que libpam-systemd et libpam-elogind
+# fournissent tous deux ; nommer elogind chasserait systemd d'un poste qui l'a.
 # recommends et suggests (deb, rpm), depends et suggests (archlinux) suivent
 # packaging/dependances.tsv, la source unique (MLG-442 ; tests de
 # src/doctor.rs) : une dépendance s'y ajoute d'abord.
@@ -283,6 +285,7 @@ overrides:
       - bluez
       - power-profiles-daemon
       - brightnessctl
+      - "default-logind | logind"
     suggests:
       - greetd
       - cage
@@ -473,7 +476,8 @@ overrides:
       - "brightnessctl: assombrir l'écran à l'inactivité"
       - "power-profiles-daemon: profils d'énergie"
       - "python-gobject: profils d'énergie (powerprofilesctl)"
-      - "polkit: authentification administrateur, mises à jour, assistant d'installation (pkexec)"
+      - "polkit: authentification administrateur, mises à jour, assistant d'installation, groupes de HyprPerf sans systemd (pkexec, pkcheck)"
+      - "elogind: session, veille et groupes de HyprPerf sans systemd (Artix)"
       - "glib2: corbeille du bureau (gio) ; accessibilité, confidentialité et temps d'écran passés aux applications (gsettings)"
       - "gsettings-desktop-schemas: schémas des réglages du bureau (contraste, mouvement, taille du texte, verrous caméra et micro, fichiers récents)"
       - "orca: lecteur d'écran (Réglages → Accessibilité)"

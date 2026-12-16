@@ -243,8 +243,7 @@ fn detail(app: &App) -> Element<'_, Message> {
         .push(
             row![
                 if e.transitoire {
-                    // Scope d'un programme : systemd range ses réglages sous
-                    // /run, et elle disparaît avec lui.
+                    // Scope d'un programme : elle disparaît avec lui.
                     Element::from(
                         text(t(
                             "Le temps de ce programme : une scope ne passe pas le redémarrage",
@@ -277,12 +276,9 @@ fn detail(app: &App) -> Element<'_, Message> {
         col = col.push(
             column![
                 text(t("Lancer dedans :")).size(12).color(d.discret),
-                text(format!(
-                    "systemd-run --user --scope --slice={} -- <commande>",
-                    n.unite()
-                ))
-                .size(12)
-                .font(iced::Font::MONOSPACE),
+                text(format!("hyprperf run {} -- <commande>", n.unite()))
+                    .size(12)
+                    .font(iced::Font::MONOSPACE),
             ]
             .spacing(4),
         );

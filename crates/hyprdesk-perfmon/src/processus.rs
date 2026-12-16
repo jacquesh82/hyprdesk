@@ -44,7 +44,8 @@ pub struct Proc {
 
 impl Proc {
     /// Unité systemd du cgroup (dernier élément du chemin) : `app-firefox-1234.scope`.
-    /// Vide sans systemd : un chemin d'elogind (`2`) ne nomme aucune unité.
+    /// Vide tant que les groupes ne sont pas activés sans systemd : un chemin
+    /// d'elogind (`2`) ne nomme aucune unité.
     pub fn unit(&self) -> &str {
         if !self.cgroup.contains('.') {
             return "";

@@ -8,6 +8,8 @@ mod procs;
 mod regles;
 pub mod style;
 
+use hyprdesk_perfmon::cgroup::{self, Moteur};
+use hyprdesk_perfmon::natif::{self, Manque};
 use hyprdesk_perfmon::psi::Sante;
 use iced::widget::{
     Space, button, center, column, container, mouse_area, opaque, row, stack, text,
@@ -17,10 +19,53 @@ use iced::{Alignment, Color, Element, Fill, Length, mouse};
 use crate::app::{App, Message, Onglet};
 use crate::langue::t;
 
-/// Onglets sans objet quand la session n'a pas de groupes.
+/// Onglets sans objet tant que la session n'a pas de groupes.
 fn sans_groupes(o: Onglet) -> bool {
-    matches!(o, Onglet::Groupes | Onglet::Regles)
-        && !hyprdesk_perfmon::cgroup::groupes_disponibles()
+    matches!(o, Onglet::Groupes | Onglet::Regles) && !cgroup::groupes_disponibles()
+}
+
+/// Pourquoi les groupes manquent, et le bouton qui les active s'il suffit.
+fn activation(app: &App) -> Element<'_, Message> {
+    let d = &app.design;
+    let manque = match cgroup::moteur() {
+        Moteur::Natif => natif::manque(),
+        Moteur::Systemd => None,
+    };
+    let raison = match manque {
+        Some(Manque::Activation) => {
+            "Toute la session vit dans un seul groupe, qui appartient à root. Une fois activés, vos applications ont chacune le leur : il se plafonne, se gèle ou s'arrête d'un bloc."
+        }
+        Some(Manque::CgroupV2) => {
+            "Le noyau doit monter les cgroups v2 sur /sys/fs/cgroup. Avec OpenRC : rc_cgroup_mode=\"unified\" dans /etc/rc.conf, puis redémarrer."
+        }
+        Some(Manque::Session) => {
+            "HyprPerf ne tourne dans aucune session d'elogind : installer et démarrer elogind, puis rouvrir la session."
+        }
+        Some(Manque::Helper) => {
+            "hyprdesk-helper manque : c'est lui qui donne à la session ses propres groupes. Il vient avec le paquet hyprdesk."
+        }
+        None => "Le gestionnaire systemd de la session (user@.service) ne répond pas.",
+    };
+    let bouton = (manque == Some(Manque::Activation)).then(|| {
+        button(text(t("Activer les groupes")).size(13))
+            .padding([6, 14])
+            .style(iced::widget::button::primary)
+            .on_press(Message::ActiverGroupes)
+    });
+    center(
+        column![
+            text(t("Groupes et règles inactifs")).size(18),
+            text(t(raison))
+                .size(13)
+                .color(d.discret)
+                .align_x(Alignment::Center)
+                .width(Length::Fixed(520.0)),
+            bouton,
+        ]
+        .spacing(12)
+        .align_x(Alignment::Center),
+    )
+    .into()
 }
 
 pub fn vue(app: &App) -> Element<'_, Message> {
@@ -76,21 +121,7 @@ pub fn vue(app: &App) -> Element<'_, Message> {
         .spacing(10)
         .align_y(Alignment::Center);
     let corps = match app.onglet {
-        o if sans_groupes(o) => center(
-            column![
-                text(t("Groupes et règles indisponibles ici")).size(18),
-                text(t(
-                    "C'est systemd qui range chaque application dans son groupe et sait le plafonner, le geler ou l'arrêter. Ce système n'en a pas : toute la session vit dans un seul groupe. Performances et Processus marchent en entier."
-                ))
-                .size(13)
-                .color(d.discret)
-                .align_x(Alignment::Center)
-                .width(Length::Fixed(520.0)),
-            ]
-            .spacing(10)
-            .align_x(Alignment::Center),
-        )
-        .into(),
+        o if sans_groupes(o) => activation(app),
         Onglet::Performances => perf::vue(app),
         Onglet::Processus => procs::vue(app),
         Onglet::Groupes => groupes::vue(app),

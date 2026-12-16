@@ -50,6 +50,8 @@ pub enum Step {
     /// Mot de passe permanent de RustDesk, lu sur l'entrée du helper (jamais
     /// dans la ligne de commande du helper ni dans `--dry-run`).
     RemotePassword,
+    /// Le cgroup de la session donné à l'appelant (module [`crate::cgroup`]).
+    CgroupDelegate,
     /// Ce que le système hôte ne permet pas, et pourquoi : toujours refusé.
     Refuse(&'static str),
 }
@@ -70,6 +72,9 @@ const SANS_SERVICES: &str = "ce système ne laisse pas hyprdesk piloter ses serv
 /// que hyprdesk écrit lui-même : pour systemd seulement.
 const SANS_DEMARRAGE: &str =
     "hyprdesk ne sait poser ses services au démarrage de la machine qu'avec systemd";
+
+/// Avec systemd, l'arbre des cgroups est à lui.
+const DEJA_DELEGUE: &str = "systemd tient déjà les groupes de cette session : rien à déléguer";
 
 /// Le plan de `v` sur cette machine.
 pub fn plan(v: &Verb) -> Vec<Step> {
@@ -188,6 +193,8 @@ pub fn plan_pour(v: &Verb, hote: &dyn Hote) -> Vec<Step> {
             .collect(),
         Verb::RemoteOff => service(|h, s| h.couper(s), Service::RustDesk),
         Verb::RemotePassword => vec![Step::RemotePassword],
+        Verb::CgroupDelegate if hote.id() == "systemd" => vec![Step::Refuse(DEJA_DELEGUE)],
+        Verb::CgroupDelegate => vec![Step::CgroupDelegate],
         // Les commandes de hyprdesk avant le helper (MLG-31), sans question.
         Verb::UpdatesSystem { manager } => match manager {
             Manager::Pacman => vec![run("pacman", &["-Syu", "--noconfirm"])],
@@ -248,6 +255,9 @@ pub fn describe(s: &Step) -> String {
         ),
         Step::GreeterEnable => "switch to greetd at next boot".to_string(),
         Step::GreeterRestore => "switch back to the previous display manager".to_string(),
+        Step::CgroupDelegate => {
+            "give the caller the cgroup of their own elogind session".to_string()
+        }
         Step::Refuse(_) => "refused: not possible on this system".to_string(),
         Step::RemotePassword => {
             "set the RustDesk permanent password read from standard input".to_string()
@@ -301,6 +311,21 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// Avec systemd, on ne touche pas à son arbre.
+    #[test]
+    fn cgroups_de_la_session() {
+        assert_eq!(
+            plan_pour(&Verb::CgroupDelegate, hote("systemd")),
+            [Step::Refuse(DEJA_DELEGUE)]
+        );
+        for h in ["openrc", "aucun"] {
+            assert_eq!(
+                plan_pour(&Verb::CgroupDelegate, hote(h)),
+                [Step::CgroupDelegate]
+            );
+        }
     }
 
     /// MLG-607 : options du réseau local seul et de l'accord, puis le

@@ -10,6 +10,7 @@ use hyprdesk_perfmon::conseil::{self, Reponse};
 use hyprdesk_perfmon::coupables::{self, Groupe};
 use hyprdesk_perfmon::format;
 use hyprdesk_perfmon::historique::Anneau;
+use hyprdesk_perfmon::natif;
 use hyprdesk_perfmon::processus::{self, Proc, Signal};
 use hyprdesk_perfmon::psi::Ressource;
 use hyprdesk_perfmon::regles::Config;
@@ -335,9 +336,11 @@ pub enum Message {
     /// plus attendue, puis sur celle choisie ; `None` le ferme.
     OuvrirCoupables,
     Coupables(Option<Ressource>),
+    /// Donner ses groupes à la session, sans systemd.
+    ActiverGroupes,
     /// Pointeur sur le panneau : le classement se fige.
     SurvolCoupables(bool),
-    /// Terminer une application : son unité par systemd si elle est à la
+    /// Terminer une application : son groupe d'un bloc s'il est à la
     /// personne, sinon SIGTERM à ses processus.
     TerminerGroupe {
         unite: String,
@@ -699,6 +702,7 @@ impl App {
                 }
             }
             Message::Geler(u, g) => return geste(move || cgroup::geler(&u, g)),
+            Message::ActiverGroupes => return geste(|| natif::activer(true)),
             Message::Arreter(u) => return geste(move || cgroup::arreter(&u)),
             Message::NomGroupe(n) => self.nom_groupe = n,
             Message::Prereglage(p) => self.prereglage = p,
@@ -1009,7 +1013,7 @@ fn changements(e: &Edition, n: &Noeud) -> Result<Vec<Propriete>, String> {
     Ok(out)
 }
 
-/// Un geste systemd hors du fil de l'interface.
+/// Un geste sur un groupe, hors du fil de l'interface.
 fn geste(f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Task<Message> {
     Task::perform(
         async move {

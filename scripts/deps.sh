@@ -720,6 +720,16 @@ hyprdesk_preflight() {
         _pf_ko "$(hyprdesk_t "session utilisateur absente (XDG_RUNTIME_DIR)" "no user session (XDG_RUNTIME_DIR)")" \
             "$(hyprdesk_t "lancer depuis une session ouverte (pas su ni sudo -i)" "run from a logged-in session (not su or sudo -i)")"
     fi
+    # Sans systemd : ce que demandent les groupes de HyprPerf. Jamais bloquant.
+    if [ ! -d /run/systemd/system ]; then
+        if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
+            hd_warn "$(hyprdesk_t "cgroups v2 absents de /sys/fs/cgroup : groupes de HyprPerf inactifs (OpenRC : rc_cgroup_mode=\"unified\" dans /etc/rc.conf)" "cgroups v2 not found on /sys/fs/cgroup: HyprPerf groups inactive (OpenRC: rc_cgroup_mode=\"unified\" in /etc/rc.conf)")"
+        elif [ ! -d /run/systemd/sessions ]; then
+            hd_warn "$(hyprdesk_t "elogind ne tourne pas : ni veille ni groupes de HyprPerf" "elogind is not running: no sleep and no HyprPerf groups")"
+        else
+            hd_ok "$(hyprdesk_t "sans systemd : elogind et cgroups v2 présents" "without systemd: elogind and cgroups v2 found")"
+        fi
+    fi
     v="$(hyprdesk_hyprland_installed || true)"
     if [ -z "$v" ]; then
         _pf_ko "$(hyprdesk_t "Hyprland absent" "Hyprland not installed")" \

@@ -516,8 +516,8 @@ hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
 # le helper et sa politique sont dans le paquet, pas d'étape.
 if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
     plan_step helper \
-        "Gestes root (imprimantes, groupes, ménage, langues, GPU, mises à jour, écran de connexion) : un binaire vérifié, une autorisation polkit par geste." \
-        "Root actions (printers, groups, cleanup, languages, GPU, updates, login screen): one checked binary, one polkit authorization per action."
+        "Gestes root (imprimantes, groupes, ménage, langues, GPU, mises à jour, écran de connexion, groupes de HyprPerf sans systemd) : un binaire vérifié, une autorisation polkit par geste." \
+        "Root actions (printers, groups, cleanup, languages, GPU, updates, login screen, HyprPerf groups without systemd): one checked binary, one polkit authorization per action."
     HELPER_BUILD="${CARGO_TARGET_DIR:-target}/release/hyprdesk-helper"
     HELPER_DST=/usr/local/bin/hyprdesk-helper
     HELPER_POLICY=/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper-local.policy
@@ -535,6 +535,9 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
         else
             hd_warn "$(t "helper root non posé : les gestes d'administration gardent leur ancien chemin (pkexec direct)" \
                          "root helper not installed: administrator actions keep their former path (direct pkexec)")"
+            [[ -d /run/systemd/system ]] \
+                || hd_note "$(t "sans lui et sans systemd, les groupes de HyprPerf (plafonds, gel, règles) restent inactifs ; un administrateur peut le poser une fois pour tous les comptes" \
+                                "without it and without systemd, HyprPerf groups (caps, freeze, rules) stay inactive; an administrator can install it once for every account")"
         fi
         rm -f "$HELPER_POLICY_NEW"
     fi

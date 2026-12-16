@@ -62,7 +62,7 @@ pub struct Groupe {
     pub attente: [Option<Psi>; 3],
     /// Contient un processus protégé (voir [`protege`]).
     pub protege: bool,
-    /// Unité du gestionnaire de la personne : systemd l'arrête.
+    /// Se règle et s'arrête d'un bloc (voir [`cgroup::reglable`]).
     pub reglable: bool,
     /// Application lancée (`app-*.scope`, `app-*.service`), toute à la
     /// personne, sans processus protégé : se termine d'un geste.
@@ -82,7 +82,7 @@ impl Groupe {
 
     /// Tient la session (`session-N.scope`, où Hyprland lance tout).
     pub fn session(&self) -> bool {
-        self.unite().starts_with("session-")
+        cgroup::de_session(self.unite())
     }
 
     pub fn poids(&self, r: Ressource) -> f64 {
@@ -163,7 +163,6 @@ pub fn groupes_sous(
         );
     }
     tous.retain(|g| garder.contains(&g.chemin));
-    let prefixe = format!("{gestionnaire}/");
     for g in &mut tous {
         let dir = montage.join(&g.chemin);
         let nombre = |f: &str| {
@@ -180,7 +179,7 @@ pub fn groupes_sous(
             g.swap = s;
         }
         g.attente = Ressource::TOUTES.map(|r| psi::fichier(&dir.join(r.fichier())));
-        g.reglable = g.chemin.starts_with(&prefixe);
+        g.reglable = cgroup::reglable(&g.chemin, gestionnaire);
         let u = g.unite();
         g.terminable = !bloques.contains(g.chemin.as_str())
             && !g.pids.is_empty()
