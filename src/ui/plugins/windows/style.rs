@@ -21,6 +21,8 @@ pub enum Msg {
     Style(Style),
     Bars(bool),
     Edges(bool),
+    /// Barre de titre d'une application (classe) : gardée ou retirée.
+    BarOf(String, bool),
     /// Préréglages rendus au style en vigueur.
     Reset,
 }
@@ -229,6 +231,45 @@ impl App {
         )
     }
 
+    /// Applications ouvertes ou déjà écartées : lesquelles gardent une barre
+    /// de titre. Certaines dessinent la leur, le titre serait alors doublé.
+    fn bars_list(&self) -> Element<'_, UiMsg> {
+        let out = &self.cfg.general.hyprbars_exclude;
+        let mut classes: Vec<&String> = self
+            .clients
+            .iter()
+            .map(|c| &c.class)
+            .filter(|c| !c.is_empty())
+            .chain(out)
+            .collect();
+        classes.sort_by_key(|c| c.to_lowercase());
+        classes.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        let mut list = column![].spacing(6);
+        for class in classes {
+            let on = !out.iter().any(|x| x.eq_ignore_ascii_case(class));
+            let name = crate::ui::force_quit::app_name(class, &self.apps);
+            list = list.push(
+                row![
+                    self.focusable(
+                        self.toggle(on)
+                            .on_toggle(move |v| wrap(Msg::BarOf(class.clone(), v)))
+                    ),
+                    text(name)
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(13.0))
+                        .color(self.ink().fg),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
+        self.field(
+            "Applications avec une barre de titre (à couper pour celles qui dessinent la leur)",
+            "hyprbars_exclude",
+            list,
+        )
+    }
+
     pub(in crate::ui) fn window_style_page(&self) -> Element<'_, UiMsg> {
         let g = &self.cfg.general;
         let ink = self.ink();
@@ -355,6 +396,9 @@ impl App {
                 .into(),
             ));
         }
+        if prefs.bars {
+            col = col.push(self.bars_list());
+        }
         if style != Style::Custom {
             col = col.push(self.field(
                 "Redimensionner par les bords et aimanter les fenêtres",
@@ -380,6 +424,14 @@ impl App {
             Msg::Style(s) => self.settings.full_desktop_style = Some(s),
             Msg::Bars(v) => wp::set_bars(&mut self.settings, &cfg, v),
             Msg::Edges(v) => wp::set_edges(&mut self.settings, &cfg, v),
+            Msg::BarOf(class, on) => {
+                let mut l = cfg.general.hyprbars_exclude.clone();
+                l.retain(|x| !x.eq_ignore_ascii_case(&class));
+                if !on {
+                    l.push(class);
+                }
+                self.settings.hyprbars_exclude = (!l.is_empty()).then_some(l);
+            }
             Msg::Reset => wp::reset(&mut self.settings, &cfg, wp::style(&cfg)),
         }
         self.commit()

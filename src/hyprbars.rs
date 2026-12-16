@@ -1,19 +1,23 @@
 //! Hyprbars (plugin de Hyprland, dépôt hyprwm/hyprland-plugins) : barres de
 //! titre des fenêtres, seulement en plein bureau.
 //!
-//! Option `hyprbars` (coupée par défaut) : en entrant en full-desktop,
+//! Le style du plein bureau (`crate::window_profile`) dit si les fenêtres en
+//! ont et où sont leurs boutons : en entrant en full-desktop,
 //! hyprdesk charge le plugin (`hyprctl plugin load`) ; en sortant, il le
 //! décharge. hyprdesk le compile lui-même pour le Hyprland installé
 //! (`hyprbars_build`) ; à défaut, le plugin est cherché là où `hyprpm` le
 //! construit et dans les dossiers de plugins des distributions. Le chemin
 //! `hyprbars_path`, s'il est réglé, l'emporte.
 //!
-//! Boutons de la barre de titre (`hl.plugin.hyprbars.add_button`, de droite
-//! à gauche) : fermer, agrandir, réduire. Le plugin les oublie quand il est
-//! déchargé et à chaque relecture de la config : hyprdesk les repose après
-//! le chargement et après une relecture.
+//! Boutons de la barre de titre (`hl.plugin.hyprbars.add_button`) : fermer,
+//! agrandir, réduire. Le plugin les oublie quand il est déchargé et à chaque
+//! relecture de la config : hyprdesk les repose après le chargement et après
+//! une relecture. Il ne sait pas en retirer un : changer de style le décharge
+//! et le recharge.
 
 use std::path::{Path, PathBuf};
+
+use crate::window_profile::Style;
 
 /// Emplacements connus de `hyprbars.so`.
 fn candidates() -> Vec<PathBuf> {
@@ -138,50 +142,87 @@ pub fn unload(custom: &str, blur_optimizations: bool) -> Result<(), String> {
     }
 }
 
-/// Lua de la barre et de ses boutons : fermer (le plus à droite), agrandir,
-/// réduire, à la manière des fenêtres de bureau (symboles seuls, fond
-/// transparent), aux couleurs du thème (`fg` texte, `bg` barre). Le clic
-/// donne d'abord le focus à la fenêtre : les commandes visent l'active.
+/// Lua de la barre et de ses boutons, à la manière du style `look`, aux
+/// couleurs du thème (`fg` texte, `bg` barre). Le clic donne d'abord le focus
+/// à la fenêtre : les commandes visent l'active.
+///
+/// - Windows 11 : symboles seuls, à droite — fermer au bord, puis agrandir et
+///   réduire —, titre à gauche, double clic sur la barre pour agrandir ;
+/// - macOS : pastilles à gauche, rouge, jaune et verte (plein écran), leur
+///   symbole au survol, titre centré, double clic pour agrandir ;
+/// - « Mes réglages » : la barre d'avant les profils (symboles à droite, titre
+///   centré, aucun double clic).
 pub fn buttons_lua(
+    look: Style,
     exe: &str,
     fg: crate::config::Rgba,
     bg: crate::config::Rgba,
     [close, maximize]: [&str; 2],
 ) -> String {
     use hyprpanel_core::ipc::lua_escape;
+    const MAXIMIZE: &str =
+        r#"hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })'"#;
+    const FULLSCREEN: &str = r#"hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" })'"#;
+    const CLOSE: &str = "hyprctl dispatch 'hl.dsp.window.close()'";
     let hex = |c: crate::config::Rgba| format!("{:02x}{:02x}{:02x}", c.0, c.1, c.2);
+    let mix = |a: u8, b: u8| ((u16::from(a) + 3 * u16::from(b)) / 4) as u8;
+    let faded = crate::config::Rgba(mix(fg.0, bg.0), mix(fg.1, bg.1), mix(fg.2, bg.2), 255);
     let (fg, bg) = (hex(fg), hex(bg));
     let minimize_cmd = format!("{} window minimize", crate::launch::sh_quote(exe));
-    // Réduire : « ⎽ » (trait bas d'une police de texte) un peu plus grand, ce
-    // qui le pose au bas du carré et de la croix (mesuré sur l'écran : le
-    // plugin centre chaque symbole, taille = 62 % du bouton).
-    let add = [
-        (close, BUTTON, "hyprctl dispatch 'hl.dsp.window.close()'".to_string()),
-        (
-            maximize,
-            BUTTON,
-            r#"hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })'"#
-                .to_string(),
-        ),
-        ("⎽", MINIMIZE, minimize_cmd),
-    ]
-    .iter()
-    .map(|(icon, size, action)| {
+    let button = |dot: &str, ink: &str, size: u32, icon: &str, action: &str| {
         format!(
-            "hl.plugin.hyprbars.add_button({{ bg_color = \"rgba(00000000)\", fg_color = \"rgb({fg})\", size = {size}, icon = \"{icon}\", action = \"{}\" }})",
+            "hl.plugin.hyprbars.add_button({{ bg_color = \"{dot}\", fg_color = \"{ink}\", size = {size}, icon = \"{icon}\", action = \"{}\" }})",
             lua_escape(action)
         )
-    })
-    .collect::<Vec<_>>()
+    };
+    let add = if look == Style::Macos {
+        // De gauche à droite ; symbole sombre sur la pastille.
+        const INK: &str = "rgba(00000099)";
+        [
+            button("rgb(ff5f57)", INK, DOT, "✕", CLOSE),
+            button("rgb(febc2e)", INK, DOT, "−", &minimize_cmd),
+            button("rgb(28c840)", INK, DOT, "+", FULLSCREEN),
+        ]
+    } else {
+        // De droite à gauche. Réduire : « ⎽ » (trait bas d'une police de
+        // texte) un peu plus grand, ce qui le pose au bas du carré et de la
+        // croix (mesuré sur l'écran : le plugin centre chaque symbole,
+        // taille = 62 % du bouton).
+        let ink = format!("rgb({fg})");
+        let symbol = |size, icon, action| button("rgba(00000000)", &ink, size, icon, action);
+        [
+            symbol(BUTTON, close, CLOSE),
+            symbol(BUTTON, maximize, MAXIMIZE),
+            symbol(MINIMIZE, "⎽", &minimize_cmd),
+        ]
+    }
     .join("\n");
+    // Disposition : tout est dit pour chaque style, un changement de style
+    // recharge le plugin mais pas toujours ses options.
+    let place = match look {
+        Style::Windows => {
+            "bar_buttons_alignment = \"right\", bar_text_align = \"left\", icon_on_hover = false, bar_padding = 8, bar_button_padding = 2, inactive_button_color = \"rgba(00000000)\"".to_string()
+        }
+        Style::Macos => format!(
+            "bar_buttons_alignment = \"left\", bar_text_align = \"center\", icon_on_hover = true, bar_padding = 12, bar_button_padding = 8, inactive_button_color = \"rgb({})\"",
+            hex(faded)
+        ),
+        Style::Custom => {
+            "bar_buttons_alignment = \"right\", bar_text_align = \"center\", icon_on_hover = false, bar_padding = 8, bar_button_padding = 2, inactive_button_color = \"rgba(00000000)\"".to_string()
+        }
+    };
+    let double = match look {
+        Style::Custom => String::new(),
+        _ => lua_escape(MAXIMIZE),
+    };
     // Barre assez haute pour des boutons lisibles (symbole : 62 % du bouton).
     // La bordure de la fenêtre fait le tour de la barre et du contenu
     // (`bar_precedence_over_border`) : sinon elle s'arrondissait sous la
     // barre, autour du contenu seul.
     // Réglage refusé (option inconnue d'une autre version) : les boutons
-    // restent posés.
+    // restent posés ; la disposition part donc à part des couleurs.
     let style = format!(
-        "pcall(hl.config, {{ plugin = {{ hyprbars = {{ bar_height = {HEIGHT}, bar_text_size = 11, bar_padding = 8, bar_button_padding = 2, bar_precedence_over_border = true, bar_color = \"rgb({bg})\", [\"col.text\"] = \"rgb({fg})\" }} }} }})"
+        "pcall(hl.config, {{ plugin = {{ hyprbars = {{ bar_height = {HEIGHT}, bar_text_size = 11, bar_precedence_over_border = true, bar_color = \"rgb({bg})\", [\"col.text\"] = \"rgb({fg})\" }} }} }})\npcall(hl.config, {{ plugin = {{ hyprbars = {{ {place}, on_double_click = \"{double}\" }} }} }})"
     );
     // Flou optimisé de Hyprland coupé tant que la barre est là : son flou
     // mis en cache se peint par-dessus la barre de la fenêtre active (barre
@@ -266,19 +307,26 @@ const HEIGHT: u32 = 34;
 const BUTTON: u32 = 32;
 /// Bouton « réduire » : son trait arrive au bas des deux autres.
 const MINIMIZE: u32 = 38;
+/// Pastille de macOS.
+const DOT: u32 = 14;
 
 /// Marque Lua : boutons déjà posés depuis le dernier chargement ou relecture.
 const MARK: &str = "__hyprdesk_bar_buttons";
 
-/// Pose la barre et ses boutons (le plugin chargé), aux couleurs du thème.
-pub fn add_buttons(fg: crate::config::Rgba, bg: crate::config::Rgba) -> Result<(), String> {
+/// Pose la barre et ses boutons (le plugin chargé), à la manière du style,
+/// aux couleurs du thème.
+pub fn add_buttons(
+    look: Style,
+    fg: crate::config::Rgba,
+    bg: crate::config::Rgba,
+) -> Result<(), String> {
     if !loaded() {
         return Ok(());
     }
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "hyprdesk".into());
-    let r = hyprpanel_core::ipc::eval(&buttons_lua(&exe, fg, bg, glyphs()))
+    let r = hyprpanel_core::ipc::eval(&buttons_lua(look, &exe, fg, bg, glyphs()))
         .map_err(|e| e.to_string())?;
     if r.trim() == "ok" {
         Ok(())
@@ -295,7 +343,7 @@ mod tests {
     fn boutons_de_la_barre() {
         let fg = crate::config::Rgba(0xf6, 0xf7, 0xff, 255);
         let bg = crate::config::Rgba(0x22, 0x21, 0x2c, 255);
-        let lua = buttons_lua("/opt/hyprdesk", fg, bg, ["✕", "☐"]);
+        let lua = buttons_lua(Style::Windows, "/opt/hyprdesk", fg, bg, ["✕", "☐"]);
         let lines: Vec<&str> = lua.lines().filter(|l| l.contains("add_button")).collect();
         assert_eq!(lines.len(), 3);
         // Le flou optimisé, qui se peignait sur la barre, est coupé.
@@ -326,6 +374,33 @@ mod tests {
             lua.trim_end()
                 .ends_with("__hyprdesk_bar_buttons = true\nend")
         );
+    }
+
+    #[test]
+    fn une_barre_par_style() {
+        let fg = crate::config::Rgba(0xf6, 0xf7, 0xff, 255);
+        let bg = crate::config::Rgba(0x22, 0x21, 0x2c, 255);
+        let lua = |s| buttons_lua(s, "/opt/hyprdesk", fg, bg, ["✕", "☐"]);
+        let mac = lua(Style::Macos);
+        let lines: Vec<&str> = mac.lines().filter(|l| l.contains("add_button(")).collect();
+        // À gauche, de gauche à droite : rouge ferme, jaune réduit, vert met
+        // en plein écran.
+        assert!(mac.contains(r#"bar_buttons_alignment = "left""#));
+        assert!(mac.contains("icon_on_hover = true"));
+        assert!(lines[0].contains("ff5f57") && lines[0].contains("window.close()"));
+        assert!(lines[1].contains("febc2e") && lines[1].contains("window minimize"));
+        assert!(lines[2].contains("28c840") && lines[2].contains(r#"mode = \"fullscreen\""#));
+        let win = lua(Style::Windows);
+        assert!(win.contains(r#"bar_text_align = "left""#));
+        assert!(win.contains(r#"bar_buttons_alignment = "right""#));
+        for l in [&mac, &win] {
+            let d = l.lines().find(|l| l.contains("on_double_click")).unwrap();
+            assert!(d.contains(r#"mode = \"maximized\""#), "{d}");
+        }
+        // « Mes réglages » : la barre d'avant, sans double clic.
+        let mine = lua(Style::Custom);
+        assert!(mine.contains(r#"on_double_click = """#));
+        assert!(mine.contains(r#"bar_text_align = "center""#));
     }
 
     #[test]

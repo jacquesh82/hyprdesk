@@ -385,6 +385,18 @@ pub static KEYS: &[Key] = keys![
         |c| on_off(crate::window_profile::prefs(c).bars),
         |s, v, c| { crate::window_profile::set_bars(s, c, parse_bool(v)?); Ok(()) },
         |s| crate::window_profile::unset_bars(s);
+    "hyprbars_exclude", "desktop", "liste de classes (ou « none ») — applications sans barre de titre en plein bureau : celles qui dessinent la leur",
+        |c| c.general.hyprbars_exclude.join(", "),
+        |s, v, _c| {
+            let l: Vec<String> = v
+                .split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty() && x != "none")
+                .collect();
+            s.hyprbars_exclude = (!l.is_empty()).then_some(l);
+            Ok(())
+        },
+        |s| s.hyprbars_exclude = None;
     "float_launched", "desktop", "on | off — fenêtres ouvertes depuis le bureau : flottantes",
         |c| on_off(c.general.float_launched),
         |s, v, c| { s.float_launched = Some(parse_bool(v)?); Ok(()) },

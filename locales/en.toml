@@ -7482,3 +7482,5 @@
 "Redimensionner par les bords et aimanter les fenêtres" = "Resize from the edges and snap windows together"
 "Posé en entrant en plein bureau, rendu en sortant. Le focus et les bords sont des options globales de Hyprland : tant qu'un écran est en plein bureau, ils valent aussi pour un écran voisin en mosaïque." = "Applied when entering full desktop, given back when leaving. Focus and edges are global Hyprland options: while one screen is in full desktop, they also apply to a tiled screen next to it."
 "Style en vigueur : {s} (Réglages → Fenêtres → Style). Ce que vous changez ici vaut pour ce style." = "Style in use: {s} (Settings → Windows → Style). What you change here applies to that style."
+"liste de classes (ou « none ») — applications sans barre de titre en plein bureau : celles qui dessinent la leur" = "list of classes (or “none”) — applications without a title bar in full desktop: those that draw their own"
+"Applications avec une barre de titre (à couper pour celles qui dessinent la leur)" = "Applications with a title bar (turn off for those that draw their own)"

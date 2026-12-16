@@ -612,6 +612,8 @@ pub struct App {
     last_click: Option<(Id, usize, Instant)>,
     /// Hyprbars chargé par hyprdesk (plein bureau, option `hyprbars`).
     hyprbars_on: bool,
+    /// Style de ses boutons ; inconnu s'il était déjà chargé au démarrage.
+    hyprbars_look: Option<crate::window_profile::Style>,
     /// Focus et bords posés dans Hyprland en plein bureau (`desktop_focus`) :
     /// vide quand ses valeurs sont en place.
     focus_applied: crate::desktop_focus::Values,
@@ -1269,6 +1271,7 @@ impl App {
             last_click: None,
             // État réel : une instance précédente a pu le laisser chargé.
             hyprbars_on: !preview && crate::hyprbars::loaded(),
+            hyprbars_look: None,
             focus_applied: Vec::new(),
             hovered: None,
             cursor: HashMap::new(),
@@ -2042,10 +2045,15 @@ impl App {
                 .applied
                 .values()
                 .any(|(m, _)| *m == DesktopMode::FullDesktop);
-        if want == self.hyprbars_on {
+        // Autre style : le plugin ne sait pas retirer ses boutons, il est
+        // déchargé puis rechargé.
+        let look = crate::window_profile::style(&self.cfg);
+        let reload = want && self.hyprbars_on && self.hyprbars_look != Some(look);
+        if want == self.hyprbars_on && !reload {
             return self.sync_bar_tags();
         }
         self.hyprbars_on = want;
+        self.hyprbars_look = want.then_some(look);
         let custom = self.cfg.general.hyprbars_path.clone();
         let (fg, bg) = (self.cfg.general.theme.fg, self.cfg.general.theme.bg);
         // Flou optimisé réglé (Hyprland : activé par défaut), rendu au
@@ -2074,8 +2082,12 @@ impl App {
             async move {
                 tokio::task::spawn_blocking(move || {
                     if want {
-                        crate::hyprbars::load(&crate::hyprbars::find_or_build(&custom)?)?;
-                        let r = crate::hyprbars::add_buttons(fg, bg);
+                        let path = crate::hyprbars::find_or_build(&custom)?;
+                        if reload {
+                            crate::hyprbars::unload(&custom, blur_optimizations)?;
+                        }
+                        crate::hyprbars::load(&path)?;
+                        let r = crate::hyprbars::add_buttons(look, fg, bg);
                         crate::hyprbars::set_tags(&tag, &[], true);
                         r
                     } else {
@@ -2096,7 +2108,8 @@ impl App {
     }
 
     /// Fenêtres qui ne doivent pas avoir de barre Hyprbars : celles dont le
-    /// workspace n'est affiché par aucun écran en plein bureau.
+    /// workspace n'est affiché par aucun écran en plein bureau, et les
+    /// applications écartées (`hyprbars_exclude`).
     fn nobar_wanted(&self) -> HashSet<String> {
         let full: Vec<&String> = self
             .applied
@@ -2106,7 +2119,15 @@ impl App {
             .collect();
         self.clients
             .iter()
-            .filter(|c| !full.contains(&&c.workspace))
+            .filter(|c| {
+                !full.contains(&&c.workspace)
+                    || self
+                        .cfg
+                        .general
+                        .hyprbars_exclude
+                        .iter()
+                        .any(|x| x.eq_ignore_ascii_case(&c.class))
+            })
             .map(|c| c.address.clone())
             .collect()
     }
@@ -5444,7 +5465,9 @@ impl App {
                 crate::desktop_focus::forget();
                 self.focus_applied.clear();
                 let idle = self.cfg.general.idle.clone();
-                let bars = self.hyprbars_on;
+                let bars = self
+                    .hyprbars_on
+                    .then(|| crate::window_profile::style(&self.cfg));
                 let (fg, bg) = (self.cfg.general.theme.fg, self.cfg.general.theme.bg);
                 let tagged: Vec<String> = self.nobar.iter().cloned().collect();
                 let mut t = vec![
@@ -5453,9 +5476,9 @@ impl App {
                         async move {
                             // La règle « sans barre » revient avec les boutons :
                             // étiquettes reposées pour la réévaluation.
-                            if bars
+                            if let Some(look) = bars
                                 && let Ok(Err(e)) = tokio::task::spawn_blocking(move || {
-                                    let r = crate::hyprbars::add_buttons(fg, bg);
+                                    let r = crate::hyprbars::add_buttons(look, fg, bg);
                                     crate::hyprbars::set_tags(&tagged, &[], true);
                                     r
                                 })

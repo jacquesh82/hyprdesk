@@ -756,6 +756,7 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
             "desktop_styles",
             "focus",
             "hyprbars",
+            "hyprbars_exclude",
             "hyprbars_path",
             "mode",
             "fade_ms",
@@ -966,6 +967,9 @@ fn hd_config(b: &mut Builder, t: &Table) -> mlua::Result<()> {
     }
     if let Some(v) = opt_bool(t, "hyprbars", CTX)? {
         g.hyprbars = v;
+    }
+    if let Some(v) = opt_strings(t, "hyprbars_exclude", CTX)? {
+        g.hyprbars_exclude = v.into_iter().filter(|s| !s.is_empty()).collect();
     }
     if let Some(v) = opt_string(t, "hyprbars_path", CTX)? {
         g.hyprbars_path = v;

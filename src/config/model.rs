@@ -1960,6 +1960,8 @@ pub struct General {
     /// Focus en plein bureau, style « Mes réglages » ; en vigueur :
     /// `window_profile::prefs`.
     pub desktop_focus: DesktopFocus,
+    /// Classes d'applications sans barre de titre (elles dessinent la leur).
+    pub hyprbars_exclude: Vec<String>,
     /// Barres de titre Hyprbars (plugin de Hyprland) en plein bureau seulement,
     /// style « Mes réglages » ; en vigueur : `window_profile::prefs`.
     pub hyprbars: bool,
@@ -2148,6 +2150,7 @@ impl Default for General {
             index_exclude: Vec::new(),
             index_exclude_regex: Vec::new(),
             index_exclude_ext: Vec::new(),
+            hyprbars_exclude: Vec::new(),
             index_exclude_cat: Vec::new(),
             index_max_size: 0,
             index_interval: crate::fileindex::DEFAULT_INTERVAL_SECS,

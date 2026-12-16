@@ -264,6 +264,7 @@ pub struct Settings {
     pub index_exclude: Option<Vec<String>>,
     pub index_exclude_regex: Option<Vec<String>>,
     pub index_exclude_ext: Option<Vec<String>>,
+    pub hyprbars_exclude: Option<Vec<String>>,
     pub index_exclude_cat: Option<Vec<String>>,
     pub index_max_size: Option<u64>,
     pub index_interval: Option<u64>,
@@ -591,6 +592,7 @@ impl Settings {
             full_desktop_style: has("full_desktop_style").then_some(g.full_desktop_style),
             desktop_styles: has("desktop_styles").then_some(g.desktop_styles),
             hyprbars: has("hyprbars").then_some(g.hyprbars),
+            hyprbars_exclude: has("hyprbars_exclude").then(|| g.hyprbars_exclude.clone()),
             hyprbars_path: has("hyprbars_path").then(|| g.hyprbars_path.clone()),
             show_on: has("show_on").then_some(g.show_on),
             mode: has("mode").then_some(g.mode),
@@ -972,6 +974,9 @@ impl Settings {
             g.desktop_styles = self.desktop_styles.unwrap_or_default();
         }
         set!(hyprbars, "hyprbars", g.hyprbars);
+        if free("hyprbars_exclude") {
+            g.hyprbars_exclude = self.hyprbars_exclude.clone().unwrap_or_default();
+        }
         if free("hyprbars_path")
             && let Some(v) = &self.hyprbars_path
         {
@@ -1547,6 +1552,10 @@ impl Settings {
         }
         if let Some(f) = &self.focus {
             cfg.push(format!("focus = {}", crate::window_profile::focus_lua(f)));
+        }
+        if let Some(l) = self.hyprbars_exclude.as_ref().filter(|l| !l.is_empty()) {
+            let l: Vec<String> = l.iter().map(|s| q(s)).collect();
+            cfg.push(format!("hyprbars_exclude = {{ {} }}", l.join(", ")));
         }
         if let Some(v) = self.window_profile {
             cfg.push(format!("window_profile = {}", q(v.as_str())));
@@ -2674,6 +2683,7 @@ mod tests {
             key_settings: Some(String::new()),
             suspend_binds: Some(false),
             float_launched: Some(false),
+            hyprbars_exclude: Some(vec!["org.gnome.Nautilus".into()]),
             window_profile: Some(crate::window_profile::Profile::Macos),
             full_desktop_style: Some(crate::window_profile::Style::Custom),
             desktop_styles: Some({
