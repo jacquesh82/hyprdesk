@@ -82,8 +82,8 @@ of them depends on iced or Lua.
   fails if a command of an init system is run from anywhere else. The GPU
   driver kept for boot is a service of the machine, `hyprdesk-gpu`: a systemd
   unit, or `/etc/init.d/hyprdesk-gpu` on OpenRC, started before the login
-  screen. Without systemd, the hyprdesk login screen is greyed out. Setting the
-  time zone needs `timedate1` (`openrc-settingsd` on OpenRC). `hyprdesk doctor`
+  screen. The hyprdesk login screen works with both.
+  Setting the time zone needs `timedate1` (`openrc-settingsd` on OpenRC). `hyprdesk doctor`
   shows all this under “Host system”; without a session bus, start Hyprland
   with `dbus-run-session start-hyprland`.
 - **HyprPerf's groups have two engines.** The kernel wants a single writer per
@@ -415,7 +415,7 @@ without greetd. It offers suspend, restart and shut down.
 It shows the login manager in use and the pieces greetd needs, then does
 each system step through `pkexec hyprdesk greeter setup <action>`:
 
-- `packages` installs greetd and cage;
+- `packages` installs greetd, and cage when Hyprland is missing;
 - `install` makes greetd start a hyprdesk **installed as root**:
   `/usr/bin/hyprdesk` from the package, else `/usr/local/bin/hyprdesk` put
   there by `scripts/install.sh --from-source`, never the binary in
@@ -438,6 +438,15 @@ each system step through `pkexec hyprdesk greeter setup <action>`:
   piece is missing;
 - `restore` goes back to the previous manager. From a console:
   `sudo hyprdesk greeter setup restore`.
+
+On OpenRC, the same steps use the runlevel `default`. hyprdesk writes
+`/etc/init.d/greetd` when the distribution did not: on Artix, `greetd-openrc`
+and `sddm-openrc` exclude each other, so installing the first would remove the
+way back. greetd gets terminal 7, or the next one without a `getty`. A machine
+that had no login manager goes back to its console login. When the login does
+not open a session bus, the greeter starts the session with
+`dbus-run-session`. On Gentoo, hyprdesk sets `DISPLAYMANAGER` in
+`/etc/conf.d/display-manager` (covered by tests, not tried on a real machine).
 
 ## Keyring: myMFA
 

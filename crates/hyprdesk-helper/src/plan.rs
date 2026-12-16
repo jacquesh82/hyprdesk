@@ -72,7 +72,7 @@ const SANS_SERVICES: &str = "ce système ne laisse pas hyprdesk piloter ses serv
 /// écrit lui-même.
 const SANS_DEMARRAGE: &str =
     "hyprdesk ne sait poser ses services au démarrage de la machine qu'avec systemd ou OpenRC";
-const SANS_ECRAN: &str = "hyprdesk ne sait poser son écran de connexion qu'avec systemd";
+const SANS_ECRAN: &str = "hyprdesk ne sait poser son écran de connexion qu'avec systemd ou OpenRC";
 
 /// Avec systemd, l'arbre des cgroups est à lui.
 const DEJA_DELEGUE: &str = "systemd tient déjà les groupes de cette session : rien à déléguer";
@@ -403,15 +403,15 @@ mod tests {
             address: "0000:01:00.0".into(),
             persist,
         };
-        for h in ["openrc", "aucun"] {
+        for h in ["systemd", "openrc"] {
             assert_eq!(
                 plan_pour(&Verb::GreeterEnable, hote(h)),
-                [Step::Refuse(SANS_ECRAN)]
+                [Step::GreeterEnable]
             );
         }
         assert_eq!(
-            plan_pour(&Verb::GreeterEnable, hote("systemd")),
-            [Step::GreeterEnable]
+            plan_pour(&Verb::GreeterEnable, hote("aucun")),
+            [Step::Refuse(SANS_ECRAN)]
         );
         for v in [gpu(Persist::Boot), gpu(Persist::Next)] {
             for h in ["systemd", "openrc"] {

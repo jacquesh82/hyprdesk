@@ -98,6 +98,21 @@ struct UnScriptChacun;
 struct UnScriptPourTous;
 
 const COMMUN: &str = "display-manager";
+/// Mêmes dépendances que le script d'Artix.
+const SERVICE_GREETD: &str = "#!/sbin/openrc-run
+# Écrit par hyprdesk (écran de connexion) : le paquet greetd n'en a pas posé.
+
+description=\"greetd, gestionnaire de connexion\"
+supervisor=supervise-daemon
+command=\"$(command -v greetd)\"
+
+depend() {
+\tneed localmount
+\tafter bootmisc consolefont modules netmount keymaps acpid
+\twant logind
+\tprovide xdm display-manager
+}
+";
 const REGLAGE: &str = "/etc/conf.d/display-manager";
 
 /// La convention que `racine` suit.
@@ -109,8 +124,40 @@ pub(crate) fn connexion_sous(racine: &Path) -> &'static dyn Connexion {
     }
 }
 
+/// Les consoles où se connecter : `agetty.tty1` dans le niveau `default`
+/// (Artix), ou une ligne `getty` d'`/etc/inittab` (Gentoo, Alpine).
+fn consoles(racine: &Path) -> Vec<i64> {
+    let numero = |mot: &str| mot.strip_prefix("tty")?.parse().ok();
+    let scripts = std::fs::read_dir(racine.join("etc/runlevels/default"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| numero(e.file_name().to_str()?.split_once("getty.")?.1));
+    let inittab = std::fs::read_to_string(racine.join("etc/inittab")).unwrap_or_default();
+    let lignes = inittab
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#') && l.contains("getty"))
+        .filter_map(|l| l.split_whitespace().find_map(numero));
+    scripts.chain(lignes).collect()
+}
+
+/// `voulu` si aucune console ne le tient, sinon le premier libre depuis le
+/// tty7, celui des gestionnaires de connexion.
+fn terminal_libre(racine: &Path, voulu: Option<i64>) -> i64 {
+    let prises = consoles(racine);
+    voulu
+        .into_iter()
+        .chain(7..=12)
+        .find(|n| !prises.contains(n))
+        .unwrap_or(7)
+}
+
+fn retirer_si_console(racine: &Path, script: &str) -> Option<Vec<Commande>> {
+    (!consoles(racine).is_empty()).then(|| vec![enlever(script)])
+}
+
 /// Le script se déclare gestionnaire de connexion (`provide display-manager`).
-fn se_declare(texte: &str) -> bool {
+pub(crate) fn se_declare(texte: &str) -> bool {
     texte.lines().any(|l| {
         let mut mots = l.split_whitespace();
         mots.next() == Some("provide") && mots.any(|m| m == COMMUN)
@@ -157,6 +204,26 @@ impl Connexion for UnScriptChacun {
 
     fn rendre(&self, dm: &str) -> Vec<Commande> {
         vec![ajouter(dm), enlever(GREETD)]
+    }
+
+    fn rendre_la_console(&self, racine: &Path) -> Option<Vec<Commande>> {
+        retirer_si_console(racine, GREETD)
+    }
+
+    fn terminal(&self, racine: &Path, voulu: Option<i64>) -> i64 {
+        terminal_libre(racine, voulu)
+    }
+
+    /// Sur Artix, `greetd-openrc` et ses semblables (`sddm-openrc`…)
+    /// s'excluent : l'installer retirerait le service de l'ancien, et avec lui
+    /// le retour en arrière.
+    fn service_de_greetd(&self, racine: &Path) -> Option<Fichier> {
+        let chemin = format!("/etc/init.d/{GREETD}");
+        (!racine.join(chemin.trim_start_matches('/')).exists()).then(|| Fichier {
+            chemin,
+            contenu: SERVICE_GREETD.into(),
+            mode: 0o755,
+        })
     }
 }
 
@@ -231,6 +298,14 @@ impl Connexion for UnScriptPourTous {
 
     fn rendre(&self, dm: &str) -> Vec<Commande> {
         vec![regler(dm)]
+    }
+
+    fn rendre_la_console(&self, racine: &Path) -> Option<Vec<Commande>> {
+        retirer_si_console(racine, COMMUN)
+    }
+
+    fn terminal(&self, racine: &Path, voulu: Option<i64>) -> i64 {
+        terminal_libre(racine, voulu)
     }
 }
 

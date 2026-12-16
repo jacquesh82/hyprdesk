@@ -121,6 +121,7 @@ pub fn dm_label(unit: &str) -> String {
         "lxdm" => "LXDM".into(),
         "ly" => "Ly".into(),
         "greetd" => "greetd".into(),
+        CONSOLE => crate::i18n::tr("la connexion en console").into(),
         other => other.to_string(),
     }
 }
@@ -405,7 +406,7 @@ pub fn cli(action: Option<&str>, arg: Option<&str>) -> Result<(), String> {
     }
     if !hyprdesk_helper::is_root() {
         return Err(crate::i18n::tr(
-            "à lancer en root (pkexec ou sudo) : l'action touche /etc et systemd.",
+            "à lancer en root (pkexec ou sudo) : l'action touche /etc et les services de la machine.",
         )
         .to_string());
     }

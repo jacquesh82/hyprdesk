@@ -33,7 +33,8 @@ impl Hote for Systemd {
         Some(self)
     }
 
-    fn pose_l_ecran_de_connexion(&self) -> bool {
+    /// Celui de `user@.service`.
+    fn ouvre_un_bus(&self) -> bool {
         true
     }
 
@@ -131,6 +132,16 @@ impl Connexion for Systemd {
             Commande::new("systemctl", ["enable", "--force", dm]),
             Commande::new("systemctl", ["disable", &self.nom(GREETD)]),
         ]
+    }
+
+    /// Rien ne dit ici qu'une console attend : refusé, comme avant.
+    fn rendre_la_console(&self, _racine: &Path) -> Option<Vec<Commande>> {
+        None
+    }
+
+    /// `greetd.service` écarte lui-même la console du tty1.
+    fn terminal(&self, _racine: &Path, voulu: Option<i64>) -> i64 {
+        voulu.unwrap_or(1)
     }
 }
 

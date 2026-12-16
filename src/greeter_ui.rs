@@ -820,10 +820,15 @@ impl Greeter {
                         let _ = std::fs::write(last_path(), body);
                     }
                     let (cmd, env) = match &s {
-                        Some(s) => (
-                            greeter::session_cmd(&greeter::login_shell(self.user.trim()), &s.exec),
-                            greeter::session_env(s),
-                        ),
+                        Some(s) => {
+                            let exec = if hyprdesk_hote::hote_de_la_machine().ouvre_un_bus() {
+                                s.exec.clone()
+                            } else {
+                                greeter::avec_bus(&s.exec)
+                            };
+                            let shell = greeter::login_shell(self.user.trim());
+                            (greeter::session_cmd(&shell, &exec), greeter::session_env(s))
+                        }
                         None => (
                             vec![greeter::login_shell(self.user.trim()), "-l".into()],
                             Vec::new(),

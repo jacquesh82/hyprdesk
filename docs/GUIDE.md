@@ -286,7 +286,7 @@ can tidy it with you.
   checkbox); the written entry is visible and manageable in Settings →
   Autostart.
 - **Login screen** (`GDM`, `SDDM`, `LightDM`): an optional greeter under
-  greetd and cage takes over at the next boot; `sudo hyprdesk greeter setup
+  greetd takes over at the next boot, with systemd or OpenRC; `sudo hyprdesk greeter setup
   restore` switches back to the previous one. Image or **looping video**
   background (played by mpv on the GPU when present, decoded by hyprdesk
   otherwise), a bundled default video, and a login form placeable on nine

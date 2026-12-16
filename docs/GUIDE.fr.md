@@ -298,7 +298,7 @@ et LYRA peut le ranger avec vous.
   démarrage automatique) ; l'entrée posée se voit et se règle dans
   Réglages → Démarrage automatique.
 - **Écran de connexion** (`GDM`, `SDDM`, `LightDM`) : un greeter sous greetd
-  et cage prend la place au prochain démarrage ; `sudo hyprdesk greeter
+  prend la place au prochain démarrage, avec systemd ou OpenRC ; `sudo hyprdesk greeter
   setup restore` revient à l'écran d'avant. Fond image ou **vidéo en boucle**
   (rendue par mpv en GPU quand il est là, décodée par hyprdesk sinon), vidéo
   livrée par défaut, et formulaire placable en neuf points de l'écran.

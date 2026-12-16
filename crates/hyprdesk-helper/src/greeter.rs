@@ -48,6 +48,8 @@ pub const SYSTEM_BIN: &str = "/usr/local/bin/hyprdesk";
 pub const PACKAGED_BIN: &str = "/usr/bin/hyprdesk";
 /// Gestionnaire de connexion d'avant la bascule (`restore` y revient).
 pub const PREVIOUS: &str = "/etc/greetd/hyprdesk-precedent";
+/// Ce que [`PREVIOUS`] garde quand il n'y en avait pas : connexion en console.
+pub const CONSOLE: &str = "console";
 /// Repère de l'en-tête du fichier écrit par hyprdesk.
 pub const HEADER: &str = "# Écrit par hyprdesk (Réglages → Écran de connexion).";
 /// Repère des lignes PAM de hyprdesk : la ligne qui le suit est à lui.
@@ -324,7 +326,8 @@ pub fn hyprland_lua(run: &str, p: &Profile) -> String {
         "hl.config({{\n    input = {{ kb_layout = \"{}\", kb_variant = \"{}\", kb_options = \"{}\" }},\n\
          \x20   general = {{ border_size = 0, gaps_in = 0, gaps_out = 0 }},\n\
          \x20   animations = {{ enabled = false }},\n\
-         \x20   misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, background_color = \"rgb(000000)\" }},\n}})\n\n",
+         \x20   misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, background_color = \"rgb(000000)\" }},\n\
+         \x20   ecosystem = {{ no_update_news = true, no_donation_nag = true }},\n}})\n\n",
         q(&p.layout, xkb_ok(&p.layout)),
         q(&p.variant, xkb_ok(&p.variant)),
         q(&p.options, xkb_ok(&p.options)),
@@ -467,11 +470,15 @@ pub fn keyring_module() -> bool {
 
 /// Compositeur disponible pour l'écran de connexion (Hyprland d'abord).
 pub fn compositor() -> Option<Compositor> {
-    if has_program("start-hyprland") {
+    compositor_in(has_program)
+}
+
+fn compositor_in(has: impl Fn(&str) -> bool) -> Option<Compositor> {
+    if has("start-hyprland") {
         Some(Compositor::Hyprland("start-hyprland"))
-    } else if has_program("Hyprland") {
+    } else if has("Hyprland") {
         Some(Compositor::Hyprland("Hyprland"))
-    } else if has_program("cage") {
+    } else if has("cage") {
         Some(Compositor::Cage)
     } else {
         None
@@ -516,32 +523,24 @@ pub fn root_bin() -> Result<&'static str, String> {
     pick_root_bin(root_owned)
 }
 
-/// Commande d'installation de greetd et cage selon la distribution.
+/// Commande d'installation de greetd selon la distribution, et de cage si
+/// aucun compositeur n'est là pour porter l'écran.
 pub fn packages_argv(has: impl Fn(&str) -> bool) -> Option<Vec<&'static str>> {
-    if has("pacman") {
-        Some(vec![
-            "pacman",
-            "-S",
-            "--needed",
-            "--noconfirm",
-            "greetd",
-            "cage",
-        ])
+    let mut v = if has("pacman") {
+        vec!["pacman", "-S", "--needed", "--noconfirm", "greetd"]
     } else if has("apt-get") {
-        Some(vec!["apt-get", "install", "-y", "greetd", "cage"])
+        vec!["apt-get", "install", "-y", "greetd"]
     } else if has("dnf") {
-        Some(vec!["dnf", "install", "-y", "greetd", "cage"])
+        vec!["dnf", "install", "-y", "greetd"]
     } else if has("zypper") {
-        Some(vec![
-            "zypper",
-            "--non-interactive",
-            "install",
-            "greetd",
-            "cage",
-        ])
+        vec!["zypper", "--non-interactive", "install", "greetd"]
     } else {
-        None
+        return None;
+    };
+    if compositor_in(&has).is_none() {
+        v.push("cage");
     }
+    Some(v)
 }
 
 /// Copie de la copie posée pour le greeter, d'après la source et l'écran
@@ -853,7 +852,8 @@ impl Profile {
     }
 }
 
-/// Commande d'installation de greetd et cage, puis son exécution.
+/// Commande d'installation de greetd et de ce qu'il lui faut, puis son
+/// exécution.
 pub fn packages() -> Result<(), String> {
     let argv = packages_argv(has_program).ok_or_else(|| {
         hyprdesk_i18n::tr("Gestionnaire de paquets inconnu : installez greetd et cage à la main.")
@@ -972,7 +972,7 @@ pub fn install(profile: Option<&str>, images: &Images) -> Result<(), String> {
     if !old.is_empty() && !old.starts_with(HEADER) && !Path::new(&bak).exists() {
         std::fs::write(&bak, &old).map_err(io)?;
     }
-    let vt = parse_config(&old).1.unwrap_or(1);
+    let vt = connexion()?.terminal(Path::new("/"), parse_config(&old).1);
     write_atomic(
         Path::new(CONFIG),
         config_toml(&run, vt, &p, comp).as_bytes(),
@@ -1039,37 +1039,55 @@ pub fn ready() -> bool {
 pub fn enable() -> Result<(), String> {
     if !ready() {
         return Err(hyprdesk_i18n::tr(
-            "Il manque une pièce (greetd, cage, utilisateur greeter, hyprdesk dans /usr, \
-             configuration) : rien n'a été changé.",
+            "Il manque une pièce (greetd, Hyprland ou cage, utilisateur greeter, \
+             hyprdesk dans /usr, configuration) : rien n'a été changé.",
         )
         .to_string());
     }
-    let ancien = display_manager().filter(|d| nom_court(d) != GREETD);
-    let commandes = connexion()?.prendre(ancien.as_deref());
-    if let Some(dm) = ancien {
+    let c = connexion()?;
+    let en_place = display_manager();
+    let ancien = en_place.as_deref().filter(|d| nom_court(d) != GREETD);
+    let commandes = c.prendre(ancien);
+    if let Some(f) = c.service_de_greetd(Path::new("/")) {
+        use std::os::unix::fs::PermissionsExt;
+        let chemin = Path::new(&f.chemin);
+        write_atomic(chemin, f.contenu.as_bytes())
+            .and_then(|()| {
+                std::fs::set_permissions(chemin, std::fs::Permissions::from_mode(f.mode))
+            })
+            .map_err(|e| format!("{} : {e}", f.chemin))?;
+    }
+    // greetd déjà là : ce qui est retenu le reste.
+    let retenu = match en_place {
+        None => c.rendre_la_console(Path::new("/")).map(|_| CONSOLE),
+        Some(_) => ancien,
+    };
+    if let Some(dm) = retenu {
         std::fs::write(PREVIOUS, format!("{dm}\n")).map_err(|e| e.to_string())?;
     }
     commandes.iter().try_for_each(lancer)
 }
 
 /// Revient au gestionnaire d'avant : il est activé d'abord, greetd n'est
-/// coupé qu'ensuite ; sans gestionnaire installé, rien ne change (le poste
-/// ne doit jamais rester sans écran de connexion).
+/// coupé qu'ensuite. Sans gestionnaire installé, ou s'il n'y en avait pas, la
+/// connexion se fait en console si la machine en a une ; sinon rien ne change
+/// (le poste ne doit jamais rester sans moyen d'ouvrir une session).
 pub fn restore() -> Result<(), String> {
     let c = connexion()?;
-    let prev = previous_dm(
-        std::fs::read_to_string(PREVIOUS).ok(),
-        |court| c.nom(court),
-        |dm| c.installe(dm).réussit(),
-    )
-    .ok_or_else(|| {
+    let retenu = std::fs::read_to_string(PREVIOUS).ok();
+    let console = c.rendre_la_console(Path::new("/"));
+    let prev = if console.is_some() && retenu.as_deref().map(str::trim) == Some(CONSOLE) {
+        None
+    } else {
+        previous_dm(retenu, |court| c.nom(court), |dm| c.installe(dm).réussit())
+    };
+    let commandes = prev.map(|dm| c.rendre(&dm)).or(console).ok_or_else(|| {
         hyprdesk_i18n::tr(
             "Aucun autre gestionnaire de connexion installé (GDM, SDDM, LightDM, ly) : greetd reste en place.",
         )
         .to_string()
     })?;
-    // La première pose `prev` ; retirer greetd ensuite ne peut rien casser.
-    let commandes = c.rendre(&prev);
+    // La première pose l'ancien ; retirer greetd ensuite ne peut rien casser.
     if let Some((pose, retrait)) = commandes.split_first() {
         lancer(pose)?;
         for c in retrait {
@@ -1427,8 +1445,12 @@ mod tests {
     fn paquets_selon_la_distribution() {
         let arch = packages_argv(|p| p == "pacman").unwrap();
         assert_eq!(arch[0], "pacman");
-        assert!(arch.contains(&"greetd") && arch.contains(&"cage"));
-        assert_eq!(packages_argv(|p| p == "apt-get").unwrap()[0], "apt-get");
+        assert_eq!(arch[4..], ["greetd", "cage"]);
+        // Hyprland porte l'écran : pas de cage (absent des dépôts d'Artix).
+        let artix = packages_argv(|p| p == "pacman" || p == "start-hyprland");
+        assert_eq!(artix.unwrap()[4..], ["greetd"]);
+        let deb = packages_argv(|p| p == "apt-get").unwrap();
+        assert_eq!(deb, ["apt-get", "install", "-y", "greetd", "cage"]);
         assert!(packages_argv(|_| false).is_none());
     }
 }

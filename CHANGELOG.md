@@ -118,8 +118,13 @@ and this project adheres to
 - **hyprdesk runs on OpenRC** (tried on Artix, with elogind) — printer
   discovery, remote control and the firewall state use `rc-service` and
   `rc-update` there, the date page reads the time zone itself, and `hyprdesk
-  doctor` gains a “Host system” section. What only systemd can do is greyed
-  out, with the reason: the hyprdesk login screen (MLG-628).
+  doctor` gains a “Host system” section (MLG-628).
+- **hyprdesk login screen on OpenRC** (tried on Artix) — Settings → Login
+  screen installs it, switches to it and goes back, to the previous login
+  manager or to the console login. The session opens with a D-Bus session bus
+  even where the system starts none. cage is only installed when Hyprland is
+  missing, and Hyprland's news window no longer opens on the login screen
+  (MLG-655).
 - **GPU driver kept for boot on OpenRC** — the `gpu` widget can keep its choice
   for the next boots there too: hyprdesk installs `/etc/init.d/hyprdesk-gpu`,
   which runs before the login screen (MLG-654).

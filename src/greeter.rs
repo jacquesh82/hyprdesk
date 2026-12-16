@@ -199,6 +199,20 @@ pub fn session_cmd(shell: &str, exec: &str) -> Vec<String> {
     )]
 }
 
+/// `exec`, avec un bus de session si la machine n'en ouvre pas à la connexion
+/// (OpenRC sans service d'utilisateur) : sans lui, ni portails ni
+/// notifications. Un bus déjà là est gardé.
+pub fn avec_bus(exec: &str) -> String {
+    format!(
+        "sh -c {}",
+        crate::launch::sh_quote(&format!(
+            "[ -n \"$DBUS_SESSION_BUS_ADDRESS\" ] || [ -S \"$XDG_RUNTIME_DIR/bus\" ] \
+             || ! command -v dbus-run-session >/dev/null \
+             || exec dbus-run-session -- {exec}; exec {exec}"
+        ))
+    )
+}
+
 /// Environnement de la session lancée.
 pub fn session_env(s: &Session) -> Vec<String> {
     let mut env = vec![format!(
@@ -397,6 +411,46 @@ mod tests {
         );
     }
     use std::os::unix::net::UnixListener;
+
+    /// Le bus est lancé s'il manque, gardé s'il est là, et son absence du
+    /// système n'empêche pas d'ouvrir la session.
+    #[test]
+    fn session_avec_son_bus() {
+        let d = std::env::temp_dir().join(format!("hyprdesk-bus-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let faux = d.join("dbus-run-session");
+        std::fs::write(&faux, "#!/bin/sh\necho bus \"$@\"\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |m| std::fs::set_permissions(&faux, std::fs::Permissions::from_mode(m));
+        mode(0o755).unwrap();
+        // Comme greetd : une seule ligne de shell, par le shell de connexion.
+        let ligne = session_cmd("/bin/sh", &avec_bus("echo 'ma session'")).join(" ");
+        let lancer = |bus: Option<&str>| {
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args(["-c", &format!("exec {ligne}")])
+                .env("HOME", &d)
+                .env("XDG_RUNTIME_DIR", &d)
+                .env("ENV", "")
+                .env_remove("DBUS_SESSION_BUS_ADDRESS");
+            if let Some(b) = bus {
+                c.env("DBUS_SESSION_BUS_ADDRESS", b);
+            }
+            // Le profil du système peut remettre PATH : le faux passe devant.
+            std::fs::write(
+                d.join(".profile"),
+                format!("PATH={}:/usr/bin:/bin\n", d.display()),
+            )
+            .unwrap();
+            let s = c.output().unwrap().stdout;
+            String::from_utf8_lossy(&s).trim().to_string()
+        };
+        assert_eq!(lancer(None), "bus -- echo ma session");
+        assert_eq!(lancer(Some("unix:path=/x")), "ma session");
+        let _prise = UnixListener::bind(d.join("bus")).unwrap();
+        assert_eq!(lancer(None), "ma session");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn messages_au_format_de_greetd() {

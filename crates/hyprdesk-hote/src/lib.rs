@@ -85,9 +85,13 @@ pub trait Hote: Sync {
     fn connexion(&self) -> Option<&dyn Connexion>;
     /// Les services que hyprdesk pose lui-même au démarrage de la machine.
     fn demarrage(&self) -> Option<&dyn Demarrage>;
-    /// hyprdesk y met-il son écran de connexion ? Non tant que ce n'est pas
-    /// essayé sur cet hôte, même quand [`Hote::connexion`] répond (MLG-655).
+    /// hyprdesk y met-il son écran de connexion ?
     fn pose_l_ecran_de_connexion(&self) -> bool {
+        self.connexion().is_some()
+    }
+    /// Une session ouverte par PAM a-t-elle déjà son bus D-Bus ? Sinon, c'est
+    /// à l'écran de connexion de le lancer.
+    fn ouvre_un_bus(&self) -> bool {
         false
     }
     /// Y garde-t-il le pilote de la carte graphique au démarrage ?
@@ -145,6 +149,16 @@ pub trait Connexion {
     /// doit réussir ; les suivantes retirent greetd, au mieux : la machine ne
     /// reste jamais sans écran de connexion.
     fn rendre(&self, dm: &str) -> Vec<Commande>;
+    /// greetd retiré sans rien à sa place : `None` si la machine n'a pas de
+    /// console où se connecter, lu sous `racine`.
+    fn rendre_la_console(&self, racine: &Path) -> Option<Vec<Commande>>;
+    /// Le terminal virtuel de greetd : `voulu` s'il est libre.
+    fn terminal(&self, racine: &Path, voulu: Option<i64>) -> i64;
+    /// Le service de greetd, à écrire avant [`Connexion::prendre`] quand la
+    /// machine n'en a pas, lu sous `racine`.
+    fn service_de_greetd(&self, _racine: &Path) -> Option<Fichier> {
+        None
+    }
 }
 
 /// `gdm` pour `gdm.service` comme pour `gdm`.
@@ -363,12 +377,12 @@ mod tests {
         for h in HOTES {
             let (ecran, pilote) = match h.id() {
                 "systemd" => (true, true),
-                "openrc" => (false, true),
+                "openrc" => (true, true),
                 _ => (false, false),
             };
             assert_eq!(h.pose_l_ecran_de_connexion(), ecran, "{}", h.id());
             assert_eq!(h.garde_le_pilote(), pilote, "{}", h.id());
-            assert!(!ecran || h.connexion().is_some());
+            assert_eq!(h.ouvre_un_bus(), h.id() == "systemd");
         }
         assert!(aucun::Aucun.connexion().is_none());
         assert!(aucun::Aucun.demarrage().is_none());
@@ -404,6 +418,11 @@ mod tests {
         );
         let r = Racine::new("connexion-systemd");
         assert_eq!(c.en_place(&r.0), None);
+        // greetd.service y écarte lui-même la console de son terminal.
+        assert_eq!(c.terminal(&r.0, None), 1);
+        assert_eq!(c.terminal(&r.0, Some(2)), 2);
+        assert!(c.rendre_la_console(&r.0).is_none());
+        assert!(c.service_de_greetd(&r.0).is_none());
         std::fs::create_dir_all(r.0.join("etc/systemd/system")).unwrap();
         std::os::unix::fs::symlink(
             "/usr/lib/systemd/system/gdm.service",
@@ -444,6 +463,27 @@ mod tests {
         // Bascule restée à mi-chemin : l'autre est rendu, pour être retiré.
         r.ecrire("etc/runlevels/default/monecran", "");
         assert_eq!(c.en_place(&r.0).as_deref(), Some("monecran"));
+        // Sans console, greetd ne part pas seul ; avec, il rend la main.
+        assert!(c.rendre_la_console(&r.0).is_none());
+        assert_eq!(c.terminal(&r.0, Some(1)), 1);
+        for n in [1, 2, 7] {
+            r.ecrire(&format!("etc/runlevels/default/agetty.tty{n}"), "");
+        }
+        assert_eq!(
+            lignes(c.rendre_la_console(&r.0).unwrap()),
+            ["rm -f /etc/runlevels/default/greetd"]
+        );
+        // Un terminal pris par une console n'est pas pour greetd.
+        assert_eq!(c.terminal(&r.0, Some(1)), 8);
+        assert_eq!(c.terminal(&r.0, Some(3)), 3);
+        assert_eq!(c.terminal(&r.0, None), 8);
+        // Celui de la distribution est gardé ; sans lui, le nôtre, reconnu
+        // ensuite comme gestionnaire de connexion.
+        assert!(c.service_de_greetd(&r.0).is_none());
+        std::fs::remove_file(r.0.join("etc/init.d/greetd")).unwrap();
+        let f = c.service_de_greetd(&r.0).unwrap();
+        assert_eq!((f.chemin.as_str(), f.mode), ("/etc/init.d/greetd", 0o755));
+        assert!(openrc::se_declare(&f.contenu));
         assert_eq!(ligne(&c.installe("gdm")), "test -e /etc/init.d/gdm");
         assert_eq!(ligne(&c.actif("gdm")), "rc-service gdm status");
         // Le nouveau d'abord : jamais sans écran de connexion.
@@ -490,6 +530,20 @@ mod tests {
             ]
         );
         assert_eq!(lignes(c.rendre("gdm")), [pose("gdm")]);
+        // Consoles tenues par init (Gentoo, Alpine).
+        assert!(c.rendre_la_console(&r.0).is_none());
+        r.ecrire(
+            "etc/inittab",
+            "c1:12345:respawn:/sbin/agetty 38400 tty1 linux\n\
+             #c7:12345:respawn:/sbin/agetty 38400 tty7 linux\n\
+             tty2::respawn:/sbin/getty 38400 tty2\n",
+        );
+        assert_eq!(
+            lignes(c.rendre_la_console(&r.0).unwrap()),
+            ["rm -f /etc/runlevels/default/display-manager"]
+        );
+        assert_eq!(c.terminal(&r.0, Some(1)), 7);
+        assert_eq!(c.terminal(&r.0, Some(2)), 7);
         // La commande, sur le fichier d'essai.
         let conf = r.0.join("etc/conf.d/display-manager");
         let mut sed = c.prendre(None).remove(0);
