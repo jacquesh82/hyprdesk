@@ -53,6 +53,7 @@ members = [
     "crates/hyprdesk-preview",
     "crates/hyprdesk-files",
     "crates/hyprdesk-dnd",
+    "crates/hyprdesk-keyring",
     "crates/hyprdesk-scout",
     "crates/hyprterm-vt",
     "crates/hyprterm-pty",

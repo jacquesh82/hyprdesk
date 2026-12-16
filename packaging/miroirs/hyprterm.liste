@@ -15,6 +15,8 @@ membre  crates/hyprterm-pty
 membre  crates/hyprterm-view
 membre  crates/hyprdesk-theme-client
 membre  crates/hyprdesk-i18n
+# Trousseau de la session (MLG-447).
+membre  crates/hyprdesk-keyring
 # Fichiers lâchés sur les fenêtres (MLG-562) ; chemins en URI.
 membre  crates/hyprdesk-dnd
 membre  crates/hyprdesk-files

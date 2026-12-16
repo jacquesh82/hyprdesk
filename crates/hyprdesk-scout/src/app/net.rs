@@ -69,7 +69,7 @@ impl App {
                     browser.status = None;
                     let message = self.lang.get("The saved password could not be removed. Unlock the keyring and try again.").to_owned();
                     return self.network_task(id, async move {
-                        crate::keyring::forget(&uri).await.map_err(|()| message)?;
+                        crate::keyring::forget(&uri).await.map_err(|_| message)?;
                         Ok(NetworkChange::Forgotten(uri))
                     });
                 }

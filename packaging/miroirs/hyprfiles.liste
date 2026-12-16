@@ -7,6 +7,8 @@ membre  crates/hyprdesk-scout
 membre  crates/hyprdesk-theme-client
 # Règles des objets fichiers communes avec le bureau (MLG-509).
 membre  crates/hyprdesk-files
+# Trousseau de la session : mots de passe des connexions réseau (MLG-447).
+membre  crates/hyprdesk-keyring
 # Glisser-déposer Wayland, vers les applications et reçu (MLG-561, MLG-562).
 membre  crates/hyprdesk-dnd
 # Rendus de l'aperçu, communs au Coup d'œil (MLG-463), et leurs textes.
