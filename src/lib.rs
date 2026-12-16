@@ -67,6 +67,7 @@ pub mod i18n;
 pub mod icon_import;
 pub mod idle;
 pub mod idle_video;
+pub mod in_order;
 pub mod inputs;
 pub mod install_plan;
 pub mod keymap;
@@ -169,6 +170,8 @@ pub mod volumes;
 pub mod wallpaper_fx;
 pub mod wayvnc;
 pub mod widgets;
+pub mod window_profile;
+pub mod window_snap;
 pub mod windows;
 pub mod xdg_desktop;
 pub mod zones;
@@ -355,7 +358,7 @@ Commandes :
                     couleurs de chaque écran (luminosité, contraste, gamma, canaux, calibration)
   lid [status | close | open]
                     capot du portable : état et effet de sa fermeture (Réglages → Verrouillage → Veille)
-  window minimize | maximize | close
+  window minimize | maximize | close | hide | snap <left|right|up|down|restore>
                     fenêtre active : réduire (le dock la rappelle), agrandir, fermer
   keys              raccourcis de hyprdesk : où ils agissent, conflits avec hyprland.lua
   binds [split]     raccourcis de hyprland.lua à ranger dans binds.lua (fait au démarrage)

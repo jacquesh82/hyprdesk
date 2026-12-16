@@ -264,6 +264,7 @@ pub struct Settings {
     pub index_exclude: Option<Vec<String>>,
     pub index_exclude_regex: Option<Vec<String>>,
     pub index_exclude_ext: Option<Vec<String>>,
+    pub hyprbars_exclude: Option<Vec<String>>,
     pub index_exclude_cat: Option<Vec<String>>,
     pub index_max_size: Option<u64>,
     pub index_interval: Option<u64>,
@@ -276,6 +277,9 @@ pub struct Settings {
     pub float_launched: Option<bool>,
     /// Focus en plein bureau (`focus`).
     pub focus: Option<crate::config::DesktopFocus>,
+    pub window_profile: Option<crate::window_profile::Profile>,
+    pub full_desktop_style: Option<crate::window_profile::Style>,
+    pub desktop_styles: Option<crate::window_profile::Styles>,
     pub hyprbars: Option<bool>,
     pub hyprbars_path: Option<String>,
     pub show_on: Option<ShowOn>,
@@ -584,7 +588,11 @@ impl Settings {
             desktop_files: has("desktop_files").then_some(g.desktop_files),
             float_launched: has("float_launched").then_some(g.float_launched),
             focus: has("focus").then_some(g.desktop_focus),
+            window_profile: has("window_profile").then_some(g.window_profile),
+            full_desktop_style: has("full_desktop_style").then_some(g.full_desktop_style),
+            desktop_styles: has("desktop_styles").then_some(g.desktop_styles),
             hyprbars: has("hyprbars").then_some(g.hyprbars),
+            hyprbars_exclude: has("hyprbars_exclude").then(|| g.hyprbars_exclude.clone()),
             hyprbars_path: has("hyprbars_path").then(|| g.hyprbars_path.clone()),
             show_on: has("show_on").then_some(g.show_on),
             mode: has("mode").then_some(g.mode),
@@ -955,7 +963,20 @@ impl Settings {
         set!(desktop_files, "desktop_files", g.desktop_files);
         set!(float_launched, "float_launched", g.float_launched);
         set!(focus, "focus", g.desktop_focus);
+        set!(window_profile, "window_profile", g.window_profile);
+        set!(
+            full_desktop_style,
+            "full_desktop_style",
+            g.full_desktop_style
+        );
+        // Plus aucune retouche : les préréglages, pas les retouches d'avant.
+        if free("desktop_styles") {
+            g.desktop_styles = self.desktop_styles.unwrap_or_default();
+        }
         set!(hyprbars, "hyprbars", g.hyprbars);
+        if free("hyprbars_exclude") {
+            g.hyprbars_exclude = self.hyprbars_exclude.clone().unwrap_or_default();
+        }
         if free("hyprbars_path")
             && let Some(v) = &self.hyprbars_path
         {
@@ -1529,15 +1550,25 @@ impl Settings {
         if let Some(v) = self.float_launched {
             cfg.push(format!("float_launched = {v}"));
         }
-        if let Some(f) = self.focus {
-            cfg.push(format!(
-                "focus = {{ mode = {}, threshold = {}, swallow_click = {}, on_activate = {}, on_close = {} }}",
-                q(f.mode.as_str()),
-                f.threshold,
-                f.swallow_click,
-                f.on_activate,
-                q(f.on_close.as_str())
-            ));
+        if let Some(f) = &self.focus {
+            cfg.push(format!("focus = {}", crate::window_profile::focus_lua(f)));
+        }
+        if let Some(l) = self.hyprbars_exclude.as_ref().filter(|l| !l.is_empty()) {
+            let l: Vec<String> = l.iter().map(|s| q(s)).collect();
+            cfg.push(format!("hyprbars_exclude = {{ {} }}", l.join(", ")));
+        }
+        if let Some(v) = self.window_profile {
+            cfg.push(format!("window_profile = {}", q(v.as_str())));
+        }
+        if let Some(v) = self.full_desktop_style {
+            cfg.push(format!("full_desktop_style = {}", q(v.as_str())));
+        }
+        if let Some(l) = self
+            .desktop_styles
+            .as_ref()
+            .and_then(crate::window_profile::styles_lua)
+        {
+            cfg.push(format!("desktop_styles = {l}"));
         }
         if let Some(v) = self.show_on {
             cfg.push(format!("show_on = {}", q(v.as_str())));
@@ -2652,6 +2683,15 @@ mod tests {
             key_settings: Some(String::new()),
             suspend_binds: Some(false),
             float_launched: Some(false),
+            hyprbars_exclude: Some(vec!["org.gnome.Nautilus".into()]),
+            window_profile: Some(crate::window_profile::Profile::Macos),
+            full_desktop_style: Some(crate::window_profile::Style::Custom),
+            desktop_styles: Some({
+                let mut all = crate::window_profile::Styles::default();
+                all.windows.edges = false;
+                all.macos.focus.mode = crate::config::FocusMode::Mouse;
+                all
+            }),
             focus: Some(crate::config::DesktopFocus {
                 mode: crate::config::FocusMode::Mouse,
                 threshold: 20,

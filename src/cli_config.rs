@@ -369,64 +369,83 @@ pub static KEYS: &[Key] = keys![
         |c| on_off(c.general.icon_double_click),
         |s, v, c| { s.icon_double_click = Some(parse_bool(v)?); Ok(()) },
         |s| s.icon_double_click = None;
+    "window_profile", "desktop", "hyprland | windows | macos — profil de fenêtres : mosaïque (plein bureau à la demande), ou plein bureau d'office à la manière de Windows 11 ou de macOS",
+        |c| c.general.window_profile.as_str().into(),
+        |s, v, _c| { s.window_profile = Some(choice(v, crate::window_profile::Profile::parse, "hyprland, windows, macos")?); Ok(()) },
+        |s| s.window_profile = None;
+    "full_desktop_style", "desktop", "windows | macos | custom — style du plein bureau sous le profil hyprland : fenêtres à la manière de Windows 11 (défaut), de macOS, ou vos réglages",
+        |c| c.general.full_desktop_style.as_str().into(),
+        |s, v, _c| { s.full_desktop_style = Some(choice(v, crate::window_profile::Style::parse, "windows, macos, custom")?); Ok(()) },
+        |s| s.full_desktop_style = None;
+    "window_edges", "desktop", "on | off — plein bureau : bords tirés à la souris pour redimensionner, fenêtres aimantées, et ancrées quand on les glisse contre un bord de l'écran (style Windows 11 ou macOS)",
+        |c| on_off(crate::window_profile::prefs(c).edges),
+        |s, v, c| { crate::window_profile::set_edges(s, c, parse_bool(v)?); Ok(()) },
+        |s| crate::window_profile::unset_edges(s);
     "hyprbars", "desktop", "on | off — barres de titre Hyprbars (plugin Hyprland) en plein bureau",
-        |c| on_off(c.general.hyprbars),
-        |s, v, c| { s.hyprbars = Some(parse_bool(v)?); Ok(()) },
-        |s| s.hyprbars = None;
+        |c| on_off(crate::window_profile::prefs(c).bars),
+        |s, v, c| { crate::window_profile::set_bars(s, c, parse_bool(v)?); Ok(()) },
+        |s| crate::window_profile::unset_bars(s);
+    "hyprbars_exclude", "desktop", "liste de classes (ou « none ») — applications sans barre de titre en plein bureau : celles qui dessinent la leur",
+        |c| c.general.hyprbars_exclude.join(", "),
+        |s, v, _c| {
+            let l: Vec<String> = v
+                .split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty() && x != "none")
+                .collect();
+            s.hyprbars_exclude = (!l.is_empty()).then_some(l);
+            Ok(())
+        },
+        |s| s.hyprbars_exclude = None;
     "float_launched", "desktop", "on | off — fenêtres ouvertes depuis le bureau : flottantes",
         |c| on_off(c.general.float_launched),
         |s, v, c| { s.float_launched = Some(parse_bool(v)?); Ok(()) },
         |s| s.float_launched = None;
     "focus.mode", "desktop", "hyprland | click | mouse — plein bureau : focus au clic, ou suivant la souris (hyprland : celui de Clavier et souris)",
-        |c| c.general.desktop_focus.mode.as_str().into(),
+        |c| crate::window_profile::prefs(c).focus.mode.as_str().into(),
         |s, v, c| {
-            let mut f = s.focus.unwrap_or(c.general.desktop_focus);
-            f.mode = choice(v, crate::config::FocusMode::parse, "hyprland, click, mouse")?;
-            s.focus = Some(f);
+            let n = choice(v, crate::config::FocusMode::parse, "hyprland, click, mouse")?;
+            crate::window_profile::edit_focus(s, c, |f| f.mode = n);
             Ok(())
         },
-        |s| if let Some(f) = s.focus.as_mut() { f.mode = Default::default() };
+        |s| crate::window_profile::unset_focus(s, |f, p| f.mode = p.mode);
     "focus.threshold", "desktop", "0..500 — plein bureau, focus suivant la souris : distance (px) avant de changer de fenêtre",
-        |c| c.general.desktop_focus.threshold.to_string(),
+        |c| crate::window_profile::prefs(c).focus.threshold.to_string(),
         |s, v, c| {
-            let mut f = s.focus.unwrap_or(c.general.desktop_focus);
-            f.threshold = v
+            let n = v
                 .trim()
                 .parse::<u16>()
                 .ok()
                 .filter(|n| *n <= 500)
                 .ok_or_else(|| crate::tr!("« {v} » : 0 à 500", v = v))?;
-            s.focus = Some(f);
+            crate::window_profile::edit_focus(s, c, |f| f.threshold = n);
             Ok(())
         },
-        |s| if let Some(f) = s.focus.as_mut() { f.threshold = 0 };
+        |s| crate::window_profile::unset_focus(s, |f, p| f.threshold = p.threshold);
     "focus.swallow_click", "desktop", "on | off — plein bureau, focus au clic : le clic qui met une fenêtre au premier plan ne lui est pas transmis",
-        |c| on_off(c.general.desktop_focus.swallow_click),
+        |c| on_off(crate::window_profile::prefs(c).focus.swallow_click),
         |s, v, c| {
-            let mut f = s.focus.unwrap_or(c.general.desktop_focus);
-            f.swallow_click = parse_bool(v)?;
-            s.focus = Some(f);
+            let n = parse_bool(v)?;
+            crate::window_profile::edit_focus(s, c, |f| f.swallow_click = n);
             Ok(())
         },
-        |s| if let Some(f) = s.focus.as_mut() { f.swallow_click = false };
+        |s| crate::window_profile::unset_focus(s, |f, p| f.swallow_click = p.swallow_click);
     "focus.on_activate", "desktop", "on | off — plein bureau : une application peut prendre le focus et passer devant d'elle-même",
-        |c| on_off(c.general.desktop_focus.on_activate),
+        |c| on_off(crate::window_profile::prefs(c).focus.on_activate),
         |s, v, c| {
-            let mut f = s.focus.unwrap_or(c.general.desktop_focus);
-            f.on_activate = parse_bool(v)?;
-            s.focus = Some(f);
+            let n = parse_bool(v)?;
+            crate::window_profile::edit_focus(s, c, |f| f.on_activate = n);
             Ok(())
         },
-        |s| if let Some(f) = s.focus.as_mut() { f.on_activate = false };
+        |s| crate::window_profile::unset_focus(s, |f, p| f.on_activate = p.on_activate);
     "focus.on_close", "desktop", "next | cursor | recent — plein bureau : fenêtre qui prend le focus quand celle qui l'avait se ferme",
-        |c| c.general.desktop_focus.on_close.as_str().into(),
+        |c| crate::window_profile::prefs(c).focus.on_close.as_str().into(),
         |s, v, c| {
-            let mut f = s.focus.unwrap_or(c.general.desktop_focus);
-            f.on_close = choice(v, crate::config::FocusOnClose::parse, "next, cursor, recent")?;
-            s.focus = Some(f);
+            let n = choice(v, crate::config::FocusOnClose::parse, "next, cursor, recent")?;
+            crate::window_profile::edit_focus(s, c, |f| f.on_close = n);
             Ok(())
         },
-        |s| if let Some(f) = s.focus.as_mut() { f.on_close = Default::default() };
+        |s| crate::window_profile::unset_focus(s, |f, p| f.on_close = p.on_close);
     "suspend_binds", "keys", "on | off — full-desktop : suspendre les raccourcis de Hyprland",
         |c| on_off(c.general.suspend_binds),
         |s, v, c| { s.suspend_binds = Some(parse_bool(v)?); Ok(()) },

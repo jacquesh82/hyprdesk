@@ -265,6 +265,18 @@ pub fn focus_window(address: &str) -> Result<(), ipc::IpcError> {
     Ok(())
 }
 
+/// Attend qu'une de nos surfaces ait quitté l'écran (une demi-seconde au plus).
+pub fn wait_layer_gone(namespace: &str) {
+    for _ in 0..25 {
+        let there = ipc::query_json("layers")
+            .is_ok_and(|v| v.to_string().contains(&format!("\"{namespace}\"")));
+        if !there {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Met une fenêtre au premier plan : focus, devant les autres, et la souris
 /// dessus si elle n'y est pas déjà. `cursor:no_warps` est respecté : la
 /// souris ne bouge alors pas.
@@ -364,6 +376,8 @@ pub enum Update {
     /// Une fenêtre est marquée urgente (`urgent>>adresse`) : la barre place
     /// son losange sur son workspace tant qu'il n'est pas redevenu visible.
     Urgent(String),
+    /// Fenêtre glissée par sa barre de titre (ajout de hyprdesk à Hyprbars).
+    TitleDrag(TitleDrag),
     /// Hyprland a relu sa config : ses raccourcis d'exécution ont disparu.
     Reloaded,
     /// Nombre de partages d'écran en cours (`screencast>>`, MLG-479) : à la
@@ -439,6 +453,35 @@ pub fn parse_screencast(line: &str) -> Option<Partage> {
     Some(Partage::V2 { actif, quoi })
 }
 
+/// Début ou fin du glissé d'une fenêtre par sa barre de titre (MLG-634).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleDrag {
+    pub address: String,
+    /// Pointeur, en coordonnées globales.
+    pub at: (i32, i32),
+    /// Relâchée.
+    pub dropped: bool,
+}
+
+/// `hyprdeskdrag>>move,<adresse>,<x>,<y>` ou `drop,…`.
+pub fn parse_title_drag(line: &str) -> Option<TitleDrag> {
+    let data = line
+        .strip_prefix(crate::hyprbars_build::DRAG_EVENT)?
+        .strip_prefix(">>")?;
+    let mut f = data.trim().split(',');
+    let dropped = match f.next()? {
+        "move" => false,
+        "drop" => true,
+        _ => return None,
+    };
+    let address = f.next().filter(|a| !a.is_empty())?;
+    Some(TitleDrag {
+        address: format!("0x{address}"),
+        at: (f.next()?.parse().ok()?, f.next()?.parse().ok()?),
+        dropped,
+    })
+}
+
 /// Événement qui change la liste des fenêtres.
 pub fn is_window_event(line: &str) -> bool {
     let name = line.split(">>").next().unwrap_or("");
@@ -459,6 +502,8 @@ pub struct Pending {
     pub reloaded: bool,
     /// Dernière fenêtre active annoncée (`activewindow>>classe,titre`).
     pub active: Option<Option<(String, String)>>,
+    /// Glissés par la barre de titre, dans l'ordre.
+    pub drags: Vec<TitleDrag>,
     pub urgent: Vec<String>,
     /// Partages d'écran commencés (`true`) ou arrêtés (`screencast>>`, v1
     /// seule : la v2 du même changement ne compte pas deux fois).
@@ -475,6 +520,7 @@ impl Pending {
         if line.starts_with("configreloaded>>") {
             self.reloaded = true;
         }
+        self.drags.extend(parse_title_drag(line));
         if is_window_event(line) {
             self.clients = true;
             self.workspaces = true;
@@ -678,6 +724,9 @@ pub fn stream() -> impl Stream<Item = Update> {
                             }
                             for addr in p.urgent {
                                 let _ = out.send(Update::Urgent(addr)).await;
+                            }
+                            for d in p.drags {
+                                let _ = out.send(Update::TitleDrag(d)).await;
                             }
                             if p.clients {
                                 let (clients, geos) = clients_and_geos_async().await;
@@ -1182,9 +1231,10 @@ pub fn install_keys(
     blurred: &[&str],
     source: &[crate::keymap::SourceBind],
     layouts: &[String],
+    look: crate::window_profile::Style,
 ) -> Result<KeyReport, ipc::IpcError> {
     let binds = ipc::query_json("binds")?;
-    let (mut report, mut plan) = plan_keys(keys, unified, &binds, source, layouts);
+    let (mut report, mut plan) = plan_keys(keys, unified, &binds, source, layouts, look);
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "hyprdesk".into());
@@ -1214,13 +1264,14 @@ fn plan_keys(
     binds: &Value,
     source: &[crate::keymap::SourceBind],
     layouts: &[String],
+    look: crate::window_profile::Style,
 ) -> (KeyReport, crate::keymap::Plan) {
     let (report, mut plan) = crate::keymap::analyse(keys, unified, binds, source);
     let mut layouts = layouts.to_vec();
     if let Some(l) = crate::tiling::current().get("general.layout") {
         layouts.push(l.clone());
     }
-    plan.essentials = crate::essentials::plan(keys, binds, source, &layouts);
+    plan.essentials = crate::essentials::plan(keys, binds, source, &layouts, look);
     for c in crate::essentials::taken_combos(&plan.essentials) {
         if !plan.take.iter().any(|t| t == &c) {
             plan.take.push(c);
@@ -1235,9 +1286,10 @@ pub fn key_report(
     unified: bool,
     source: &[crate::keymap::SourceBind],
     layouts: &[String],
+    look: crate::window_profile::Style,
 ) -> Result<KeyReport, ipc::IpcError> {
     let binds = ipc::query_json("binds")?;
-    let (mut report, mut plan) = plan_keys(keys, unified, &binds, source, layouts);
+    let (mut report, mut plan) = plan_keys(keys, unified, &binds, source, layouts, look);
     report.universal = universal_binds(&binds);
     report.essentials = std::mem::take(&mut plan.essentials);
     report.hyprland = crate::essentials::inventory(&binds, source);
@@ -2093,6 +2145,8 @@ pub struct Geometry {
     /// Classe de la fenêtre (application).
     pub class: String,
     pub floating: bool,
+    /// Maximisée ou en plein écran : `rect` n'est pas sa place à elle.
+    pub fullscreen: bool,
     pub rect: Rect,
 }
 
@@ -2112,6 +2166,7 @@ pub fn geometries(clients: &Value) -> Vec<Geometry> {
                 workspace: c["workspace"]["name"].as_str()?.to_string(),
                 class: c["class"].as_str().unwrap_or_default().to_string(),
                 floating: c["floating"].as_bool().unwrap_or(false),
+                fullscreen: c["fullscreen"].as_i64().unwrap_or(0) > 0,
                 rect: (
                     n(&c["at"], 0),
                     n(&c["at"], 1),
@@ -2247,6 +2302,41 @@ pub fn set_floating(address: &str, floating: bool) -> Result<(), String> {
             "hl.dsp.window.float({ action = \"disable\", window = \"address:{w}\" })"
         },
     )
+}
+
+/// Maximise une fenêtre, ou lui rend sa taille.
+pub fn set_maximized(address: &str, on: bool) -> Result<(), String> {
+    on_window(
+        address,
+        &format!(
+            "hl.dsp.window.fullscreen({{ mode = \"maximized\", action = \"{}\", window = \"address:{{w}}\" }})",
+            if on { "set" } else { "unset" }
+        ),
+    )
+}
+
+/// Masque l'application active (façon macOS) : toutes ses fenêtres du
+/// workspace partent avec les réduites ; le dock les rappelle.
+pub fn hide_active_app() -> Result<usize, String> {
+    let active = ipc::query_json("activewindow").map_err(|e| e.to_string())?;
+    let class = active["class"].as_str().unwrap_or_default();
+    let ws = active["workspace"]["name"].as_str().unwrap_or_default();
+    if active["address"].as_str().is_none_or(str::is_empty) {
+        return Err(crate::i18n::tr("aucune fenêtre active").to_string());
+    }
+    if ws.starts_with("special:") {
+        return Err(crate::i18n::tr("fenêtre déjà dans un workspace spécial").to_string());
+    }
+    let list = geometries(&ipc::query_json("clients").map_err(|e| e.to_string())?);
+    let mut n = 0;
+    for g in list
+        .iter()
+        .filter(|g| g.workspace == ws && g.class == class)
+    {
+        move_window(&g.address, MINIMIZED).map_err(|e| e.to_string())?;
+        n += 1;
+    }
+    Ok(n)
 }
 
 /// Place une fenêtre flottante (position puis taille).
@@ -2654,6 +2744,36 @@ pub fn notify(icon: u8, ms: u32, msg: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn glisse_par_la_barre_de_titre() {
+        let d = |address: &str, at, dropped| super::TitleDrag {
+            address: address.into(),
+            at,
+            dropped,
+        };
+        // Début et fin d'une même rafale : dans l'ordre.
+        let mut p = super::Pending::default();
+        p.note("hyprdeskdrag>>move,5639efd04620,905,40");
+        p.note("hyprdeskdrag>>drop,5639efd04620,-12,240");
+        assert_eq!(
+            p.drags,
+            [
+                d("0x5639efd04620", (905, 40), false),
+                d("0x5639efd04620", (-12, 240), true)
+            ]
+        );
+        assert!(!p.clients && !p.workspaces, "rien d'autre à relire");
+        for bad in [
+            "hyprdeskdrag>>",
+            "hyprdeskdrag>>move,,1,2",
+            "hyprdeskdrag>>move,ab,1",
+            "hyprdeskdrag>>resize,ab,1,2",
+            "activewindow>>move,ab",
+        ] {
+            assert_eq!(super::parse_title_drag(bad), None, "{bad}");
+        }
+    }
+
     /// Les événements de Hyprland omettent le « 0x » des adresses.
     #[test]
     fn adresse_urgente_comme_dans_clients() {
@@ -2695,6 +2815,7 @@ mod tests {
             workspace: ws.into(),
             class: "brave".into(),
             floating,
+            fullscreen: false,
             rect,
         }
     }
@@ -2893,6 +3014,7 @@ mod tests {
                 workspace: "2".into(),
                 class: String::new(),
                 floating: true,
+                fullscreen: false,
                 rect: (10, 20, 300, 200)
             }]
         );

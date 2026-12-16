@@ -467,6 +467,58 @@ Forced modes** to set a mode for a specific screen or workspace. Windows you
 move or resize in full desktop mode keep their positions for that application
 and workspace. Clear those positions in **Settings → Desktop**.
 
+**Window style: Hyprland, Windows 11 or macOS.** **Settings → Windows →
+Style** sets how windows behave, and only windows: your bar, dock, theme and
+wallpaper stay as they are.
+
+| Profile | A workspace opens | In full desktop |
+| --- | --- | --- |
+| Hyprland (default) | tiled | the Windows 11 way; macOS or your own settings on request |
+| Windows 11 | in full desktop | a click brings a window to front and acts in it |
+| macOS | in full desktop | the first click only brings the window to front |
+
+A tiled workspace always keeps Hyprland's behavior, and a forced mode always
+wins over the profile. Both styles add title bars, resize windows from their
+edges and snap them together. What you change (in **Style**, or the focus in
+**Settings → Desktop**) is kept for that style; **Restore** gives its presets
+back. **My settings** is the focus and title bars you had set before profiles
+existed. On the command line: `hyprdesk config set window_profile windows`,
+`hyprdesk config set full_desktop_style macos`. Focus and edges are global
+Hyprland options: while one screen is in full desktop, they also apply to a
+tiled screen next to it.
+
+**Title bars.** Windows 11 style: title on the left; minimize, maximize and
+close on the right. macOS style: red, yellow and green dots on the left,
+centered title; the green one goes full screen, Super + F leaves it.
+Double-click the bar to maximize the window. If an application
+already draws its own bar, turn off hyprdesk's in **Style**
+(`hyprbars_exclude`).
+
+**Snap a window with the keyboard.** In full desktop, the arrow keys send the
+window to half of the screen, to a quarter, or maximize it; toward the opposite
+edge, it takes its previous size back.
+
+| | Windows 11 | macOS |
+| --- | --- | --- |
+| Snap | Super + arrows | Ctrl + Super + arrows |
+| Close the window | Alt + F4 | Super + W |
+| Switch windows | Alt + Tab, minimized ones included | Super + Tab |
+| Minimize | Super + Down, on an ordinary window | Super + M |
+| Hide the application | | Super + H |
+
+On a tiled workspace, the snapping keys move to the next window (Windows 11)
+or swap with it (macOS). hyprdesk sets these shortcuts only where your
+configuration has nothing: **Style** lists the others, with **Take** to hand
+them over. On the command line: `hyprdesk window snap
+<left|right|up|down|restore>`, `hyprdesk window hide`.
+
+**Snap a window with the mouse.** In full desktop, drag the window by its
+title bar: against the left or right edge it takes half of the screen; in a
+corner, a quarter; at the top, it is maximized. The area lights up before you
+let go. Dragged elsewhere, the window takes its previous size back. The edges
+option in **Style** turns this off (`window_edges`). It needs the Hyprbars
+built by hyprdesk: a window without that title bar snaps with the keyboard.
+
 **Keyboard navigation in the dock.** Open the dock in launcher-only mode or
 press Tab from the full desktop to focus it. Use the arrow keys, Tab, and
 Shift + Tab to move between items, Home and End to jump to either end, and

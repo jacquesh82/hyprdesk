@@ -14,11 +14,14 @@ pub struct Win {
     pub focus: i64,
     /// Mise de côté par le plein bureau (`special:hyprdesk`).
     pub stashed: bool,
+    /// Réduite : la choisir la rend au workspace affiché.
+    pub minimized: bool,
 }
 
 /// Fenêtres dans l'ordre du focus ; `stashed` : aussi celles que le plein
-/// bureau a mises de côté (`special:hyprdesk`), marquées.
-pub fn parse_with(v: &Value, stashed: bool) -> Vec<Win> {
+/// bureau a mises de côté (`special:hyprdesk`), marquées ; `minimized` : aussi
+/// les réduites (style Windows 11).
+pub fn parse_with(v: &Value, stashed: bool, minimized: bool) -> Vec<Win> {
     let mut out: Vec<Win> = v
         .as_array()
         .map(|a| a.as_slice())
@@ -33,11 +36,16 @@ pub fn parse_with(v: &Value, stashed: bool) -> Vec<Win> {
                 .unwrap_or_default()
                 .to_string();
             let is_stash = ws == crate::hypr::STASH;
-            if ws.starts_with("special:hyprdesk") && !(stashed && is_stash) {
+            let is_min = ws == crate::hypr::MINIMIZED;
+            if ws.starts_with("special:hyprdesk")
+                && !(stashed && is_stash)
+                && !(minimized && is_min)
+            {
                 return None;
             }
             Some(Win {
                 stashed: is_stash,
+                minimized: is_min,
                 address: c["address"].as_str()?.to_string(),
                 class: c["class"].as_str().unwrap_or_default().to_string(),
                 title: c["title"].as_str().unwrap_or_default().to_string(),
@@ -51,10 +59,11 @@ pub fn parse_with(v: &Value, stashed: bool) -> Vec<Win> {
 }
 
 /// Fenêtres, relevé bloquant.
-/// Comme `read`, avec les fenêtres mises de côté par le plein bureau.
-pub fn read_with(stashed: bool) -> Vec<Win> {
+/// Comme `read`, avec les fenêtres mises de côté par le plein bureau, et les
+/// réduites.
+pub fn read_with(stashed: bool, minimized: bool) -> Vec<Win> {
     hyprpanel_core::ipc::query_json("clients")
-        .map(|v| parse_with(&v, stashed))
+        .map(|v| parse_with(&v, stashed, minimized))
         .unwrap_or_default()
 }
 
@@ -101,7 +110,7 @@ mod tests {
             ]"#,
         )
         .unwrap();
-        let w = parse_with(&v, false);
+        let w = parse_with(&v, false, false);
         let a: Vec<&str> = w.iter().map(|w| w.address.as_str()).collect();
         assert_eq!(a, ["0x1", "0x2"]);
         // Plein bureau : les fenêtres mises de côté sont proposées, marquées ;
@@ -113,10 +122,23 @@ mod tests {
             ]"#,
         )
         .unwrap();
-        assert!(parse_with(&v2, false).is_empty());
-        let w = parse_with(&v2, true);
+        assert!(parse_with(&v2, false, false).is_empty());
+        let w = parse_with(&v2, true, false);
         assert_eq!(w.len(), 1);
         assert!(w[0].stashed && w[0].address == "0x5");
+    }
+
+    /// Style Windows 11 : les réduites sont proposées, marquées.
+    #[test]
+    fn reduites() {
+        let v = serde_json::json!([
+            { "address": "0x1", "class": "kitty", "title": "a", "workspace": { "name": "1" }, "focusHistoryID": 0 },
+            { "address": "0x2", "class": "brave", "title": "b", "workspace": { "name": crate::hypr::MINIMIZED }, "focusHistoryID": 1 },
+        ]);
+        assert_eq!(parse_with(&v, true, false).len(), 1);
+        let w = parse_with(&v, false, true);
+        assert_eq!(w.len(), 2);
+        assert!(w[1].minimized && !w[1].stashed);
     }
 
     #[test]

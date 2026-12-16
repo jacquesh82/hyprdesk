@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 254] = [
+const SCENES: [&str; 257] = [
     "desktop",
     "typography",
     "icons",
@@ -216,6 +216,9 @@ const SCENES: [&str; 254] = [
     "wizard-9",
     "wizard-10",
     "performance",
+    "fenetres-style",
+    "fenetres-style-windows",
+    "fenetres-style-macos",
     "fenetres-apparence",
     "fenetres-regles",
     "curseur",
@@ -1222,7 +1225,11 @@ impl Preview {
             "son" => Some("sound"),
             "energie" => Some("energy"),
             "performance" => Some("performance"),
-            "fenetres-apparence" | "fenetres-regles" => Some("windows"),
+            "fenetres-style"
+            | "fenetres-style-windows"
+            | "fenetres-style-macos"
+            | "fenetres-apparence"
+            | "fenetres-regles" => Some("windows"),
             "curseur" | "gestes" => Some("input"),
             "environnement" => Some("hyprconfig"),
             "date-heure" => Some("datetime"),
@@ -1370,7 +1377,13 @@ impl Preview {
             ]);
             let keys = &self.app.cfg.general.keys;
             let mut r = crate::keymap::analyse(keys, true, &binds, &source).0;
-            r.essentials = crate::essentials::plan(keys, &binds, &source, &["dwindle".into()]);
+            r.essentials = crate::essentials::plan(
+                keys,
+                &binds,
+                &source,
+                &["dwindle".into()],
+                crate::window_profile::style(&self.app.cfg),
+            );
             r.hyprland = crate::essentials::inventory(&binds, &source);
             if SCENES[self.scene] == "raccourcis-essentiels" {
                 self.app.subtabs.insert("keys", "essentiels");
@@ -2200,6 +2213,36 @@ impl Preview {
             h.gestures_added.clear();
             crate::hyprset::seed_gestures(h);
             self.app.subtabs.insert("input", "gestes");
+        }
+        // Style des fenêtres (MLG-631) : chaque profil, macOS retouché.
+        if SCENES[self.scene].starts_with("fenetres-style") {
+            use crate::window_profile::Profile;
+            self.app.subtabs.insert("windows", "style");
+            let g = &mut Arc::make_mut(&mut self.app.cfg).general;
+            match SCENES[self.scene] {
+                "fenetres-style-windows" => g.window_profile = Profile::Windows,
+                "fenetres-style-macos" => {
+                    g.window_profile = Profile::Macos;
+                    g.desktop_styles.macos.edges = false;
+                }
+                _ => {}
+            }
+            // Ses raccourcis : deux déjà pris par un hyprland.lua d'exemple.
+            let source = crate::keymap::parse_source(
+                "hl.bind(\"SUPER + left\", hl.dsp.focus({ workspace = \"e-1\" }))\n\
+                 hl.bind(\"SUPER + H\", hl.dsp.focus({ direction = \"left\" }))\n",
+            );
+            let binds = serde_json::json!([
+                { "modmask": 64, "key": "left", "submap": "", "description": "", "dispatcher": "HL.Dispatcher(focus)" },
+                { "modmask": 64, "key": "H", "submap": "", "description": "", "dispatcher": "HL.Dispatcher(focus)" },
+            ]);
+            self.app.key_report.essentials = crate::essentials::plan(
+                &self.app.cfg.general.keys,
+                &binds,
+                &source,
+                &[],
+                crate::window_profile::style(&self.app.cfg),
+            );
         }
         // Fenêtres, curseur, environnement (MLG-141, 142, 144) : valeurs
         // d'exemple, l'aperçu ne lit pas Hyprland.
@@ -3513,6 +3556,7 @@ impl Preview {
                 workspace: ws.into(),
                 focus: 0,
                 stashed: ws == crate::hypr::STASH,
+                minimized: false,
             };
             self.app.switcher = Some(super::switcher::Switcher {
                 win: iced::window::Id::unique(),

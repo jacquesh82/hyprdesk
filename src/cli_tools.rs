@@ -802,7 +802,7 @@ fn colors(config_path: &Path, args: &[String]) -> Result<String, String> {
     }
 }
 
-/// `hyprdesk window minimize|maximize|close` : fenêtre active (boutons de
+/// `hyprdesk window minimize|maximize|close|hide|snap <touche>` : fenêtre active (boutons de
 /// Hyprbars, raccourcis).
 fn window(args: &[String]) -> Result<String, String> {
     use hyprpanel_core::ipc;
@@ -821,8 +821,22 @@ fn window(args: &[String]) -> Result<String, String> {
             dispatch(r#"hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" })"#)
         }
         "close" => dispatch("hl.dsp.window.close()"),
+        "hide" => crate::hypr::hide_active_app()
+            .map(|n| crate::tr!("{n} fenêtre(s) masquée(s) (le dock les rappelle)", n = n)),
+        // Le démon sait ce qui est en plein bureau, et la zone utile.
+        "snap" => {
+            let key = args
+                .get(1)
+                .and_then(|a| crate::window_snap::Key::parse(a))
+                .ok_or_else(|| {
+                    crate::tr!("window snap : {k}", k = crate::window_snap::Key::NAMES)
+                })?;
+            crate::control::send(crate::control::Command::Snap(key))
+                .map(|_| String::new())
+                .map_err(|e| e.to_string())
+        }
         other => Err(crate::tr!(
-            "window {o} : minimize | maximize | close",
+            "window {o} : minimize | maximize | close | hide | snap <left|right|up|down|restore>",
             o = other
         )),
     }

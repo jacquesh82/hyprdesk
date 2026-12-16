@@ -1858,7 +1858,7 @@ impl App {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    most_recent(&crate::switcher::read_with(false), &list)
+                    most_recent(&crate::switcher::read_with(false, false), &list)
                 })
                 .await
                 .unwrap_or_default()
@@ -1892,7 +1892,7 @@ mod tests {
             {"address":"0xf","class":"firefox","title":"f","workspace":{"name":"1"},"focusHistoryID":0},
             {"address":"0xa","class":"kitty","title":"a","workspace":{"name":"1"},"focusHistoryID":1}
         ]);
-        let order = crate::switcher::parse_with(&v, false);
+        let order = crate::switcher::parse_with(&v, false, false);
         let list = vec!["0xb".to_string(), "0xa".to_string()];
         assert_eq!(most_recent(&order, &list), "0xa");
         assert_eq!(most_recent(&[], &list), "0xb", "sans ordre : la première");
