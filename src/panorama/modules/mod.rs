@@ -5,7 +5,8 @@
 //!
 //! Options des modules : `plugin_options.panorama`, clés `<module>.<option>`
 //! (`hue.hidden`, `notes.command`, `notes.monitor`, `meteo.city`,
-//! `news.feeds`, `streamdeck.keys`). Celles que la zone de configuration du Panorama montre
+//! `news.feeds`, `streamdeck.keys`,
+//! `youtube.channel`). Celles que la zone de configuration du Panorama montre
 //! sont déclarées dans `settings`.
 
 pub mod hue;
@@ -15,6 +16,7 @@ pub mod notes;
 pub mod settings;
 pub mod streamdeck;
 pub mod terminal;
+pub mod youtube;
 
 use crate::config::Config;
 use crate::tiling::OptValue;
@@ -29,6 +31,7 @@ pub const CATALOGUE: &[(&str, &str, &str)] = &[
     ("voice", "LYRA vocale", "audio-input-microphone"),
     ("meteo", "Météo", "weather-clear"),
     ("news", "Actualités", "hyprdesk-news"),
+    ("youtube", "YouTube", "hyprdesk-youtube"),
     ("media", "Musique", "audio-volume-high"),
     ("playlist", "Plateformes vidéo", "video-display"),
     ("clock", "Horloge", "preferences-system-time"),

@@ -74,6 +74,14 @@ pub fn of(module: &str) -> &'static [Setting] {
             },
             verify: Some(super::news::check),
         }],
+        "youtube" => &[Setting {
+            key: super::youtube::CHANNEL,
+            label: "Chaîne YouTube (@nom, adresse ou identifiant)",
+            kind: Kind::Text {
+                placeholder: "@nom",
+            },
+            verify: Some(super::youtube::check),
+        }],
         "notes" => &[
             Setting {
                 key: "command",

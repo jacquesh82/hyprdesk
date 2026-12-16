@@ -8,6 +8,18 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **YouTube module in the Panorama** — follows one channel: views gained,
+  pace of each video, engagement, publishing rhythm, and every video
+  compared with the median of its format (videos and Shorts apart), with a
+  list sorted by date, views, pace or engagement. It works without an
+  account, from the channel's public feed (15 latest videos); an optional
+  YouTube Data v3 key, entered in Settings → Plugins → Modules → YouTube,
+  adds subscribers, channel views, comments, the 50 latest videos and the
+  next milestone. Gains are computed from readings kept on the computer
+  (MLG-619).
+
 ### Changed
 
 - **Settings: everyday settings first in Bar, Launcher, Theme and Backup** —

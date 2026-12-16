@@ -2280,6 +2280,7 @@ impl App {
             "terminal" => self.panorama_terminal(&s.key, iced::Size::new(content.w, content.h)),
             "meteo" => self.panorama_meteo(iced::Size::new(content.w, content.h)),
             "news" => self.panorama_news(iced::Size::new(content.w, content.h)),
+            "youtube" => self.panorama_youtube(iced::Size::new(content.w, content.h)),
             "streamdeck" => self.panorama_streamdeck(&s.key, iced::Size::new(content.w, content.h)),
             "updates" => self.panorama_updates(iced::Size::new(content.w, content.h)),
             "aside" => self.panorama_aside(&s.key, iced::Size::new(content.w, content.h)),

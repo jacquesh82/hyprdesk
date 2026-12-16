@@ -319,6 +319,14 @@ pub struct State {
     pub news_at: Option<Instant>,
     pub news_feeds: Vec<String>,
     pub news_read: bool,
+    /// Suivi YouTube : dernier relevé, dernière erreur, instant et chaîne du
+    /// relevé demandé, relevé en cours, tri de la liste.
+    pub youtube: Option<crate::panorama::modules::youtube::Report>,
+    pub youtube_error: Option<String>,
+    pub youtube_at: Option<Instant>,
+    pub youtube_channel: String,
+    pub youtube_busy: bool,
+    pub youtube_sort: crate::panorama::modules::youtube::Sort,
     /// Réglages d'un module ouverts sur un écran (appui long sur une tuile) :
     /// (écran, module).
     pub module_sheet: Option<(String, String)>,
@@ -472,6 +480,16 @@ pub enum PMsg {
     NewsRefresh,
     /// Actualités : un titre touché, son article s'ouvre dans le navigateur.
     NewsOpen(String),
+    /// Chaîne YouTube relue : (chaîne lue, relevé ou raison de l'échec).
+    YoutubeRead(
+        String,
+        Result<crate::panorama::modules::youtube::Report, String>,
+    ),
+    /// Suivi YouTube : relire maintenant.
+    YoutubeRefresh,
+    /// Suivi YouTube : une page s'ouvre dans le navigateur.
+    YoutubeOpen(String),
+    YoutubeSort(crate::panorama::modules::youtube::Sort),
     /// Réglages d'un module sur un écran : (écran, module) ; `None` referme.
     ModuleSettings(Option<(String, String)>),
     /// Le panneau des réglages est touché : il reprend le clavier s'il l'a
@@ -1984,7 +2002,11 @@ impl App {
             | PMsg::MeteoRefresh
             | PMsg::NewsRead(..)
             | PMsg::NewsRefresh
-            | PMsg::NewsOpen(_)) => self.panorama_modules_update(m),
+            | PMsg::NewsOpen(_)
+            | PMsg::YoutubeRead(..)
+            | PMsg::YoutubeRefresh
+            | PMsg::YoutubeOpen(_)
+            | PMsg::YoutubeSort(_)) => self.panorama_modules_update(m),
             m @ (PMsg::ModuleSettings(_)
             | PMsg::ModuleSheetTouched
             | PMsg::ModuleSheetFocus
@@ -2133,6 +2155,7 @@ impl App {
                     self.panorama_hue_tick(),
                     self.panorama_meteo_tick(),
                     self.panorama_news_tick(),
+                    self.panorama_youtube_tick(),
                     self.panorama_module_sheet_tick(),
                 ]);
                 if !self.panorama.orphans_checked {

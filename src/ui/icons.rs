@@ -381,6 +381,10 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "hyprdesk-news" | "application-rss+xml" => {
             r#"<path d="M5 5h12v13a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1z"/><path d="M17 9h2a1 1 0 0 1 1 1v8a2 2 0 0 1-4 0"/><path d="M8 9h5M8 13h5M8 16h3"/>"#
         }
+        // YouTube (suivi d'une chaîne) : l'écran, sa lecture, ses barres.
+        "hyprdesk-youtube" => {
+            r#"<rect x="3" y="4" width="18" height="12" rx="3"/><path d="M10.5 7.5v5l4-2.5z"/><path d="M6 20v-1M10 20v-1M14 20v-1M18 20v-1"/>"#
+        }
         // Notes : un crayon.
         "accessories-text-editor" | "document-edit" => {
             r#"<path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M14 8l3 3"/>"#

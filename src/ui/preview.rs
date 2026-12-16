@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 252] = [
+const SCENES: [&str; 254] = [
     "desktop",
     "typography",
     "icons",
@@ -235,6 +235,8 @@ const SCENES: [&str; 252] = [
     "panorama-applications",
     "panorama-webradio",
     "panorama-meteo",
+    "panorama-youtube",
+    "panorama-youtube-bande",
     "panorama-meteo-accueil",
     "panorama-meteo-reglages",
     "panorama-notes-reglages",
@@ -4844,6 +4846,36 @@ impl Preview {
                 let p = &mut self.app.panorama;
                 p.meteo = Some(crate::panorama::modules::meteo::sample());
                 p.meteo_read = true;
+            }
+            // YouTube : le suivi d'une chaîne d'exemple (aucune requête), en
+            // grand, puis en tuile dans la zone d'accueil.
+            if let Some(scene) = SCENES[self.scene].strip_prefix("panorama-youtube") {
+                use crate::panorama::modules::youtube;
+                let g = &mut Arc::make_mut(&mut self.app.cfg).general;
+                g.panorama.layout = Layout::Dashboard;
+                g.plugin_options = crate::panorama::modules::with_option(
+                    g.plugin_options.clone(),
+                    youtube::ID,
+                    youtube::CHANNEL,
+                    "@exemple",
+                );
+                let p = &mut self.app.panorama;
+                p.youtube = Some(youtube::sample(chrono::Utc::now()));
+                p.youtube_channel = "@exemple".into();
+                p.youtube_at = Some(Instant::now());
+                if scene.is_empty() {
+                    g.panorama.design.tiles = vec![crate::panorama::design::Tile::new(
+                        youtube::ID,
+                        0.0,
+                        0.0,
+                        1.0,
+                        1.0,
+                    )];
+                } else {
+                    g.panorama.design.shortcut_profile = "audio".into();
+                    let sp = p.split.insert(Default::default());
+                    sp.modules = vec!["notes".into(), youtube::ID.into(), "meteo".into()];
+                }
             }
             // Météo dans la zone d'accueil du côte à côte (profil Musique) :
             // quatre modules, des tuiles plus petites.

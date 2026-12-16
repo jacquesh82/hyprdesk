@@ -248,6 +248,7 @@ impl App {
             "meteo" => self.panorama_meteo_refresh(),
             // Flux changés : `panorama_news_tick` voit la différence.
             "news" => self.panorama_news_tick(),
+            "youtube" => self.panorama_youtube_tick(),
             _ => Task::none(),
         }
     }
