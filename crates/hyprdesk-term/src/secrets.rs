@@ -4,8 +4,8 @@
 //! Attributs : `service = "hyprterm"`, `entry = <nom>`.
 
 use hyprdesk_i18n::tr;
-use hyprdesk_keyring::{Attributes, Error, Keyring};
 pub use hyprdesk_keyring::Secret;
+use hyprdesk_keyring::{Attributes, Error, Keyring};
 
 const SERVICE: (&str, &str) = ("service", "hyprterm");
 

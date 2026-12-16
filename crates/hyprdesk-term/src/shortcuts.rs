@@ -8,9 +8,9 @@
 //! raccourcis de départ : [`Keymap`] y ajoute ceux des réglages et des
 //! plugins (MLG-453).
 
+use hyprdesk_i18n::tr;
 use iced::keyboard::key::{Code, Named, Physical};
 use iced::keyboard::{Key, Modifiers};
-use hyprdesk_i18n::tr;
 use iced::widget::pane_grid::Axis;
 use std::collections::BTreeMap;
 
@@ -61,16 +61,36 @@ pub enum Action {
 pub const ACTIONS: &[(Action, &str, &str)] = &[
     (Action::NewTab, "new_tab", "Nouvel onglet"),
     (Action::NewWindow, "new_window", "Nouvelle fenêtre"),
-    (Action::ChooseProfile, "choose_profile", "Nouvel onglet avec un profil…"),
+    (
+        Action::ChooseProfile,
+        "choose_profile",
+        "Nouvel onglet avec un profil…",
+    ),
     (Action::SplitAuto, "split", "Nouveau panneau"),
-    (Action::Split(Axis::Vertical), "split_right", "Partager à droite"),
-    (Action::Split(Axis::Horizontal), "split_bottom", "Partager en bas"),
+    (
+        Action::Split(Axis::Vertical),
+        "split_right",
+        "Partager à droite",
+    ),
+    (
+        Action::Split(Axis::Horizontal),
+        "split_bottom",
+        "Partager en bas",
+    ),
     (Action::ClosePane, "close_pane", "Fermer le panneau"),
     (Action::CloseTab, "close_tab", "Fermer l'onglet"),
     (Action::NextTab, "next_tab", "Onglet suivant"),
     (Action::PrevTab, "previous_tab", "Onglet précédent"),
-    (Action::MoveTab(1), "move_tab_right", "Déplacer l'onglet à droite"),
-    (Action::MoveTab(-1), "move_tab_left", "Déplacer l'onglet à gauche"),
+    (
+        Action::MoveTab(1),
+        "move_tab_right",
+        "Déplacer l'onglet à droite",
+    ),
+    (
+        Action::MoveTab(-1),
+        "move_tab_left",
+        "Déplacer l'onglet à gauche",
+    ),
     (Action::NextPane, "next_pane", "Panneau suivant"),
     (Action::PrevPane, "previous_pane", "Panneau précédent"),
     (Action::Zoom, "zoom", "Agrandir le panneau"),
@@ -88,7 +108,10 @@ pub const ACTIONS: &[(Action, &str, &str)] = &[
 
 impl Action {
     pub fn name(self) -> Option<&'static str> {
-        ACTIONS.iter().find(|(a, ..)| *a == self).map(|(_, n, _)| *n)
+        ACTIONS
+            .iter()
+            .find(|(a, ..)| *a == self)
+            .map(|(_, n, _)| *n)
     }
 }
 
@@ -131,6 +154,12 @@ const NAMED: &[(&str, Named, &str)] = &[
     ("f11", Named::F11, "F11"),
     ("f12", Named::F12, "F12"),
 ];
+
+/// Noms affichés des touches (contrôle des traductions).
+#[cfg(test)]
+pub fn key_labels() -> impl Iterator<Item = &'static str> {
+    NAMED.iter().map(|(_, _, l)| *l)
+}
 
 /// Touches lues à leur place physique, quelle que soit la disposition.
 const PLACES: &[(&str, Code)] = &[
@@ -237,13 +266,13 @@ pub enum Bound {
     Plugin(String, String),
 }
 
-/// Codes physiques d'une touche écrite par sa lettre ou son chiffre : assez
-/// pour relire une combinaison comme si elle était tapée.
+/// Place physique d'une touche, quand elle compte : assez pour relire une
+/// combinaison comme si elle était tapée.
 fn place(key: &str) -> Physical {
-    PLACES
-        .iter()
-        .find(|(n, _)| *n == key)
-        .map_or(Physical::Code(Code::Lang5), |(_, c)| Physical::Code(*c))
+    PLACES.iter().find(|(n, _)| *n == key).map_or(
+        Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified),
+        |(_, c)| Physical::Code(*c),
+    )
 }
 
 /// Raccourcis en vigueur : ceux des réglages, des plugins, puis ceux de
@@ -276,8 +305,10 @@ impl Keymap {
                 None => match name.split_once('.') {
                     Some((p, a)) => Bound::Plugin(p.into(), a.into()),
                     None => {
-                        map.errors
-                            .push(hyprdesk_i18n::tr!("raccourci d'une action inconnue : {k}", k = name));
+                        map.errors.push(hyprdesk_i18n::tr!(
+                            "raccourci d'une action inconnue : {k}",
+                            k = name
+                        ));
                         continue;
                     }
                 },
@@ -304,12 +335,10 @@ impl Keymap {
 
     /// Ce que fait déjà cette combinaison.
     pub fn taken(&self, c: &Combo) -> Option<Bound> {
-        let key = NAMED
-            .iter()
-            .find(|(n, ..)| *n == c.key)
-            .map_or_else(|| Key::Character(c.key.as_str().into()), |(_, n, _)| {
-                Key::Named(*n)
-            });
+        let key = NAMED.iter().find(|(n, ..)| *n == c.key).map_or_else(
+            || Key::Character(c.key.as_str().into()),
+            |(_, n, _)| Key::Named(*n),
+        );
         self.find(&key, place(&c.key), c.mods)
     }
 
@@ -603,8 +632,16 @@ mod tests {
                 .collect()
         };
         let plugins = [
-            ("search".to_owned(), "open".to_owned(), Some("ctrl+shift+f".to_owned())),
-            ("ssh".to_owned(), "connect".to_owned(), Some("ctrl+shift+s".to_owned())),
+            (
+                "search".to_owned(),
+                "open".to_owned(),
+                Some("ctrl+shift+f".to_owned()),
+            ),
+            (
+                "ssh".to_owned(),
+                "connect".to_owned(),
+                Some("ctrl+shift+s".to_owned()),
+            ),
         ];
         let map = Keymap::new(
             &set(&[
@@ -618,21 +655,30 @@ mod tests {
         );
         assert_eq!(map.errors.len(), 2, "{:?}", map.errors);
         let alt = Modifiers::CTRL | Modifiers::ALT;
-        assert_eq!(map.find(&ch("t"), A, alt), Some(Bound::Action(Action::NewTab)));
+        assert_eq!(
+            map.find(&ch("t"), A, alt),
+            Some(Bound::Action(Action::NewTab))
+        );
         // Remplacés ou retirés : la touche revient au programme.
         assert_eq!(map.find(&ch("t"), A, CS), None);
         assert_eq!(map.find(&ch("l"), A, CS), None);
-        assert_eq!(map.find(&ch("n"), A, CS), Some(Bound::Action(Action::NewWindow)));
+        assert_eq!(
+            map.find(&ch("n"), A, CS),
+            Some(Bound::Action(Action::NewWindow))
+        );
         let search = Bound::Plugin("search".into(), "open".into());
         assert_eq!(map.find(&ch("f"), A, CS), Some(search.clone()));
         assert!(map.label(&search).is_some());
         assert_eq!(map.find(&ch("s"), A, CS), None);
         let ssh = Bound::Plugin("ssh".into(), "connect".into());
-        assert_eq!(
-            map.find(&n(Named::F9), A, Modifiers::empty()),
-            Some(ssh)
-        );
+        assert_eq!(map.find(&n(Named::F9), A, Modifiers::empty()), Some(ssh));
         assert_eq!(map.label(&Bound::Action(Action::Zoom)), None);
+        // Combinaisons déjà prises.
+        let taken = |s: &str| map.taken(&Combo::parse(s).unwrap());
+        assert_eq!(taken("ctrl+shift+f"), Some(search));
+        assert_eq!(taken("alt+3"), Some(Bound::Action(Action::GotoTab(2))));
+        assert_eq!(taken("ctrl+shift+]"), Some(Bound::Action(Action::NextPane)));
+        assert_eq!(taken("ctrl+shift+t"), None);
     }
 
     #[test]

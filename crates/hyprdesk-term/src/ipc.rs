@@ -293,8 +293,8 @@ fn send(c: &mut UnixStream, data: &[u8]) -> io::Result<()> {
 /// Passe une commande à distance au HyprTerm qui tourne.
 pub fn remote(args: Vec<String>, password: String) -> io::Result<Answer> {
     let none = || io::Error::other(hyprdesk_i18n::tr("aucun HyprTerm ne tourne"));
-    let mut c = UnixStream::connect(folder().ok_or_else(none)?.join("control.sock"))
-        .map_err(|_| none())?;
+    let mut c =
+        UnixStream::connect(folder().ok_or_else(none)?.join("control.sock")).map_err(|_| none())?;
     let data = serde_json::to_vec(&RemoteFrame {
         remote: args,
         password,

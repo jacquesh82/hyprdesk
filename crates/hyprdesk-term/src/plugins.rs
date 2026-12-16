@@ -151,10 +151,9 @@ impl Plugins {
                 _ => {
                     self.errors.remove(&id);
                     let calls = self.calls.clone();
-                    let host =
-                        Host::start(&id, &source, granted.clone(), opts.clone(), move |c| {
-                            let _ = calls.unbounded_send(c);
-                        });
+                    let host = Host::start(&id, &source, granted.clone(), opts.clone(), move |c| {
+                        let _ = calls.unbounded_send(c);
+                    });
                     self.running.insert(
                         id,
                         Running {
@@ -207,14 +206,10 @@ impl Plugins {
             .running()
             .into_iter()
             .flat_map(|p| {
-                p.manifest.iter().flat_map(|m| &m.actions).map(|a| {
-                    (
-                        p.id.clone(),
-                        a.id.clone(),
-                        a.label.clone(),
-                        a.key.clone(),
-                    )
-                })
+                p.manifest
+                    .iter()
+                    .flat_map(|m| &m.actions)
+                    .map(|a| (p.id.clone(), a.id.clone(), a.label.clone(), a.key.clone()))
             })
             .collect()
     }
@@ -261,7 +256,12 @@ pub fn stamp() -> Vec<(PathBuf, u64, Option<std::time::SystemTime>)> {
         files.push(d.join(config::SETTINGS_FILE));
     }
     for d in dirs() {
-        for e in std::fs::read_dir(d).into_iter().flatten().flatten().take(200) {
+        for e in std::fs::read_dir(d)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .take(200)
+        {
             files.push(e.path().join("main.lua"));
             files.push(e.path());
         }
@@ -382,10 +382,11 @@ impl App {
                 }
                 Task::none()
             }
-            CallKind::Notify { pane, title, body } => Task::perform(
-                crate::notify::show(title, body),
-                move |clicked| Message::Notified(pane, clicked),
-            ),
+            CallKind::Notify { pane, title, body } => {
+                Task::perform(crate::notify::show(title, body), move |clicked| {
+                    Message::Notified(pane, clicked)
+                })
+            }
             CallKind::Clipboard(t) => iced::clipboard::write(t),
             CallKind::Search(id, text) => match self.locate(id) {
                 Some((w, ..)) => self.open_search(w, text),

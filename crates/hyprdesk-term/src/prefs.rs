@@ -25,7 +25,7 @@ pub enum Section {
     Secrets,
 }
 
-const SECTIONS: &[(Section, &str)] = &[
+pub const SECTIONS: &[(Section, &str)] = &[
     (Section::Profiles, "Profils"),
     (Section::Behavior, "Comportement"),
     (Section::Shortcuts, "Raccourcis"),
@@ -86,7 +86,10 @@ impl App {
         }
         let mut settings = crate::app::window_settings(false);
         settings.size = Size::new(820.0, 620.0);
-        settings.min_size = Some(Size::new(640.0, 420.0));
+        // Taille fixe : Hyprland la laisse flotter au lieu de la ranger en
+        // mosaïque.
+        settings.min_size = Some(settings.size);
+        settings.resizable = false;
         let (id, opened) = window::open(settings);
         let profile = self
             .last
@@ -198,7 +201,8 @@ impl App {
                     p.drafts.clear();
                     self.save_settings();
                 } else {
-                    p.error = Some(tr("Ce profil est écrit dans hyprterm.lua : il s'y retire").into());
+                    p.error =
+                        Some(tr("Ce profil est écrit dans hyprterm.lua : il s'y retire").into());
                 }
             }
             Pref::OpenFolder(plugins) => {
@@ -222,9 +226,7 @@ impl App {
                 }
                 p.secret_name.clear();
                 let s = Secret::new(std::mem::take(&mut p.secret));
-                return Task::perform(secrets::store(name, s), |r| {
-                    Message::Prefs(Pref::Stored(r))
-                });
+                return Task::perform(secrets::store(name, s), |r| Message::Prefs(Pref::Stored(r)));
             }
             Pref::StoreRemote => {
                 if p.remote.is_empty() {
@@ -480,11 +482,20 @@ fn setting<'a>(app: &'a App, p: &'a Prefs, s: Setting, k: &'static Key) -> Eleme
                 let n = config::number(n.clamp(min, max));
                 Some(Pref::Set(s.clone(), n))
             };
-            let shown = draft.cloned().unwrap_or_else(|| v.to_string());
+            // Taille 0 : celle du thème.
+            let themed = k.name == "size" && n == 0.0;
+            let n = if themed {
+                crate::app::DEFAULT_SIZE.into()
+            } else {
+                n
+            };
+            let shown = draft
+                .cloned()
+                .unwrap_or_else(|| if themed { String::new() } else { v.to_string() });
             let (set, kind) = (s.clone(), k.kind);
             row![
                 small(c, "−", to(n - step)),
-                field(c, "", &shown)
+                field(c, if themed { tr("thème") } else { "" }, &shown)
                     .on_input(move |t| msg(Pref::Draft(set.clone(), Some(kind), t)))
                     .align_x(Alignment::Center)
                     .width(76),
@@ -530,6 +541,7 @@ fn setting<'a>(app: &'a App, p: &'a Prefs, s: Setting, k: &'static Key) -> Eleme
             });
             let hint = match k.kind {
                 Kind::Color => tr("celle du thème"),
+                Kind::Command => tr("le shell"),
                 _ => "",
             };
             let swatch = (k.kind == Kind::Color)
@@ -571,13 +583,13 @@ fn setting<'a>(app: &'a App, p: &'a Prefs, s: Setting, k: &'static Key) -> Eleme
     let origin = app.store.origin(&s);
     let back: Element<'a, Message> = match origin {
         Origin::Settings => small(c, "↺", Some(Pref::Unset(s))),
-        Origin::File => text("hyprterm.lua").size(11).color(c.muted).into(),
+        Origin::File => text(config::USER_FILE).size(11).color(c.muted).into(),
         Origin::Default => Space::new().into(),
     };
     row![
         container(label).width(Length::Fill),
         control,
-        container(back).width(if origin == Origin::File { 74 } else { 34 }),
+        container(back).width(74),
     ]
     .spacing(10)
     .height(34)
@@ -593,15 +605,12 @@ fn shortcuts<'a>(app: &'a App, p: &'a Prefs, mut body: Body<'a>) -> Body<'a> {
             "Ctrl+Maj+C et Ctrl+Maj+V copient et collent. Une combinaison retirée revient au programme du terminal.",
         ),
     ));
-    let rows = ACTIONS
-        .iter()
-        .map(|(a, ..)| Bound::Action(*a))
-        .chain(
-            app.plugins
-                .actions()
-                .into_iter()
-                .map(|(p, a, ..)| Bound::Plugin(p, a)),
-        );
+    let rows = ACTIONS.iter().map(|(a, ..)| Bound::Action(*a)).chain(
+        app.plugins
+            .actions()
+            .into_iter()
+            .map(|(p, a, ..)| Bound::Plugin(p, a)),
+    );
     for b in rows {
         let name = bound_name(&b);
         let s = Setting::Shortcut(name.clone());
@@ -764,7 +773,7 @@ fn plugin<'a>(app: &'a App, p: &'a Prefs, f: &'a Found) -> Element<'a, Message> 
                     .width(260)
                     .into(),
                 // Une liste s'écrit dans hyprterm.lua.
-                _ => text("hyprterm.lua").size(11).color(c.muted).into(),
+                _ => text(config::USER_FILE).size(11).color(c.muted).into(),
             };
             col = col.push(
                 row![container(text(label).size(13)).width(Length::Fill), control]
@@ -897,11 +906,7 @@ fn flat(c: Chrome, s: button::Status, on: bool) -> button::Style {
     }
 }
 
-fn switch<'a>(
-    c: Chrome,
-    on: bool,
-    f: impl Fn(bool) -> Message + 'a,
-) -> Element<'a, Message> {
+fn switch<'a>(c: Chrome, on: bool, f: impl Fn(bool) -> Message + 'a) -> Element<'a, Message> {
     toggler(on)
         .on_toggle(f)
         .size(20)

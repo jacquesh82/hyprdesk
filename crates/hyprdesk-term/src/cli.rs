@@ -30,7 +30,7 @@ pub enum Cli {
     Remote(Vec<String>),
 }
 
-const USAGE: &str = "\
+pub const USAGE: &str = "\
 Usage : hyprterm [options] [-e programme [arguments…]]
         hyprterm config [list|get|set|unset] …   réglages
         hyprterm plugin [list|enable|disable] …  plugins
@@ -155,7 +155,9 @@ mod tests {
             a.command,
             vec![OsString::from("htop"), OsString::from("-d")]
         );
-        assert!(matches!(p(&["--profile=Serveurs"]), Ok(Cli::Run(a)) if a.profile.as_deref() == Some("Serveurs")));
+        assert!(
+            matches!(p(&["--profile=Serveurs"]), Ok(Cli::Run(a)) if a.profile.as_deref() == Some("Serveurs"))
+        );
         assert!(matches!(p(&["config", "list"]), Ok(Cli::Settings(v)) if v == ["config", "list"]));
         assert!(matches!(p(&["@", "ls"]), Ok(Cli::Remote(v)) if v == ["ls"]));
         // Un programme nommé « config » se lance par -e.

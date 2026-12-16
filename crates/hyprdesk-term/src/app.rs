@@ -38,7 +38,7 @@ pub const APP_ID: &str = "io.github.jacquesh82.HyprTerm";
 pub const DEFAULT_FONT: &str = "Mindlog Terminal";
 
 /// Taille du texte de départ (12 pt à 96 ppp, comme kitty).
-const DEFAULT_SIZE: f32 = 16.0;
+pub const DEFAULT_SIZE: f32 = 16.0;
 
 /// Hauteur de la barre des onglets (barre de titre).
 pub const BAR_HEIGHT: f32 = 36.0;
@@ -59,8 +59,7 @@ fn font(name: &str) -> iced::Font {
     }))
 }
 
-/// Maj est enfoncée (Maj+Entrée dans le sélecteur et la recherche). Tenu à
-/// part des messages : chaque message redessine les fenêtres.
+/// Maj est enfoncée (Maj+clic dans le sélecteur). Tenu à part des messages : chaque message redessine les fenêtres.
 static SHIFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn shift() -> bool {
@@ -197,18 +196,13 @@ pub enum Message {
     Drag(window::Id),
     ToggleMaximize(window::Id),
     Escape(window::Id),
-    Enter(window::Id),
+    /// Entrée que personne n'a prise ; `true` : avec Maj.
+    Enter(window::Id, bool),
     /// Connexion Wayland d'une fenêtre ouverte, pour les fichiers qu'on y
     /// lâche (MLG-562).
     DndReady(window::Id, Option<hyprdesk_dnd::Handles>),
     /// Glisser-déposer Wayland : fichiers lâchés sur une fenêtre.
     Dnd(hyprdesk_dnd::Event),
-    /// Option « Complétion à la saisie » (MLG-573).
-    ToggleCompletion,
-    /// Option « Intégration au shell » (MLG-574).
-    ToggleIntegration,
-    /// Option « Suggestion de l'historique » (MLG-575).
-    ToggleGhost,
     /// Les historiques ont été lus.
     History(History),
     /// Accepter le texte fantôme du terminal : en entier, ou (`true`) son
@@ -230,8 +224,8 @@ pub enum OverlayKey {
     Escape,
     Up,
     Down,
-    /// F3, Maj+F3.
-    Next,
+    /// F3 ; `true` : Maj+F3.
+    Next(bool),
 }
 
 /// Ce que le clavier fait de la liste de complétion.
@@ -339,6 +333,8 @@ pub enum Menu {
         selection: Option<String>,
         /// Terminal cliqué.
         term: TermId,
+        /// Motif d'un plugin sous le clic : son rang et le texte.
+        hint: Option<(usize, String)>,
         /// Entrées des plugins : (plugin, rang, libellé).
         plugins: Vec<(String, usize, String)>,
     },
@@ -695,20 +691,9 @@ impl App {
         let saved = self.store.save();
         self.configure();
         if let Err(e) = saved {
-            self.config_errors.push(hyprdesk_i18n::tr!(
-                "réglages non enregistrés : {e}",
-                e = e
-            ));
+            self.config_errors
+                .push(hyprdesk_i18n::tr!("réglages non enregistrés : {e}", e = e));
         }
-    }
-
-    /// Bascule un réglage (menu de l'application).
-    fn toggle(&mut self, name: &str, on: bool) {
-        self.store.set(
-            &config::Setting::Global(name.to_owned()),
-            serde_json::Value::Bool(on),
-        );
-        self.save_settings();
     }
 
     pub fn profile_of(&self, t: &Term) -> &Profile {
@@ -826,7 +811,8 @@ impl App {
             term::spawn_spec(req, cwd, self.options.shell_integration)
         };
         // Le terminal d'où part une commande à distance.
-        spec.env.push(("HYPRTERM_PANE".into(), id.to_string().into()));
+        spec.env
+            .push(("HYPRTERM_PANE".into(), id.to_string().into()));
         let mut t = Term::new(id, spec, profile, req.args.hold);
         configure_colors(&mut t.screen, self.palette.as_ref(), profile);
         self.terms.insert(id, t);
@@ -861,12 +847,7 @@ impl App {
         self.add_tab_in(w, req, cwd)
     }
 
-    fn add_tab_in(
-        &mut self,
-        w: window::Id,
-        req: &Request,
-        cwd: Option<PathBuf>,
-    ) -> Task<Message> {
+    fn add_tab_in(&mut self, w: window::Id, req: &Request, cwd: Option<PathBuf>) -> Task<Message> {
         if !self.windows.contains_key(&w) {
             return Task::none();
         }
@@ -1413,6 +1394,7 @@ impl App {
                     path: None,
                     selection: self.selections.get(&term).cloned(),
                     term,
+                    hint: None,
                     plugins: Vec::new(),
                 });
                 self.ask_menu(term);
@@ -1777,6 +1759,10 @@ impl App {
                 self.popup = None;
                 let cwd = self.terms.get(&id).and_then(Term::prompt_cwd);
                 let path = resolve_path(&c.paths, cwd.as_deref());
+                let hint = self
+                    .terms
+                    .get(&id)
+                    .and_then(|t| self.plugins.hint_at(&t.screen, c.cell));
                 if let Some(win) = self.windows.get_mut(&w) {
                     if let Some(t) = win.tab_mut()
                         && let Some(p) = t.pane_of(id)
@@ -1789,6 +1775,7 @@ impl App {
                         path,
                         selection: c.selection.clone(),
                         term: id,
+                        hint,
                         plugins: Vec::new(),
                     });
                 }
@@ -1910,7 +1897,7 @@ impl App {
                         OverlayKey::Escape => Pick::Close,
                         OverlayKey::Up => Pick::Up,
                         OverlayKey::Down => Pick::Down,
-                        OverlayKey::Next => return Task::none(),
+                        OverlayKey::Next(_) => return Task::none(),
                     };
                     return self.picker(w, m);
                 }
@@ -1919,7 +1906,7 @@ impl App {
                         OverlayKey::Escape => Find::Close,
                         OverlayKey::Up => Find::Older,
                         OverlayKey::Down => Find::Newer,
-                        OverlayKey::Next => Find::Submit,
+                        OverlayKey::Next(newer) => Find::Submit(newer),
                     };
                     return self.find(w, m);
                 }
@@ -1982,19 +1969,20 @@ impl App {
                 }
                 return self.update(Message::Overlay(w, OverlayKey::Escape));
             }
-            Message::Enter(w) => {
+            Message::Enter(w, shift) => {
+                if let Some(win) = self.windows.get(&w)
+                    && win.confirm.is_none()
+                {
+                    if win.picker.is_some() {
+                        return self.picker(w, Pick::Accept(None, shift));
+                    }
+                    if win.find.as_ref().is_some_and(|f| f.typing) {
+                        return self.find(w, Find::Submit(shift));
+                    }
+                }
                 if self.windows.get(&w).is_some_and(|w| w.confirm.is_some()) {
                     return self.update(Message::Confirm(w, true));
                 }
-            }
-            Message::ToggleCompletion => {
-                self.toggle("completion", !self.options.completion);
-            }
-            Message::ToggleIntegration => {
-                self.toggle("shell_integration", !self.options.shell_integration);
-            }
-            Message::ToggleGhost => {
-                self.toggle("ghost", !self.options.ghost);
             }
             Message::History(read) => {
                 // Ce qui a été noté pendant la lecture vient après.
@@ -2313,11 +2301,7 @@ impl App {
 
     /// Écrit un mot de passe du trousseau dans un terminal, s'il en attend
     /// un : ailleurs, il s'afficherait.
-    fn secret_read(
-        &mut self,
-        id: TermId,
-        r: Result<Option<Secret>, String>,
-    ) -> Task<Message> {
+    fn secret_read(&mut self, id: TermId, r: Result<Option<Secret>, String>) -> Task<Message> {
         let Some((w, ..)) = self.locate(id) else {
             return Task::none();
         };
@@ -2333,10 +2317,10 @@ impl App {
                 t.input(b"\r");
                 return Task::none();
             }
-            Ok(Some(_)) => hyprdesk_i18n::tr(
-                "Aucun mot de passe n'est attendu ici : il se serait affiché",
-            )
-            .to_owned(),
+            Ok(Some(_)) => {
+                hyprdesk_i18n::tr("Aucun mot de passe n'est attendu ici : il se serait affiché")
+                    .to_owned()
+            }
             Ok(None) => hyprdesk_i18n::tr("Cette entrée n'est plus dans le trousseau").to_owned(),
             Err(e) => e,
         };
@@ -2385,9 +2369,7 @@ impl App {
         }
         #[cfg(unix)]
         if let Some(s) = &self.server {
-            subs.push(
-                Subscription::run_with(s.clone(), ipc::subscription).map(Message::Request),
-            );
+            subs.push(Subscription::run_with(s.clone(), ipc::subscription).map(Message::Request));
         }
         // La lecture d'un programme ne démarre qu'une fois celui-ci lancé
         // (première taille connue).
@@ -2483,14 +2465,17 @@ fn events(e: iced::Event, status: event::Status, id: window::Id) -> Option<Messa
         }
         Event::Keyboard(keyboard::Event::KeyPressed {
             key: keyboard::Key::Named(n),
+            modifiers,
             ..
         }) => match n {
             Named::Escape if status == event::Status::Ignored => Some(Message::Escape(id)),
-            Named::Enter if status == event::Status::Ignored => Some(Message::Enter(id)),
+            Named::Enter if status == event::Status::Ignored => {
+                Some(Message::Enter(id, modifiers.shift()))
+            }
             Named::Escape => Some(Message::Overlay(id, OverlayKey::Escape)),
             Named::ArrowUp => Some(Message::Overlay(id, OverlayKey::Up)),
             Named::ArrowDown => Some(Message::Overlay(id, OverlayKey::Down)),
-            Named::F3 => Some(Message::Overlay(id, OverlayKey::Next)),
+            Named::F3 => Some(Message::Overlay(id, OverlayKey::Next(modifiers.shift()))),
             _ => None,
         },
         _ => None,

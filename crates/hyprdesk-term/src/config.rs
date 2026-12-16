@@ -59,7 +59,7 @@ pub const GLOBAL: &[Key] = &[
     ),
     key(
         "remote_control",
-        "Commande à distance (hyprterm @)",
+        "Commande à distance",
         Kind::Choice(&[
             ("off", "Refusée"),
             ("password", "Avec mot de passe"),
@@ -70,13 +70,13 @@ pub const GLOBAL: &[Key] = &[
 
 /// Réglages d'un profil.
 pub const PROFILE: &[Key] = &[
-    key("font", "Police (vide : celle du thème)", Kind::Text),
+    key("font", "Police", Kind::Text),
+    key("size", "Taille du texte", Kind::Number(0.0, 72.0, 1.0)),
     key(
-        "size",
-        "Taille du texte (0 : celle du thème)",
-        Kind::Number(0.0, 72.0, 1.0),
+        "line_height",
+        "Hauteur de ligne",
+        Kind::Number(0.8, 3.0, 0.05),
     ),
-    key("line_height", "Hauteur de ligne", Kind::Number(0.8, 3.0, 0.05)),
     key("padding", "Marge", Kind::Number(0.0, 60.0, 1.0)),
     key("opacity", "Opacité du fond", Kind::Number(0.2, 1.0, 0.05)),
     key("follow_theme", "Suivre le thème du bureau", Kind::Bool),
@@ -97,7 +97,7 @@ pub const PROFILE: &[Key] = &[
         "Lignes d'historique",
         Kind::Number(0.0, 1_000_000.0, 1000.0),
     ),
-    key("command", "Programme (vide : le shell)", Kind::Command),
+    key("command", "Programme", Kind::Command),
     key("cwd", "Dossier de départ", Kind::Text),
     key(
         "on_exit",
@@ -210,7 +210,11 @@ impl Config {
 
 /// Nom affiché d'un profil.
 pub fn profile_label(name: &str) -> &str {
-    if name == DEFAULT { tr("Par défaut") } else { name }
+    if name == DEFAULT {
+        tr("Par défaut")
+    } else {
+        name
+    }
 }
 
 /// Dossier des réglages : `HYPRTERM_CONFIG_DIR` (essais), sinon celui de
@@ -384,7 +388,10 @@ impl Store {
             });
             objects(&mut v);
             if !v.is_object() {
-                errors.push(hyprdesk_i18n::tr!("{f} : une liste à la place des réglages", f = name));
+                errors.push(hyprdesk_i18n::tr!(
+                    "{f} : une liste à la place des réglages",
+                    f = name
+                ));
                 v = json!({});
             }
             v
@@ -570,8 +577,8 @@ impl Store {
             })
             .collect();
         let flag = |k: &str| top[k].as_bool().unwrap_or(true);
-        let text = |k: &str| top[k].as_str().unwrap_or_default().to_owned();
-        let mut default_profile = text("default_profile");
+        let string = |k: &str| top[k].as_str().unwrap_or_default().to_owned();
+        let mut default_profile = string("default_profile");
         if !profiles.contains_key(&default_profile) {
             errors.push(hyprdesk_i18n::tr!(
                 "profil de départ absent : {p}",
@@ -585,7 +592,7 @@ impl Store {
             ghost: flag("ghost"),
             shell_integration: flag("shell_integration"),
             confirm_close: flag("confirm_close"),
-            remote_control: match text("remote_control").as_str() {
+            remote_control: match string("remote_control").as_str() {
                 "on" => Remote::On,
                 "password" => Remote::Password,
                 _ => Remote::Off,
@@ -636,12 +643,12 @@ fn profile(name: &str, v: Option<&Value>, parent: &Value, errors: &mut Vec<Strin
 }
 
 fn read_profile(name: &str, v: &Value) -> Profile {
-    let text = |k: &str| v[k].as_str().filter(|s| !s.is_empty());
+    let string = |k: &str| v[k].as_str().filter(|s| !s.is_empty());
     let number = |k: &str| v[k].as_f64().unwrap_or_default() as f32;
-    let rgb = |k: &str| text(k).and_then(color);
+    let rgb = |k: &str| string(k).and_then(color);
     Profile {
         name: name.to_owned(),
-        font: text("font").map(str::to_owned),
+        font: string("font").map(str::to_owned),
         size: Some(number("size")).filter(|s| *s >= 1.0),
         line_height: number("line_height"),
         padding: number("padding"),
@@ -656,7 +663,7 @@ fn read_profile(name: &str, v: &Value) -> Profile {
             .flatten()
             .filter_map(|c| c.as_str().and_then(color))
             .collect(),
-        cursor: match text("cursor") {
+        cursor: match string("cursor") {
             Some("beam") => CursorShape::Beam,
             Some("underline") => CursorShape::Underline,
             _ => CursorShape::Block,
@@ -668,8 +675,8 @@ fn read_profile(name: &str, v: &Value) -> Profile {
             .flatten()
             .filter_map(|s| s.as_str().map(str::to_owned))
             .collect(),
-        cwd: text("cwd").map(expand_home),
-        hold: text("on_exit") == Some("hold"),
+        cwd: string("cwd").map(expand_home),
+        hold: string("on_exit") == Some("hold"),
         bell: v["bell"] == true,
         scroll_on_output: v["scroll_on_output"] == true,
     }
@@ -802,10 +809,8 @@ pub fn words(s: &str) -> Vec<String> {
 pub fn join_words(list: &[String]) -> String {
     list.iter()
         .map(|w| {
-            let plain = !w.is_empty()
-                && !w
-                    .chars()
-                    .any(|c| c.is_whitespace() || "'\"\\".contains(c));
+            let plain =
+                !w.is_empty() && !w.chars().any(|c| c.is_whitespace() || "'\"\\".contains(c));
             if plain {
                 w.clone()
             } else {
@@ -852,9 +857,10 @@ fn lua_key(k: &str) -> String {
         "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if",
         "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
     ];
-    let name = k.chars().enumerate().all(|(i, c)| {
-        c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
-    });
+    let name = k
+        .chars()
+        .enumerate()
+        .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
     if name && !k.is_empty() && !RESERVED.contains(&k) {
         k.to_owned()
     } else {

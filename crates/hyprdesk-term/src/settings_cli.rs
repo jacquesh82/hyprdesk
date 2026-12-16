@@ -12,7 +12,7 @@ use hyprterm_plugin::{Permission, Registry};
 use serde_json::{Value, json};
 use std::process::ExitCode;
 
-const USAGE: &str = "\
+pub const USAGE: &str = "\
 Usage : hyprterm config list [--json]        réglages et leurs valeurs
         hyprterm config get CLÉ              une valeur
         hyprterm config set CLÉ VALEUR…      la change (settings.lua)
@@ -85,9 +85,13 @@ fn answer(args: &[&str]) -> Result<String, String> {
                 }),
                 kind => config::parse_value(kind, &v.join(" "))?,
             };
-            if *k == "default_profile" && !value.as_str().is_some_and(|p| c.profiles.contains_key(p))
+            if *k == "default_profile"
+                && !value.as_str().is_some_and(|p| c.profiles.contains_key(p))
             {
-                return Err(hyprdesk_i18n::tr!("profil inconnu : {p}", p = plain(&value)));
+                return Err(hyprdesk_i18n::tr!(
+                    "profil inconnu : {p}",
+                    p = plain(&value)
+                ));
             }
             if let Setting::Shortcut(_) = &s {
                 let map = c.shortcuts.clone();
@@ -133,9 +137,7 @@ fn answer(args: &[&str]) -> Result<String, String> {
                 return Err(hyprdesk_i18n::tr!("profil inconnu : {p}", p = name));
             }
             if !store.remove_profile(name) {
-                return Err(
-                    tr("Ce profil est écrit dans hyprterm.lua : il s'y retire").into(),
-                );
+                return Err(tr("Ce profil est écrit dans hyprterm.lua : il s'y retire").into());
             }
             save(&store)
         }
@@ -143,7 +145,11 @@ fn answer(args: &[&str]) -> Result<String, String> {
             .plugins
             .iter()
             .map(|p| {
-                let on = if active(p) { tr("activé") } else { tr("coupé") };
+                let on = if active(p) {
+                    tr("activé")
+                } else {
+                    tr("coupé")
+                };
                 let (name, perms) = match &p.manifest {
                     Ok(m) => (m.name.clone(), permissions(&m.permissions)),
                     Err(e) => (e.clone(), String::new()),
@@ -344,4 +350,36 @@ fn plugin_schema(r: &Registry) -> Value {
             v
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Libellés donnés par des tables plutôt que par `tr("…")` : le contrôle
+    /// du catalogue de hyprdesk ne les voit pas.
+    #[test]
+    fn libelles_traduits() {
+        let mut l: Vec<&str> = Vec::new();
+        for k in GLOBAL.iter().chain(PROFILE) {
+            l.push(k.label);
+            if let Kind::Choice(c) = k.kind {
+                l.extend(c.iter().map(|(_, l)| *l));
+            }
+        }
+        l.extend(ACTIONS.iter().map(|(_, _, l)| *l));
+        l.extend(Permission::ALL.iter().map(|p| p.label()));
+        l.extend(crate::prefs::SECTIONS.iter().map(|(_, l)| *l));
+        l.extend(crate::shortcuts::key_labels());
+        l.extend(crate::cli::USAGE.lines());
+        l.extend(USAGE.lines());
+        #[cfg(unix)]
+        l.extend(crate::remote::USAGE.lines());
+        let en = hyprdesk_i18n::catalog();
+        let missing: Vec<&str> = l
+            .into_iter()
+            .filter(|s| s.chars().any(char::is_alphabetic) && !en.contains_key(*s))
+            .collect();
+        assert!(missing.is_empty(), "sans traduction : {missing:#?}");
+    }
 }

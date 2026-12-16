@@ -34,8 +34,8 @@ pub enum Find {
     /// Résultat plus ancien (vers le haut) ou plus récent.
     Older,
     Newer,
-    /// Entrée : plus ancien, plus récent avec Maj.
-    Submit,
+    /// Entrée, F3 : plus ancien, plus récent avec Maj (`true`).
+    Submit(bool),
     Close,
 }
 
@@ -148,7 +148,6 @@ impl App {
     }
 
     pub fn find(&mut self, w: window::Id, m: Find) -> Task<Message> {
-        let newer = crate::app::shift();
         let Some(win) = self.windows.get_mut(&w) else {
             return Task::none();
         };
@@ -161,11 +160,11 @@ impl App {
             Find::Query(q) => f.query = q,
             Find::ToggleRegex => f.regex = !f.regex,
             Find::ToggleCase => f.case = !f.case,
-            Find::Older | Find::Newer | Find::Submit => {
+            Find::Older | Find::Newer | Find::Submit(_) => {
                 let newer = match m {
+                    Find::Submit(newer) => newer,
                     Find::Older => false,
-                    Find::Newer => true,
-                    _ => newer,
+                    _ => true,
                 };
                 f.step(newer);
                 again = false;
@@ -228,12 +227,13 @@ pub fn view<'a>(c: Chrome, w: window::Id, f: &'a Finder) -> Element<'a, Message>
         text_input(tr("Rechercher"), &f.query)
             .id(INPUT)
             .on_input(move |q| msg(Find::Query(q)))
-            .on_submit(msg(Find::Submit))
             .size(13)
             .width(Length::Fill)
             .padding(Padding::from([5, 8]))
             .style(move |_, _| crate::ui::input(c)),
-        container(state.size(12)).width(88).align_x(Alignment::Center),
+        container(state.size(12))
+            .width(88)
+            .align_x(Alignment::Center),
         toggle("▲", false, Find::Older),
         toggle("▼", false, Find::Newer),
         toggle("Aa", f.case, Find::ToggleCase),
@@ -252,7 +252,6 @@ pub fn view<'a>(c: Chrome, w: window::Id, f: &'a Finder) -> Element<'a, Message>
     ]
     .into()
 }
-
 
 #[cfg(test)]
 mod tests {

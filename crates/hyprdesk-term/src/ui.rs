@@ -4,10 +4,10 @@
 
 use crate::app::{App, BAR_HEIGHT, Chrome, Closing, Menu, Message, PANE_SPACING, Popup, Tab, Win};
 use crate::complete::Kind;
+use crate::config::CursorShape;
 use crate::dock::{self, Drop};
 use crate::shortcuts::{Action, Bound};
 use hyprdesk_i18n::tr;
-use crate::config::CursorShape;
 use hyprterm_view::TerminalView;
 use hyprterm_vt::screen::CursorShape as Shape;
 use iced::widget::pane_grid::{self, Axis, PaneGrid};
@@ -20,7 +20,7 @@ use iced::{
 };
 
 /// Largeur d'un menu.
-pub const MENU_WIDTH: f32 = 270.0;
+pub const MENU_WIDTH: f32 = 300.0;
 
 /// Largeur d'un bouton de la barre (+, menu, fermer).
 const BUTTON: f32 = 36.0;
@@ -691,13 +691,11 @@ fn shorten(title: &str) -> String {
     s
 }
 
-
 fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a, Message> {
     use Action::*;
     let c = app.chrome;
     let key = |a: Action| app.keymap.label(&Bound::Action(a));
-    let entry =
-        |label: &'static str, a: Action, id| Item::Act(label, key(a), Message::Do(id, a));
+    let entry = |label: &'static str, a: Action, id| Item::Act(label, key(a), Message::Do(id, a));
     let focused = win.tab().and_then(|t| t.focused_term());
     let several = win.tab().is_some_and(|t| t.panes.len() > 1);
     let zoomed = win.tab().is_some_and(|t| t.panes.maximized().is_some());
@@ -708,6 +706,7 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             path,
             selection,
             term,
+            hint,
             plugins,
         } => {
             let mut v = Vec::new();
@@ -745,6 +744,16 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                     "Copier l'adresse du lien",
                     None,
                     Some(Message::Copy(url.clone())),
+                ));
+            }
+            if let Some((n, text)) = hint
+                && let Some(h) = app.plugins.hints.get(*n)
+            {
+                v.push(Item::Sep);
+                v.push(Item::Plugin(
+                    h.label.clone(),
+                    Some(tr("Ctrl+clic").to_owned()),
+                    Message::Hint(*term, *n, text.clone()),
                 ));
             }
             if !plugins.is_empty() {
@@ -832,25 +841,6 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
                 entry("Réduire le texte", FontSmaller, id),
                 entry("Taille normale", FontReset, id),
                 Item::Sep,
-                Item::Entry(
-                    "Complétion à la saisie",
-                    Some(if app.options.completion {
-                        "Activée"
-                    } else {
-                        "Désactivée"
-                    }),
-                    Some(Message::ToggleCompletion),
-                ),
-                Item::Entry(
-                    "Suggestion de l'historique",
-                    Some(if app.options.ghost {
-                        "Activée"
-                    } else {
-                        "Désactivée"
-                    }),
-                    Some(Message::ToggleGhost),
-                ),
-                Item::Sep,
                 entry(
                     if win.fullscreen {
                         "Quitter le plein écran"
@@ -879,25 +869,6 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             if !actions.is_empty() {
                 actions.push(Item::Sep);
                 v.splice(4..4, actions);
-            }
-            // L'intégration ne se charge que dans un shell Unix.
-            if cfg!(unix) {
-                let after = v
-                    .iter()
-                    .position(|i| matches!(i, Item::Entry("Complétion à la saisie", ..)))
-                    .map_or(v.len(), |i| i + 1);
-                v.insert(
-                    after,
-                    Item::Entry(
-                        "Intégration au shell",
-                        Some(if app.options.shell_integration {
-                            "Activée"
-                        } else {
-                            "Désactivée"
-                        }),
-                        Some(Message::ToggleIntegration),
-                    ),
-                );
             }
             (*at, v)
         }
@@ -930,6 +901,15 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             Item::Owned(label, msg) => item(c, id, label, None, msg),
         });
     }
+    let body_h = win.body().height;
+    // Plus long que la fenêtre : il défile.
+    let col: Element<'a, Message> = if height + 4.0 > body_h {
+        iced::widget::scrollable(col)
+            .height((body_h - 14.0).max(ITEM_HEIGHT))
+            .into()
+    } else {
+        col.into()
+    };
     let card = container(col)
         .width(MENU_WIDTH)
         .padding(5)
@@ -949,7 +929,6 @@ fn menu<'a>(app: &'a App, id: window::Id, win: &'a Win, m: &Menu) -> Element<'a,
             ..Default::default()
         });
     // Position dans la zone des panneaux, gardée dans la fenêtre.
-    let body_h = win.size.height - BAR_HEIGHT;
     let x =
         at.x.clamp(0.0, (win.size.width - MENU_WIDTH - 4.0).max(0.0));
     let y = (at.y - BAR_HEIGHT).clamp(0.0, (body_h - height - 4.0).max(0.0));

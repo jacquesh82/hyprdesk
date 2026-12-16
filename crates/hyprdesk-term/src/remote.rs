@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "\
+pub const USAGE: &str = "\
 Usage : hyprterm @ commande [options]
 
   ls                           fenêtres, onglets et panneaux, en JSON
@@ -54,10 +54,7 @@ pub fn client(mut args: Vec<String>) -> ExitCode {
     if args[0] == "send-text" && args.last().is_some_and(|a| a == "-") {
         use std::io::Read;
         let mut text = String::new();
-        if let Err(e) = std::io::stdin()
-            .take(512 * 1024)
-            .read_to_string(&mut text)
-        {
+        if let Err(e) = std::io::stdin().take(512 * 1024).read_to_string(&mut text) {
             return fail(e.to_string(), 2);
         }
         *args.last_mut().expect("texte") = text;
@@ -216,7 +213,11 @@ impl App {
             Ok(o) => o,
             Err(e) => return (Err(e), none()),
         };
-        if let Some(p) = o.profile.as_ref().filter(|p| !self.config.profiles.contains_key(*p)) {
+        if let Some(p) = o
+            .profile
+            .as_ref()
+            .filter(|p| !self.config.profiles.contains_key(*p))
+        {
             return (
                 Err(hyprdesk_i18n::tr!("profil inconnu : {p}", p = p)),
                 none(),

@@ -64,6 +64,8 @@ pub struct Picker {
     pub error: Option<String>,
     /// Nouvelle entrée : son mot de passe.
     secret: String,
+    /// Nom du plugin dont viennent les entrées.
+    title: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -72,8 +74,9 @@ pub enum Pick {
     Secret(String),
     Up,
     Down,
-    /// Entrée, ou clic sur une ligne. `true` : avec Maj (dans un panneau).
-    Accept(Option<usize>),
+    /// Entrée (`None` : la ligne choisie), ou clic sur une ligne ; `true` :
+    /// avec Maj, dans un panneau.
+    Accept(Option<usize>, bool),
     Close,
     Entries(Result<Vec<String>, String>),
     Stored(Result<(), String>),
@@ -90,6 +93,7 @@ impl Picker {
             loading: false,
             error: None,
             secret: String::new(),
+            title: None,
         }
     }
 
@@ -216,6 +220,13 @@ impl App {
             Vec::new(),
         );
         p.loading = true;
+        p.title = self
+            .plugins
+            .registry
+            .running()
+            .iter()
+            .find(|f| f.id == plugin)
+            .and_then(|f| Some(f.manifest.as_ref().ok()?.name.clone()));
         self.show_picker(w, p)
     }
 
@@ -273,7 +284,6 @@ impl App {
     }
 
     pub fn picker(&mut self, w: window::Id, m: Pick) -> Task<Message> {
-        let split = crate::app::shift();
         let Some(win) = self.windows.get_mut(&w) else {
             return Task::none();
         };
@@ -329,7 +339,7 @@ impl App {
                 p.loading = false;
                 p.error = Some(e);
             }
-            Pick::Accept(None) if p.kind == Kind::NewSecret => {
+            Pick::Accept(None, _) if p.kind == Kind::NewSecret => {
                 let name = p.query.trim().to_owned();
                 if name.is_empty() || name == secrets::REMOTE || p.loading {
                     return iced::widget::operation::focus(NAME);
@@ -344,7 +354,8 @@ impl App {
                     Message::Picker(w, Pick::Stored(r))
                 });
             }
-            Pick::Accept(i) => {
+            Pick::Accept(i, split) => {
+                let split = split || (i.is_some() && crate::app::shift());
                 let i = i.unwrap_or(p.selected);
                 let Some(target) = p.shown().get(i).map(|e| e.target.clone()) else {
                     return Task::none();
@@ -382,7 +393,7 @@ pub fn view<'a>(c: Chrome, w: window::Id, p: &'a Picker, height: f32) -> Element
     let title = match &p.kind {
         Kind::Palette => tr("Palette de commandes"),
         Kind::Profiles => tr("Ouvrir avec un profil"),
-        Kind::Offers(_) => tr("Ouvrir"),
+        Kind::Offers(_) => p.title.as_deref().unwrap_or(tr("Ouvrir")),
         Kind::Secrets => tr("Remplir un mot de passe du trousseau"),
         Kind::NewSecret => tr("Ranger un mot de passe dans le trousseau"),
     };
@@ -427,11 +438,11 @@ pub fn view<'a>(c: Chrome, w: window::Id, p: &'a Picker, height: f32) -> Element
         .spacing(10)
         .align_y(Alignment::Center);
         list = list.push(
-            button(line)
+            button(container(line).center_y(Length::Fill))
                 .width(Length::Fill)
                 .height(28)
                 .padding(Padding::from([0, 10]))
-                .on_press(msg(Pick::Accept(Some(i))))
+                .on_press(msg(Pick::Accept(Some(i), false)))
                 .style(move |_, s| {
                     let hover = matches!(s, button::Status::Hovered | button::Status::Pressed);
                     button::Style {
@@ -458,7 +469,10 @@ pub fn view<'a>(c: Chrome, w: window::Id, p: &'a Picker, height: f32) -> Element
     } else if p.loading {
         text(tr("Un instant…")).color(c.muted)
     } else if form {
-        text(tr("Tab : champ suivant · Entrée : ranger · Échap : annuler")).color(c.muted)
+        text(tr(
+            "Tab : champ suivant · Entrée : ranger · Échap : annuler",
+        ))
+        .color(c.muted)
     } else if shown.is_empty() {
         text(tr("Rien à proposer")).color(c.muted)
     } else if p.splits() {

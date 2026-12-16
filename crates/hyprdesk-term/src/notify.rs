@@ -94,9 +94,6 @@ fn escape(s: &str) -> String {
 mod tests {
     #[test]
     fn balisage_neutralise() {
-        assert_eq!(
-            super::escape("a <b>&\x1b[0m\nc"),
-            "a &lt;b&gt;&amp;[0m\nc"
-        );
+        assert_eq!(super::escape("a <b>&\x1b[0m\nc"), "a &lt;b&gt;&amp;[0m\nc");
     }
 }
