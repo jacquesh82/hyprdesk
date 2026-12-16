@@ -439,9 +439,88 @@ hyprdesk_power_holder() {
 }
 
 # Système d'init, comme crates/hyprdesk-hote : systemd, openrc, ou rien.
+# HYPRDESK_RACINE : racine lue à la place de / (scripts/verifier-connexion.sh).
 hyprdesk_init() {
-    if [[ -d /run/systemd/system ]]; then echo systemd
-    elif [[ -d /run/openrc ]]; then echo openrc; fi
+    if [[ -d "${HYPRDESK_RACINE:-}/run/systemd/system" ]]; then echo systemd
+    elif [[ -d "${HYPRDESK_RACINE:-}/run/openrc" ]]; then echo openrc; fi
+}
+
+# Vrai si un systemd d'utilisateur répond.
+hyprdesk_systemd_user() { systemctl --user show-environment >/dev/null 2>&1; }
+
+# La commande de redémarrage à écrire à l'utilisateur.
+hyprdesk_reboot_hint() {
+    if [[ "$(hyprdesk_init)" == systemd ]]; then echo "systemctl reboot"
+    elif command -v loginctl >/dev/null 2>&1; then echo "loginctl reboot"
+    else echo "sudo reboot"; fi
+}
+
+# Gestionnaire de connexion qui part au démarrage (gdm, greetd…), rien s'il n'y
+# en a pas. Même lecture que crates/hyprdesk-hote, que les scripts ne peuvent
+# pas appeler avant l'installation.
+hyprdesk_dm() {
+    local r="${HYPRDESK_RACINE:-}" f n dm=""
+    case "$(hyprdesk_init)" in
+        systemd)
+            f="$r/etc/systemd/system/display-manager.service"
+            [[ -L "$f" ]] && dm="$(basename "$(readlink "$f")" .service)" ;;
+        openrc)
+            if [[ -e "$r/etc/init.d/display-manager" ]]; then
+                # Gentoo : un script pour tous, réglé dans conf.d.
+                [[ -L "$r/etc/runlevels/default/display-manager" ]] \
+                    && dm="$(sed -n 's/^[[:space:]]*DISPLAYMANAGER=["'\'']\{0,1\}\([A-Za-z0-9_-]*\).*/\1/p' \
+                        "$r/etc/conf.d/display-manager" 2>/dev/null | tail -n 1 | tr '[:upper:]' '[:lower:]')"
+            else
+                # Artix, Alpine : un script chacun ; greetd en dernier.
+                for f in "$r"/etc/runlevels/default/*; do
+                    n="${f##*/}"
+                    case "$n" in
+                        greetd) dm="${dm:-greetd}"; continue ;;
+                        gdm|sddm|lightdm|ly) ;;
+                        *) grep -qsE '^[[:space:]]*provide[[:space:]]+([^#]*[[:space:]])?display-manager([[:space:]]|$)' \
+                            "$r/etc/init.d/$n" || continue ;;
+                    esac
+                    [[ -n "$dm" && "$dm" != greetd ]] || dm="$n"
+                done
+            fi ;;
+    esac
+    [[ -z "$dm" ]] || echo "$dm"
+}
+
+# Vrai si l'écran de connexion de hyprdesk est en place : greetd, et sa
+# commande est la nôtre (un autre écran peut s'en servir).
+hyprdesk_greeter_ours() {
+    [[ "$(hyprdesk_dm)" == greetd ]] \
+        && grep -qsE '^[[:space:]]*command[[:space:]]*=.*hyprdesk' "${HYPRDESK_RACINE:-}/etc/greetd/config.toml"
+}
+
+# Ce qu'il faut à l'écran de connexion, un par ligne : greetd, et cage quand
+# Hyprland n'est pas là pour le porter.
+hyprdesk_greeter_needs() {
+    echo greetd
+    command -v start-hyprland >/dev/null 2>&1 || command -v Hyprland >/dev/null 2>&1 || echo cage
+}
+
+# hyprdesk_greeter_probe <gestionnaire de paquets> : pose
+#   HYPRDESK_GREETER      ready | installable | unavailable
+#   HYPRDESK_GREETER_WHY  la raison, quand il n'est pas possible
+# shellcheck disable=SC2034 # lues par install-plan.sh et install.sh
+hyprdesk_greeter_probe() {
+    local p absents=()
+    HYPRDESK_GREETER=ready HYPRDESK_GREETER_WHY=""
+    if [[ -z "$(hyprdesk_init)" ]]; then
+        HYPRDESK_GREETER=unavailable
+        HYPRDESK_GREETER_WHY="$(hyprdesk_t "l'écran de connexion de hyprdesk demande systemd ou OpenRC" "the hyprdesk login screen needs systemd or OpenRC")"
+        return 0
+    fi
+    for p in $(hyprdesk_greeter_needs); do
+        command -v "$p" >/dev/null 2>&1 && continue
+        HYPRDESK_GREETER=installable
+        { [[ -n "${1:-}" ]] && hyprdesk_pkg_available "$1" "$p"; } || absents+=("$p")
+    done
+    ((${#absents[@]} > 0)) || return 0
+    HYPRDESK_GREETER=unavailable
+    HYPRDESK_GREETER_WHY="$(hyprdesk_t "absent, et pas dans les dépôts de ${1:-la distribution} :" "missing, and not in the ${1:-distribution} repositories:") ${absents[*]}"
 }
 
 # hyprdesk_with_companions <gestionnaire> <paquet…> : les paquets, et ceux

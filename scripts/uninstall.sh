@@ -140,13 +140,6 @@ backup_once() {
     return 0
 }
 
-greeter_ours() {
-    local status
-    [[ -L /etc/systemd/system/display-manager.service ]] \
-        && [[ "$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")" == greetd.service ]] \
-        && [[ -x "$BIN" ]] && status="$("$BIN" greeter setup status 2>/dev/null)" \
-        && grep -q hyprdesk <<<"$status"
-}
 # Mode d'installation à défaire : --mode, sinon celui retenu, sinon full si
 # l'écran de connexion de hyprdesk est en place, sinon hyprland.
 plan_mode_resolve
@@ -203,7 +196,7 @@ case "$MODE_FROM" in
     *) MODE_WHY="$(t "aucun mode retenu" "no mode kept")" ;;
 esac
 hd_info "$(t "mode :" "mode:") $(plan_mode_label "$MODE") ($MODE_WHY)"
-if greeter_ours; then
+if hyprdesk_greeter_ours; then
     if [[ "$MODE" == full ]]; then
         hd_info "$(t "écran de connexion : retour au gestionnaire d'avant (sudo)" "login screen: back to the previous display manager (sudo)")"
     else
@@ -250,17 +243,17 @@ fi
 # jamais celui de ~/.local/bin, modifiable par l'utilisateur (MLG-152).
 hd_section "🖥" "Écran de connexion" "Login screen"
 ROOT_BIN="$(hyprdesk_root_bin || true)"
-if greeter_ours && [[ -z "$ROOT_BIN" ]] && ! hyprdesk_root_helper greeter >/dev/null; then
+if hyprdesk_greeter_ours && [[ -z "$ROOT_BIN" ]] && ! hyprdesk_root_helper greeter >/dev/null; then
     hd_ko "$(t "aucun binaire hyprdesk appartenant à root (/usr/bin ou /usr/local/bin) : écran de connexion non rétabli, désinstallation arrêtée" "no root-owned hyprdesk binary (/usr/bin or /usr/local/bin): login screen not restored, uninstall stopped")"
     hd_hint "$(t "après avoir vérifié le binaire : sudo install -o root -g root -m0755 <binaire> /usr/local/bin/hyprdesk, puis relancer" "after checking the binary: sudo install -o root -g root -m0755 <binary> /usr/local/bin/hyprdesk, then run again")"
     exit 1
-elif greeter_ours; then
+elif hyprdesk_greeter_ours; then
     if [[ "$DRY" == 1 ]]; then
         hd_info "$(t "ferait :" "would:") sudo $ROOT_BIN greeter setup restore"
     elif hd_sudo_ready "$(t "rendre l'écran de connexion d'avant" "restore the previous login screen")" \
         && hyprdesk_greeter_root "$ROOT_BIN" restore; then
         hd_ok "$(t "gestionnaire de connexion d'avant rétabli" "previous display manager restored")"
-        TODO+=("$(t "redémarrer pour retrouver l'écran de connexion d'avant : systemctl reboot" "reboot to get the previous login screen back: systemctl reboot")")
+        TODO+=("$(t "redémarrer pour retrouver l'écran de connexion d'avant :" "reboot to get the previous login screen back:") $(hyprdesk_reboot_hint)")
     else
         hd_ko "$(t "écran de connexion non rétabli : désinstallation arrêtée (rien d'autre n'a changé)" "login screen not restored: uninstall stopped (nothing else changed)")"
         hd_cmd "sudo $ROOT_BIN greeter setup restore"
@@ -283,13 +276,19 @@ rm_system /usr/share/xdg-desktop-portal/portals/hyprdesk.portal "$(t "déclarati
 rm_system /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service "$(t "activation D-Bus du backend de portail" "portal backend D-Bus activation")"
 
 # -- 2. myMFA et LYRA (demandés) ----------------------------------------------------------
+# Lancé par D-Bus, sans unit à arrêter.
+mymfa_stop() { pkill -u "$(id -u)" -f '(^|/)mymfa daemon$' 2>/dev/null || true; }
 if [[ "$MYMFA" == 1 ]]; then
     hd_section "🔑" "myMFA" "myMFA"
     # gnome-keyring reprend le Secret Service (comme Réglages → Mots de passe).
-    do_ "$(t "gnome-keyring démasqué" "gnome-keyring unmasked")" \
-        systemctl --user unmask gnome-keyring-daemon.service gnome-keyring-daemon.socket || true
-    do_ "$(t "mymfa.service arrêté et désactivé" "mymfa.service stopped and disabled")" \
-        systemctl --user disable --now mymfa.service || true
+    if hyprdesk_systemd_user; then
+        do_ "$(t "gnome-keyring démasqué" "gnome-keyring unmasked")" \
+            systemctl --user unmask gnome-keyring-daemon.service gnome-keyring-daemon.socket || true
+        do_ "$(t "mymfa.service arrêté et désactivé" "mymfa.service stopped and disabled")" \
+            systemctl --user disable --now mymfa.service || true
+    else
+        do_ "$(t "myMFA arrêté" "myMFA stopped")" mymfa_stop || true
+    fi
     rm_path "$BIN_DIR/mymfa" "$UNIT_DIR/mymfa.service" "$UNIT_DIR/mymfa.service.d" \
         "$DATA/dbus-1/services/today.mindlog.MyMfa1.service" "$DATA/hyprdesk/src/mindlog.mymfa.clients"
     [[ "$DRY" == 1 ]] || systemctl --user start gnome-keyring-daemon.socket >/dev/null 2>&1 || true
@@ -300,7 +299,7 @@ if [[ "$MYMFA" == 1 ]]; then
 fi
 if [[ "$LYRA" == 1 ]]; then
     hd_section "🤖" "LYRA" "LYRA"
-    if [[ -f "$UNIT_DIR/hyprpanel.service" ]]; then
+    if [[ -f "$UNIT_DIR/hyprpanel.service" ]] && hyprdesk_systemd_user; then
         do_ "$(t "hyprpanel.service arrêté et désactivé" "hyprpanel.service stopped and disabled")" \
             systemctl --user disable --now hyprpanel.service || true
     fi
@@ -416,7 +415,9 @@ if ((${#EDITED[@]} > 0)) && [[ "$IN_SESSION" == 1 ]]; then
     fi
 fi
 if [[ -f "$STATE/install-options" ]] && grep -qx -- --remove-hyprpaper "$STATE/install-options"; then
-    TODO+=("$(t "fond d'écran : hyprpaper avait été retiré à l'installation" "wallpaper: hyprpaper was removed at install time") — systemctl --user enable --now hyprpaper.service")
+    TODO+=("$(t "fond d'écran : hyprpaper avait été retiré à l'installation" "wallpaper: hyprpaper was removed at install time") — $(
+        if hyprdesk_systemd_user; then echo "systemctl --user enable --now hyprpaper.service"
+        else echo 'hl.exec_cmd("hyprpaper") (hyprland.lua)'; fi)")
 fi
 
 # -- 5. Thème des applications ------------------------------------------------------------
@@ -536,7 +537,7 @@ if [[ -f "$XDPH_CONF" ]] && grep -qxF "$XDPH_MARK" "$XDPH_CONF"; then
         # Fichier créé par hyprdesk, resté vide : retiré.
         grep -q '[^[:space:]]' "$XDPH_CONF" || rm -f -- "$XDPH_CONF"
         hd_ok "${XDPH_CONF/#$HOME/\~} : $(t "sélecteur de hyprdesk retiré" "hyprdesk picker removed")"
-        TODO+=("$(t "partage d'écran : xdph relit xdph.conf à son prochain démarrage (systemctl --user restart xdg-desktop-portal-hyprland, sans partage en cours)" "screen sharing: xdph reads xdph.conf again at its next start (systemctl --user restart xdg-desktop-portal-hyprland, with no sharing in progress)")")
+        TODO+=("$(t "partage d'écran : xdph relit xdph.conf à la prochaine connexion" "screen sharing: xdph reads xdph.conf again at the next login")")
     fi
 fi
 rm_path "$DATA/hyprdesk/hyprdesk-share-picker"

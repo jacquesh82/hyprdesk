@@ -7,7 +7,7 @@ hyprdesk is installed. Two modes, your choice:
   Inside Hyprland: your Hyprland session and login manager stay.
     hl.exec_cmd("hyprdesk start")   in hl.on("hyprland.start", …) of hyprland.lua
     hyprdesk snippet                (this line and the others, ready to copy)
-  Full desktop: the same, plus the hyprdesk login screen (needs greetd and cage).
+  Full desktop: the same, plus the hyprdesk login screen (needs greetd).
     sudo hyprdesk greeter setup enable
   Mode shown by hyprdesk doctor: hyprdesk config set install_mode hyprland|full
 Or, from the repository: ./scripts/install.sh --mode full|hyprland does all of it

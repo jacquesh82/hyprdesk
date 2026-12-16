@@ -535,7 +535,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
         else
             hd_warn "$(t "helper root non posé : les gestes d'administration gardent leur ancien chemin (pkexec direct)" \
                          "root helper not installed: administrator actions keep their former path (direct pkexec)")"
-            [[ -d /run/systemd/system ]] \
+            [[ "$(hyprdesk_init)" == systemd ]] \
                 || hd_note "$(t "sans lui et sans systemd, les groupes de HyprPerf (plafonds, gel, règles) restent inactifs ; un administrateur peut le poser une fois pour tous les comptes" \
                                 "without it and without systemd, HyprPerf groups (caps, freeze, rules) stay inactive; an administrator can install it once for every account")"
         fi
@@ -1020,21 +1020,13 @@ if ((${#OPT_CHOSEN[@]} > 0)) || [[ -n "${HYPRDESK_DEPS_SKIP:-}" ]]; then
 fi
 # Ce que ce relevé change pour la suite.
 has_cmd() { command -v "$1" >/dev/null 2>&1; }
-GREETER_READY=0
-has_cmd greetd && has_cmd cage && GREETER_READY=1
-GREETER_INSTALLABLE=0
-if [[ "$GREETER_READY" == 0 ]] && [[ -n "$PM" ]] \
-    && hyprdesk_pkg_available "$PM" greetd && hyprdesk_pkg_available "$PM" cage; then
-    GREETER_INSTALLABLE=1
-fi
+hyprdesk_greeter_probe "$PM"
 printf '   %s%s%s\n' "$C_GREY" "$(t "Pour la suite :" "Next:")" "$C_RESET"
-if [[ "$GREETER_READY" == 1 ]]; then
-    hd_note "$I_OK $(t "greetd et cage présents : l'écran de connexion de hyprdesk est possible (étape « Écran de connexion »)" "greetd and cage present: the hyprdesk login screen is possible (“Login screen” step)")"
-elif [[ "$GREETER_INSTALLABLE" == 1 ]]; then
-    hd_note "$I_DOT $(t "écran de connexion de hyprdesk : demande greetd et cage (installés seulement si vous le choisissez)" "hyprdesk login screen: needs greetd and cage (installed only if you choose it)")"
-else
-    hd_note "$I_DOT $(t "écran de connexion de hyprdesk : non proposé, greetd ou cage absent des dépôts" "hyprdesk login screen: not offered, greetd or cage not in the repositories")"
-fi
+case "$HYPRDESK_GREETER" in
+    ready) hd_note "$I_OK $(t "greetd présent : l'écran de connexion de hyprdesk est possible (étape « Écran de connexion »)" "greetd present: the hyprdesk login screen is possible (“Login screen” step)")" ;;
+    installable) hd_note "$I_DOT $(t "écran de connexion de hyprdesk : demande greetd (installé seulement si vous le choisissez)" "hyprdesk login screen: needs greetd (installed only if you choose it)")" ;;
+    *) hd_note "$I_DOT $(t "écran de connexion de hyprdesk : non proposé," "hyprdesk login screen: not offered,") $HYPRDESK_GREETER_WHY" ;;
+esac
 ((${#OPT_PKGS[@]} + ${#OPT_MANUAL[@]} > 0)) \
     && hd_note "$I_DOT $(t "fonctions encore inopérantes : leurs dépendances restent dans « Ce qu'il reste à faire »" "features still off: their dependencies stay in “What is left to do”")"
 
@@ -1045,7 +1037,7 @@ fi
 START_CMD="hl.exec_cmd(\"$BIN start\")"
 START_STATE="$(demarrage_etat "$HYPR_CONF" "$START_CMD")"
 SYSTEMD_USER=0
-if systemctl --user show-environment >/dev/null 2>&1; then SYSTEMD_USER=1; fi
+if hyprdesk_systemd_user; then SYSTEMD_USER=1; fi
 UNIT=0
 case "$START_STATE" in
     absent | utilisateur) UNIT=1 ;;
@@ -1282,19 +1274,11 @@ else
         "Dans Hyprland : le gestionnaire de connexion en place reste." \
         "Inside Hyprland: the current login manager stays."
 fi
-DM_UNIT=""
-if [[ -L /etc/systemd/system/display-manager.service ]]; then
-    DM_UNIT="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
-fi
-greeter_ours() {
-    local status
-    [[ "$DM_UNIT" == "greetd.service" ]] \
-        && status="$("$BIN" greeter setup status 2>/dev/null)" && grep -q "hyprdesk" <<<"$status"
-}
+DM="$(hyprdesk_dm)"
 GREETER_NEW=0
 GREETER_RESTORED=0
 GREETER_WHY=""
-if greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit && "$GREETER_KEEP" != 1 ]]; then
+if hyprdesk_greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit && "$GREETER_KEEP" != 1 ]]; then
     # Passage au mode « dans Hyprland » : le gestionnaire d'avant revient
     # (greeter setup restore ne coupe greetd qu'une fois l'autre activé).
     GREETER=no
@@ -1302,31 +1286,24 @@ if greeter_ours && [[ "$MODE" == hyprland && "$MODE_FROM" == explicit && "$GREET
     if [[ -n "$ROOT_BIN" ]] && hd_sudo_ready "$(t "rendre le gestionnaire de connexion d'avant" "give back the previous login manager")" \
         && hd_run "$(t "retour au gestionnaire de connexion d'avant" "back to the previous login manager")" \
             hyprdesk_greeter_root "$ROOT_BIN" restore; then
-        DM_UNIT=""
-        [[ -L /etc/systemd/system/display-manager.service ]] \
-            && DM_UNIT="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
+        DM="$(hyprdesk_dm)"
         GREETER_RESTORED=1
-        hd_ok "$(t "rendu :" "given back:") ${DM_UNIT:-?} $(t "(au prochain démarrage)" "(at next boot)")"
+        hd_ok "$(t "rendu :" "given back:") ${DM:-$(t "connexion en console" "console login")} $(t "(au prochain démarrage)" "(at next boot)")"
     else
         hd_warn "$(t "l'écran de hyprdesk reste en place (voir le journal) ; à la main : sudo hyprdesk greeter setup restore" \
                      "the hyprdesk login screen stays (see the log); by hand: sudo hyprdesk greeter setup restore")"
     fi
-elif greeter_ours; then
+elif hyprdesk_greeter_ours; then
     hd_ok "$(t "déjà l'écran de hyprdesk (greetd)" "already the hyprdesk login screen (greetd)")"
     GREETER=no
-elif [[ ! -d /run/systemd/system ]]; then
-    GREETER_WHY="$(t "l'écran de connexion de hyprdesk demande systemd" "the hyprdesk login screen needs systemd")"
-    hd_info "$(t "non proposé :" "not offered:") $GREETER_WHY"
-    GREETER=no
-elif [[ "$GREETER_READY" == 0 && "$GREETER_INSTALLABLE" == 0 ]]; then
-    # Sans greetd ni cage, et rien pour les installer : pas de proposition.
-    GREETER_WHY="$(t "greetd ou cage absent, et pas dans les dépôts de ${PM:-la distribution}" "greetd or cage missing, and not in the ${PM:-distribution} repositories")"
+elif [[ "$HYPRDESK_GREETER" == unavailable ]]; then
+    GREETER_WHY="$HYPRDESK_GREETER_WHY"
     [[ "$GREETER" == yes ]] && hd_warn "$(t "--greeter demandé, mais" "--greeter asked, but") $GREETER_WHY"
     hd_info "$(t "non proposé :" "not offered:") $GREETER_WHY"
     GREETER=no
 fi
-if [[ "$GREETER" == no ]] && ! greeter_ours && [[ -z "$GREETER_WHY" ]]; then
-    hd_info "$(t "inchangé" "unchanged")${DM_UNIT:+ ($DM_UNIT)}"
+if [[ "$GREETER" == no ]] && ! hyprdesk_greeter_ours && [[ -z "$GREETER_WHY" ]]; then
+    hd_info "$(t "inchangé" "unchanged")${DM:+ ($DM)}"
 fi
 if [[ "$GREETER" == yes ]]; then
     # Langue de l'écran de connexion : celle choisie, si la locale existe.
@@ -1352,11 +1329,10 @@ if [[ "$GREETER" == yes ]]; then
     fi
     [[ -n "$ROOT_BIN" ]] || hd_warn "$(t "aucun binaire hyprdesk appartenant à root : rien n'est lancé en root" "no root-owned hyprdesk binary: nothing is run as root")"
     if [[ -n "$ROOT_BIN" ]] && hd_sudo_ready "$(t "installer l'écran de connexion" "install the login screen")" \
-        && { [[ "$GREETER_READY" == 1 ]] \
-            || hd_run "$(t "paquets greetd et cage" "greetd and cage packages")" hyprdesk_greeter_root "$ROOT_BIN" packages; } \
+        && { [[ "$HYPRDESK_GREETER" == ready ]] \
+            || hd_run "$(t "paquet greetd" "greetd package")" hyprdesk_greeter_root "$ROOT_BIN" packages; } \
         && hd_run "$(t "configuration de greetd" "greetd configuration")" hyprdesk_greeter_root "$ROOT_BIN" install "$PROFILE" \
         && hd_run "$(t "bascule vers greetd" "switch to greetd")" hyprdesk_greeter_root "$ROOT_BIN" enable; then
-        DM_UNIT="greetd.service"
         GREETER_NEW=1
         hd_ok "$(t "activé : il s'affichera au prochain démarrage" "enabled: shown at next boot")"
         hd_note "$(t "retour en arrière : sudo hyprdesk greeter setup restore" "undo: sudo hyprdesk greeter setup restore")"
@@ -1517,8 +1493,10 @@ if [[ "$MYMFA" == 1 ]]; then
         "see the myMFA step (access to the public repository: network, or HYPRDESK_MYMFA_SRC=<copy of the sources>)" \
         mymfa_ready
     if mymfa_ready; then
+        MYMFA_WHY="mymfa daemon"
+        ((SYSTEMD_USER)) && MYMFA_WHY="journalctl --user -u mymfa -n 50"
         check 0 "myMFA, le trousseau, répond" "myMFA, the keyring, answers" \
-            "voir pourquoi : journalctl --user -u mymfa -n 50" "see why: journalctl --user -u mymfa -n 50" \
+            "voir pourquoi : $MYMFA_WHY" "see why: $MYMFA_WHY" \
             mymfa_answers
     fi
 fi
@@ -1528,9 +1506,9 @@ if [[ "$HYPRBARS" == 1 ]] && [[ "$IN_SESSION" == 1 ]]; then
         "see the Hyprbars step (hyprpm update && hyprpm add https://github.com/hyprwm/hyprland-plugins)" \
         bash -c "[[ -n \"$(hyprbars_so)\" ]]"
 fi
-if [[ "$GREETER" == yes ]] || greeter_ours; then
+if [[ "$GREETER" == yes ]] || hyprdesk_greeter_ours; then
     check 0 "écran de connexion de hyprdesk (greetd)" "hyprdesk login screen (greetd)" \
-        "réessayez : sudo hyprdesk greeter setup enable" "try again: sudo hyprdesk greeter setup enable" greeter_ours
+        "réessayez : sudo hyprdesk greeter setup enable" "try again: sudo hyprdesk greeter setup enable" hyprdesk_greeter_ours
 fi
 hd_info "$(t "dépendances facultatives : ${DOCTOR:-?} présentes" "optional dependencies: ${DOCTOR:-?} present")"
 if ((${#BACKUPS[@]} > 0)); then
@@ -1546,10 +1524,10 @@ elif [[ -n "$HYPR_INST" && -n "$HYPR_RUN" && "$HYPR_INST" != "$HYPR_RUN" ]]; the
               "log out and back in: the session runs Hyprland $HYPR_RUN, $HYPR_INST is installed")"
 fi
 if [[ "$GREETER_NEW" == 1 ]]; then
-    todo "$(t "redémarrez pour voir l'écran de connexion de hyprdesk" "reboot to see the hyprdesk login screen")" "systemctl reboot"
+    todo "$(t "redémarrez pour voir l'écran de connexion de hyprdesk" "reboot to see the hyprdesk login screen")" "$(hyprdesk_reboot_hint)"
 fi
 if [[ "$GREETER_RESTORED" == 1 ]]; then
-    todo "$(t "redémarrez pour retrouver votre gestionnaire de connexion" "reboot to get your login manager back")" "systemctl reboot"
+    todo "$(t "redémarrez pour retrouver votre gestionnaire de connexion" "reboot to get your login manager back")" "$(hyprdesk_reboot_hint)"
 fi
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
@@ -1579,7 +1557,7 @@ if ((${#OPT_MANUAL[@]} > 0)); then
         optional "$(t "hors des dépôts de la distribution, à installer à la main :" "outside the distribution repositories, to install by hand:") ${OPT_MANUAL[*]}"
     fi
 fi
-if [[ "$GREETER" == no ]] && ! greeter_ours && [[ -z "$GREETER_WHY" ]]; then
+if [[ "$GREETER" == no ]] && ! hyprdesk_greeter_ours && [[ -z "$GREETER_WHY" ]]; then
     optional "$(t "bureau complet : écran de connexion de hyprdesk, session « hyprdesk »" "full desktop: hyprdesk login screen, “hyprdesk” session")" "./scripts/install.sh --mode full"
 fi
 if [[ "$LYRA" == 1 ]] && ! command -v claude >/dev/null 2>&1 && ! command -v codex >/dev/null 2>&1 && ! command -v zcode >/dev/null 2>&1; then

@@ -49,16 +49,6 @@ plan_mode_retained() {
     case "$v" in full|hyprland) echo "$v" ;; esac
 }
 
-# Vrai si l'écran de connexion de hyprdesk (greetd) est en place.
-plan_greeter_ours() {
-    local dm b
-    [[ -L /etc/systemd/system/display-manager.service ]] || return 1
-    dm="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
-    [[ "$dm" == greetd.service ]] || return 1
-    b="$(plan_bin)"
-    [[ -n "$b" ]] && "$b" greeter setup status 2>/dev/null | grep -q hyprdesk
-}
-
 # plan_mode_resolve : MODE (explicite, sinon retenu, sinon « full » si l'écran
 # de hyprdesk est déjà là, sinon « hyprland ») et MODE_FROM (explicit, retained,
 # greeter, default).
@@ -70,7 +60,7 @@ plan_mode_resolve() {
     MODE="$(plan_mode_retained)"
     if [[ -n "$MODE" ]]; then
         MODE_FROM=retained
-    elif plan_greeter_ours; then
+    elif hyprdesk_greeter_ours; then
         MODE=full MODE_FROM=greeter
     else
         MODE=hyprland MODE_FROM=default
@@ -116,25 +106,15 @@ plan_probe() {
     fi
     PLAN_KB_CURRENT="${PLAN_KB_CURRENT:-us}"
 
-    PLAN_DM=""
-    [[ -L /etc/systemd/system/display-manager.service ]] \
-        && PLAN_DM="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)" .service)"
-    case "$PLAN_DM" in gdm) PLAN_DM=GDM ;; sddm) PLAN_DM=SDDM ;; lightdm) PLAN_DM=LightDM ;; esac
+    PLAN_DM="$(hyprdesk_dm)"
+    case "$PLAN_DM" in gdm|gdm3) PLAN_DM=GDM ;; sddm) PLAN_DM=SDDM ;; lightdm) PLAN_DM=LightDM ;; esac
     PLAN_GREETER_WHY=""
     pm="$(hyprdesk_pm)"
-    if plan_greeter_ours; then
+    if hyprdesk_greeter_ours; then
         PLAN_GREETER=ours
-    elif [[ ! -d /run/systemd/system ]]; then
-        PLAN_GREETER=unavailable
-        PLAN_GREETER_WHY="$(hyprdesk_t "l'écran de connexion de hyprdesk demande systemd" "the hyprdesk login screen needs systemd")"
-    elif command -v greetd >/dev/null 2>&1 && command -v cage >/dev/null 2>&1; then
-        PLAN_GREETER=ready
-    elif [[ -n "$pm" ]] && hyprdesk_pkg_available "$pm" greetd && hyprdesk_pkg_available "$pm" cage; then
-        PLAN_GREETER=installable
     else
-        PLAN_GREETER=unavailable
-        PLAN_GREETER_WHY="$(hyprdesk_t "greetd ou cage absent, et pas dans les dépôts de ${pm:-la distribution}" \
-                                       "greetd or cage missing, and not in the ${pm:-distribution} repositories")"
+        hyprdesk_greeter_probe "$pm"
+        PLAN_GREETER="$HYPRDESK_GREETER" PLAN_GREETER_WHY="$HYPRDESK_GREETER_WHY"
     fi
 
     PLAN_HAS_LYRA=0
@@ -205,7 +185,7 @@ plan_choices() {
     if [[ "$PLAN_GREETER" == unavailable ]]; then
         state=unavailable detail="$PLAN_GREETER_WHY"
     elif [[ "$PLAN_GREETER" == installable ]]; then
-        detail+="$(hyprdesk_t " (installe greetd et cage)" " (installs greetd and cage)")"
+        detail+="$(hyprdesk_t " (installe greetd)" " (installs greetd)")"
     elif [[ "$PLAN_GREETER" == ours ]]; then
         detail+="$(hyprdesk_t " (déjà en place)" " (already set)")"
     fi
