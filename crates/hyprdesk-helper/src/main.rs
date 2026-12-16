@@ -11,7 +11,7 @@
 
 use hyprdesk_helper::plan::{self, Step};
 use hyprdesk_helper::{Verb, check, client, policy};
-use hyprdesk_helper::{gpu, greeter, remote};
+use hyprdesk_helper::{cgroup, gpu, greeter, remote};
 use hyprdesk_i18n::tr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -185,6 +185,7 @@ fn execute(s: &Step) -> Result<(), String> {
         Step::GreeterEnable => greeter::enable(),
         Step::GreeterRestore => greeter::restore(),
         Step::RemotePassword => remote_password(),
+        Step::CgroupDelegate => cgroup::delegate(),
     }
 }
 

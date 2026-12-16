@@ -41,7 +41,7 @@ brightnessctl	facultatif	prog:brightnessctl	brightnessctl	brightnessctl	brightne
 wayvnc	facultatif	prog:wayvnc	wayvnc	wayvnc	wayvnc	wayvnc	Bureau à distance par VNC (Réglages → Bureau à distance)	Remote desktop by VNC (Settings → Remote desktop)
 rustdesk	facultatif	prog:rustdesk	rustdesk	-	-	-	Bureau à distance par RustDesk (Réglages → Bureau à distance)	Remote desktop by RustDesk (Settings → Remote desktop)
 polkit-agent-helper-1	facultatif	fichier:/usr/lib/polkit-1/polkit-agent-helper-1,/usr/libexec/polkit-agent-helper-1,/usr/lib/polkit-agent-helper-1	polkit	polkitd	polkit	polkit	Authentification administrateur (agent polkit)	Administrator authentication (polkit agent)
-pkexec	facultatif	prog:pkexec	polkit	pkexec	polkit	polkit	Mises à jour et assistant d'installation : autorisation administrateur (pkexec)	Updates and install assistant: administrator authorization (pkexec)
+pkexec	facultatif	prog:pkexec	polkit	pkexec	polkit	polkit	Mises à jour, assistant d'installation, groupes de HyprPerf sans systemd : autorisation (pkexec)	Updates, install assistant, HyprPerf groups without systemd: authorization (pkexec)
 xdg-mime	facultatif	prog:xdg-mime	xdg-utils	xdg-utils	xdg-utils	xdg-utils	Ouverture des fichiers hors de hyprdesk (xdg-open)	Opening files outside hyprdesk (xdg-open)
 xdg-desktop-portal-hyprland	facultatif	fichier:/usr/share/xdg-desktop-portal/portals/hyprland.portal	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	xdg-desktop-portal-hyprland	Partage d'écran par les applications	Screen sharing by applications
 xdg-desktop-portal	facultatif	fichier:/usr/lib/xdg-desktop-portal,/usr/libexec/xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	xdg-desktop-portal	Dialogue de fichiers unique pour toutes les applications (portail)	Single file dialog for all applications (portal)
@@ -110,3 +110,4 @@ gvfs-nfs	suggéré	-	gvfs-nfs	gvfs-backends	gvfs-nfs	gvfs-backends	HyprFiles : g
 gvfs-dnssd	suggéré	-	gvfs-dnssd	gvfs-backends	gvfs	gvfs-backends	HyprFiles : greffon WebDAV (découverte DNS-SD)	HyprFiles WebDAV plugin (DNS-SD discovery)
 sshfs	suggéré	-	sshfs	sshfs	fuse-sshfs	sshfs	HyprFiles : greffon SSHFS	HyprFiles SSHFS plugin
 mesa-vulkan-drivers	suggéré	-	-	mesa-vulkan-drivers	mesa-vulkan-drivers	-	Pilote Vulkan de Mesa (rendu de l'interface)	Mesa Vulkan driver (interface rendering)
+elogind	suggéré	-	elogind	default-logind|logind	-	-	Session, veille et groupes de HyprPerf sans systemd (elogind)	Session, power and HyprPerf groups without systemd (elogind)

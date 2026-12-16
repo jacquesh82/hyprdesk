@@ -35,13 +35,27 @@ const EN: &[(&str, &str)] = &[
     ("Processus", "Processes"),
     ("Groupes", "Groups"),
     ("Règles", "Rules"),
+    ("Groupes et règles inactifs", "Groups and rules inactive"),
+    ("Activer les groupes", "Turn on groups"),
     (
-        "Groupes et règles indisponibles ici",
-        "Groups and rules unavailable here",
+        "Toute la session vit dans un seul groupe, qui appartient à root. Une fois activés, vos applications ont chacune le leur : il se plafonne, se gèle ou s'arrête d'un bloc.",
+        "The whole session lives in a single group, owned by root. Once turned on, each of your applications gets its own: it can be capped, frozen or stopped as a whole.",
     ),
     (
-        "C'est systemd qui range chaque application dans son groupe et sait le plafonner, le geler ou l'arrêter. Ce système n'en a pas : toute la session vit dans un seul groupe. Performances et Processus marchent en entier.",
-        "systemd is what puts each application in its own group and can cap, freeze or stop it. This system does not have it: the whole session lives in a single group. Performance and Processes work fully.",
+        "Le noyau doit monter les cgroups v2 sur /sys/fs/cgroup. Avec OpenRC : rc_cgroup_mode=\"unified\" dans /etc/rc.conf, puis redémarrer.",
+        "cgroups v2 must be mounted on /sys/fs/cgroup. With OpenRC: rc_cgroup_mode=\"unified\" in /etc/rc.conf, then restart.",
+    ),
+    (
+        "HyprPerf ne tourne dans aucune session d'elogind : installer et démarrer elogind, puis rouvrir la session.",
+        "HyprPerf is not running in an elogind session: install and start elogind, then log in again.",
+    ),
+    (
+        "hyprdesk-helper manque : c'est lui qui donne à la session ses propres groupes. Il vient avec le paquet hyprdesk.",
+        "hyprdesk-helper is missing: it is what gives the session its own groups. It comes with the hyprdesk package.",
+    ),
+    (
+        "Le gestionnaire systemd de la session (user@.service) ne répond pas.",
+        "The systemd manager of the session (user@.service) does not answer.",
     ),
     ("Fluide", "Smooth"),
     ("Sous tension", "Under pressure"),
@@ -195,8 +209,8 @@ const EN: &[(&str, &str)] = &[
     ),
     ("Lancé depuis", "Running for"),
     (
-        "Le Lanceur, le Dock, le bureau, le Panorama et « hyprdesk launch » lancent chaque application dans sa scope systemd : elle se plafonne, se gèle ou s'arrête d'un bloc dans Groupes.",
-        "The Launcher, the Dock, the desktop, the Panorama and “hyprdesk launch” start each application in its own systemd scope: it can be capped, frozen or stopped as a whole in Groups.",
+        "Le Lanceur, le Dock, le bureau, le Panorama et « hyprdesk launch » lancent chaque application dans sa propre scope : elle se plafonne, se gèle ou s'arrête d'un bloc dans Groupes.",
+        "The Launcher, the Dock, the desktop, the Panorama and “hyprdesk launch” start each application in its own scope: it can be capped, frozen or stopped as a whole in Groups.",
     ),
     (
         "Les applications (app.slice) sont freinées avant d'occuper toute la mémoire : il en reste pour le bureau, qui reste réactif.",

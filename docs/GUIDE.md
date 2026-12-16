@@ -630,15 +630,16 @@ shortcut is set in **Settings → Shortcuts** (`keys.perfmon`, `none` turns it
 off). Opening it again raises the open window.
 
 Each application started by hyprdesk (Launcher, Dock, desktop, Panorama)
-runs in its own systemd scope, which HyprPerf caps, freezes or stops as a
+runs in its own group (cgroup), which HyprPerf caps, freezes or stops as a
 whole. HyprPerf's **Rules** tab sends a program to a group
 (`firefox → browsers.slice`) and sets what the daemon does on its own: more
 CPU for the focused window, a warning when a background application holds
 several cores for minutes, a memory guard for the desktop, Background
 groups slowed down in power-saver mode, and 24 hours of history shown in
 Performance. From a terminal: `hyprperf run <group> -- <command>`.
-Groups and rules need systemd: on OpenRC their tabs are greyed out, while
-Performance and Processes work fully.
+Groups and rules work with or without systemd, and without administrator
+rights. On OpenRC, hyprdesk turns them on when the session opens; if they are
+inactive, the **Groups** tab says why and offers **Turn on groups**.
 
 **Adding your own shortcuts.** At the top of **Settings → Shortcuts**, the
 **Add a shortcut** button (the Settings search finds it too) first captures

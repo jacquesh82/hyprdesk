@@ -113,8 +113,16 @@ and this project adheres to
   discovery, remote control and the firewall state use `rc-service` and
   `rc-update` there, the date page reads the time zone itself, and `hyprdesk
   doctor` gains a “Host system” section. What only systemd can do is greyed
-  out, with the reason: HyprPerf's groups and rules, the hyprdesk login
-  screen, the GPU driver kept for boot (MLG-628).
+  out, with the reason: the hyprdesk login screen, the GPU driver kept for
+  boot (MLG-628).
+- **HyprPerf: groups and rules without systemd** — where systemd does not run,
+  HyprPerf manages cgroups v2 itself: one group per application, caps, freeze,
+  stop, presets, rules, foreground boost and memory guard. `hyprdesk-helper
+  cgroup delegate` hands the user the cgroup of their own elogind session;
+  polkit allows it without a password for the active session, so accounts
+  without administrator rights have groups too. Groups are kept in
+  `~/.config/hyprperf/groupes`. With systemd, its user manager still does the
+  work, since it owns that tree.
 - **Automatic backups are launched by hyprdesk**, not by a systemd timer: a
   missed one is caught up when the session opens. The timer and the wayvnc
   unit of earlier versions are taken over, then removed (MLG-626).

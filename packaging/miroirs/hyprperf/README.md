@@ -1,7 +1,7 @@
 # HyprPerf
 
 A system monitor and task manager for Linux, written in Rust with iced, that
-also manages **cgroups** through your systemd user manager.
+also manages **cgroups**, with or without systemd.
 
 ![Performance: CPU curve, speed, load, temperature, one curve per core; memory, disks, network and GPU on the left](screenshots/performance.png)
 
@@ -17,14 +17,15 @@ also manages **cgroups** through your systemd user manager.
   processes, *Go to window* under Hyprland), as a list or as a tree; end,
   stop, resume, change priority; details (executable, folder, age, open
   files, environment).
-- **Groups**: your systemd user slices and scopes, their CPU weight and
+- **Groups**: your cgroups (slices and scopes), their CPU weight and
   quota, memory floor and ceiling, task limit; freeze, thaw, stop. *Keep
   after restart* writes a persistent drop-in; otherwise a change lasts until
   the next login.
 - **Rules**: run a program in a group (`hyprperf run <group> -- <command>`),
   and program → group rules applied by hyprdesk's launcher.
-- **Without systemd** (OpenRC…): Performance and Processes work fully; Groups
-  and Rules are greyed out, as every application shares the session's cgroup.
+- **Without systemd** (OpenRC…): HyprPerf manages cgroups v2 itself. It needs
+  elogind, polkit and `hyprdesk-helper` (hyprdesk package), which gives your
+  session its own cgroup; without them, Groups and Rules say what is missing.
 - **Suggestions**: groups proposed from what is running (builds, browsers,
   virtual machines…), checked before anything is created.
 - **One window**: opening HyprPerf again raises the open window on the tab
@@ -39,8 +40,7 @@ also manages **cgroups** through your systemd user manager.
 HyprPerf is part of **[hyprdesk](https://github.com/jacquesh82/hyprdesk)**, a
 desktop for Hyprland, where `SUPER + ALT + Delete` opens it and its daemon
 adds a foreground boost, runaway warnings, a memory guard for the desktop and
-the 24-hour history. It also runs on its own, in any Linux session with
-systemd.
+the 24-hour history. It also runs on its own, in any Linux session.
 
 > **This repository is a mirror.** HyprPerf is developed in the hyprdesk
 > repository (`crates/hyprdesk-perfmon`), which is the source of truth. Every

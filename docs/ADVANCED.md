@@ -80,11 +80,23 @@ of them depends on iced or Lua.
   services (Avahi, RustDesk, the firewall state) go through one crate,
   `crates/hyprdesk-hote`, with one file per init system; `tests/init_confine.rs`
   fails if a command of an init system is run from anywhere else. Without
-  systemd, three things are greyed out: HyprPerf's groups and rules, the
-  hyprdesk login screen, and the GPU driver kept for boot. Setting the time
+  systemd, two things are greyed out: the hyprdesk login screen and the GPU
+  driver kept for boot. Setting the time
   zone needs `timedate1` (`openrc-settingsd` on OpenRC). `hyprdesk doctor`
   shows all this under “Host system”; without a session bus, start Hyprland
   with `dbus-run-session start-hyprland`.
+- **HyprPerf's groups have two engines.** The kernel wants a single writer per
+  cgroup, so where systemd runs, limits go through its user manager. Elsewhere
+  HyprPerf writes to `/sys/fs/cgroup` itself
+  (`crates/hyprdesk-perfmon/src/natif.rs`). elogind keeps a whole session in
+  one cgroup owned by root: `hyprdesk-helper cgroup delegate` gives it to its
+  user (the directory, `cgroup.procs`, `cgroup.threads` and
+  `cgroup.subtree_control`; the limits of the session itself stay with root).
+  The verb takes no argument: the user comes from pkexec, the session from the
+  kernel, and elogind must agree that one owns the other. The daemon asks at
+  startup, only if polkit grants it without a password. The session then moves
+  to `session-<id>.scope`, next to `app.slice` and your groups. Needs cgroups
+  v2 (`rc_cgroup_mode="unified"`, the default of OpenRC), elogind and polkit.
 - **Nothing blocks rendering.** Hyprland calls that move windows go through
   a sequential actor. Widget data is collected off the UI thread, and only
   while the desktop is visible. External commands run with a time limit, a

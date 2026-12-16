@@ -2,11 +2,11 @@
 //! hyprdesk, affectation programme → groupe, et les interrupteurs de ce que
 //! le démon hyprdesk fait seul (MLG-528).
 //!
-//! Hyprland lance tout dans `session-N.scope`, une scope de la session
-//! système : le gestionnaire de la personne ne peut pas en sortir un
-//! processus déjà lancé. Le levier est donc au lancement : hyprdesk enveloppe
-//! la commande dans `systemd-run --user --scope`, qui crée
-//! `app-hyprdesk-<programme>-<n>.scope` sous `app.slice`, ou sous le groupe
+//! Hyprland lance tout dans le cgroup de la session. Le levier est au
+//! lancement : hyprdesk enveloppe la commande, qui se place dans
+//! `app-hyprdesk-<programme>-<n>.scope` avant de devenir le programme — par
+//! `systemd-run --user --scope` là où systemd tient les cgroups, par quelques
+//! mots de shell ailleurs ([`crate::natif::ligne`]). La scope va sous `app.slice`, ou sous le groupe
 //! de la règle. Les réglages vivent dans `~/.config/hyprperf/config.json`,
 //! lus par HyprPerf (onglet Règles) et par hyprdesk.
 
@@ -143,13 +143,10 @@ pub fn unite_de_groupe(nom: &str) -> String {
         return n.to_string();
     }
     let existe = |u: &str| {
+        let g = std::path::Path::new(crate::cgroup::RACINE).join(crate::cgroup::gestionnaire());
         crate::cgroup::dossier_unites().is_some_and(|d| d.join(u).is_file())
-            || std::path::Path::new(&format!(
-                "{}/{}/app.slice/{u}",
-                crate::cgroup::RACINE,
-                crate::cgroup::gestionnaire()
-            ))
-            .exists()
+            || g.join(u).is_dir()
+            || g.join("app.slice").join(u).is_dir()
     };
     let direct = format!("{n}.slice");
     if existe(&direct) {
@@ -207,6 +204,12 @@ fn morceau(s: &str) -> String {
     if m.is_empty() { "app".into() } else { m }
 }
 
+/// Nom de la scope d'un programme, sans son suffixe ; `n` la rend unique.
+pub(crate) fn nom_scope(programme: &str, n: u64) -> String {
+    let p = programme.rsplit('/').next().unwrap_or(programme);
+    format!("app-hyprdesk-{}-{n}", morceau(p))
+}
+
 /// Programmes que hyprdesk lance pour lui-même, ou déjà placés : jamais
 /// enveloppés.
 fn deja_place(prog: &str) -> bool {
@@ -221,7 +224,14 @@ fn deja_place(prog: &str) -> bool {
 /// La commande enveloppée dans une scope (et le groupe de sa règle) ;
 /// `None` : lancée telle quelle (interrupteur coupé, programme de hyprdesk).
 /// `id` : identifiant .desktop s'il est connu ; `n` : rend le nom unique.
-pub fn envelopper(cfg: &Config, commande: &str, id: Option<&str>, n: u64) -> Option<String> {
+/// `session` : la session déléguée à HyprPerf ; `None` : systemd place.
+pub fn envelopper(
+    cfg: &Config,
+    session: Option<&str>,
+    commande: &str,
+    id: Option<&str>,
+    n: u64,
+) -> Option<String> {
     if !cfg.scopes {
         return None;
     }
@@ -233,13 +243,15 @@ pub fn envelopper(cfg: &Config, commande: &str, id: Option<&str>, n: u64) -> Opt
         .map(|i| i.trim_end_matches(".desktop"))
         .unwrap_or_default();
     let nom = if id.is_empty() { prog.as_str() } else { id };
-    let mut cmd = format!(
-        "systemd-run --user --scope --quiet --collect --unit=app-hyprdesk-{}-{n}",
-        morceau(nom)
-    );
-    if let Some(g) = cfg.groupe_de(&[&prog, id]) {
+    let scope = nom_scope(nom, n);
+    let groupe = cfg.groupe_de(&[&prog, id]).map(unite_de_groupe);
+    if let Some(s) = session {
+        return Some(crate::natif::ligne(s, groupe.as_deref(), &scope, commande));
+    }
+    let mut cmd = format!("systemd-run --user --scope --quiet --collect --unit={scope}");
+    if let Some(g) = groupe {
         cmd.push_str(" --slice=");
-        cmd.push_str(&crate::sh_quote(&unite_de_groupe(g)));
+        cmd.push_str(&crate::sh_quote(&g));
     }
     cmd.push_str(" -- sh -c ");
     cmd.push_str(&crate::sh_quote(commande));
@@ -249,7 +261,7 @@ pub fn envelopper(cfg: &Config, commande: &str, id: Option<&str>, n: u64) -> Opt
 /// Le gestionnaire de la personne répond (bus de session de systemd) et
 /// `systemd-run` est là : sinon rien n'est enveloppé, l'application part
 /// quand même.
-pub fn scopes_possibles() -> bool {
+fn systemd_run_possible() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
         let bus = std::env::var_os("XDG_RUNTIME_DIR")
@@ -264,14 +276,21 @@ pub fn scopes_possibles() -> bool {
 /// Pour hyprdesk : la commande à lancer pour une application — enveloppée
 /// si les réglages et la machine le permettent, sinon telle quelle.
 pub fn commande_de_lancement(commande: &str, id: Option<&str>) -> String {
-    if !scopes_possibles() {
-        return commande.to_string();
-    }
+    use crate::cgroup::{Moteur, moteur};
+    let session = match moteur() {
+        Moteur::Systemd if !systemd_run_possible() => return commande.to_string(),
+        Moteur::Systemd => None,
+        Moteur::Natif => match crate::natif::base() {
+            None => return commande.to_string(),
+            b => b,
+        },
+    };
     let n = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_micros() as u64)
         .unwrap_or_default();
-    envelopper(&Config::lire(), commande, id, n).unwrap_or_else(|| commande.to_string())
+    envelopper(&Config::lire(), session.as_deref(), commande, id, n)
+        .unwrap_or_else(|| commande.to_string())
 }
 
 #[cfg(test)]
@@ -296,12 +315,19 @@ mod tests {
         let mut cfg = Config::default();
         cfg.poser_regle("cargo", "hyprperf_compilation.slice");
         cfg.poser_regle("Brave", "hyprperf_navigateur.slice");
-        let c = envelopper(&cfg, "firefox %u", Some("org.mozilla.firefox.desktop"), 7).unwrap();
+        let c = envelopper(
+            &cfg,
+            None,
+            "firefox %u",
+            Some("org.mozilla.firefox.desktop"),
+            7,
+        )
+        .unwrap();
         assert_eq!(
             c,
             "systemd-run --user --scope --quiet --collect --unit=app-hyprdesk-org.mozilla.firefox-7 -- sh -c 'firefox %u'"
         );
-        let c = envelopper(&cfg, "brave --incognito", None, 1).unwrap();
+        let c = envelopper(&cfg, None, "brave --incognito", None, 1).unwrap();
         assert!(c.contains("--slice=hyprperf_navigateur.slice"), "{c}");
         assert!(c.contains("--unit=app-hyprdesk-brave-1 "), "{c}");
         // Une règle remplace la précédente du même programme.
@@ -309,13 +335,20 @@ mod tests {
         assert_eq!(cfg.regles.len(), 2);
         assert_eq!(cfg.groupe_de(&["BRAVE"]), Some("claude.slice"));
         // Les programmes de hyprdesk ne sont jamais enveloppés.
-        assert!(envelopper(&cfg, "hyprdesk lock", None, 1).is_none());
-        assert!(envelopper(&cfg, "systemd-run --user -- foo", None, 1).is_none());
+        assert!(envelopper(&cfg, None, "hyprdesk lock", None, 1).is_none());
+        assert!(envelopper(&cfg, None, "systemd-run --user -- foo", None, 1).is_none());
         // Apostrophes : la commande reste une seule chaîne pour sh -c.
-        let c = envelopper(&cfg, "sh -c 'echo a'", None, 2).unwrap();
+        let c = envelopper(&cfg, None, "sh -c 'echo a'", None, 2).unwrap();
         assert!(c.ends_with(r#"-- sh -c 'sh -c '\''echo a'\'''"#), "{c}");
+        // Sans systemd : la même scope, sans rien d'autre que sh.
+        let c = envelopper(&cfg, Some("1"), "firefox %u", None, 7).unwrap();
+        assert!(!c.contains("systemd"), "{c}");
+        assert!(
+            c.ends_with("/sys/fs/cgroup/1/app.slice/app-hyprdesk-firefox-7.scope 'firefox %u'"),
+            "{c}"
+        );
         cfg.scopes = false;
-        assert!(envelopper(&cfg, "firefox", None, 1).is_none());
+        assert!(envelopper(&cfg, None, "firefox", None, 1).is_none());
     }
 
     #[test]

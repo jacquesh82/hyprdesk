@@ -1,13 +1,16 @@
 //! Cgroups (v2) de la session : arbre, consommation, plafonds, gel.
 //!
-//! **systemd fait foi** : on lit `/sys/fs/cgroup` directement, mais on ne
-//! règle une unité que par son gestionnaire (`systemctl --user
-//! set-property`, `freeze`, `thaw`, `stop`), jamais en écrivant dans ses
-//! fichiers : systemd réécrirait la valeur au prochain rechargement, et ses
-//! propres états (gel, plafonds affichés par `systemctl status`) seraient
-//! faux.
+//! La lecture est la même partout : `/sys/fs/cgroup`. Pour régler, il y a un
+//! [`Moteur`] par système, car le noyau veut un seul rédacteur par cgroup :
 //!
-//! Seul le sous-arbre délégué à la personne, `user@UID.service`, se règle
+//! - **natif** (OpenRC, runit, s6…) : HyprPerf tient les cgroups de la
+//!   session lui-même, voir [`crate::natif`] ;
+//! - **systemd**, là où il tourne : l'arbre est à lui. On ne règle une unité
+//!   que par son gestionnaire (`systemctl --user set-property`, `freeze`,
+//!   `thaw`, `stop`) : il réécrirait nos valeurs au prochain rechargement, et
+//!   ses propres états (gel, plafonds de `systemctl status`) seraient faux.
+//!
+//! Avec systemd, seul le sous-arbre délégué à la personne, `user@UID.service`, se règle
 //! ainsi. La scope de la session (`session-N.scope`, où Hyprland lance tout)
 //! appartient au gestionnaire système : elle se lit, elle ne se règle pas, et
 //! le noyau interdit d'en sortir un processus vers `user@UID.service` sans
@@ -19,34 +22,88 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+use crate::natif;
 use crate::psi::{self, Psi};
 
 /// Racine du système de fichiers cgroup v2.
 pub const RACINE: &str = "/sys/fs/cgroup";
 
-fn uid() -> u32 {
+pub(crate) fn uid() -> u32 {
     // SAFETY : getuid ne peut pas échouer.
     unsafe { libc::getuid() }
 }
 
-/// Slice de la personne : `user.slice/user-UID.slice`.
-pub fn slice_utilisateur() -> String {
+/// Qui tient les cgroups de la personne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moteur {
+    Systemd,
+    Natif,
+}
+
+/// Le moteur de ce poste, détecté une fois.
+pub fn moteur() -> Moteur {
+    static M: std::sync::OnceLock<Moteur> = std::sync::OnceLock::new();
+    *M.get_or_init(|| {
+        if Path::new("/run/systemd/system").is_dir() {
+            Moteur::Systemd
+        } else {
+            Moteur::Natif
+        }
+    })
+}
+
+fn slice_systemd() -> String {
     format!("user.slice/user-{0}.slice", uid())
 }
 
-/// Sous-arbre délégué au gestionnaire systemd de la personne :
-/// `user.slice/user-UID.slice/user@UID.service`.
-pub fn gestionnaire() -> String {
-    format!("{}/user@{}.service", slice_utilisateur(), uid())
+fn gestionnaire_systemd() -> String {
+    format!("{}/user@{}.service", slice_systemd(), uid())
 }
 
-/// Les groupes de la personne existent-ils ? Seul systemd range chaque
-/// application dans son cgroup et sait le régler ; ailleurs (OpenRC…), toute
-/// la session vit dans le même : groupes, plafonds, gel et règles n'ont rien
-/// sur quoi agir, et HyprPerf les montre grisés.
+/// Tout ce qui est à la personne : `user.slice/user-UID.slice` avec systemd,
+/// sa session sinon.
+pub fn slice_utilisateur() -> String {
+    match moteur() {
+        Moteur::Systemd => slice_systemd(),
+        Moteur::Natif => gestionnaire(),
+    }
+}
+
+/// Sous-arbre délégué à la personne, où ses groupes se règlent :
+/// `user.slice/user-UID.slice/user@UID.service` avec systemd, sa session
+/// sinon (`1`). Avant l'activation des groupes, un chemin qui n'existe pas.
+pub fn gestionnaire() -> String {
+    match moteur() {
+        Moteur::Systemd => gestionnaire_systemd(),
+        Moteur::Natif => natif::base().unwrap_or_else(|| "hyprperf-inactif".into()),
+    }
+}
+
+/// Les groupes de la personne existent-ils ? Sinon, toute la session vit dans
+/// un seul cgroup : plafonds, gel et règles n'ont rien sur quoi agir. Sans
+/// systemd, la réponse change à l'activation ([`natif::activer`]).
 pub fn groupes_disponibles() -> bool {
-    static OUI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OUI.get_or_init(|| Path::new(RACINE).join(gestionnaire()).is_dir())
+    match moteur() {
+        Moteur::Systemd => {
+            static OUI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *OUI.get_or_init(|| Path::new(RACINE).join(gestionnaire_systemd()).is_dir())
+        }
+        Moteur::Natif => natif::base().is_some(),
+    }
+}
+
+/// La feuille qui tient la session (`session-N.scope` : Hyprland, le bureau).
+/// Elle se lit ; la geler ou l'arrêter fermerait tout.
+pub fn de_session(unite: &str) -> bool {
+    unite.starts_with("session-") && unite.ends_with(".scope")
+}
+
+/// Se règle d'ici : sous `gestionnaire`, hors de la session.
+pub fn reglable(chemin: &str, gestionnaire: &str) -> bool {
+    chemin
+        .strip_prefix(gestionnaire)
+        .is_some_and(|r| r.starts_with('/'))
+        && !de_session(chemin.rsplit('/').next().unwrap_or_default())
 }
 
 /// Plafonds en place sur un cgroup ; `None` : pas de plafond.
@@ -82,7 +139,7 @@ pub struct Noeud {
     pub pression_memoire: Option<Psi>,
     /// Gelé (`cgroup.events` : `frozen 1`).
     pub gele: bool,
-    /// Réglable par `systemctl --user` (descendant de `user@UID.service`).
+    /// Se règle d'ici (voir [`reglable`]).
     pub reglable: bool,
     /// A des sous-groupes.
     pub enfants: bool,
@@ -170,16 +227,21 @@ pub fn lire_usage(s: &str) -> Option<u64> {
 /// L'arbre des cgroups sous `racine` (chemin relatif à `/sys/fs/cgroup`),
 /// à plat, en profondeur d'abord, les enfants par ordre alphabétique.
 pub fn arbre(s: &mut Sampler, racine: &str) -> Vec<Noeud> {
-    arbre_sous(s, Path::new(RACINE), racine)
+    // systemd retire seul les scopes finies ; sans lui, c'est à nous.
+    if moteur() == Moteur::Natif
+        && let Some(b) = natif::base()
+    {
+        natif::menage(&b);
+    }
+    arbre_sous(s, Path::new(RACINE), racine, &gestionnaire())
 }
 
 /// Comme [`arbre`], sous un autre point de montage (essais).
-pub fn arbre_sous(s: &mut Sampler, montage: &Path, racine: &str) -> Vec<Noeud> {
+pub fn arbre_sous(s: &mut Sampler, montage: &Path, racine: &str, gestionnaire: &str) -> Vec<Noeud> {
     let now = Instant::now();
     let dt =
         s.at.map(|t| now.duration_since(t).as_secs_f64())
             .unwrap_or(0.0);
-    let gestionnaire = gestionnaire();
     let mut out = Vec::new();
     let mut next = HashMap::new();
     let mut pile = vec![(racine.trim_matches('/').to_string(), 0usize)];
@@ -207,7 +269,7 @@ pub fn arbre_sous(s: &mut Sampler, montage: &Path, racine: &str) -> Vec<Noeud> {
         let gele =
             lire(&dir, "cgroup.events").is_some_and(|e| e.lines().any(|l| l.trim() == "frozen 1"));
         out.push(Noeud {
-            reglable: chemin.starts_with(&format!("{gestionnaire}/")),
+            reglable: reglable(&chemin, gestionnaire),
             cpu,
             memoire: nombre(&dir, "memory.current").unwrap_or(0),
             taches: nombre(&dir, "pids.current").unwrap_or(0),
@@ -241,7 +303,7 @@ pub fn arbre_sous(s: &mut Sampler, montage: &Path, racine: &str) -> Vec<Noeud> {
     out
 }
 
-/// Un réglage systemd d'une unité.
+/// Un réglage d'une unité, sous son nom de systemd.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Propriete {
     /// `CPUQuota`, en cœurs ; `None` : sans plafond.
@@ -309,11 +371,15 @@ pub const PROPRIETES: [&str; 6] = [
     "TasksMax",
 ];
 
-/// Dossier des réglages gardés de `systemctl --user set-property`
-/// (`~/.config/systemd/user.control`) ; ceux de `--runtime` vont sous
-/// `$XDG_RUNTIME_DIR/systemd/user.control`, effacé au redémarrage.
+/// Dossier des réglages gardés. Avec systemd, celui de `systemctl --user
+/// set-property` (`~/.config/systemd/user.control`) ; ceux de `--runtime` vont
+/// sous `$XDG_RUNTIME_DIR/systemd/user.control`, effacé au redémarrage. Sinon,
+/// `~/.config/hyprperf/reglages`, aux mêmes noms et au même format.
 pub fn dossier_reglages() -> Option<PathBuf> {
-    Some(dossier_unites()?.with_file_name("user.control"))
+    Some(dossier_unites()?.with_file_name(match moteur() {
+        Moteur::Systemd => "user.control",
+        Moteur::Natif => "reglages",
+    }))
 }
 
 /// Propriétés gardées après redémarrage pour `unite` (fichiers de dépôt
@@ -339,6 +405,9 @@ fn gardees_sous(dossier: &Path, unite: &str) -> Vec<&'static str> {
 pub fn transitoire(unite: &str) -> bool {
     if unite.ends_with(".scope") {
         return true;
+    }
+    if moteur() == Moteur::Natif {
+        return false;
     }
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -367,9 +436,40 @@ fn oublier_sous(dossier: &Path, unite: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Règle une unité du gestionnaire de la personne. `garder` : réglage
-/// gardé après redémarrage (fichier de dépôt sous
-/// `~/.config/systemd/user.control/`) ; sinon pour cette session seulement
+/// Garde des réglages de `unite` : ils reviendront au redémarrage.
+fn garder_sous(dossier: &Path, unite: &str, proprietes: &[Propriete]) -> Result<(), String> {
+    let d = dossier.join(format!("{unite}.d"));
+    let err = |e: std::io::Error| format!("{} : {e}", d.display());
+    std::fs::create_dir_all(&d).map_err(err)?;
+    for p in proprietes {
+        let ligne = p.systemd();
+        let nom = ligne.split('=').next().unwrap_or_default();
+        std::fs::write(
+            d.join(format!("50-{nom}.conf")),
+            format!("[Slice]\n{ligne}\n"),
+        )
+        .map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Pose un réglage pour cette session, sans toucher à ceux que la personne
+/// garde (gestes automatiques du démon hyprdesk).
+pub fn poser(unite: &str, propriete: Propriete) -> Result<(), String> {
+    match moteur() {
+        Moteur::Natif => natif::regler(unite, &[propriete]),
+        Moteur::Systemd => systemctl(&[
+            "set-property",
+            "--runtime",
+            "--",
+            unite,
+            &propriete.systemd(),
+        ]),
+    }
+}
+
+/// Règle une unité de la personne. `garder` : réglage gardé après
+/// redémarrage (fichier de dépôt sous [`dossier_reglages`]) ; sinon pour cette session seulement
 /// (`--runtime`), et les réglages gardés de l'unité sont retirés d'abord —
 /// sans quoi ils reprendraient la main au prochain rechargement de systemd,
 /// car ils passent avant ceux de la session.
@@ -378,6 +478,14 @@ pub fn regler(unite: &str, proprietes: &[Propriete], garder: bool) -> Result<(),
         oublier(unite)?;
     }
     if proprietes.is_empty() {
+        return Ok(());
+    }
+    if moteur() == Moteur::Natif {
+        natif::regler(unite, proprietes)?;
+        if garder && !transitoire(unite) {
+            let d = dossier_reglages().ok_or("HOME inconnu")?;
+            garder_sous(&d, unite, proprietes)?;
+        }
         return Ok(());
     }
     let props: Vec<String> = proprietes.iter().map(Propriete::systemd).collect();
@@ -394,12 +502,18 @@ pub fn regler(unite: &str, proprietes: &[Propriete], garder: bool) -> Result<(),
 /// Gèle (`true`) ou dégèle une unité : ses processus sont mis en pause par
 /// le noyau, sans signal, et repartent tels quels.
 pub fn geler(unite: &str, gel: bool) -> Result<(), String> {
-    systemctl(&[if gel { "freeze" } else { "thaw" }, "--", unite])
+    match moteur() {
+        Moteur::Natif => natif::geler(unite, gel),
+        Moteur::Systemd => systemctl(&[if gel { "freeze" } else { "thaw" }, "--", unite]),
+    }
 }
 
 /// Arrête une unité (scope ou service) : tous ses processus.
 pub fn arreter(unite: &str) -> Result<(), String> {
-    systemctl(&["stop", "--", unite])
+    match moteur() {
+        Moteur::Natif => natif::arreter(unite),
+        Moteur::Systemd => systemctl(&["stop", "--", unite]),
+    }
 }
 
 /// Groupes préréglés (slices posées par HyprPerf).
@@ -480,8 +594,12 @@ pub fn unite_groupe(nom: &str) -> Option<String> {
     (!slug.is_empty()).then(|| format!("hyprperf_{slug}.slice"))
 }
 
-/// Dossier des unités de la personne (`~/.config/systemd/user`).
+/// Dossier des groupes de la personne : `~/.config/systemd/user`, ou
+/// `~/.config/hyprperf/groupes` sans systemd. Le format est le même.
 pub fn dossier_unites() -> Option<PathBuf> {
+    if moteur() == Moteur::Natif {
+        return Some(crate::regles::dossier()?.join("groupes"));
+    }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -493,7 +611,7 @@ pub fn dossier_unites() -> Option<PathBuf> {
 pub fn fichier_groupe(nom: &str, p: Prereglage, coeurs: usize, memoire: u64) -> String {
     let mut s = format!(
         "# Posé par HyprPerf (hyprdesk-perfmon), préréglage « {} ».\n\
-         # Lancer un programme dedans : systemd-run --user --scope --slice=<cette unité> -- <commande>\n\
+         # Lancer un programme dedans : hyprperf run <cette unité> -- <commande>\n\
          [Unit]\nDescription=HyprPerf — {}\n\n[Slice]\n",
         p.id(),
         nom.trim()
@@ -537,8 +655,8 @@ pub fn fichier_slice(
     s
 }
 
-/// Écrit `~/.config/systemd/user/<unite>` (jamais par-dessus un fichier
-/// existant), recharge systemd et démarre la slice. Rend le nom de l'unité.
+/// Écrit `<unite>` dans [`dossier_unites`] (jamais par-dessus un fichier
+/// existant) et crée le groupe. Rend le nom de l'unité.
 pub fn poser_slice(unite: &str, contenu: &str) -> Result<String, String> {
     if !unite.ends_with(".slice") || unite.contains('/') {
         return Err(format!("nom d'unité refusé : {unite}"));
@@ -550,13 +668,21 @@ pub fn poser_slice(unite: &str, contenu: &str) -> Result<String, String> {
         return Err(format!("{} existe déjà", chemin.display()));
     }
     std::fs::write(&chemin, contenu).map_err(|e| e.to_string())?;
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["start", "--", unite])?;
+    match moteur() {
+        // Sans groupe, son fichier ne doit pas rester.
+        Moteur::Natif => natif::creer(unite, contenu).inspect_err(|_| {
+            let _ = std::fs::remove_file(&chemin);
+        })?,
+        Moteur::Systemd => {
+            systemctl(&["daemon-reload"])?;
+            systemctl(&["start", "--", unite])?;
+        }
+    }
     Ok(unite.to_string())
 }
 
-/// Contrôleurs délégués au gestionnaire de la personne (`cpu memory pids`
-/// en général : pas `io`, d'où l'absence d'`IOWeight` dans les groupes).
+/// Contrôleurs délégués à la personne (`cpu memory pids` en général avec
+/// systemd : pas `io`, d'où l'absence d'`IOWeight` dans les groupes).
 pub fn controleurs() -> Vec<String> {
     std::fs::read_to_string(
         Path::new(RACINE)
@@ -567,9 +693,29 @@ pub fn controleurs() -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// Devient `commande`, dans une scope neuve du groupe `slice` (`hyprperf
+/// run`). Ne rend la main que sur une erreur. Sans groupe où entrer, le
+/// programme part quand même, là où l'on est.
+pub fn lancer_dans(slice: &str, commande: &[String]) -> String {
+    use std::os::unix::process::CommandExt;
+    let mut a = commande.to_vec();
+    match moteur() {
+        Moteur::Systemd if groupes_disponibles() => a = commande_scope(slice, None, commande),
+        Moteur::Systemd => eprintln!("hyprperf run : pas de groupes ici, lancé sans"),
+        Moteur::Natif => {
+            let nom = crate::regles::nom_scope(&commande[0], std::process::id() as u64);
+            if let Err(e) = natif::entrer(slice, &nom) {
+                eprintln!("hyprperf run : {e}, lancé sans groupe");
+            }
+        }
+    }
+    let e = Command::new(&a[0]).args(&a[1..]).exec();
+    format!("{} : {e}", a[0])
+}
+
 /// Arguments de `systemd-run` pour lancer `commande` dans une scope de la
 /// slice `groupe` (règles d'affectation, `hyprperf run`).
-pub fn commande_scope(groupe: &str, unite: Option<&str>, commande: &[String]) -> Vec<String> {
+fn commande_scope(groupe: &str, unite: Option<&str>, commande: &[String]) -> Vec<String> {
     let mut a = vec![
         "systemd-run".to_string(),
         "--user".into(),
@@ -641,7 +787,7 @@ mod tests {
     #[test]
     fn arbre_d_essai() {
         let t = std::env::temp_dir().join(format!("hyprperf-cg-{}", std::process::id()));
-        let g = gestionnaire();
+        let g = gestionnaire_systemd();
         let app = t.join(&g).join("app.slice");
         std::fs::create_dir_all(app.join("b.scope")).unwrap();
         std::fs::create_dir_all(app.join("a.scope")).unwrap();
@@ -649,7 +795,7 @@ mod tests {
         std::fs::write(app.join("memory.high"), "max\n").unwrap();
         std::fs::write(app.join("cgroup.events"), "populated 1\nfrozen 1\n").unwrap();
         let mut s = Sampler::default();
-        let a = arbre_sous(&mut s, &t, &g);
+        let a = arbre_sous(&mut s, &t, &g, &g);
         let _ = std::fs::remove_dir_all(&t);
         let noms: Vec<_> = a
             .iter()
@@ -682,7 +828,27 @@ mod tests {
         assert!(gardees_sous(&racine, "essai.slice").is_empty());
         assert!(d.join("10-perso.conf").is_file());
         oublier_sous(&racine, "absente.slice").unwrap();
-        std::fs::remove_dir_all(&racine).unwrap();
         assert!(transitoire("app-kitty-12.scope"));
+
+        // Ce que le moteur natif garde se relit, et s'oublie pareil.
+        let p = [
+            Propriete::QuotaCpu(Some(2.0)),
+            Propriete::MemoireHaute(None),
+        ];
+        garder_sous(&racine, "g.slice", &p).unwrap();
+        assert_eq!(gardees_sous(&racine, "g.slice"), ["CPUQuota", "MemoryHigh"]);
+        let s = std::fs::read_to_string(racine.join("g.slice.d/50-CPUQuota.conf")).unwrap();
+        assert_eq!(natif::lire_proprietes(&s), p[..1]);
+        std::fs::remove_dir_all(&racine).unwrap();
+    }
+
+    #[test]
+    fn la_session_ne_se_regle_pas() {
+        assert!(reglable("1/app.slice/app-x-1.scope", "1"));
+        assert!(reglable("1/hyprperf_x.slice", "1"));
+        assert!(!reglable("1/session-1.scope", "1"));
+        assert!(!reglable("1", "1"));
+        // Une autre session au nom voisin.
+        assert!(!reglable("12/app.slice", "1"));
     }
 }

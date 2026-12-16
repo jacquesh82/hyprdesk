@@ -91,7 +91,7 @@ pub fn rapport(c: &Constat) -> String {
     } else {
         (
             '·',
-            tr("groupes de HyprPerf grisés : ils demandent systemd"),
+            tr("groupes de HyprPerf inactifs : HyprPerf, onglet Groupes, dit pourquoi"),
         )
     };
     let mut s = tr("Système hôte :").to_string();
@@ -114,7 +114,7 @@ mod tests {
             groupes: true,
         };
         assert_eq!(rapport(&bon).matches('✓').count(), 4);
-        // Les groupes absents ne sont pas un défaut : OpenRC n'en a pas.
+        // Les groupes inactifs ne sont pas un défaut de la machine.
         let openrc = Constat {
             hôte: "openrc",
             groupes: false,
