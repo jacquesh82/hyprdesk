@@ -44,7 +44,7 @@ Usage : hyprterm [options] [-e programme [arguments…]]
 
 #[cfg(unix)]
 const SERVER_OPTIONS: &str = "\
-      --tab                    ouvre un onglet dans la dernière fenêtre
+\x20     --tab                    ouvre un onglet dans la dernière fenêtre
       --standalone             processus à part (sans le serveur commun)\n";
 #[cfg(windows)]
 const SERVER_OPTIONS: &str = "";
@@ -52,7 +52,7 @@ const SERVER_OPTIONS: &str = "";
 fn usage() -> String {
     format!(
         "{USAGE}{SERVER_OPTIONS}\
-  -h, --help                   cette aide
+\x20 -h, --help                   cette aide
   -V, --version                version"
     )
 }

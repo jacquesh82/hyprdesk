@@ -10,6 +10,34 @@ and this project adheres to
 
 ### Added
 
+- **HyprTerm: profiles, preferences and a command palette** — `Ctrl + ,`
+  opens a Preferences window for behavior, profiles (font, colors, cursor,
+  program, starting folder), shortcuts, plugins and passwords; changes apply
+  at once to open windows. `Ctrl + Shift + P` searches every command,
+  `Ctrl + Shift + O` opens a tab or a pane with a profile. hyprdesk gets a
+  Settings → Terminal page with the essentials, and `hyprterm config` does it
+  all from a script (MLG-453, MLG-454).
+- **HyprTerm plugins** — search in the history (`Ctrl + Shift + F`), an alert
+  when a long command ends in a terminal you are not looking at, SSH hosts,
+  containers, and copying commit ids, IP addresses or colors with a click.
+  Write your own in Lua, sandboxed, with permissions you grant one by one
+  (MLG-453).
+- **GNU Screen sessions in HyprTerm** — `Ctrl + Shift + G` lists them: Enter
+  resumes one in a tab, Shift + Enter in a pane, or start a new one (MLG-642).
+- **Passwords in HyprTerm** — when `sudo` or `ssh` asks for one,
+  `Ctrl + Shift + K` fills it in from the session keyring. HyprTerm refuses
+  when nothing is asking, so it is never shown on screen (MLG-447).
+- **Images and larger text in HyprTerm** — the kitty graphics protocol, with
+  animations (`kitten icat`, `yazi`, `timg`), and text sizing (OSC 66)
+  (MLG-455).
+- **Drive HyprTerm from a script** — `hyprterm @` lists, opens, reads and
+  types in terminals. It is off until you allow it in Preferences → Behavior,
+  with a password if you want one (MLG-455).
+- **LYRA knows the whole desktop** — it can now arrange windows, take
+  screenshots, manage notifications, themes, backups and the Panorama, go
+  back in the configuration history, find files, and set up HyprTerm. Reading
+  or typing in a terminal and anything that replaces settings always asks you
+  first. Needs the matching version of mindlog.hyprland_tools (MLG-644).
 - **Window styles: Hyprland, Windows 11 or macOS** — Settings → Windows →
   Style picks how windows behave, with presets for what brings a window to
   the front, what the first click does, title bars, edges and snapping. The

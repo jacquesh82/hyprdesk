@@ -12,7 +12,10 @@ makedepends=('cargo' 'git')
 optdepends=('kitty-terminfo: kitty protocols (TERM=xterm-kitty)'
             'vulkan-driver: WGPU Vulkan renderer'
             'libglvnd: EGL fallback'
-            'xdg-utils: open links')
+            'xdg-utils: open links'
+            'org.freedesktop.secrets: passwords from the keyring'
+            'openssh: SSH plugin'
+            'screen: GNU Screen plugin')
 provides=('hyprterm')
 conflicts=('hyprdesk' 'hyprterm')
 

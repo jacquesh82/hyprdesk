@@ -614,7 +614,9 @@ line out.
 hyprdesk's terminal, is listed there once installed, next to kitty or foot.
 The shortcut is set in **Settings → Shortcuts** (`keys.terminal`, `none`
 turns it off); a line of `hyprland.lua` already on `SUPER + Return` is
-reported by `hyprdesk hyprland-check`, as for `SUPER + E`.
+reported by `hyprdesk hyprland-check`, as for `SUPER + E`. **Settings →
+Terminal** holds HyprTerm's main options, profiles and plugins; its own
+Preferences (`Ctrl + ,`) have the rest.
 
 **System monitor.** `SUPER + ALT + Delete` opens HyprPerf (`hyprdesk
 perfmon`, or `hyprperf`): performance, processes, resource groups. The

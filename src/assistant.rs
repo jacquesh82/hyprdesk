@@ -362,6 +362,37 @@ pub fn context(cfg: &Config, config_path: &std::path::Path) -> String {
           - `hyprdesk open <rôle>` : lance l'application par défaut d'un rôle\n\
           - `hyprdesk status`, `hyprdesk check` : état du démon, vérification de la config\n",
     );
+    o += crate::i18n::tr(
+        "\n## Le bureau au quotidien\n\n\
+          - fenêtre active : `hyprdesk window minimize|maximize|close|hide`, `hyprdesk window snap left|right|up|down|restore` ; façon de ranger les fenêtres : clé `window_profile`\n\
+          - notifications : `hyprdesk notifications`, `hyprdesk notifications dnd on|off [1h|soir]`, `hyprdesk notifications focus <mode>|off`\n\
+          - captures : `hyprdesk capture zone|fenetre|ecran|texte|enregistrer|arreter`\n\
+          - thèmes : `hyprdesk theme list`, `hyprdesk theme apply <nom>`, `hyprdesk theme new <image>`\n\
+          - retour en arrière sur la configuration : `hyprdesk config history`, `hyprdesk config diff <id>`, `hyprdesk config rollback <id>` (sans `--yes` : montre ce qui changerait)\n\
+          - sauvegarde des données : `hyprdesk backup status|snapshots|run` ; `hyprdesk backup restore <copie> <chemin>` écrit à côté de l'original\n\
+          - bureau complet dans une archive : `hyprdesk export`, `hyprdesk import <archive> --dry-run`\n\
+          - session : `hyprdesk lock`, `hyprdesk screens-off` ; mises à jour en attente : `hyprdesk updates`\n",
+    );
+    o += crate::i18n::tr(
+        "\n## HyprFiles (gestionnaire de fichiers)\n\n\
+          - `hyprdesk browse <dossier>` l'ouvre, `hyprdesk reveal <chemin>` y montre un fichier, `hyprdesk quicklook <fichier>` en donne l'aperçu\n\
+          - `hyprdesk dirstats <dossier> --json` : ce qui occupe la place\n",
+    );
+    if crate::companion::term_command(&[]).is_some() {
+        o += crate::i18n::tr(
+            "\n## HyprTerm (terminal)\n\n\
+              - réglages, profils, raccourcis et plugins : `hyprterm config list --json`, `hyprterm config set <clé> <valeur>`, `hyprterm config unset <clé>`\n\
+              - profils : `hyprterm config add-profile <nom>`, `hyprterm config remove-profile <nom>` ; plugins : `hyprterm plugin list|enable|disable <id>` (l'allumer lui donne ses permissions : les dire avant)\n\
+              - piloter les terminaux ouverts : `hyprterm @ ls`, `hyprterm @ new-tab`, `hyprterm @ split --right`, `hyprterm @ get-text --pane <n>`, `hyprterm @ send-text --pane <n> <texte>`\n\
+              - cette commande à distance est refusée au départ ; seul l'utilisateur la permet, dans les Préférences de HyprTerm (page Comportement)\n",
+        );
+    }
+    if crate::companion::store_command(&[]).is_some() {
+        o += crate::i18n::tr(
+            "\n## HyprStore (centre logiciel)\n\n\
+              - `hyprstore --search <texte>`, `hyprstore --page mises-a-jour|installees|sources`, `hyprstore --app <source:identifiant>` : ouvre la fenêtre ; l'utilisateur installe lui-même\n",
+        );
+    }
     // HyprPerf (crates/hyprdesk-perfmon) : LYRA peut lire la machine et
     // proposer des groupes depuis une conversation.
     if crate::companion::perfmon_installed() {
@@ -516,6 +547,7 @@ mod tests {
         assert!(md.contains("Assistant IA (`ai`) : claude"));
         assert!(md.contains("1 à 5"));
         assert!(md.contains("hyprdesk config set"));
+        assert!(md.contains("config rollback") && md.contains("hyprdesk reveal"));
         // Assistant coupé : pas de commande LYRA (repli sur l'outil direct).
         cfg.general.disabled_plugins.insert("assistant".into());
         assert!(command(&cfg).is_none());
