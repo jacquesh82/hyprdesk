@@ -3,8 +3,10 @@
 //!
 //! Option `hyprbars` (coupée par défaut) : en entrant en full-desktop,
 //! hyprdesk charge le plugin (`hyprctl plugin load`) ; en sortant, il le
-//! décharge. Le plugin est cherché là où `hyprpm` le construit et dans les
-//! dossiers de plugins des distributions, ou au chemin `hyprbars_path`.
+//! décharge. hyprdesk le compile lui-même pour le Hyprland installé
+//! (`hyprbars_build`) ; à défaut, le plugin est cherché là où `hyprpm` le
+//! construit et dans les dossiers de plugins des distributions. Le chemin
+//! `hyprbars_path`, s'il est réglé, l'emporte.
 //!
 //! Boutons de la barre de titre (`hl.plugin.hyprbars.add_button`, de droite
 //! à gauche) : fermer, agrandir, réduire. Le plugin les oublie quand il est
@@ -37,14 +39,43 @@ fn candidates() -> Vec<PathBuf> {
     v
 }
 
-/// Chemin du plugin : celui réglé s'il existe, sinon le premier trouvé.
+/// Plugin de hyprpm compilé pour une autre ABI que `running` (hyprpm la note
+/// dans `state.toml`, à côté de ses dépôts) : Hyprland le refuserait.
+fn stale(path: &Path, running: &str) -> bool {
+    path.parent()
+        .and_then(Path::parent)
+        .and_then(|d| std::fs::read_to_string(d.join("state.toml")).ok())
+        .is_some_and(|s| s.contains("_aq_") && !s.contains(running))
+}
+
+/// Chemin du plugin : celui réglé s'il existe, sinon celui que hyprdesk a
+/// compilé pour le Hyprland qui tourne, sinon le premier trouvé.
 pub fn find(custom: &str) -> Option<PathBuf> {
     let custom = custom.trim();
     if !custom.is_empty() {
         let p = PathBuf::from(crate::apptheme::expand_home(custom));
         return p.is_file().then_some(p);
     }
-    candidates().into_iter().find(|p| p.is_file())
+    let running = crate::hyprbars_build::running_abi();
+    if let Some(p) = running.as_deref().and_then(crate::hyprbars_build::built) {
+        return Some(p);
+    }
+    candidates()
+        .into_iter()
+        .find(|p| p.is_file() && running.as_deref().is_none_or(|r| !stale(p, r)))
+}
+
+/// Chemin du plugin, compilé au besoin (bloquant).
+pub fn find_or_build(custom: &str) -> Result<PathBuf, String> {
+    match find(custom) {
+        Some(p) => Ok(p),
+        None if !custom.trim().is_empty() => {
+            Err(crate::i18n::tr("Hyprbars introuvable au chemin réglé (hyprbars_path)").to_string())
+        }
+        None => {
+            crate::hyprbars_build::for_running().map_err(|e| crate::tr!("Hyprbars : {r}", r = e))
+        }
+    }
 }
 
 fn hyprctl(args: &[&str]) -> Result<String, String> {
@@ -60,6 +91,10 @@ pub fn loaded() -> bool {
     hyprctl(&["plugin", "list"]).is_ok_and(|s| s.to_lowercase().contains("hyprbars"))
 }
 
+/// Chemin du dernier chargement : c'est lui qu'il faut décharger, même si un
+/// exemplaire plus récent a été compilé entre-temps.
+static LOADED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
 /// Charge le plugin (rien s'il l'est déjà).
 pub fn load(path: &Path) -> Result<(), String> {
     if loaded() {
@@ -67,6 +102,7 @@ pub fn load(path: &Path) -> Result<(), String> {
     }
     let r = hyprctl(&["plugin", "load", &path.display().to_string()])?;
     if r == "ok" || loaded() {
+        *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.to_path_buf());
         Ok(())
     } else {
         Err(crate::tr!("Hyprbars : {r}", r = r))
@@ -77,11 +113,20 @@ pub fn load(path: &Path) -> Result<(), String> {
 /// `blur_optimizations` : la valeur réglée de
 /// `decoration.blur.new_optimizations`, rendue au déchargement (le
 /// chargement la coupe, voir `buttons_lua`).
-pub fn unload(path: &Path, blur_optimizations: bool) -> Result<(), String> {
+pub fn unload(custom: &str, blur_optimizations: bool) -> Result<(), String> {
     if !loaded() {
         return Ok(());
     }
-    let r = hyprctl(&["plugin", "unload", &path.display().to_string()])?;
+    // Chargé par une instance précédente : son chemin n'est pas connu, les
+    // emplacements possibles sont essayés.
+    let known = LOADED.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let mut r = String::new();
+    for p in known.into_iter().chain(find(custom)).chain(candidates()) {
+        r = hyprctl(&["plugin", "unload", &p.display().to_string()])?;
+        if r == "ok" || !loaded() {
+            break;
+        }
+    }
     if r == "ok" || !loaded() {
         // Boutons partis avec le plugin : la prochaine pose doit avoir lieu.
         let _ = hyprpanel_core::ipc::eval(&format!(

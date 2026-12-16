@@ -2014,6 +2014,12 @@ impl App {
     /// Hyprbars : chargé en plein bureau si l'option est active, déchargé
     /// sinon (hors du fil de l'interface).
     fn sync_hyprbars(&mut self) -> Task<Msg> {
+        // Recompilé dès que Hyprland est mis à jour, sauf chemin réglé.
+        crate::hyprbars_build::watch(
+            !self.preview
+                && self.cfg.general.hyprbars
+                && self.cfg.general.hyprbars_path.trim().is_empty(),
+        );
         // Plugin global : chargé dès qu'un écran est en plein bureau.
         let want = self.cfg.general.hyprbars
             && self
@@ -2051,17 +2057,14 @@ impl App {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let Some(path) = crate::hyprbars::find(&custom) else {
-                        return Err(crate::i18n::tr("Hyprbars introuvable (hyprpm add https://github.com/hyprwm/hyprland-plugins, puis hyprpm enable hyprbars)").to_string());
-                    };
                     if want {
-                        crate::hyprbars::load(&path)?;
+                        crate::hyprbars::load(&crate::hyprbars::find_or_build(&custom)?)?;
                         let r = crate::hyprbars::add_buttons(fg, bg);
                         crate::hyprbars::set_tags(&tag, &[], true);
                         r
                     } else {
                         crate::hyprbars::set_tags(&[], &untag, false);
-                        crate::hyprbars::unload(&path, blur_optimizations)
+                        crate::hyprbars::unload(&custom, blur_optimizations)
                     }
                 })
                 .await

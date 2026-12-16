@@ -202,7 +202,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 
 - **LYRA** est compilée depuis [mindlog.hyprland_tools](https://github.com/jacquesh82/mindlog.hyprland_tools). L'installateur compile la release publiée avec cette version de hyprdesk ([`scripts/versions.sh`](../scripts/versions.sh)). `HYPRDESK_LYRA_SRC` pointe vers une copie locale, `HYPRDESK_LYRA_REF` choisit un autre tag ou une branche (`main` suit le développement).
 - **myMFA** est un trousseau pour mots de passe et codes 2FA. `HYPRDESK_MYMFA_SRC` pointe vers une copie locale de [mindlog.mymfa.clients](https://github.com/lelabnet-creator/mindlog.mymfa.clients), `HYPRDESK_MYMFA_REF` choisit un autre tag ou une branche que la release du client Linux de `scripts/versions.sh`. Si l'installateur n'atteint pas le dépôt, il en note la raison au journal et continue.
-- **Hyprbars** ajoute les boutons réduire, agrandir et fermer en bureau complet. L'installateur le compile avec `hyprpm` contre le Hyprland qui tourne ; la mise à jour le recompile quand cette version change.
+- **Hyprbars** ajoute les boutons réduire, agrandir et fermer en bureau complet. hyprdesk le compile lui-même, sans mot de passe, contre le Hyprland installé, et le recompile en arrière-plan à chaque mise à jour de Hyprland (il faut `git`, `make` et `g++`).
 
 `HYPRDESK_INSTALLER_TUI=0` remplace whiptail par des questions au terminal.
 `NO_COLOR=1` ou `HYPRDESK_COLOR=0` coupe les couleurs, et `HYPRDESK_ASCII=1`
@@ -1363,8 +1363,9 @@ L'installateur place deux exemples modifiables, `meteo` et `notes`, dans
 - **myMFA est absent.** Vérifiez **Réglages → Mots de passe** et le journal
   d'installation. Si l'installateur n'atteint pas le dépôt myMFA, relancez-le
   avec `HYPRDESK_MYMFA_SRC` pointant vers une copie locale.
-- **Hyprbars est absent.** Dans un terminal sous Hyprland :
-  `hyprpm update`, puis
+- **Hyprbars est absent.** Vérifiez que `git`, `make` et `g++` sont là :
+  hyprdesk le compile seul et annonce un échec par une notification. Sinon,
+  dans un terminal sous Hyprland : `hyprpm update`, puis
   `hyprpm add https://github.com/hyprwm/hyprland-plugins`.
 - **Revenir à l'écran de connexion d'avant.** `sudo hyprdesk greeter setup restore`.
 - **Tout défaire.** `./scripts/uninstall.sh --restore`.

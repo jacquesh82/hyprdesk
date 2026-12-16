@@ -56,6 +56,7 @@ pub mod gsettings;
 pub mod history;
 pub mod hypr;
 pub mod hyprbars;
+pub mod hyprbars_build;
 pub mod hyprcheck;
 pub mod hyprpm;
 pub mod hyprscene;

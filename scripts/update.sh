@@ -253,15 +253,19 @@ elif command -v mymfa >/dev/null 2>&1; then
     hd_note "myMFA : $(t "installé hors de hyprdesk, non suivi ici" "installed outside hyprdesk, not tracked here")"
 fi
 
-# Hyprbars compilé par hyprpm : à refaire quand la version de Hyprland qui
-# tourne n'est plus celle de sa compilation (sinon Hyprland refuse le plugin).
+# Hyprbars compilé par hyprpm : à refaire quand l'ABI du Hyprland qui tourne
+# n'est plus celle de sa compilation (sinon Hyprland refuse le plugin). La
+# version ne suffit pas : un paquet recompilé garde la sienne.
 HYPRBARS_NEW=""
 if [[ -d "/var/cache/hyprpm/$USER/hyprland-plugins" ]] && command -v hyprpm >/dev/null 2>&1; then
-    HB_RUN="$(hyprdesk_hyprland_running || true)"
+    HB_RUN="$(hyprdesk_hyprland_abi || true)"
     HB_BUILT="$(cat "$STATE_DIR/hyprbars-hyprland" 2>/dev/null || true)"
-    if [[ -n "$HB_RUN" && "$HB_RUN" != "$HB_BUILT" ]]; then
+    # hyprdesk compile lui-même Hyprbars pour chaque ABI, sans root
+    # (src/hyprbars_build.rs) : hyprpm n'est utile que s'il n'a pas pu.
+    if [[ -n "$HB_RUN" && "$HB_RUN" != "$HB_BUILT" \
+        && ! -f "${XDG_DATA_HOME:-$HOME/.local/share}/hyprdesk/hyprbars/$HB_RUN/hyprbars.so" ]]; then
         HYPRBARS_NEW="$HB_RUN"
-        hd_info "Hyprbars : $(t "à recompiler pour Hyprland" "to rebuild for Hyprland") $HB_RUN${HB_BUILT:+ ($(t "compilé pour" "built for") $HB_BUILT)}"
+        hd_info "Hyprbars : $(t "à recompiler pour Hyprland" "to rebuild for Hyprland") $(hyprdesk_hyprland_running || true)"
         PENDING+=("Hyprbars")
     else
         hd_ok "Hyprbars $(t "à jour" "up to date")"
@@ -422,7 +426,7 @@ if [[ -n "$HYPRBARS_NEW" ]]; then
     elif hd_sudo_ready "$(t "recompiler les plugins de Hyprland (hyprpm)" "rebuild the Hyprland plugins (hyprpm)")" \
         && hb_update; then
         printf '%s\n' "$HYPRBARS_NEW" > "$STATE_DIR/hyprbars-hyprland"
-        hd_ok "Hyprbars : Hyprland $HYPRBARS_NEW"
+        hd_ok "Hyprbars : Hyprland $(hyprdesk_hyprland_running || true)"
         DONE+=("Hyprbars")
     else
         hd_warn "$(t "Hyprbars non recompilé (voir le journal) : hyprpm update" "Hyprbars not rebuilt (see the log): hyprpm update")"

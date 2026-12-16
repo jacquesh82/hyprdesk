@@ -37,6 +37,12 @@ and this project adheres to
   was restarted: Hyprland sent the clipboard to the drag-and-drop connection
   instead. In HyprFiles, Ctrl+L or Ctrl+F followed by Ctrl+V without
   releasing Ctrl now pastes into the field, not into the folder (MLG-621).
+- **Hyprbars comes back on its own after a Hyprland update** — a Hyprland
+  package rebuilt under the same version number (0.57.2-2 → 0.57.2-3)
+  refused the title bars plugin (“Version mismatch”), while `update.sh`
+  reported it up to date. hyprdesk now builds the plugin itself, without root
+  or `hyprpm`, as soon as Hyprland's headers change, and keeps one copy per
+  Hyprland ABI; `update.sh` compares the ABI too (MLG-622).
 
 ## [0.4.0] - 2026-12-15
 

@@ -333,8 +333,9 @@ impl App {
             // Chemin, commande, URL : à sélectionner et à copier (HIG LAY-05).
             crate::ui::selectable::selectable(match hyprbars_found {
                 None => crate::i18n::tr("Recherche du plugin…").to_string(),
+                Some(Some(p)) if g.hyprbars_path.trim().is_empty() => crate::tr!("Chargé en entrant en plein bureau, déchargé en sortant ({p}). Recompilé tout seul quand Hyprland est mis à jour.", p = p.display()),
                 Some(Some(p)) => crate::tr!("Chargé en entrant en plein bureau, déchargé en sortant ({p}).", p = p.display()),
-                Some(None) => crate::i18n::tr("Hyprbars n'est pas installé : ./scripts/install.sh l'installe (étape Hyprbars), ou à la main hyprpm update puis hyprpm add https://github.com/hyprwm/hyprland-plugins (ou réglez hyprbars_path).").to_string(),
+                Some(None) => crate::i18n::tr("Hyprbars n'est pas encore compilé : hyprdesk le fait en plein bureau, l'option active (il faut git, make, g++ et les en-têtes de Hyprland).").to_string(),
             })
             .font(self.font)
             .size(crate::ui::tokens::ts(12.0))

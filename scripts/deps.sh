@@ -543,6 +543,17 @@ hyprdesk_hyprland_running() {
         && hyprctl -j version 2>/dev/null | sed -n 's/.*"tag": *"v\{0,1\}\([0-9.]*\).*/\1/p' | head -1
 }
 
+# ABI du Hyprland qui tourne : son commit et les versions des bibliothèques
+# hypr* de sa compilation. Un paquet recompilé (0.57.2-2 → 0.57.2-3) peut la
+# changer sans changer de version, et Hyprland refuse alors les plugins
+# compilés avant (« Version mismatch »). Sans abiHash : la version.
+hyprdesk_hyprland_abi() {
+    local abi
+    [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1 || return 1
+    abi="$(hyprctl -j version 2>/dev/null | sed -n 's/.*"abiHash": *"\([^"]*\)".*/\1/p' | head -1)"
+    if [ -n "$abi" ]; then printf '%s\n' "$abi"; else hyprdesk_hyprland_running; fi
+}
+
 # Installe ou met à jour Hyprland par la distribution (Arch : mise à jour
 # complète, pacman n'acceptant pas de mise à jour partielle).
 hyprdesk_upgrade_hyprland() {

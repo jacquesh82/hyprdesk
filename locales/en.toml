@@ -2651,10 +2651,15 @@
 # Hyprbars en plein bureau.
 "on | off — barres de titre Hyprbars (plugin Hyprland) en plein bureau" = "on | off — Hyprbars title bars (Hyprland plugin) in full desktop"
 "Hyprbars : {r}" = "Hyprbars: {r}"
-"Hyprbars introuvable (hyprpm add https://github.com/hyprwm/hyprland-plugins, puis hyprpm enable hyprbars)" = "Hyprbars not found (hyprpm add https://github.com/hyprwm/hyprland-plugins, then hyprpm enable hyprbars)"
 "Barres de titre Hyprbars en plein bureau (plugin Hyprland)" = "Hyprbars title bars in full desktop (Hyprland plugin)"
 "Chargé en entrant en plein bureau, déchargé en sortant ({p})." = "Loaded when entering full desktop, unloaded when leaving ({p})."
-"Hyprbars n'est pas installé : ./scripts/install.sh l'installe (étape Hyprbars), ou à la main hyprpm update puis hyprpm add https://github.com/hyprwm/hyprland-plugins (ou réglez hyprbars_path)." = "Hyprbars is not installed: ./scripts/install.sh installs it (Hyprbars step), or by hand hyprpm update then hyprpm add https://github.com/hyprwm/hyprland-plugins (or set hyprbars_path)."
+"Hyprbars n'est pas encore compilé : hyprdesk le fait en plein bureau, l'option active (il faut git, make, g++ et les en-têtes de Hyprland)." = "Hyprbars is not built yet: hyprdesk builds it in full desktop, with the option on (needs git, make, g++ and Hyprland's headers)."
+"Chargé en entrant en plein bureau, déchargé en sortant ({p}). Recompilé tout seul quand Hyprland est mis à jour." = "Loaded when entering full desktop, unloaded when leaving ({p}). Rebuilt automatically when Hyprland is updated."
+"Hyprland mis à jour : barres de titre Hyprbars recompilées" = "Hyprland updated: Hyprbars title bars rebuilt"
+"Hyprbars n'a pas pu être recompilé : {e}" = "Hyprbars could not be rebuilt: {e}"
+"Hyprland a été mis à jour : les barres de titre reviennent à la prochaine session" = "Hyprland was updated: the title bars come back at the next session"
+"en-têtes de Hyprland introuvables" = "Hyprland headers not found"
+"Hyprbars introuvable au chemin réglé (hyprbars_path)" = "Hyprbars not found at the configured path (hyprbars_path)"
 "Recherche du plugin…" = "Looking for the plugin…"
 
 # Configuration de Hyprland : ménage.

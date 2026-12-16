@@ -926,9 +926,9 @@ if [[ "$HYPRBARS" == 1 ]]; then
             if [[ -n "$(hyprbars_so)" ]]; then
                 hd_ok "$(t "installé :" "installed:") $(hyprbars_so)"
                 hd_note "$(t "à activer dans Réglages → Bureau (barres de titre en plein bureau)" "turn it on in Settings → Desktop (title bars in full desktop)")"
-                # Version de Hyprland compilée : update.sh recompile quand elle change.
+                # ABI de Hyprland compilée : update.sh recompile quand elle change.
                 mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk"
-                hyprdesk_hyprland_running > "${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk/hyprbars-hyprland" || true
+                hyprdesk_hyprland_abi > "${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk/hyprbars-hyprland" || true
             else
                 hd_warn "$(t "Hyprbars ne s'est pas installé : le reste continue sans lui" "Hyprbars did not install: the rest goes on without it")"
                 hd_hint "$(t "à la main, dans un terminal (hyprpm demande le mot de passe) : hyprpm update && hyprpm add https://github.com/hyprwm/hyprland-plugins" "by hand, in a terminal (hyprpm asks for the password): hyprpm update && hyprpm add https://github.com/hyprwm/hyprland-plugins")"

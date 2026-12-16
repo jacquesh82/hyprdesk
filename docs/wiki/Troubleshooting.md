@@ -22,8 +22,9 @@ failed step and its full output. Fix the cause, then run the installer again.
 the installer cannot reach the myMFA repository, run it again with
 `HYPRDESK_MYMFA_SRC` pointing to a local checkout.
 
-**Hyprbars is missing.** From a terminal inside Hyprland, run `hyprpm update`,
-then `hyprpm add https://github.com/hyprwm/hyprland-plugins`.
+**Hyprbars is missing.** Check that `git`, `make` and `g++` are installed:
+hyprdesk builds the plugin on its own after each Hyprland update. Otherwise,
+from a terminal inside Hyprland, run `hyprpm update`, then `hyprpm add https://github.com/hyprwm/hyprland-plugins`.
 
 ## Starting
 
