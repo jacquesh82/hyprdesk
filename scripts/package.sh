@@ -6,33 +6,40 @@
 #   scripts/package.sh deb rpm         seulement ceux-là
 #   scripts/package.sh --release 2     itération du paquet (défaut : 1)
 #   scripts/package.sh --no-build      réutilise target/dist/hyprdesk (profil dist : LTO complet)
+#   scripts/package.sh --conteneur     compile dans un conteneur Debian 13 (paquets publiés)
 #   MAINTAINER="Nom <mail>" scripts/package.sh   (défaut : Jacques HULLU)
 #
 # Un seul outil, nfpm, produit les trois formats depuis packaging/nfpm.yaml.in :
 # celui du PATH s'il est installé, sinon son image Docker (version épinglée).
 #
-# Le binaire est construit ici, donc lié à la glibc de cette machine : la
-# version minimale requise est relevée dans ses symboles et inscrite dans les
+# Construit ici, le binaire est lié à la glibc de cette machine : la version
+# minimale requise est relevée dans ses symboles et inscrite dans les
 # dépendances, pour que apt ou dnf refusent proprement un système trop ancien.
-# Pour viser une distribution plus ancienne, lancer ce script dans un conteneur
-# de cette distribution (avec Rust).
+# Avec --conteneur (la CI), il est lié à la glibc 2.41 de Debian 13 : Fedora 43
+# (2.42) a Hyprland 0.57 et refusait les paquets faits sous Ubuntu 26.04 (2.43).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Épinglée par condensat (MLG-151) : une étiquette déplacée ne change pas
 # l'outil qui assemble les paquets publiés.
 NFPM_IMAGE="goreleaser/nfpm:v2.48.0@sha256:d57a1452e7a019896b355f7b1ec67262278f6c503631f652d4fce7aef9ac8df7"
+# Image officielle de Rust sous Debian 13, la version de Rust du job rust de
+# la CI ; épinglée de même.
+BUILD_IMAGE="rust:1.99.1-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07"
+GLIBC_MAX=2.41
 FORMATS=()
 RELEASE=1
 BUILD=1
+CONTENEUR=0
 while [ $# -gt 0 ]; do
     case "$1" in
         deb|rpm) FORMATS+=("$1") ;;
         arch|archlinux|pacman) FORMATS+=(archlinux) ;;
         --release) RELEASE="${2:?--release attend un nombre}"; shift ;;
         --no-build) BUILD=0 ;;
-        -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-        *) echo "argument inconnu : $1 (deb, rpm, arch, --release N, --no-build)" >&2; exit 2 ;;
+        --conteneur) CONTENEUR=1 ;;
+        -h|--help) sed -n '2,/^set /p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "argument inconnu : $1 (deb, rpm, arch, --release N, --no-build, --conteneur)" >&2; exit 2 ;;
     esac
     shift
 done
@@ -48,7 +55,22 @@ case "$(uname -m)" in
 esac
 MAINTAINER="${MAINTAINER:-Jacques HULLU <jacquesh82@users.noreply.github.com>}"
 
-if [ "$BUILD" = 1 ]; then
+if [ "$CONTENEUR" = 1 ]; then
+    # Cible à part : les objets de cette machine ont une autre glibc.
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/debian13"
+    mkdir -p "$CARGO_TARGET_DIR"
+fi
+if [ "$BUILD" = 1 ] && [ "$CONTENEUR" = 1 ]; then
+    echo "== build release (Debian 13, glibc $GLIBC_MAX)"
+    docker run --rm -v "$PWD:/src:ro" -v "$CARGO_TARGET_DIR:/cible" -w /src \
+        -e CARGO_TARGET_DIR=/cible -e PROPRIO="$(id -u):$(id -g)" "$BUILD_IMAGE" bash -euc '
+            apt-get -qq update
+            apt-get -y -qq install --no-install-recommends pkg-config libpam0g-dev \
+                libwayland-dev libxkbcommon-dev libegl-dev libfontconfig-dev libssl-dev >/dev/null
+            trap "chown -R $PROPRIO /cible" EXIT
+            cargo build --profile dist --locked
+            cargo build --profile dist --locked -p hyprdesk-note -p hyprdesk-calc'
+elif [ "$BUILD" = 1 ]; then
     # Prérequis manquants (paquets, Rust assez récente) : installés d'abord.
     # HYPRDESK_ROOT est lu par deps.sh, sourcé juste après.
     # shellcheck disable=SC2034
@@ -74,10 +96,17 @@ for b in "$(dirname "$BIN")"/hyprdesk*; do
     fi
 done
 
-# Version minimale de la glibc : la plus haute version de symbole GLIBC_x.y requise.
-GLIBC="$( (objdump -T "$BIN" 2>/dev/null || strings "$BIN") \
-    | grep -o 'GLIBC_[0-9]\+\(\.[0-9]\+\)\+' | sed 's/GLIBC_//' | sort -uV | tail -1)"
+# Version minimale de la glibc : la plus haute version de symbole GLIBC_x.y
+# requise, tous programmes confondus.
+GLIBC="$(for b in "$(dirname "$BIN")"/hyprdesk*; do
+        [[ -f "$b" && -x "$b" ]] || continue
+        objdump -T "$b" 2>/dev/null || strings "$b"
+    done | grep -o 'GLIBC_[0-9]\+\(\.[0-9]\+\)\+' | sed 's/GLIBC_//' | sort -uV | tail -1)"
 [ -n "$GLIBC" ] || { echo "version de glibc requise introuvable dans $BIN" >&2; exit 1; }
+if [ "$CONTENEUR" = 1 ] && [ "$(printf '%s\n' "$GLIBC" "$GLIBC_MAX" | sort -V | tail -1)" != "$GLIBC_MAX" ]; then
+    echo "glibc $GLIBC requise, $GLIBC_MAX au plus attendue" >&2
+    exit 1
+fi
 
 DIST=dist
 STAGE="$DIST/stage"
