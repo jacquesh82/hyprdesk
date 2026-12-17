@@ -45,6 +45,11 @@ and this project adheres to
   work (MLG-699).
 - **File names in the HyprFiles grid** — long names were cut at both ends; they
   are now shortened to the width of their cell and keep their ending (MLG-699).
+- **Login screen on small screens** — from 640×480 up, the name, the password
+  and the messages are always visible, whatever the place of the form and the
+  text size. The clock shrinks, then gives way, along with the logo; the power
+  buttons move under the form instead of sliding beneath it. At 640×480 the
+  password field used to fall outside the form (MLG-702).
 
 ## [0.5.1] - 2026-12-17
 
