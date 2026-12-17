@@ -5,7 +5,8 @@
 //! Le fil d'affichage ne revient jamais : barre, dock et Panorama figés,
 //! `hyprdesk restart` sans effet. Le contexte graphique étant perdu, seul un
 //! nouveau processus répare : un fil à part s'en aperçoit et termine le démon,
-//! que le superviseur relance.
+//! que le superviseur relance. L'écran de verrouillage se surveille de même
+//! et se remplace lui-même (`crate::lock::releve`).
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -41,22 +42,31 @@ impl Guet {
     }
 }
 
-/// Surveille les appels au pilote graphique, pour la vie du démon.
-pub fn surveiller() {
-    lancer(|| {
+/// Surveille les appels au pilote graphique, pour la vie du processus ;
+/// `figé` répare, et n'est rappelé que si le même appel dure encore.
+pub fn surveiller(figé: fn()) {
+    lancer(move || {
         let mut guet = Guet::default();
         loop {
             std::thread::sleep(PAS);
             if guet.tour(iced_layershell::watch::running_call()) {
-                tracing::error!(
-                    "{}",
-                    crate::i18n::tr(
-                        "pilote graphique bloqué : hyprdesk se relance pour rétablir l'affichage"
-                    )
-                );
-                finir();
+                figé();
+                guet = Guet::default();
             }
         }
+    });
+}
+
+/// Surveille le démon : figé, il se termine et se fait relancer.
+pub fn surveiller_démon() {
+    surveiller(|| {
+        tracing::error!(
+            "{}",
+            crate::i18n::tr(
+                "pilote graphique bloqué : hyprdesk se relance pour rétablir l'affichage"
+            )
+        );
+        finir();
     });
 }
 
@@ -72,7 +82,7 @@ pub fn borner_arrêt() {
     });
 }
 
-fn lancer(tâche: fn()) {
+fn lancer(tâche: impl FnOnce() + Send + 'static) {
     if let Err(e) = std::thread::Builder::new()
         .name("hyprdesk-gel".into())
         .spawn(tâche)

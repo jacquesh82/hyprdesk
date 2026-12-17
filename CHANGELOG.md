@@ -8,6 +8,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **Lock screen frozen after suspend** — when the NVIDIA driver lost work on
+  waking, the lock screen could freeze and leave no way back into the session.
+  It is now replaced within about ten seconds by one drawn without the graphics
+  card; the session stays locked throughout (MLG-698).
+
 ## [0.5.1] - 2026-12-17
 
 A maintenance release. The 0.5.0 packages did not start on Arch and Fedora

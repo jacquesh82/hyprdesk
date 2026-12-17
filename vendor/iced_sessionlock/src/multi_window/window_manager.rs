@@ -66,7 +66,8 @@ where
             self.aliases.remove(&oriid);
         }
         self.back_aliases.remove(&id);
-        self.entries.remove(&id);
+        // Dropping the surface waits for the GPU.
+        iced_graphics::watch::graphics(|| self.entries.remove(&id));
     }
     #[allow(clippy::too_many_arguments)]
     pub fn insert(
@@ -82,7 +83,9 @@ where
         let layerid = window.id();
         let state = State::new(id, application, size, fractal_scale, &window, system_theme);
         let physical_size = state.viewport().physical_size();
-        let surface = compositor.create_surface(window, physical_size.width, physical_size.height);
+        let surface = iced_graphics::watch::graphics(|| {
+            compositor.create_surface(window, physical_size.width, physical_size.height)
+        });
         let renderer = compositor.create_renderer();
         let _ = self.aliases.insert(layerid, id);
         let _ = self.back_aliases.insert(id, layerid);

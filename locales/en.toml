@@ -7736,3 +7736,4 @@
 "Mot de passe expiré : changez-le sur une console (Ctrl+Alt+F3), puis reconnectez-vous." = "Password expired: change it on a console (Ctrl+Alt+F3), then log in again."
 "Ce compte ne peut pas se connecter ici." = "This account cannot log in here."
 "libxcrypt absente" = "libxcrypt missing"
+"hyprdesk lock : pilote graphique bloqué, l'écran de verrouillage est repris par le processeur" = "hyprdesk lock: graphics driver stuck, the lock screen is taken over by the processor"
