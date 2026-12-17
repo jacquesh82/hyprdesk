@@ -59,6 +59,8 @@
 #   --no-autostart           ne pas ajouter le démarrage à la connexion
 #   --no-lock-key            ne pas poser SUPER + L -> hyprdesk lock
 #   --remove-hyprpaper       retirer hyprpaper de l'autostart (hyprdesk dessine le fond)
+#   --keep-polkit-agent      garder l'agent polkit déjà lancé (polkit-kde…) ; sinon
+#                            celui de hyprdesk prend sa place (MLG-703)
 #   --greeter                comme --mode full
 #   --no-greeter             l'écran de connexion n'est pas touché cette fois,
 #                            quel que soit le mode (update.sh)
@@ -116,6 +118,7 @@ SYSTEM_KEYBOARD=0
 AUTOSTART=1
 LOCK_KEY=1
 REMOVE_HYPRPAPER=0
+POLKIT_TAKE=1
 GREETER=""
 MODE=""
 MODE_FROM=""
@@ -147,6 +150,7 @@ while [ $# -gt 0 ]; do
         --no-autostart) AUTOSTART=0 ;;
         --no-lock-key) LOCK_KEY=0 ;;
         --remove-hyprpaper) REMOVE_HYPRPAPER=1; REMOVE_HYPRPAPER_SET=1 ;;
+        --keep-polkit-agent) POLKIT_TAKE=0 ;;
         --mode) MODE="${2:?--mode full|hyprland}"; MODE_FROM=explicit; shift ;;
         --greeter) GREETER=yes ;;
         --no-greeter) GREETER=no; GREETER_KEEP=1 ;;
@@ -1268,6 +1272,28 @@ else
                  "outside a Hyprland session: hyprdesk starts at next login")"
 fi
 
+# -- Agent polkit (MLG-703) ----------------------------------------------------------------
+# polkit n'accepte qu'un agent par session, le premier inscrit : un autre
+# (polkit-kde, hyprpolkitagent…) laissait celui de hyprdesk « occupé ». Ses
+# lancements sont coupés là où ils sont (hyprland.lua et ce qu'il charge,
+# services --user), puis il s'arrête si celui de hyprdesk attend la place ;
+# la désinstallation les remet (polkit-take, dans le dossier d'état).
+if [[ "$POLKIT_TAKE" == 1 ]]; then
+    plan_step polkit \
+        "Un seul agent par session : celui de hyprdesk demande les mots de passe d'administration." \
+        "One agent per session: the hyprdesk one asks for administrator passwords."
+    POLKIT_OK=1
+    POLKIT_OUT="$("$BIN" polkit-take 2>&1)" || POLKIT_OK=0
+    printf '%s\n' "$POLKIT_OUT" >>"$HD_LOG"
+    while IFS= read -r l; do
+        [[ -n "$l" ]] || continue
+        l="${l#hyprdesk polkit-take : }"
+        if [[ "$POLKIT_OK" == 1 ]]; then hd_ok "$l"; else hd_warn "$l"; fi
+    done <<< "$POLKIT_OUT"
+    [[ "$POLKIT_OK" == 1 ]] \
+        || hd_hint "$(t "ce qui lance encore un autre agent : hyprdesk polkit-take --dry-run" "what still starts another agent: hyprdesk polkit-take --dry-run")"
+fi
+
 if [[ "$AUTOSTART" == 1 ]]; then
     plan_step autostart \
         "Une ligne dans hyprland.lua, la même avec systemd, OpenRC ou un autre." \
@@ -1565,6 +1591,12 @@ if [[ -n "$KEYBOARD" ]]; then
     check 0 "clavier : $KB_LAYOUT ${KB_VARIANT:-}" "keyboard: $KB_LAYOUT ${KB_VARIANT:-}" \
         "Réglages → Clavier et souris" "Settings → Keyboard and mouse" \
         bash -c "grep -q 'kb_layout = \"$KB_LAYOUT\"' '$CONFIG_DIR/inputs.lua' && grep -qE '^[[:space:]]*require\\(\"inputs\"\\)' '$HYPR_CONF'"
+fi
+if [[ "$POLKIT_TAKE" == 1 && "$IN_SESSION" == 1 ]]; then
+    check 0 "agent polkit : celui de hyprdesk" "polkit agent: the hyprdesk one" \
+        "ce qui lance encore un autre agent : hyprdesk polkit-take --dry-run" \
+        "what still starts another agent: hyprdesk polkit-take --dry-run" \
+        "$BIN" polkit-take --check
 fi
 if [[ "$REMOVE_HYPRPAPER" == 1 ]]; then
     check 0 "hyprpaper retiré de l'autostart" "hyprpaper removed from autostart" "" "" \

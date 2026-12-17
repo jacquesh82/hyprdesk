@@ -210,13 +210,7 @@ pub fn managed(
     clipboard: bool,
 ) -> Managed {
     let mut v: Managed = vec![(
-        &[
-            "polkit-kde-authentication-agent-1",
-            "polkit-gnome-authentication-agent-1",
-            "hyprpolkitagent",
-            "lxpolkit",
-            "polkit-mate-authentication-agent-1",
-        ],
+        crate::takeover::POLKIT_AGENTS,
         "hyprdesk est l'agent polkit de la session",
     )];
     if wallpaper {

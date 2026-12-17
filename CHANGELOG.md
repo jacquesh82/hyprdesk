@@ -40,6 +40,20 @@ and this project adheres to
 
 ### Fixed
 
+- **Packages installed from an up-to-date list** — the setup installed
+  packages from the list of the last update: weeks old, it named versions the
+  mirrors no longer had, and every optional dependency failed (“failed
+  retrieving file”). The list is now refreshed once, before the first package
+  installed; on Arch, which does not support partial upgrades, that means a
+  full `pacman -Syu`, as the assistant says (MLG-704).
+- **The setup hands the polkit agent to hyprdesk** — polkit accepts one agent
+  per session, and another one (polkit-kde, hyprpolkitagent…) left the hyprdesk
+  one waiting: the report only said “held by”. A new “Polkit agent” step finds
+  what starts the other agent — a line of `hyprland.lua` or of a file it loads
+  (such as `ui/startup.lua`), an enabled `--user` service — turns it off, stops
+  the running one and checks that the hyprdesk agent took over; uninstalling
+  puts it all back. `--keep-polkit-agent` keeps the other agent, and
+  `hyprdesk polkit-take --dry-run` tells what would change (MLG-703).
 - **`Ctrl` + digits in HyprFiles on a French keyboard** — `Ctrl` + `1` to `5`
   did nothing unless Shift was held; the digit row and the numeric keypad now
   work (MLG-699).

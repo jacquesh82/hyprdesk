@@ -33,6 +33,15 @@ pub fn ask_prompt(feature: &str, holder: &str) -> String {
     )
 }
 
+/// Agents polkit que celui de hyprdesk remplace (noms des programmes).
+pub const POLKIT_AGENTS: &[&str] = &[
+    "polkit-kde-authentication-agent-1",
+    "polkit-gnome-authentication-agent-1",
+    "hyprpolkitagent",
+    "lxpolkit",
+    "polkit-mate-authentication-agent-1",
+];
+
 /// Programmes qui tiennent chaque service (noms de processus).
 const HOLDERS: &[(&str, &[&str])] = &[
     (
@@ -50,11 +59,11 @@ const HOLDERS: &[(&str, &[&str])] = &[
     (
         "Authentification administrateur (agent polkit)",
         &[
-            "polkit-kde-authentication-agent-1",
-            "polkit-gnome-authentication-agent-1",
-            "hyprpolkitagent",
-            "lxpolkit",
-            "polkit-mate-authentication-agent-1",
+            POLKIT_AGENTS[0],
+            POLKIT_AGENTS[1],
+            POLKIT_AGENTS[2],
+            POLKIT_AGENTS[3],
+            POLKIT_AGENTS[4],
             "polkit-agent-helper",
         ],
     ),

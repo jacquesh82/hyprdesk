@@ -196,6 +196,7 @@ The installer can install missing build dependencies and use rustup in
 | `--no-autostart` | Skip the Hyprland startup entry |
 | `--no-lock-key` | Skip the `SUPER + L` lock shortcut |
 | `--remove-hyprpaper` | Remove hyprpaper from autostart |
+| `--keep-polkit-agent` | Keep the polkit agent already started (polkit-kde, hyprpolkitagent…) instead of the hyprdesk one |
 | `--verbose` | Show full command output in the terminal |
 
 ### Integrations
