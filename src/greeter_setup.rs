@@ -168,7 +168,7 @@ pub fn status() -> Status {
         dm,
         greetd: crate::doctor::has("greetd"),
         cage: crate::doctor::has("cage"),
-        greeter_user: user_ids("greeter").is_some(),
+        greeter_user: greeter_account().is_some(),
         binary,
         binary_stale,
         ours: command.as_deref().is_some_and(is_ours),

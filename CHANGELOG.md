@@ -34,6 +34,9 @@ and this project adheres to
   asked for `libcrypt.so.1`, which these distributions no longer ship by
   default: hyprdesk stopped with “cannot open shared object file”. The library
   is now looked up when a password is changed, whatever its version (MLG-690).
+- **Login screen refused on Debian and Gentoo** — hyprdesk only knew the
+  `greeter` account of Arch, and said a piece was missing. It now uses the one
+  the greetd package created, `greetd` or `_greetd` included (MLG-689).
 - **Desktop frozen after suspend** — when the NVIDIA driver lost work on
   waking, the daemon waited for it forever: the bar, the dock and the Panorama
   stayed frozen, and `hyprdesk restart` did nothing. hyprdesk now notices
