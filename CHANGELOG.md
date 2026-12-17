@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Full desktop mode on OpenRC** — `install.sh`, `uninstall.sh` (with
+  `--restore`) and `packaging/greeter` set up the hyprdesk login screen and
+  give the previous login manager back there too. A greetd that runs another
+  greeter is no longer mistaken for the hyprdesk screen, and cage is no longer
+  required next to Hyprland (MLG-656).
+
 ## [0.5.0] - 2026-12-16
 
 hyprdesk 0.5 runs without systemd: one startup line, `hyprdesk start`, serves
@@ -146,11 +154,6 @@ drive the whole desktop.
   even where the system starts none. cage is only installed when Hyprland is
   missing, and Hyprland's news window no longer opens on the login screen
   (MLG-655).
-- **Full desktop mode on OpenRC** — `install.sh`, `uninstall.sh` (with
-  `--restore`) and `packaging/greeter` set up the hyprdesk login screen and
-  give the previous login manager back there too. A greetd that runs another
-  greeter is no longer mistaken for the hyprdesk screen, and cage is no longer
-  required next to Hyprland (MLG-656).
 - **GPU driver kept for boot on OpenRC** — the `gpu` widget can keep its choice
   for the next boots there too: hyprdesk installs `/etc/init.d/hyprdesk-gpu`,
   which runs before the login screen (MLG-654).
