@@ -122,7 +122,7 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 # de git archive du tag, égale à l'archive servie par GitHub, proposée en
 # pull request sur main. 'SKIP' en attendant. Cohérence avec .SRCINFO et
 # Cargo.toml : scripts/verifier-arch.sh (CI).
-sha256sums=('5d6075619bd6b3db7e4309d26089b6aa38baf30722a1f3c34a18f9bb0d27eba5')
+sha256sums=('67263685df7f0e53140ad4b04863beba52d09eb1e274eb8fcb08d06e509a1119')
 
 prepare() {
   cd "$pkgname-$pkgver"
