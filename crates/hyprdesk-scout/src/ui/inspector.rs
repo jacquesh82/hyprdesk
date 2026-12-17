@@ -281,7 +281,13 @@ impl<'a> Ui<'a> {
         c.into()
     }
 
-    pub(super) fn preview(self, tab: &'a Tab, zoom: f32, turns: u8) -> El<'a> {
+    /// L'aperçu de l'élément courant ; `magnifier` : il s'agrandit ici.
+    pub(super) fn preview(
+        self,
+        tab: &'a Tab,
+        magnifier: Option<&'a Magnifier>,
+        turns: u8,
+    ) -> El<'a> {
         let slot = tab.slot();
         let Some(entry) = slot.current() else {
             let label = if tab.reveal.is_some() || slot.cancel.is_some() {
@@ -310,6 +316,7 @@ impl<'a> Ui<'a> {
                 .center(Fill)
                 .into();
         };
+        let zoom = magnifier.map(|magnifier| (magnifier, tab.id));
         match preview {
             Ok(Preview::Image { handle, dimensions }) => {
                 self.picture(handle, *dimensions, zoom, turns)
@@ -665,59 +672,77 @@ impl<'a> Ui<'a> {
     }
 
     /// Une image à sa place dans l'aperçu : ajustée, ou agrandie et
-    /// défilante (`zoom`), tournée de `turns` quarts de tour.
+    /// défilante, tournée de `turns` quarts de tour.
     pub(super) fn picture(
         self,
         handle: &widget::image::Handle,
         dimensions: (u32, u32),
-        zoom: f32,
+        magnifier: Option<(&'a Magnifier, u64)>,
         turns: u8,
     ) -> El<'a> {
+        const MARGIN: f32 = 10.;
         let rotation = Rotation::Solid(Radians(turns as f32 * std::f32::consts::FRAC_PI_2));
-        let image = widget::image(handle.clone())
-            .rotation(rotation)
-            .content_fit(ContentFit::Contain);
-        if zoom > 1. {
-            let scroller = scrollable(
+        let Some((look, tab)) = magnifier.filter(|(look, _)| look.zoom > 1.) else {
+            return container(
+                widget::image(handle.clone())
+                    .rotation(rotation)
+                    .content_fit(ContentFit::Contain)
+                    .width(Fill)
+                    .height(Fill),
+            )
+            .center(Fill)
+            .padding(MARGIN)
+            .clip(true)
+            .into();
+        };
+        let (width, height) = if turns % 2 == 1 {
+            (dimensions.1, dimensions.0)
+        } else {
+            dimensions
+        };
+        let (width, height) = (width.max(1) as f32, height.max(1) as f32);
+        let handle = handle.clone();
+        let act = move |action| self.act(Action::Peek(PeekAction::Magnify(tab, action)));
+        // Agrandie par rapport à l'image ajustée : la place compte.
+        let scroller = widget::responsive(move |room| {
+            let fit = ((room.width - 2. * MARGIN) / width)
+                .min((room.height - 2. * MARGIN) / height)
+                .max(0.001);
+            let (width, height) = (width * fit * look.zoom, height * fit * look.zoom);
+            scrollable(
                 container(
-                    image
-                        .width((dimensions.0 as f32 * zoom).min(4800.))
-                        .height((dimensions.1 as f32 * zoom).min(4800.)),
+                    widget::image(handle.clone())
+                        .rotation(rotation)
+                        .content_fit(ContentFit::Contain)
+                        .width(width)
+                        .height(height),
                 )
-                .padding(12),
+                .center_x(width.max(room.width))
+                .center_y(height.max(room.height)),
             )
             .direction(scrollable::Direction::Both {
                 vertical: scrollable::Scrollbar::new(),
                 horizontal: scrollable::Scrollbar::new(),
             })
-            .id(crate::app::look_scroll_id(self.id))
+            .id(look.scroll.clone())
+            .on_scroll(move |view| act(Magnify::Scrolled(view)))
             .width(Fill)
-            .height(Fill);
-            // Agrandie, l'image se déplace au glissé (MLG-605) ; les barres
-            // de défilement gardent leurs appuis.
-            let dragging = self
-                .app
-                .looks
-                .get(&self.id)
-                .is_some_and(|l| l.pan.is_some());
-            iced::widget::mouse_area(scroller)
-                .on_press(self.act(Action::Peek(PeekAction::PanStart)))
-                .on_release(self.act(Action::Peek(PeekAction::PanEnd)))
-                .on_exit(self.act(Action::Peek(PeekAction::PanEnd)))
-                .on_move(move |point| self.act(Action::Peek(PeekAction::PanMove(point))))
-                .interaction(if dragging {
-                    iced::mouse::Interaction::Grabbing
-                } else {
-                    iced::mouse::Interaction::Grab
-                })
-                .into()
-        } else {
-            container(image.width(Fill).height(Fill))
-                .center(Fill)
-                .padding(10)
-                .clip(true)
-                .into()
-        }
+            .height(Fill)
+            .into()
+        });
+        // Agrandie, l'image se déplace au glissé (MLG-605) ; les barres
+        // de défilement gardent leurs appuis.
+        mouse_area(scroller)
+            .on_press(act(Magnify::Grab))
+            .on_release(act(Magnify::Release))
+            .on_exit(act(Magnify::Release))
+            .on_move(move |point| act(Magnify::Move(point)))
+            .interaction(if look.grabbed() {
+                iced::mouse::Interaction::Grabbing
+            } else {
+                iced::mouse::Interaction::Grab
+            })
+            .into()
     }
 
     /// Un aperçu et, au-dessus, la note du rendu commun (outil absent, pages

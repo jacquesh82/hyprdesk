@@ -38,12 +38,10 @@ impl App {
                 self.save_settings(id)
             }
             PrefAction::IconSize(value) => {
-                self.settings.icon_size = value;
-                browser.tab_mut().thumbnail_range = 0..0;
-                Task::batch([
-                    self.update_thumbnails(id, browser.tab_mut()),
-                    self.save_settings(id),
-                ])
+                self.resize_views(id, browser, value, self.settings.row_size)
+            }
+            PrefAction::RowSize(value) => {
+                self.resize_views(id, browser, self.settings.icon_size, value)
             }
             PrefAction::TextSize(value) => {
                 self.settings.text_size = value;

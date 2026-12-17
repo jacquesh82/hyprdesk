@@ -10,6 +10,12 @@ and this project adheres to
 
 ### Added
 
+- **Zoom in HyprFiles** — `Ctrl` + wheel, `Ctrl` + `+` / `-` / `0`, or the
+  slider at the end of the status bar change the size of the icons in the grid
+  (32 to 192 px), and of the rows in the list and the columns; the selected
+  item stays in place, and a large enough list shows thumbnails. In the gallery
+  and Quick Look, the picture itself grows, up to 8 times, around the middle of
+  the view (MLG-699).
 - **Every application in the installer** — HyprFiles, HyprTerm, HyprPerf,
   HyprStore, HyprNote and HyprCalc each have their own checkbox in the setup
   assistant (a new “Applications” page) and their own option
@@ -34,6 +40,11 @@ and this project adheres to
 
 ### Fixed
 
+- **`Ctrl` + digits in HyprFiles on a French keyboard** — `Ctrl` + `1` to `5`
+  did nothing unless Shift was held; the digit row and the numeric keypad now
+  work (MLG-699).
+- **File names in the HyprFiles grid** — long names were cut at both ends; they
+  are now shortened to the width of their cell and keep their ending (MLG-699).
 - **Login screen on small screens** — from 640×480 up, the name, the password
   and the messages are always visible, whatever the place of the form and the
   text size. The clock shrinks, then gives way, along with the logo; the power

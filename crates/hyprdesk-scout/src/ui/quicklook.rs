@@ -11,13 +11,7 @@ impl<'a> Ui<'a> {
         let tab = browser.tab();
         let entry = tab.slot().current();
         let title = entry.map_or_else(|| self.tr_label("Quick Look"), |entry| entry.label.as_str());
-        let image = matches!(
-            tab.preview,
-            Some((
-                _,
-                Ok(Preview::Image { .. } | Preview::Animation { .. } | Preview::Document { .. })
-            ))
-        );
+        let zoom = |zoom| Action::Peek(PeekAction::Magnify(tab.id, Magnify::Zoom(zoom)));
         // Un document de bureautique (MLG-463) : ses premières pages rendues.
         let document = match &tab.preview {
             Some((_, Ok(Preview::Document { page, pages, .. }))) => Some((*page, *pages)),
@@ -40,19 +34,19 @@ impl<'a> Ui<'a> {
         ]
         .spacing(4)
         .align_y(Alignment::Center);
-        if image {
+        if tab.magnifies() {
             controls = controls
                 .push(self.glyph(
                     "minus",
-                    Some(Action::Peek(PeekAction::Zoom(-0.25))),
-                    "Zoom out",
+                    (look.magnifier.zoom > 1.).then(|| zoom(Zoom::Step(-1))),
+                    self.hinted("Zoom out", Command::ZoomOut),
                     false,
                 ))
-                .push(self.control("Fit", Action::Peek(PeekAction::Zoom(0.))))
+                .push(self.control("Fit", zoom(Zoom::Reset)))
                 .push(self.glyph(
                     "plus",
-                    Some(Action::Peek(PeekAction::Zoom(0.25))),
-                    "Zoom in",
+                    Some(zoom(Zoom::Step(1))),
+                    self.hinted("Zoom in", Command::ZoomIn),
                     false,
                 ))
                 .push(self.control("Rotate", Action::Peek(PeekAction::Rotate)));
@@ -95,7 +89,11 @@ impl<'a> Ui<'a> {
             column![
                 header,
                 self.rule(),
-                self.preview(tab, look.zoom, look.turns),
+                self.wheel_zoom(
+                    self.preview(tab, Some(&look.magnifier), look.turns),
+                    look.ctrl && tab.magnifies(),
+                    move |delta| zoom(Zoom::Wheel(delta)),
+                ),
                 self.rule(),
                 controls.padding([5, 9])
             ]
