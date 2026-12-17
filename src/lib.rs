@@ -47,6 +47,7 @@ pub mod filemanager;
 pub mod focus;
 pub mod fonts;
 pub mod fx;
+pub mod gel;
 pub mod genfiles;
 pub mod globalmenu;
 pub mod gpu;
