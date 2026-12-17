@@ -48,7 +48,7 @@ annulé.
 sous OpenRC ; deux applications le rejoignent,
 [HyprNote et HyprCalc](#ses-propres-applications) ; et les fenêtres peuvent se
 comporter [à la façon de Windows 11 ou de macOS](#les-fenêtres-à-votre-façon).
-[Notes de version](https://github.com/jacquesh82/hyprdesk/wiki/Release-Notes-0.5.0) (anglais)
+[Notes de version](https://github.com/jacquesh82/hyprdesk/wiki/Release-Notes-0.5.1) (anglais)
 
 ## Points forts
 
@@ -324,14 +324,14 @@ et applications par défaut.
 
 ### Paquets
 
-| Distribution | Paquet de la release 0.5.0 |
+| Distribution | Paquet de la release 0.5.1 |
 | --- | --- |
-| Debian, Ubuntu (amd64) | [hyprdesk_0.5.0-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.0/hyprdesk_0.5.0-1_amd64.deb) |
-| Fedora, openSUSE (x86_64) | [hyprdesk-0.5.0-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.0/hyprdesk-0.5.0-1.x86_64.rpm) |
-| Arch Linux (x86_64) | [hyprdesk-0.5.0-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.0/hyprdesk-0.5.0-1-x86_64.pkg.tar.zst) |
+| Debian, Ubuntu (amd64) | [hyprdesk_0.5.1-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.1/hyprdesk_0.5.1-1_amd64.deb) |
+| Fedora, openSUSE (x86_64) | [hyprdesk-0.5.1-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.1/hyprdesk-0.5.1-1.x86_64.rpm) |
+| Arch Linux (x86_64) | [hyprdesk-0.5.1-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.1/hyprdesk-0.5.1-1-x86_64.pkg.tar.zst) |
 
 HyprNote et HyprCalc ont leur propre paquet, `hyprdesk-apps`, sur la
-[même page de release](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.0) ;
+[même page de release](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.1) ;
 l'installateur l'ajoute tant que vous les laissez cochés.
 
 Chaque release porte aussi `SHA256SUMS`, sa signature Sigstore et une
@@ -344,7 +344,7 @@ compilation du dépôt dans `~/.local/bin` : `hyprdesk` (le démon et ses
 commandes), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`, `hyprdesk-portal` (les portails freedesktop),
 `hyprdesk-index` (l'index de fichiers de `:f`, MLG-465) et `hyprdesk-scout`, le gestionnaire de fichiers HyprFiles, avec son lien
-`hyprfiles`. Le paquet 0.5.0 les porte tous, avec le terminal HyprTerm
+`hyprfiles`. Le paquet 0.5.1 les porte tous, avec le terminal HyprTerm
 (`hyprdesk-term`, lien `hyprterm`) et le moniteur système HyprPerf
 (`hyprdesk-perfmon`, lien `hyprperf`). `install.sh`, `update.sh` et `uninstall.sh` les
 traitent tous de la même façon, et le bilan d'installation vérifie chacun.
