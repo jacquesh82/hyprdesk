@@ -558,6 +558,72 @@ hyprdesk_greeter_ours() {
         && grep -qsE '^[[:space:]]*command[[:space:]]*=.*hyprdesk' "${HYPRDESK_RACINE:-}/etc/greetd/config.toml"
 }
 
+# Consoles qui ouvrent une session toutes seules et lancent Hyprland : elles
+# partiraient en même temps que l'écran de connexion. Une par ligne :
+# « <terminal> <compte> <fichier du réglage> ».
+hyprdesk_autologin() {
+    local r="${HYPRDESK_RACINE:-}" l f t vt compte
+    # compte_de <fichier…> : celui du dernier agetty --autologin, hors commentaires.
+    compte_de() {
+        sed -nE "s/^[^#]*[[:space:]\"'](--autologin[=[:space:]]+|-a[[:space:]]*)([A-Za-z_][A-Za-z0-9_.-]*).*/\2 /p" "$@" 2>/dev/null | tail -n 1
+    }
+    # lance_hyprland <compte> : son profil le fait, ou ne se laisse pas lire.
+    lance_hyprland() {
+        local maison p
+        maison="$r$(awk -F: -v u="$1" '$1 == u { print $6; exit }' "$r/etc/passwd" 2>/dev/null)"
+        [[ "$maison" != "$r" ]] || return 1
+        [[ -r "$maison" && -x "$maison" ]] || return 0
+        for p in .bash_profile .bash_login .profile .bashrc .zprofile .zlogin .zshrc .config/fish/config.fish; do
+            grep -qsiE '^[^#]*(hyprland|hyprdesk)' "$maison/$p" && return 0
+        done
+        return 1
+    }
+    signaler() {
+        compte="${2% }"
+        [[ -z "$compte" ]] || ! lance_hyprland "$compte" || echo "$1 $compte ${3#"$r"}"
+    }
+    case "$(hyprdesk_init)" in
+        systemd)
+            # greetd arrête la console de son propre terminal.
+            vt="$(sed -nE 's/^[[:space:]]*vt[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$r/etc/greetd/config.toml" 2>/dev/null | tail -n 1)"
+            for l in "$r"/etc/systemd/system/getty.target.wants/getty@tty*.service; do
+                t="${l##*@}" t="${t%.service}"
+                [[ -L "$l" && "$t" != "tty${vt:-1}" ]] || continue
+                for f in "$r/etc/systemd/system/getty@$t.service.d"/*.conf "$r"/etc/systemd/system/getty@.service.d/*.conf; do
+                    [[ -n "$(compte_de "$f")" ]] || continue
+                    signaler "$t" "$(compte_de "$f")" "$f"
+                    break
+                done
+            done ;;
+        openrc)
+            for l in "$r"/etc/runlevels/*/agetty.tty*; do
+                [[ -L "$l" ]] || continue
+                t="${l##*/agetty.}"
+                for f in "$r/etc/conf.d/agetty.$t" "$r/etc/conf.d/agetty"; do
+                    [[ -n "$(compte_de "$f")" ]] || continue
+                    signaler "$t" "$(compte_de "$f")" "$f"
+                    break
+                done
+            done
+            # Consoles tenues par inittab (Gentoo, Alpine).
+            while read -r l; do
+                [[ "$l" =~ (tty[0-9]+) ]] || continue
+                signaler "${BASH_REMATCH[1]}" "$(compte_de <(echo "$l"))" "$r/etc/inittab"
+            done < <(grep -E '^[^#]*:respawn:' "$r/etc/inittab" 2>/dev/null) ;;
+    esac
+    return 0
+}
+
+# Le dire à l'utilisateur, une phrase par console : « <phrase>\t<fichier> ».
+hyprdesk_autologin_notes() {
+    local t compte f
+    while read -r t compte f; do
+        printf '%s\t%s\n' "$(hyprdesk_t \
+            "la console $t ouvre la session de $compte toute seule et lance Hyprland, en même temps que l'écran de connexion : retirez --autologin de $f" \
+            "console $t logs $compte in by itself and starts Hyprland, alongside the login screen: remove --autologin from $f")" "$f"
+    done < <(hyprdesk_autologin)
+}
+
 # Ce qu'il faut à l'écran de connexion, un par ligne : greetd, et cage quand
 # Hyprland n'est pas là pour le porter.
 hyprdesk_greeter_needs() {

@@ -347,11 +347,11 @@ pub fn hyprland_lua(run: &str, p: &Profile) -> String {
 }
 
 /// /etc/greetd/config.toml de hyprdesk (`vt` repris de l'ancien fichier).
-pub fn config_toml(run: &str, vt: i64, p: &Profile, comp: Compositor) -> String {
+pub fn config_toml(run: &str, vt: i64, compte: &str, p: &Profile, comp: Compositor) -> String {
     format!(
         "{HEADER}\n# Revenir en arrière : sudo hyprdesk greeter setup restore\n\n\
          [terminal]\nvt = {vt}\n\n\
-         [default_session]\ncommand = \"{}\"\nuser = \"greeter\"\n",
+         [default_session]\ncommand = \"{}\"\nuser = \"{compte}\"\n",
         greeter_command(run, p, comp)
     )
 }
@@ -454,6 +454,17 @@ pub fn user_ids(name: &str) -> Option<(u32, u32)> {
         .map(|l| l.split(':').collect::<Vec<_>>())
         .find(|f| f.first() == Some(&name))
         .and_then(|f| Some((f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?)))
+}
+
+/// Comptes sous lesquels greetd lance son écran, selon qui l'empaquette :
+/// Arch, Gentoo et Fedora, Debian.
+const COMPTES: [&str; 3] = ["greeter", "greetd", "_greetd"];
+
+/// Le compte de l'écran de connexion sur cette machine, avec ses numéros.
+pub fn greeter_account() -> Option<(&'static str, u32, u32)> {
+    COMPTES
+        .into_iter()
+        .find_map(|c| user_ids(c).map(|(uid, gid)| (c, uid, gid)))
 }
 
 pub fn mymfa_module() -> bool {
@@ -973,9 +984,10 @@ pub fn install(profile: Option<&str>, images: &Images) -> Result<(), String> {
         std::fs::write(&bak, &old).map_err(io)?;
     }
     let vt = connexion()?.terminal(Path::new("/"), parse_config(&old).1);
+    let compte = greeter_account();
     write_atomic(
         Path::new(CONFIG),
-        config_toml(&run, vt, &p, comp).as_bytes(),
+        config_toml(&run, vt, compte.map_or(COMPTES[0], |c| c.0), &p, comp).as_bytes(),
     )
     .map_err(io)?;
     // PAM : seulement si le paquet greetd a posé son fichier (sinon greetd
@@ -991,8 +1003,8 @@ pub fn install(profile: Option<&str>, images: &Images) -> Result<(), String> {
             write_atomic(Path::new(PAM), new.as_bytes()).map_err(io)?;
         }
     }
-    // Dossier d'état, à l'utilisateur greeter seul.
-    if let Some((uid, gid)) = user_ids("greeter") {
+    // Dossier d'état, au compte de l'écran seul.
+    if let Some((_, uid, gid)) = compte {
         std::fs::create_dir_all(STATE_DIR).map_err(io)?;
         std::os::unix::fs::chown(STATE_DIR, Some(uid), Some(gid)).map_err(io)?;
         use std::os::unix::fs::PermissionsExt;
@@ -1027,7 +1039,7 @@ fn lancer(c: &Commande) -> Result<(), String> {
 pub fn ready() -> bool {
     has_program("greetd")
         && compositor().is_some()
-        && user_ids("greeter").is_some()
+        && greeter_account().is_some()
         && root_bin().is_ok()
         && parse_config(&std::fs::read_to_string(CONFIG).unwrap_or_default())
             .0
@@ -1220,10 +1232,12 @@ mod tests {
         let src = config_toml(
             &format!("{SYSTEM_BIN} greeter"),
             1,
+            "_greetd",
             &p,
             Compositor::Hyprland("start-hyprland"),
         );
         assert!(src.starts_with(HEADER));
+        assert!(src.contains("\nuser = \"_greetd\"\n"));
         let (cmd, vt) = parse_config(&src);
         assert_eq!(
             cmd.as_deref(),
@@ -1242,6 +1256,7 @@ mod tests {
         let (cmd, _) = parse_config(&config_toml(
             &format!("{SYSTEM_BIN} greeter"),
             1,
+            "greeter",
             &fr(),
             Compositor::Cage,
         ));

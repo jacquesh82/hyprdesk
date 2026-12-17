@@ -104,6 +104,7 @@ if ((ENABLE)); then
         ((COMP_DRY)) || hd_ok "$(hyprdesk_t "activé : il s'affichera au prochain démarrage" "enabled: shown at next boot")"
     else
         hd_warn "$(hyprdesk_t "bascule refusée : le gestionnaire de connexion en place reste (voir le journal)" "switch refused: the current login manager stays (see the log)")"
+        ENABLE=0
     fi
 else
     hd_note "$(hyprdesk_t "pas de bascule (--no-enable) ; plus tard : sudo $SETUP greeter setup enable" "no switch (--no-enable); later: sudo $SETUP greeter setup enable")"
@@ -113,5 +114,8 @@ comp_optdeps mpv ffmpeg fprintd
 
 hd_section "📝" "Ensuite" "Next"
 hd_note "$(hyprdesk_t "essai sans greetd : $ROOT_DIR/hyprdesk-greeter --demo --window" "try it without greetd: $ROOT_DIR/hyprdesk-greeter --demo --window")"
+if ((ENABLE)); then
+    while IFS=$'\t' read -r phrase _; do hd_warn "$phrase"; done < <(hyprdesk_autologin_notes)
+fi
 ((ENABLE)) && hd_note "$(hyprdesk_t "redémarrer pour le voir :" "reboot to see it:") $(hyprdesk_reboot_hint)"
 hd_note "$(hyprdesk_t "retour en arrière : bash packaging/greeter/uninstall.sh" "undo: bash packaging/greeter/uninstall.sh")"

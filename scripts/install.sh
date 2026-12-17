@@ -1583,6 +1583,11 @@ fi
 if [[ "$GREETER_NEW" == 1 ]]; then
     todo "$(t "redémarrez pour voir l'écran de connexion de hyprdesk" "reboot to see the hyprdesk login screen")" "$(hyprdesk_reboot_hint)"
 fi
+if hyprdesk_greeter_ours; then
+    while IFS=$'\t' read -r phrase fichier; do
+        todo "$phrase" "sudoedit $fichier"
+    done < <(hyprdesk_autologin_notes)
+fi
 if [[ "$GREETER_RESTORED" == 1 ]]; then
     todo "$(t "redémarrez pour retrouver votre gestionnaire de connexion" "reboot to get your login manager back")" "$(hyprdesk_reboot_hint)"
 fi
