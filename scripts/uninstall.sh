@@ -153,10 +153,20 @@ pkg_owned() {
         *) return 1 ;;
     esac
 }
+pkg_installed() {
+    case "$(hyprdesk_pm)" in
+        pacman) pacman -Qq "$1" >/dev/null 2>&1 ;;
+        apt-get) grep -q "install ok installed" < <(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) ;;
+        dnf|zypper) rpm -q "$1" >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
 pkg_remove_cmd() {
-    local p=hyprdesk
-    # HyprNote et HyprCalc ont leur paquet (MLG-679, MLG-683).
-    pkg_owned /usr/bin/hyprdesk-note && p="hyprdesk hyprdesk-apps"
+    local p=hyprdesk a
+    # Chaque application autonome a son paquet (MLG-700) ; avant la 0.5.2,
+    # elles étaient dans hyprdesk et hyprdesk-apps.
+    for a in "${HYPRDESK_APPS[@]}"; do pkg_installed "$a" && p+=" $a"; done
+    pkg_installed hyprdesk-apps && p+=" hyprdesk-apps"
     case "$(hyprdesk_pm)" in
         pacman) echo "sudo pacman -R $p" ;;
         apt-get) echo "sudo apt-get remove $p" ;;
@@ -211,7 +221,7 @@ else
     hd_info "$(t "écran de connexion et session Hyprland gardés tels quels (dans Hyprland)" "login screen and Hyprland session kept as they are (inside Hyprland)")"
 fi
 hd_info "$(t "démarrage de hyprdesk retiré de hyprland.lua" "hyprdesk startup removed from hyprland.lua")"
-hd_info "$(t "service hyprdesk arrêté et retiré ; binaires (${HYPRDESK_BINARIES[*]}, lien hyprfiles) et police supprimés" "hyprdesk service stopped and removed; binaries (${HYPRDESK_BINARIES[*]}, hyprfiles link) and font deleted")"
+hd_info "$(t "service hyprdesk arrêté et retiré ; binaires (${HYPRDESK_BINARIES[*]}), applications (${HYPRDESK_APPS[*]}) et police supprimés" "hyprdesk service stopped and removed; binaries (${HYPRDESK_BINARIES[*]}), applications (${HYPRDESK_APPS[*]}) and font deleted")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "hyprland.lua et binds.lua nettoyés (copie de sauvegarde d'abord)" "hyprland.lua and binds.lua cleaned up (backup copy first)")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "thème des applications retiré (kitty, Thunar, GTK, Qt)" "application theme removed (kitty, Thunar, GTK, Qt)")"
 if [[ "$RESTORE" == 1 ]]; then
@@ -496,28 +506,16 @@ fi
 
 # -- 6. Fichiers ---------------------------------------------------------------------------
 hd_section "🗑" "Fichiers" "Files"
-# Tous les binaires du dépôt (scripts/deps.sh, HYPRDESK_BINARIES, MLG-442),
-# ceux que install.sh pose en compilation : hyprdesk, ses binaires dédiés,
-# hyprdesk-scout, et leurs liens (hyprfiles, s'il vise bien hyprdesk-scout).
-for l in "${HYPRDESK_BIN_LINKS[@]}"; do
-    if [[ -L "$BIN_DIR/${l%%:*}" && $(readlink -- "$BIN_DIR/${l%%:*}") == "${l#*:}" ]]; then
-        rm_path "$BIN_DIR/${l%%:*}"
-    fi
-done
+# Les binaires du bureau (scripts/deps.sh, HYPRDESK_BINARIES, MLG-442), ceux
+# que install.sh pose en compilation.
 for b in "${HYPRDESK_BINARIES[@]}"; do rm_path "$BIN_DIR/$b"; done
-# HyprNote et HyprCalc (MLG-679, MLG-683) ; les notes restent.
-for l in "${HYPRDESK_APP_LINKS[@]}"; do
-    [[ -e "$BIN_DIR/${l#*:}" ]] || continue
-    do_ "$(t "${l%%:*} retiré" "${l%%:*} removed")" bash "packaging/${l%%:*}/uninstall.sh" --bin-dir "$BIN_DIR" || true
+# Applications autonomes posées pour l'utilisateur : chacune par son script
+# (binaire, commande, entrée .desktop, icône, licences) ; les notes restent.
+for a in "${HYPRDESK_APPS[@]}"; do
+    [[ -e "$BIN_DIR/$(hyprdesk_app "$a" 2)" || -L "$BIN_DIR/$a" ]] || continue
+    do_ "$(t "$a retiré" "$a removed")" bash "packaging/$a/uninstall.sh" --bin-dir "$BIN_DIR" || true
 done
 rm_path "$DATA/fonts/hyprdesk" "$CFG/hyprpanel/context.d/hyprdesk.md" "$CFG/hyprdesk-mimeapps.list"
-scout_id=io.github.jacquesh82.HyprFiles
-rm_path "$DATA/applications/$scout_id.desktop" "$DATA/icons/hicolor/scalable/apps/$scout_id.svg" \
-    "$DATA/metainfo/$scout_id.metainfo.xml" "$DATA/licenses/hyprdesk-scout/OFL-Mindlog.txt"
-term_id=io.github.jacquesh82.HyprTerm
-rm_path "$DATA/applications/$term_id.desktop" "$DATA/icons/hicolor/scalable/apps/$term_id.svg" \
-    "$DATA/metainfo/$term_id.metainfo.xml" "$DATA/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt" \
-    "$DATA/licenses/hyprdesk-term/OFL-Mindlog.txt"
 # Copies root de la compilation (/usr/local/bin : écran de connexion,
 # gestes root), rendues inutiles une fois l'écran de connexion rétabli.
 rm_system /usr/local/bin/hyprdesk "$(t "copie root de hyprdesk" "root copy of hyprdesk")"

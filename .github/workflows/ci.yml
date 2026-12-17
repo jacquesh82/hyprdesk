@@ -127,12 +127,35 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
 
+  # Chaque paquet marche seul (MLG-700) : installé sans les autres dans un
+  # conteneur nu de chaque distribution, contrôlé, retiré ; puis tous ensemble.
+  # Bloque la release. Les paquets sont montés en lecture seule.
+  essais:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: packages
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: ['debian:sid', 'ubuntu:26.04', 'fedora:44', 'archlinux:latest', 'opensuse/tumbleweed:latest']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hyprdesk-${{ github.sha }}
+          path: dist
+      - run: bash scripts/essai-paquets.sh "$DISTRIBUTION"
+        env:
+          DISTRIBUTION: ${{ matrix.distribution }}
+
   # Publication, sur un tag seulement : signature, attestation de provenance,
   # release, puis le sha256 du PKGBUILD proposé en pull request (pas de push
   # direct sur main).
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: packages
+    needs: [packages, essais]
     runs-on: ubuntu-latest
     permissions:
       contents: write         # release, branche de la PR
