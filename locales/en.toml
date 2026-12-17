@@ -7732,3 +7732,7 @@
 "Session, veille et groupes de HyprPerf sans systemd (elogind)" = "Session, power and HyprPerf groups without systemd (elogind)"
 "pilote graphique bloqué : hyprdesk se relance pour rétablir l'affichage" = "graphics driver stuck: hyprdesk restarts to bring the display back"
 "l'affichage ne répond pas à la demande d'arrêt : arrêt forcé" = "the display does not answer the stop request: forced stop"
+"Trop d'essais : attendez un peu, puis réessayez." = "Too many tries: wait a moment, then try again."
+"Mot de passe expiré : changez-le sur une console (Ctrl+Alt+F3), puis reconnectez-vous." = "Password expired: change it on a console (Ctrl+Alt+F3), then log in again."
+"Ce compte ne peut pas se connecter ici." = "This account cannot log in here."
+"libxcrypt absente" = "libxcrypt missing"

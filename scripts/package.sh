@@ -63,6 +63,17 @@ fi
 BIN="${CARGO_TARGET_DIR:-target}/dist/hyprdesk"
 [ -x "$BIN" ] || { echo "$BIN absent : lancer sans --no-build" >&2; exit 1; }
 
+# Un même paquet sert plusieurs distributions : pas de lien vers une
+# bibliothèque dont le numéro change de l'une à l'autre (libcrypt.so.1 sous
+# Debian, .so.2 sous Arch et Fedora) ; elle se charge à l'exécution.
+for b in "$(dirname "$BIN")"/hyprdesk*; do
+    [[ -f "$b" && -x "$b" ]] || continue
+    if grep -qE 'NEEDED.*libcrypt\.so' < <(objdump -p "$b" 2>/dev/null); then
+        echo "$b : lié à libcrypt, le paquet ne démarrerait pas partout" >&2
+        exit 1
+    fi
+done
+
 # Version minimale de la glibc : la plus haute version de symbole GLIBC_x.y requise.
 GLIBC="$( (objdump -T "$BIN" 2>/dev/null || strings "$BIN") \
     | grep -o 'GLIBC_[0-9]\+\(\.[0-9]\+\)\+' | sed 's/GLIBC_//' | sort -uV | tail -1)"

@@ -15,9 +15,25 @@ and this project adheres to
   give the previous login manager back there too. A greetd that runs another
   greeter is no longer mistaken for the hyprdesk screen, and cage is no longer
   required next to Hyprland (MLG-656).
+- **File index capped without systemd** — with elogind, the index daemon now
+  enters a group of its own in the session and gets the same processor and
+  memory caps as under systemd, as soon as HyprPerf groups are active (MLG-688).
+- **Warning about consoles that log in by themselves** — when a console opens a
+  session and starts Hyprland on its own, the installer says so and names the
+  file to change: it would start alongside the hyprdesk login screen (MLG-689).
+
+### Changed
+
+- **Login screen: refusals in plain words** — “Password rejected, try again.”
+  instead of `pam_authenticate: AUTH_ERR`; an expired password or a closed
+  account is told too (MLG-689).
 
 ### Fixed
 
+- **Package that did not start on Arch and Fedora** — the published packages
+  asked for `libcrypt.so.1`, which these distributions no longer ship by
+  default: hyprdesk stopped with “cannot open shared object file”. The library
+  is now looked up when a password is changed, whatever its version (MLG-690).
 - **Desktop frozen after suspend** — when the NVIDIA driver lost work on
   waking, the daemon waited for it forever: the bar, the dock and the Panorama
   stayed frozen, and `hyprdesk restart` did nothing. hyprdesk now notices

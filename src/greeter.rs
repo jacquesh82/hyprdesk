@@ -236,6 +236,32 @@ pub fn exchange(stream: &mut UnixStream, req: &Request) -> std::io::Result<Respo
     read_msg(stream)
 }
 
+/// Ce qu'un refus de greetd veut dire. Il n'en donne que le nom dans PAM
+/// (« pam_authenticate: AUTH_ERR ») ; un nom inconnu est rendu tel quel. Un
+/// compte qui n'existe pas se lit comme un mauvais mot de passe, même quand
+/// PAM répond SERVICE_ERR (Artix) : l'écran ne dit pas quels comptes existent.
+fn motif(description: String) -> String {
+    let (étape, nom) = description
+        .rsplit_once(": ")
+        .unwrap_or(("", description.as_str()));
+    let clair = match nom {
+        "SERVICE_ERR" if étape != "pam_authenticate" => return description,
+        "AUTH_ERR" | "USER_UNKNOWN" | "CRED_INSUFFICIENT" | "SERVICE_ERR" => {
+            crate::i18n::tr("Mot de passe refusé, réessayez.")
+        }
+        "MAXTRIES" => crate::i18n::tr("Trop d'essais : attendez un peu, puis réessayez."),
+        "NEW_AUTHTOK_REQD" | "AUTHTOK_EXPIRED" => crate::i18n::tr(
+            "Mot de passe expiré : changez-le sur une console (Ctrl+Alt+F3), puis reconnectez-vous.",
+        ),
+        "ACCT_EXPIRED" | "PERM_DENIED" => {
+            crate::i18n::tr("Ce compte ne peut pas se connecter ici.")
+        }
+        _ => return description,
+    };
+    tracing::warn!("greetd : {description}");
+    clair.into()
+}
+
 /// Suite à donner à une réponse de greetd (écran graphique, pas à pas).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
@@ -256,7 +282,7 @@ pub fn step(started: bool, r: Response) -> Step {
     match (started, r) {
         (false, Response::Success) => Step::Start,
         (true, Response::Success) => Step::Done,
-        (_, Response::Error { description, .. }) => Step::Fail(description),
+        (_, Response::Error { description, .. }) => Step::Fail(motif(description)),
         (true, Response::AuthMessage { auth_message, .. }) => Step::Fail(auth_message),
         (
             false,
@@ -304,7 +330,7 @@ pub fn login(
     loop {
         match read_msg::<Response>(stream).map_err(io)? {
             Response::Success => break,
-            Response::Error { description, .. } => return fail(stream, description),
+            Response::Error { description, .. } => return fail(stream, motif(description)),
             Response::AuthMessage {
                 auth_message_type: kind,
                 auth_message: text,
@@ -578,7 +604,27 @@ mod tests {
         let mut conv = Script(vec!["faux"], Vec::new());
         let r = login(&mut s, "x", vec!["sh".into()], vec![], &mut conv);
         h.join().unwrap();
-        assert_eq!(r, Err("pam_authenticate: AUTH_ERR".into()));
+        assert_eq!(r, Err("Mot de passe refusé, réessayez.".into()));
+    }
+
+    #[test]
+    fn motifs_de_refus() {
+        // Un compte inconnu ne se distingue pas d'un mauvais mot de passe.
+        for nom in ["USER_UNKNOWN", "SERVICE_ERR"] {
+            assert_eq!(
+                motif(format!("pam_authenticate: {nom}")),
+                motif("pam_authenticate: AUTH_ERR".into())
+            );
+        }
+        assert!(motif("pam_acct_mgmt: NEW_AUTHTOK_REQD".into()).contains("expiré"));
+        for brut in [
+            "pam_setcred: SERVICE_ERR",
+            "pam_open_session: SESSION_ERR",
+            "refusé",
+            "",
+        ] {
+            assert_eq!(motif(brut.into()), brut);
+        }
     }
 
     #[test]

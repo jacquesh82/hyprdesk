@@ -19,13 +19,28 @@
 //! complète au démarrage par `systemctl --user set-property --runtime`, sans
 //! toucher à une valeur posée explicitement dans l'unité.
 //!
+//! Sans systemd (elogind), le démon entre de lui-même dans une scope
+//! d'`app.slice`, sous la session que HyprPerf a rangée
+//! (`hyprdesk-perfmon`, `natif.rs`), et y écrit les mêmes plafonds. Les
+//! groupes peuvent être activés après son départ : il réessaie.
+//!
 //! Le disque n'a pas de plafond ici : systemd utilisateur ne reçoit en
 //! général que les contrôleurs cpu, memory et pids, `IOWeight` y serait sans
 //! effet ; la classe d'E/S (ioprio) reste la règle.
 
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::ressources::Ressources;
+
+/// Où le noyau monte les cgroups v2, et où elogind décrit ses sessions.
+const RACINE: &str = "/sys/fs/cgroup";
+const SESSIONS: &str = "/run/systemd/sessions";
+/// Premier délai, puis délai le plus long, entre deux essais d'entrer dans les
+/// groupes de la session.
+const ESSAI_MIN: Duration = Duration::from_secs(5);
+const ESSAI_MAX: Duration = Duration::from_secs(300);
 
 /// Poids processeur par défaut d'un cgroup (`cpu.weight`, `CPUWeight=`).
 const POIDS_DEFAUT: u32 = 100;
@@ -142,7 +157,126 @@ pub fn lire_sous(racine: &Path, proc_cgroup: &str) -> Option<Plafonds> {
 /// Plafonds du cgroup du processus courant.
 pub fn les_miens() -> Option<Plafonds> {
     let proc_cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-    lire_sous(Path::new("/sys/fs/cgroup"), &proc_cgroup)
+    lire_sous(Path::new(RACINE), &proc_cgroup)
+}
+
+/// La session d'elogind d'un processus : premier élément de son cgroup. Rien
+/// avec systemd (`user.slice`) ni dans un service d'OpenRC.
+fn session_native(proc_cgroup: &str) -> Option<&str> {
+    chemin_de(proc_cgroup)?
+        .split('/')
+        .nth(1)
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// Fichiers du noyau, et leurs valeurs, pour les plafonds de ce profil.
+fn fichiers(r: Ressources, coeurs: usize, memoire_haute: u64) -> Vec<(&'static str, String)> {
+    let mut f = vec![("memory.high", memoire_haute.to_string())];
+    if let Some(q) = r.quota_cpu(coeurs) {
+        f.push(("cpu.max", format!("{} 100000", u64::from(q) * 1000)));
+    }
+    if let Some(w) = r.poids_cpu() {
+        f.push(("cpu.weight", w.to_string()));
+    }
+    f
+}
+
+/// Crée la scope `nom` dans l'`app.slice` de la session, y pose les plafonds,
+/// puis y fait entrer le processus `pid` (0 : celui-ci). `Ok(None)` : la
+/// session n'a pas (encore) ses groupes. Rend les plafonds posés ; un
+/// contrôleur absent laisse le sien de côté.
+fn entrer(
+    session: &Path,
+    nom: &str,
+    pid: u32,
+    plafonds: &[(&'static str, String)],
+) -> std::io::Result<Option<Vec<String>>> {
+    let app = session.join("app.slice");
+    // SAFETY : geteuid n'a pas de précondition.
+    let moi = unsafe { libc::geteuid() };
+    if !std::fs::metadata(&app).is_ok_and(|m| m.is_dir() && m.uid() == moi) {
+        return Ok(None);
+    }
+    let dir = app.join(nom);
+    std::fs::create_dir(&dir)?;
+    let ecrire = |f: &str, v: &str| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join(f))
+            .and_then(|mut d| std::io::Write::write_all(&mut d, v.as_bytes()))
+    };
+    let poses = plafonds
+        .iter()
+        .filter(|(f, v)| ecrire(f, v).is_ok())
+        .map(|(f, v)| format!("{f}={v}"))
+        .collect();
+    if let Err(e) = ecrire("cgroup.procs", &pid.to_string()) {
+        let _ = std::fs::remove_dir(&dir);
+        return Err(e);
+    }
+    Ok(Some(poses))
+}
+
+/// Fait entrer ce démon dans les groupes de la session d'elogind : tout de
+/// suite s'ils sont là, sinon dès qu'ils sont activés, sans retenir le
+/// démarrage. Rien avec systemd, ni sans session.
+fn entrer_dans_la_session(r: Ressources) {
+    if std::env::var_os("HYPRDESK_INDEX_SANS_SCOPE").is_some_and(|v| !v.is_empty()) {
+        return;
+    }
+    let Some(session) = std::fs::read_to_string("/proc/self/cgroup")
+        .ok()
+        .and_then(|c| session_native(&c).map(str::to_string))
+        .filter(|s| Path::new(SESSIONS).join(s).is_file())
+    else {
+        return;
+    };
+    let dir = Path::new(RACINE).join(session);
+    let coeurs = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let plafonds = fichiers(r, coeurs, crate::memoire::budget());
+    // Vrai : plus rien à essayer.
+    let essayer = move || {
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let nom = format!("hyprdesk-index-{}-{t}.scope", std::process::id());
+        match entrer(&dir, &nom, 0, &plafonds) {
+            Ok(None) => false,
+            Ok(Some(p)) => {
+                tracing::info!(
+                    "{}",
+                    crate::tr!(
+                        "index : plafonds posés sur {u} ({p})",
+                        u = nom,
+                        p = p.join(", ")
+                    )
+                );
+                true
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "{} : {e}",
+                    crate::tr!("index : plafonds non posés sur {u}", u = nom)
+                );
+                true
+            }
+        }
+    };
+    if essayer() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("index-cgroup".into())
+        .spawn(move || {
+            let mut attente = ESSAI_MIN;
+            loop {
+                std::thread::sleep(attente);
+                if essayer() {
+                    return;
+                }
+                attente = (attente * 2).min(ESSAI_MAX);
+            }
+        });
 }
 
 /// Propriétés à poser sur une unité au démon qui ne les porte pas encore :
@@ -170,12 +304,15 @@ pub fn a_completer(actuel: &Plafonds, voulues: &[String]) -> Vec<String> {
 }
 
 /// Complète l'unité du démon (voir [`a_completer`]) sans attendre :
-/// `systemctl` part dans un fil à lui. Rien hors d'une unité au démon, ni
-/// sans gestionnaire systemd utilisateur.
+/// `systemctl` part dans un fil à lui. Hors d'une unité au démon : les groupes
+/// de la session, là où systemd n'en tient pas.
 pub fn completer_le_mien(r: Ressources) {
     let Some(actuel) = les_miens() else {
         return;
     };
+    if !actuel.a_lui {
+        return entrer_dans_la_session(r);
+    }
     let props = a_completer(&actuel, &proprietes_ici(r));
     if props.is_empty() {
         return;
@@ -292,6 +429,49 @@ mod tests {
         // l'unité a son MemoryHigh : seuls quota et poids sont complétés
         let voulues = proprietes(Ressources::Minimal, 8, 512 * MIO);
         assert_eq!(a_completer(&p, &voulues), ["CPUQuota=25%", "CPUWeight=1"]);
+    }
+
+    #[test]
+    fn session_d_elogind() {
+        assert_eq!(session_native("0::/1\n"), Some("1"));
+        assert_eq!(session_native("0::/c2/session-c2.scope\n"), Some("c2"));
+        assert_eq!(session_native("0::/user.slice/user-1000.slice\n"), None);
+        assert_eq!(session_native("0::/openrc.sshd\n"), None);
+        assert_eq!(session_native("0::/\n"), None);
+    }
+
+    #[test]
+    fn plafonds_du_noyau() {
+        assert_eq!(
+            fichiers(Ressources::Minimal, 16, 512 * MIO),
+            [
+                ("memory.high", "536870912".to_string()),
+                ("cpu.max", "25000 100000".into()),
+                ("cpu.weight", "1".into()),
+            ]
+        );
+        assert_eq!(
+            fichiers(Ressources::Low, 16, MIO)[1],
+            ("cpu.max", "400000 100000".into())
+        );
+        assert_eq!(fichiers(Ressources::Normal, 16, MIO).len(), 1);
+    }
+
+    /// Sans le noyau, un dossier ordinaire n'a pas `cgroup.procs` : l'entrée
+    /// échoue, et la scope ne reste pas.
+    #[test]
+    fn entree_dans_les_groupes() {
+        let session = std::env::temp_dir().join(format!("hdx-session-{}", std::process::id()));
+        std::fs::create_dir_all(&session).unwrap();
+        let p = fichiers(Ressources::Minimal, 8, MIO);
+        // Groupes pas encore activés.
+        assert!(entrer(&session, "a.scope", 0, &p).unwrap().is_none());
+        std::fs::create_dir(session.join("app.slice")).unwrap();
+        let refus = entrer(&session, "a.scope", 0, &p);
+        let reste = session.join("app.slice/a.scope").exists();
+        std::fs::remove_dir_all(&session).unwrap();
+        assert!(refus.is_err());
+        assert!(!reste);
     }
 
     #[test]

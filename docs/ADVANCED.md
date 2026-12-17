@@ -447,7 +447,8 @@ On OpenRC, the same steps use the runlevel `default`. hyprdesk writes
 and `sddm-openrc` exclude each other, so installing the first would remove the
 way back. greetd gets terminal 7, or the next one without a `getty`. If a
 console logs you in by itself and starts Hyprland (`agetty --autologin`), turn
-that off first: both sessions would start. A machine
+that off first: both sessions would start; the installer tells which file to
+change. A machine
 that had no login manager goes back to its console login. When the login does
 not open a session bus, the greeter starts the session with
 `dbus-run-session`. On Gentoo, hyprdesk sets `DISPLAYMANAGER` in
@@ -521,7 +522,9 @@ carries its name, type (file, folder, link), path and size.
   normal priority. The daemon sets its own priority at start, so a
   `hyprdesk-index` started by hand follows `--resources` too. Changing the
   profile in Settings restarts the daemon; `hyprdesk index status` shows the
-  active one.
+  active one. The kernel holds the profile too, through the daemon's own cgroup
+  (`crates/hyprdesk-index/src/cgroup.rs`): a systemd scope, or, with elogind, a
+  group of the session once HyprPerf has set them up.
 - **Daemon**: the indexer is its own binary, `hyprdesk-index` (no iced, no
   Lua); `hyprdesk index daemon` hands over to it. The launcher starts it on
   the first `:f` query with the resolved settings; or enable `hyprdesk-index.service`

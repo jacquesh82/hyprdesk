@@ -113,5 +113,8 @@ comp_optdeps mpv ffmpeg fprintd
 
 hd_section "📝" "Ensuite" "Next"
 hd_note "$(hyprdesk_t "essai sans greetd : $ROOT_DIR/hyprdesk-greeter --demo --window" "try it without greetd: $ROOT_DIR/hyprdesk-greeter --demo --window")"
+if ((ENABLE)); then
+    while IFS=$'\t' read -r phrase _; do hd_warn "$phrase"; done < <(hyprdesk_autologin_notes)
+fi
 ((ENABLE)) && hd_note "$(hyprdesk_t "redémarrer pour le voir :" "reboot to see it:") $(hyprdesk_reboot_hint)"
 hd_note "$(hyprdesk_t "retour en arrière : bash packaging/greeter/uninstall.sh" "undo: bash packaging/greeter/uninstall.sh")"
