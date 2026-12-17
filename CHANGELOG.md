@@ -8,6 +8,30 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Every application in the installer** — HyprFiles, HyprTerm, HyprPerf,
+  HyprStore, HyprNote and HyprCalc each have their own checkbox in the setup
+  assistant (a new “Applications” page) and their own option
+  (`--hyprterm` / `--no-hyprterm`…); `--no-apps` installs the desktop alone
+  (MLG-700).
+
+### Changed
+
+- **One package per application** — the `hyprdesk` package (deb, rpm, Arch) now
+  holds the desktop alone. The applications come as `hyprfiles`, `hyprterm`,
+  `hyprperf`, `hyprstore`, `hyprnote` and `hyprcalc`, which also install without
+  the desktop; `hyprdesk-apps` is gone, replaced by the last two. **When
+  updating by hand, install the packages of the applications you use along with
+  `hyprdesk`**: updating `hyprdesk` alone removes HyprFiles, HyprTerm, HyprPerf
+  and HyprStore (MLG-700).
+- **Packages tested one by one before a release** — on Debian, Ubuntu, Fedora,
+  Arch and openSUSE, each package is installed alone on a bare system, checked
+  and removed, then all of them together; a failure stops the release
+  (MLG-700).
+- **Applications on openSUSE** — their rpm packages ask for libraries rather
+  than Fedora package names, and install there too (MLG-700).
+
 ### Fixed
 
 - **Login screen on small screens** — from 640×480 up, the name, the password

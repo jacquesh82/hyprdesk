@@ -10,7 +10,8 @@
 #   release_pkg_url <v> <pm> [<paquet>]
 #                             → URL du paquet pour ce gestionnaire (vide : rien
 #                               pour cette architecture ou distribution) ;
-#                               <paquet> : hyprdesk (défaut) ou hyprdesk-apps
+#                               <paquet> : hyprdesk (défaut) ou une application
+#                               de packaging/applications.tsv
 #   release_verify <v> <fichier>
 #                             → vérifie le paquet téléchargé (MLG-151) :
 #                               empreinte dans SHA256SUMS de la release,
@@ -19,7 +20,8 @@
 #                               quand cosign est installé, obligatoire avec
 #                               HYPRDESK_REQUIRE_SIGNATURE=1. Code 1 : refusé
 #                               (à appeler AVANT toute élévation).
-#   release_pkg_install <fichier> <pm> → installe le paquet vérifié
+#   release_pkg_install <pm> <fichier…> → installe les paquets vérifiés, d'un
+#                               coup (une seule autorisation)
 #   release_pkg_extract <fichier> <pm> <dossier>
 #                             → extrait <dossier>/usr/bin/hyprdesk du paquet
 #                               vérifié, sans root ni installation : de quoi
@@ -46,6 +48,15 @@ release_arch() {
     esac
 }
 
+# La description d'une release ; gardée dans RELEASE_CACHE (un dossier), s'il
+# est donné : sept paquets, une seule requête.
+release_assets() {
+    local f="${RELEASE_CACHE:+$RELEASE_CACHE/release-$1.json}"
+    [[ -n "$f" && -s "$f" ]] && { cat -- "$f"; return; }
+    curl -fsSL --proto '=https' --max-time 30 "https://api.github.com/repos/$RELEASE_REPO/releases/tags/v$1" 2>/dev/null \
+        | if [[ -n "$f" ]]; then tee -- "$f"; else cat; fi
+}
+
 release_pkg_url() {
     local version="$1" pm="$2" name="${3:-hyprdesk}" arch debarch pat
     arch="$(release_arch)" || return 1
@@ -61,8 +72,7 @@ release_pkg_url() {
         zypper) pat="/${name}-${version}-[0-9]+\\.${arch}\\.rpm$" ;;
         *) return 1 ;;
     esac
-    curl -fsSL --proto '=https' --max-time 30 "https://api.github.com/repos/$RELEASE_REPO/releases/tags/v${version}" 2>/dev/null \
-        | grep -o '"browser_download_url": *"[^"]*"' | cut -d'"' -f4 \
+    release_assets "$version" | grep -o '"browser_download_url": *"[^"]*"' | cut -d'"' -f4 \
         | grep -E "^https://github\\.com/$RELEASE_REPO/releases/download/v${version}/" \
         | grep -E "$pat" | head -1
 }
@@ -118,23 +128,36 @@ release_pacman_orphans() {
 }
 
 release_pkg_install() {
-    local file="$1" pm="$2"
+    local pm="$1"
+    shift
     case "$pm" in
         # --overwrite sur ces chemins seulement. Un fichier de backup= (la
         # pile PAM) n'est pas écrasé pour autant : pacman garde la copie en
         # place et pose la sienne en .pacnew si elles diffèrent.
-        pacman) local -a over=() ; local p
-                while IFS= read -r p; do
-                    over+=(--overwrite "$p")
-                    echo "repris par le paquet (fichier sans propriétaire) : $p"
-                done < <(release_pacman_orphans "$file")
-                hyprdesk_root pacman -U --noconfirm "${over[@]}" "$file" ;;
-        apt-get) hyprdesk_root apt-get install -y -q "$file" ;;
-        dnf) hyprdesk_root dnf install -y "$file" ;;
+        pacman) local -a over=() ; local p f
+                for f in "$@"; do
+                    while IFS= read -r p; do
+                        over+=(--overwrite "$p")
+                        echo "repris par le paquet (fichier sans propriétaire) : $p"
+                    done < <(release_pacman_orphans "$f")
+                done
+                # hyprdesk-apps (0.5.0 et 0.5.1) : ses deux applications ont
+                # chacune leur paquet. pacman -U ne remplace pas un paquet en
+                # conflit sans le demander : retiré juste avant, dans la même
+                # autorisation.
+                if [[ "$*" == */hyprnote-* || "$*" == */hyprcalc-* ]] && pacman -Qq hyprdesk-apps >/dev/null 2>&1; then
+                    # shellcheck disable=SC2016 # développé par le sh de root
+                    hyprdesk_root sh -c 'pacman -R --noconfirm hyprdesk-apps && exec pacman -U --noconfirm "$@"' \
+                        hyprdesk-root "${over[@]}" "$@"
+                else
+                    hyprdesk_root pacman -U --noconfirm "${over[@]}" "$@"
+                fi ;;
+        apt-get) hyprdesk_root apt-get install -y -q "$@" ;;
+        dnf) hyprdesk_root dnf install -y "$@" ;;
         # Paquet rpm non signé (pas de clé de signature nfpm) : zypper le
         # refuserait. Appelé seulement après release_verify, qui a contrôlé
         # l'empreinte (et la signature de SHA256SUMS si cosign est là).
-        zypper) hyprdesk_root zypper --non-interactive install --allow-unsigned-rpm "$file" ;;
+        zypper) hyprdesk_root zypper --non-interactive install --allow-unsigned-rpm "$@" ;;
         *) return 1 ;;
     esac
 }

@@ -311,8 +311,9 @@ Dans les deux modes, le dialogue de fichiers, les applications par défaut et
 les portails suivent hyprdesk. Pour changer de mode, relancez l'installation
 (`--mode full|hyprland`) ; revenir à *dans Hyprland* rend votre gestionnaire
 de connexion d'avant. L'assistant demande ensuite la langue, le clavier et
-les intégrations. Par défaut, il installe le bureau avec HyprNote et HyprCalc
-(`--no-note-calc` les écarte) ; LYRA et myMFA restent décochés tant que vous ne les choisissez pas.
+les intégrations. Par défaut, il installe le bureau avec ses six applications,
+chacune sa case (`--no-hyprterm`, `--no-apps`…) ; LYRA et myMFA restent
+décochés tant que vous ne les choisissez pas.
 
 Sous Wayland, l'assistant est une fenêtre de hyprdesk. À la première
 installation, le paquet de la release est d'abord téléchargé et vérifié
@@ -330,9 +331,12 @@ et applications par défaut.
 | Fedora, openSUSE (x86_64) | [hyprdesk-0.5.1-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.1/hyprdesk-0.5.1-1.x86_64.rpm) |
 | Arch Linux (x86_64) | [hyprdesk-0.5.1-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.1/hyprdesk-0.5.1-1-x86_64.pkg.tar.zst) |
 
-HyprNote et HyprCalc ont leur propre paquet, `hyprdesk-apps`, sur la
-[même page de release](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.1) ;
-l'installateur l'ajoute tant que vous les laissez cochés.
+À partir de la 0.5.2, le paquet `hyprdesk` ne contient que le bureau, et
+chaque application a son propre paquet sur la même page de release :
+`hyprfiles`, `hyprterm`, `hyprperf`, `hyprstore`, `hyprnote` et `hyprcalc`.
+Elles s'installent aussi sans le bureau, et l'installateur ajoute celles que
+vous laissez cochées. (La 0.5.1 a encore les quatre premières dans `hyprdesk`
+et les deux dernières dans `hyprdesk-apps`.)
 
 Chaque release porte aussi `SHA256SUMS`, sa signature Sigstore et une
 nomenclature CycloneDX (`hyprdesk.cdx.json`). Sur Arch,
@@ -343,26 +347,20 @@ release par `makepkg -si`. Il n'est pas encore sur l'AUR.
 compilation du dépôt dans `~/.local/bin` : `hyprdesk` (le démon et ses
 commandes), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`, `hyprdesk-portal` (les portails freedesktop),
-`hyprdesk-index` (l'index de fichiers de `:f`, MLG-465) et `hyprdesk-scout`, le gestionnaire de fichiers HyprFiles, avec son lien
-`hyprfiles`. Le paquet 0.5.1 les porte tous, avec le terminal HyprTerm
-(`hyprdesk-term`, lien `hyprterm`) et le moniteur système HyprPerf
-(`hyprdesk-perfmon`, lien `hyprperf`). `install.sh`, `update.sh` et `uninstall.sh` les
-traitent tous de la même façon, et le bilan d'installation vérifie chacun.
+`hyprdesk-index` (l'index de fichiers de `:f`, MLG-465),
+`hyprdesk-screensaver` et `hyprdesk-helper` (gestes d'administration). Chaque
+application ajoute son binaire et un lien : `hyprfiles`, `hyprterm`,
+`hyprperf`, `hyprstore`, `hyprnote`, `hyprcalc`. `install.sh`, `update.sh` et
+`uninstall.sh` les traitent tous de la même façon, et le bilan d'installation
+vérifie chacun.
 
-**HyprFiles seul.** [`packaging/hyprfiles/`](packaging/hyprfiles/) empaquette
-`hyprdesk-scout` sans le bureau : `makepkg -si` dans ce dossier sur Arch, ou
-`bash packaging/hyprfiles/install.sh` après
-`cargo build --release --locked -p hyprdesk-scout` pour `~/.local/bin`. Le
-paquet hyprdesk l'inclut déjà : les deux ne s'installent jamais côte à côte.
-
-**HyprTerm seul.** [`packaging/hyprterm/`](packaging/hyprterm/) fait de même
-pour `hyprdesk-term` et son lien `hyprterm` (`makepkg -si`, ou
-`bash packaging/hyprterm/install.sh` après
-`cargo build --release --locked -p hyprdesk-term`).
-
-**HyprNote et HyprCalc seuls.** [`packaging/hyprnote/`](packaging/hyprnote/)
-et [`packaging/hyprcalc/`](packaging/hyprcalc/) ont chacun un `install.sh`, à
-lancer après `cargo build --release --locked -p hyprdesk-note -p hyprdesk-calc`.
+**Une application seule, compilée.** Chacune a son dossier dans
+[`packaging/`](packaging/), avec un `install.sh` pour `~/.local/bin` : par
+exemple `bash packaging/hyprfiles/install.sh` après
+`cargo build --release --locked -p hyprdesk-scout`. La liste, avec la crate
+de chacune, est dans [`packaging/applications.tsv`](packaging/applications.tsv).
+Sur Arch, `makepkg -si` dans [`packaging/hyprfiles/`](packaging/hyprfiles/) ou
+[`packaging/hyprterm/`](packaging/hyprterm/) construit cette application seule.
 
 **Miroirs publics.** HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc et
 HyprIndex (le démon d'index de fichiers, `crates/hyprdesk-index`) ont chacun

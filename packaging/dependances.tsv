@@ -9,6 +9,11 @@
 # .SRCINFO (depends, optdepends), packaging/nfpm.yaml.in (deb, rpm et
 # archlinux : depends, recommends, suggests).
 #
+# Une fonction qui commence par « HyprFiles : » ou « HyprTerm : » n'appartient
+# qu'à cette application : son paquet la suggère, pas celui de hyprdesk
+# (MLG-700). scripts/package.sh suggère aussi à hyprfiles les lignes « Coup
+# d'œil : », qu'il partage avec le bureau.
+#
 # Une ligne par dépendance, neuf colonnes séparées par une tabulation :
 #   nom       le nom que montre doctor (sans sonde : celui du paquet)
 #   rôle      requis : sans elle hyprdesk ne marche pas (contrôles préalables) ;
@@ -90,7 +95,7 @@ scanimage	facultatif	prog:scanimage	sane	sane-utils	sane-backends	sane-backends	
 sane-airscan	suggéré	-	sane-airscan	sane-airscan	sane-airscan	sane-airscan	Scanners réseau sans pilote (eSCL, WSD)	Driverless network scanners (eSCL, WSD)
 pacman	facultatif	prog:pacman	pacman	-	-	-	Menu de l'application : version et paquet de l'application active	Application menu: version and package of the active application
 rfkill	facultatif	prog:rfkill	util-linux	rfkill	util-linux	util-linux	Mode avion	Airplane mode
-bsdtar	facultatif	prog:bsdtar	libarchive	libarchive-tools	bsdtar	bsdtar	HyprFiles : ouvrir et créer des archives ; import de packs d'icônes	HyprFiles: open and create archives; icon pack import
+bsdtar	facultatif	prog:bsdtar	libarchive	libarchive-tools	bsdtar	bsdtar	Import de packs d'icônes ; HyprFiles : ouvrir et créer des archives	Icon pack import; HyprFiles: open and create archives
 7z	facultatif	prog:7z,7za,7zz	7zip	7zip	7zip	7zip	HyprFiles : archives 7z et RAR	HyprFiles: 7z and RAR archives
 lspci	facultatif	prog:lspci	pciutils	pciutils	pciutils	pciutils	Cartes graphiques : nom du modèle	Graphics cards: model name
 openssl	facultatif	prog:openssl	openssl	openssl	openssl	openssl	Bureau à distance par VNC : connexion chiffrée	Remote desktop over VNC: encrypted connection

@@ -16,6 +16,8 @@ homepage: https://github.com/jacquesh82/hyprdesk
 # GPL-3.0-or-later pour le code, OFL-1.1 pour la police Mindlog embarquée (SPDX).
 license: GPL-3.0-or-later AND OFL-1.1
 
+# Le bureau seul. HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote et HyprCalc
+# ont chacun leur paquet (packaging/applications.tsv, MLG-700).
 contents:
   - src: "@STAGE@/usr/bin/hyprdesk"
     dst: /usr/bin/hyprdesk
@@ -60,65 +62,6 @@ contents:
     dst: /usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper.policy
     file_info:
       mode: 0644
-  - src: "@STAGE@/usr/bin/hyprdesk-scout"
-    dst: /usr/bin/hyprdesk-scout
-    file_info:
-      mode: 0755
-  - src: hyprdesk-scout
-    dst: /usr/bin/hyprfiles
-    type: symlink
-  - src: "@STAGE@/usr/share/applications/io.github.jacquesh82.HyprFiles.desktop"
-    dst: /usr/share/applications/io.github.jacquesh82.HyprFiles.desktop
-  - src: "@STAGE@/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprFiles.svg"
-    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprFiles.svg
-  - src: "@STAGE@/usr/share/metainfo/io.github.jacquesh82.HyprFiles.metainfo.xml"
-    dst: /usr/share/metainfo/io.github.jacquesh82.HyprFiles.metainfo.xml
-  # HyprTerm (MLG-454) : binaire, lien hyprterm, entrée .desktop, icône.
-  - src: "@STAGE@/usr/bin/hyprdesk-term"
-    dst: /usr/bin/hyprdesk-term
-    file_info:
-      mode: 0755
-  - src: hyprdesk-term
-    dst: /usr/bin/hyprterm
-    type: symlink
-  - src: "@STAGE@/usr/share/applications/io.github.jacquesh82.HyprTerm.desktop"
-    dst: /usr/share/applications/io.github.jacquesh82.HyprTerm.desktop
-  - src: "@STAGE@/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprTerm.svg"
-    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprTerm.svg
-  - src: "@STAGE@/usr/share/metainfo/io.github.jacquesh82.HyprTerm.metainfo.xml"
-    dst: /usr/share/metainfo/io.github.jacquesh82.HyprTerm.metainfo.xml
-  - src: "@STAGE@/usr/share/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt"
-    dst: /usr/share/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt
-  - src: "@STAGE@/usr/share/licenses/hyprdesk-term/OFL-Mindlog.txt"
-    dst: /usr/share/licenses/hyprdesk-term/OFL-Mindlog.txt
-  # HyprPerf (MLG-524) : binaire, lien hyprperf, entrée .desktop, icône.
-  - src: "@STAGE@/usr/bin/hyprdesk-perfmon"
-    dst: /usr/bin/hyprdesk-perfmon
-    file_info:
-      mode: 0755
-  - src: hyprdesk-perfmon
-    dst: /usr/bin/hyprperf
-    type: symlink
-  - src: "@STAGE@/usr/share/applications/io.github.jacquesh82.HyprPerf.desktop"
-    dst: /usr/share/applications/io.github.jacquesh82.HyprPerf.desktop
-  - src: "@STAGE@/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprPerf.svg"
-    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprPerf.svg
-  - src: "@STAGE@/usr/share/licenses/hyprdesk-perfmon/OFL-Mindlog.txt"
-    dst: /usr/share/licenses/hyprdesk-perfmon/OFL-Mindlog.txt
-  # HyprStore (MLG-532) : binaire, lien hyprstore, entrée .desktop, icône.
-  - src: "@STAGE@/usr/bin/hyprdesk-store"
-    dst: /usr/bin/hyprdesk-store
-    file_info:
-      mode: 0755
-  - src: hyprdesk-store
-    dst: /usr/bin/hyprstore
-    type: symlink
-  - src: "@STAGE@/usr/share/applications/io.github.jacquesh82.HyprStore.desktop"
-    dst: /usr/share/applications/io.github.jacquesh82.HyprStore.desktop
-  - src: "@STAGE@/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprStore.svg"
-    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprStore.svg
-  - src: "@STAGE@/usr/share/licenses/hyprdesk-store/OFL-Mindlog.txt"
-    dst: /usr/share/licenses/hyprdesk-store/OFL-Mindlog.txt
   # Backend de portail (MLG-384) : le socle tient le nom du backend sur le
   # bus de session, activé par D-Bus.
   - src: "@STAGE@/usr/bin/hyprdesk-portal"
@@ -287,6 +230,13 @@ overrides:
       - brightnessctl
       - "default-logind | logind"
     suggests:
+      # Applications autonomes (packaging/applications.tsv).
+      - hyprfiles
+      - hyprterm
+      - hyprperf
+      - hyprstore
+      - hyprnote
+      - hyprcalc
       - greetd
       - cage
       - ffmpeg
@@ -336,7 +286,6 @@ overrides:
       - fprintd
       - pavucontrol
       - libarchive-tools
-      - 7zip
       - pciutils
       - openssl
       - pulseaudio-utils
@@ -345,9 +294,6 @@ overrides:
       - curl
       - libsecret-tools
       - kitty
-      - kitty-terminfo
-      - gvfs-backends
-      - sshfs
   rpm:
     depends:
       - "glibc >= @GLIBC@"
@@ -375,6 +321,13 @@ overrides:
       - power-profiles-daemon
       - brightnessctl
     suggests:
+      # Applications autonomes (packaging/applications.tsv).
+      - hyprfiles
+      - hyprterm
+      - hyprperf
+      - hyprstore
+      - hyprnote
+      - hyprcalc
       - greetd
       - cage
       - ffmpeg
@@ -423,7 +376,6 @@ overrides:
       - fprintd
       - pavucontrol
       - bsdtar
-      - 7zip
       - pciutils
       - openssl
       - pulseaudio-utils
@@ -432,11 +384,6 @@ overrides:
       - curl
       - libsecret
       - kitty
-      - kitty-terminfo
-      - gvfs-smb
-      - gvfs-nfs
-      - gvfs
-      - fuse-sshfs
   archlinux:
     # Sous Arch, fc-cache est lancé par le hook de fontconfig : pas de
     # postinstall qui le refasse (Arch package guidelines).
@@ -458,6 +405,12 @@ overrides:
       - hyprland
     # optdepends : « paquet: raison ».
     suggests:
+      - "hyprfiles: le gestionnaire de fichiers"
+      - "hyprterm: le terminal"
+      - "hyprperf: le moniteur système"
+      - "hyprstore: le centre logiciel"
+      - "hyprnote: le bloc-notes"
+      - "hyprcalc: la calculatrice"
       - "greetd: mode bureau complet, écran de connexion de hyprdesk (hyprdesk greeter setup)"
       - "cage: mode bureau complet, compositeur de l'écran de connexion"
       - "ffmpeg: fonds d'écran vidéo (dont celui de l'écran de connexion) ; Coup d'œil, durée et pochette (ffprobe)"
@@ -518,8 +471,7 @@ overrides:
       - "wvkbd: clavier virtuel"
       - "fprintd: empreinte digitale au verrouillage"
       - "pavucontrol: réglages du son avancés"
-      - "libarchive: HyprFiles : ouvrir et créer des archives ; import de packs d'icônes"
-      - "7zip: HyprFiles : archives 7z et RAR"
+      - "libarchive: import de packs d'icônes"
       - "pciutils: cartes graphiques : nom du modèle"
       - "openssl: bureau à distance par VNC : connexion chiffrée"
       - "libpulse: son : volume suivi en direct (sinon relu toutes les 2 s)"
@@ -527,9 +479,4 @@ overrides:
       - "git: plugins depuis un dépôt git"
       - "curl: widget météo d'exemple (hyprdesk.lua)"
       - "kitty: thème des applications (terminal)"
-      - "kitty-terminfo: protocoles de kitty pour HyprTerm (TERM=xterm-kitty)"
-      - "gvfs-smb: greffon SMB de HyprFiles"
-      - "gvfs-nfs: greffon NFS de HyprFiles"
-      - "gvfs-dnssd: greffon WebDAV de HyprFiles"
-      - "sshfs: greffon SSHFS de HyprFiles"
       - "wayle: notifications par wayle (sans lui, hyprdesk les affiche)"
