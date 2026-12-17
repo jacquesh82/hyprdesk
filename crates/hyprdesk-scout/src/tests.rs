@@ -1188,8 +1188,11 @@ fn lasso_finds_covered_items() {
     };
     assert!(lasso_hits(grid, columns, width, below).is_empty());
     // Liste : seules les lignes comptent.
-    let row = list_pitch(text);
-    let list = Layout::List { text_size: text };
+    let row = list_pitch(21., text);
+    let list = Layout::List {
+        icon_size: 21.,
+        text_size: text,
+    };
     let area = Rectangle {
         x: 300.,
         y: LIST_PADDING.1 + row * 2.2,

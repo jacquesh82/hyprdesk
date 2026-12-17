@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::columns::{Column, ListColumns};
+use crate::zoom::ROW_DEFAULT;
 use iced::widget::column;
 
 /// Retrait des lignes de la liste à droite et à gauche, ensemble : marge de
@@ -208,6 +209,9 @@ impl<'a> Ui<'a> {
         let edge = self.app.settings.icon_size;
         let pitch = grid_pitch(edge, self.size());
         let columns = grid_columns(slot.scroll.width, edge);
+        // Le nom, raccourci à la largeur de sa case.
+        let cell = (slot.scroll.width - 2. * GRID_PADDING.0) / columns as f32;
+        let letters = ((cell - 14.) / (self.size() * 0.54)).max(8.) as usize;
         let total = slot.entries.len().div_ceil(columns);
         let range = visible(
             total,
@@ -222,7 +226,7 @@ impl<'a> Ui<'a> {
                 let index = y * columns + x;
                 if let Some(entry) = slot.entries.get(index) {
                     let thumb = self.thumbnail(entry, Mode::Icons, edge);
-                    let title = short(&entry.label, 22);
+                    let title = short(&entry.label, letters);
                     let title = self
                         .body(title)
                         .size(self.size())
@@ -256,7 +260,9 @@ impl<'a> Ui<'a> {
         if let Some(hint) = self.slot_hint(slot) {
             return hint;
         }
-        let pitch = list_pitch(self.size());
+        let edge = self.app.settings.row_size;
+        let pitch = list_pitch(edge, self.size());
+        let thumbnails = tab.mode == Mode::List && edge >= ROW_THUMBNAILS;
         let range = visible(
             slot.entries.len(),
             pitch,
@@ -276,7 +282,11 @@ impl<'a> Ui<'a> {
         let details = !shown.is_empty();
         for i in range.clone() {
             let entry = &slot.entries[i];
-            let icon = self.file_icon(Some(entry), 21.);
+            let icon = if thumbnails {
+                self.thumbnail(entry, Mode::List, edge)
+            } else {
+                self.file_icon(Some(entry), edge)
+            };
             let title = row![
                 icon,
                 self.filename(&entry.label),
@@ -474,7 +484,7 @@ impl<'a> Ui<'a> {
                     },
                     7.,
                 )
-                .width(208)
+                .width(208. + (self.app.settings.row_size - ROW_DEFAULT).max(0.))
                 .height(Fill)
                 .clip(true),
             );
@@ -488,7 +498,7 @@ impl<'a> Ui<'a> {
                             .width(Fill)
                             .clip(true),
                         self.rule(),
-                        self.preview(tab, 1., 0),
+                        self.preview(tab, None, 0),
                     ]
                     .height(Fill),
                     self.design.background,
@@ -576,7 +586,7 @@ impl<'a> Ui<'a> {
             });
         let scroller = widget::keyed_column([(generation, scroller.into())]).width(Fill);
         column![
-            container(self.preview(tab, 1., 0))
+            container(self.preview(tab, Some(&tab.magnifier), 0))
                 .width(Fill)
                 .height(Fill)
                 .padding(12),
@@ -792,8 +802,17 @@ impl<'a> Ui<'a> {
     }
 
     pub(super) fn thumbnail(self, entry: &Entry, mode: Mode, edge: f32) -> El<'a> {
-        let key = preview::Key::new(entry, thumb_edge(mode, self.app.settings.icon_size));
-        if let Some(handle) = self.app.thumbnails.get(&key) {
+        let side = thumb_edge(mode, self.app.settings.icon_size);
+        // L'autre taille en attendant : le zoom ne repasse pas par l'icône.
+        let other = if side == THUMB_LARGE {
+            THUMB_SMALL
+        } else {
+            THUMB_LARGE
+        };
+        let image = [side, other]
+            .into_iter()
+            .find_map(|side| self.app.thumbnails.get(&preview::Key::new(entry, side)));
+        if let Some(handle) = image {
             self.framed(handle, edge)
         } else {
             let art = self.file_icon(Some(entry), edge);
@@ -983,6 +1002,95 @@ impl<'a> Ui<'a> {
                 .align_y(Alignment::Center),
             );
         }
+        line = line.push(self.zoom_control(browser));
         container(line).padding([2, 4]).into()
+    }
+
+    /// Zoom de la vue active, au bout de la barre d'état : réduire, curseur,
+    /// agrandir, et le pourcentage, qui rend la taille d'origine.
+    fn zoom_control(self, browser: &'a Browser) -> El<'a> {
+        let d = self.design;
+        let tab = browser.tab();
+        let scale = Scale::of(tab.mode);
+        let settings = &self.app.settings;
+        let value = match scale {
+            Scale::Icon => settings.icon_size,
+            Scale::Row => settings.row_size,
+            // Rien à agrandir : pas de réglage.
+            Scale::Picture if !tab.magnifies() => return Space::new().into(),
+            Scale::Picture => tab.magnifier.zoom,
+        };
+        let range = scale.range();
+        let zoom = |zoom| Action::Tab(TabAction::Zoom(None, zoom));
+        let step = |name, label, command, count, possible: bool| {
+            let color = if possible { d.ink } else { d.muted };
+            self.tipped(
+                self.button(
+                    glyph(name, 13., color),
+                    possible.then(|| zoom(Zoom::Step(count))),
+                    false,
+                )
+                .padding([2, 4]),
+                self.hinted(label, command),
+            )
+        };
+        let mut line = row![step(
+            "minus",
+            "Zoom out",
+            Command::ZoomOut,
+            -1,
+            value > *range.start()
+        )]
+        .spacing(3)
+        .align_y(Alignment::Center);
+        if browser.size.width >= 760. {
+            line = line.push(
+                slider(range.clone(), value, move |value| {
+                    self.act(zoom(Zoom::Set(value)))
+                })
+                .step(if scale == Scale::Picture { 0.05 } else { 1_f32 })
+                .width(90)
+                .height(14),
+            );
+        }
+        let percent = format!("{:.0} %", value / scale.default() * 100.);
+        line.push(step(
+            "plus",
+            "Zoom in",
+            Command::ZoomIn,
+            1,
+            value < *range.end(),
+        ))
+        .push(
+            self.tipped(
+                self.button(
+                    self.caption(percent)
+                        .wrapping(text::Wrapping::None)
+                        .align_x(alignment::Horizontal::Right)
+                        .width(42),
+                    Some(zoom(Zoom::Reset)),
+                    false,
+                )
+                .padding([0, 4]),
+                self.hinted("Reset zoom", Command::ZoomReset),
+            ),
+        )
+        .into()
+    }
+
+    /// Un bouton de la barre d'état et sa bulle, au-dessus de lui.
+    fn tipped(self, button: widget::Button<'a, Message>, hint: &'static str) -> El<'a> {
+        tooltip(
+            button,
+            self.panel(
+                self.body(self.tr_label(hint)).size(12),
+                self.design.raised,
+                7.,
+            )
+            .padding([5, 8]),
+            tooltip::Position::Top,
+        )
+        .gap(6)
+        .into()
     }
 }
