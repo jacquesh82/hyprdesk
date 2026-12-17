@@ -396,6 +396,14 @@ EDITED=()
 ERRORS_BEFORE="$(config_errors)"
 # --restore : ces fichiers reviennent tels qu'avant hyprdesk (plus bas).
 CLEAN_FILES=("$HYPR_CONF" "$HYPR_DIR/binds.lua" "$HYPR_DIR/autostart.lua")
+# Agent polkit rendu à hyprdesk (MLG-703) : les fichiers où ses lancements ont
+# été mis en commentaire (ui/startup.lua…) sont nettoyés eux aussi.
+POLKIT_REC="$STATE/polkit-take"
+if [[ -f "$POLKIT_REC" ]]; then
+    while read -r kind a _; do
+        [[ "$kind" == file && -f "$a" && " ${CLEAN_FILES[*]} " != *" $a "* ]] && CLEAN_FILES+=("$a")
+    done < "$POLKIT_REC"
+fi
 [[ "$RESTORE" == 1 ]] && CLEAN_FILES=() && hd_ok "$(t "remis comme avant plus bas (--restore)" "put back as before further down (--restore)")"
 for f in "${CLEAN_FILES[@]}"; do
     [[ -f "$f" ]] || continue
@@ -427,6 +435,19 @@ if ((${#EDITED[@]} > 0)) && [[ "$IN_SESSION" == 1 ]]; then
         hd_ok "$(t "Hyprland rechargé, sans nouvelle erreur" "Hyprland reloaded, no new error")"
     fi
 fi
+# Ses services : réactivés (ou démasqués), puis lancés au prochain démarrage
+# de session ; --restore les remet par l'état d'origine.
+if [[ -f "$POLKIT_REC" && "$RESTORE" != 1 ]] && hyprdesk_systemd_user; then
+    while read -r kind a b; do
+        [[ "$kind" == unit && -n "$a" ]] || continue
+        if [[ "$b" == masked ]]; then
+            do_ "$(t "$a démasqué (agent polkit d'avant)" "$a unmasked (previous polkit agent)")" systemctl --user unmask "$a" || true
+        else
+            do_ "$(t "$a réactivé (agent polkit d'avant)" "$a re-enabled (previous polkit agent)")" systemctl --user enable "$a" || true
+        fi
+    done < "$POLKIT_REC"
+fi
+[[ "$DRY" == 1 || ! -f "${POLKIT_REC:-}" ]] || rm -f "$POLKIT_REC"
 if [[ -f "$STATE/install-options" ]] && grep -qx -- --remove-hyprpaper "$STATE/install-options"; then
     TODO+=("$(t "fond d'écran : hyprpaper avait été retiré à l'installation" "wallpaper: hyprpaper was removed at install time") — $(
         if hyprdesk_systemd_user; then echo "systemctl --user enable --now hyprpaper.service"

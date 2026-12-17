@@ -836,13 +836,32 @@ hyprdesk_fingerprint_reader() {
     return 1
 }
 
+# hyprdesk_refresh_repos <gestionnaire> : la liste des paquets à jour, une
+# fois par installation (HYPRDESK_REPOS_FRESH), avant d'en installer. Sans
+# elle, une liste vieille de quelques semaines nomme des versions que les
+# miroirs n'ont plus : tout échoue (« failed retrieving file », MLG-704).
+# Arch n'accepte pas de rafraîchir sans mettre à jour (mise à jour partielle) :
+# le système entier est mis à jour, comme pour Hyprland.
+hyprdesk_refresh_repos() {
+    [[ "${HYPRDESK_REPOS_FRESH:-0}" == 1 ]] && return 0
+    case "$1" in
+        pacman) hyprdesk_root pacman -Syu --noconfirm ;;
+        apt-get) hyprdesk_root apt-get update -qq ;;
+        dnf) hyprdesk_root dnf makecache -q ;;
+        zypper) hyprdesk_root zypper --non-interactive --quiet refresh ;;
+        *) return 0 ;;
+    esac || return 1
+    export HYPRDESK_REPOS_FRESH=1
+}
+
 hyprdesk_install_packages() {
     local pm="$1"; shift
     # Notés dans l'état d'origine : uninstall.sh --restore propose de les retirer.
     if command -v origine_note_pkgs >/dev/null 2>&1; then origine_note_pkgs "$@"; fi
+    hyprdesk_refresh_repos "$pm" || return 1
     case "$pm" in
         pacman) hyprdesk_root pacman -S --needed --noconfirm "$@" ;;
-        apt-get) hyprdesk_root apt-get update -qq && hyprdesk_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null ;;
+        apt-get) hyprdesk_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null ;;
         dnf) hyprdesk_root dnf install -y -q "$@" ;;
         zypper) hyprdesk_root zypper --non-interactive --quiet install "$@" ;;
     esac
@@ -873,7 +892,7 @@ hyprdesk_hyprland_abi() {
 # complète, pacman n'acceptant pas de mise à jour partielle).
 hyprdesk_upgrade_hyprland() {
     case "${1:-$(hyprdesk_pm)}" in
-        pacman) hyprdesk_root pacman -Syu --needed --noconfirm hyprland ;;
+        pacman) hyprdesk_root pacman -Syu --needed --noconfirm hyprland && export HYPRDESK_REPOS_FRESH=1 ;;
         apt-get) hyprdesk_root apt-get update -qq && hyprdesk_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hyprland >/dev/null ;;
         dnf) hyprdesk_root dnf install -y -q hyprland && hyprdesk_root dnf upgrade -y -q hyprland ;;
         zypper) hyprdesk_root zypper --non-interactive --quiet install hyprland ;;

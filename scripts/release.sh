@@ -130,6 +130,8 @@ release_pacman_orphans() {
 release_pkg_install() {
     local pm="$1"
     shift
+    # Ses dépendances viennent des dépôts : leur liste à jour d'abord (MLG-704).
+    if declare -F hyprdesk_refresh_repos >/dev/null; then hyprdesk_refresh_repos "$pm" || return 1; fi
     case "$pm" in
         # --overwrite sur ces chemins seulement. Un fichier de backup= (la
         # pile PAM) n'est pas écrasé pour autant : pacman garde la copie en

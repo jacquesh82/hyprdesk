@@ -205,6 +205,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 | `--no-autostart` | passe l'entrée de démarrage de Hyprland |
 | `--no-lock-key` | passe le raccourci de verrouillage `SUPER + L` |
 | `--remove-hyprpaper` | retire hyprpaper du démarrage automatique |
+| `--keep-polkit-agent` | garde l'agent polkit déjà lancé (polkit-kde, hyprpolkitagent…) au lieu de celui de hyprdesk |
 | `--verbose` | sortie complète des commandes au terminal |
 
 ### Intégrations

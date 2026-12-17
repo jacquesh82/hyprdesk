@@ -116,7 +116,14 @@ pub const PAGES: [PageDef; 5] = [
     PageDef {
         label: "Installation",
         summary: "Prérequis, démarrage et raccourcis. Les valeurs proposées conviennent à la plupart des postes.",
-        ids: &["deps", "optional_deps", "autostart", "lockkey", "hyprpaper"],
+        ids: &[
+            "deps",
+            "optional_deps",
+            "autostart",
+            "lockkey",
+            "polkit",
+            "hyprpaper",
+        ],
     },
 ];
 

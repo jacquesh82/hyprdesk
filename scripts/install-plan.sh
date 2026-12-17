@@ -91,6 +91,7 @@ plan_mode_detail() {
 #   PLAN_HAS_LYRA, PLAN_HAS_MYMFA, PLAN_HAS_HYPRBARS, PLAN_HAS_HYPRPAPER   0 | 1
 #   PLAN_APPS              applications autonomes déjà là, « nom » séparés par des espaces
 #   PLAN_FP_READER         nom du lecteur d'empreintes, vide sans lecteur
+#   PLAN_POLKIT_OTHER      autre agent polkit lancé ou activé (MLG-703), vide sinon
 plan_probe() {
     local l v f pm
     PLAN_KB_CURRENT=""
@@ -134,6 +135,15 @@ plan_probe() {
     { grep -qE '^[[:space:]]*hl\.exec_cmd\(.*hyprpaper' "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua" 2>/dev/null \
         || systemctl --user is-enabled hyprpaper.service >/dev/null 2>&1; } && PLAN_HAS_HYPRPAPER=1
     PLAN_FP_READER="$(hyprdesk_fingerprint_reader 2>/dev/null || true)"
+    PLAN_POLKIT_OTHER=""
+    for l in polkit-kde-authentication-agent-1 polkit-gnome-authentication-agent-1 hyprpolkitagent lxpolkit polkit-mate-authentication-agent-1; do
+        # Nom de processus tronqué à 15 caractères par le noyau.
+        if pgrep -u "$(id -u)" -x "${l:0:15}" >/dev/null 2>&1 \
+            || systemctl --user is-enabled "$l.service" >/dev/null 2>&1; then
+            PLAN_POLKIT_OTHER="$l"
+            break
+        fi
+    done
     PLAN_PROBED=1
 }
 
@@ -267,8 +277,13 @@ plan_choices() {
     plan_line choice widget_deps bool "$state" "$v" "--widget-deps|--no-widget-deps" \
         "$(hyprdesk_t "Programmes des widgets (réseau, Bluetooth, énergie)" "Widget programs (network, Bluetooth, power)")" "$detail"
     # Réglages de l'installation.
+    # Avant le premier paquet, la liste des dépôts est mise à jour (MLG-704) ;
+    # sur Arch, c'est le système entier.
+    local refresh=""
+    [[ "$(hyprdesk_pm)" == pacman ]] \
+        && refresh="$(hyprdesk_t "avant le premier paquet installé, le système est mis à jour (pacman -Syu : Arch n'accepte pas de mise à jour partielle)" "before the first package is installed, the system is updated (pacman -Syu: Arch does not support partial upgrades)")"
     plan_line choice deps bool offered "$([[ "${HYPRDESK_NO_DEPS:-0}" == 1 ]] && echo 0 || echo 1)" "|--no-deps" \
-        "$(hyprdesk_t "Installer les prérequis manquants (paquets, Rust récente)" "Install missing prerequisites (packages, recent Rust)")" ""
+        "$(hyprdesk_t "Installer les prérequis manquants (paquets, Rust récente)" "Install missing prerequisites (packages, recent Rust)")" "$refresh"
     # Celles qui manquent, d'après packaging/dependances.tsv (MLG-442).
     local absentes
     absentes="$(hyprdesk_optdeps_missing "$(hyprdesk_pm)" | cut -f1 | paste -sd, - | sed 's/,/, /g')"
@@ -277,6 +292,7 @@ plan_choices() {
     else
         detail="$(hyprdesk_t "toutes présentes" "all present")"
     fi
+    [[ -n "$refresh" && -n "$absentes" ]] && detail+=" — $refresh"
     plan_line choice optional_deps enum offered "${OPT_DEPS:-ask}" --optional-deps \
         "$(hyprdesk_t "Dépendances facultatives absentes (veille, captures, Bluetooth…)" "Missing optional dependencies (idle, screenshots, Bluetooth…)")" "$detail"
     plan_line option optional_deps ask offered "$(hyprdesk_t "Proposées à leur étape" "Offered at their step")" ""
@@ -286,6 +302,10 @@ plan_choices() {
         "$(hyprdesk_t "Démarrer hyprdesk à la connexion" "Start hyprdesk at login")" ""
     plan_line choice lockkey bool offered "$(plan_b "$LOCK_KEY")" "|--no-lock-key" \
         "$(hyprdesk_t "SUPER + L verrouille avec hyprdesk" "SUPER + L locks with hyprdesk")" ""
+    # Proposé seulement quand un autre agent est là ; sinon, rien à rendre.
+    [[ -n "$PLAN_POLKIT_OTHER" ]] && plan_line choice polkit bool offered "$(plan_b "$POLKIT_TAKE")" "|--keep-polkit-agent" \
+        "$(hyprdesk_t "Agent polkit de hyprdesk, à la place de $PLAN_POLKIT_OTHER" "hyprdesk polkit agent, instead of $PLAN_POLKIT_OTHER")" \
+        "$(hyprdesk_t "un seul agent par session ; l'autre n'est plus lancé, la désinstallation le remet" "one agent per session; the other is no longer started, uninstalling puts it back")"
     v="$(plan_b "$REMOVE_HYPRPAPER")"
     [[ "$REMOVE_HYPRPAPER_SET" == 0 ]] && v="$PLAN_HAS_HYPRPAPER"
     plan_line choice hyprpaper bool offered "$v" "--remove-hyprpaper|" \
@@ -359,6 +379,7 @@ keyboard|⌨|Clavier|Keyboard
 optional|🩺|Dépendances facultatives|Optional dependencies
 service|🔁|Supervision de hyprdesk|hyprdesk supervision
 portal|🧩|Backend de portail|Portal backend
+polkit|🛡|Agent polkit|Polkit agent
 autostart|🚀|Démarrage à la connexion|Start at login
 lockkey|🔐|Raccourci de verrouillage (SUPER + L)|Lock shortcut (SUPER + L)
 hyprpaper|🖼|hyprpaper retiré de l'autostart|hyprpaper removed from autostart
@@ -382,6 +403,7 @@ plan_step_on() {
         autostart) [[ "$AUTOSTART" == 1 ]] ;;
         lockkey) [[ "$LOCK_KEY" == 1 ]] ;;
         hyprpaper) [[ "$REMOVE_HYPRPAPER" == 1 ]] ;;
+        polkit) [[ "${POLKIT_TAKE:-1}" == 1 ]] ;;
         fingerprint) [[ "$FINGERPRINT" == 1 ]] ;;
         *) return 0 ;;
     esac
