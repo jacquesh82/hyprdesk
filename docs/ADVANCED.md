@@ -452,7 +452,7 @@ change. A machine
 that had no login manager goes back to its console login. When the login does
 not open a session bus, the greeter starts the session with
 `dbus-run-session`. On Gentoo, hyprdesk sets `DISPLAYMANAGER` in
-`/etc/conf.d/display-manager` (covered by tests, not tried on a real machine).
+`/etc/conf.d/display-manager` (tried in a virtual machine, with cage from GURU).
 
 ## Keyring: myMFA
 
