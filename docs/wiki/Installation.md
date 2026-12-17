@@ -37,8 +37,8 @@ In both modes, the file dialog, default apps and portals follow hyprdesk.
 Run the installer again with `--mode full|hyprland` to switch; going back
 to *inside Hyprland* gives back your previous login manager. The assistant
 then asks for your language, keyboard and integrations. By default it
-installs the desktop with HyprNote and HyprCalc (`--no-note-calc` leaves them
-out); LYRA and myMFA stay off until you pick them.
+installs the desktop with its six applications, each one its own checkbox
+(`--no-hyprterm`, `--no-apps`…); LYRA and myMFA stay off until you pick them.
 
 On first launch, a visual wizard walks through screens, keyboard, theme, bar
 and default apps. Every installer option is in the
@@ -55,8 +55,11 @@ To build the repository as it stands instead of the release, use
 | Fedora, openSUSE (x86_64) | [hyprdesk-@VERSION@-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/@TAG@/hyprdesk-@VERSION@-1.x86_64.rpm) |
 | Arch Linux (x86_64)       | [hyprdesk-@VERSION@-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/@TAG@/hyprdesk-@VERSION@-1-x86_64.pkg.tar.zst) |
 
-HyprNote and HyprCalc come in a separate package, `hyprdesk-apps`, on the
-[release page](https://github.com/jacquesh82/hyprdesk/releases/tag/@TAG@).
+From 0.5.2 on, the `hyprdesk` package holds the desktop alone, and each
+application has a package of its own on the
+[release page](https://github.com/jacquesh82/hyprdesk/releases/tag/@TAG@):
+`hyprfiles`, `hyprterm`, `hyprperf`, `hyprstore`, `hyprnote` and `hyprcalc`.
+They install without the desktop too.
 
 Each release also carries `SHA256SUMS`, its Sigstore signature
 (`SHA256SUMS.sigstore.json`) and a CycloneDX bill of materials
@@ -66,7 +69,7 @@ builds the release tag with `makepkg -si`. hyprdesk is not on the AUR yet.
 
 ### What gets installed
 
-The package puts its binaries in `/usr/bin` (a build of the repository goes
+Each package puts its binaries in `/usr/bin` (a build of the repository goes
 to `~/.local/bin`):
 
 | Binary | Role |
@@ -78,11 +81,14 @@ to `~/.local/bin`):
 | `hyprdesk-theme-engine` | The theme engine |
 | `hyprdesk-portal` | The freedesktop portal backend |
 | `hyprdesk-index` | The file index behind `:f` |
-| `hyprdesk-scout` (`hyprfiles`) | HyprFiles, the file manager |
-| `hyprdesk-term` (`hyprterm`) | HyprTerm, the terminal |
-| `hyprdesk-perfmon` (`hyprperf`) | HyprPerf, the system monitor |
-| `hyprdesk-note` (`hyprnote`) | HyprNote, the notepad (package `hyprdesk-apps`) |
-| `hyprdesk-calc` (`hyprcalc`) | HyprCalc, the calculator (package `hyprdesk-apps`) |
+| `hyprdesk-screensaver` | The screen saver |
+| `hyprdesk-helper` | Administrator steps, through polkit |
+| `hyprdesk-scout` (`hyprfiles`) | HyprFiles, the file manager (package `hyprfiles`) |
+| `hyprdesk-term` (`hyprterm`) | HyprTerm, the terminal (package `hyprterm`) |
+| `hyprdesk-perfmon` (`hyprperf`) | HyprPerf, the system monitor (package `hyprperf`) |
+| `hyprdesk-store` (`hyprstore`) | HyprStore, the software center (package `hyprstore`) |
+| `hyprdesk-note` (`hyprnote`) | HyprNote, the notepad (package `hyprnote`) |
+| `hyprdesk-calc` (`hyprcalc`) | HyprCalc, the calculator (package `hyprcalc`) |
 
 ### Optional programs
 
@@ -101,8 +107,8 @@ The full list is [`packaging/dependances.tsv`](https://github.com/jacquesh82/hyp
 ## Components on their own
 
 Some parts run without the hyprdesk desktop. Each has an `install.sh` and an
-`uninstall.sh` in `packaging/<component>/`, and stops if the hyprdesk
-package is already installed (it provides them all).
+`uninstall.sh` in `packaging/<component>/`, and stops if a package already
+provides it.
 
 | Component | Folder | Notes |
 | --- | --- | --- |
