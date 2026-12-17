@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **Desktop frozen after suspend** — when the NVIDIA driver lost work on
+  waking, the daemon waited for it forever: the bar, the dock and the Panorama
+  stayed frozen, and `hyprdesk restart` did nothing. hyprdesk now notices
+  within about ten seconds and restarts by itself, and a requested stop or
+  restart always completes (MLG-687).
+
 ## [0.5.0] - 2026-12-16
 
 hyprdesk 0.5 runs without systemd: one startup line, `hyprdesk start`, serves

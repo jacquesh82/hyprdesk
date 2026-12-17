@@ -469,6 +469,7 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             p1 = path.display()
         )
     );
+    hyprdesk::gel::surveiller();
     let r = ui::run(path);
     let reason = control::EXIT_REASON.lock().ok().and_then(|r| r.clone());
     match (r, reason) {

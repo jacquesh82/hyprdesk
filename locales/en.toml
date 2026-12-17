@@ -7730,3 +7730,5 @@
 "cette session est à quelqu'un d'autre" = "this session belongs to someone else"
 "cgroups v2 absents de /sys/fs/cgroup" = "cgroups v2 not found on /sys/fs/cgroup"
 "Session, veille et groupes de HyprPerf sans systemd (elogind)" = "Session, power and HyprPerf groups without systemd (elogind)"
+"pilote graphique bloqué : hyprdesk se relance pour rétablir l'affichage" = "graphics driver stuck: hyprdesk restarts to bring the display back"
+"l'affichage ne répond pas à la demande d'arrêt : arrêt forcé" = "the display does not answer the stop request: forced stop"

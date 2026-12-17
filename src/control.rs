@@ -501,6 +501,7 @@ pub fn server_stream() -> impl Stream<Item = Command> {
                                         QUIT_EXIT
                                     };
                                     EXIT_CODE.store(code, std::sync::atomic::Ordering::Relaxed);
+                                    crate::gel::borner_arrêt();
                                 } else {
                                     tracing::debug!("commande « {} » de {from}", c.as_str());
                                 }
@@ -552,6 +553,7 @@ pub fn signal_stream() -> impl Stream<Item = Command> {
                     set_exit_reason("SIGINT".into());
                 }
             }
+            crate::gel::borner_arrêt();
             let _ = out.send(Command::Quit).await;
             // Le démon quitte ; ne plus rien émettre.
             std::future::pending::<()>().await;
