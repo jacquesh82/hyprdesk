@@ -2,6 +2,7 @@
 //! performances, gestionnaire de tâches, groupes (cgroups v2).
 
 mod app;
+mod colonnes;
 mod instance;
 mod langue;
 mod ui;

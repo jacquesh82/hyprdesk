@@ -19,6 +19,7 @@ use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
 use iced::{Element, Subscription, Task, Theme, stream};
 
+use crate::colonnes::{Largeurs, Saisie};
 use crate::langue::t;
 use crate::ui::style::Design;
 
@@ -294,6 +295,13 @@ pub enum Message {
     Onglet(Onglet),
     Capteur(Capteur),
     Tri(Tri),
+    /// Poignée de colonne appuyée (onglet Processus).
+    SaisirColonne(usize),
+    /// Pointeur pendant le glissé d'une poignée (abscisse dans la fenêtre).
+    GlisserColonne(f32),
+    LacherColonne,
+    /// Double-clic sur une poignée : largeur d'origine.
+    ColonneDefaut(usize),
     Filtre(String),
     Tous(bool),
     ChoisirPid(i32),
@@ -363,6 +371,9 @@ pub struct App {
     pub pid: Option<i32>,
     pub kill: Option<i32>,
     pub vue_procs: VueProcs,
+    /// Largeurs des colonnes de l'onglet Processus, et la poignée tenue.
+    pub colonnes: Largeurs,
+    pub saisie: Option<Saisie>,
     /// Fenêtres de Hyprland (vue Applications, « Aller à la fenêtre »).
     pub fenetres: Vec<Fenetre>,
     /// Détail du processus choisi, et son environnement s'il est déplié.
@@ -425,6 +436,8 @@ impl App {
             } else {
                 VueProcs::Liste
             },
+            colonnes: Largeurs::lire(),
+            saisie: None,
             fenetres: Vec::new(),
             detail: None,
             environnement: None,
@@ -474,6 +487,19 @@ impl App {
             Subscription::run(palette),
             Subscription::run(crate::instance::demandes),
         ];
+        if self.saisie.is_some() {
+            // Glissé d'une poignée de colonne : le pointeur partout dans la
+            // fenêtre, jusqu'au relâchement.
+            s.push(iced::event::listen_with(|e, _, _| match e {
+                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                    Some(Message::GlisserColonne(position.x))
+                }
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                    iced::mouse::Button::Left,
+                )) => Some(Message::LacherColonne),
+                _ => None,
+            }));
+        }
         if self.coupables.is_some() {
             // Échap ferme « Qui met la pression ? ».
             s.push(iced::event::listen_with(|e, _, _| match e {
@@ -485,6 +511,12 @@ impl App {
             }));
         }
         Subscription::batch(s)
+    }
+
+    fn ecrire_colonnes(&mut self) {
+        if let Err(e) = self.colonnes.ecrire() {
+            self.message = Some((false, e));
+        }
     }
 
     /// Le relevé : système toujours (barre de santé), processus et groupes
@@ -593,6 +625,34 @@ impl App {
                 return self.relever();
             }
             Message::Capteur(c) => self.capteur = c,
+            Message::SaisirColonne(i) => {
+                self.saisie = self.colonnes.0.get(i).map(|&depart| Saisie {
+                    colonne: i,
+                    depart,
+                    origine: None,
+                });
+            }
+            Message::GlisserColonne(x) => {
+                if let Some(s) = &mut self.saisie {
+                    if s.origine.is_none() {
+                        s.origine = Some(x);
+                    }
+                    let (i, l) = (s.colonne, s.largeur_a(x));
+                    self.colonnes.poser(i, l);
+                }
+            }
+            Message::LacherColonne => {
+                if let Some(s) = self.saisie.take()
+                    && self.colonnes.0[s.colonne] != s.depart
+                {
+                    self.ecrire_colonnes();
+                }
+            }
+            Message::ColonneDefaut(i) => {
+                self.saisie = None;
+                self.colonnes.remettre(i);
+                self.ecrire_colonnes();
+            }
             Message::Tri(t) => {
                 if self.tri == t {
                     self.descendant = !self.descendant;
