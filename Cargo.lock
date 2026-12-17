@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "hyprdesk"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1833,7 +1833,7 @@ dependencies = [
 
 [[package]]
 name = "hyprdesk-auth"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "futures",
  "hyprdesk-i18n",
@@ -1841,6 +1841,17 @@ dependencies = [
  "tokio",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "hyprdesk-calc"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-theme-client",
+ "iced",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1887,7 +1898,7 @@ version = "0.1.0"
 
 [[package]]
 name = "hyprdesk-i18n"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "toml 0.9.12+spec-1.1.0",
@@ -1931,6 +1942,20 @@ dependencies = [
  "tokio",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "hyprdesk-note"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-theme-client",
+ "iced",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "trash",
 ]
 
 [[package]]

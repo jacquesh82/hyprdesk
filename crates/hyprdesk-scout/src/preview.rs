@@ -475,6 +475,29 @@ pub fn load(entry: &Entry, edge: u32, cancel: &AtomicBool) -> Result<Preview, St
     load_inner(entry, edge, 1, false, false, cancel)
 }
 
+/// Un fichier que la grille et la galerie montrent par son contenu : une
+/// image ou une vidéo. Un lien garde son icône.
+pub fn has_thumbnail(entry: &Entry) -> bool {
+    !entry.link && !entry.is_dir() && (entry.kind == Kind::Image || is_video(entry))
+}
+
+pub fn is_video(entry: &Entry) -> bool {
+    common_kind(&entry.name.to_string_lossy()) == Some(Common::Video)
+}
+
+/// La vignette de `entry` ; `None` : illisible, l'icône du type reste.
+pub fn thumbnail(entry: &Entry, edge: u32, cancel: &AtomicBool) -> Option<Handle> {
+    if is_video(entry) {
+        cancelled(cancel).ok()?;
+        return hyprdesk_preview::rendu::vignette_vidéo(&entry.path, edge, &executable)
+            .map(|p| pixels(p).0);
+    }
+    match load(entry, edge, cancel) {
+        Ok(Preview::Image { handle, .. }) => Some(handle),
+        _ => None,
+    }
+}
+
 /// L'aperçu de `entry` ; `page` : la page d'un PDF ou d'un document ;
 /// `hex` : un binaire inconnu se montre en hexadécimal (option des
 /// préférences), sinon sa fiche.

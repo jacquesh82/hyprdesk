@@ -1006,15 +1006,17 @@ impl App {
             return Task::none();
         }
         let edge = thumb_edge(mode, self.settings.icon_size);
-        let queue: Vec<_> = slot.entries[range.clone()]
+        let mut queue: Vec<_> = slot.entries[range.clone()]
             .iter()
-            .filter(|entry| entry.kind == Kind::Image && !entry.link)
+            .filter(|entry| preview::has_thumbnail(entry))
             .filter_map(|entry| {
                 let key = preview::Key::new(entry, edge);
                 self.thumbnails.needs(&key).then(|| (key, entry.clone()))
             })
             .take(100)
             .collect();
+        // Les images d'abord : une vidéo demande un outil externe.
+        queue.sort_by_key(|(_, entry)| preview::is_video(entry));
         tab.thumbnail_range = range;
         if let Some(cancel) = tab.thumbnail_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
@@ -1040,11 +1042,7 @@ impl App {
                 let flag = cancel.clone();
                 let handle = tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    if let Ok(Preview::Image { handle, .. }) = preview::load(&entry, edge, &flag) {
-                        Some(handle)
-                    } else {
-                        None
-                    }
+                    preview::thumbnail(&entry, edge, &flag)
                 })
                 .await
                 .ok()

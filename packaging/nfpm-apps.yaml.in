@@ -1,0 +1,85 @@
+# Paquet hyprdesk-apps (deb, rpm, archlinux) : HyprNote et HyprCalc, au choix
+# dans l'installation de hyprdesk (MLG-679, MLG-683). Gabarit lu par
+# scripts/package.sh, comme packaging/nfpm.yaml.in. Les deux applications
+# marchent sans hyprdesk : pas de dépendance vers lui.
+name: hyprdesk-apps
+arch: "@ARCH@"
+platform: linux
+version: "@VERSION@"
+release: "@RELEASE@"
+section: utils
+priority: optional
+maintainer: "@MAINTAINER@"
+description: |
+  HyprNote et HyprCalc, le bloc-notes et la calculatrice de hyprdesk.
+  HyprNote : texte et Markdown, notes en fichiers ordinaires. HyprCalc :
+  calculatrice standard, scientifique et graphique.
+vendor: hyprdesk
+homepage: https://github.com/jacquesh82/hyprdesk
+license: GPL-3.0-or-later AND OFL-1.1
+
+contents:
+  # HyprNote : binaire, lien hyprnote, entrée .desktop, icône, licence de la police.
+  - src: "@STAGE@/apps/usr/bin/hyprdesk-note"
+    dst: /usr/bin/hyprdesk-note
+    file_info:
+      mode: 0755
+  - src: hyprdesk-note
+    dst: /usr/bin/hyprnote
+    type: symlink
+  - src: "@STAGE@/apps/usr/share/applications/io.github.jacquesh82.HyprNote.desktop"
+    dst: /usr/share/applications/io.github.jacquesh82.HyprNote.desktop
+  - src: "@STAGE@/apps/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprNote.svg"
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprNote.svg
+  - src: "@STAGE@/apps/usr/share/licenses/hyprdesk-note/OFL-Mindlog.txt"
+    dst: /usr/share/licenses/hyprdesk-note/OFL-Mindlog.txt
+  # HyprCalc : binaire, lien hyprcalc, entrée .desktop, icône, licence de la police.
+  - src: "@STAGE@/apps/usr/bin/hyprdesk-calc"
+    dst: /usr/bin/hyprdesk-calc
+    file_info:
+      mode: 0755
+  - src: hyprdesk-calc
+    dst: /usr/bin/hyprcalc
+    type: symlink
+  - src: "@STAGE@/apps/usr/share/applications/io.github.jacquesh82.HyprCalc.desktop"
+    dst: /usr/share/applications/io.github.jacquesh82.HyprCalc.desktop
+  - src: "@STAGE@/apps/usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprCalc.svg"
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.jacquesh82.HyprCalc.svg
+  - src: "@STAGE@/apps/usr/share/licenses/hyprdesk-calc/OFL-Mindlog.txt"
+    dst: /usr/share/licenses/hyprdesk-calc/OFL-Mindlog.txt
+
+archlinux:
+  packager: "@MAINTAINER@"
+
+# Liées : glibc, libgcc ; chargées à l'exécution : Wayland, xkbcommon, Vulkan
+# ou EGL ; fontconfig (polices du système).
+overrides:
+  deb:
+    depends:
+      - "libc6 (>= @GLIBC@)"
+      - libgcc-s1
+      - libwayland-client0
+      - libwayland-egl1
+      - libxkbcommon0
+      - libvulkan1
+      - libegl1
+      - fontconfig
+  rpm:
+    depends:
+      - "glibc >= @GLIBC@"
+      - libgcc
+      - libwayland-client
+      - libwayland-egl
+      - libxkbcommon
+      - vulkan-loader
+      - libglvnd-egl
+      - fontconfig
+  archlinux:
+    depends:
+      - "glibc>=@GLIBC@"
+      - libgcc
+      - wayland
+      - libxkbcommon
+      - vulkan-icd-loader
+      - libglvnd
+      - fontconfig

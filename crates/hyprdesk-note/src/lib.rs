@@ -1,0 +1,17 @@
+//! HyprNote — bloc-notes de hyprdesk, texte brut et Markdown.
+//!
+//! Une note est un fichier ordinaire (`.md` ou `.txt`) dans un dossier
+//! ordinaire : aucune base, aucun format propre. Cette bibliothèque est sans
+//! iced ; la fenêtre est le binaire `hyprdesk-note` (fonction `ui`).
+//!
+//! - [`depot`] : liste, lecture, écriture atomique, conflits, corbeille ;
+//! - [`recherche`] : sans casse ni accents, dans une note ou dans toutes ;
+//! - [`annuler`] : historique d'annulation ;
+//! - [`texte`] : mise en forme Markdown et compteurs.
+
+pub mod annuler;
+pub mod depot;
+pub mod recherche;
+pub mod texte;
+
+pub const APP_ID: &str = "io.github.jacquesh82.HyprNote";

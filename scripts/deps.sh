@@ -219,6 +219,70 @@ HYPRDESK_ROOT_BINARIES=(hyprdesk-helper)
 # Liens posés avec eux : <lien>:<binaire visé>.
 HYPRDESK_BIN_LINKS=(hyprfiles:hyprdesk-scout hyprterm:hyprdesk-term hyprperf:hyprdesk-perfmon hyprstore:hyprdesk-store)
 
+# HyprNote et HyprCalc (MLG-679, MLG-683) : applications au choix, cochées par
+# défaut dans l'installation (--note-calc | --no-note-calc). À part des
+# binaires ci-dessus, que hyprdesk attend tous : celles-ci peuvent manquer.
+# Compilation : leur script (packaging/<lien>/install.sh) ; release : leur
+# paquet, hyprdesk-apps (packaging/nfpm-apps.yaml.in).
+# shellcheck disable=SC2034 # lue aussi par les scripts qui sourcent celui-ci
+HYPRDESK_APPS=(hyprdesk-note hyprdesk-calc)
+HYPRDESK_APP_LINKS=(hyprnote:hyprdesk-note hyprcalc:hyprdesk-calc)
+
+# hyprdesk_apps_place <dossier construit> <dossier cible>
+hyprdesk_apps_place() {
+    local src="$1" dst="$2" l
+    for l in "${HYPRDESK_APP_LINKS[@]}"; do
+        bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/${l%%:*}/install.sh" \
+            --bin-dir "$dst" --binary "$src/${l#*:}" || return 1
+    done
+}
+
+# hyprdesk_apps_missing <dossier> : celles qui manquent, un nom par ligne.
+hyprdesk_apps_missing() {
+    local dir="$1" l
+    for l in "${HYPRDESK_APP_LINKS[@]}"; do
+        [[ -x "$dir/${l#*:}" && "$(readlink -- "$dir/${l%%:*}")" == "${l#*:}" ]] || echo "${l%%:*}"
+    done
+    return 0
+}
+
+# hyprdesk_apps_remove <dossier> [--si-paquet] : retire les copies de
+# l'utilisateur ; --si-paquet : seulement celles que /usr/bin fournit (elles
+# passeraient devant dans le PATH). Écrit les noms retirés.
+hyprdesk_apps_remove() {
+    local dir="$1" l
+    for l in "${HYPRDESK_APP_LINKS[@]}"; do
+        [[ -e "$dir/${l#*:}" ]] || continue
+        [[ "${2:-}" != --si-paquet || -x "/usr/bin/${l#*:}" ]] || continue
+        bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/${l%%:*}/uninstall.sh" --bin-dir "$dir" || continue
+        echo "${l%%:*}"
+    done
+    return 0
+}
+
+# Une application posée ne prend pas la place d'une autre : celle qui ouvrait
+# les fichiers texte et Markdown avant HyprNote le reste. Sans réglage
+# explicite, le système prendrait sinon la première qui se déclare.
+#   hyprdesk_text_defaults           → « type<TAB>application » en place
+#   hyprdesk_text_defaults_keep <…>  → remet celles qui ont changé (écrit leur
+#                                      nom) ; rien là où il n'y en avait pas
+hyprdesk_text_defaults() {
+    local m
+    command -v xdg-mime >/dev/null 2>&1 || return 0
+    for m in text/plain text/markdown; do
+        printf '%s\t%s\n' "$m" "$(xdg-mime query default "$m" 2>/dev/null || true)"
+    done
+}
+hyprdesk_text_defaults_keep() {
+    local m app
+    while IFS=$'\t' read -r m app; do
+        [[ -n "$app" ]] || continue
+        [[ "$(xdg-mime query default "$m" 2>/dev/null || true)" == "$app" ]] && continue
+        xdg-mime default "$app" "$m" >/dev/null 2>&1 && echo "$m : ${app%.desktop}"
+    done <<< "$1"
+    return 0
+}
+
 # hyprdesk_bins_place <dossier construit> <dossier cible> : compilation, pose
 # de tous les binaires. Chaque copie remplace l'ancienne d'un coup (mv),
 # jamais un binaire à moitié écrit ; HyprFiles par son script (lien, entrée

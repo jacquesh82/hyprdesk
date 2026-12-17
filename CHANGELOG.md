@@ -8,8 +8,29 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+hyprdesk 0.5 runs without systemd: one startup line, `hyprdesk start`, serves
+every init system, and the whole desktop, login screen and resource groups
+included, has been tried on OpenRC (Artix). Two applications join it:
+HyprNote, a notepad for plain text and Markdown, and HyprCalc, a scientific
+calculator with graphs. In full desktop, windows can behave the Windows 11 or
+the macOS way, with matching title bars and snapping by keyboard or mouse.
+HyprTerm gains profiles, preferences, plugins and images, HyprFiles behavior
+profiles and video thumbnails, the Panorama a YouTube module, and LYRA can
+drive the whole desktop.
+
 ### Added
 
+- **HyprNote and HyprCalc** — two new applications, each with its own
+  repository. [HyprNote](https://github.com/jacquesh82/hyprnote) is a notepad
+  for plain text and Markdown, whose notes are ordinary files.
+  [HyprCalc](https://github.com/jacquesh82/hyprcalc) is a standard, scientific
+  and graphing calculator, also usable from the terminal. The
+  installer offers both, checked by default (`--no-note-calc` leaves them
+  out); releases ship them as a separate `hyprdesk-apps` package. Your default
+  application for text and Markdown files is kept (MLG-677, MLG-678, MLG-679,
+  MLG-681, MLG-682, MLG-683).
 - **HyprFiles behavior profiles** — Settings → Behavior sets HyprFiles up the
   hyprdesk, macOS or Windows 11 way in one click: shortcuts, default view and
   place of the path bar. Your own changes are kept for each profile, and
@@ -162,6 +183,9 @@ and this project adheres to
 
 ### Fixed
 
+- **HyprFiles shows a picture from each video instead of a generic icon** — in
+  the Icons and Gallery views, as it already did for images. Needs
+  `ffmpegthumbnailer` or `ffmpeg` (MLG-686).
 - **HyprFiles: videos and large animated images no longer flicker in Quick
   Look** — each image reached the graphics card one or two frames late and
   left a blank in the meantime (MLG-640).
@@ -184,6 +208,8 @@ and this project adheres to
   unloads the title bars; toggling full desktop quickly, or restarting after
   a crash, no longer leaves windows without their title bar (MLG-632).
 - A maximized window is no longer remembered as a place you chose (MLG-633).
+- `hyprdesk preview` no longer loads the title bars into the running Hyprland
+  session, where they stayed on every window (MLG-685).
 - **The password window takes the keyboard as soon as it opens** — its field
   was focused before it existed, so a click was needed first (MLG-628).
 - **HyprPerf no longer offers to end a group that holds the session** — “End

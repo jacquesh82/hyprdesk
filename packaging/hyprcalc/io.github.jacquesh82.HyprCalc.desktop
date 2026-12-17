@@ -1,0 +1,27 @@
+[Desktop Entry]
+Type=Application
+Name=HyprCalc
+GenericName=Calculator
+GenericName[fr]=Calculatrice
+Comment=Standard and scientific calculator, with graphs
+Comment[fr]=Calculatrice standard et scientifique, avec graphe
+Keywords=calculator;math;scientific;graph;plot;function;
+Keywords[fr]=calculatrice;calcul;maths;scientifique;graphe;courbe;fonction;
+Exec=hyprcalc
+TryExec=hyprdesk-calc
+Icon=io.github.jacquesh82.HyprCalc
+Terminal=false
+Categories=Utility;Calculator;
+StartupNotify=true
+StartupWMClass=io.github.jacquesh82.HyprCalc
+Actions=scientific;graph;
+
+[Desktop Action scientific]
+Name=Scientific
+Name[fr]=Scientifique
+Exec=hyprcalc --mode scientific
+
+[Desktop Action graph]
+Name=Graph
+Name[fr]=Graphe
+Exec=hyprcalc --mode graph

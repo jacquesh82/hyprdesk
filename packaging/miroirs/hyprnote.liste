@@ -1,0 +1,15 @@
+# Miroir public de HyprNote (scripts/miroir.sh) : ce qui part de hyprdesk
+# vers github.com/jacquesh82/hyprnote, aux mêmes chemins. Clés : voir
+# hyprterm.liste. Pas d'installeur en une ligne : packaging/hyprnote/install.sh
+# après cargo build (README du modèle).
+depot   jacquesh82/hyprnote
+paquet  hyprdesk-note
+membre  crates/hyprdesk-note
+membre  crates/hyprdesk-theme-client
+patch   iced_wgpu
+patch   iced_graphics
+patch   iced_tiny_skia
+chemin  assets/fonts/mindlog
+chemin  packaging/hyprnote
+chemin  LICENSE
+modele  hyprnote

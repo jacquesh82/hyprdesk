@@ -89,6 +89,7 @@ plan_mode_detail() {
 #   PLAN_GREETER           ours | ready | installable | unavailable
 #   PLAN_GREETER_WHY       raison quand il n'est pas proposable
 #   PLAN_HAS_LYRA, PLAN_HAS_MYMFA, PLAN_HAS_HYPRBARS, PLAN_HAS_HYPRPAPER   0 | 1
+#   PLAN_HAS_APPS          HyprNote et HyprCalc, 0 | 1
 #   PLAN_FP_READER         nom du lecteur d'empreintes, vide sans lecteur
 plan_probe() {
     local l v f pm
@@ -121,6 +122,8 @@ plan_probe() {
     { command -v hyprpanel-chat >/dev/null 2>&1 || [[ -x "$HOME/.local/bin/hyprpanel-chat" ]]; } && PLAN_HAS_LYRA=1
     PLAN_HAS_MYMFA=0
     { command -v mymfa >/dev/null 2>&1 || [[ -x "$HOME/.local/bin/mymfa" ]]; } && PLAN_HAS_MYMFA=1
+    PLAN_HAS_APPS=0
+    { [[ -z "$(hyprdesk_apps_missing "$HOME/.local/bin")" ]] || [[ -z "$(hyprdesk_apps_missing /usr/bin)" ]]; } && PLAN_HAS_APPS=1
     PLAN_HAS_HYPRBARS=0
     for f in /var/cache/hyprpm/"${USER:-$(id -un)}"/hyprland-plugins/hyprbars.so /usr/lib/hyprland/plugins/hyprbars.so; do
         [[ -f "$f" ]] && { PLAN_HAS_HYPRBARS=1; break; }
@@ -212,6 +215,14 @@ plan_choices() {
     plan_line choice syskb bool offered "$(plan_b "$SYSTEM_KEYBOARD")" "--system-keyboard|" \
         "$(hyprdesk_t "Même clavier pour le système (TTY, autre écran de connexion)" "Same keyboard system-wide (TTY, other login screens)")" ""
     # Composants facultatifs.
+    # HyprNote et HyprCalc (MLG-679, MLG-683) : cochés. Déjà là, ils sont
+    # gardés et mis à jour, sauf --no-note-calc.
+    v="$(plan_b "$NOTE_CALC")"
+    if [[ "$PLAN_HAS_APPS" == 1 && "$v" == 1 ]]; then state=kept detail="$(hyprdesk_t "déjà là" "already there")"
+    elif [[ "${FROM_SOURCE:-0}" == 1 ]]; then state=offered detail="$(hyprdesk_t "compilés avec hyprdesk" "built with hyprdesk")"
+    else state=offered detail="$(hyprdesk_t "paquet hyprdesk-apps" "hyprdesk-apps package")"; fi
+    plan_line choice note_calc bool "$state" "$v" "--note-calc|--no-note-calc" \
+        "$(hyprdesk_t "HyprNote et HyprCalc, le bloc-notes et la calculatrice" "HyprNote and HyprCalc, the notepad and the calculator")" "$detail"
     if [[ "$PLAN_HAS_LYRA" == 1 ]]; then state=kept v=1 detail="$(hyprdesk_t "déjà installée" "already installed")"
     else state=offered v="$(plan_b "$LYRA")" detail="$(hyprdesk_t "compilée depuis GitHub, 3 à 8 min" "built from GitHub, 3 to 8 min")"; fi
     plan_line choice lyra bool "$state" "$v" "--lyra|--no-lyra" \
@@ -319,6 +330,7 @@ build|🦀|Compilation|Build
 release|🏷|Release|Release
 font|🔤|Police Mindlog|Mindlog font
 binary|📥|Binaire|Binary
+apps|📝|HyprNote et HyprCalc|HyprNote and HyprCalc
 helper|🛡|Helper root des gestes d'administration|Root helper for administrator actions
 session|🖥|Session|Session
 config|🛠|Configuration|Configuration
@@ -343,6 +355,7 @@ plan_step_on() {
         release) [[ "${FROM_SOURCE:-0}" != 1 ]] ;;
         # Paquet : le helper et sa politique sont dans le paquet (MLG-507).
         helper) [[ "${FROM_SOURCE:-0}" == 1 ]] ;;
+        apps) [[ "${NOTE_CALC:-1}" == 1 ]] ;;
         session) [[ "$MODE" == full ]] ;;
         lyra) [[ "$LYRA" == 1 ]] ;;
         mymfa) [[ "$MYMFA" == 1 ]] ;;

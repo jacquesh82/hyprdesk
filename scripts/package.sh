@@ -58,6 +58,7 @@ if [ "$BUILD" = 1 ]; then
     hyprdesk_deps
     echo "== build release"
     cargo build --profile dist --locked
+    cargo build --profile dist --locked -p hyprdesk-note -p hyprdesk-calc
 fi
 BIN="${CARGO_TARGET_DIR:-target}/dist/hyprdesk"
 [ -x "$BIN" ] || { echo "$BIN absent : lancer sans --no-build" >&2; exit 1; }
@@ -106,13 +107,22 @@ sed -e 's#%h/\.local/bin/hyprdesk#/usr/bin/hyprdesk#' \
 grep -q '^ExecStart=/usr/bin/hyprdesk ' "$STAGE/usr/lib/systemd/user/hyprdesk.service" \
     || { echo "unit systemd : ExecStart non réécrit" >&2; exit 1; }
 
-sed -e "s#@VERSION@#$VERSION#" -e "s#@RELEASE@#$RELEASE#" -e "s#@ARCH@#$ARCH#" \
-    -e "s#@GLIBC@#$GLIBC#g" -e "s#@STAGE@#$STAGE#g" -e "s#@MAINTAINER@#$MAINTAINER#" \
-    packaging/nfpm.yaml.in > "$DIST/nfpm.yaml"
-if grep -q '@[A-Z]\+@' < <(grep -v '^\s*#' "$DIST/nfpm.yaml"); then
-    echo "marqueur non remplacé dans $DIST/nfpm.yaml" >&2
-    exit 1
-fi
+# HyprNote et HyprCalc (MLG-679, MLG-683) : leur paquet, hyprdesk-apps, au
+# choix à l'installation. Même version, même release que hyprdesk.
+for l in hyprnote:hyprdesk-note hyprcalc:hyprdesk-calc; do
+    bash "packaging/${l%%:*}/install.sh" --prefix "$STAGE/apps/usr" --binary "$(dirname "$BIN")/${l#*:}"
+    strip --strip-unneeded "$STAGE/apps/usr/bin/${l#*:}" 2>/dev/null || true
+done
+
+for c in nfpm nfpm-apps; do
+    sed -e "s#@VERSION@#$VERSION#" -e "s#@RELEASE@#$RELEASE#" -e "s#@ARCH@#$ARCH#" \
+        -e "s#@GLIBC@#$GLIBC#g" -e "s#@STAGE@#$STAGE#g" -e "s#@MAINTAINER@#$MAINTAINER#" \
+        "packaging/$c.yaml.in" > "$DIST/$c.yaml"
+    if grep -q '@[A-Z]\+@' < <(grep -v '^\s*#' "$DIST/$c.yaml"); then
+        echo "marqueur non remplacé dans $DIST/$c.yaml" >&2
+        exit 1
+    fi
+done
 
 nfpm_run() {
     if command -v nfpm >/dev/null 2>&1; then
@@ -128,6 +138,7 @@ nfpm_run() {
 echo "== hyprdesk $VERSION-$RELEASE ($ARCH, glibc >= $GLIBC)"
 for f in "${FORMATS[@]}"; do
     nfpm_run package --config "$DIST/nfpm.yaml" --packager "$f" --target "$DIST/"
+    nfpm_run package --config "$DIST/nfpm-apps.yaml" --packager "$f" --target "$DIST/"
 done
 rm -rf "$STAGE"
 ls -l "$DIST"/hyprdesk[-_]* 2>/dev/null || true

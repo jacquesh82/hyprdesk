@@ -6,7 +6,7 @@
 # est la version précompilée, pour qui ne veut pas construire.
 
 pkgname=hyprdesk
-pkgver=0.4.0
+pkgver=0.5.0
 pkgrel=1
 pkgdesc='Desktop for Hyprland: bar, launcher, lock, per-workspace wallpapers and widgets'
 arch=('x86_64')
@@ -122,7 +122,7 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 # de git archive du tag, égale à l'archive servie par GitHub, proposée en
 # pull request sur main. 'SKIP' en attendant. Cohérence avec .SRCINFO et
 # Cargo.toml : scripts/verifier-arch.sh (CI).
-sha256sums=('641e34ad23598eab513a7bb9e06de56a69f7300ac41b513499248f364d06c9d6')
+sha256sums=('5d6075619bd6b3db7e4309d26089b6aa38baf30722a1f3c34a18f9bb0d27eba5')
 
 prepare() {
   cd "$pkgname-$pkgver"
