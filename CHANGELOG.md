@@ -8,6 +8,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Gentoo and NixOS** — hyprdesk now has a recipe for each, which installs the
+  programs of the release. On Gentoo, with OpenRC or systemd,
+  `gui-apps/hyprdesk-bin` from `packaging/gentoo`, with Hyprland from
+  hyproverlay (MLG-696). On NixOS unstable, a flake in `packaging/nix` with
+  `programs.hyprdesk.enable` (MLG-697).
+
+### Fixed
+
+- **Packages refused on Fedora 43, Debian 13 and Ubuntu 24.04** — the release
+  packages asked for glibc 2.43; they are now built on Debian 13 and ask for
+  2.39. Hyprland 0.57 is still needed (MLG-691).
+
 ## [0.5.1] - 2026-12-17
 
 A maintenance release. The 0.5.0 packages did not start on Arch and Fedora

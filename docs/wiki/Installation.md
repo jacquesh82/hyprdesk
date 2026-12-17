@@ -58,6 +58,11 @@ To build the repository as it stands instead of the release, use
 HyprNote and HyprCalc come in a separate package, `hyprdesk-apps`, on the
 [release page](https://github.com/jacquesh82/hyprdesk/releases/tag/@TAG@).
 
+**Gentoo** (OpenRC or systemd) and **NixOS** unstable have their own recipes,
+which install the same release:
+[`packaging/gentoo`](https://github.com/jacquesh82/hyprdesk/tree/main/packaging/gentoo) and
+[`packaging/nix`](https://github.com/jacquesh82/hyprdesk/tree/main/packaging/nix).
+
 Each release also carries `SHA256SUMS`, its Sigstore signature
 (`SHA256SUMS.sigstore.json`) and a CycloneDX bill of materials
 (`hyprdesk.cdx.json`); the installer checks the signature before installing.

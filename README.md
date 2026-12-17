@@ -307,6 +307,11 @@ HyprNote and HyprCalc come in a separate package, `hyprdesk-apps`, on the
 [same release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.1);
 the installer adds it when you keep them checked.
 
+Two more recipes install the same release: **Gentoo**, with OpenRC or systemd
+([`packaging/gentoo`](packaging/gentoo)), and **NixOS** unstable
+([`packaging/nix`](packaging/nix)). The packages need Hyprland 0.57 and
+glibc 2.43 or newer: Arch, Artix, Debian sid, Fedora 44 and later.
+
 Each release also carries `SHA256SUMS`, its Sigstore signature, and a
 CycloneDX bill of materials (`hyprdesk.cdx.json`). On Arch,
 [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) builds the release tag

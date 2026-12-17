@@ -79,6 +79,8 @@ jobs:
           else
             bash scripts/verifier-arch.sh
           fi
+      - name: Recettes Gentoo et NixOS
+        run: bash scripts/maj-recettes.sh --verifier
 
   packages:
     # Sur un tag v* : les paquets alimentent la release (job release). Sur un
