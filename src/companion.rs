@@ -235,7 +235,6 @@ mod tests {
         let deps = include_str!("../scripts/deps.sh");
         let binaires = tableau_bash(deps, "HYPRDESK_BINARIES");
         let compagnons = tableau_bash(deps, "HYPRDESK_COMPANIONS");
-        let liens = tableau_bash(deps, "HYPRDESK_BIN_LINKS");
         let root = tableau_bash(deps, "HYPRDESK_ROOT_BINARIES");
         let mut workspace = binaires_du_workspace();
         // Binaires root seulement (MLG-507) : jamais posés pour
@@ -270,129 +269,145 @@ mod tests {
             hyprdesk_helper::policy::ACTIONS_DIR,
             hyprdesk_helper::policy::file_name(hyprdesk_helper::trust::PACKAGED)
         )));
-        // HyprNote et HyprCalc (MLG-679, MLG-683) : au choix à l'installation,
-        // dans leur paquet hyprdesk-apps, jamais dans celui de hyprdesk.
-        let apps = tableau_bash(deps, "HYPRDESK_APPS");
-        let liens_apps = tableau_bash(deps, "HYPRDESK_APP_LINKS");
-        assert_eq!(apps, ["hyprdesk-note", "hyprdesk-calc"]);
-        assert_eq!(
-            liens_apps,
-            ["hyprnote:hyprdesk-note", "hyprcalc:hyprdesk-calc"]
-        );
-        let nfpm_apps = include_str!("../packaging/nfpm-apps.yaml.in");
-        for l in &liens_apps {
-            let (lien, seul) = l.split_once(':').unwrap();
-            assert!(workspace.remove(seul), "{seul} absent du workspace");
-            for f in [
-                format!("packaging/{lien}/install.sh"),
-                format!("packaging/miroirs/{lien}.liste"),
-            ] {
-                let chemin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&f);
-                let texte = std::fs::read_to_string(&chemin).expect(&f);
-                assert!(texte.contains(seul), "{f} : {seul}");
+        // Applications autonomes (MLG-700) : au choix à l'installation, chacune
+        // son paquet, jamais dans celui de hyprdesk.
+        let nfpm = include_str!("../packaging/nfpm.yaml.in");
+        let pkgbuild = include_str!("../packaging/arch/PKGBUILD");
+        let (bureau, reste) = pkgbuild
+            .split_once("\npackage_hyprfiles() {")
+            .expect("PKGBUILD : applications après le bureau");
+        let reste = format!("\npackage_hyprfiles() {{{reste}");
+        let applis = applications();
+        assert_eq!(applis.len(), 6);
+        for (nom, seul) in &applis {
+            assert!(workspace.remove(*seul), "{seul} absent du workspace");
+            let lire = |f: String| {
+                std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(&f))
+                    .unwrap_or_else(|e| panic!("{f} : {e}"))
+            };
+            assert!(
+                lire(format!("packaging/{nom}/install.sh"))
+                    .contains(&format!(r#"ln -snf -- {seul} "$bin_dir/{nom}""#)),
+                "packaging/{nom}/install.sh : lien {nom}"
+            );
+            assert!(lire(format!("packaging/{nom}/uninstall.sh")).contains(seul));
+            for n in [nom, seul] {
+                assert!(
+                    !nfpm.contains(&format!("/usr/bin/{n}\n")),
+                    "paquet hyprdesk : {n} a son propre paquet"
+                );
             }
-            for n in [lien, seul] {
-                let dst = format!("    dst: /usr/bin/{n}\n");
-                assert!(nfpm_apps.contains(&dst), "nfpm-apps : {n}");
-                assert!(!include_str!("../packaging/nfpm.yaml.in").contains(&dst));
-            }
-            for (quoi, texte) in [
-                ("scripts/package.sh", include_str!("../scripts/package.sh")),
-                ("scripts/install.sh", include_str!("../scripts/install.sh")),
-            ] {
-                assert!(texte.contains(&format!("-p {seul}")), "{quoi} : {seul}");
-            }
+            assert!(
+                !bureau.contains(&format!("packaging/{nom}/install.sh")),
+                "PKGBUILD : {nom} dans le paquet hyprdesk"
+            );
+            let corps = reste
+                .split_once(&format!("\npackage_{nom}() {{"))
+                .unwrap_or_else(|| panic!("PKGBUILD : package_{nom} absent"))
+                .1;
+            let corps = &corps[..corps.find("\n}").unwrap()];
+            assert!(
+                corps.contains(&format!(
+                    "bash packaging/{nom}/install.sh --prefix \"$pkgdir/usr\" --binary target/release/{seul}"
+                )),
+                "PKGBUILD : package_{nom}"
+            );
+            // Proposée sur une page de l'assistant.
+            assert!(
+                crate::ui::install_wizard::PAGES
+                    .iter()
+                    .any(|p| p.ids.contains(nom)),
+                "assistant : {nom} sur aucune page"
+            );
         }
-        assert!(workspace.contains("hyprdesk-scout"), "{workspace:?}");
+        // Le même seuil partout : la première version de hyprdesk sans elles.
+        let seuil = include_str!("../scripts/package.sh")
+            .lines()
+            .find_map(|l| l.strip_prefix("SEPARATION="))
+            .expect("scripts/package.sh : SEPARATION");
+        assert!(
+            include_str!("../scripts/update.sh")
+                .contains(&format!("hyprdesk_version_ge \"$INSTALLED_V\" {seuil};")),
+            "scripts/update.sh : seuil {seuil}"
+        );
+        assert!(
+            include_str!("../packaging/arch/hyprdesk.install")
+                .contains(&format!("vercmp \"$2\" {seuil})")),
+            "packaging/arch/hyprdesk.install : seuil {seuil}"
+        );
+        for (quoi, texte, n) in [
+            ("packaging/arch", reste.as_str(), 4),
+            (
+                "packaging/hyprfiles",
+                include_str!("../packaging/hyprfiles/PKGBUILD"),
+                1,
+            ),
+            (
+                "packaging/hyprterm",
+                include_str!("../packaging/hyprterm/PKGBUILD"),
+                1,
+            ),
+        ] {
+            assert_eq!(
+                texte.matches(&format!("'hyprdesk<{seuil}'")).count(),
+                n,
+                "{quoi} : conflit avec hyprdesk<{seuil}"
+            );
+        }
+
         assert_eq!(
             binaires
                 .iter()
                 .cloned()
                 .collect::<std::collections::BTreeSet<_>>(),
             workspace,
-            "HYPRDESK_BINARIES (scripts/deps.sh) et les binaires du workspace"
+            "HYPRDESK_BINARIES (scripts/deps.sh), packaging/applications.tsv et les binaires du workspace"
         );
         assert_eq!(binaires.len(), workspace.len(), "binaire en double");
         // hyprdesk en dernier : il ne lance les autres que s'ils sont là.
         assert_eq!(binaires.last().map(String::as_str), Some("hyprdesk"));
-        // Les dédiés : tous sauf hyprdesk, HyprFiles, HyprTerm, HyprPerf et
-        // HyprStore (posés par leur script).
-        let attendus: Vec<String> = binaires
-            .iter()
-            .filter(|b| {
-                ![
-                    "hyprdesk",
-                    "hyprdesk-scout",
-                    "hyprdesk-term",
-                    PERFMON,
-                    "hyprdesk-store",
-                ]
-                .contains(&b.as_str())
-            })
-            .cloned()
-            .collect();
-        assert_eq!(compagnons, attendus, "HYPRDESK_COMPANIONS");
+        // Les dédiés : tous sauf hyprdesk.
+        assert_eq!(
+            compagnons,
+            binaires[..binaires.len() - 1],
+            "HYPRDESK_COMPANIONS"
+        );
         for c in [LOCK, GREETER, POLKIT, PORTAL, INDEX] {
             assert!(
                 compagnons.iter().any(|b| b == c),
                 "{c} absent des compagnons"
             );
         }
-        assert_eq!(
-            liens,
-            [
-                "hyprfiles:hyprdesk-scout",
-                "hyprterm:hyprdesk-term",
-                "hyprperf:hyprdesk-perfmon",
-                "hyprstore:hyprdesk-store"
-            ]
-        );
-        let hyprfiles = include_str!("../packaging/hyprfiles/install.sh");
-        assert!(hyprfiles.contains(r#"ln -snf -- hyprdesk-scout "$bin_dir/hyprfiles""#));
-        let hyprterm = include_str!("../packaging/hyprterm/install.sh");
-        assert!(hyprterm.contains(r#"ln -snf -- hyprdesk-term "$bin_dir/hyprterm""#));
-        let hyprperf = include_str!("../packaging/hyprperf/install.sh");
-        assert!(hyprperf.contains(r#"ln -snf -- hyprdesk-perfmon "$bin_dir/hyprperf""#));
-        let hyprstore = include_str!("../packaging/hyprstore/install.sh");
-        assert!(hyprstore.contains(r#"ln -snf -- hyprdesk-store "$bin_dir/hyprstore""#));
 
         // Les paquets posent les mêmes : PKGBUILD et scripts/package.sh par
-        // leur boucle des dédiés et le script de HyprFiles, nfpm par ses
-        // entrées dans /usr/bin.
+        // leur boucle des dédiés, nfpm par ses entrées dans /usr/bin.
         let boucle = format!("for b in {}; do", compagnons.join(" "));
         for (quoi, texte) in [
-            ("PKGBUILD", include_str!("../packaging/arch/PKGBUILD")),
+            ("PKGBUILD", bureau),
             ("scripts/package.sh", include_str!("../scripts/package.sh")),
         ] {
             assert!(texte.contains(&boucle), "{quoi} : « {boucle} » attendu");
-            assert!(
-                texte.contains("bash packaging/hyprfiles/install.sh --prefix"),
-                "{quoi} : HyprFiles"
-            );
-            assert!(
-                texte.contains("bash packaging/hyprterm/install.sh --prefix"),
-                "{quoi} : HyprTerm"
-            );
-            assert!(
-                texte.contains("bash packaging/hyprperf/install.sh --prefix"),
-                "{quoi} : HyprPerf"
-            );
-            assert!(
-                texte.contains("bash packaging/hyprstore/install.sh --prefix"),
-                "{quoi} : HyprStore"
-            );
         }
-        let nfpm = include_str!("../packaging/nfpm.yaml.in");
-        for b in binaires.iter().map(String::as_str).chain([
-            "hyprfiles",
-            "hyprterm",
-            "hyprperf",
-            "hyprstore",
-        ]) {
+        for b in &binaires {
             assert!(
                 nfpm.contains(&format!("    dst: /usr/bin/{b}\n")),
                 "nfpm : /usr/bin/{b} absent"
             );
         }
+    }
+
+    /// Les applications autonomes (`packaging/applications.tsv`) : nom du
+    /// paquet et de la commande, binaire.
+    fn applications() -> Vec<(&'static str, &'static str)> {
+        include_str!("../packaging/applications.tsv")
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+            .map(|l| {
+                let c: Vec<&str> = l.split('\t').collect();
+                assert_eq!(c.len(), 5, "ligne de 5 colonnes attendue : {l:?}");
+                assert!(c.iter().all(|x| !x.is_empty()), "colonne vide : {l:?}");
+                (c[0], c[1])
+            })
+            .collect()
     }
 }
