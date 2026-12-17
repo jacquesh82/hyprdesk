@@ -38,14 +38,19 @@ GTK, Qt, Electron and Flatpak apps find their dialogs and services in place.
 
 ## Current release: @VERSION@
 
-hyprdesk runs without systemd, on OpenRC with elogind. Two applications join
-it, HyprNote (a notepad for plain text and Markdown) and HyprCalc (a
+The packages start on Arch and Fedora again, full desktop mode installs on
+OpenRC, and the desktop recovers by itself after a failed wake-up from
+suspend.
+
+Since 0.5, hyprdesk runs without systemd, on OpenRC with elogind. Two
+applications joined it, HyprNote (a notepad for plain text and Markdown) and HyprCalc (a
 scientific calculator with graphs). In full desktop, windows can behave the
 Windows 11 or the macOS way, with matching title bars and snapping. HyprTerm
 gains profiles, plugins and images, HyprFiles behavior profiles and video
 thumbnails, and the Panorama a YouTube module.
 
 [What's new in @VERSION@](Release-Notes-@VERSION@) ·
+[What's new in 0.5.0](Release-Notes-0.5.0) ·
 [Download](https://github.com/jacquesh82/hyprdesk/releases/tag/@TAG@) ·
 [Full changelog](https://github.com/jacquesh82/hyprdesk/blob/@TAG@/CHANGELOG.md)
 

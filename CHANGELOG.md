@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-17
+
+A maintenance release. The 0.5.0 packages did not start on Arch and Fedora
+unless an old library was there; these do. Full desktop mode now installs on
+OpenRC, the login screen also works where greetd uses another account than
+Arch does, and the desktop recovers by itself when the NVIDIA driver does not
+come back from suspend.
+
 ### Added
 
 - **Full desktop mode on OpenRC** — `install.sh`, `uninstall.sh` (with

@@ -45,7 +45,7 @@ Hyprland checks every write, and any change can be rolled back.
 **New in 0.5:** hyprdesk runs [without systemd](#with-or-without-systemd), on
 OpenRC; two applications join it, [HyprNote and HyprCalc](#its-own-applications);
 and windows can behave [the Windows 11 or the macOS way](#windows-your-way).
-[Release notes](https://github.com/jacquesh82/hyprdesk/wiki/Release-Notes-0.5.0)
+[Release notes](https://github.com/jacquesh82/hyprdesk/wiki/Release-Notes-0.5.1)
 
 ## Highlights
 
@@ -297,14 +297,14 @@ keyboard, theme, bar, and default apps.
 
 ### Packages
 
-| Distribution              | 0.5.0 release package                                                                                                                       |
+| Distribution              | 0.5.1 release package                                                                                                                       |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Debian, Ubuntu (amd64)    | [hyprdesk_0.5.0-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.0/hyprdesk_0.5.0-1_amd64.deb)                   |
-| Fedora, openSUSE (x86_64) | [hyprdesk-0.5.0-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.0/hyprdesk-0.5.0-1.x86_64.rpm)                 |
-| Arch Linux (x86_64)       | [hyprdesk-0.5.0-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.0/hyprdesk-0.5.0-1-x86_64.pkg.tar.zst) |
+| Debian, Ubuntu (amd64)    | [hyprdesk_0.5.1-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.1/hyprdesk_0.5.1-1_amd64.deb)                   |
+| Fedora, openSUSE (x86_64) | [hyprdesk-0.5.1-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.1/hyprdesk-0.5.1-1.x86_64.rpm)                 |
+| Arch Linux (x86_64)       | [hyprdesk-0.5.1-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.1/hyprdesk-0.5.1-1-x86_64.pkg.tar.zst) |
 
 HyprNote and HyprCalc come in a separate package, `hyprdesk-apps`, on the
-[same release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.0);
+[same release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.1);
 the installer adds it when you keep them checked.
 
 Each release also carries `SHA256SUMS`, its Sigstore signature, and a
@@ -317,7 +317,7 @@ build of the repository in `~/.local/bin`: `hyprdesk` (the daemon and its
 commands), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals),
 `hyprdesk-index` (the file index behind `:f`, MLG-465), and `hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link. The
-0.5.0 package has them all, along with the HyprTerm terminal
+0.5.1 package has them all, along with the HyprTerm terminal
 (`hyprdesk-term`, `hyprterm` link) and the HyprPerf system monitor
 (`hyprdesk-perfmon`, `hyprperf` link). `install.sh`,
 `update.sh`, and `uninstall.sh` handle them all the same way, and the
