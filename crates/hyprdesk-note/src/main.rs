@@ -1,12 +1,15 @@
 //! HyprNote (`hyprdesk-note`) : bloc-notes de hyprdesk, texte brut et
-//! Markdown. Une fenêtre par session ; une seconde ouverture lui passe le
-//! fichier demandé.
+//! Markdown. Autant de fenêtres que voulu, une par processus ; ouvrir un
+//! fichier déjà ouvert donne le focus à sa fenêtre (instance.rs).
 
 mod app;
 mod coloration;
 mod config;
+mod explorateur;
+mod fouille;
 mod instance;
 mod langue;
+mod plugins;
 mod ui;
 
 use std::path::PathBuf;
@@ -16,10 +19,14 @@ use app::Demande;
 const AIDE: &str = "\
 hyprdesk-note (HyprNote) — bloc-notes, texte brut et Markdown
 
-Usage : hyprnote [<fichier>] [--new] [--folder <dossier>]
+Usage : hyprnote [<fichier>] [--new] [--new-window] [--folder <dossier>]
 
-  <fichier>   ouvre ce fichier (créé à l'enregistrement s'il n'existe pas)
-  --new       commence une nouvelle note
+  <fichier>     ouvre ce fichier (créé à l'enregistrement s'il n'existe pas) ;
+                déjà ouvert : sa fenêtre passe devant, sur son onglet ; une
+                fenêtre HyprNote sur ce bureau : un onglet chez elle
+  --new         commence une nouvelle note
+  --new-window  une fenêtre de plus, même sur un fichier déjà ouvert
+                (sans fichier, une seconde fenêtre commence une nouvelle note)
   --folder    dossier des notes pour cette fenêtre
               (sinon « dossier » de ~/.config/hyprnote/config.json,
               sinon <Documents>/Notes)
@@ -29,6 +36,7 @@ Usage : hyprnote [<fichier>] [--new] [--folder <dossier>]
 struct Ligne {
     demande: Demande,
     dossier: Option<PathBuf>,
+    fenetre: bool,
 }
 
 fn lire(args: &[String]) -> Result<Option<Ligne>, String> {
@@ -50,6 +58,7 @@ fn lire(args: &[String]) -> Result<Option<Ligne>, String> {
                 std::process::exit(0);
             }
             "-n" | "--new" | "--nouvelle" => l.demande.nouvelle = true,
+            "-w" | "--new-window" | "--fenetre" => l.fenetre = true,
             "--folder" | "--dossier" => {
                 let v = it.next().ok_or("--folder : dossier manquant")?;
                 l.dossier = Some(absolu(v)?);
@@ -80,11 +89,16 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
-    // Un dossier à part demande sa propre fenêtre.
-    if l.dossier.is_none() && matches!(instance::prendre(&l.demande), instance::Role::Transmis) {
-        return std::process::ExitCode::SUCCESS;
+    let (mut demande, dossier) = (l.demande, l.dossier);
+    match instance::prendre(&demande, l.fenetre) {
+        instance::Role::Transmis => return std::process::ExitCode::SUCCESS,
+        // Une fenêtre de plus, sans fichier : une page blanche plutôt que la
+        // dernière note, sans doute déjà ouverte à côté.
+        instance::Role::Fenetre { autres: true } if demande.fichier.is_none() => {
+            demande.nouvelle = true;
+        }
+        instance::Role::Fenetre { .. } => {}
     }
-    let (demande, dossier) = (l.demande, l.dossier);
     let resultat = iced::application(
         move || app::App::ouvrir(demande.clone(), dossier.clone()),
         app::App::update,
@@ -107,6 +121,7 @@ fn main() -> std::process::ExitCode {
     .font(include_bytes!("../../../assets/fonts/mindlog/Mindlog-SemiBold.ttf").as_slice())
     .default_font(iced::Font::with_name("Mindlog"))
     .run();
+    instance::quitter();
     if let Err(e) = resultat {
         eprintln!("hyprdesk-note : {e}");
         return std::process::ExitCode::FAILURE;
@@ -134,5 +149,6 @@ mod tests {
         assert!(l(&["--nope"]).is_err());
         assert!(l(&["--folder"]).is_err());
         assert!(l(&["-h"]).unwrap().is_none());
+        assert!(l(&["--new-window"]).unwrap().unwrap().fenetre);
     }
 }

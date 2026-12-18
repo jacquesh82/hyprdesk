@@ -10,6 +10,72 @@ and this project adheres to
 
 ### Added
 
+- **HyprTerm: the keyboard follows the mouse between panes** — in a tab
+  split into panes, the pane the pointer enters takes the keyboard (accent
+  border) without a click, like kitty's `focus_follows_mouse`. Nothing moves
+  while a button is held (selection, divider, dragged pane or tab), nor
+  with a menu, a confirmation, the picker or the find bar being typed in.
+  On by default; Preferences → Behaviour, or
+  `hyprterm config set focus_follows_mouse false` (MLG-727).
+- **HyprNote opens files of any size** — a file over 4 MiB, even larger
+  than memory, opens read-only instead of being refused. Only the lines on
+  screen are read, and an index is built in the background. Search runs over
+  the whole file, you can go to a line, and lines can be selected and copied
+  (up to 64 MiB). A single minified JSON line of gigabytes is shown in
+  colored pieces. The reader tells you when the file changes on disk and
+  reloads it where you were. Editing such files comes later (MLG-711).
+- **The Panorama's Notes tile opens HyprNote** — with no command set, the
+  tile starts a new note in HyprNote (a tab if HyprNote is already on that
+  workspace), with HyprNote's icon. A command you set still wins; clear it
+  to go back to HyprNote (MLG-726).
+- **HyprNote file explorer** — a built-in plugin, written with HyprFiles'
+  components: the notes pane gains a “Files” tab (`Ctrl + Shift + E`) with
+  a folder tree, the same file icons as HyprFiles and the desktop, and the
+  current file shown. Its root follows the current file, or stays where you
+  put it (↑, “Use as root”). A click opens a file in a tab; right-click to
+  create, rename (open tabs follow), move to the trash, copy the path or
+  show it in HyprFiles. Drag a file from the tree to another application,
+  and drop files on HyprNote to open them — dropping from HyprFiles did
+  nothing before. It can be turned off in the Plugins tab (MLG-720 to 722).
+  HyprFiles' icon lookup (design, then icon theme) now lives in
+  `hyprdesk-files`, shared by both (MLG-719).
+- **Explorer navigation in HyprNote** — back, forward, parent folder, home
+  folder and reload buttons head the Files tab, with tooltips, and greyed
+  out when they would do nothing; `Alt + ←/→/↑`, `Alt + Home` and `F5` do
+  the same when the pane has the focus (MLG-723).
+- **HyprFiles' search in HyprNote** — a third “Search” tab
+  (`Ctrl + Shift + H`) searches under the explorer's root with the same
+  query language as HyprFiles: words in names, `ext:`, `type:`, `path:`,
+  `content:`, `size:`, `modified:`, `OR`, `NOT`, quotes, secrets and
+  caches never searched. Results come as they are found; `content:` lists
+  the matching lines, and a click opens the file in a tab at that line, the
+  word selected. A folder found becomes the explorer's root. The query
+  language moved from HyprFiles to `hyprdesk-files`, shared by both
+  (MLG-724).
+
+- **Syntax colors in HyprNote** — JSON, YAML, XML, INI and TOML files (and
+  systemd units, `.desktop` files, `Cargo.lock`…) are colored as you type:
+  keys, strings, numbers, booleans, comments, tags and attributes, sections.
+  They open in a monospace font, and the `.md` / `.txt` button gives way to the
+  name of the format: a `config.yml` is never renamed `config.md` (MLG-707).
+- **Line numbers in HyprNote** — the “Line numbers” button shows them in a
+  margin, facing the first row of each line when it wraps; the cursor's line
+  stands out. The choice is kept (MLG-708, MLG-709).
+- **Wrap or not in HyprNote** — the “Wrap lines” button: off, long lines
+  scroll sideways (touchpad, Shift + wheel) and the view follows the cursor
+  (MLG-710).
+- **Ask LYRA in HyprNote** — the “LYRA” button opens a panel to talk with LYRA
+  about the open document, or its selection: summarize, explain, proofread,
+  translate, continue, or any question. A change LYRA makes comes back as a
+  suggestion, shown line by line, that you apply (one `Ctrl + Z` undoes it) or
+  discard; nothing is written behind your back. The question goes to the AI
+  service chosen for “HyprNote” in Settings → AI → Other AI services (LYRA by
+  default), or straight to LYRA without hyprdesk (MLG-715, MLG-716).
+- **Lua plugins in HyprNote** — like HyprTerm's: files in
+  `~/.config/hyprnote/plugins` on the `hn.*` API (read the document, describe a
+  panel, suggest changes, ask the AI), each with the permissions it shows; a
+  user plugin waits until it is turned on in the “Plugins” tab. “Ask LYRA” is
+  itself a plugin, written on that API (MLG-713, MLG-714).
 - **Zoom in HyprFiles** — `Ctrl` + wheel, `Ctrl` + `+` / `-` / `0`, or the
   slider at the end of the status bar change the size of the icons in the grid
   (32 to 192 px), and of the rows in the list and the columns; the selected
@@ -21,9 +87,30 @@ and this project adheres to
   assistant (a new “Applications” page) and their own option
   (`--hyprterm` / `--no-hyprterm`…); `--no-apps` installs the desktop alone
   (MLG-700).
+- **Resizable columns in HyprPerf** — in the Processes tab, drag the line
+  before a column to change its width (the name takes what is left);
+  double-click it to restore the default. The widths are kept in
+  `~/.config/hyprperf/colonnes.json`. A long name is now cut at the edge of its
+  column instead of running over the next ones (MLG-705).
 
 ### Changed
 
+- **HyprNote tabs and windows** — a file opened while a HyprNote window is
+  on the current workspace becomes a tab in that window; on another
+  workspace it opens a new window. A file already open brings its window and
+  tab forward instead of opening twice. Tabs: `Ctrl + T`, `Ctrl + W`,
+  `Ctrl + Tab` / `Ctrl + Shift + Tab` (or `Ctrl + Page Down / Up`), the
+  “Tab” button of the notes list; each tab keeps its text, undo history and
+  search, and quitting asks about every tab with unsaved text (MLG-718). One
+  more window: `Ctrl + Shift + N`, the “Window” button, the launcher's
+  “New Window” action or `hyprnote --new-window` (MLG-717).
+- **HyprNote opens text files by default** — text (`.txt`, `.ini`), Markdown,
+  YAML, JSON, XML, TOML, CSV, TSV and log files open in HyprNote, which now
+  declares them all. The installer makes it their default editor only where
+  none was chosen: an editor set in a `mimeapps.list` (yours or the
+  administrator's) stays, and is named in the summary. Before, the
+  application that opened text and Markdown files stayed in every case.
+  Uninstalling hyprdesk removes these defaults (MLG-706).
 - **One package per application** — the `hyprdesk` package (deb, rpm, Arch) now
   holds the desktop alone. The applications come as `hyprfiles`, `hyprterm`,
   `hyprperf`, `hyprstore`, `hyprnote` and `hyprcalc`, which also install without
@@ -39,6 +126,19 @@ and this project adheres to
   than Fedora package names, and install there too (MLG-700).
 
 ### Fixed
+
+- **Lock screen frozen after suspend** — when the NVIDIA driver lost work on
+  waking, the lock screen could freeze and leave no way back into the session.
+  It is now replaced within about ten seconds by one drawn without the graphics
+  card; the session stays locked throughout (MLG-698).
+
+- **JSON in HyprNote shown without colors** — three causes. A backup copy
+  such as `credentials.json.avant-cle` opened as plain text: an unknown
+  suffix now lets the extension before it speak (`.bak`, `~`, `.j2`…). Keys
+  took the theme's accent, which a warm theme makes almost the color of the
+  text: syntax colors now come from the theme's terminal colors, as in
+  HyprTerm (blue keys, green strings, magenta numbers). And a theme change
+  left the open note in the old colors (MLG-725).
 
 - **Panorama pages without overlapping panes** — a page saved with one pane on
   top of another (the clock over a full-screen weather pane) is separated when

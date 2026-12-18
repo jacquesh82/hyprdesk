@@ -230,6 +230,23 @@ mod tests {
         bins
     }
 
+    /// HyprNote, éditeur par défaut des fichiers texte (MLG-706) : les types
+    /// que l'installation lui donne sont ceux que déclare son .desktop.
+    #[test]
+    fn types_de_hyprnote_déclarés_par_son_desktop() {
+        let types = tableau_bash(include_str!("../scripts/deps.sh"), "HYPRNOTE_TYPES");
+        let desktop = include_str!("../packaging/hyprnote/io.github.jacquesh82.HyprNote.desktop");
+        let declares: Vec<&str> = desktop
+            .lines()
+            .find_map(|l| l.strip_prefix("MimeType="))
+            .expect("MimeType du .desktop de HyprNote")
+            .split(';')
+            .filter(|t| !t.is_empty())
+            .collect();
+        assert_eq!(types, declares);
+        assert!(types.iter().any(|t| t == "text/plain"));
+    }
+
     #[test]
     fn tous_les_binaires_du_workspace_sont_posés() {
         let deps = include_str!("../scripts/deps.sh");

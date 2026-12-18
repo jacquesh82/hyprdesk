@@ -68,6 +68,7 @@ members = [
     "crates/hyprdesk-store",
     "crates/hyprdesk-calc",
     "crates/hyprdesk-note",
+    "crates/hyprnote-plugin",
 ]
 default-members = [
     ".",

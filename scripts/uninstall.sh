@@ -537,6 +537,12 @@ for a in "${HYPRDESK_APPS[@]}"; do
     do_ "$(t "$a retiré" "$a removed")" bash "packaging/$a/uninstall.sh" --bin-dir "$BIN_DIR" || true
 done
 rm_path "$DATA/fonts/hyprdesk" "$CFG/hyprpanel/context.d/hyprdesk.md" "$CFG/hyprdesk-mimeapps.list"
+# HyprNote, éditeur par défaut des fichiers texte (MLG-706) : ses lignes
+# partent avec lui, les autres choix restent.
+if grep -qF "=$HYPRNOTE_DESKTOP" "$CFG/mimeapps.list" 2>/dev/null; then
+    do_ "$(t "HyprNote n'est plus l'éditeur par défaut des fichiers texte" "HyprNote is no longer the default text editor")" \
+        hyprdesk_hyprnote_defaults_remove "$CFG/mimeapps.list" || true
+fi
 # Copies root de la compilation (/usr/local/bin : écran de connexion,
 # gestes root), rendues inutiles une fois l'écran de connexion rétabli.
 rm_system /usr/local/bin/hyprdesk "$(t "copie root de hyprdesk" "root copy of hyprdesk")"

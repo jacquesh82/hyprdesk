@@ -249,6 +249,12 @@ pub const CONSUMERS: &[Consumer] = &[
         label: "Groupes HyprPerf",
         summary: "Groupes de ressources (cgroups) proposés d'après la machine et son usage",
     },
+    // HyprNote (crates/hyprnote-plugin, hn.ai) par `hyprdesk ai-ask note`.
+    Consumer {
+        id: "note",
+        label: "HyprNote",
+        summary: "Questions sur le document ouvert : résumé, relecture, traduction (plugin Demander à LYRA)",
+    },
 ];
 
 /// D'où vient la clé du fournisseur.

@@ -7,11 +7,17 @@
 //! - [`depot`] : liste, lecture, écriture atomique, conflits, corbeille ;
 //! - [`recherche`] : sans casse ni accents, dans une note ou dans toutes ;
 //! - [`annuler`] : historique d'annulation ;
-//! - [`texte`] : mise en forme Markdown et compteurs.
+//! - [`texte`] : mise en forme Markdown et compteurs ;
+//! - [`syntaxe`] : coloration des formats de données (JSON, YAML, XML, INI,
+//!   TOML) ;
+//! - [`gros`] : gros fichiers en lecture, par morceaux (MLG-711).
 
 pub mod annuler;
 pub mod depot;
+pub mod ecart;
+pub mod gros;
 pub mod recherche;
+pub mod syntaxe;
 pub mod texte;
 
 pub const APP_ID: &str = "io.github.jacquesh82.HyprNote";

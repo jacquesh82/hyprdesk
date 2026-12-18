@@ -7,9 +7,16 @@ license = "GPL-3.0-or-later"
 description = "Règles communes aux objets fichiers de HyprFiles et du bureau hyprdesk : sélection, déplacer ou copier, presse-papiers de fichiers (design-plans/objets-fichiers)"
 publish = false
 
+[features]
+# Recherche d'une icône dans le design (SmartUI) puis le thème d'icônes, la
+# même pour HyprFiles et HyprNote (MLG-719).
+theme = ["dep:freedesktop-icons", "dep:hyprdesk-theme-client"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+freedesktop-icons = { version = "0.4", optional = true }
+hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

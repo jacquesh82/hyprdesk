@@ -61,6 +61,9 @@ fn font(name: &str) -> iced::Font {
 
 /// Maj est enfoncée (Maj+clic dans le sélecteur). Tenu à part des messages : chaque message redessine les fenêtres.
 static SHIFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Un bouton de la souris est enfoncé : sélection, séparation ou panneau
+/// tirés ; le clavier ne suit pas la souris pendant un glisser.
+static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn shift() -> bool {
     SHIFT.load(std::sync::atomic::Ordering::Relaxed)
@@ -123,6 +126,8 @@ pub enum Message {
     WindowClosed(window::Id),
     Do(window::Id, Action),
     PaneClicked(window::Id, Pane),
+    /// Le pointeur entre dans un panneau (MLG-727).
+    PaneHovered(window::Id, Pane),
     PaneResized(window::Id, pane_grid::ResizeEvent),
     CloseTabAt(window::Id, usize),
     /// Bouton pressé sur un onglet : choisi, et peut-être glissé.
@@ -419,6 +424,25 @@ impl Win {
 
     fn tab_mut(&mut self) -> Option<&mut Tab> {
         self.tabs.get_mut(self.active)
+    }
+
+    /// Le pointeur entre dans `pane` : il prend le clavier si l'onglet en a
+    /// plusieurs à l'écran et que rien d'autre ne le tient (menu,
+    /// confirmation, sélecteur, recherche en cours de saisie, onglet tiré).
+    /// Rend le terminal qui vient de prendre le clavier.
+    fn follow_pointer(&mut self, pane: Pane) -> Option<TermId> {
+        let busy = self.menu.is_some()
+            || self.confirm.is_some()
+            || self.picker.is_some()
+            || self.drag.is_some()
+            || self.find.as_ref().is_some_and(|f| f.typing);
+        let t = self.tabs.get_mut(self.active).filter(|_| !busy)?;
+        if t.focus == pane || t.panes.len() < 2 || t.panes.maximized().is_some() {
+            return None;
+        }
+        let term = *t.panes.get(pane)?;
+        t.focus = pane;
+        Some(term)
     }
 
     /// Taille de la zone des panneaux.
@@ -1619,6 +1643,16 @@ impl App {
                     }
                 }
             }
+            Message::PaneHovered(w, p) => {
+                if self.config.focus_follows_mouse
+                    && !HELD.load(std::sync::atomic::Ordering::Relaxed)
+                    && let Some(win) = self.windows.get_mut(&w)
+                    && let Some(term) = win.follow_pointer(p)
+                    && self.popup.as_ref().is_some_and(|q| q.term != term)
+                {
+                    self.popup = None;
+                }
+            }
             Message::PaneResized(w, e) => {
                 if let Some(t) = self.windows.get_mut(&w).and_then(Win::tab_mut) {
                     t.panes.resize(e.split, e.ratio);
@@ -2468,8 +2502,13 @@ fn events(e: iced::Event, status: event::Status, id: window::Id) -> Option<Messa
         Event::Window(window::Event::Opened { size, .. } | window::Event::Resized(size)) => {
             Some(Message::WindowSize(id, size))
         }
-        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-            Some(Message::Release(id))
+        Event::Mouse(mouse::Event::ButtonPressed(_)) => {
+            HELD.store(true, std::sync::atomic::Ordering::Relaxed);
+            None
+        }
+        Event::Mouse(mouse::Event::ButtonReleased(b)) => {
+            HELD.store(false, std::sync::atomic::Ordering::Relaxed);
+            (b == mouse::Button::Left).then_some(Message::Release(id))
         }
         Event::Keyboard(keyboard::Event::KeyPressed {
             key: keyboard::Key::Named(n),
@@ -2702,6 +2741,29 @@ mod join_tests {
             w.tabs.push(Tab::new(*id));
         }
         w
+    }
+
+    /// Le clavier suit la souris d'un panneau à l'autre, sauf quand un
+    /// menu, la recherche en saisie ou l'agrandissement le retiennent
+    /// (MLG-727).
+    #[test]
+    fn le_clavier_suit_la_souris() {
+        let mut w = win(&[1]);
+        let t = w.tab_mut().unwrap();
+        let first = t.focus;
+        let (second, _) = t.panes.split(Axis::Vertical, first, 2).unwrap();
+        assert_eq!(w.follow_pointer(second), Some(2));
+        assert_eq!(w.tab().unwrap().focused_term(), Some(2));
+        // Déjà le sien : rien à faire.
+        assert_eq!(w.follow_pointer(second), None);
+        w.menu = Some(Menu::App { at: Point::ORIGIN });
+        assert_eq!(w.follow_pointer(first), None);
+        w.menu = None;
+        w.tab_mut().unwrap().panes.maximize(second);
+        assert_eq!(w.follow_pointer(first), None);
+        w.tab_mut().unwrap().panes.restore();
+        assert_eq!(w.follow_pointer(first), Some(1));
+        assert_eq!(w.tab().unwrap().focused_term(), Some(1));
     }
 
     /// Partager un onglet avec le courant : côte à côte s'il y a la place,
