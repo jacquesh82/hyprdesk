@@ -4200,7 +4200,7 @@
 "Un préréglage remplace la composition et le style ; votre image et vos raccourcis sont conservés." = "A preset replaces the composition and style; your image and shortcuts are kept."
 "Les capteurs absents affichent —. Les courbes enregistrent les relevés réels pendant l'affichage." = "Unavailable sensors show —. Graphs record real samples while displayed."
 "Choisissez une zone puis réglez son widget, sa position et sa taille. En portrait, la composition pivote et les widgets restent droits." = "Choose a pane, then set its widget, position and size. In portrait, the composition rotates and widgets stay upright."
-"Les zones peuvent se superposer volontairement. La zone placée en dernier apparaît au-dessus." = "Panes may overlap intentionally. The last pane appears on top."
+"Les zones ne se recouvrent pas : une zone s'arrête au bord de ses voisines. Pour la passer de l'autre côté, déplacez-la d'abord sur l'autre axe ou réduisez la voisine." = "Panes never overlap: a pane stops at the edge of its neighbours. To take it past one, first move it along the other axis or shrink the neighbour."
 "Chaque touche lance la commande que vous choisissez, uniquement à l'appui." = "Each button runs your chosen command only when pressed."
 
 "<nom> | vide — police du bandeau (vide : thème)" = "<name> | empty — strip screen font (empty: theme)"
