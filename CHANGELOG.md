@@ -8,6 +8,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-18
+
+Every application now has a package of its own: the `hyprdesk` package holds
+the desktop alone, and HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote and
+HyprCalc install with it or without it. HyprNote grows from a notepad into a
+text editor: tabs and windows, a file explorer and search, syntax colors,
+files of any size, column selection, LYRA and Lua plugins. HyprFiles gets a
+Get Info window in tabs and zoom; HyprTerm passes the keyboard to the pane
+under the mouse. Gentoo and NixOS get recipes, and the packages install on
+Debian 13, Ubuntu 24.04 and Fedora 43 again.
+
 ### Added
 
 - **Gentoo and NixOS** — hyprdesk now has a recipe for each, which installs the
