@@ -23,6 +23,7 @@ pub mod layer;
 pub mod mesh;
 pub mod shell;
 pub mod text;
+pub mod watch;
 
 #[cfg(feature = "geometry")]
 pub mod geometry;

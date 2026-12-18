@@ -109,6 +109,11 @@ and this project adheres to
 
 ### Fixed
 
+- **Lock screen frozen after suspend** — when the NVIDIA driver lost work on
+  waking, the lock screen could freeze and leave no way back into the session.
+  It is now replaced within about ten seconds by one drawn without the graphics
+  card; the session stays locked throughout (MLG-698).
+
 - **JSON in HyprNote shown without colors** — three causes. A backup copy
   such as `credentials.json.avant-cle` opened as plain text: an unknown
   suffix now lets the extension before it speak (`.bak`, `~`, `.j2`…). Keys
