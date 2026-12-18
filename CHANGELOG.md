@@ -24,6 +24,13 @@ and this project adheres to
 
 ### Changed
 
+- **HyprNote opens text files by default** — text (`.txt`, `.ini`), Markdown,
+  YAML, JSON, XML, TOML, CSV, TSV and log files open in HyprNote, which now
+  declares them all. The installer makes it their default editor only where
+  none was chosen: an editor set in a `mimeapps.list` (yours or the
+  administrator's) stays, and is named in the summary. Before, the
+  application that opened text and Markdown files stayed in every case.
+  Uninstalling hyprdesk removes these defaults (MLG-706).
 - **One package per application** — the `hyprdesk` package (deb, rpm, Arch) now
   holds the desktop alone. The applications come as `hyprfiles`, `hyprterm`,
   `hyprperf`, `hyprstore`, `hyprnote` and `hyprcalc`, which also install without

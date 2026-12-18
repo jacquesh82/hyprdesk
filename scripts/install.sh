@@ -531,7 +531,8 @@ hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
 # (packaging/applications.tsv, MLG-700) : au choix, cochées par défaut ;
 # compilées avec le dépôt, ou chacune par son paquet de la release, vérifié
 # comme celui de hyprdesk. Jamais bloquant : sans elles, hyprdesk est complet.
-# L'application qui ouvrait les fichiers texte et Markdown le reste.
+# HyprNote devient l'éditeur des fichiers texte (texte, Markdown, YAML, JSON,
+# XML…) là où aucun n'est choisi ; un éditeur choisi reste (MLG-706).
 mapfile -t APPS < <(plan_apps)
 APPS_DONE=()
 if ((${#APPS[@]} > 0)); then
@@ -539,7 +540,6 @@ if ((${#APPS[@]} > 0)); then
         "celles que vous avez choisies, chacune indépendante du bureau." \
         "the ones you chose, each independent from the desktop."
     HD_HINT="$(t "relancez l'installation : seules celles qui manquent sont en cause" "run the install again: only the missing ones are concerned")"
-    TEXT_DEFAULTS="$(hyprdesk_text_defaults)"
     if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
         APPS_DIR="$BIN_DIR"
         for a in "${APPS[@]}"; do
@@ -587,10 +587,20 @@ if ((${#APPS[@]} > 0)); then
         if [[ "$APPS_DIR" == "$BIN_DIR" ]] && command -v update-desktop-database >/dev/null 2>&1; then
             update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" >>"$HD_LOG" 2>&1 || true
         fi
-        while IFS= read -r b; do
-            hd_note "$(t "application par défaut gardée pour" "default application kept for") $b"
-        done < <(hyprdesk_text_defaults_keep "$TEXT_DEFAULTS")
         hd_ok "${APPS_DONE[*]} → ${APPS_DIR/#$HOME/\~}"
+        if [[ " ${APPS_DONE[*]} " == *" hyprnote "* ]]; then
+            POSES=()
+            while IFS=$'\t' read -r quoi m app; do
+                if [[ "$quoi" == pose ]]; then
+                    POSES+=("$m")
+                elif [[ "$app" != "$HYPRNOTE_DESKTOP" ]]; then
+                    hd_note "$(t "éditeur choisi gardé pour $m :" "chosen editor kept for $m:") ${app%.desktop}"
+                fi
+            done < <(hyprdesk_hyprnote_defaults)
+            if ((${#POSES[@]} > 0)); then
+                hd_ok "$(t "HyprNote ouvre par défaut :" "HyprNote opens by default:") ${POSES[*]}"
+            fi
+        fi
     fi
 fi
 # Voulues et absentes : dites ici, reprises à la fin (« Facultatif »).
