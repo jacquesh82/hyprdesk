@@ -16,7 +16,14 @@ and this project adheres to
   the whole file, you can go to a line, and lines can be selected and copied
   (up to 64 MiB). A single minified JSON line of gigabytes is shown in
   colored pieces. The reader tells you when the file changes on disk and
-  reloads it where you were. Editing such files comes later (MLG-711).
+  reloads it where you were (MLG-711).
+- **HyprNote edits files of any size** — in a file over 4 MiB, Edit puts the
+  selected lines (or the lines on screen) into the editor; Done (Esc) gives
+  them back to the file, marked by an accent bar until saved. Changes stay in
+  memory over the file on disk, with Undo and Redo (Ctrl+Z, Ctrl+Shift+Z).
+  Ctrl+S writes a new copy next to the file, showing its progress, after
+  checking there is room for it, then swaps it in: a 2.5 GB log saves in
+  seconds. Leaving with changes still asks first (MLG-712).
 - **The Panorama's Notes tile opens HyprNote** — with no command set, the
   tile starts a new note in HyprNote (a tab if HyprNote is already on that
   workspace), with HyprNote's icon. A command you set still wins; clear it

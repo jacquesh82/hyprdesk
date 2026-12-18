@@ -223,11 +223,55 @@ const EN: &[(&str, &str)] = &[
     ("Montrer les fichiers", "Show files"),
     ("Recherche", "Search"),
     // Gros fichiers en lecture (MLG-711).
+    // Gros fichiers modifiés (MLG-712).
+    ("Modifier", "Edit"),
+    ("Refaire", "Redo"),
     (
-        "Lecture seule, sans rien charger en mémoire",
-        "Read-only, nothing loaded into memory",
+        "Ligne {} du fichier, dans l'éditeur",
+        "Line {} of the file, in the editor",
     ),
-    ("Lecture seule", "Read-only"),
+    (
+        "Lignes {} à {} du fichier, dans l'éditeur",
+        "Lines {} to {} of the file, in the editor",
+    ),
+    ("Abandonner", "Discard"),
+    ("Terminer", "Done"),
+    ("Enregistrement… {} %", "Saving… {}%"),
+    (
+        "Terminer (Échap) rend le passage au fichier ; Ctrl+S l'enregistre",
+        "Done (Esc) puts the passage back into the file; Ctrl+S saves it",
+    ),
+    (
+        "{} modification(s) en attente : Ctrl+S pour enregistrer",
+        "{} pending change(s): Ctrl+S to save",
+    ),
+    (
+        "Gros fichier : seul l'écran est en mémoire",
+        "Large file: only what is on screen is in memory",
+    ),
+    (
+        "Ce fichier a changé sur le disque : le relire perd vos modifications en attente.",
+        "This file changed on disk: reloading it drops your pending changes.",
+    ),
+    (
+        "Ce passage ne peut pas être rendu au fichier",
+        "This passage cannot be put back into the file",
+    ),
+    ("Enregistré", "Saved"),
+    ("Pas enregistré : {}", "Not saved: {}"),
+    ("Enregistrement en cours : un instant", "Saving: one moment"),
+    (
+        "Passage trop gros pour l'éditeur (4 Mio au plus) : sélectionnez moins de lignes",
+        "Passage too large for the editor (4 MiB at most): select fewer lines",
+    ),
+    (
+        "Ce passage n'est pas du texte UTF-8 : il n'est pas modifiable",
+        "This passage is not UTF-8 text: it cannot be edited",
+    ),
+    (
+        "Trop de modifications en attente : enregistrez (Ctrl+S) avant de continuer",
+        "Too many pending changes: save (Ctrl+S) before going on",
+    ),
     ("Chercher", "Find"),
     ("Aller à la ligne", "Go to line"),
     ("Recherche…", "Searching…"),
