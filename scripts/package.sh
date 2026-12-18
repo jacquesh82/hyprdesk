@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Paquets de hyprdesk : .deb (Debian, Ubuntu), .rpm (Fedora, openSUSE) et
-# .pkg.tar.zst (Arch Linux), dans dist/.
+# .pkg.tar.zst (Arch Linux), dans dist/ ; le bureau (hyprdesk), et un par
+# application autonome (packaging/applications.tsv).
 #
 #   scripts/package.sh                 les trois
 #   scripts/package.sh deb rpm         seulement ceux-là
@@ -31,7 +32,7 @@ while [ $# -gt 0 ]; do
         arch|archlinux|pacman) FORMATS+=(archlinux) ;;
         --release) RELEASE="${2:?--release attend un nombre}"; shift ;;
         --no-build) BUILD=0 ;;
-        -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "argument inconnu : $1 (deb, rpm, arch, --release N, --no-build)" >&2; exit 2 ;;
     esac
     shift
@@ -58,9 +59,21 @@ if [ "$BUILD" = 1 ]; then
     hyprdesk_deps
     echo "== build release"
     cargo build --profile dist --locked
+    cargo build --profile dist --locked -p hyprdesk-note -p hyprdesk-calc
 fi
 BIN="${CARGO_TARGET_DIR:-target}/dist/hyprdesk"
 [ -x "$BIN" ] || { echo "$BIN absent : lancer sans --no-build" >&2; exit 1; }
+
+# Un même paquet sert plusieurs distributions : pas de lien vers une
+# bibliothèque dont le numéro change de l'une à l'autre (libcrypt.so.1 sous
+# Debian, .so.2 sous Arch et Fedora) ; elle se charge à l'exécution.
+for b in "$(dirname "$BIN")"/hyprdesk*; do
+    [[ -f "$b" && -x "$b" ]] || continue
+    if grep -qE 'NEEDED.*libcrypt\.so' < <(objdump -p "$b" 2>/dev/null); then
+        echo "$b : lié à libcrypt, le paquet ne démarrerait pas partout" >&2
+        exit 1
+    fi
+done
 
 # Version minimale de la glibc : la plus haute version de symbole GLIBC_x.y requise.
 GLIBC="$( (objdump -T "$BIN" 2>/dev/null || strings "$BIN") \
@@ -90,33 +103,112 @@ strip --strip-unneeded "$STAGE/usr/bin/hyprdesk-helper" 2>/dev/null || true
 mkdir -p "$STAGE/usr/share/polkit-1/actions"
 "$STAGE/usr/bin/hyprdesk-helper" policy --path /usr/bin/hyprdesk-helper \
     > "$STAGE/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper.policy"
-bash packaging/hyprfiles/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-scout"
-bash packaging/hyprterm/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-term"
-bash packaging/hyprperf/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-perfmon"
-bash packaging/hyprstore/install.sh --prefix "$STAGE/usr" --binary "$(dirname "$BIN")/hyprdesk-store"
-# Backend de portail (MLG-384) : le .portal du backend, son activation D-Bus
-# et son unité systemd utilisateur, Exec sur /usr/bin.
+# Backend de portail (MLG-384) : le .portal du backend et son activation
+# D-Bus, Exec sur /usr/bin.
 install -m644 assets/hyprdesk.portal "$STAGE/usr/share/xdg-desktop-portal/portals/hyprdesk.portal"
 install -m644 assets/hyprdesk-portal.dbus.service \
     "$STAGE/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprdesk.service"
-sed -e 's#%h/\.local/bin/hyprdesk-portal#/usr/bin/hyprdesk-portal#' \
-    assets/hyprdesk-portal.service > "$STAGE/usr/lib/systemd/user/hyprdesk-portal.service"
-grep -q '^ExecStart=/usr/bin/hyprdesk-portal$' "$STAGE/usr/lib/systemd/user/hyprdesk-portal.service" \
-    || { echo "unit systemd du portail : ExecStart non réécrit" >&2; exit 1; }
+# Unit systemd utilisateur, transition vers `hyprdesk start` (MLG-627).
 sed -e 's#%h/\.local/bin/hyprdesk#/usr/bin/hyprdesk#' \
-    -e 's#déposée par scripts/install.sh#installée par le paquet hyprdesk#' \
-    -e 's#(qui précise WAYLAND_DISPLAY détecté)\.#(environnement de session : systemctl --user import-environment).#' \
+    -e 's#posée par scripts/install.sh#installée par le paquet hyprdesk#' \
     assets/hyprdesk.service > "$STAGE/usr/lib/systemd/user/hyprdesk.service"
 grep -q '^ExecStart=/usr/bin/hyprdesk ' "$STAGE/usr/lib/systemd/user/hyprdesk.service" \
     || { echo "unit systemd : ExecStart non réécrit" >&2; exit 1; }
 
+# Paquet hyprdesk : le bureau seul.
+CONFIGS=("$DIST/nfpm.yaml")
 sed -e "s#@VERSION@#$VERSION#" -e "s#@RELEASE@#$RELEASE#" -e "s#@ARCH@#$ARCH#" \
     -e "s#@GLIBC@#$GLIBC#g" -e "s#@STAGE@#$STAGE#g" -e "s#@MAINTAINER@#$MAINTAINER#" \
     packaging/nfpm.yaml.in > "$DIST/nfpm.yaml"
-if grep -q '@[A-Z]\+@' < <(grep -v '^\s*#' "$DIST/nfpm.yaml"); then
-    echo "marqueur non remplacé dans $DIST/nfpm.yaml" >&2
-    exit 1
-fi
+
+# Applications autonomes (MLG-700) : un paquet chacune, d'après
+# packaging/applications.tsv et packaging/nfpm-application.yaml.in. Même
+# version, même release que hyprdesk.
+# Première version où hyprdesk ne les contient plus : les paquets refusent un
+# hyprdesk plus ancien, qui a les mêmes fichiers (test de src/companion.rs).
+SEPARATION=0.5.2
+
+# suggestions <nom> <colonne de dependances.tsv> [raison] : ses dépendances
+# facultatives, en liste YAML.
+suggestions() {
+    local motif
+    case "$1" in
+        hyprfiles) motif="HyprFiles :|Coup d'œil :" ;;
+        hyprterm) motif="HyprTerm :" ;;
+        *) return 0 ;;
+    esac
+    grep -v '^#' packaging/dependances.tsv | awk -F '\t' -v m="$motif" -v c="$2" -v r="${3:-}" '
+        $8 ~ m && $c != "-" && !vu[$c]++ {
+            gsub(/\|/, " | ", $c); f = $8; gsub(/"/, "", f)
+            printf "%s\"%s%s\"", (n++ ? ", " : ""), $c, (r ? ": " f : "")
+        }'
+}
+# contenu <dossier> : chaque fichier et chaque lien sous <dossier>/usr.
+contenu() {
+    local f
+    find "$1/usr" \( -type f -o -type l \) | LC_ALL=C sort | while IFS= read -r f; do
+        if [[ -L "$f" ]]; then
+            printf '  - src: "%s"\n    dst: "%s"\n    type: symlink\n' "$(readlink -- "$f")" "${f#"$1"}"
+        else
+            printf '  - src: "%s"\n    dst: "%s"\n    file_info:\n      mode: 0%s\n' "$f" "${f#"$1"}" "$(stat -c %a "$f")"
+        fi
+    done
+}
+# glibc_requise <binaire> : celle de l'application seule, pas du bureau.
+glibc_requise() {
+    (objdump -T "$1" 2>/dev/null || strings "$1") \
+        | grep -o 'GLIBC_[0-9]\+\(\.[0-9]\+\)\+' | sed 's/GLIBC_//' | sort -uV | tail -1
+}
+# remplir <marqueur> <valeur>, dans TEXTE.
+remplir() { TEXTE="${TEXTE//"@$1@"/"$2"}"; }
+
+while IFS=$'\t' read -r nom binaire libelle _ requiert; do
+    bash "packaging/$nom/install.sh" --prefix "$STAGE/$nom/usr" --binary "$(dirname "$BIN")/$binaire"
+    strip --strip-unneeded "$STAGE/$nom/usr/bin/$binaire" 2>/dev/null || true
+    TEXTE="$(cat packaging/nfpm-application.yaml.in)"
+    remplir NOM "$nom"
+    remplir LIBELLE "$libelle"
+    remplir CONTENU "$(contenu "$STAGE/$nom")"
+    [[ "$requiert" == - ]] && requiert="" || requiert=", ${requiert//,/, }"
+    remplir REQUIERT "$requiert"
+    remplir DEB_SUGGESTS "$(suggestions "$nom" 5)"
+    remplir RPM_SUGGESTS "$(suggestions "$nom" 6)"
+    remplir ARCH_SUGGESTS "$(suggestions "$nom" 4 raison)"
+    # $binaire : nom du paquet Arch de l'application seule, avant MLG-700.
+    case "$nom" in
+        hyprnote|hyprcalc)
+            # hyprdesk-apps les réunissait (0.5.0 et 0.5.1).
+            remplir DEB_BREAKS ""
+            remplir DEB_CONFLICTS hyprdesk-apps
+            remplir DEB_REPLACES hyprdesk-apps
+            remplir RPM_CONFLICTS hyprdesk-apps
+            remplir RPM_REPLACES hyprdesk-apps
+            remplir ARCH_CONFLICTS hyprdesk-apps
+            remplir ARCH_REPLACES hyprdesk-apps ;;
+        *)
+            remplir DEB_BREAKS "\"hyprdesk (<< $SEPARATION)\""
+            remplir DEB_CONFLICTS ""
+            remplir DEB_REPLACES "\"hyprdesk (<< $SEPARATION)\""
+            remplir RPM_CONFLICTS "\"hyprdesk < $SEPARATION\""
+            remplir RPM_REPLACES ""
+            remplir ARCH_CONFLICTS "\"hyprdesk<$SEPARATION\", $binaire"
+            remplir ARCH_REPLACES "$binaire" ;;
+    esac
+    remplir VERSION "$VERSION"
+    remplir RELEASE "$RELEASE"
+    remplir ARCH "$ARCH"
+    remplir GLIBC "$(glibc_requise "$STAGE/$nom/usr/bin/$binaire")"
+    remplir MAINTAINER "$MAINTAINER"
+    printf '%s\n' "$TEXTE" > "$DIST/nfpm-$nom.yaml"
+    CONFIGS+=("$DIST/nfpm-$nom.yaml")
+done < <(grep -v '^#' packaging/applications.tsv)
+
+for c in "${CONFIGS[@]}"; do
+    if grep -q '@[A-Z_]\+@' < <(grep -v '^\s*#' "$c"); then
+        echo "marqueur non remplacé dans $c" >&2
+        exit 1
+    fi
+done
 
 nfpm_run() {
     if command -v nfpm >/dev/null 2>&1; then
@@ -131,7 +223,9 @@ nfpm_run() {
 
 echo "== hyprdesk $VERSION-$RELEASE ($ARCH, glibc >= $GLIBC)"
 for f in "${FORMATS[@]}"; do
-    nfpm_run package --config "$DIST/nfpm.yaml" --packager "$f" --target "$DIST/"
+    for c in "${CONFIGS[@]}"; do
+        nfpm_run package --config "$c" --packager "$f" --target "$DIST/"
+    done
 done
 rm -rf "$STAGE"
-ls -l "$DIST"/hyprdesk[-_]* 2>/dev/null || true
+ls -l "$DIST"/*.deb "$DIST"/*.rpm "$DIST"/*.pkg.tar.zst 2>/dev/null || true

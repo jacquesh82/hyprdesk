@@ -33,6 +33,7 @@ pub const STEPS: &[Step] = &[
         description: "Use Icons for a grid, List for details, Columns to explore folder levels, or Gallery for a larger preview.",
         shortcuts: &[
             (Fixed("Ctrl+1–4"), "Switch views"),
+            (Cmd(Command::ZoomIn), "Zoom in"),
             (Cmd(Command::Split), "Split view"),
         ],
     },

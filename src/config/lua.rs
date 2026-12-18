@@ -3216,6 +3216,18 @@ fn install_api(lua: &Lua) -> mlua::Result<()> {
         "exec",
         lua.create_function(|_, cmd: String| shell_output(&cmd))?,
     )?;
+    // Le premier de ces programmes présent dans le PATH, sinon nil : sans
+    // shell, car `command -v` d'un absent rend 127 avec dash (Debian), que
+    // `hd.exec` prend pour une panne.
+    hd.set(
+        "has",
+        lua.create_function(|_, noms: mlua::Variadic<String>| {
+            Ok(noms
+                .iter()
+                .find(|n| crate::theme_engine::targets::in_path(n))
+                .cloned())
+        })?,
+    )?;
     // État système sans processus (réseau, Bluetooth, énergie, index,
     // notifications), tenu par D-Bus : voir `crate::sources`.
     crate::sources::install(lua, &hd)?;
@@ -4530,7 +4542,7 @@ mod tests {
             hd.exe = "/usr/bin/hyprdesk"
             hd.gpus = function() return { { address = "0000:01:00.0", name = "GeForce RTX 3070",
                 driver = "vfio-pci", state = "vfio", boot = "vfio", boot_default = "vfio",
-                boot_saved = false, nvidia_module = true, busy = false, ready = true } } end
+                boot_saved = false, nvidia_module = true, busy = false, ready = true, can_keep = true } } end
             "#,
         )
         .exec()
@@ -4568,6 +4580,7 @@ mod tests {
             hd.exec = function(cmd) ran[#ran + 1] = cmd; return "" end
             hd.network = function() return nil end
             hd.bluetooth = function() return nil end
+            hd.has = function(programme) return programme end
             "#,
         )
         .exec()
@@ -4579,6 +4592,17 @@ mod tests {
         let ran: Vec<String> = lua.globals().get("ran").unwrap();
         assert!(ran.iter().any(|c| c.contains("nmcli")), "{ran:?}");
         assert!(ran.iter().any(|c| c.contains("bluetoothctl")), "{ran:?}");
+
+        // Programmes absents aussi (MLG-635) : cachés, sans rien lancer.
+        lua.load("ran = {}; hd.has = function() return nil end")
+            .exec()
+            .unwrap();
+        for id in ["network", "bluetooth"] {
+            let r = render(&lua, id).unwrap();
+            assert_eq!(r.get::<String>("state").unwrap(), "hidden", "{id}");
+        }
+        let ran: Vec<String> = lua.globals().get("ran").unwrap();
+        assert!(ran.is_empty(), "{ran:?}");
     }
 
     #[test]

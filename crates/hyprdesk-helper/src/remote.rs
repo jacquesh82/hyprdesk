@@ -19,9 +19,8 @@
 
 use hyprdesk_i18n::tr;
 
-/// Le programme et son service.
+/// Le programme.
 pub const PROGRAM: &str = "rustdesk";
-pub const SERVICE: &str = "rustdesk.service";
 /// Port de l'IP directe (`direct-access-port`, valeur de RustDesk).
 pub const PORT: u16 = 21118;
 /// Serveurs d'ID et de relais : la machine elle-même (réseau local seul).

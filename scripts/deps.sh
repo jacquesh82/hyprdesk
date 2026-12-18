@@ -197,57 +197,184 @@ hyprdesk_root_install_build() {
 # shellcheck disable=SC2034 # lue par les scripts qui sourcent celui-ci
 HYPRDESK_COMPANIONS=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver)
 
-# Tous les binaires du dépôt (MLG-442), dans l'ordre de la pose : les dédiés,
-# HyprFiles (hyprdesk-scout, crates/hyprdesk-scout, avec son lien hyprfiles,
-# son entrée .desktop et son icône : packaging/hyprfiles/install.sh), HyprTerm
-# (hyprdesk-term, crates/hyprdesk-term, avec son lien hyprterm :
-# packaging/hyprterm/install.sh), HyprPerf (hyprdesk-perfmon,
-# crates/hyprdesk-perfmon, avec son lien hyprperf : packaging/hyprperf/install.sh ;
-# HyprStore, crates/hyprdesk-store, lien hyprstore : packaging/hyprstore/install.sh), puis
-# hyprdesk en dernier (il ne lance les autres que s'ils sont là). Posés,
-# mis à jour et retirés de la même façon par install.sh, update.sh et
-# uninstall.sh ; un test (src/companion.rs) compare la liste aux [[bin]] de
-# Cargo.toml et aux crates du workspace. Les sous-commandes qui tournent en
-# processus à part (hyprdesk media-player, hyprdesk-portal
-# --selecteur-partage) sont dans ces binaires : rien d'autre à poser.
-HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver hyprdesk-scout hyprdesk-term hyprdesk-perfmon hyprdesk-store hyprdesk)
+# Les binaires du bureau (MLG-442), dans l'ordre de la pose : les dédiés, puis
+# hyprdesk en dernier (il ne lance les autres que s'ils sont là). Posés, mis à
+# jour et retirés de la même façon par install.sh, update.sh et uninstall.sh ;
+# un test (src/companion.rs) compare la liste aux [[bin]] de Cargo.toml et aux
+# crates du workspace. Les sous-commandes qui tournent en processus à part
+# (hyprdesk media-player, hyprdesk-portal --selecteur-partage) sont dans ces
+# binaires : rien d'autre à poser. C'est tout ce que contient le paquet
+# hyprdesk : les applications autonomes sont plus bas.
+HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver hyprdesk)
 # Binaires root seulement (MLG-507), jamais posés pour l'utilisateur : le
 # helper des gestes d'administration, posé par root (/usr/bin par le paquet,
 # /usr/local/bin par install.sh) avec sa politique polkit.
 # shellcheck disable=SC2034 # lue par src/companion.rs (test)
 HYPRDESK_ROOT_BINARIES=(hyprdesk-helper)
-# Liens posés avec eux : <lien>:<binaire visé>.
-HYPRDESK_BIN_LINKS=(hyprfiles:hyprdesk-scout hyprterm:hyprdesk-term hyprperf:hyprdesk-perfmon hyprstore:hyprdesk-store)
+# Les crates qui les construisent (cargo build -p).
+HYPRDESK_CRATES=(hyprdesk hyprdesk-index hyprdesk-screensaver hyprdesk-helper)
+
+# -- Applications autonomes : packaging/applications.tsv (MLG-700) --------------
+# HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote et HyprCalc : au choix,
+# cochées par défaut (--<nom> | --no-<nom>). À part des binaires ci-dessus, que
+# hyprdesk attend tous : celles-ci peuvent manquer. Compilation : leur script
+# (packaging/<nom>/install.sh) ; release : leur paquet, du même nom.
+
+# Les lignes de la table, sans commentaires.
+hyprdesk_apps_rows() {
+    grep -v -e '^#' -e '^[[:space:]]*$' -- "$(dirname "${BASH_SOURCE[0]}")/../packaging/applications.tsv"
+}
+# shellcheck disable=SC2034 # lue aussi par les scripts qui sourcent celui-ci
+mapfile -t HYPRDESK_APPS < <(hyprdesk_apps_rows | cut -f1)
+
+# hyprdesk_app <nom> <colonne> : 2 binaire, 3 français, 4 anglais, 5 requiert.
+hyprdesk_app() { hyprdesk_apps_rows | awk -F '\t' -v n="$1" -v c="$2" '$1 == n { print $c }'; }
+# hyprdesk_app_label <nom> : son libellé, dans la langue des messages.
+hyprdesk_app_label() { hyprdesk_t "$(hyprdesk_app "$1" 3)" "$(hyprdesk_app "$1" 4)"; }
+# hyprdesk_app_there <dossier> <nom> : son binaire et sa commande y sont.
+hyprdesk_app_there() {
+    local b
+    b="$(hyprdesk_app "$2" 2)"
+    [[ -x "$1/$b" && "$(readlink -- "$1/$2")" == "$b" ]]
+}
+
+# hyprdesk_apps_place <dossier construit> <dossier cible> <nom…>
+hyprdesk_apps_place() {
+    local src="$1" dst="$2" a
+    shift 2
+    for a in "$@"; do
+        bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/$a/install.sh" \
+            --bin-dir "$dst" --binary "$src/$(hyprdesk_app "$a" 2)" || return 1
+    done
+}
+
+# hyprdesk_apps_missing <dossier> : celles qui manquent, un nom par ligne.
+hyprdesk_apps_missing() {
+    local a
+    for a in "${HYPRDESK_APPS[@]}"; do
+        hyprdesk_app_there "$1" "$a" || echo "$a"
+    done
+    return 0
+}
+
+# hyprdesk_apps_remove <dossier> [--si-paquet] : retire les copies de
+# l'utilisateur ; --si-paquet : seulement celles que /usr/bin fournit (elles
+# passeraient devant dans le PATH). Écrit les noms retirés.
+hyprdesk_apps_remove() {
+    local dir="$1" a b
+    for a in "${HYPRDESK_APPS[@]}"; do
+        b="$(hyprdesk_app "$a" 2)"
+        [[ -e "$dir/$b" || -L "$dir/$a" ]] || continue
+        [[ "${2:-}" != --si-paquet || -x "/usr/bin/$b" ]] || continue
+        bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/$a/uninstall.sh" --bin-dir "$dir" || continue
+        echo "$a"
+    done
+    return 0
+}
+
+# hyprdesk_build_args <nom…> : les options de cargo build pour le bureau et
+# ces applications, une par ligne.
+hyprdesk_build_args() {
+    local x
+    for x in "${HYPRDESK_CRATES[@]}"; do printf '%s\n' -p "$x"; done
+    for x in "$@"; do printf '%s\n' -p "$(hyprdesk_app "$x" 2)"; done
+}
+
+# HyprNote, éditeur des fichiers texte : ces types (MLG-706), déclarés aussi
+# par son .desktop (src/companion.rs le vérifie). Il en devient l'éditeur par
+# défaut là où la personne n'en a pas choisi.
+HYPRNOTE_TYPES=(text/plain text/markdown application/json application/yaml application/x-yaml application/xml application/toml text/csv text/tab-separated-values text/x-log)
+HYPRNOTE_DESKTOP=io.github.jacquesh82.HyprNote.desktop
+
+# hyprdesk_mime_choice <type> : l'application choisie pour ce type, rien
+# sinon. Un choix est une ligne de [Default Applications] d'un mimeapps.list de
+# configuration (le sien, celui de l'administrateur), pour le type ou l'un de
+# ses alias (application/x-yaml ↔ application/yaml) ; ce que le système prend
+# faute de choix (la première application qui se déclare, le défaut de la
+# distribution) n'en est pas un.
+hyprdesk_mime_choice() {
+    local cfg="${XDG_CONFIG_HOME:-$HOME/.config}" d desk f app
+    local -a types=("$1") dirs files desks
+    IFS=: read -ra dirs <<< "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    for d in "${dirs[@]}"; do
+        [[ -r "$d/mime/aliases" ]] || continue
+        mapfile -t -O "${#types[@]}" types < <(awk -v t="$1" '$1 == t { print $2 } $2 == t { print $1 }' "$d/mime/aliases")
+    done
+    IFS=: read -ra desks <<< "${XDG_CURRENT_DESKTOP:-}"
+    IFS=: read -ra dirs <<< "${XDG_CONFIG_DIRS:-/etc/xdg}"
+    for d in "$cfg" "${dirs[@]}"; do
+        for desk in "${desks[@]}"; do
+            [[ -n "$desk" ]] && files+=("$d/${desk,,}-mimeapps.list")
+        done
+        files+=("$d/mimeapps.list")
+    done
+    # Celui de hyprdesk (« Toujours ouvrir avec »), et l'ancien emplacement.
+    files+=("$cfg/hyprdesk-mimeapps.list" "${XDG_DATA_HOME:-$HOME/.local/share}/applications/mimeapps.list")
+    for f in "${files[@]}"; do
+        [[ -r "$f" ]] || continue
+        app="$(awk -v t="${types[*]}" '
+            BEGIN { n = split(t, l, " "); for (i = 1; i <= n; i++) voulu[l[i]] = 1 }
+            /^[ \t]*\[/ { dans = ($0 ~ /^[ \t]*\[Default Applications\][ \t]*$/); next }
+            dans {
+                k = $0; sub(/[ \t]*=.*/, "", k); sub(/^[ \t]+/, "", k)
+                if (!(k in voulu) || index($0, "=") == 0) next
+                v = substr($0, index($0, "=") + 1); gsub(/^[ \t;]+|[ \t;]+$/, "", v)
+                sub(/;.*/, "", v)
+                if (v != "") { print v; exit }
+            }' "$f")"
+        [[ -n "$app" ]] && { echo "$app"; return 0; }
+    done
+    return 0
+}
+
+# hyprdesk_hyprnote_defaults : HyprNote par défaut pour chaque type de
+# HYPRNOTE_TYPES sans choix. Une ligne par type : « pose<TAB>type », ou
+# « garde<TAB>type<TAB>application choisie ».
+hyprdesk_hyprnote_defaults() {
+    local m app
+    command -v xdg-mime >/dev/null 2>&1 || return 0
+    for m in "${HYPRNOTE_TYPES[@]}"; do
+        app="$(hyprdesk_mime_choice "$m")"
+        if [[ -n "$app" ]]; then
+            printf 'garde\t%s\t%s\n' "$m" "$app"
+        elif xdg-mime default "$HYPRNOTE_DESKTOP" "$m" >/dev/null 2>&1; then
+            printf 'pose\t%s\n' "$m"
+        fi
+    done
+    return 0
+}
+
+# hyprdesk_hyprnote_defaults_remove <mimeapps.list> : retire de
+# [Default Applications] les lignes qui donnent HyprNote seul à un type de
+# HYPRNOTE_TYPES (désinstallation) ; le système reprend son choix d'avant.
+hyprdesk_hyprnote_defaults_remove() {
+    local f="$1" tmp
+    [[ -f "$f" ]] || return 0
+    tmp="$(mktemp "$f.XXXXXX")" || return 1
+    if awk -v t="${HYPRNOTE_TYPES[*]}" -v app="$HYPRNOTE_DESKTOP" '
+        BEGIN { n = split(t, l, " "); for (i = 1; i <= n; i++) voulu[l[i]] = 1 }
+        /^[ \t]*\[/ { dans = ($0 ~ /^[ \t]*\[Default Applications\][ \t]*$/) }
+        dans && index($0, "=") {
+            k = $0; sub(/[ \t]*=.*/, "", k); sub(/^[ \t]+/, "", k)
+            v = substr($0, index($0, "=") + 1); gsub(/^[ \t;]+|[ \t;]+$/, "", v)
+            if ((k in voulu) && v == app) next
+        }
+        { print }' "$f" > "$tmp" && mv -f -- "$tmp" "$f"; then
+        return 0
+    fi
+    rm -f -- "$tmp"
+    return 1
+}
 
 # hyprdesk_bins_place <dossier construit> <dossier cible> : compilation, pose
-# de tous les binaires. Chaque copie remplace l'ancienne d'un coup (mv),
-# jamais un binaire à moitié écrit ; HyprFiles par son script (lien, entrée
-# .desktop, icône). Code 1 au premier binaire absent ou impossible à poser.
+# de tous les binaires du bureau. Chaque copie remplace l'ancienne d'un coup
+# (mv), jamais un binaire à moitié écrit. Code 1 au premier binaire absent ou
+# impossible à poser.
 hyprdesk_bins_place() {
     local src="$1" dst="$2" b stage
     mkdir -p -- "$dst" || return 1
     for b in "${HYPRDESK_BINARIES[@]}"; do
         [[ -x "$src/$b" ]] || { hd_ko "$b : $(hyprdesk_t "absent de" "missing from") $src"; return 1; }
-        if [[ "$b" == hyprdesk-scout ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprfiles/install.sh" \
-                --bin-dir "$dst" --binary "$src/$b" || return 1
-            continue
-        fi
-        if [[ "$b" == hyprdesk-term ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprterm/install.sh" \
-                --bin-dir "$dst" --binary "$src/$b" || return 1
-            continue
-        fi
-        if [[ "$b" == hyprdesk-perfmon ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprperf/install.sh" \
-                --bin-dir "$dst" --binary "$src/$b" || return 1
-            continue
-        fi
-        if [[ "$b" == hyprdesk-store ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprstore/install.sh" \
-                --bin-dir "$dst" --binary "$src/$b" || return 1
-            continue
-        fi
         stage="$(mktemp "$dst/.hyprdesk-install.XXXXXX")" || return 1
         if ! install -m755 -- "$src/$b" "$stage" || ! mv -f -- "$stage" "$dst/$b"; then
             rm -f -- "$stage"
@@ -256,15 +383,12 @@ hyprdesk_bins_place() {
     done
 }
 
-# hyprdesk_bins_missing <dossier> : les binaires (et liens) absents du
-# dossier, un par ligne.
+# hyprdesk_bins_missing <dossier> : les binaires absents du dossier, un par
+# ligne.
 hyprdesk_bins_missing() {
-    local dir="$1" b l
+    local dir="$1" b
     for b in "${HYPRDESK_BINARIES[@]}"; do
         [[ -x "$dir/$b" ]] || echo "$b"
-    done
-    for l in "${HYPRDESK_BIN_LINKS[@]}"; do
-        [[ -L "$dir/${l%%:*}" && "$(readlink -- "$dir/${l%%:*}")" == "${l#*:}" ]] || echo "${l%%:*}"
     done
     return 0
 }
@@ -282,24 +406,14 @@ hyprdesk_bins_differ() {
 # hyprdesk_bins_clear_user <dossier> : paquet installé, les copies de
 # l'utilisateur (installations d'avant, ou une compilation) passeraient
 # devant /usr/bin dans le PATH : chaque binaire que le paquet fournit est
-# retiré du dossier (HyprFiles avec son lien et son entrée .desktop). Écrit
-# les noms retirés ; ceux que le paquet ne fournit pas restent.
+# retiré du dossier. Écrit les noms retirés ; ceux que le paquet ne fournit
+# pas restent.
 hyprdesk_bins_clear_user() {
     local dir="$1" b
     for b in "${HYPRDESK_BINARIES[@]}"; do
         [[ -e "$dir/$b" || -L "$dir/$b" ]] || continue
         [[ -x "/usr/bin/$b" ]] || continue
-        if [[ "$b" == hyprdesk-scout ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprfiles/uninstall.sh" --bin-dir "$dir" || continue
-        elif [[ "$b" == hyprdesk-term ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprterm/uninstall.sh" --bin-dir "$dir" || continue
-        elif [[ "$b" == hyprdesk-perfmon ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprperf/uninstall.sh" --bin-dir "$dir" || continue
-        elif [[ "$b" == hyprdesk-store ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprstore/uninstall.sh" --bin-dir "$dir" || continue
-        else
-            rm -f -- "${dir:?}/$b" || continue
-        fi
+        rm -f -- "${dir:?}/$b" || continue
         echo "$b"
     done
     return 0
@@ -373,7 +487,10 @@ hyprdesk_pkg_pick() {
 # tabulations. Celles qui sont sans objet ici (« - ») ne sont pas dites.
 # HYPRDESK_DEPS_ONLY="<nom> <nom>…" : seulement ces lignes de la table,
 # requises comme facultatives (installation d'un composant autonome,
-# packaging/composant.sh, MLG-461).
+# packaging/composant.sh, MLG-461). HYPRDESK_DEPS_SKIP="<nom>…" : jamais
+# celles-ci (--no-widget-deps). Jamais proposés non plus : NetworkManager quand
+# un autre programme tient le réseau, power-profiles-daemon à côté d'un autre
+# gestionnaire d'énergie (MLG-645).
 hyprdesk_optdeps_missing() {
     local pm="${1-$(hyprdesk_pm)}" col name role probe fr en pkg line
     local -a c=()
@@ -386,10 +503,262 @@ hyprdesk_optdeps_missing() {
         else
             [[ "$role" == facultatif && "$pkg" != - ]] || continue
         fi
+        [[ " ${HYPRDESK_DEPS_SKIP:-} " == *" $name "* ]] && continue
         hyprdesk_probe "$probe" && continue
+        case "$name" in
+            nmcli) hyprdesk_network_holder >/dev/null && continue ;;
+            powerprofilesctl) hyprdesk_power_holder >/dev/null && continue ;;
+        esac
         printf '%s\t%s\t%s\n' "$name" "$pkg" "$(hyprdesk_t "$fr" "$en")"
     done < <(hyprdesk_deps_rows)
     return 0
+}
+
+# --- Programmes des widgets de la barre (MLG-645) -----------------------------
+# Réseau, Bluetooth, batterie et énergie : ces widgets se cachent sans eux.
+# L'installation les propose à part, cochés (--widget-deps), puis démarre
+# leurs services. Noms de packaging/dependances.tsv ; les paquets deb et rpm
+# les recommandent (test de src/doctor.rs).
+# shellcheck disable=SC2034 # lue par install.sh et install-plan.sh
+HYPRDESK_WIDGET_DEPS="nmcli bluetoothctl bluetoothd powerprofilesctl brightnessctl"
+
+# hyprdesk_network_holder : le programme, autre que NetworkManager, qui tient
+# le réseau ; code 1 s'il n'y en a pas. Deux gestionnaires à la fois peuvent
+# couper la connexion : changer de l'un à l'autre reste à l'utilisateur.
+hyprdesk_network_holder() {
+    local p
+    pgrep -x NetworkManager >/dev/null 2>&1 && return 1
+    # systemd-networkd : le noyau coupe les noms à 15 caractères.
+    for p in dhcpcd systemd-network connmand iwd wicd dhclient wpa_supplicant; do
+        pgrep -x "$p" >/dev/null 2>&1 || continue
+        [[ "$p" == systemd-network ]] && p=systemd-networkd
+        echo "$p"
+        return 0
+    done
+    # netifrc (OpenRC) : une interface réglée sans démon.
+    for p in /etc/runlevels/*/net.*; do
+        [[ -e "$p" && "$p" != */net.lo ]] && { echo netifrc; return 0; }
+    done
+    return 1
+}
+
+# hyprdesk_power_holder : un autre gestionnaire d'énergie, dont le paquet
+# entre en conflit avec power-profiles-daemon ; code 1 sinon.
+hyprdesk_power_holder() {
+    local p
+    for p in tlp tuned auto-cpufreq; do
+        type -P -- "$p" >/dev/null 2>&1 && { echo "$p"; return 0; }
+    done
+    return 1
+}
+
+# Système d'init, comme crates/hyprdesk-hote : systemd, openrc, ou rien.
+# HYPRDESK_RACINE : racine lue à la place de / (scripts/verifier-connexion.sh).
+hyprdesk_init() {
+    if [[ -d "${HYPRDESK_RACINE:-}/run/systemd/system" ]]; then echo systemd
+    elif [[ -d "${HYPRDESK_RACINE:-}/run/openrc" ]]; then echo openrc; fi
+}
+
+# Vrai si un systemd d'utilisateur répond.
+hyprdesk_systemd_user() { systemctl --user show-environment >/dev/null 2>&1; }
+
+# La commande de redémarrage à écrire à l'utilisateur.
+hyprdesk_reboot_hint() {
+    if [[ "$(hyprdesk_init)" == systemd ]]; then echo "systemctl reboot"
+    elif command -v loginctl >/dev/null 2>&1; then echo "loginctl reboot"
+    else echo "sudo reboot"; fi
+}
+
+# Gestionnaire de connexion qui part au démarrage (gdm, greetd…), rien s'il n'y
+# en a pas. Même lecture que crates/hyprdesk-hote, que les scripts ne peuvent
+# pas appeler avant l'installation.
+hyprdesk_dm() {
+    local r="${HYPRDESK_RACINE:-}" f n dm=""
+    case "$(hyprdesk_init)" in
+        systemd)
+            f="$r/etc/systemd/system/display-manager.service"
+            [[ -L "$f" ]] && dm="$(basename "$(readlink "$f")" .service)" ;;
+        openrc)
+            if [[ -e "$r/etc/init.d/display-manager" ]]; then
+                # Gentoo : un script pour tous, réglé dans conf.d.
+                [[ -L "$r/etc/runlevels/default/display-manager" ]] \
+                    && dm="$(sed -n 's/^[[:space:]]*DISPLAYMANAGER=["'\'']\{0,1\}\([A-Za-z0-9_-]*\).*/\1/p' \
+                        "$r/etc/conf.d/display-manager" 2>/dev/null | tail -n 1 | tr '[:upper:]' '[:lower:]')"
+            else
+                # Artix, Alpine : un script chacun ; greetd en dernier.
+                for f in "$r"/etc/runlevels/default/*; do
+                    n="${f##*/}"
+                    case "$n" in
+                        greetd) dm="${dm:-greetd}"; continue ;;
+                        gdm|sddm|lightdm|ly) ;;
+                        *) grep -qsE '^[[:space:]]*provide[[:space:]]+([^#]*[[:space:]])?display-manager([[:space:]]|$)' \
+                            "$r/etc/init.d/$n" || continue ;;
+                    esac
+                    [[ -n "$dm" && "$dm" != greetd ]] || dm="$n"
+                done
+            fi ;;
+    esac
+    [[ -z "$dm" ]] || echo "$dm"
+}
+
+# Vrai si l'écran de connexion de hyprdesk est en place : greetd, et sa
+# commande est la nôtre (un autre écran peut s'en servir).
+hyprdesk_greeter_ours() {
+    [[ "$(hyprdesk_dm)" == greetd ]] \
+        && grep -qsE '^[[:space:]]*command[[:space:]]*=.*hyprdesk' "${HYPRDESK_RACINE:-}/etc/greetd/config.toml"
+}
+
+# Consoles qui ouvrent une session toutes seules et lancent Hyprland : elles
+# partiraient en même temps que l'écran de connexion. Une par ligne :
+# « <terminal> <compte> <fichier du réglage> ».
+hyprdesk_autologin() {
+    local r="${HYPRDESK_RACINE:-}" l f t vt compte
+    # compte_de <fichier…> : celui du dernier agetty --autologin, hors commentaires.
+    compte_de() {
+        sed -nE "s/^[^#]*[[:space:]\"'](--autologin[=[:space:]]+|-a[[:space:]]*)([A-Za-z_][A-Za-z0-9_.-]*).*/\2 /p" "$@" 2>/dev/null | tail -n 1
+    }
+    # lance_hyprland <compte> : son profil le fait, ou ne se laisse pas lire.
+    lance_hyprland() {
+        local maison p
+        maison="$r$(awk -F: -v u="$1" '$1 == u { print $6; exit }' "$r/etc/passwd" 2>/dev/null)"
+        [[ "$maison" != "$r" ]] || return 1
+        [[ -r "$maison" && -x "$maison" ]] || return 0
+        for p in .bash_profile .bash_login .profile .bashrc .zprofile .zlogin .zshrc .config/fish/config.fish; do
+            grep -qsiE '^[^#]*(hyprland|hyprdesk)' "$maison/$p" && return 0
+        done
+        return 1
+    }
+    signaler() {
+        compte="${2% }"
+        [[ -z "$compte" ]] || ! lance_hyprland "$compte" || echo "$1 $compte ${3#"$r"}"
+    }
+    case "$(hyprdesk_init)" in
+        systemd)
+            # greetd arrête la console de son propre terminal.
+            vt="$(sed -nE 's/^[[:space:]]*vt[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$r/etc/greetd/config.toml" 2>/dev/null | tail -n 1)"
+            for l in "$r"/etc/systemd/system/getty.target.wants/getty@tty*.service; do
+                t="${l##*@}" t="${t%.service}"
+                [[ -L "$l" && "$t" != "tty${vt:-1}" ]] || continue
+                for f in "$r/etc/systemd/system/getty@$t.service.d"/*.conf "$r"/etc/systemd/system/getty@.service.d/*.conf; do
+                    [[ -n "$(compte_de "$f")" ]] || continue
+                    signaler "$t" "$(compte_de "$f")" "$f"
+                    break
+                done
+            done ;;
+        openrc)
+            for l in "$r"/etc/runlevels/*/agetty.tty*; do
+                [[ -L "$l" ]] || continue
+                t="${l##*/agetty.}"
+                for f in "$r/etc/conf.d/agetty.$t" "$r/etc/conf.d/agetty"; do
+                    [[ -n "$(compte_de "$f")" ]] || continue
+                    signaler "$t" "$(compte_de "$f")" "$f"
+                    break
+                done
+            done
+            # Consoles tenues par inittab (Gentoo, Alpine).
+            while read -r l; do
+                [[ "$l" =~ (tty[0-9]+) ]] || continue
+                signaler "${BASH_REMATCH[1]}" "$(compte_de <(echo "$l"))" "$r/etc/inittab"
+            done < <(grep -E '^[^#]*:respawn:' "$r/etc/inittab" 2>/dev/null) ;;
+    esac
+    return 0
+}
+
+# Le dire à l'utilisateur, une phrase par console : « <phrase>\t<fichier> ».
+hyprdesk_autologin_notes() {
+    local t compte f
+    while read -r t compte f; do
+        printf '%s\t%s\n' "$(hyprdesk_t \
+            "la console $t ouvre la session de $compte toute seule et lance Hyprland, en même temps que l'écran de connexion : retirez --autologin de $f" \
+            "console $t logs $compte in by itself and starts Hyprland, alongside the login screen: remove --autologin from $f")" "$f"
+    done < <(hyprdesk_autologin)
+}
+
+# Ce qu'il faut à l'écran de connexion, un par ligne : greetd, et cage quand
+# Hyprland n'est pas là pour le porter.
+hyprdesk_greeter_needs() {
+    echo greetd
+    command -v start-hyprland >/dev/null 2>&1 || command -v Hyprland >/dev/null 2>&1 || echo cage
+}
+
+# hyprdesk_greeter_probe <gestionnaire de paquets> : pose
+#   HYPRDESK_GREETER      ready | installable | unavailable
+#   HYPRDESK_GREETER_WHY  la raison, quand il n'est pas possible
+# shellcheck disable=SC2034 # lues par install-plan.sh et install.sh
+hyprdesk_greeter_probe() {
+    local p absents=()
+    HYPRDESK_GREETER=ready HYPRDESK_GREETER_WHY=""
+    if [[ -z "$(hyprdesk_init)" ]]; then
+        HYPRDESK_GREETER=unavailable
+        HYPRDESK_GREETER_WHY="$(hyprdesk_t "l'écran de connexion de hyprdesk demande systemd ou OpenRC" "the hyprdesk login screen needs systemd or OpenRC")"
+        return 0
+    fi
+    for p in $(hyprdesk_greeter_needs); do
+        command -v "$p" >/dev/null 2>&1 && continue
+        HYPRDESK_GREETER=installable
+        { [[ -n "${1:-}" ]] && hyprdesk_pkg_available "$1" "$p"; } || absents+=("$p")
+    done
+    ((${#absents[@]} > 0)) || return 0
+    HYPRDESK_GREETER=unavailable
+    HYPRDESK_GREETER_WHY="$(hyprdesk_t "absent, et pas dans les dépôts de ${1:-la distribution} :" "missing, and not in the ${1:-distribution} repositories:") ${absents[*]}"
+}
+
+# hyprdesk_with_companions <gestionnaire> <paquet…> : les paquets, et ceux
+# qu'Arch n'entraîne pas, un par ligne : python-gobject, sans lequel
+# powerprofilesctl ne démarre pas ; sous OpenRC, les services (Artix :
+# bluez → bluez-openrc).
+hyprdesk_with_companions() {
+    local pm="$1" p
+    shift
+    printf '%s\n' "$@"
+    [[ "$pm" == pacman ]] || return 0
+    for p in "$@"; do
+        [[ "$p" == power-profiles-daemon ]] && echo python-gobject
+    done
+    [[ "$(hyprdesk_init)" == openrc ]] || return 0
+    for p in "$@"; do
+        hyprdesk_pkg_available "$pm" "$p-openrc" && echo "$p-openrc"
+    done
+    return 0
+}
+
+# hyprdesk_services_of <paquet…> : les services à démarrer pour ces paquets,
+# un par ligne, au nom que leur donne l'init en place.
+hyprdesk_services_of() {
+    local init p s names
+    init="$(hyprdesk_init)"
+    for p in "$@"; do
+        case "$p" in
+            networkmanager|network-manager|NetworkManager) names="NetworkManager network-manager" ;;
+            bluez) names="bluetooth bluetoothd" ;;
+            power-profiles-daemon) names="power-profiles-daemon" ;;
+            *) continue ;;
+        esac
+        for s in $names; do
+            case "$init" in
+                systemd) systemctl cat "$s.service" >/dev/null 2>&1 || continue ;;
+                openrc) [[ -e "/etc/init.d/$s" ]] || continue ;;
+                *) continue ;;
+            esac
+            echo "$s"
+            break
+        done
+    done
+    return 0
+}
+
+# hyprdesk_services_start <service…> : démarrés, et à chaque démarrage. Un
+# seul geste root : sous pkexec, une seule autorisation.
+hyprdesk_services_start() {
+    case "$(hyprdesk_init)" in
+        systemd) hyprdesk_root systemctl enable --now "$@" ;;
+        openrc)
+            # shellcheck disable=SC2016 # évalué par le sh lancé en root
+            hyprdesk_root sh -c 'rc=0
+for s in "$@"; do rc-update add "$s" default && rc-service --ifstopped "$s" start || rc=1; done
+exit $rc' hyprdesk-services "$@" ;;
+        *) return 1 ;;
+    esac
 }
 
 # hyprdesk_optdeps_count : « présentes/sondées », comme le dit doctor.
@@ -460,9 +829,18 @@ hyprdesk_optdeps_offer() {
             esac ;;
     esac
     ((${#OPT_CHOSEN[@]} > 0)) || return 0
-    mapfile -t OPT_CHOSEN < <(printf '%s\n' "${OPT_CHOSEN[@]}" | awk '!seen[$0]++')
+    mapfile -t OPT_CHOSEN < <(hyprdesk_with_companions "$pm" "${OPT_CHOSEN[@]}" | awk '!seen[$0]++')
     hd_sudo_ready "$(hyprdesk_t "installer les dépendances facultatives" "install the optional dependencies")" \
-        && hd_run "$(hyprdesk_t "installation de" "installing") ${OPT_CHOSEN[*]}" hyprdesk_install_packages "$pm" "${OPT_CHOSEN[@]}"
+        && hd_run "$(hyprdesk_t "installation de" "installing") ${OPT_CHOSEN[*]}" hyprdesk_install_packages "$pm" "${OPT_CHOSEN[@]}" \
+        || return 1
+    # Sur Arch, un paquet installé ne démarre pas son service. Un échec ici
+    # n'annule rien : les programmes sont là.
+    local -a services=()
+    mapfile -t services < <(hyprdesk_services_of "${OPT_CHOSEN[@]}")
+    ((${#services[@]} == 0)) \
+        || hd_run "$(hyprdesk_t "démarrage des services" "starting the services") ${services[*]}" hyprdesk_services_start "${services[@]}" \
+        || hd_warn "$(hyprdesk_t "services à démarrer à la main :" "services to start by hand:") ${services[*]}"
+    return 0
 }
 
 # hyprdesk_check_commit <dossier> <commit attendu> <nom> (MLG-154) : la copie
@@ -521,13 +899,32 @@ hyprdesk_fingerprint_reader() {
     return 1
 }
 
+# hyprdesk_refresh_repos <gestionnaire> : la liste des paquets à jour, une
+# fois par installation (HYPRDESK_REPOS_FRESH), avant d'en installer. Sans
+# elle, une liste vieille de quelques semaines nomme des versions que les
+# miroirs n'ont plus : tout échoue (« failed retrieving file », MLG-704).
+# Arch n'accepte pas de rafraîchir sans mettre à jour (mise à jour partielle) :
+# le système entier est mis à jour, comme pour Hyprland.
+hyprdesk_refresh_repos() {
+    [[ "${HYPRDESK_REPOS_FRESH:-0}" == 1 ]] && return 0
+    case "$1" in
+        pacman) hyprdesk_root pacman -Syu --noconfirm ;;
+        apt-get) hyprdesk_root apt-get update -qq ;;
+        dnf) hyprdesk_root dnf makecache -q ;;
+        zypper) hyprdesk_root zypper --non-interactive --quiet refresh ;;
+        *) return 0 ;;
+    esac || return 1
+    export HYPRDESK_REPOS_FRESH=1
+}
+
 hyprdesk_install_packages() {
     local pm="$1"; shift
     # Notés dans l'état d'origine : uninstall.sh --restore propose de les retirer.
     if command -v origine_note_pkgs >/dev/null 2>&1; then origine_note_pkgs "$@"; fi
+    hyprdesk_refresh_repos "$pm" || return 1
     case "$pm" in
         pacman) hyprdesk_root pacman -S --needed --noconfirm "$@" ;;
-        apt-get) hyprdesk_root apt-get update -qq && hyprdesk_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null ;;
+        apt-get) hyprdesk_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null ;;
         dnf) hyprdesk_root dnf install -y -q "$@" ;;
         zypper) hyprdesk_root zypper --non-interactive --quiet install "$@" ;;
     esac
@@ -558,7 +955,7 @@ hyprdesk_hyprland_abi() {
 # complète, pacman n'acceptant pas de mise à jour partielle).
 hyprdesk_upgrade_hyprland() {
     case "${1:-$(hyprdesk_pm)}" in
-        pacman) hyprdesk_root pacman -Syu --needed --noconfirm hyprland ;;
+        pacman) hyprdesk_root pacman -Syu --needed --noconfirm hyprland && export HYPRDESK_REPOS_FRESH=1 ;;
         apt-get) hyprdesk_root apt-get update -qq && hyprdesk_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hyprland >/dev/null ;;
         dnf) hyprdesk_root dnf install -y -q hyprland && hyprdesk_root dnf upgrade -y -q hyprland ;;
         zypper) hyprdesk_root zypper --non-interactive --quiet install hyprland ;;
@@ -594,11 +991,22 @@ hyprdesk_preflight() {
         *) _pf_ko "$(hyprdesk_t "architecture non prise en charge :" "unsupported architecture:") $(uname -m)" \
             "$(hyprdesk_t "hyprdesk se construit pour x86_64 et aarch64" "hyprdesk builds for x86_64 and aarch64")" ;;
     esac
-    if systemctl --user show-environment >/dev/null 2>&1; then
-        hd_ok "$(hyprdesk_t "systemd utilisateur" "systemd user manager")"
+    # Ouverte par logind ou elogind : systemd n'est pas requis (MLG-627).
+    if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -w "$XDG_RUNTIME_DIR" ]; then
+        hd_ok "$(hyprdesk_t "session ouverte :" "logged-in session:") $XDG_RUNTIME_DIR"
     else
-        _pf_ko "$(hyprdesk_t "systemd utilisateur injoignable" "systemd user manager unreachable")" \
+        _pf_ko "$(hyprdesk_t "session utilisateur absente (XDG_RUNTIME_DIR)" "no user session (XDG_RUNTIME_DIR)")" \
             "$(hyprdesk_t "lancer depuis une session ouverte (pas su ni sudo -i)" "run from a logged-in session (not su or sudo -i)")"
+    fi
+    # Sans systemd : ce que demandent les groupes de HyprPerf. Jamais bloquant.
+    if [ ! -d /run/systemd/system ]; then
+        if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
+            hd_warn "$(hyprdesk_t "cgroups v2 absents de /sys/fs/cgroup : groupes de HyprPerf inactifs (OpenRC : rc_cgroup_mode=\"unified\" dans /etc/rc.conf)" "cgroups v2 not found on /sys/fs/cgroup: HyprPerf groups inactive (OpenRC: rc_cgroup_mode=\"unified\" in /etc/rc.conf)")"
+        elif [ ! -d /run/systemd/sessions ]; then
+            hd_warn "$(hyprdesk_t "elogind ne tourne pas : ni veille ni groupes de HyprPerf" "elogind is not running: no sleep and no HyprPerf groups")"
+        else
+            hd_ok "$(hyprdesk_t "sans systemd : elogind et cgroups v2 présents" "without systemd: elogind and cgroups v2 found")"
+        fi
     fi
     v="$(hyprdesk_hyprland_installed || true)"
     if [ -z "$v" ]; then

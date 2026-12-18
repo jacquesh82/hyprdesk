@@ -20,6 +20,7 @@
 //! réécrits d'un coup (temporaire, fsync, renommage).
 
 use crate::trust::root_owned;
+use hyprdesk_hote::{COURANTS, Commande, Connexion, GREETD, hote_de_la_machine, nom_court};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -47,7 +48,8 @@ pub const SYSTEM_BIN: &str = "/usr/local/bin/hyprdesk";
 pub const PACKAGED_BIN: &str = "/usr/bin/hyprdesk";
 /// Gestionnaire de connexion d'avant la bascule (`restore` y revient).
 pub const PREVIOUS: &str = "/etc/greetd/hyprdesk-precedent";
-pub const DM_LINK: &str = "/etc/systemd/system/display-manager.service";
+/// Ce que [`PREVIOUS`] garde quand il n'y en avait pas : connexion en console.
+pub const CONSOLE: &str = "console";
 /// Repère de l'en-tête du fichier écrit par hyprdesk.
 pub const HEADER: &str = "# Écrit par hyprdesk (Réglages → Écran de connexion).";
 /// Repère des lignes PAM de hyprdesk : la ligne qui le suit est à lui.
@@ -324,7 +326,8 @@ pub fn hyprland_lua(run: &str, p: &Profile) -> String {
         "hl.config({{\n    input = {{ kb_layout = \"{}\", kb_variant = \"{}\", kb_options = \"{}\" }},\n\
          \x20   general = {{ border_size = 0, gaps_in = 0, gaps_out = 0 }},\n\
          \x20   animations = {{ enabled = false }},\n\
-         \x20   misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, background_color = \"rgb(000000)\" }},\n}})\n\n",
+         \x20   misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, background_color = \"rgb(000000)\" }},\n\
+         \x20   ecosystem = {{ no_update_news = true, no_donation_nag = true }},\n}})\n\n",
         q(&p.layout, xkb_ok(&p.layout)),
         q(&p.variant, xkb_ok(&p.variant)),
         q(&p.options, xkb_ok(&p.options)),
@@ -344,11 +347,11 @@ pub fn hyprland_lua(run: &str, p: &Profile) -> String {
 }
 
 /// /etc/greetd/config.toml de hyprdesk (`vt` repris de l'ancien fichier).
-pub fn config_toml(run: &str, vt: i64, p: &Profile, comp: Compositor) -> String {
+pub fn config_toml(run: &str, vt: i64, compte: &str, p: &Profile, comp: Compositor) -> String {
     format!(
         "{HEADER}\n# Revenir en arrière : sudo hyprdesk greeter setup restore\n\n\
          [terminal]\nvt = {vt}\n\n\
-         [default_session]\ncommand = \"{}\"\nuser = \"greeter\"\n",
+         [default_session]\ncommand = \"{}\"\nuser = \"{compte}\"\n",
         greeter_command(run, p, comp)
     )
 }
@@ -453,6 +456,17 @@ pub fn user_ids(name: &str) -> Option<(u32, u32)> {
         .and_then(|f| Some((f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?)))
 }
 
+/// Comptes sous lesquels greetd lance son écran, selon qui l'empaquette :
+/// Arch, Gentoo et Fedora, Debian.
+const COMPTES: [&str; 3] = ["greeter", "greetd", "_greetd"];
+
+/// Le compte de l'écran de connexion sur cette machine, avec ses numéros.
+pub fn greeter_account() -> Option<(&'static str, u32, u32)> {
+    COMPTES
+        .into_iter()
+        .find_map(|c| user_ids(c).map(|(uid, gid)| (c, uid, gid)))
+}
+
 pub fn mymfa_module() -> bool {
     MYMFA_PAM.iter().any(|p| Path::new(p).is_file())
 }
@@ -467,11 +481,15 @@ pub fn keyring_module() -> bool {
 
 /// Compositeur disponible pour l'écran de connexion (Hyprland d'abord).
 pub fn compositor() -> Option<Compositor> {
-    if has_program("start-hyprland") {
+    compositor_in(has_program)
+}
+
+fn compositor_in(has: impl Fn(&str) -> bool) -> Option<Compositor> {
+    if has("start-hyprland") {
         Some(Compositor::Hyprland("start-hyprland"))
-    } else if has_program("Hyprland") {
+    } else if has("Hyprland") {
         Some(Compositor::Hyprland("Hyprland"))
-    } else if has_program("cage") {
+    } else if has("cage") {
         Some(Compositor::Cage)
     } else {
         None
@@ -516,32 +534,24 @@ pub fn root_bin() -> Result<&'static str, String> {
     pick_root_bin(root_owned)
 }
 
-/// Commande d'installation de greetd et cage selon la distribution.
+/// Commande d'installation de greetd selon la distribution, et de cage si
+/// aucun compositeur n'est là pour porter l'écran.
 pub fn packages_argv(has: impl Fn(&str) -> bool) -> Option<Vec<&'static str>> {
-    if has("pacman") {
-        Some(vec![
-            "pacman",
-            "-S",
-            "--needed",
-            "--noconfirm",
-            "greetd",
-            "cage",
-        ])
+    let mut v = if has("pacman") {
+        vec!["pacman", "-S", "--needed", "--noconfirm", "greetd"]
     } else if has("apt-get") {
-        Some(vec!["apt-get", "install", "-y", "greetd", "cage"])
+        vec!["apt-get", "install", "-y", "greetd"]
     } else if has("dnf") {
-        Some(vec!["dnf", "install", "-y", "greetd", "cage"])
+        vec!["dnf", "install", "-y", "greetd"]
     } else if has("zypper") {
-        Some(vec![
-            "zypper",
-            "--non-interactive",
-            "install",
-            "greetd",
-            "cage",
-        ])
+        vec!["zypper", "--non-interactive", "install", "greetd"]
     } else {
-        None
+        return None;
+    };
+    if compositor_in(&has).is_none() {
+        v.push("cage");
     }
+    Some(v)
 }
 
 /// Copie de la copie posée pour le greeter, d'après la source et l'écran
@@ -596,34 +606,19 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     res
 }
 
-/// Unité systemd connue (`systemctl cat`) : on ne bascule pas vers une unité
-/// absente.
-pub fn unit_exists(unit: &str) -> bool {
-    Command::new("systemctl")
-        .args(["cat", "--", unit])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
 /// Gestionnaire à rétablir : celui retenu à la bascule, sinon le premier
-/// installé des courants ; aucun : `None` (rien n'est changé).
-pub fn previous_dm(saved: Option<String>, exists: impl Fn(&str) -> bool) -> Option<String> {
+/// installé des courants, au nom que l'hôte leur donne ; aucun : `None` (rien
+/// n'est changé).
+pub fn previous_dm(
+    saved: Option<String>,
+    nom: impl Fn(&str) -> String,
+    exists: impl Fn(&str) -> bool,
+) -> Option<String> {
     saved
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && s != "greetd.service")
+        .filter(|s| !s.is_empty() && nom_court(s) != GREETD)
         .into_iter()
-        .chain(
-            [
-                "gdm.service",
-                "sddm.service",
-                "lightdm.service",
-                "ly.service",
-            ]
-            .into_iter()
-            .map(String::from),
-        )
+        .chain(COURANTS.into_iter().map(nom))
         .find(|u| exists(u))
 }
 
@@ -868,7 +863,8 @@ impl Profile {
     }
 }
 
-/// Commande d'installation de greetd et cage, puis son exécution.
+/// Commande d'installation de greetd et de ce qu'il lui faut, puis son
+/// exécution.
 pub fn packages() -> Result<(), String> {
     let argv = packages_argv(has_program).ok_or_else(|| {
         hyprdesk_i18n::tr("Gestionnaire de paquets inconnu : installez greetd et cage à la main.")
@@ -987,10 +983,11 @@ pub fn install(profile: Option<&str>, images: &Images) -> Result<(), String> {
     if !old.is_empty() && !old.starts_with(HEADER) && !Path::new(&bak).exists() {
         std::fs::write(&bak, &old).map_err(io)?;
     }
-    let vt = parse_config(&old).1.unwrap_or(1);
+    let vt = connexion()?.terminal(Path::new("/"), parse_config(&old).1);
+    let compte = greeter_account();
     write_atomic(
         Path::new(CONFIG),
-        config_toml(&run, vt, &p, comp).as_bytes(),
+        config_toml(&run, vt, compte.map_or(COMPTES[0], |c| c.0), &p, comp).as_bytes(),
     )
     .map_err(io)?;
     // PAM : seulement si le paquet greetd a posé son fichier (sinon greetd
@@ -1006,8 +1003,8 @@ pub fn install(profile: Option<&str>, images: &Images) -> Result<(), String> {
             write_atomic(Path::new(PAM), new.as_bytes()).map_err(io)?;
         }
     }
-    // Dossier d'état, à l'utilisateur greeter seul.
-    if let Some((uid, gid)) = user_ids("greeter") {
+    // Dossier d'état, au compte de l'écran seul.
+    if let Some((_, uid, gid)) = compte {
         std::fs::create_dir_all(STATE_DIR).map_err(io)?;
         std::os::unix::fs::chown(STATE_DIR, Some(uid), Some(gid)).map_err(io)?;
         use std::os::unix::fs::PermissionsExt;
@@ -1016,12 +1013,24 @@ pub fn install(profile: Option<&str>, images: &Images) -> Result<(), String> {
     Ok(())
 }
 
-/// Unité derrière display-manager.service (« gdm.service »).
+/// Gestionnaire de connexion qui part au démarrage (« gdm.service », « gdm »
+/// sous OpenRC).
 pub fn display_manager() -> Option<String> {
-    std::fs::read_link(DM_LINK)
-        .ok()?
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
+    hote_de_la_machine().connexion()?.en_place(Path::new("/"))
+}
+
+/// Ce qui pilote le gestionnaire de connexion de cette machine.
+fn connexion() -> Result<&'static dyn Connexion, String> {
+    hote_de_la_machine().connexion().ok_or_else(|| {
+        hyprdesk_i18n::tr("ce système ne laisse pas hyprdesk piloter ses services").to_string()
+    })
+}
+
+fn lancer(c: &Commande) -> Result<(), String> {
+    let argv: Vec<&str> = std::iter::once(c.programme)
+        .chain(c.arguments.iter().map(String::as_str))
+        .collect();
+    run(&argv)
 }
 
 /// Tout est en place pour basculer sur greetd sans risque : greetd, un
@@ -1030,7 +1039,7 @@ pub fn display_manager() -> Option<String> {
 pub fn ready() -> bool {
     has_program("greetd")
         && compositor().is_some()
-        && user_ids("greeter").is_some()
+        && greeter_account().is_some()
         && root_bin().is_ok()
         && parse_config(&std::fs::read_to_string(CONFIG).unwrap_or_default())
             .0
@@ -1042,31 +1051,61 @@ pub fn ready() -> bool {
 pub fn enable() -> Result<(), String> {
     if !ready() {
         return Err(hyprdesk_i18n::tr(
-            "Il manque une pièce (greetd, cage, utilisateur greeter, hyprdesk dans /usr, \
-             configuration) : rien n'a été changé.",
+            "Il manque une pièce (greetd, Hyprland ou cage, utilisateur greeter, \
+             hyprdesk dans /usr, configuration) : rien n'a été changé.",
         )
         .to_string());
     }
-    if let Some(dm) = display_manager().filter(|d| d != "greetd.service") {
-        std::fs::write(PREVIOUS, format!("{dm}\n")).map_err(|e| e.to_string())?;
-        run(&["systemctl", "disable", &dm])?;
+    let c = connexion()?;
+    let en_place = display_manager();
+    let ancien = en_place.as_deref().filter(|d| nom_court(d) != GREETD);
+    let commandes = c.prendre(ancien);
+    if let Some(f) = c.service_de_greetd(Path::new("/")) {
+        use std::os::unix::fs::PermissionsExt;
+        let chemin = Path::new(&f.chemin);
+        write_atomic(chemin, f.contenu.as_bytes())
+            .and_then(|()| {
+                std::fs::set_permissions(chemin, std::fs::Permissions::from_mode(f.mode))
+            })
+            .map_err(|e| format!("{} : {e}", f.chemin))?;
     }
-    run(&["systemctl", "enable", "greetd.service"])
+    // greetd déjà là : ce qui est retenu le reste.
+    let retenu = match en_place {
+        None => c.rendre_la_console(Path::new("/")).map(|_| CONSOLE),
+        Some(_) => ancien,
+    };
+    if let Some(dm) = retenu {
+        std::fs::write(PREVIOUS, format!("{dm}\n")).map_err(|e| e.to_string())?;
+    }
+    commandes.iter().try_for_each(lancer)
 }
 
 /// Revient au gestionnaire d'avant : il est activé d'abord, greetd n'est
-/// coupé qu'ensuite ; sans gestionnaire installé, rien ne change (le poste
-/// ne doit jamais rester sans écran de connexion).
+/// coupé qu'ensuite. Sans gestionnaire installé, ou s'il n'y en avait pas, la
+/// connexion se fait en console si la machine en a une ; sinon rien ne change
+/// (le poste ne doit jamais rester sans moyen d'ouvrir une session).
 pub fn restore() -> Result<(), String> {
-    let prev = previous_dm(std::fs::read_to_string(PREVIOUS).ok(), unit_exists).ok_or_else(|| {
+    let c = connexion()?;
+    let retenu = std::fs::read_to_string(PREVIOUS).ok();
+    let console = c.rendre_la_console(Path::new("/"));
+    let prev = if console.is_some() && retenu.as_deref().map(str::trim) == Some(CONSOLE) {
+        None
+    } else {
+        previous_dm(retenu, |court| c.nom(court), |dm| c.installe(dm).réussit())
+    };
+    let commandes = prev.map(|dm| c.rendre(&dm)).or(console).ok_or_else(|| {
         hyprdesk_i18n::tr(
             "Aucun autre gestionnaire de connexion installé (GDM, SDDM, LightDM, ly) : greetd reste en place.",
         )
         .to_string()
     })?;
-    run(&["systemctl", "enable", "--force", &prev])?;
-    let _ = run(&["systemctl", "disable", "greetd.service"]);
-    // Le lien display-manager.service vise maintenant `prev` (enable --force).
+    // La première pose l'ancien ; retirer greetd ensuite ne peut rien casser.
+    if let Some((pose, retrait)) = commandes.split_first() {
+        lancer(pose)?;
+        for c in retrait {
+            let _ = lancer(c);
+        }
+    }
     Ok(())
 }
 
@@ -1103,20 +1142,39 @@ mod tests {
     #[test]
     fn gestionnaire_a_retablir() {
         let only = |names: &'static [&'static str]| move |u: &str| names.contains(&u);
+        let nom = |court: &str| format!("{court}.service");
         assert_eq!(
-            previous_dm(Some("sddm.service\n".into()), only(&["sddm.service"])).as_deref(),
+            previous_dm(Some("sddm.service\n".into()), nom, only(&["sddm.service"])).as_deref(),
             Some("sddm.service")
         );
         assert_eq!(
-            previous_dm(Some("sddm.service".into()), only(&["lightdm.service"])).as_deref(),
+            previous_dm(Some("sddm.service".into()), nom, only(&["lightdm.service"])).as_deref(),
             Some("lightdm.service"),
             "unité retenue absente : une autre installée"
         );
         assert_eq!(
-            previous_dm(Some("greetd.service".into()), only(&["greetd.service"])),
+            previous_dm(
+                Some("greetd.service".into()),
+                nom,
+                only(&["greetd.service"])
+            ),
             None
         );
-        assert_eq!(previous_dm(None, only(&[])), None, "rien : greetd reste");
+        assert_eq!(
+            previous_dm(None, nom, only(&[])),
+            None,
+            "rien : greetd reste"
+        );
+        // OpenRC : des noms sans suffixe.
+        assert_eq!(
+            previous_dm(
+                Some("greetd".into()),
+                str::to_string,
+                only(&["greetd", "ly"])
+            )
+            .as_deref(),
+            Some("ly")
+        );
     }
 
     /// Écriture atomique : contenu remplacé, mode d'origine gardé, pas de
@@ -1174,10 +1232,12 @@ mod tests {
         let src = config_toml(
             &format!("{SYSTEM_BIN} greeter"),
             1,
+            "_greetd",
             &p,
             Compositor::Hyprland("start-hyprland"),
         );
         assert!(src.starts_with(HEADER));
+        assert!(src.contains("\nuser = \"_greetd\"\n"));
         let (cmd, vt) = parse_config(&src);
         assert_eq!(
             cmd.as_deref(),
@@ -1196,6 +1256,7 @@ mod tests {
         let (cmd, _) = parse_config(&config_toml(
             &format!("{SYSTEM_BIN} greeter"),
             1,
+            "greeter",
             &fr(),
             Compositor::Cage,
         ));
@@ -1399,8 +1460,12 @@ mod tests {
     fn paquets_selon_la_distribution() {
         let arch = packages_argv(|p| p == "pacman").unwrap();
         assert_eq!(arch[0], "pacman");
-        assert!(arch.contains(&"greetd") && arch.contains(&"cage"));
-        assert_eq!(packages_argv(|p| p == "apt-get").unwrap()[0], "apt-get");
+        assert_eq!(arch[4..], ["greetd", "cage"]);
+        // Hyprland porte l'écran : pas de cage (absent des dépôts d'Artix).
+        let artix = packages_argv(|p| p == "pacman" || p == "start-hyprland");
+        assert_eq!(artix.unwrap()[4..], ["greetd"]);
+        let deb = packages_argv(|p| p == "apt-get").unwrap();
+        assert_eq!(deb, ["apt-get", "install", "-y", "greetd", "cage"]);
         assert!(packages_argv(|_| false).is_none());
     }
 }

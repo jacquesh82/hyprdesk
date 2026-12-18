@@ -15,7 +15,8 @@
 # dossier que l'utilisateur peut modifier, MLG-152) :
 #   - /usr/local/bin/hyprdesk-greeter, que lance greetd ;
 #   - /usr/local/bin/hyprdesk, l'outil de mise en place (en root) ;
-#   - greetd et cage installés s'ils manquent (greeter setup packages) ;
+#   - greetd installé s'il manque, et cage sans Hyprland (greeter setup
+#     packages) ;
 #   - le profil de l'écran (clavier, thème, écrans, langue) pris dans la
 #     session (greeter setup profile), puis /etc/greetd et PAM (greeter
 #     setup install) ;
@@ -75,12 +76,13 @@ fi
 SETUP="$ROOT_DIR/hyprdesk"
 
 hd_step "📦" "greetd" "greetd"
-if command -v greetd >/dev/null 2>&1 && { command -v cage >/dev/null 2>&1 || command -v Hyprland >/dev/null 2>&1; }; then
+hyprdesk_greeter_probe "$(hyprdesk_pm)"
+if [[ "$HYPRDESK_GREETER" == ready ]]; then
     hd_ok "$(hyprdesk_t "greetd présent, et de quoi porter l'écran (Hyprland ou cage)" "greetd present, and something to carry the screen (Hyprland or cage)")"
 elif ((COMP_NO_DEPS)); then
     hd_warn "$(hyprdesk_t "greetd ou cage absent (--no-deps) : la bascule sera refusée" "greetd or cage missing (--no-deps): the switch will be refused")"
 else
-    comp_root_act "$(hyprdesk_t "paquets greetd et cage" "greetd and cage packages")" "$SETUP" greeter setup packages
+    comp_root_act "$(hyprdesk_t "paquet greetd" "greetd package")" "$SETUP" greeter setup packages
 fi
 
 hd_step "🖥" "Mise en place" "Setup" \
@@ -102,6 +104,7 @@ if ((ENABLE)); then
         ((COMP_DRY)) || hd_ok "$(hyprdesk_t "activé : il s'affichera au prochain démarrage" "enabled: shown at next boot")"
     else
         hd_warn "$(hyprdesk_t "bascule refusée : le gestionnaire de connexion en place reste (voir le journal)" "switch refused: the current login manager stays (see the log)")"
+        ENABLE=0
     fi
 else
     hd_note "$(hyprdesk_t "pas de bascule (--no-enable) ; plus tard : sudo $SETUP greeter setup enable" "no switch (--no-enable); later: sudo $SETUP greeter setup enable")"
@@ -111,5 +114,8 @@ comp_optdeps mpv ffmpeg fprintd
 
 hd_section "📝" "Ensuite" "Next"
 hd_note "$(hyprdesk_t "essai sans greetd : $ROOT_DIR/hyprdesk-greeter --demo --window" "try it without greetd: $ROOT_DIR/hyprdesk-greeter --demo --window")"
-((ENABLE)) && hd_note "$(hyprdesk_t "redémarrer pour le voir : systemctl reboot" "reboot to see it: systemctl reboot")"
+if ((ENABLE)); then
+    while IFS=$'\t' read -r phrase _; do hd_warn "$phrase"; done < <(hyprdesk_autologin_notes)
+fi
+((ENABLE)) && hd_note "$(hyprdesk_t "redémarrer pour le voir :" "reboot to see it:") $(hyprdesk_reboot_hint)"
 hd_note "$(hyprdesk_t "retour en arrière : bash packaging/greeter/uninstall.sh" "undo: bash packaging/greeter/uninstall.sh")"

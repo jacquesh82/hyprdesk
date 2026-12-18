@@ -210,6 +210,12 @@ comp_optdeps() {
     return 0
 }
 
+# comp_bureau : le bureau hyprdesk est installé ; il tient alors lui-même
+# l'agent polkit et le portail.
+comp_bureau() {
+    [[ -x "$HOME/.local/bin/hyprdesk" || -x "$COMP_BIN_DIR/hyprdesk" || -x "$COMP_SYSTEM_BIN/hyprdesk" ]]
+}
+
 # comp_session_env : l'environnement de la session transmis à systemd avant
 # d'y démarrer un service (comme import_session_env d'install.sh).
 comp_session_env() {

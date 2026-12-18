@@ -89,10 +89,10 @@ pub fn system_options(
 /// Ce que le démon voit au démarrage.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Seen {
-    /// Son propre environnement (hérité de systemd).
+    /// Son propre environnement (hérité de la session).
     pub own: Option<String>,
-    /// L'environnement de systemd (`systemctl --user show-environment`) ;
-    /// `None` s'il est illisible ou sans la variable.
+    /// L'environnement que tient systemd, vide s'il n'a pas la variable ;
+    /// `None` sans systemd : `hyprdesk start` a transmis celui du démon.
     pub systemd: Option<String>,
     /// Le portail : `None` s'il ne tourne pas, sinon sa valeur (vide si
     /// absente).
@@ -106,7 +106,7 @@ pub struct Seen {
 pub enum Target {
     /// L'environnement du démon (ce qu'il lit et lance lui-même).
     Daemon,
-    /// systemd et l'activation D-Bus (portail, services activés).
+    /// L'activation D-Bus, et systemd s'il est là (portail, services activés).
     Systemd,
     /// Hyprland : les applications lancées par hyprdesk et par Hyprland.
     Hyprland,
@@ -138,7 +138,7 @@ impl Target {
     pub fn label(self) -> String {
         crate::i18n::tr(match self {
             Target::Daemon => "démon",
-            Target::Systemd => "systemd et D-Bus",
+            Target::Systemd => "programmes démarrés par la session",
             Target::Hyprland => "Hyprland (applications lancées)",
             Target::Portal => "portail relancé",
         })
@@ -162,7 +162,7 @@ pub fn plan(seen: &Seen) -> Option<Plan> {
         return None;
     }
     let own_ok = seen.own.as_deref().is_some_and(names_hyprdesk);
-    let systemd_ok = seen.systemd.as_deref().is_some_and(names_hyprdesk);
+    let systemd_ok = seen.systemd.as_deref().map_or(own_ok, names_hyprdesk);
     let portal_ok = seen.portal.as_deref().is_none_or(names_hyprdesk);
     let value = if own_ok {
         seen.own.clone().unwrap_or_default()
@@ -329,7 +329,7 @@ pub fn service(
             .to_string()
         } else {
             crate::i18n::tr(
-                "ne nomme pas hyprdesk : relancer le démon (systemctl --user restart hyprdesk) pour la réparer",
+                "ne nomme pas hyprdesk : relancer le démon (hyprdesk restart) pour la réparer",
             )
             .to_string()
         });
@@ -357,21 +357,28 @@ pub fn service(
 
 // --- Effets ------------------------------------------------------------------
 
-/// Valeur de `name` dans la sortie de `systemctl --user show-environment`.
-pub fn env_value(listing: &str, name: &str) -> Option<String> {
+/// Valeur de `name` dans une liste `NOM=valeur`.
+pub fn env_value(listing: &[String], name: &str) -> Option<String> {
     listing
-        .lines()
+        .iter()
         .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
         .map(str::to_string)
 }
 
-/// Valeur de systemd (`None` : illisible ou absente).
+/// Valeur que systemd donne aux programmes qu'il démarre, vide s'il ne l'a
+/// pas ; `None` s'il n'est pas là.
 pub fn systemd_value() -> Option<String> {
-    let out = std::process::Command::new("systemctl")
-        .args(["--user", "show-environment"])
-        .output()
-        .ok()?;
-    env_value(&String::from_utf8_lossy(&out.stdout), VAR)
+    let liste: Vec<String> = crate::bus::propriété(
+        crate::bus::Bus::Session,
+        crate::bus::Activation::Jamais,
+        crate::bus::Cible {
+            nom: "org.freedesktop.systemd1",
+            chemin: "/org/freedesktop/systemd1",
+            iface: "org.freedesktop.systemd1.Manager",
+        },
+        "Environment",
+    )?;
+    Some(env_value(&liste, VAR).unwrap_or_default())
 }
 
 /// `env.lua` porte-t-il la ligne de hyprdesk ?
@@ -417,14 +424,6 @@ pub fn prepare(explicit_value: Option<String>) -> (Seen, Option<Plan>) {
     (seen, p)
 }
 
-fn run(cmd: &str, args: &[&str]) -> Result<(), String> {
-    match std::process::Command::new(cmd).args(args).status() {
-        Ok(s) if s.success() => Ok(()),
-        Ok(s) => Err(format!("{cmd} : {s}")),
-        Err(e) => Err(format!("{cmd} : {e}")),
-    }
-}
-
 /// Pose la valeur dans l'environnement de Hyprland (`hl.env` à chaud) :
 /// les applications qu'il lance, celles de hyprdesk comprises, la reçoivent.
 fn hyprland_env(value: &str) -> Result<(), String> {
@@ -459,13 +458,16 @@ pub fn repair(seen: &Seen, plan: Option<&Plan>) -> Record {
         for t in &p.targets {
             let done = match t {
                 Target::Daemon => Ok(()),
-                Target::Systemd => run("systemctl", &["--user", "set-environment", &pair])
-                    .and_then(|_| run("dbus-update-activation-environment", &[pair.as_str()])),
+                Target::Systemd => {
+                    let c = hyprdesk_hote::hote().transmettre(&[&pair]);
+                    match c.préparer().status() {
+                        Ok(s) if s.success() => Ok(()),
+                        Ok(s) => Err(format!("{} : {s}", c.programme)),
+                        Err(e) => Err(format!("{} : {e}", c.programme)),
+                    }
+                }
                 Target::Hyprland => hyprland_env(&p.value),
-                Target::Portal => run(
-                    "systemctl",
-                    &["--user", "try-restart", "xdg-desktop-portal.service"],
-                ),
+                Target::Portal => crate::bus::relancer(crate::portal_relance::FRONTEND),
             };
             match done {
                 Ok(()) => r.repaired.push(*t),
@@ -583,11 +585,23 @@ mod tests {
         assert_eq!(p.value, VALUE);
         // systemd remis à zéro à la main : lui seul.
         let p = plan(&Seen {
-            systemd: None,
+            systemd: Some(String::new()),
             ..bon.clone()
         })
         .unwrap();
         assert_eq!(p.targets, vec![Target::Systemd]);
+        // Sans systemd, l'environnement du démon fait foi.
+        let sans = Seen {
+            systemd: None,
+            ..bon.clone()
+        };
+        assert_eq!(plan(&sans), None);
+        let p = plan(&Seen {
+            own: Some("Hyprland".into()),
+            ..sans
+        })
+        .unwrap();
+        assert!(p.targets.contains(&Target::Systemd));
     }
 
     #[test]
@@ -661,7 +675,7 @@ mod tests {
         match &s.holder {
             Holder::Hyprdesk(by) => {
                 assert!(by.contains("réparée"), "{by}");
-                assert!(by.contains("systemd"), "{by}");
+                assert!(by.contains("démarrés par la session"), "{by}");
             }
             h => panic!("{h:?}"),
         }
@@ -671,7 +685,7 @@ mod tests {
         assert_eq!(s.holder, Holder::Other("Hyprland".into()));
         let n = s.note.unwrap();
         assert!(n.contains("non vérifiée"), "{n}");
-        assert!(n.contains("systemctl --user restart hyprdesk"), "{n}");
+        assert!(n.contains("hyprdesk restart"), "{n}");
         // Absente : personne ne la tient.
         let s = service(None, None, false, None);
         assert_eq!(s.holder, Holder::Free);
@@ -691,8 +705,13 @@ mod tests {
 
     #[test]
     fn valeur_dans_la_liste_de_systemd() {
-        let l = "HOME=/home/moi\nXDG_CURRENT_DESKTOPX=non\nXDG_CURRENT_DESKTOP=hyprdesk:Hyprland\n";
-        assert_eq!(env_value(l, VAR).as_deref(), Some(VALUE));
-        assert_eq!(env_value("HOME=/x\n", VAR), None);
+        let l = [
+            "HOME=/home/moi",
+            "XDG_CURRENT_DESKTOPX=non",
+            "XDG_CURRENT_DESKTOP=hyprdesk:Hyprland",
+        ]
+        .map(String::from);
+        assert_eq!(env_value(&l, VAR).as_deref(), Some(VALUE));
+        assert_eq!(env_value(&l[..1], VAR), None);
     }
 }

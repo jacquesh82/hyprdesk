@@ -96,7 +96,7 @@ fn enfants(procs: &[Proc]) -> HashMap<i32, Vec<usize>> {
 }
 
 /// Applications à fenêtres, puis processus d'arrière-plan réunis par unité
-/// systemd. Chaque liste est triée par processeur décroissant.
+/// systemd, ou par programme sans elle. Chaque liste est triée par processeur décroissant.
 pub fn regrouper(procs: &[Proc], fenetres: &[Fenetre]) -> (Vec<Application>, Vec<Application>) {
     let index: HashMap<i32, usize> = procs.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
     let enfants = enfants(procs);
@@ -145,8 +145,14 @@ pub fn regrouper(procs: &[Proc], fenetres: &[Fenetre]) -> (Vec<Application>, Vec
     }
     let mut fond: BTreeMap<String, Application> = BTreeMap::new();
     for p in procs.iter().filter(|p| !pris.contains(&p.pid)) {
-        let a = fond.entry(p.cgroup.clone()).or_insert_with(|| Application {
-            nom: crate::cgroup::desechapper(p.unit()),
+        // Sans unité (OpenRC), le cgroup est celui de toute la session :
+        // réunir d'après lui mettrait Hyprland et le reste ensemble.
+        let (cle, nom) = match p.unit() {
+            "" => (p.name.clone(), p.name.clone()),
+            u => (p.cgroup.clone(), crate::cgroup::desechapper(u)),
+        };
+        let a = fond.entry(cle).or_insert_with(|| Application {
+            nom,
             unite: p.unit().to_string(),
             cgroup: p.cgroup.clone(),
             ..Default::default()
@@ -160,6 +166,7 @@ pub fn regrouper(procs: &[Proc], fenetres: &[Fenetre]) -> (Vec<Application>, Vec
     // Une unité d'un seul programme prend son nom.
     for a in &mut fond {
         if a.pids.len() == 1
+            && !a.unite.is_empty()
             && let Some(&i) = index.get(&a.pids[0])
         {
             a.nom = format!("{} ({})", procs[i].name, a.nom);
@@ -307,6 +314,25 @@ mod tests {
         assert_eq!(fond.len(), 2);
         assert_eq!(fond[0].nom, "Hyprland (session-2.scope)");
         assert!(fond.iter().any(|a| a.nom == "pipewire (pipewire.service)"));
+    }
+
+    /// MLG-628 : sous elogind, la session entière est dans le cgroup `2`.
+    #[test]
+    fn sans_systemd_regroupe_par_programme() {
+        let procs = vec![
+            p(1, 0, "Hyprland", 5.0, "2"),
+            p(10, 1, "pipewire", 2.0, "2"),
+            p(11, 1, "hypridle", 1.0, "2"),
+            p(12, 1, "hypridle", 1.0, "2"),
+        ];
+        let (apps, fond) = regrouper(&procs, &[]);
+        assert!(apps.is_empty());
+        let noms: Vec<(&str, usize)> = fond
+            .iter()
+            .map(|a| (a.nom.as_str(), a.pids.len()))
+            .collect();
+        assert_eq!(noms, [("Hyprland", 1), ("hypridle", 2), ("pipewire", 1)]);
+        assert!(fond.iter().all(|a| a.unite.is_empty()));
     }
 
     #[test]

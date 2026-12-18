@@ -20,6 +20,7 @@ name = "hyprdesk-helper"
 path = "src/main.rs"
 
 [dependencies]
+hyprdesk-hote = { path = "../hyprdesk-hote" }
 hyprdesk-i18n = { path = "../hyprdesk-i18n" }
 libc = "0.2"
 # Profil de l'écran de connexion (JSON) et config.toml de greetd.

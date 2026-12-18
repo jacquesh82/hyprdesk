@@ -61,8 +61,8 @@ par sudo au terminal, et le récapitulatif le dit. Hors Wayland, avec
 les questions sont posées au terminal et la raison est dite en une ligne.
 
 Installé par le paquet seul, hyprdesk affiche les deux modes après
-l'installation : dans Hyprland, le service utilisateur et les lignes de
-`hyprdesk snippet` ; bureau complet, en plus
+l'installation : dans Hyprland, les lignes de `hyprdesk snippet`
+(`hyprdesk start`) ; bureau complet, en plus
 `sudo hyprdesk greeter setup enable`. `hyprdesk config set install_mode
 hyprland|full` retient le mode pour doctor et Réglages.
 
@@ -74,11 +74,12 @@ commandes), trois binaires dédiés s'occupent de l'authentification :
 démon, ni Lua, ni index de fichiers), et `hyprdesk lock`, `hyprdesk greeter`
 et `hyprdesk polkit-ui` leur passent la main. Un quatrième,
 `hyprdesk-theme-engine`, tient le thème : Réglages → Thème et
-`hyprdesk config set theme.*` passent par le même moteur. Deux autres les
-accompagnent : `hyprdesk-portal`, le backend des portails freedesktop
+`hyprdesk config set theme.*` passent par le même moteur. Un autre les
+accompagne : `hyprdesk-portal`, le backend des portails freedesktop
 (dialogue de fichiers, captures, sélecteur du partage d'écran, raccourcis
-globaux, impression…), et `hyprdesk-scout`, le gestionnaire de fichiers
-HyprFiles, avec son lien `hyprfiles`. `install.sh`, `update.sh` et
+globaux, impression…). Les applications (HyprFiles, HyprTerm, HyprPerf,
+HyprStore, HyprNote, HyprCalc) ont chacune leur paquet, à côté de celui du
+bureau. `install.sh`, `update.sh` et
 `uninstall.sh` les posent, les mettent à jour et les retirent tous de la
 même façon, par le paquet comme en compilation ; le bilan de l'installation
 vérifie que chacun est en place.
@@ -87,8 +88,8 @@ Cinq d'entre eux s'installent aussi seuls, sans le bureau ni son démon :
 `bash packaging/lock/install.sh` (verrouillage et sa pile PAM),
 `packaging/greeter/install.sh` (écran de connexion par greetd ; le binaire
 `hyprdesk` l'accompagne dans `/usr/local/bin`, comme seul outil de mise en
-place), `packaging/polkit/install.sh` (agent polkit avec son propre service
-utilisateur), `packaging/theme-engine/install.sh` (moteur de thème) et
+place), `packaging/polkit/install.sh` (agent polkit, démarré par son
+propre service ou une ligne de hyprland.lua), `packaging/theme-engine/install.sh` (moteur de thème) et
 `packaging/portal/install.sh` (le backend des portails, MLG-462).
 Chacun a son `uninstall.sh`, `--dry-run` pour voir ce qui changerait,
 `--binary` pour un binaire déjà construit, et propose ses propres
@@ -100,7 +101,7 @@ Ctrl+F par l'index des fichiers, qu'il lance lui-même
 (`hyprdesk-portal index daemon`) —, au thème par défaut sans les réglages
 de hyprdesk. Le script pose le binaire (41,7 Mio, lié à la seule
 bibliothèque C ; Wayland, Vulkan, les polices et libmpv sont ouverts à
-l'exécution), `hyprdesk-portal.service` et son activation D-Bus,
+l'exécution), son activation D-Bus et
 `hyprdesk.portal`, puis relance le socle et le frontend sans demande en
 cours (`hyprdesk-portal relancer`). Wallpaper n'est pas déclaré : le fond
 d'écran se pose par le bureau hyprdesk. Le frontend n'emploie que le
@@ -136,7 +137,12 @@ celles qui manquent (`--optional-deps ask|all|none`), `update.sh` propose
 celles qui manquent encore après une mise à jour, et `hyprdesk doctor` comme
 les paquets suivent la même table.
 
-Le script met aussi en place le service systemd utilisateur. Il crée
+Le script ajoute aussi une ligne de démarrage à `hyprland.lua`, la même avec
+systemd, OpenRC ou un autre : `hl.exec_cmd("<chemin>/hyprdesk start")`.
+hyprdesk se supervise ensuite lui-même : il revient après un plantage et tient
+son journal (`hyprdesk logs`). La ligne des versions jusqu'à la 0.4, qui
+démarrait `hyprdesk.service`, est remplacée et le service retiré ; une ligne
+écrite par vous est gardée, avec le service qu'elle démarre. Le script crée
 `~/.config/hypr/hyprdesk.lua` s'il manque et sauvegarde `hyprland.lua`
 avant d'y toucher (`hyprland.lua.avant-hyprdesk-*.bak`). Le bilan final
 montre les composants en marche et ce qu'il reste à faire.
@@ -187,6 +193,9 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 | `--system-keyboard` | applique la même disposition à tout le système |
 | `--greeter` / `--no-greeter` | `--greeter` vaut `--mode full` ; `--no-greeter` laisse l'écran de connexion tel quel cette fois, quel que soit le mode |
 | `--optional-deps ask\|all\|none` | comment traiter les dépendances facultatives |
+| `--widget-deps` / `--no-widget-deps` | installe les programmes des widgets Réseau, Bluetooth et énergie (NetworkManager, bluez, power-profiles-daemon, brightnessctl) et démarre leurs services, ou les laisse de côté. Coché dans l'assistant. NetworkManager n'est pas proposé quand un autre programme tient le réseau (dhcpcd, systemd-networkd, iwd…), ni power-profiles-daemon à côté de TLP, tuned ou auto-cpufreq |
+| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc` / `--no-…` | installe cette application, ou la laisse de côté. Chacune a sa case dans l'assistant, cochée par défaut, et se met à jour avec hyprdesk. HyprNote devient l'éditeur par défaut des fichiers texte (texte, Markdown, YAML, JSON, XML, TOML, CSV, journaux) qui n'en ont pas encore ; un éditeur que vous avez choisi le reste |
+| `--no-apps` | écarte les six : le bureau seul |
 | `--lyra` / `--no-lyra` | installe l'assistante LYRA, ou non (non, sauf demandée ; gardée si déjà là) |
 | `--mymfa` / `--no-mymfa` | installe le trousseau myMFA, l'intégration Secret Service et le module PAM, ou non (non, sauf demandé ; gardé si déjà là) |
 | `--no-hyprbars` | passe le plugin de barres de titre Hyprbars |
@@ -196,6 +205,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 | `--no-autostart` | passe l'entrée de démarrage de Hyprland |
 | `--no-lock-key` | passe le raccourci de verrouillage `SUPER + L` |
 | `--remove-hyprpaper` | retire hyprpaper du démarrage automatique |
+| `--keep-polkit-agent` | garde l'agent polkit déjà lancé (polkit-kde, hyprpolkitagent…) au lieu de celui de hyprdesk |
 | `--verbose` | sortie complète des commandes au terminal |
 
 ### Intégrations
@@ -219,7 +229,7 @@ depuis le dépôt (`install_nightly_build.sh`), il recompile quand le dépôt a
 avancé depuis le commit de la compilation, ou qu'un binaire manque. Les
 dépendances facultatives absentes sont dites, puis proposées après la mise
 à jour (`--optional-deps ask|all|none` ; `none` sans terminal ou avec
-`--yes`). Seul `hyprdesk.service` est relancé : à son démarrage, hyprdesk
+`--yes`). Seul hyprdesk est relancé : à son démarrage, hyprdesk
 relance un backend de portail remplacé, puis le portail, sans demande en
 cours, et xdg-desktop-portal-hyprland sans partage d'écran en cours.
 
@@ -292,7 +302,7 @@ et LYRA peut le ranger avec vous.
   démarrage automatique) ; l'entrée posée se voit et se règle dans
   Réglages → Démarrage automatique.
 - **Écran de connexion** (`GDM`, `SDDM`, `LightDM`) : un greeter sous greetd
-  et cage prend la place au prochain démarrage ; `sudo hyprdesk greeter
+  prend la place au prochain démarrage, avec systemd ou OpenRC ; `sudo hyprdesk greeter
   setup restore` revient à l'écran d'avant. Fond image ou **vidéo en boucle**
   (rendue par mpv en GPU quand il est là, décodée par hyprdesk sinon), vidéo
   livrée par défaut, et formulaire placable en neuf points de l'écran.
@@ -644,14 +654,17 @@ Le raccourci se règle dans **Réglages → Raccourcis** (`keys.perfmon`, `none`
 le coupe). Le rouvrir lève la fenêtre déjà ouverte.
 
 Chaque application lancée par hyprdesk (Lanceur, Dock, bureau, Panorama)
-tourne dans sa propre scope systemd, que HyprPerf plafonne, gèle ou arrête
+tourne dans son propre groupe (cgroup), que HyprPerf plafonne, gèle ou arrête
 d'un bloc. L'onglet **Règles** de HyprPerf envoie un programme dans un
 groupe (`firefox → navigateurs.slice`) et dit ce que le démon fait seul :
 plus de processeur pour la fenêtre active, une alerte quand une application
 d'arrière-plan tient plusieurs cœurs pendant des minutes, une garde mémoire
 pour le bureau, les groupes Arrière-plan freinés en économie d'énergie, et
 24 h d'historique montrées dans Performances. Depuis un terminal :
-`hyprperf run <groupe> -- <commande>`.
+`hyprperf run <groupe> -- <commande>`. Groupes et règles marchent avec ou
+sans systemd, et sans droits d'administration. Sous OpenRC, hyprdesk les
+active à l'ouverture de la session ; s'ils sont inactifs, l'onglet
+**Groupes** dit pourquoi et propose **Activer les groupes**.
 
 **Ajouter ses propres raccourcis.** En tête de **Réglages → Raccourcis**, le
 bouton **Ajouter un raccourci** (la recherche des Réglages le trouve aussi)
@@ -1411,7 +1424,7 @@ L'installateur place deux exemples modifiables, `meteo` et `notes`, dans
 
 - **L'installation échoue.** Le journal `~/.local/state/hyprdesk/install-<date>.log`
   montre l'étape fautive et sa sortie complète ; corrigez, puis relancez.
-- **hyprdesk ne démarre pas.** `journalctl --user -u hyprdesk -n 50`, puis
+- **hyprdesk ne démarre pas.** `hyprdesk logs -n 50`, puis
   `hyprdesk doctor`.
 - **Une erreur de configuration.** hyprdesk signale le fichier et la ligne et
   garde la dernière configuration valide. `hyprdesk check [fichier]` vérifie

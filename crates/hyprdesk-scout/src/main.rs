@@ -6,6 +6,7 @@ mod archive_content;
 mod backend;
 mod backup;
 mod bands;
+mod behavior;
 mod browser;
 mod checksum;
 mod chooser;
@@ -41,6 +42,7 @@ mod tour;
 mod udisks;
 mod ui;
 mod watch;
+mod zoom;
 
 fn main() -> std::process::ExitCode {
     let mut arguments: Vec<_> = std::env::args_os().skip(1).collect();

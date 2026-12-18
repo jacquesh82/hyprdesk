@@ -44,7 +44,7 @@ for spec in \
     "greeter:hyprdesk-greeter:greeter setup install" \
     "polkit:hyprdesk-polkit:hyprdesk-polkit.service" \
     "theme-engine:hyprdesk-theme-engine:hyprdesk-theme-engine list" \
-    "portal:hyprdesk-portal:hyprdesk-portal.service"; do
+    "portal:hyprdesk-portal:org.freedesktop.impl.portal.desktop.hyprdesk.service"; do
     IFS=: read -r c b motif <<< "$spec"
     essai 0 "--bin $b" "packaging/$c/install.sh" --dry-run
     essai 0 "$motif" "packaging/$c/install.sh" --dry-run --no-deps --binary "$bins/$b"

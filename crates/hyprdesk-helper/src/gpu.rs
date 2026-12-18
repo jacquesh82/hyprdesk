@@ -2,19 +2,20 @@
 //! bascule à chaud vers `nvidia` et retour (MLG-162). Partie commune à
 //! hyprdesk (lecture, widget « gpu ») et au helper root, qui seul bascule
 //! (`hyprdesk-helper gpu apply …`) et applique les choix du démarrage
-//! (`hyprdesk-helper gpu boot`, hyprdesk-gpu.service) : MLG-507. La
+//! (`hyprdesk-helper gpu boot`, service hyprdesk-gpu) : MLG-507. La
 //! description complète des cibles et des choix est en tête de
 //! `src/gpu.rs` (hyprdesk).
 
+use hyprdesk_hote::{Commande, ServiceDemarrage, hote_de_la_machine};
 use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
 const NVIDIA_VENDOR: &str = "0x10de";
 const BOOT_FILE: &str = "/etc/hyprdesk/gpu-boot";
-const UNIT_NAME: &str = "hyprdesk-gpu.service";
-const UNIT_FILE: &str = "/etc/systemd/system/hyprdesk-gpu.service";
+const SERVICE: &str = "hyprdesk-gpu";
 const LOCK_FILE: &str = "/run/lock/hyprdesk-gpu.lock";
 /// Nœuds qui survivent au déchargement de nvidia (certains majeurs changent
 /// au chargement suivant).
@@ -241,7 +242,7 @@ pub fn parse_boot(s: &str) -> BTreeMap<String, Target> {
 fn render_boot(m: &BTreeMap<String, Target>) -> String {
     let mut s = String::from(
         "# Pilote du GPU aux prochains démarrages, choisi dans hyprdesk (widget « gpu »).\n\
-         # Appliqué par hyprdesk-gpu.service ; une adresse absente garde le pilote du démarrage.\n",
+         # Appliqué par le service hyprdesk-gpu ; une adresse absente garde le pilote du démarrage.\n",
     );
     for (a, t) in m {
         s.push_str(&format!("{a}={}\n", t.as_str()));
@@ -528,10 +529,10 @@ fn set_display(dev: &Path, on: bool) -> Result<(), String> {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        return Err(hyprdesk_i18n::tr(
-            "nvidia est chargé, mais nvidia_drm n'a pas créé de sortie d'affichage (voir journalctl -k)",
-        )
-        .to_string());
+        return Err(hyprdesk_i18n::tr!(
+            "nvidia est chargé, mais nvidia_drm n'a pas créé de sortie d'affichage (voir {c})",
+            c = hote_de_la_machine().messages_du_noyau()
+        ));
     }
     if run("rmmod", &["nvidia_drm"]) {
         Ok(())
@@ -572,10 +573,10 @@ fn to_nvidia(r: &Roots, dev: &Path, address: &str, display: bool) -> Result<(), 
     }
     let back = to_vfio(r, dev);
     Err(match back {
-        Ok(()) => hyprdesk_i18n::tr(
-            "Échec du chargement de nvidia, GPU rendu à vfio-pci (voir journalctl -k)",
-        )
-        .to_string(),
+        Ok(()) => hyprdesk_i18n::tr!(
+            "Échec du chargement de nvidia, GPU rendu à vfio-pci (voir {c})",
+            c = hote_de_la_machine().messages_du_noyau()
+        ),
         Err(e) => hyprdesk_i18n::tr!(
             "Échec du chargement de nvidia, et retour à vfio-pci impossible : {e}",
             e = e
@@ -584,22 +585,14 @@ fn to_nvidia(r: &Roots, dev: &Path, address: &str, display: bool) -> Result<(), 
 }
 
 /// Service système qui applique les choix au démarrage.
-fn unit(bin: &str) -> String {
-    format!(
-        "# Écrit par hyprdesk (widget « gpu ») : pilote du GPU choisi pour les démarrages.\n\
-         [Unit]\n\
-         Description=hyprdesk : pilote du GPU choisi au démarrage\n\
-         After=systemd-modules-load.service systemd-udev-settle.service\n\
-         Before=display-manager.service greetd.service\n\
-         ConditionPathExists={BOOT_FILE}\n\
-         \n\
-         [Service]\n\
-         Type=oneshot\n\
-         ExecStart={bin} gpu boot\n\
-         \n\
-         [Install]\n\
-         WantedBy=multi-user.target\n"
-    )
+fn service(bin: &str) -> ServiceDemarrage {
+    ServiceDemarrage {
+        nom: SERVICE,
+        origine: "Écrit par hyprdesk (widget « gpu ») : pilote du GPU choisi pour les démarrages.",
+        description: "hyprdesk : pilote du GPU choisi au démarrage",
+        commande: format!("{bin} gpu boot"),
+        si_fichier: BOOT_FILE,
+    }
 }
 
 /// Garde `target` pour les prochains démarrages (rien si c'est déjà le
@@ -612,27 +605,40 @@ fn save_boot(r: &Roots, gpu: &Gpu, target: Target) -> Result<(), String> {
     } else {
         m.insert(gpu.address.clone(), target);
     }
-    if m.is_empty() {
-        run("systemctl", &["disable", UNIT_NAME]);
-        let _ = std::fs::remove_file(UNIT_FILE);
-        let _ = std::fs::remove_file(&path);
-        run("systemctl", &["daemon-reload"]);
-        return Ok(());
-    }
+    let demarrage = hote_de_la_machine().demarrage().ok_or_else(|| {
+        hyprdesk_i18n::tr("ce système ne laisse pas hyprdesk piloter ses services").to_string()
+    })?;
+    let lancer = |c: &Commande| {
+        let a: Vec<&str> = c.arguments.iter().map(String::as_str).collect();
+        run(c.programme, &a)
+    };
     // Le binaire en cours (lancé par pkexec, donc root et à jour) : le helper,
     // ou un hyprdesk root d'avant le helper (ancien chemin).
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let bin = exe.to_string_lossy();
+    let s = service(&exe.to_string_lossy());
+    let fichier = demarrage.fichier(&s);
+    if m.is_empty() {
+        for c in demarrage.avant_retrait(&s) {
+            lancer(&c);
+        }
+        let _ = std::fs::remove_file(&fichier.chemin);
+        let _ = std::fs::remove_file(&path);
+        for c in demarrage.apres_retrait() {
+            lancer(&c);
+        }
+        return Ok(());
+    }
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{} : {e}", d.display()))?;
     }
     write(&path, &render_boot(&m))?;
-    write(Path::new(UNIT_FILE), &unit(&bin))?;
-    if !(run("systemctl", &["daemon-reload"]) && run("systemctl", &["enable", UNIT_NAME])) {
-        return Err(hyprdesk_i18n::tr!(
-            "activation de {u} impossible",
-            u = UNIT_NAME
-        ));
+    let chemin = Path::new(&fichier.chemin);
+    write(chemin, &fichier.contenu)?;
+    std::fs::set_permissions(chemin, std::fs::Permissions::from_mode(fichier.mode))
+        .map_err(|e| format!("{} : {e}", fichier.chemin))?;
+    if !demarrage.poser(&s).iter().all(lancer) {
+        let nom = chemin.file_name().unwrap_or_default().to_string_lossy();
+        return Err(hyprdesk_i18n::tr!("activation de {u} impossible", u = nom));
     }
     Ok(())
 }
@@ -675,7 +681,7 @@ pub fn apply(target: Target, address: &str, persist: Persist) -> Result<(), Stri
     Ok(())
 }
 
-/// `hyprdesk-helper gpu boot` (root, hyprdesk-gpu.service) : applique les choix gardés.
+/// `hyprdesk-helper gpu boot` (root, service hyprdesk-gpu) : applique les choix gardés.
 pub fn boot() -> Result<(), String> {
     let r = Roots::default();
     let saved = parse_boot(&read(&r.etc.join("hyprdesk/gpu-boot")));
@@ -832,8 +838,20 @@ mod tests {
 
     #[test]
     fn service_lance_le_helper_root() {
-        let u = unit("/usr/bin/hyprdesk-helper");
-        assert!(u.contains("ExecStart=/usr/bin/hyprdesk-helper gpu boot"));
-        assert!(u.contains("Before=display-manager.service"));
+        let s = service("/usr/bin/hyprdesk-helper");
+        let fichier = |h: &str| {
+            let h = hyprdesk_hote::par_id(h).unwrap();
+            h.demarrage().unwrap().fichier(&s)
+        };
+        let u = fichier("systemd");
+        assert_eq!(u.chemin, "/etc/systemd/system/hyprdesk-gpu.service");
+        assert!(
+            u.contenu
+                .contains("ExecStart=/usr/bin/hyprdesk-helper gpu boot")
+        );
+        assert!(u.contenu.contains("Before=display-manager.service"));
+        let o = fichier("openrc");
+        assert_eq!(o.chemin, "/etc/init.d/hyprdesk-gpu");
+        assert!(o.contenu.contains("\t/usr/bin/hyprdesk-helper gpu boot\n"));
     }
 }

@@ -25,6 +25,7 @@ local PROFILES = {
 local function profile()
     local pp = hd.power_profile()
     if pp then return (pp.active ~= "" and pp.active or nil), pp end
+    if not hd.has("powerprofilesctl") then return nil end
     local p = hd.exec("powerprofilesctl get 2>/dev/null")
     return p ~= "" and p or nil
 end

@@ -1188,8 +1188,11 @@ fn lasso_finds_covered_items() {
     };
     assert!(lasso_hits(grid, columns, width, below).is_empty());
     // Liste : seules les lignes comptent.
-    let row = list_pitch(text);
-    let list = Layout::List { text_size: text };
+    let row = list_pitch(21., text);
+    let list = Layout::List {
+        icon_size: 21.,
+        text_size: text,
+    };
     let area = Rectangle {
         x: 300.,
         y: LIST_PADDING.1 + row * 2.2,
@@ -1823,6 +1826,46 @@ fn animated_gif_and_apng_play_their_frames() {
             ),
             Ok(preview::Preview::Animation { .. })
         ));
+    }
+}
+
+/// Une vidéo montre une de ses images dans la grille, à la taille demandée ;
+/// un son, un lien et un fichier illisible gardent leur icône.
+#[test]
+fn videos_have_thumbnails() {
+    let temp = tempfile::tempdir().unwrap();
+    let entry = |name: &str| {
+        let path = temp.path().join(name);
+        if !path.exists() {
+            fs::write(&path, b"rien").unwrap();
+        }
+        scout_fs::entry(path).unwrap()
+    };
+    for name in ["a.mp4", "b.MKV", "c.webm", "d.avi", "e.m4v", "f.png"] {
+        assert!(preview::has_thumbnail(&entry(name)), "{name}");
+    }
+    for name in ["a.mp3", "b.ts", "c.pdf", "d.txt"] {
+        assert!(!preview::has_thumbnail(&entry(name)), "{name}");
+    }
+    let link = temp.path().join("lien.mp4");
+    std::os::unix::fs::symlink(temp.path().join("a.mp4"), &link).unwrap();
+    assert!(!preview::has_thumbnail(&scout_fs::entry(link).unwrap()));
+    assert!(preview::thumbnail(&entry("a.mp4"), 128, &Cancel::default()).is_none());
+    // Une vraie vidéo, si ffmpeg est là pour la faire.
+    let video = temp.path().join("vraie.mp4");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=duration=1:size=640x360:rate=5")
+        .arg(&video)
+        .status()
+        .is_ok_and(|status| status.success());
+    if made {
+        match preview::thumbnail(&entry("vraie.mp4"), 128, &Cancel::default()) {
+            Some(iced::widget::image::Handle::Rgba { width, height, .. }) => {
+                assert_eq!((width, height), (128, 72));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }
 

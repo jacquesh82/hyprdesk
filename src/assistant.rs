@@ -113,12 +113,64 @@ pub fn supports_context_dir() -> bool {
     lyra_help().contains("context.d")
 }
 
-/// Service d'intégration de LYRA (`hyprpanel.service`) actif.
+/// Le serveur d'outils de LYRA (`hyprpanel serve`), composant de session.
+pub const COMPONENT: &str = "hyprpanel";
+
+/// Dossier de configuration de hyprpanel, créé par `hyprpanel init`.
+fn hyprpanel_dir() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+        })
+        .join("hyprpanel")
+}
+
+/// Port d'écoute de `hyprpanel serve` ; `None` si hyprpanel n'est pas configuré.
+fn port() -> Option<u16> {
+    let texte = std::fs::read_to_string(hyprpanel_dir().join("config.toml")).ok()?;
+    Some(port_de(&texte))
+}
+
+/// Le `port` de config.toml, en tête du fichier ; sinon celui de hyprpanel.
+fn port_de(texte: &str) -> u16 {
+    texte
+        .lines()
+        .take_while(|l| !l.trim_start().starts_with('['))
+        .filter_map(|l| l.split_once('='))
+        .find(|(clé, _)| clé.trim() == "port")
+        .and_then(|(_, v)| v.split('#').next()?.trim().parse().ok())
+        .unwrap_or(8765)
+}
+
+/// Le serveur d'outils de LYRA répond, quel que soit celui qui l'a lancé.
 pub fn service_active() -> bool {
-    std::process::Command::new("systemctl")
-        .args(["--user", "is-active", "--quiet", "hyprpanel.service"])
-        .status()
-        .is_ok_and(|s| s.success())
+    port().is_some_and(|p| {
+        std::net::TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], p)),
+            std::time::Duration::from_millis(200),
+        )
+        .is_ok()
+    })
+}
+
+/// Serveur d'outils de LYRA à superviser : installé à côté d'elle (jamais un
+/// `hyprpanel` pris au PATH, la barre HyprPanel porte le même nom), configuré,
+/// et pas déjà servi par un autre, comme son propre service systemd.
+pub fn component() -> Option<crate::config::ComponentDef> {
+    let serveur = lyra()?.with_file_name("hyprpanel");
+    port()?;
+    let à_nous = crate::session::snapshot()
+        .iter()
+        .any(|(d, _)| d.name == COMPONENT);
+    (serveur.is_file() && (à_nous || !service_active())).then(|| crate::config::ComponentDef {
+        name: COMPONENT.into(),
+        exec: format!(
+            "{} serve",
+            crate::launch::sh_quote(&serveur.to_string_lossy())
+        ),
+        restart: true,
+    })
 }
 
 /// Fournisseur LYRA d'après le choix « Assistant IA » (`apps.ai`).
@@ -473,12 +525,7 @@ module de barre `voice`. En demande vocale, réponds en une ou deux phrases cour
 
 /// Dossier des contextes partagés avec LYRA (s'il est installé).
 pub fn context_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        });
-    let dir = base.join("hyprpanel");
+    let dir = hyprpanel_dir();
     dir.is_dir().then(|| dir.join("context.d"))
 }
 
@@ -532,6 +579,13 @@ mod tests {
         assert!(on.contains("pin = true"));
         let off = drawer_rule_lua(None);
         assert!(off.contains("set_enabled(false)") && !off.contains("hl.window_rule"));
+    }
+
+    #[test]
+    fn port_du_serveur_d_outils() {
+        assert_eq!(port_de("port = 9001 # à part\ntoken = \"x\"\n"), 9001);
+        assert_eq!(port_de("token = \"x\"\n[autre]\nport = 1\n"), 8765);
+        assert_eq!(port_de("port = \"faux\"\n"), 8765);
     }
 
     #[test]

@@ -976,24 +976,16 @@ pub fn stop_blockers(list: &[Blocker], disable: bool) -> Result<String, String> 
     for b in list {
         let mut how = Vec::new();
         if let Some(u) = &b.unit
+            && let Some(services) = hyprdesk_hote::hote().service_utilisateur()
             && !units_done.contains(u)
         {
             units_done.push(u.clone());
-            let verb = if disable {
-                ["disable", "--now"].as_slice()
+            let geste = if disable {
+                services.couper(u)
             } else {
-                ["stop"].as_slice()
+                services.appel(&["stop", u])
             };
-            let ok = std::process::Command::new("systemctl")
-                .arg("--user")
-                .args(verb)
-                .arg(u)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success());
-            how.push(if ok {
+            how.push(if geste.réussit() {
                 crate::tr!(
                     "service {u} {v}",
                     u = u,
@@ -1004,11 +996,7 @@ pub fn stop_blockers(list: &[Blocker], disable: bool) -> Result<String, String> 
                     }
                 )
             } else {
-                crate::tr!(
-                    "systemctl --user {v} {u} a échoué",
-                    v = verb.join(" "),
-                    u = u
-                )
+                crate::tr!("service {u} : l'arrêt a échoué", u = u)
             });
         }
         if disable

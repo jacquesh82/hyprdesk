@@ -91,7 +91,7 @@ image (`image`).
 
 | Domaine | Fonctions |
 |---|---|
-| exécution | `hd.spawn(cmd)` (sans attendre, par Hyprland), `hd.exec(cmd)` (rend la sortie standard), `hd.write_private(path, data)` (fichier 0600 exclusif, sans suivre de lien) |
+| exécution | `hd.spawn(cmd)` (sans attendre, par Hyprland), `hd.exec(cmd)` (rend la sortie standard), `hd.has(prog, …)` (le premier programme présent, sinon `nil`), `hd.write_private(path, data)` (fichier 0600 exclusif, sans suivre de lien) |
 | état système, sans processus (D-Bus, sysfs) | `hd.network()`, `hd.bluetooth()`, `hd.power_profile()`, `hd.batteries()`, `hd.gpus()`, `hd.index_status()`, `hd.notifications()` ; `nil` si le service ne répond pas |
 | langue | `hd.t(texte)` (catalogue de hyprdesk, le français sert de clé), `hd.lang()` |
 | environnement | `hd.version`, `hd.exe` (chemin du hyprdesk en cours), `hd.runtime_dir` (dossier privé 0700, jamais `/tmp`) |
@@ -111,7 +111,7 @@ seconde passe par `hd.spawn` ou par un fichier en cache.
 - `hyprdesk stubs [dossier]` : définitions LuaLS (`hyprdesk.meta.lua`) pour
   l'autocomplétion ;
 - `hyprdesk check [fichier]` : exécute la configuration sans toucher au démon ;
-- journal : `journalctl --user -u hyprdesk -f` (`print()` y arrive), plus de
+- journal : `hyprdesk logs -f` (`print()` y arrive), plus de
   détail avec `HYPRDESK_LOG=info,hyprdesk=debug`.
 
 **Distribution** : dossiers `~/.config/hypr/hyprdesk/widgets/`, puis

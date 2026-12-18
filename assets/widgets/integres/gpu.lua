@@ -58,6 +58,14 @@ local function ask(m, g, target, title, note)
                       action = function() hd.spawn(cmd(g, target)) end }
         return
     end
+    if not g.can_keep then
+        -- Le choix du démarrage est un service, systemd ou OpenRC : grisé ailleurs.
+        m[#m + 1] = { label = hd.t("Cette session seulement"), icon = "hyprdesk-gpu-symbolic",
+                      action = function() hd.spawn(cmd(g, target)) end }
+        m[#m + 1] = { label = hd.t("Aussi aux prochains démarrages"), disabled = true,
+                      detail = hd.t("demande systemd ou OpenRC") }
+        return
+    end
     m[#m + 1] = { label = hd.t("Cette session seulement"), icon = "hyprdesk-gpu-symbolic",
                   detail = string.format(hd.t("au prochain démarrage : %s"), driver_name(g.boot)),
                   action = function() hd.spawn(cmd(g, target)) end }
@@ -73,6 +81,11 @@ local DISPLAY_NOTE = hd.t("Hyprland tiendra la carte : en sortir se fera au proc
 -- Affichage actif : Hyprland tient la carte, seul le prochain démarrage change.
 local function display_menu(m, g)
     m[#m + 1] = { header = hd.t("Affichage actif — la session tient la carte") }
+    if not g.can_keep then
+        m[#m + 1] = { label = hd.t("Changer de pilote au prochain démarrage"), disabled = true,
+                      detail = hd.t("demande systemd ou OpenRC") }
+        return
+    end
     for _, target in ipairs({ "vfio", "nvidia" }) do
         if g.boot ~= target then
             m[#m + 1] = { label = string.format(hd.t("Au prochain démarrage : %s"),
@@ -123,7 +136,7 @@ local function gpu_menu(m, g)
     -- Démarrage différent du pilote actuel : le garder sans basculer.
     local cur = (g.state == "nvidia" or g.state == "display") and g.state
         or (g.state ~= "none" and "vfio" or nil)
-    if cur and g.boot ~= cur then
+    if cur and g.boot ~= cur and g.can_keep then
         m[#m + 1] = "-"
         m[#m + 1] = { label = string.format(hd.t("Démarrer aussi sur %s"), driver_name(cur)),
                       detail = string.format(hd.t("au lieu de %s, sans rien basculer maintenant"), driver_name(g.boot)),

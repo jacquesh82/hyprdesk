@@ -99,6 +99,16 @@ pub fn render(list: &[Service]) -> String {
         let state = match (&s.holder, v) {
             (Holder::Hyprdesk(by), _) if by == "hyprdesk" => "hyprdesk".to_string(),
             (Holder::Hyprdesk(by), _) => crate::tr!("hyprdesk ({by})", by = by.clone()).to_string(),
+            // L'agent polkit : une commande le rend, sans LYRA (MLG-703).
+            (Holder::Other(by), Verdict::Foreign)
+                if s.note.is_none() && s.label.starts_with("Authentification administrateur") =>
+            {
+                crate::tr!(
+                    "tenu par {by} : hyprdesk polkit-take le rend à hyprdesk",
+                    by = by.clone()
+                )
+                .to_string()
+            }
             (Holder::Other(by), Verdict::Foreign) if s.note.is_none() => crate::tr!(
                 "tenu par {by} : Réglages propose de le rendre à hyprdesk (LYRA)",
                 by = by.clone()
@@ -361,16 +371,18 @@ pub async fn collect(settings: Settings) -> Vec<Service> {
         bus_holder(dbus, "org.a11y.Bus").await,
     ));
     // Bureau XDG (MLG-421) : la valeur que reçoivent les services et les
-    // applications activés (systemd), d'où elle vient, si le démon l'a
+    // applications activés, d'où elle vient, si le démon l'a
     // réparée. Les applications par défaut se jugent sur la même.
-    let systemd = crate::xdg_desktop::systemd_value();
+    let transmise = crate::xdg_desktop::systemd_value()
+        .or_else(|| std::env::var(crate::xdg_desktop::VAR).ok())
+        .filter(|v| !v.is_empty());
     out.push(crate::xdg_desktop::service(
         crate::xdg_desktop::read_record().as_ref(),
-        systemd.as_deref(),
+        transmise.as_deref(),
         settings.env_lua,
         std::env::var("XDG_SESSION_DESKTOP").ok().as_deref(),
     ));
-    let desktops = match &systemd {
+    let desktops = match &transmise {
         Some(v) => v
             .split(':')
             .filter(|s| !s.is_empty())

@@ -196,6 +196,21 @@ impl<'a> Ui<'a> {
                         Action::Shell(ShellAction::Inspector),
                     ),
                     item("List columns…", None, Action::Tab(TabAction::ColumnsMenu)),
+                    item(
+                        "Zoom in",
+                        self.keys(Command::ZoomIn),
+                        Action::Tab(TabAction::Zoom(None, Zoom::Step(1))),
+                    ),
+                    item(
+                        "Zoom out",
+                        self.keys(Command::ZoomOut),
+                        Action::Tab(TabAction::Zoom(None, Zoom::Step(-1))),
+                    ),
+                    item(
+                        "Reset zoom",
+                        self.keys(Command::ZoomReset),
+                        Action::Tab(TabAction::Zoom(None, Zoom::Reset)),
+                    ),
                 ];
                 let app = vec![
                     item("Operations", None, Action::Panel(PanelAction::Jobs)),

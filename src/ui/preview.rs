@@ -2627,7 +2627,6 @@ impl Preview {
                     secret_tool: true,
                     password: true,
                     availability: Some(crate::backup::Availability::Ready),
-                    timer: true,
                     disks: vec![disk, demo::OTHER_DISK.into()],
                     repositories: Vec::new(),
                     state: crate::backup::State {
@@ -2920,6 +2919,7 @@ impl Preview {
                 local_rtc: false,
                 zones: vec!["Europe/London".into(), "Europe/Paris".into()],
                 loaded: true,
+                can_set: true,
                 error: None,
             };
         }

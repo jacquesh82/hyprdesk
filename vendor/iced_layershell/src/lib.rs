@@ -35,6 +35,8 @@ pub mod reexport {
 
 mod ime_preedit;
 
+pub use iced_graphics::watch;
+
 pub use iced_layershell_macros::to_layer_message;
 
 pub use error::Error;

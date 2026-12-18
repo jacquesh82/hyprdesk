@@ -79,7 +79,7 @@ impl App {
                 browser.active = pane;
                 let add = browser.modifiers.control() || browser.modifiers.shift();
                 let text_size = self.design.typography.body_size;
-                let icon_size = self.settings.icon_size;
+                let (icon_size, row_size) = (self.settings.icon_size, self.settings.row_size);
                 let tab = browser.tab_mut();
                 let layout = if tab.mode == Mode::Icons {
                     Layout::Grid {
@@ -87,7 +87,10 @@ impl App {
                         text_size,
                     }
                 } else {
-                    Layout::List { text_size }
+                    Layout::List {
+                        icon_size: row_size,
+                        text_size,
+                    }
                 };
                 let Some(view) = tab.slots.get_mut(slot) else {
                     return Task::none();

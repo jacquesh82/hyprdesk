@@ -8,7 +8,8 @@
 //! - [`systeme`] : processeur, mémoire, disques, réseau, pression (PSI) ;
 //! - [`capteurs`] : températures (hwmon) et carte NVIDIA (`nvidia-smi`) ;
 //! - [`processus`] : le gestionnaire de tâches (liste, tri, signaux, priorité) ;
-//! - [`cgroup`] : arbre des cgroups, plafonds systemd, gel, groupes préréglés ;
+//! - [`cgroup`] : arbre des cgroups, plafonds, gel, groupes préréglés ;
+//! - [`natif`] : ces groupes sans systemd, cgroups délégués à la personne ;
 //! - [`coupables`] : qui met la pression (processus et applications à terminer) ;
 //! - [`conseil`] : groupes proposés par LYRA d'après la machine et son usage ;
 //! - [`historique`] : anneaux de valeurs pour les courbes.
@@ -23,6 +24,7 @@ pub mod coupables;
 pub mod format;
 pub mod historique;
 pub mod journal;
+pub mod natif;
 pub mod processus;
 pub mod psi;
 pub mod regles;

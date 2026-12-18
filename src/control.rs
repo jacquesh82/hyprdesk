@@ -36,6 +36,8 @@ pub enum Command {
     /// volume les rallume (`idle_wake_volume`).
     ScreensOff,
     Quit,
+    /// Relance le démon (par son superviseur, sinon par un remplaçant).
+    Restart,
     /// Arbre d'accessibilité des surfaces, en texte (`a11y dump`, HIG ACC-01).
     A11yDump,
     /// Ouvre l'écran Réglages sur un paquet (`desktop`, `screens`, `fond`…),
@@ -142,6 +144,7 @@ impl Command {
             "color-test" => Command::ColorTest,
             "screens-off" => Command::ScreensOff,
             "quit" => Command::Quit,
+            "restart" => Command::Restart,
             "assistant" => Command::Assistant,
             "tour" => Command::Tour,
             "wizard" => Command::Wizard,
@@ -249,6 +252,7 @@ impl Command {
             Command::ColorTest => "color-test",
             Command::ScreensOff => "screens-off",
             Command::Quit => "quit",
+            Command::Restart => "restart",
             Command::Settings(_) => "settings",
             Command::ToggleSettings => "toggle-settings",
             Command::Focus(_) => "focus",
@@ -287,14 +291,16 @@ impl Command {
 /// sans raison, la fin de la boucle d'affichage est une erreur.
 pub static EXIT_REASON: Mutex<Option<String>> = Mutex::new(None);
 
-/// Code de sortie de `hyprdesk quit` : l'unité systemd le tient pour un
-/// succès à ne pas relancer (`SuccessExitStatus`, `RestartPreventExitStatus`),
-/// alors qu'elle relance tout le reste (`Restart=always`).
+/// Code de sortie de `hyprdesk quit` : le superviseur ([`crate::superviseur`])
+/// ne relance pas, alors qu'il relance tout le reste.
 pub const QUIT_EXIT: u8 = 75;
 
-/// L'arrêt vient de la commande `quit` (et non d'un signal).
-pub static QUIT_REQUESTED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+/// Code de sortie de `hyprdesk restart` : relancé aussitôt, sans compter pour
+/// un plantage.
+pub const RESTART_EXIT: u8 = 76;
+
+/// Code de sortie demandé par une commande ; 0 pour un signal.
+pub static EXIT_CODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 pub fn set_exit_reason(r: String) {
     if let Ok(mut e) = EXIT_REASON.lock() {
@@ -468,18 +474,34 @@ pub fn server_stream() -> impl Stream<Item = Command> {
                                     _ => "none".to_string(),
                                 }
                             }
+                            // Sans superviseur, un remplaçant prend la relève et
+                            // demande lui-même l'arrêt.
+                            Some(Command::Restart) if !crate::superviseur::présent() => {
+                                match crate::render::start_replacement() {
+                                    Ok(()) => "ok".to_string(),
+                                    Err(e) => e.to_string(),
+                                }
+                            }
                             Some(c) => {
                                 // L'arrêt est toujours tracé, avec son expéditeur.
-                                if c == Command::Quit {
-                                    let why =
-                                        crate::tr!("commande « quit » de {from}", from = from);
+                                if matches!(c, Command::Quit | Command::Restart) {
+                                    let why = crate::tr!(
+                                        "commande « {c} » de {from}",
+                                        c = c.as_str(),
+                                        from = from
+                                    );
                                     tracing::warn!(
                                         "{}",
                                         crate::tr!("arrêt demandé : {why}", why = why)
                                     );
                                     set_exit_reason(why);
-                                    QUIT_REQUESTED
-                                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                                    let code = if c == Command::Restart {
+                                        RESTART_EXIT
+                                    } else {
+                                        QUIT_EXIT
+                                    };
+                                    EXIT_CODE.store(code, std::sync::atomic::Ordering::Relaxed);
+                                    crate::gel::borner_arrêt();
                                 } else {
                                     tracing::debug!("commande « {} » de {from}", c.as_str());
                                 }
@@ -531,6 +553,7 @@ pub fn signal_stream() -> impl Stream<Item = Command> {
                     set_exit_reason("SIGINT".into());
                 }
             }
+            crate::gel::borner_arrêt();
             let _ = out.send(Command::Quit).await;
             // Le démon quitte ; ne plus rien émettre.
             std::future::pending::<()>().await;
@@ -552,6 +575,7 @@ mod tests {
             Command::Status,
             Command::A11yDump,
             Command::Quit,
+            Command::Restart,
             Command::Settings("desktop".into()),
             Command::Settings("fond".into()),
             Command::ToggleSettings,

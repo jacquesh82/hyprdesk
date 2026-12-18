@@ -234,13 +234,30 @@ impl App {
                 .into()
         };
 
+        // L'écran de connexion est un service posé par hyprdesk : systemd ou
+        // OpenRC (MLG-655).
+        if !hyprdesk_hote::hote().pose_l_ecran_de_connexion() {
+            return column![
+                small(
+                    crate::i18n::tr(
+                        "L'écran de connexion de hyprdesk demande systemd ou OpenRC : sur ce système, le gestionnaire de connexion en place reste. L'essai marche quand même.",
+                    )
+                    .to_string(),
+                    dim,
+                ),
+                self.login_button("Essayer l'écran (démo)", Some(Msg::Demo)),
+            ]
+            .spacing(10)
+            .into();
+        }
+
         // En service.
         let current = match s.dm.as_deref() {
             None => crate::i18n::tr("aucun : connexion en console").to_string(),
-            Some("greetd.service") if s.ours => {
+            Some(_) if s.on_greetd() && s.ours => {
                 crate::i18n::tr("greetd, avec l'écran de hyprdesk").to_string()
             }
-            Some("greetd.service") => crate::tr!(
+            Some(_) if s.on_greetd() => crate::tr!(
                 "greetd, avec un autre écran ({c})",
                 c = s.command.as_deref().unwrap_or("?")
             ),
@@ -306,9 +323,13 @@ impl App {
                 },
             ),
         );
-        if !(s.greetd && s.cage) {
-            col =
-                col.push(self.login_button("Installer greetd et cage", Some(Msg::Act("packages"))));
+        if !(s.greetd && (s.hyprland || s.cage)) {
+            let quoi = if s.hyprland {
+                "Installer greetd"
+            } else {
+                "Installer greetd et cage"
+            };
+            col = col.push(self.login_button(quoi, Some(Msg::Act("packages"))));
         }
 
         // Écran : ce que la configuration reprend de la session.
@@ -587,10 +608,17 @@ impl App {
         if s.on_greetd() {
             let prev = s.previous.as_deref().unwrap_or("gdm.service");
             col = col.push(small(
-                crate::tr!(
-                    "Revenir à {d} : greetd est désactivé, {d} réactivé au prochain démarrage.",
-                    d = dm_label(prev)
-                ),
+                if prev == greeter_setup::CONSOLE {
+                    crate::i18n::tr(
+                        "Revenir à la connexion en console : greetd est désactivé au prochain démarrage.",
+                    )
+                    .to_string()
+                } else {
+                    crate::tr!(
+                        "Revenir à {d} : greetd est désactivé, {d} réactivé au prochain démarrage.",
+                        d = dm_label(prev)
+                    )
+                },
                 dim,
             ));
             col = col.push(self.login_button(
@@ -600,7 +628,7 @@ impl App {
         } else if !s.ready() {
             col = col.push(small(
                 crate::i18n::tr(
-                    "Pour basculer, il faut greetd, cage, l'utilisateur greeter, hyprdesk dans /usr \
+                    "Pour basculer, il faut greetd, Hyprland ou cage, l'utilisateur greeter, hyprdesk dans /usr \
                      et la configuration écrite par hyprdesk.",
                 )
                 .to_string(),
@@ -608,18 +636,24 @@ impl App {
             ));
             col = col.push(self.login_button("Utiliser l'écran de hyprdesk…", None));
         } else if st.confirm {
-            let old = s.dm.as_deref().map(dm_label).unwrap_or_default();
+            let bascule = match s.dm.as_deref().map(dm_label) {
+                Some(d) => crate::tr!(
+                    "{d} sera désactivé et greetd activé, au prochain démarrage (la session \
+                     ouverte n'est pas coupée).",
+                    d = d
+                ),
+                None => crate::i18n::tr(
+                    "greetd sera activé au prochain démarrage (la session ouverte n'est pas coupée).",
+                )
+                .to_string(),
+            };
             col = col.push(
                 container(
                     column![
-                        text(crate::tr!(
-                            "{d} sera désactivé et greetd activé, au prochain démarrage (la session \
-                             ouverte n'est pas coupée).",
-                            d = if old.is_empty() { "—".to_string() } else { old }
-                        ))
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(13.0))
-                        .color(fg),
+                        text(bascule)
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(13.0))
+                            .color(fg),
                         small(
                             crate::i18n::tr(
                                 "Si l'écran ne s'affiche pas : Ctrl + Alt + F2, connexion en \

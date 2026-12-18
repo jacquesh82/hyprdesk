@@ -421,34 +421,21 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_else(|| p.display().to_string())
 }
 
-/// Veille, redémarrage, extinction (`systemctl`), comme l'écran de
-/// connexion. Un échec va au journal : la session reste utilisable.
+/// Veille, redémarrage, extinction, comme l'écran de connexion. Un échec va
+/// au journal : la session reste utilisable.
 pub(in crate::ui) async fn power(action: i64) {
-    let verb = match action {
-        SUSPEND => "suspend",
-        REBOOT => "reboot",
-        POWER_OFF => "poweroff",
+    use crate::logind::Énergie;
+    let geste = match action {
+        SUSPEND => Énergie::Veille,
+        REBOOT => Énergie::Redémarrage,
+        POWER_OFF => Énergie::Extinction,
         _ => return,
     };
-    let r = tokio::task::spawn_blocking(move || {
-        std::process::Command::new("systemctl")
-            .arg(verb)
-            .output()
-            .map_err(|e| e.to_string())
-            .and_then(|o| {
-                if o.status.success() {
-                    Ok(())
-                } else {
-                    Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
-                }
-            })
-    })
-    .await;
+    let r = tokio::task::spawn_blocking(move || geste.lancer())
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
     if let Err(e) = r {
-        tracing::warn!(
-            "{}",
-            crate::tr!("shell : systemctl {verb} : {e}", verb = verb, e = e)
-        );
+        tracing::warn!("shell : {} : {e}", geste.id());
     }
 }
 

@@ -36,11 +36,12 @@ impl App {
                 self.play(id, browser);
                 return Task::none();
             }
-            PeekAction::Zoom(_)
-            | PeekAction::PanStart
-            | PeekAction::PanMove(_)
-            | PeekAction::PanEnd
-            | PeekAction::Rotate
+            PeekAction::Magnify(tab, action) => {
+                if let Some(tab) = browser.find(tab) {
+                    return super::zoom::magnify(&mut tab.magnifier, action);
+                }
+            }
+            PeekAction::Rotate
             | PeekAction::Fullscreen
             | PeekAction::LookStep(_)
             | PeekAction::PreviewPage(_) => {}

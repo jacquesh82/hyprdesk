@@ -6,10 +6,7 @@
 local PROGS = { "wvkbd-mobintl", "wvkbd-deskintl", "wvkbd" }
 
 local function prog()
-    for _, p in ipairs(PROGS) do
-        if hd.exec("command -v " .. p .. " 2>/dev/null") ~= "" then return p end
-    end
-    return nil
+    return hd.has(table.unpack(PROGS))
 end
 
 local function running(p)

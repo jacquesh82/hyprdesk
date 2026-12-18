@@ -10,6 +10,7 @@ impl App {
         action: TabAction,
     ) -> Task<Message> {
         match action {
+            TabAction::Zoom(pane, zoom) => return self.zoom_view(id, browser, pane, zoom),
             TabAction::NewTab => {
                 return self.push_tab(
                     id,

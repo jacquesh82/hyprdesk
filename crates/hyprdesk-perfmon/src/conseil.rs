@@ -1,5 +1,5 @@
 //! Groupes proposés par LYRA : HyprPerf décrit la machine et ce qui y tourne
-//! (instantané), LYRA propose des slices systemd en JSON, HyprPerf vérifie
+//! (instantané), LYRA propose des slices en JSON, HyprPerf vérifie
 //! la proposition avant de la montrer. Rien n'est posé sans un geste de la
 //! personne (« Créer » sur une proposition).
 //!
@@ -27,12 +27,12 @@ pub const CONSOMMATEUR: &str = "perfmon";
 const GROUPES_MAX: usize = 6;
 
 /// Consignes données au modèle.
-pub const CONSIGNES: &str = r#"Tu es LYRA, l'assistante du bureau hyprdesk. HyprPerf (le moniteur système) te décrit un poste Linux et ce qui y tourne. Propose des groupes de ressources pertinents : des slices systemd UTILISATEUR (systemctl --user), dans lesquelles la personne lancera ses programmes par « systemd-run --user --scope --slice=<groupe> -- <commande> ».
+pub const CONSIGNES: &str = r#"Tu es LYRA, l'assistante du bureau hyprdesk. HyprPerf (le moniteur système) te décrit un poste Linux et ce qui y tourne. Propose des groupes de ressources pertinents : des cgroups v2 de la personne (slices), dans lesquels elle lancera ses programmes par « hyprperf run <groupe> -- <commande> ».
 
 Règles :
 - Pars de l'usage réel décrit (programmes gourmands, pression, groupes déjà posés) : un groupe doit protéger la fluidité du bureau ou borner un programme qui déborde. Pas de groupe pour un programme léger.
 - Ne propose pas un groupe qui existe déjà (même rôle) ; tu peux proposer d'en ajuster un dans « remarques ».
-- Propriétés permises, et seulement si leur contrôleur est délégué : CPUQuota (en %, 100 % = un cœur, jamais plus que cœurs × 100 %), CPUWeight (1 à 10000, 100 par défaut ; bas = passe après), MemoryLow (mémoire protégée), MemoryHigh (freinage), MemoryMax (plafond dur, au-dessus de MemoryHigh), TasksMax. Tailles en K, M, G ou en % de la mémoire. Pas d'IOWeight (contrôleur io non délégué à systemd utilisateur).
+- Propriétés permises, et seulement si leur contrôleur est délégué : CPUQuota (en %, 100 % = un cœur, jamais plus que cœurs × 100 %), CPUWeight (1 à 10000, 100 par défaut ; bas = passe après), MemoryLow (mémoire protégée), MemoryHigh (freinage), MemoryMax (plafond dur, au-dessus de MemoryHigh), TasksMax. Tailles en K, M, G ou en % de la mémoire. Pas d'IOWeight.
 - Laisse toujours au moins deux cœurs et 20 % de la mémoire hors de tout plafond cumulé.
 - Au plus 6 groupes. Noms courts en minuscules (lettres, chiffres, _).
 - « pourquoi » : une phrase, dans la langue de la personne, qui cite ce que tu as vu (programme, consommation, pression).
@@ -115,7 +115,7 @@ pub fn instantane(r: &Releve, procs: &[Proc], noeuds: &[Noeud], controleurs: &[S
         ));
     }
     s.push_str(&format!(
-        "- contrôleurs délégués à systemd utilisateur : {}\n",
+        "- contrôleurs délégués à la personne : {}\n",
         if controleurs.is_empty() {
             "inconnus".to_string()
         } else {
@@ -226,10 +226,7 @@ impl Proposition {
             self.pourquoi.clone(),
         ];
         for p in &self.programmes {
-            c.push(format!(
-                "Lancer : systemd-run --user --scope --slice={} -- {p}",
-                self.unite
-            ));
+            c.push(format!("Lancer : hyprperf run {} -- {p}", self.unite));
         }
         cgroup::fichier_slice(
             &format!("HyprPerf — {} (LYRA)", self.nom),
@@ -238,7 +235,7 @@ impl Proposition {
         )
     }
 
-    /// Crée la slice (recharge systemd et la démarre).
+    /// Crée le groupe.
     pub fn creer(&self) -> Result<String, String> {
         cgroup::poser_slice(&self.unite, &self.fichier())
     }
@@ -555,9 +552,7 @@ mod tests {
             f.contains("Description=HyprPerf — Compilation (LYRA)"),
             "{f}"
         );
-        assert!(f.contains(
-            "# Lancer : systemd-run --user --scope --slice=hyprperf_compilation.slice -- cargo"
-        ));
+        assert!(f.contains("# Lancer : hyprperf run hyprperf_compilation.slice -- cargo"));
         assert!(f.contains("CPUQuota=1900%"));
     }
 
@@ -623,7 +618,7 @@ mod tests {
             ..Default::default()
         };
         let s = instantane(&r, &[], &[], &["cpu".into(), "memory".into()]);
-        assert!(s.contains("contrôleurs délégués à systemd utilisateur : cpu memory"));
+        assert!(s.contains("contrôleurs délégués à la personne : cpu memory"));
         assert!(s.contains("32.0 Gio dont 16.0 Gio utilisée"), "{s}");
     }
 }

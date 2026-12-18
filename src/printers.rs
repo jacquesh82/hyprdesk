@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use hyprdesk_hote::Service;
+
 use crate::cups::{self, Cups, Travail};
 
 /// La page de test de CUPS.
@@ -30,9 +32,6 @@ pub const PAGE_DE_TEST: &[&str] = &[
     "/usr/share/cups/data/testprint",
     "/usr/share/cups/data/default-testpage.pdf",
 ];
-
-/// Avahi, qui sert DNS-SD (la découverte des imprimantes du réseau).
-pub const AVAHI: &str = hyprdesk_helper::AVAHI;
 
 /// Ce que montre le volet.
 #[derive(Debug, Clone, PartialEq)]
@@ -80,17 +79,13 @@ pub struct Trouvée {
 
 /// Avahi installé, et en marche ?
 fn avahi() -> Option<bool> {
-    let o = Command::new("systemctl")
-        .args(["show", AVAHI, "-p", "LoadState", "-p", "ActiveState"])
-        .env("LC_ALL", "C")
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let t = String::from_utf8_lossy(&o.stdout);
-    if t.contains("LoadState=not-found") || !t.contains("LoadState=loaded") {
-        return None;
+    // Services inconnus : la recherche dira ce qu'il en est.
+    if hyprdesk_hote::hote().services().is_none() {
+        return Some(true);
     }
-    Some(t.contains("ActiveState=active"))
+    crate::hote::installé(Service::Avahi)
+        .then(|| crate::hote::actif(Service::Avahi))
+        .flatten()
 }
 
 /// Tout ce que montre le volet, sauf les scanners (bloquant).
@@ -293,7 +288,7 @@ pub fn activer(file: &str, oui: bool) -> Result<(), String> {
 /// Allume Avahi (et au démarrage) : la découverte DNS-SD.
 pub fn allumer_avahi() -> Result<(), String> {
     hyprdesk_helper::client::run_or(&hyprdesk_helper::Verb::PrinterDiscovery, || {
-        crate::users::pkexec("systemctl", &["enable", "--now", AVAHI])
+        crate::hote::activer_par_pkexec(Service::Avahi)
     })
 }
 

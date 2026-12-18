@@ -594,25 +594,15 @@ fn qui_demande(clients: &serde_json::Value) -> (String, Demandeur) {
             Demandeur::default(),
         )
     };
-    let Some(arbre) =
-        crate::portal_relance::busctl(&["tree", "--list", "org.freedesktop.portal.Desktop"])
-    else {
+    let Some(arbre) = crate::bus::arbre(crate::portal_relance::FRONTEND) else {
         return inconnue();
     };
     let [nom] = &sc::demandeurs(&arbre)[..] else {
         return inconnue();
     };
-    let pid = crate::portal_relance::busctl(&[
-        "call",
-        "org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus",
-        "GetConnectionUnixProcessID",
-        "s",
-        nom,
-    ])
-    .and_then(|s| s.trim().strip_prefix("u ")?.trim().parse::<u32>().ok());
-    let Some(pid) = pid else { return inconnue() };
+    let Some(pid) = crate::bus::pid_du_nom(nom) else {
+        return inconnue();
+    };
     let classe = clients.as_array().and_then(|a| {
         a.iter()
             .filter(|c| c["pid"].as_i64() == Some(i64::from(pid)))

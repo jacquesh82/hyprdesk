@@ -18,7 +18,9 @@
 //!   et choix du démarrage en root).
 //! - [`greeter`] : l'écran de connexion (greetd), configuration et bascule.
 //! - [`remote`] : le bureau à distance (RustDesk), service et options.
+//! - [`cgroup`] : les cgroups d'une session donnés à son propriétaire.
 
+pub mod cgroup;
 pub mod check;
 pub mod client;
 pub mod gpu;
@@ -39,8 +41,6 @@ pub const PROTOCOL: u32 = 1;
 pub const PACKAGE_CACHE_KEEP: u32 = 2;
 /// Taille gardée des journaux (`journalctl --vacuum-size`).
 pub const JOURNAL_KEEP: &str = "500M";
-/// Découverte des imprimantes (DNS-SD).
-pub const AVAHI: &str = "avahi-daemon.service";
 /// Règle polkit « un seul mot de passe par mise à jour » (MLG-160).
 pub const UPDATES_RULE_PATH: &str = "/etc/polkit-1/rules.d/50-hyprdesk-updates.rules";
 pub const UPDATES_RULE: &str = include_str!("../../../packaging/polkit/50-hyprdesk-updates.rules");
@@ -62,10 +62,12 @@ pub enum Family {
     Greeter,
     /// Bureau à distance : RustDesk, son service et ses options (MLG-607).
     Remote,
+    /// Cgroups de la session, pour les groupes de HyprPerf sans systemd.
+    Cgroup,
 }
 
 impl Family {
-    pub const ALL: [Family; 9] = [
+    pub const ALL: [Family; 10] = [
         Family::Printer,
         Family::Group,
         Family::Cleanup,
@@ -75,6 +77,7 @@ impl Family {
         Family::Updates,
         Family::Greeter,
         Family::Remote,
+        Family::Cgroup,
     ];
 
     /// Mot de la ligne de commande.
@@ -89,6 +92,7 @@ impl Family {
             Family::Updates => "updates",
             Family::Greeter => "greeter",
             Family::Remote => "remote",
+            Family::Cgroup => "cgroup",
         }
     }
 
@@ -144,7 +148,7 @@ pub enum Verb {
         address: String,
         persist: gpu::Persist,
     },
-    /// Applique les choix gardés pour le démarrage (hyprdesk-gpu.service :
+    /// Applique les choix gardés pour le démarrage (service hyprdesk-gpu :
     /// lancé par systemd, pas par pkexec).
     GpuBoot,
     /// Met à jour les paquets du système, sans question.
@@ -175,6 +179,8 @@ pub enum Verb {
     RemoteOff,
     /// Pose (ou efface, vide) le mot de passe permanent, lu sur l'entrée.
     RemotePassword,
+    /// Donne à l'appelant le cgroup de sa propre session.
+    CgroupDelegate,
 }
 
 /// Gestionnaire de paquets du système (mise à jour par le helper).
@@ -227,6 +233,7 @@ impl Verb {
             | Verb::RemoteApprove { .. }
             | Verb::RemoteOff
             | Verb::RemotePassword => Family::Remote,
+            Verb::CgroupDelegate => Family::Cgroup,
         }
     }
 
@@ -285,6 +292,7 @@ impl Verb {
             Verb::RemoteApprove { approve } => v(&["approve", approve.word()]),
             Verb::RemoteOff => v(&["off"]),
             Verb::RemotePassword => v(&["password"]),
+            Verb::CgroupDelegate => v(&["delegate"]),
         }
     }
 
@@ -356,6 +364,7 @@ impl Verb {
             },
             ["remote", "off"] => Verb::RemoteOff,
             ["remote", "password"] => Verb::RemotePassword,
+            ["cgroup", "delegate"] => Verb::CgroupDelegate,
             ["updates", "system", m] => match Manager::from_word(m) {
                 Some(manager) => Verb::UpdatesSystem { manager },
                 None => return Err(unknown(args)),
@@ -411,7 +420,8 @@ impl Verb {
             | Verb::RemoteOn { .. }
             | Verb::RemoteApprove { .. }
             | Verb::RemoteOff
-            | Verb::RemotePassword => Ok(()),
+            | Verb::RemotePassword
+            | Verb::CgroupDelegate => Ok(()),
         }
     }
 }
@@ -517,6 +527,7 @@ mod tests {
             },
             Verb::RemoteOff,
             Verb::RemotePassword,
+            Verb::CgroupDelegate,
         ]
     }
 
@@ -571,6 +582,8 @@ mod tests {
             &["remote", "approve", "click", "-x"],
             &["remote", "password", "secret"],
             &["remote", "off", "now"],
+            // Ni session ni utilisateur au choix : ceux de l'appelant.
+            &["cgroup", "delegate", "1"],
         ] {
             assert!(p(a).is_err(), "{a:?}");
         }

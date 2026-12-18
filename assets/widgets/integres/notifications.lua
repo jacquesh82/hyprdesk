@@ -9,6 +9,7 @@ local STATE = (hd.runtime_dir or os.getenv("XDG_RUNTIME_DIR") or "/nonexistent")
 
 -- La liste de wayle ne sert qu'au menu : `with_list` seulement à son ouverture.
 local function wayle(with_list)
+    if not hd.has("wayle") then return nil end
     local s = hd.exec("LC_ALL=C wayle notify status 2>/dev/null")
     if s == "" then return nil end
     local st = { source = "wayle", list = {},

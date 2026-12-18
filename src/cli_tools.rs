@@ -5,6 +5,8 @@
 //! - `hyprdesk autostart [list | add <commande> | remove <commande> | on <commande> | off <commande>]`
 //! - `hyprdesk hyprland-check [--json]`
 //! - `hyprdesk hyprland-fix (--safe | <ligne>… | <fichier>:<ligne>… | backups)`
+//! - `hyprdesk polkit-take [--dry-run | --check]` : rend l'agent polkit à
+//!   hyprdesk (lancements d'un autre agent coupés, MLG-703)
 //! - `hyprdesk window-places [forget]`
 //! - `hyprdesk launch <application>`
 //! - `hyprdesk icons [list | add app <id> | add path <chemin> | add exec <commande> | remove <id>]`
@@ -29,6 +31,7 @@ pub fn run(cmd: &str, config_path: &Path, args: &[String]) -> Option<Result<Stri
         }
         "hyprland-fix" => hyprland_fix(config_path, args),
         "hyprland-adopt" => hyprland_adopt(config_path, args),
+        "polkit-take" => crate::polkit_take::run(config_path, args),
         "window-places" => window_places(args),
         "icons" => icons(config_path, args),
         "app-theme" => app_theme(config_path, args),
@@ -36,6 +39,7 @@ pub fn run(cmd: &str, config_path: &Path, args: &[String]) -> Option<Result<Stri
         "window" => window(args),
         "launch" => launch(config_path, args),
         "ai-ask" => ai_ask(config_path, args),
+        "power" => crate::logind::run(args),
         "lid" => crate::config::lua::load_file(config_path)
             .and_then(|l| crate::lid::run(&l.config.general.idle, args)),
         _ => return None,

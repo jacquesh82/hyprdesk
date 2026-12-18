@@ -1,0 +1,49 @@
+# Paquet d'une application autonome (deb, rpm, archlinux) : gabarit commun,
+# rempli par scripts/package.sh pour chaque ligne de packaging/applications.tsv
+# (MLG-700). Ne pas lancer nfpm sur ce fichier. Contenu : ce que pose
+# packaging/<nom>/install.sh --prefix, rien d'autre.
+name: "@NOM@"
+arch: "@ARCH@"
+platform: linux
+version: "@VERSION@"
+release: "@RELEASE@"
+section: utils
+priority: optional
+maintainer: "@MAINTAINER@"
+description: |
+  @LIBELLE@.
+  Application de hyprdesk, dans son propre paquet.
+vendor: hyprdesk
+homepage: https://github.com/jacquesh82/hyprdesk
+license: GPL-3.0-or-later AND OFL-1.1
+
+contents:
+@CONTENU@
+
+archlinux:
+  packager: "@MAINTAINER@"
+
+# Les fichiers étaient dans hyprdesk jusqu'à la 0.5.1 : la mise à jour les
+# transfère d'un paquet à l'autre.
+deb:
+  breaks: [@DEB_BREAKS@]
+
+# Liées : glibc, libgcc ; chargées à l'exécution : Wayland, xkbcommon, Vulkan
+# ou EGL ; fontconfig (polices du système). Le reste vient des deux tables.
+overrides:
+  deb:
+    depends: ["libc6 (>= @GLIBC@)", libgcc-s1, libwayland-client0, libwayland-egl1, libxkbcommon0, libvulkan1, libegl1, fontconfig@REQUIERT@]
+    suggests: [@DEB_SUGGESTS@]
+    conflicts: [@DEB_CONFLICTS@]
+    replaces: [@DEB_REPLACES@]
+  rpm:
+    # Par bibliothèque : openSUSE nomme ces paquets autrement que Fedora.
+    depends: ["glibc >= @GLIBC@", "libgcc_s.so.1()(64bit)", "libwayland-client.so.0()(64bit)", "libwayland-egl.so.1()(64bit)", "libxkbcommon.so.0()(64bit)", "libvulkan.so.1()(64bit)", "libEGL.so.1()(64bit)", fontconfig@REQUIERT@]
+    suggests: [@RPM_SUGGESTS@]
+    conflicts: [@RPM_CONFLICTS@]
+    replaces: [@RPM_REPLACES@]
+  archlinux:
+    depends: ["glibc>=@GLIBC@", libgcc, wayland, libxkbcommon, vulkan-icd-loader, libglvnd, fontconfig@REQUIERT@]
+    suggests: [@ARCH_SUGGESTS@]
+    conflicts: [@ARCH_CONFLICTS@]
+    replaces: [@ARCH_REPLACES@]

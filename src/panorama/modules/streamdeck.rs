@@ -222,7 +222,7 @@ pub const GALLERY: &[(&str, &str, &str)] = &[
     (
         "Mettre en veille",
         "weather-clear-night-symbolic",
-        "systemctl suspend",
+        "hyprdesk power suspend",
     ),
     (
         "Capture d'écran",
@@ -459,7 +459,7 @@ mod tests {
                 "{name} : {icon} n'a pas de glyphe"
             );
             assert!(seen.insert((*name, *command)), "{name} : touche en double");
-            assert!(command.starts_with("hyprdesk ") || *command == "systemctl suspend");
+            assert!(command.starts_with("hyprdesk "));
         }
         assert_eq!(preset(0).unwrap().command, "hyprdesk media play-pause");
     }

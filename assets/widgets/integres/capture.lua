@@ -64,7 +64,7 @@ return {
         m[#m + 1] = { label = hd.t("Écran"), detail = hd.t("Maj+Impr"), action = function() cmd("ecran") end }
         -- Texte en direct (MLG-370) : grisé sans tesseract, l'installation
         -- proposée juste dessous.
-        local ocr = hd.exec("command -v tesseract") ~= ""
+        local ocr = hd.has("tesseract") ~= nil
         m[#m + 1] = { label = hd.t("Copier le texte d'une zone"), icon = "edit-copy-symbolic",
                       detail = ocr and hd.t("Ctrl+Impr") or hd.t("tesseract absent"),
                       disabled = not ocr, action = function() cmd("texte") end }

@@ -141,6 +141,8 @@ pub struct Tab {
     pub thumbnail_cancel: Option<Cancel>,
     pub thumbnail_range: Range<usize>,
     pub film_scroll: Viewport,
+    /// Image agrandie de la galerie.
+    pub magnifier: crate::zoom::Magnifier,
 }
 
 impl Tab {
@@ -171,6 +173,7 @@ impl Tab {
             thumbnail_cancel: None,
             thumbnail_range: 0..0,
             film_scroll: Viewport::default(),
+            magnifier: crate::zoom::Magnifier::default(),
         }
     }
 
@@ -206,9 +209,24 @@ impl Tab {
     /// Rend l'aperçu et sa lecture, et abandonne celui qui se prépare.
     pub fn clear_preview(&mut self) {
         self.preview = None;
+        self.magnifier = crate::zoom::Magnifier::default();
         self.player = None;
         if let Some(cancel) = self.preview_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// L'aperçu est une image, qui s'agrandit.
+    pub fn magnifies(&self) -> bool {
+        match &self.preview {
+            Some((
+                _,
+                Ok(Preview::Image { .. } | Preview::Animation { .. } | Preview::Document { .. }),
+            )) => true,
+            Some((_, Ok(Preview::Media { image, .. }))) => {
+                image.is_some() && self.player.as_ref().is_none_or(|p| p.frame.is_none())
+            }
+            _ => false,
         }
     }
 
@@ -376,6 +394,8 @@ pub struct Browser {
     pub active: usize,
     pub size: Size,
     pub modifiers: iced::keyboard::Modifiers,
+    /// Fraction de cran de molette pas encore faite (zoom).
+    pub wheel: f32,
     pub dialog: Option<Dialog>,
     pub path_input: Option<String>,
     /// Dossiers qui complètent la barre d'adresse, et celui choisi aux
@@ -463,6 +483,7 @@ impl Browser {
             active: 0,
             size,
             modifiers: iced::keyboard::Modifiers::empty(),
+            wheel: 0.,
             dialog: None,
             path_input: None,
             path_completions: Vec::new(),
@@ -535,13 +556,10 @@ impl Browser {
 
 pub struct Look {
     pub browser: window::Id,
-    pub zoom: f32,
+    pub magnifier: crate::zoom::Magnifier,
     pub turns: u8,
     pub full: bool,
-    /// Glisser l'image agrandie (MLG-605) : dernière position du pointeur
-    /// sur l'image, et celle d'où le glissé repart s'il est en cours.
-    pub cursor: iced::Point,
-    pub pan: Option<iced::Point>,
+    pub ctrl: bool,
 }
 
 /// Fenêtre d'archive (MLG-592) : le contenu d'une archive, ce qu'on en
@@ -708,6 +726,8 @@ pub enum TabAction {
     DetachTab,
     Pane(usize),
     Mode(Mode),
+    /// Zoom de la vue d'un panneau (`None` : l'actif).
+    Zoom(Option<usize>, crate::zoom::Zoom),
     Split,
     Sort(Sort),
     /// Appui sur la poignée d'une colonne de la liste (MLG-577).
@@ -848,9 +868,14 @@ pub enum TagAction {
 #[derive(Debug, Clone)]
 pub enum PrefAction {
     Appearance(crate::config::Appearance),
+    /// Profil de comportement (MLG-647).
+    Behavior(crate::behavior::Profile),
+    /// Rend les préréglages du profil en vigueur.
+    BehaviorReset,
     DefaultMode(Mode),
     Keymap(crate::keymap::Keymap),
     IconSize(f32),
+    RowSize(f32),
     TextSize(f32),
     SidebarWidth(f32),
     InspectorWidth(f32),
@@ -911,6 +936,17 @@ pub enum FileAction {
     CancelJob,
 }
 
+/// Agrandir une image, et la déplacer au glissé (MLG-605) : appui,
+/// mouvement du pointeur (position sur l'image), relâchement ou sortie.
+#[derive(Debug, Clone)]
+pub enum Magnify {
+    Zoom(crate::zoom::Zoom),
+    Grab,
+    Move(iced::Point),
+    Release,
+    Scrolled(iced::widget::scrollable::Viewport),
+}
+
 /// Aperçu et Coup d'œil.
 #[derive(Debug, Clone)]
 pub enum PeekAction {
@@ -919,12 +955,8 @@ pub enum PeekAction {
     /// Ouvrir la fenêtre de cette archive, depuis son aperçu (MLG-592).
     OpenArchive(PathBuf),
     QuickLook,
-    Zoom(f32),
-    /// Déplacer l'image agrandie au glissé (MLG-605) : appui, mouvement du
-    /// pointeur (position sur l'image), relâchement ou sortie.
-    PanStart,
-    PanMove(iced::Point),
-    PanEnd,
+    /// L'image de l'aperçu de cet onglet : agrandie, déplacée.
+    Magnify(u64, Magnify),
     /// Recalcule l'occupation du dossier choisi.
     RefreshOccupancy,
     /// Calcule les sommes de contrôle du fichier choisi (MLG-582).
@@ -989,8 +1021,9 @@ pub fn grid_pitch(icon_size: f32, text_size: f32) -> f32 {
     icon_size + text_size + 42.
 }
 
-pub fn list_pitch(size: f32) -> f32 {
-    size + 19.
+/// Pas des lignes de la liste : le texte, ou l'icône si elle est plus haute.
+pub fn list_pitch(icon_size: f32, text_size: f32) -> f32 {
+    (text_size + 19.).max(icon_size + 10.)
 }
 
 /// Marges du contenu défilant : grille (x, y), liste (x, y). Les vues
@@ -1002,7 +1035,7 @@ pub const LIST_PADDING: (f32, f32) = (5., 2.);
 #[derive(Debug, Clone, Copy)]
 pub enum Layout {
     Grid { icon_size: f32, text_size: f32 },
-    List { text_size: f32 },
+    List { icon_size: f32, text_size: f32 },
 }
 
 /// Éléments que touche un rectangle de sélection (coordonnées du contenu
@@ -1045,8 +1078,12 @@ pub fn lasso_hits(layout: Layout, len: usize, width: f32, area: iced::Rectangle)
                 .filter(|index| *index < len)
                 .collect()
         }
-        Layout::List { text_size } => {
-            span(area.y, bottom, LIST_PADDING.1, list_pitch(text_size), len)
+        Layout::List {
+            icon_size,
+            text_size,
+        } => {
+            let pitch = list_pitch(icon_size, text_size);
+            span(area.y, bottom, LIST_PADDING.1, pitch, len)
                 .map(Iterator::collect)
                 .unwrap_or_default()
         }

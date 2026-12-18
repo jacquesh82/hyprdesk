@@ -1,6 +1,6 @@
 [package]
 name = "hyprdesk"
-version = "0.4.0"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
@@ -54,6 +54,7 @@ members = [
     "crates/hyprdesk-files",
     "crates/hyprdesk-dnd",
     "crates/hyprdesk-keyring",
+    "crates/hyprdesk-hote",
     "crates/hyprdesk-scout",
     "crates/hyprterm-vt",
     "crates/hyprterm-pty",
@@ -65,6 +66,9 @@ members = [
     "crates/hyprdesk-helper",
     "crates/hyprdesk-perfmon",
     "crates/hyprdesk-store",
+    "crates/hyprdesk-calc",
+    "crates/hyprdesk-note",
+    "crates/hyprnote-plugin",
 ]
 default-members = [
     ".",
@@ -85,6 +89,7 @@ hyprdesk-auth = { path = "crates/hyprdesk-auth" }
 hyprdesk-theme-client = { path = "crates/hyprdesk-theme-client" }
 # Gestes root par le helper (verbes vérifiés, pkexec, polkit : MLG-507).
 hyprdesk-helper = { path = "crates/hyprdesk-helper" }
+hyprdesk-hote = { path = "crates/hyprdesk-hote" }
 # Terminal de l'assistant d'installation : install.sh y tourne, sudo y
 # demande le mot de passe (moteur et widget de HyprTerm).
 hyprterm-pty = { path = "crates/hyprterm-pty" }

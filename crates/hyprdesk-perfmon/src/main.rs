@@ -1,7 +1,8 @@
 //! HyprPerf (`hyprdesk-perfmon`) : moniteur système de hyprdesk —
-//! performances, gestionnaire de tâches, groupes (cgroups systemd).
+//! performances, gestionnaire de tâches, groupes (cgroups v2).
 
 mod app;
+mod colonnes;
 mod instance;
 mod langue;
 mod ui;
@@ -158,7 +159,6 @@ fn propose() -> std::process::ExitCode {
 
 /// `run <groupe> -- <commande>…` : la commande dans sa scope, sous le groupe.
 fn lancer(args: &[String]) -> std::process::ExitCode {
-    use std::os::unix::process::CommandExt;
     let (groupe, commande) = match args.iter().position(|a| a == "--") {
         Some(i) => (args[..i].first(), &args[i + 1..]),
         None => (args.first(), args.get(1..).unwrap_or_default()),
@@ -168,13 +168,10 @@ fn lancer(args: &[String]) -> std::process::ExitCode {
         return std::process::ExitCode::from(2);
     };
     let slice = hyprdesk_perfmon::regles::unite_de_groupe(groupe);
-    let err = std::process::Command::new("systemd-run")
-        .args(["--user", "--scope", "--quiet", "--collect"])
-        .arg(format!("--slice={slice}"))
-        .arg("--")
-        .args(commande)
-        .exec();
-    eprintln!("hyprdesk-perfmon : systemd-run : {err}");
+    eprintln!(
+        "hyprdesk-perfmon : {}",
+        hyprdesk_perfmon::cgroup::lancer_dans(&slice, commande)
+    );
     std::process::ExitCode::FAILURE
 }
 

@@ -38,15 +38,19 @@ GTK, Qt, Electron and Flatpak apps find their dialogs and services in place.
 
 ## Current release: @VERSION@
 
-hyprdesk now answers applications itself: its own portal backend serves the
-file dialog, printing, screen sharing, screenshots, global shortcuts, app
-launchers, USB devices, your name and avatar, and remote control, each in
-hyprdesk's theme and nothing passing before you allow it. Files, the file
-index and the terminal become programs of their own (HyprFiles, HyprIndex,
-HyprTerm), Settings follows the macOS sidebar, and Storage and Language &
-Region fill in.
+The packages start on Arch and Fedora again, full desktop mode installs on
+OpenRC, and the desktop recovers by itself after a failed wake-up from
+suspend.
+
+Since 0.5, hyprdesk runs without systemd, on OpenRC with elogind. Two
+applications joined it, HyprNote (a notepad for plain text and Markdown) and HyprCalc (a
+scientific calculator with graphs). In full desktop, windows can behave the
+Windows 11 or the macOS way, with matching title bars and snapping. HyprTerm
+gains profiles, plugins and images, HyprFiles behavior profiles and video
+thumbnails, and the Panorama a YouTube module.
 
 [What's new in @VERSION@](Release-Notes-@VERSION@) ·
+[What's new in 0.5.0](Release-Notes-0.5.0) ·
 [Download](https://github.com/jacquesh82/hyprdesk/releases/tag/@TAG@) ·
 [Full changelog](https://github.com/jacquesh82/hyprdesk/blob/@TAG@/CHANGELOG.md)
 
@@ -76,6 +80,9 @@ Region fill in.
 | --- | --- | --- |
 | **HyprFiles** (`hyprfiles`) | The file manager, native Rust and iced | [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) |
 | **HyprTerm** (`hyprterm`) | The terminal, with an engine ported from kitty | [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm) |
+| **HyprPerf** (`hyprperf`) | The system monitor, with groups per application | [jacquesh82/hyprperf](https://github.com/jacquesh82/hyprperf) |
+| **HyprNote** (`hyprnote`) | The notepad, plain text and Markdown | [jacquesh82/hyprnote](https://github.com/jacquesh82/hyprnote) |
+| **HyprCalc** (`hyprcalc`) | The calculator, scientific and graphing | [jacquesh82/hyprcalc](https://github.com/jacquesh82/hyprcalc) |
 | **HyprIndex** (`hyprdesk-index`) | The file index behind the `:f` search | [jacquesh82/hyprindex](https://github.com/jacquesh82/hyprindex) |
 
 These repositories are mirrors: [hyprdesk](https://github.com/jacquesh82/hyprdesk)

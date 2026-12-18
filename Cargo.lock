@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "hyprdesk"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -1785,6 +1785,7 @@ dependencies = [
  "hyprdesk-dnd",
  "hyprdesk-files",
  "hyprdesk-helper",
+ "hyprdesk-hote",
  "hyprdesk-i18n",
  "hyprdesk-index",
  "hyprdesk-perfmon",
@@ -1833,7 +1834,7 @@ dependencies = [
 
 [[package]]
 name = "hyprdesk-auth"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "futures",
  "hyprdesk-i18n",
@@ -1841,6 +1842,17 @@ dependencies = [
  "tokio",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "hyprdesk-calc"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-theme-client",
+ "iced",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1865,6 +1877,8 @@ dependencies = [
 name = "hyprdesk-files"
 version = "0.1.0"
 dependencies = [
+ "freedesktop-icons",
+ "hyprdesk-theme-client",
  "serde",
  "serde_json",
  "tempfile",
@@ -1874,6 +1888,7 @@ dependencies = [
 name = "hyprdesk-helper"
 version = "0.1.0"
 dependencies = [
+ "hyprdesk-hote",
  "hyprdesk-i18n",
  "libc",
  "serde",
@@ -1882,8 +1897,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyprdesk-hote"
+version = "0.1.0"
+
+[[package]]
 name = "hyprdesk-i18n"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "toml 0.9.12+spec-1.1.0",
@@ -1930,6 +1949,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyprdesk-note"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-dnd",
+ "hyprdesk-files",
+ "hyprdesk-theme-client",
+ "hyprnote-plugin",
+ "iced",
+ "iced_core",
+ "iced_graphics",
+ "libc",
+ "memchr",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "trash",
+]
+
+[[package]]
 name = "hyprdesk-perfmon"
 version = "0.1.0"
 dependencies = [
@@ -1960,7 +1999,6 @@ name = "hyprdesk-scout"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "freedesktop-icons",
  "hyprdesk-dnd",
  "hyprdesk-files",
  "hyprdesk-keyring",
@@ -2050,6 +2088,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hyprnote-plugin"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "mlua",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

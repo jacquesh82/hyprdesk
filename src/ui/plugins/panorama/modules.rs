@@ -763,20 +763,37 @@ impl App {
 
         // Notes
         let (command, monitor) = notes::options(&self.cfg);
-        let shown = s.notes_draft.clone().unwrap_or(command);
-        col = col.push(self.section("Notes")).push(
-            text(
-                "La commande lancée par la tuile Notes : un éditeur de texte, une application de \
-                 notes, un script… Elle s'ouvre sur le workspace actif de l'écran choisi.",
+        let shown = s
+            .notes_draft
+            .clone()
+            .unwrap_or_else(|| notes::commande_reglee(&self.cfg));
+        let explication = if notes::lance_hyprnote(&command) {
+            crate::i18n::tr(
+                "La tuile Notes ouvre une nouvelle note dans HyprNote, sur le workspace actif de \
+                 l'écran choisi (en onglet si HyprNote y est déjà). Une autre commande peut la \
+                 remplacer : réglage avancé.",
             )
-            .font(self.font)
-            .size(crate::ui::tokens::ts(12.0))
-            .color(dim),
+        } else if command.is_empty() {
+            crate::i18n::tr(
+                "HyprNote n'est pas installé : la tuile Notes lance la commande réglée (avancé), \
+                 un éditeur de texte ou un script, sur le workspace actif de l'écran choisi.",
+            )
+        } else {
+            crate::i18n::tr(
+                "La tuile Notes lance la commande réglée, sur le workspace actif de l'écran \
+                 choisi. Videz-la pour revenir à HyprNote.",
+            )
+        };
+        col = col.push(self.section("Notes")).push(
+            text(explication)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
         );
         // La commande lancée : avancé (par défaut, un éditeur détecté).
         col = col.push(self.adv("Commande de la tuile Notes", || {
             row![
-                text_input("gnome-text-editor", &shown)
+                text_input(notes::HYPRNOTE, &shown)
                     .font(self.font)
                     .size(crate::ui::tokens::ts(13.0))
                     .padding(6)

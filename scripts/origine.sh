@@ -58,6 +58,10 @@ ORIGINE_SYS_PATHS=(
     /etc/polkit-1/rules.d/50-hyprdesk-updates.rules
     /etc/hyprdesk
     /etc/systemd/system/hyprdesk-gpu.service
+    /etc/runlevels/default/hyprdesk-gpu
+    /etc/init.d/hyprdesk-gpu
+    /etc/init.d/greetd
+    /etc/conf.d/display-manager
     /etc/vconsole.conf
     /etc/X11/xorg.conf.d/00-keyboard.conf
     /usr/local/bin/hyprdesk
@@ -128,7 +132,7 @@ origine_capture() {
     {
         echo "date $(date -Iseconds)"
         # hyprdesk déjà passé par là : « comme avant » ramènera à cet instant.
-        if [[ -e "$HOME/.config/hypr/hyprdesk.lua" || -e "$HOME/.config/systemd/user/hyprdesk.service" ]]; then
+        if [[ -e "$HOME/.config/hypr/hyprdesk.lua" ]]; then
             echo "partielle 1"
         fi
     } > "$tmp/manifest"
@@ -166,7 +170,7 @@ origine_capture() {
     if ((${#sys_present[@]} > 0)); then
         tar -C / -cf "$tmp/systeme.tar" -- "${sys_present[@]}" 2>/dev/null || true
     fi
-    readlink /etc/systemd/system/display-manager.service > "$tmp/display-manager" 2>/dev/null || true
+    hyprdesk_dm > "$tmp/display-manager"
     systemctl --user list-units --type=service,socket --state=active --no-legend --plain 2>/dev/null \
         | awk '{print $1}' > "$tmp/services-actifs" || true
     origine_pkgs > "$tmp/paquets" || true
@@ -271,7 +275,9 @@ origine_restore() {
 
     # -- Services de l'utilisateur ---------------------------------------------------
     # Activations et masques : des liens de ~/.config/systemd/user, remis ci-dessus.
-    if [[ "$DRY" == 0 ]]; then
+    if ! hyprdesk_systemd_user; then
+        :
+    elif [[ "$DRY" == 0 ]]; then
         systemctl --user daemon-reload >/dev/null 2>&1 || true
         local u
         for u in hyprdesk.service hyprpanel.service mymfa.service; do
@@ -331,7 +337,7 @@ origine_restore() {
                 fi
             done
             hyprdesk_root chown -R "$(id -u):$(id -g)" "$keep/systeme" 2>/dev/null || true
-            hyprdesk_root systemctl daemon-reload >/dev/null 2>&1 || true
+            [[ "$(hyprdesk_init)" != systemd ]] || hyprdesk_root systemctl daemon-reload >/dev/null 2>&1 || true
         else
             hd_warn "$(origine_t "fichiers système non remis (sudo refusé) :" "system files not put back (sudo refused):") ${sys_todo[*]}"
         fi

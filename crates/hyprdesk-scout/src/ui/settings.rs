@@ -1,12 +1,13 @@
 //! Réglages.
 
 use super::*;
+use crate::behavior::Profile;
 use iced::widget::column;
 
 impl<'a> Ui<'a> {
     pub(super) fn settings(self) -> El<'a> {
         let settings = &self.app.settings;
-        let custom = settings.layout != crate::layout::Layout::default();
+        let custom = settings.layout != settings.behavior.preset().layout;
         let mut appearances = row![].spacing(5);
         for appearance in [Appearance::Hyprdesk, Appearance::Dark, Appearance::Light] {
             appearances = appearances.push(self.button(
@@ -15,6 +16,60 @@ impl<'a> Ui<'a> {
                 settings.appearance == appearance,
             ));
         }
+        // Profil de comportement (MLG-647) : chaque carte dit ce qu'il pose,
+        // retouches comprises.
+        let mut behaviors = row![].spacing(7);
+        for profile in Profile::ALL {
+            let prefs = settings.behavior_prefs(profile);
+            let colon = if self.lang.french() { " : " } else { ": " };
+            let path = if prefs.path_on_top() {
+                "at the top"
+            } else {
+                "at the bottom"
+            };
+            let mut card = column![
+                self.body(profile.label())
+                    .font(self.design.typography.title),
+                self.caption(format!(
+                    "{}{colon}{}",
+                    self.tr_label("Keys"),
+                    prefs.keymap.name(self.lang)
+                )),
+                self.caption(format!(
+                    "{}{colon}{}",
+                    self.tr_label("View"),
+                    self.lang.mode(prefs.default_mode)
+                )),
+                self.caption(format!(
+                    "{}{colon}{}",
+                    self.tr_label("Path"),
+                    self.tr_label(path)
+                )),
+            ]
+            .spacing(3)
+            .width(Fill);
+            if settings.behavior_edited(profile) {
+                card = card.push(
+                    self.caption(self.tr_label("With your changes"))
+                        .color(self.design.accent),
+                );
+            }
+            // Un bord même sans être choisie : trois cartes, pas trois textes.
+            behaviors = behaviors.push(
+                self.panel(
+                    self.button(
+                        card,
+                        Some(Action::Pref(PrefAction::Behavior(profile))),
+                        settings.behavior == profile,
+                    )
+                    .width(Fill),
+                    Color::TRANSPARENT,
+                    7.,
+                )
+                .width(Fill),
+            );
+        }
+        let edited = settings.behavior_edited(settings.behavior);
         let mut modes = row![].spacing(5);
         for mode in Mode::ALL {
             modes = modes.push(self.button(
@@ -67,6 +122,26 @@ impl<'a> Ui<'a> {
         column![
             self.caption(self.tr_label("Appearance")),
             appearances,
+            row![
+                self.caption(self.tr_label("Behavior")),
+                Space::new().width(Fill),
+                self.button(
+                    self.caption(self.tr_label("Restore this profile"))
+                        .color(if edited {
+                            self.design.ink
+                        } else {
+                            self.design.muted
+                        }),
+                    edited.then_some(Action::Pref(PrefAction::BehaviorReset)),
+                    false
+                ),
+            ]
+            .align_y(Alignment::Center),
+            behaviors,
+            self.caption(self.tr_label(
+                "The view, shortcuts and layout below belong to the chosen profile; each profile keeps its own."
+            ))
+            .wrapping(text::Wrapping::WordOrGlyph),
             self.caption(self.tr_label("Default view")),
             modes.wrap(),
             self.caption(self.tr_label("Keyboard shortcuts")),
@@ -98,9 +173,15 @@ impl<'a> Ui<'a> {
             ]
             .spacing(7),
             self.rule(),
-            setting("Icon size", 32. ..=128., settings.icon_size, |v| {
+            setting("Icon size", crate::zoom::ICON, settings.icon_size, |v| {
                 Action::Pref(PrefAction::IconSize(v))
             }),
+            setting(
+                "Icon size in lists",
+                crate::zoom::ROW,
+                settings.row_size,
+                |v| Action::Pref(PrefAction::RowSize(v))
+            ),
             setting("Text size", 12. ..=22., settings.text_size, |v| {
                 Action::Pref(PrefAction::TextSize(v))
             }),
@@ -130,6 +211,8 @@ impl<'a> Ui<'a> {
                 .text_size(self.size()),
         ]
         .spacing(12)
+        // La barre de défilement passe par-dessus le contenu.
+        .padding(iced::Padding::ZERO.right(14))
         .into()
     }
 }

@@ -660,6 +660,8 @@ pub fn install(lua: &Lua, hd: &Table) -> mlua::Result<()> {
                 e.set("display", g.display)?;
                 e.set("busy", busy)?;
                 e.set("ready", ready)?;
+                // Un service du démarrage garde le choix : systemd ou OpenRC.
+                e.set("can_keep", hyprdesk_hote::hote().garde_le_pilote())?;
                 t.set(i + 1, e)?;
             }
             Ok(t)

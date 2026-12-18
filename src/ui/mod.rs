@@ -1737,17 +1737,15 @@ impl App {
             {
                 defs.push(d);
             }
-            // Capot tenu par hyprdesk : inhibiteur logind (`crate::lid`).
-            if let Some(d) = crate::lid::component(&n.idle)
-                && !defs.iter().any(|c| c.name == d.name)
-            {
-                defs.push(d);
-            }
+            // Capot tenu par hyprdesk : inhibiteur logind et raccourcis.
             let idle = n.idle.clone();
             tasks.push(Task::perform(
                 async move {
-                    let _ =
-                        tokio::task::spawn_blocking(move || crate::lid::install_binds(&idle)).await;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::lid::tenir(&idle);
+                        crate::lid::install_binds(&idle)
+                    })
+                    .await;
                 },
                 |_| Msg::Noop,
             ));
@@ -1765,6 +1763,13 @@ impl App {
             }
             // Lecteur d'écran : Orca, tant que le réglage est en place (MLG-483).
             if let Some(d) = crate::a11y::desktop::component(n.screen_reader)
+                && !defs.iter().any(|c| c.name == d.name)
+            {
+                defs.push(d);
+            }
+            // Serveur d'outils de LYRA, sauf s'il tourne déjà sans hyprdesk.
+            if let Some(d) = crate::assistant::component()
+                && !self.preview
                 && !defs.iter().any(|c| c.name == d.name)
             {
                 defs.push(d);
@@ -2050,16 +2055,19 @@ impl App {
     /// Hyprbars : chargé en plein bureau si l'option est active, déchargé
     /// sinon (hors du fil de l'interface).
     fn sync_hyprbars(&mut self) -> Task<Msg> {
+        // Aperçu et tests : lancés depuis une session Hyprland, ils y
+        // chargeraient le plugin, que le démon n'attend pas et laisserait.
+        if self.preview {
+            return Task::none();
+        }
         let bars = crate::window_profile::prefs(&self.cfg).bars;
         // Recompilé dès que Hyprland est mis à jour, sauf chemin réglé ; rien
         // tant que le plein bureau n'a pas servi (le style par défaut a des
         // barres, même pour qui reste en mosaïque).
         crate::hyprbars_build::watch(
-            !self.preview
-                && bars
-                && (self.hyprbars_on
-                    || self.cfg.general.hyprbars
-                    || self.cfg.general.window_profile.full_desktop())
+            bars && (self.hyprbars_on
+                || self.cfg.general.hyprbars
+                || self.cfg.general.window_profile.full_desktop())
                 && self.cfg.general.hyprbars_path.trim().is_empty(),
         );
         // Plugin global : chargé dès qu'un écran est en plein bureau.
@@ -5088,7 +5096,7 @@ impl App {
                     m => self.set_mode(m),
                 },
                 control::Command::Reload => self.load_config(),
-                control::Command::Quit => {
+                control::Command::Quit | control::Command::Restart => {
                     if self.in_submap {
                         drop(self.windows.submap(false));
                     }
@@ -7485,6 +7493,23 @@ impl App {
                 .map(|()| Msg::Noop),
             );
         }
+        // Copies automatiques (MLG-626).
+        let sauvegarde = crate::backup::options(&self.cfg.general);
+        if sauvegarde.schedule != crate::backup::Schedule::Off
+            && !sauvegarde.destination.trim().is_empty()
+        {
+            subs.push(
+                Subscription::run_with(
+                    (
+                        self.config_path.clone(),
+                        sauvegarde.destination.trim().to_string(),
+                        sauvegarde.schedule.id(),
+                    ),
+                    crate::backup::echeance::stream,
+                )
+                .map(|()| Msg::Noop),
+            );
+        }
         if let Some(dashboard) = self
             .popover
             .as_ref()
@@ -8388,6 +8413,17 @@ mod regression_tests {
 
     fn app() -> App {
         App::boot_with(PathBuf::from("/tmp/hyprdesk-ui-test/config.lua"), true).0
+    }
+
+    /// Un aperçu ou un test lancé depuis une session Hyprland n'y charge pas
+    /// Hyprbars : le démon de la session ne le retirerait pas.
+    #[test]
+    fn un_apercu_ne_charge_pas_hyprbars() {
+        let mut a = app();
+        assert!(crate::window_profile::prefs(&a.cfg).bars);
+        a.test_mode(DesktopMode::FullDesktop);
+        let _ = a.sync_hyprbars();
+        assert!(!a.hyprbars_on);
     }
 
     /// Démon démarré pendant le verrou, écrans éteints (MLG-440) : le nom

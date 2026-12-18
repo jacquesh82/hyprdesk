@@ -3159,8 +3159,8 @@ pub fn run(config_path: &Path, args: &[String]) -> Result<String, String> {
             {
                 tracing::warn!("{}", crate::tr!("moteur de thème : {e}", e = e));
             }
-            // Sauvegarde (MLG-374) : destination ou fréquence changées, le
-            // minuteur systemd est refait tout de suite.
+            // Sauvegarde (MLG-374) : destination ou fréquence changées,
+            // ce que deviennent les copies automatiques.
             let (bb, ba) = (
                 crate::backup::options(&c.general),
                 crate::backup::options(&after.general),
@@ -3168,7 +3168,7 @@ pub fn run(config_path: &Path, args: &[String]) -> Result<String, String> {
             let backup_note =
                 (!cfg!(test) && crate::backup::needs_reschedule(&bb, &ba)).then(|| {
                     crate::backup::schedule(&ba)
-                        .unwrap_or_else(|e| crate::tr!("minuteur : {e}", e = e))
+                        .unwrap_or_else(|e| crate::tr!("sauvegarde : {e}", e = e))
                 });
             let now = KEYS
                 .iter()

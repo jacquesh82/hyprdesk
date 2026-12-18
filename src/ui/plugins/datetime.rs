@@ -1,16 +1,19 @@
 //! Paquet intégré « Date et heure » (MLG-18) : fuseau horaire et
-//! synchronisation réseau de l'horloge, par `timedatectl` (systemd-timedated ;
-//! l'autorisation éventuelle passe par l'agent polkit de hyprdesk).
+//! synchronisation réseau de l'horloge. Le fuseau se lit dans `/etc/localtime` ;
+//! le réglage passe par `org.freedesktop.timedate1` (systemd, ou
+//! openrc-settingsd), et son autorisation par l'agent polkit de hyprdesk.
 //!
 //! Contrat d'un paquet de réglages : voir `docs/PLUGINS.md`.
 
 use crate::i18n::text;
 use iced::widget::{button, column, pick_list, row};
 use iced::{Alignment, Element, Length, Task};
+use std::path::Path;
 
 use super::super::panel::PanelMsg;
 use super::super::{App, Msg as UiMsg};
 use super::{PluginInfo, PluginMsg};
+use crate::bus::{self, Activation, Bus, Cible};
 
 pub const INFO: PluginInfo = PluginInfo {
     id: "datetime",
@@ -33,7 +36,9 @@ pub struct State {
     pub local_rtc: bool,
     pub zones: Vec<String>,
     pub loaded: bool,
-    /// Dernière erreur de timedatectl (refus, annulation).
+    /// `timedate1` répond : le fuseau se règle.
+    pub can_set: bool,
+    /// Dernière erreur du réglage (refus, annulation).
     pub error: Option<String>,
 }
 
@@ -44,48 +49,85 @@ pub enum Msg {
     Ntp(bool),
 }
 
-/// `timedatectl show` : clés « Nom=valeur ».
-pub fn parse_show(out: &str, s: &mut State) {
-    for line in out.lines() {
-        let Some((k, v)) = line.split_once('=') else {
-            continue;
-        };
-        let yes = v.trim() == "yes";
-        match k.trim() {
-            "Timezone" => s.timezone = v.trim().to_string(),
-            "NTP" => s.ntp = yes,
-            "CanNTP" => s.can_ntp = yes,
-            "NTPSynchronized" => s.synced = yes,
-            "LocalRTC" => s.local_rtc = yes,
-            _ => {}
-        }
-    }
+const TIMEDATE: Cible<'static> = Cible {
+    nom: "org.freedesktop.timedate1",
+    chemin: "/org/freedesktop/timedate1",
+    iface: "org.freedesktop.timedate1",
+};
+/// Le temps de taper son mot de passe.
+const RÉGLAGE: std::time::Duration = std::time::Duration::from_secs(120);
+const ZONEINFO: &str = "/usr/share/zoneinfo";
+
+/// Fuseau d'un lien `/etc/localtime` (`../usr/share/zoneinfo/Europe/Paris`).
+fn zone_of(link: &Path) -> Option<String> {
+    let s = link.to_str()?;
+    let (_, zone) = s.split_once("/zoneinfo/")?;
+    let zone = zone
+        .strip_prefix("posix/")
+        .or_else(|| zone.strip_prefix("right/"))
+        .unwrap_or(zone);
+    (!zone.is_empty()).then(|| zone.to_string())
 }
 
-fn timedatectl(args: &[&str]) -> Result<String, String> {
-    let o = std::process::Command::new("timedatectl")
-        .args(args)
-        .env("LC_ALL", "C")
-        .output()
-        .map_err(|e| e.to_string())?;
-    if o.status.success() {
-        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
-    } else {
-        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
-    }
+/// Fuseau du système : le lien `/etc/localtime`, sinon `/etc/timezone`
+/// (Debian, Gentoo), sinon UTC.
+fn timezone() -> String {
+    std::fs::read_link("/etc/localtime")
+        .ok()
+        .and_then(|l| zone_of(&l))
+        .or_else(|| {
+            std::fs::read_to_string("/etc/timezone")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "UTC".into())
 }
 
+/// Fuseaux de `tzdata.zi` (lignes `Z nom …` et `L cible nom`), triés.
+pub fn parse_zones(tzdata: &str) -> Vec<String> {
+    let mut v: Vec<String> = tzdata
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            match w.next()? {
+                "Z" => w.next(),
+                "L" => w.nth(1),
+                _ => None,
+            }
+        })
+        .map(String::from)
+        .chain(std::iter::once("UTC".into()))
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+fn property<T: TryFrom<zbus::zvariant::OwnedValue>>(name: &str) -> Option<T> {
+    bus::propriété(Bus::Système, Activation::Permise, TIMEDATE, name)
+}
+
+/// Lit l'état (bloquant, court).
 pub fn read() -> State {
     let mut s = State {
         loaded: true,
+        timezone: timezone(),
+        zones: std::fs::read_to_string(Path::new(ZONEINFO).join("tzdata.zi"))
+            .map(|t| parse_zones(&t))
+            .unwrap_or_default(),
         ..Default::default()
     };
-    if let Ok(out) = timedatectl(&["show"]) {
-        parse_show(&out, &mut s);
+    if let Some(z) = property::<String>("Timezone") {
+        s.can_set = true;
+        if !z.is_empty() {
+            s.timezone = z;
+        }
+        s.ntp = property("NTP").unwrap_or_default();
+        s.can_ntp = property("CanNTP").unwrap_or_default();
+        s.synced = property("NTPSynchronized").unwrap_or_default();
+        s.local_rtc = property("LocalRTC").unwrap_or_default();
     }
-    s.zones = timedatectl(&["list-timezones"])
-        .map(|o| o.lines().map(String::from).collect())
-        .unwrap_or_default();
     s
 }
 
@@ -96,13 +138,13 @@ pub fn load() -> Task<UiMsg> {
     )
 }
 
-/// timedatectl hors du fil de l'interface (il attend l'agent polkit), puis relecture.
-fn run(args: Vec<String>) -> Task<UiMsg> {
+/// Un réglage hors du fil de l'interface (il attend l'agent polkit), puis
+/// relecture.
+fn run(set: impl FnOnce() -> Result<(), String> + Send + 'static) -> Task<UiMsg> {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
-                let a: Vec<&str> = args.iter().map(String::as_str).collect();
-                let r = timedatectl(&a);
+                let r = set();
                 let mut s = read();
                 s.error = r.err().filter(|e| !e.is_empty());
                 s
@@ -111,6 +153,21 @@ fn run(args: Vec<String>) -> Task<UiMsg> {
             .unwrap_or_default()
         },
         |s| wrap(Msg::Loaded(s)),
+    )
+}
+
+/// `SetTimezone`, `SetNTP` : la valeur, et « demander l'autorisation ».
+fn set<V>(method: &'static str, value: V) -> Result<(), String>
+where
+    V: serde::Serialize + zbus::zvariant::Type + Sync,
+{
+    bus::appeler_sous(
+        RÉGLAGE,
+        Bus::Système,
+        Activation::Permise,
+        TIMEDATE,
+        method,
+        &(value, true),
     )
 }
 
@@ -129,23 +186,34 @@ impl App {
                 .color(dim)
                 .into();
         };
+        let zone: Element<'_, UiMsg> = if s.can_set {
+            self.choosable(
+                pick_list(s.zones.clone(), Some(s.timezone.clone()), |z| {
+                    wrap(Msg::Zone(z))
+                })
+                .font(self.font)
+                .width(Length::Fixed(320.0)),
+            )
+        } else {
+            text(s.timezone.clone())
+                .font(self.font)
+                .size(crate::ui::tokens::ts(13.0))
+                .into()
+        };
         let mut col = column![
             self.section("Fuseau horaire"),
-            self.field(
-                "Fuseau",
-                "",
-                self.choosable(
-                    pick_list(s.zones.clone(), Some(s.timezone.clone()), |z| wrap(
-                        Msg::Zone(z)
-                    ))
-                    .font(self.font)
-                    .width(Length::Fixed(320.0))
-                ),
-            ),
+            self.field("Fuseau", "", zone),
             self.section("Horloge"),
         ]
         .spacing(10);
-        if s.can_ntp {
+        if !s.can_set {
+            col = col.push(
+                text("Ce système ne laisse pas régler l'horloge d'ici : il y manque le service timedate1 (systemd, ou openrc-settingsd sous OpenRC).")
+                    .font(self.font)
+                    .size(crate::ui::tokens::ts(12.0))
+                    .color(dim),
+            );
+        } else if s.can_ntp {
             col = col.push(self.field(
                 "Mise à l'heure automatique (réseau)",
                 "",
@@ -163,7 +231,7 @@ impl App {
             );
         } else {
             col = col.push(
-                text("Aucun service de synchronisation (systemd-timesyncd) disponible.")
+                text("Aucun service de synchronisation de l'horloge disponible.")
                     .font(self.font)
                     .size(crate::ui::tokens::ts(12.0))
                     .color(dim),
@@ -211,8 +279,8 @@ impl App {
                 }
                 Task::none()
             }
-            Msg::Zone(z) => run(vec!["set-timezone".into(), z]),
-            Msg::Ntp(v) => run(vec!["set-ntp".into(), v.to_string()]),
+            Msg::Zone(z) => run(move || set("SetTimezone", z)),
+            Msg::Ntp(v) => run(move || set("SetNTP", v)),
         }
     }
 }
@@ -222,13 +290,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lecture_de_timedatectl() {
-        let mut s = State::default();
-        parse_show(
-            "Timezone=Europe/Paris\nLocalRTC=no\nCanNTP=yes\nNTP=yes\nNTPSynchronized=no\nTimeUSec=Wed 2026-11-11\n",
-            &mut s,
+    fn fuseau_du_lien() {
+        for l in [
+            "/usr/share/zoneinfo/Europe/Paris",
+            "../usr/share/zoneinfo/Europe/Paris",
+            "/usr/share/zoneinfo/posix/Europe/Paris",
+        ] {
+            assert_eq!(zone_of(Path::new(l)).as_deref(), Some("Europe/Paris"));
+        }
+        assert_eq!(zone_of(Path::new("/etc/autre")), None);
+    }
+
+    #[test]
+    fn liste_des_fuseaux() {
+        let z = parse_zones(
+            "# version 2026f\nR F 1916 o - Jun 14 23s 1 S\nZ Europe/Paris 0:9:21 - LMT 1891\n0:9:21 - PMT 1911\nL Europe/Paris Europe/Monaco\nZ Africa/Abidjan -0:16:8 - LMT 1912\n",
         );
-        assert_eq!(s.timezone, "Europe/Paris");
-        assert!(s.ntp && s.can_ntp && !s.synced && !s.local_rtc);
+        assert_eq!(
+            z,
+            ["Africa/Abidjan", "Europe/Monaco", "Europe/Paris", "UTC"]
+        );
     }
 }

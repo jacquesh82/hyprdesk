@@ -35,3 +35,9 @@ ln -snf -- hyprdesk-perfmon "$bin_dir/hyprperf"
 install -Dm644 -- "$here/$id.desktop" "$data_dir/applications/$id.desktop"
 install -Dm644 -- "$here/$id.svg" "$data_dir/icons/hicolor/scalable/apps/$id.svg"
 install -Dm644 -- "$root/assets/fonts/mindlog/OFL.txt" "$data_dir/licenses/hyprdesk-perfmon/OFL-Mindlog.txt"
+# Sans systemd, hyprdesk-helper donne à la session ses groupes (dans un paquet
+# en construction, la machine ne dit rien de celle qui l'installera).
+if [[ "$bin_dir" == "$HOME"/* && ! -d /run/systemd/system \
+    && ! -x /usr/bin/hyprdesk-helper && ! -x /usr/local/bin/hyprdesk-helper ]]; then
+    printf 'Without systemd, groups and rules need hyprdesk-helper (hyprdesk package)\n'
+fi

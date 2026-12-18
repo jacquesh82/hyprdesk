@@ -304,7 +304,16 @@
      pub use layershellev::reexport::Anchor;
      pub use layershellev::reexport::KeyboardInteractivity;
      pub use layershellev::reexport::Layer;
-@@ -45,6 +46,121 @@
+@@ -34,6 +35,8 @@
+ 
+ mod ime_preedit;
+ 
++pub use iced_graphics::watch;
++
+ pub use iced_layershell_macros::to_layer_message;
+ 
+ pub use error::Error;
+@@ -45,6 +48,121 @@
      clipboard::set_disabled();
  }
  
@@ -426,6 +435,29 @@
  pub type Result = std::result::Result<(), error::Error>;
  use iced_core::theme::Style as Appearance;
  
+--- a/src/multi_window/window_manager.rs
++++ b/src/multi_window/window_manager.rs
+@@ -76,7 +76,8 @@
+             self.aliases.remove(&oriid);
+         }
+         self.back_aliases.remove(&id);
+-        self.entries.remove(&id);
++        // Dropping the surface waits for the GPU.
++        crate::watch::graphics(|| self.entries.remove(&id));
+     }
+ 
+     pub fn first(&self) -> Option<&Window<P, C>> {
+@@ -97,7 +98,9 @@
+         let layerid = window.id();
+         let state = State::new(id, application, size, fractal_scale, &window, system_theme);
+         let physical_size = state.viewport().physical_size();
+-        let surface = compositor.create_surface(window, physical_size.width, physical_size.height);
++        let surface = crate::watch::graphics(|| {
++            compositor.create_surface(window, physical_size.width, physical_size.height)
++        });
+         let renderer = compositor.create_renderer();
+         let _ = self.aliases.insert(layerid, id);
+         let _ = self.back_aliases.insert(id, layerid);
 --- a/src/multi_window.rs
 +++ b/src/multi_window.rs
 @@ -199,6 +199,63 @@
@@ -511,7 +543,7 @@
          for font in self.fonts.clone() {
              new_compositor.load_font(font);
          }
-@@ -339,10 +403,11 @@
+@@ -339,16 +403,17 @@
          // Opt-out for clients that don't need clipboard access. Skipping
          // connect() avoids spawning the smithay-clipboard worker thread,
          // which otherwise runs an always-on wayland event loop (~0.4% CPU).
@@ -524,7 +556,61 @@
          };
          self
      }
-@@ -594,7 +659,17 @@
+ 
+     fn remove_compositor(&mut self) {
+-        self.compositor = None;
++        crate::watch::graphics(|| self.compositor = None);
+         self.clipboard = LayerShellClipboard::unconnected();
+     }
+ 
+@@ -539,11 +604,13 @@
+                 (physical_size, window.state.viewport().scale_factor()),
+             );
+ 
+-            compositor.configure_surface(
+-                &mut window.surface,
+-                physical_size.width,
+-                physical_size.height,
+-            );
++            crate::watch::graphics(|| {
++                compositor.configure_surface(
++                    &mut window.surface,
++                    physical_size.width,
++                    physical_size.height,
++                );
++            });
+         }
+ 
+         for (idx, event) in events.into_iter().enumerate() {
+@@ -577,15 +644,18 @@
+         window.draw_preedit();
+ 
+         let present_span = iced_debug::present(iced_id);
+-        match compositor.present(
+-            &mut window.renderer,
+-            &mut window.surface,
+-            window.state.viewport(),
+-            window.state.background_color(),
+-            || {
+-                ev.request_next_present(layer_shell_id);
+-            },
+-        ) {
++        let presented = crate::watch::graphics(|| {
++            compositor.present(
++                &mut window.renderer,
++                &mut window.surface,
++                window.state.viewport(),
++                window.state.background_color(),
++                || {
++                    ev.request_next_present(layer_shell_id);
++                },
++            )
++        });
++        match presented {
+             Ok(()) => {
+                 present_span.finish();
+             }
+@@ -594,7 +664,17 @@
                      panic!("{error:?}");
                  }
                  _ => {
@@ -542,7 +628,7 @@
                  }
              },
          }
-@@ -952,16 +1027,28 @@
+@@ -952,16 +1032,28 @@
          }
  
          if !self.messages.is_empty() {
@@ -573,7 +659,7 @@
  
              for (_, window) in self.window_manager.iter_mut() {
                  window.state.synchronize(application);
-@@ -1226,6 +1313,25 @@
+@@ -1226,6 +1318,25 @@
                      let _ = channel.send(window.state.wayland_scale_factor() as f32);
                  };
              }
