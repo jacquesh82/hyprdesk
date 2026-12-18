@@ -10,6 +10,28 @@ and this project adheres to
 
 ### Added
 
+- **HyprNote editor context menu** — right-click in the editor for Undo,
+  Redo, Cut, Copy, Paste and Select all, with their shortcuts; entries
+  that can do nothing are greyed out. A right-click outside the selection
+  first moves the cursor there. Copy, cut and paste now go through the
+  application, so the keyboard and the menu do the same (MLG-728).
+- **Copy the path under the cursor in HyprNote** — “Copy JSON path” in JSON
+  and YAML documents (`$.store.book[1].title`, odd keys as `$['a b']`) and
+  “Copy XPath” in XML (`/catalog/book[2]/title`, `/@id` on an attribute),
+  also while the document is still being written (MLG-729).
+- **Auto format in HyprNote** — the context menu or `Ctrl + Shift + I`
+  re-indents a JSON or XML document, or the selection: key order, numbers,
+  strings, attributes and comments are kept as written, text-only XML
+  elements stay on one line and `xml:space="preserve"` is left alone. An
+  invalid document is not touched; the status bar says on which line it
+  breaks. One undo step (MLG-730).
+- **Column selection in HyprNote** — `Alt + drag`, or `Alt + Shift` and the
+  arrow keys, selects a rectangle across lines. Typing and pasting write on
+  every line (a multi-line clipboard is spread one line per line), Backspace
+  and Delete work on every line, copy and cut take the rectangle; writing
+  past the end of a short line pads it with spaces. Escape, a plain click
+  or an arrow key go back to the normal selection. The context menu shows
+  the gesture (MLG-731).
 - **HyprNote opens files of any size** — a file over 4 MiB, even larger
   than memory, opens read-only instead of being refused. Only the lines on
   screen are read, and an index is built in the background. Search runs over

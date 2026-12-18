@@ -67,6 +67,32 @@ pub fn tf(s: &'static str, valeurs: &[&dyn std::fmt::Display]) -> String {
 }
 
 const EN: &[(&str, &str)] = &[
+    // Menu contextuel, chemin, format, sélection verticale (MLG-728 à 731).
+    ("Copier", "Copy"),
+    ("Coller", "Paste"),
+    ("Tout sélectionner", "Select all"),
+    ("Copier le chemin JSON", "Copy JSON path"),
+    ("Copier le XPath", "Copy XPath"),
+    ("Format automatique", "Auto format"),
+    (
+        "Sélection verticale : Alt + glisser",
+        "Column selection: Alt + drag",
+    ),
+    ("Copié : {}", "Copied: {}"),
+    ("Aucun élément sous le curseur", "Nothing under the cursor"),
+    ("Déjà en forme", "Already formatted"),
+    ("Mis en forme", "Formatted"),
+    ("chaîne non fermée", "unclosed string"),
+    ("fermeture en trop", "extra closing bracket"),
+    (
+        "</{}> attendue, </{}> trouvée",
+        "expected </{}>, found </{}>",
+    ),
+    ("« {} » jamais fermé", "“{}” never closed"),
+    (
+        "Pas de mise en forme, ligne {} : {}",
+        "Not formatted, line {}: {}",
+    ),
     ("Nouvelle note", "New note"),
     ("Rechercher dans les notes", "Search notes"),
     (

@@ -12,12 +12,15 @@ use editeur::{Action, Binding, Edit};
 use hyprdesk_note::depot::{self, Erreur};
 use hyprdesk_note::texte::Prefixe;
 use iced::widget::{
-    Space, button, column, container, markdown, opaque, responsive, row, rule, scrollable, stack,
-    text, text_input,
+    Space, button, column, container, markdown, mouse_area, opaque, pin, responsive, row, rule,
+    scrollable, stack, text, text_input,
 };
 use iced::{Alignment, Element, Fill, Font, Length, Padding, font, keyboard};
 
-use crate::app::{App, CHAMP_NOTE, CHAMP_NOTES, Conflit, EDITEUR, Message, Reponse, Suite};
+use crate::app::{
+    App, CHAMP_NOTE, CHAMP_NOTES, Chemin, Commande, Conflit, EDITEUR, Message, Reponse, Sens,
+    Suite, chemin_de, formatable,
+};
 use crate::coloration::{self, Coloration, Reglages};
 use crate::config::Affichage;
 use crate::langue::{fr, t, tf};
@@ -59,10 +62,149 @@ pub fn vue(app: &App) -> Element<'_, Message> {
             background: Some(fond.into()),
             ..Default::default()
         });
-    match &app.dialogue {
+    let page: Element<'_, Message> = match &app.dialogue {
         Some(_) => stack![page, opaque(dialogue(app))].into(),
         None => page.into(),
+    };
+    match app.menu_editeur {
+        Some(p) if app.dialogue.is_none() => stack![page, calque_menu(app, p)].into(),
+        _ => page,
     }
+}
+
+// ---- Menu contextuel de l'éditeur (MLG-728 à MLG-731) ----
+
+const LARGEUR_MENU: f32 = 270.0;
+
+/// Le menu au point du clic droit, gardé dans la fenêtre ; un clic
+/// ailleurs le ferme.
+fn calque_menu(app: &App, p: iced::Point) -> Element<'_, Message> {
+    let fermer = Message::Commande(Commande::FermerMenu);
+    responsive(move |taille| {
+        let (carte, hauteur) = menu_editeur(app);
+        let x = p.x.min(taille.width - LARGEUR_MENU - 4.0).max(4.0);
+        let y = if p.y + hauteur > taille.height - 4.0 {
+            (p.y - hauteur).max(4.0)
+        } else {
+            p.y
+        };
+        stack![
+            mouse_area(Space::new().width(Fill).height(Fill))
+                .on_press(fermer.clone())
+                .on_right_press(fermer.clone()),
+            pin(opaque(carte)).x(x).y(y),
+        ]
+        .into()
+    })
+    .into()
+}
+
+/// Le menu et sa hauteur (pour l'ouvrir vers le haut près du bas).
+fn menu_editeur(app: &App) -> (Element<'_, Message>, f32) {
+    let d = &app.design;
+    let cmd = Message::Commande;
+    let mut hauteur = 10.0;
+    let mut c = column![].spacing(1);
+    let mut entree = |c: iced::widget::Column<'static, Message>,
+                      nom: &str,
+                      raccourci: &'static str,
+                      m: Option<Message>| {
+        hauteur += 27.0;
+        c.push(
+            button(
+                row![
+                    text(nom.to_owned()).size(13).wrapping(text::Wrapping::None),
+                    Space::new().width(Fill),
+                    text(raccourci).size(12).color(d.discret),
+                ]
+                .spacing(18)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .padding([4, 10])
+            .style(d.element(false))
+            .on_press_maybe(m),
+        )
+    };
+    let trait_ = |c: iced::widget::Column<'static, Message>| {
+        c.push(container(rule::horizontal(1)).padding([3, 6]))
+    };
+    let sel = app.selection_non_vide();
+    c = entree(
+        c,
+        t("Annuler"),
+        "Ctrl+Z",
+        app.historique.peut_annuler().then_some(Message::Annuler),
+    );
+    c = entree(
+        c,
+        t("Rétablir"),
+        "Ctrl+Maj+Z",
+        app.historique.peut_retablir().then_some(Message::Retablir),
+    );
+    c = trait_(c);
+    // « Couper » veut déjà dire « éteindre » (panneau des plugins) dans la
+    // table des traductions : le libellé de l'édition se donne ici.
+    let couper = if fr() { "Couper" } else { "Cut" };
+    c = entree(c, couper, "Ctrl+X", sel.then(|| cmd(Commande::Couper)));
+    c = entree(c, t("Copier"), "Ctrl+C", sel.then(|| cmd(Commande::Copier)));
+    c = entree(c, t("Coller"), "Ctrl+V", Some(cmd(Commande::Coller)));
+    c = trait_(c);
+    c = entree(
+        c,
+        t("Tout sélectionner"),
+        "Ctrl+A",
+        Some(cmd(Commande::ToutSelectionner)),
+    );
+    let l = app.langage();
+    let chemin = chemin_de(l);
+    if chemin.is_some() || formatable(l) {
+        c = trait_(c);
+    }
+    match chemin {
+        Some(Chemin::Json) => {
+            c = entree(
+                c,
+                t("Copier le chemin JSON"),
+                "",
+                Some(cmd(Commande::CopierChemin)),
+            );
+        }
+        Some(Chemin::Xpath) => {
+            c = entree(
+                c,
+                t("Copier le XPath"),
+                "",
+                Some(cmd(Commande::CopierChemin)),
+            );
+        }
+        None => {}
+    }
+    if formatable(l) {
+        c = entree(
+            c,
+            t("Format automatique"),
+            "Ctrl+Maj+I",
+            Some(cmd(Commande::Reformater)),
+        );
+    }
+    // La sélection verticale n'a pas d'entrée : son geste se dit ici.
+    c = trait_(c);
+    c = c.push(
+        container(
+            text(t("Sélection verticale : Alt + glisser"))
+                .size(11)
+                .color(d.discret),
+        )
+        .padding([2, 10]),
+    );
+    hauteur += 30.0;
+    let carte = container(c)
+        .padding(4)
+        .width(LARGEUR_MENU)
+        .style(d.carte())
+        .into();
+    (carte, hauteur)
 }
 
 pub(crate) fn petit<'a>(
@@ -481,6 +623,9 @@ fn editeur(app: &App) -> Element<'_, Message> {
         .id(EDITEUR)
         .placeholder(t("Écrivez ici…"))
         .on_action(Message::Edition)
+        .on_menu(|p| Message::Commande(Commande::Menu(p)))
+        .on_bloc(|g| Message::Commande(Commande::Bloc(g)))
+        .bloc(app.bloc)
         .key_binding(touche)
         .font(if app.chasse_fixe() {
             Font::MONOSPACE
@@ -509,8 +654,28 @@ fn touche(k: editeur::KeyPress) -> Option<Binding<Message>> {
         return None;
     }
     let m = k.modifiers;
+    // Sélection verticale au clavier (MLG-731).
+    if m.alt() && m.shift() && !m.control() {
+        let sens = match &k.key {
+            keyboard::Key::Named(Named::ArrowUp) => Some(Sens::Haut),
+            keyboard::Key::Named(Named::ArrowDown) => Some(Sens::Bas),
+            keyboard::Key::Named(Named::ArrowLeft) => Some(Sens::Gauche),
+            keyboard::Key::Named(Named::ArrowRight) => Some(Sens::Droite),
+            _ => None,
+        };
+        if let Some(s) = sens {
+            return Some(Binding::Custom(Message::Commande(Commande::BlocClavier(s))));
+        }
+    }
     if m.control() && !m.alt() {
+        let cmd = |c| Some(Message::Commande(c));
         let message = match (k.key.to_latin(k.physical_key), m.shift()) {
+            // Presse-papiers par l'application : la sélection verticale
+            // aussi (MLG-728, MLG-731).
+            (Some('c'), false) => cmd(Commande::Copier),
+            (Some('x'), false) => cmd(Commande::Couper),
+            (Some('v'), false) => cmd(Commande::Coller),
+            (Some('i'), true) => cmd(Commande::Reformater),
             (Some('z'), false) => Some(Message::Annuler),
             (Some('z'), true) | (Some('y'), false) => Some(Message::Retablir),
             (Some('b'), false) => Some(Message::Entourer("**")),

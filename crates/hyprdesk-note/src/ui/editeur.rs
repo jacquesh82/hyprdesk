@@ -39,6 +39,18 @@ use std::sync::Arc;
 
 pub use text::editor::{Action, Cursor, Edit, Line, LineEnding, Motion, Position, Selection};
 
+use hyprdesk_note::colonne::{Bloc, octet};
+
+/// HyprNote : geste de la sélection verticale (NOTE.27), en (ligne,
+/// colonne en caractères), colonne au-delà de la fin permise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GesteBloc {
+    /// Alt+clic : le coin de départ.
+    Debut(usize, usize),
+    /// Alt+glisser : le coin opposé.
+    Etendre(usize, usize),
+}
+
 /// HyprNote : largeur d'un chiffre, et écart entre les numéros et le texte,
 /// en fractions de la taille du texte.
 const CHIFFRE: f32 = 0.62;
@@ -79,6 +91,22 @@ pub trait Lignes {
     fn visibles(&self) -> Vec<(usize, f32)>;
     /// Largeur de la plus longue rangée visible.
     fn largeur(&self) -> f32;
+    /// HyprNote (NOTE.27) : ligne et colonne (caractères) sous le point,
+    /// en coordonnées du texte ; au-delà de la fin d'une ligne, des
+    /// colonnes virtuelles de la largeur d'un caractère.
+    fn toucher(&self, p: Point, car: f32) -> Option<(usize, usize)>;
+    /// HyprNote (NOTE.27) : rectangles du bloc sur les rangées visibles ;
+    /// un bloc vide donne un trait d'un pixel par ligne.
+    fn rectangles(&self, b: &Bloc, car: f32) -> Vec<Rectangle>;
+}
+
+/// Largeur moyenne d'un caractère d'une rangée, ou `car` sans glyphe.
+fn largeur_car(run: &iced_graphics::text::cosmic_text::LayoutRun<'_>, car: f32) -> f32 {
+    if run.glyphs.is_empty() {
+        car
+    } else {
+        (run.line_w / run.glyphs.len() as f32).max(1.0)
+    }
 }
 
 impl Lignes for iced_graphics::text::Editor {
@@ -97,6 +125,63 @@ impl Lignes for iced_graphics::text::Editor {
             .layout_runs()
             .map(|run| run.line_w)
             .fold(0.0, f32::max)
+    }
+
+    fn toucher(&self, p: Point, car: f32) -> Option<(usize, usize)> {
+        let buffer = self.buffer();
+        let c = buffer.hit(p.x.max(0.0), p.y)?;
+        let texte = buffer.lines.get(c.line)?.text();
+        let mut col = hyprdesk_note::colonne::colonne(texte, c.index);
+        // Au-delà de la fin de la rangée touchée : colonnes virtuelles.
+        if let Some(run) = buffer
+            .layout_runs()
+            .find(|r| r.line_i == c.line && p.y >= r.line_top && p.y < r.line_top + r.line_height)
+            && p.x > run.line_w
+            && c.index >= texte.len()
+        {
+            col += ((p.x - run.line_w) / largeur_car(&run, car)).round() as usize;
+        }
+        Some((c.line, col))
+    }
+
+    fn rectangles(&self, b: &Bloc, car: f32) -> Vec<Rectangle> {
+        let (g, d) = b.colonnes();
+        let lignes = b.lignes();
+        let runs: Vec<_> = self.buffer().layout_runs().collect();
+        let mut v = Vec::new();
+        for (k, run) in runs.iter().enumerate() {
+            if !lignes.contains(&run.line_i) {
+                continue;
+            }
+            let derniere = runs.get(k + 1).is_none_or(|r| r.line_i != run.line_i);
+            let n = run.text.chars().count();
+            let debut = run.glyphs.first().map_or(0, |gl| gl.start);
+            let x0 = run.glyphs.first().map_or(0.0, |gl| gl.x);
+            let cw = largeur_car(run, car);
+            // Abscisse d'une colonne dans cette rangée, `None` si elle
+            // tombe dans une autre rangée de la ligne.
+            let x = |c: usize| -> Option<f32> {
+                let o = octet(run.text, c);
+                if o < debut {
+                    return Some(x0);
+                }
+                if let Some(gl) = run.glyphs.iter().find(|gl| gl.start <= o && o < gl.end) {
+                    return Some(gl.x);
+                }
+                derniere.then(|| run.line_w + c.saturating_sub(n) as f32 * cw)
+            };
+            let (Some(x1), x2) = (x(g), x(d)) else {
+                continue;
+            };
+            let x2 = x2.unwrap_or(run.line_w).max(x1);
+            v.push(Rectangle {
+                x: x1,
+                y: run.line_top,
+                width: if b.vide() { 1.0 } else { (x2 - x1).max(1.0) },
+                height: run.line_height,
+            });
+        }
+        v
     }
 }
 
@@ -125,6 +210,11 @@ where
     class: Theme::Class<'a>,
     key_binding: Option<Box<dyn Fn(KeyPress) -> Option<Binding<Message>> + 'a>>,
     on_edit: Option<Box<dyn Fn(Action) -> Message + 'a>>,
+    /// HyprNote : sélection verticale tenue par l'application (NOTE.27).
+    bloc: Option<Bloc>,
+    on_bloc: Option<Box<dyn Fn(GesteBloc) -> Message + 'a>>,
+    /// HyprNote : clic droit, au point de la fenêtre (NOTE.24).
+    on_menu: Option<Box<dyn Fn(Point) -> Message + 'a>>,
     highlighter_settings: Highlighter::Settings,
     highlighter_format: fn(&Highlighter::Highlight, &Theme) -> highlighter::Format<Renderer::Font>,
     last_status: Option<Status>,
@@ -154,6 +244,9 @@ where
             class: <Theme as Catalog>::default(),
             key_binding: None,
             on_edit: None,
+            bloc: None,
+            on_bloc: None,
+            on_menu: None,
             highlighter_settings: (),
             highlighter_format: |_highlight, _theme| highlighter::Format::default(),
             last_status: None,
@@ -292,10 +385,32 @@ where
             class: self.class,
             key_binding: self.key_binding,
             on_edit: self.on_edit,
+            bloc: self.bloc,
+            on_bloc: self.on_bloc,
+            on_menu: self.on_menu,
             highlighter_settings: settings,
             highlighter_format: to_format,
             last_status: self.last_status,
         }
+    }
+
+    /// HyprNote : la sélection verticale à dessiner (NOTE.27) ; elle
+    /// remplace le curseur et la sélection ordinaires.
+    pub fn bloc(mut self, bloc: Option<Bloc>) -> Self {
+        self.bloc = bloc;
+        self
+    }
+
+    /// HyprNote : message des gestes Alt+clic et Alt+glisser (NOTE.27).
+    pub fn on_bloc(mut self, f: impl Fn(GesteBloc) -> Message + 'a) -> Self {
+        self.on_bloc = Some(Box::new(f));
+        self
+    }
+
+    /// HyprNote : message du clic droit, au point de la fenêtre (NOTE.24).
+    pub fn on_menu(mut self, f: impl Fn(Point) -> Message + 'a) -> Self {
+        self.on_menu = Some(Box::new(f));
+        self
     }
 
     /// Sets the closure to produce key bindings on key presses.
@@ -525,6 +640,8 @@ pub struct State<Highlighter: text::Highlighter> {
     /// Largeur de la plus longue ligne visible, et de la vue.
     largeurs: Cell<(f32, f32)>,
     modificateurs: keyboard::Modifiers,
+    /// HyprNote : Alt+glisser en cours (NOTE.27).
+    bloc_glisse: bool,
     last_theme: RefCell<Option<String>>,
     highlighter: RefCell<Highlighter>,
     highlighter_settings: Highlighter::Settings,
@@ -579,6 +696,108 @@ impl<Highlighter: text::Highlighter> operation::Focusable for State<Highlighter>
     }
 }
 
+impl<Highlighter, Message, Theme, Renderer> TextEditor<'_, Highlighter, Message, Theme, Renderer>
+where
+    Highlighter: text::Highlighter,
+    Theme: Catalog,
+    Renderer: text::Renderer,
+    Renderer::Editor: Lignes,
+{
+    /// HyprNote : clic droit (NOTE.24), Alt+clic et Alt+glisser (NOTE.27).
+    /// Rend vrai si l'événement est pris.
+    fn gestes(
+        &self,
+        state: &mut State<Highlighter>,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        shell: &mut Shell<'_, Message>,
+    ) -> bool {
+        let Event::Mouse(e) = event else {
+            return false;
+        };
+        let bounds = layout.bounds();
+        let marges = self.marges(renderer);
+        let car = f32::from(self.text_size.unwrap_or_else(|| renderer.default_size())) * 0.6;
+        let ecart = Vector::new(
+            bounds.x + marges.left - state.decalage.get(),
+            bounds.y + marges.top,
+        );
+        // Point en coordonnées du texte ; hors de la zone pendant un
+        // glisser, le plus proche.
+        let dans_texte = |p: Point| p - ecart;
+        let toucher = |p: Point| self.content.0.borrow().editor.toucher(p, car);
+        match e {
+            mouse::Event::ButtonPressed(mouse::Button::Left) if state.modificateurs.alt() => {
+                let (Some(on_bloc), Some(p)) = (&self.on_bloc, cursor.position_over(bounds)) else {
+                    return false;
+                };
+                let Some((l, c)) = toucher(dans_texte(p)) else {
+                    return false;
+                };
+                state.focus = Some(Focus::now());
+                state.bloc_glisse = true;
+                state.drag_click = None;
+                shell.publish(on_bloc(GesteBloc::Debut(l, c)));
+                shell.capture_event();
+                true
+            }
+            mouse::Event::CursorMoved { position } if state.bloc_glisse => {
+                if let Some(on_bloc) = &self.on_bloc
+                    && let Some((l, c)) = toucher(dans_texte(*position))
+                {
+                    shell.publish(on_bloc(GesteBloc::Etendre(l, c)));
+                }
+                true
+            }
+            mouse::Event::ButtonReleased(mouse::Button::Left) if state.bloc_glisse => {
+                state.bloc_glisse = false;
+                true
+            }
+            mouse::Event::ButtonPressed(mouse::Button::Right) => {
+                let (Some(on_menu), Some(p)) = (&self.on_menu, cursor.position_over(bounds)) else {
+                    return false;
+                };
+                state.focus = Some(Focus::now());
+                let point = dans_texte(p);
+                let touche = toucher(point);
+                // Hors de la sélection, le clic droit y met d'abord le
+                // curseur, comme partout.
+                let dedans = match (&self.bloc, touche) {
+                    (Some(b), Some((l, c))) => {
+                        let (g, d) = b.colonnes();
+                        b.lignes().contains(&l) && (g..=d).contains(&c)
+                    }
+                    (None, Some((l, c))) => {
+                        let cur = self.content.cursor();
+                        cur.selection.is_some_and(|ancre| {
+                            let o = self
+                                .content
+                                .line(l)
+                                .map_or(0, |ligne| octet(&ligne.text, c));
+                            let (a, z) = (
+                                (ancre.line, ancre.column),
+                                (cur.position.line, cur.position.column),
+                            );
+                            let (a, z) = if a <= z { (a, z) } else { (z, a) };
+                            a <= (l, o) && (l, o) <= z
+                        })
+                    }
+                    _ => false,
+                };
+                if !dedans && let Some(on_edit) = &self.on_edit {
+                    shell.publish(on_edit(Action::Click(point)));
+                }
+                shell.publish(on_menu(p));
+                shell.capture_event();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 impl<Highlighter, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for TextEditor<'_, Highlighter, Message, Theme, Renderer>
 where
@@ -602,6 +821,7 @@ where
             dernier_curseur: Cell::new(None),
             largeurs: Cell::new((0.0, 0.0)),
             modificateurs: keyboard::Modifiers::default(),
+            bloc_glisse: false,
             last_theme: RefCell::default(),
             highlighter: RefCell::new(Highlighter::new(&self.highlighter_settings)),
             highlighter_settings: self.highlighter_settings.clone(),
@@ -724,6 +944,11 @@ where
                 }
             }
             _ => {}
+        }
+
+        // HyprNote : clic droit (NOTE.24) et sélection verticale (NOTE.27).
+        if self.gestes(state, event, layout, cursor, renderer, shell) {
+            return;
         }
 
         if let Some(update) = Update::from_event(
@@ -1041,7 +1266,27 @@ where
 
         let translation = depart - Point::ORIGIN;
 
-        if let Some(focus) = state.focus.as_ref() {
+        if let Some(b) = &self.bloc {
+            let car = f32::from(self.text_size.unwrap_or_else(|| renderer.default_size())) * 0.6;
+            let visible = state.focus.as_ref().is_none_or(Focus::is_cursor_visible);
+            if !b.vide() || visible {
+                for r in internal.editor.rectangles(b, car) {
+                    if let Some(r) = text_bounds.intersection(&(r + translation)) {
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds: r,
+                                ..renderer::Quad::default()
+                            },
+                            if b.vide() {
+                                style.value
+                            } else {
+                                style.selection
+                            },
+                        );
+                    }
+                }
+            }
+        } else if let Some(focus) = state.focus.as_ref() {
             match internal.editor.selection() {
                 Selection::Caret(position) if focus.is_cursor_visible() => {
                     let cursor = Rectangle::new(
