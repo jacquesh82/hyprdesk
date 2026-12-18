@@ -338,6 +338,11 @@ Elles s'installent aussi sans le bureau, et l'installateur ajoute celles que
 vous laissez cochées. (La 0.5.1 a encore les quatre premières dans `hyprdesk`
 et les deux dernières dans `hyprdesk-apps`.)
 
+Deux autres recettes installent la même release : **Gentoo**, sous OpenRC ou
+systemd ([`packaging/gentoo`](packaging/gentoo)), et **NixOS** unstable
+([`packaging/nix`](packaging/nix)). Les paquets demandent Hyprland 0.57 et
+glibc 2.43 au moins : Arch, Artix, Debian sid, Fedora 44 et suivantes.
+
 Chaque release porte aussi `SHA256SUMS`, sa signature Sigstore et une
 nomenclature CycloneDX (`hyprdesk.cdx.json`). Sur Arch,
 [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) construit le tag de la

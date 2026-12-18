@@ -310,6 +310,11 @@ without the desktop too, and the installer adds the ones you keep checked.
 (0.5.1 still has the first four inside `hyprdesk`, and the last two in
 `hyprdesk-apps`.)
 
+Two more recipes install the same release: **Gentoo**, with OpenRC or systemd
+([`packaging/gentoo`](packaging/gentoo)), and **NixOS** unstable
+([`packaging/nix`](packaging/nix)). The packages need Hyprland 0.57 and
+glibc 2.43 or newer: Arch, Artix, Debian sid, Fedora 44 and later.
+
 Each release also carries `SHA256SUMS`, its Sigstore signature, and a
 CycloneDX bill of materials (`hyprdesk.cdx.json`). On Arch,
 [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) builds the release tag

@@ -10,6 +10,11 @@ and this project adheres to
 
 ### Added
 
+- **Gentoo and NixOS** — hyprdesk now has a recipe for each, which installs the
+  programs of the release. On Gentoo, with OpenRC or systemd,
+  `gui-apps/hyprdesk-bin` from `packaging/gentoo`, with Hyprland from
+  hyproverlay (MLG-696). On NixOS unstable, a flake in `packaging/nix` with
+  `programs.hyprdesk.enable` (MLG-697).
 - **HyprFiles: Get Info in tabs** — the Get Info window no longer repeats
   the right-click actions; it is split into tabs. *General* gives a
   folder's full size and file count, and the total of a multiple
@@ -169,6 +174,10 @@ and this project adheres to
   than Fedora package names, and install there too (MLG-700).
 
 ### Fixed
+
+- **Packages refused on Fedora 43, Debian 13 and Ubuntu 24.04** — the release
+  packages asked for glibc 2.43; they are now built on Debian 13 and ask for
+  2.39. Hyprland 0.57 is still needed (MLG-691).
 
 - **Copy and drag between any applications** — files copied in HyprFiles (or
   with “Copy file” on the desktop) now paste into Flatpak applications, which

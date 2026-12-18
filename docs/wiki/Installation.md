@@ -61,6 +61,11 @@ application has a package of its own on the
 `hyprfiles`, `hyprterm`, `hyprperf`, `hyprstore`, `hyprnote` and `hyprcalc`.
 They install without the desktop too.
 
+**Gentoo** (OpenRC or systemd) and **NixOS** unstable have their own recipes,
+which install the same release:
+[`packaging/gentoo`](https://github.com/jacquesh82/hyprdesk/tree/main/packaging/gentoo) and
+[`packaging/nix`](https://github.com/jacquesh82/hyprdesk/tree/main/packaging/nix).
+
 Each release also carries `SHA256SUMS`, its Sigstore signature
 (`SHA256SUMS.sigstore.json`) and a CycloneDX bill of materials
 (`hyprdesk.cdx.json`); the installer checks the signature before installing.

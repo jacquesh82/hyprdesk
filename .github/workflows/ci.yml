@@ -79,6 +79,8 @@ jobs:
           else
             bash scripts/verifier-arch.sh
           fi
+      - name: Recettes Gentoo et NixOS
+        run: bash scripts/maj-recettes.sh --verifier
 
   packages:
     # Sur un tag v* : les paquets alimentent la release (job release). Sur un
@@ -91,16 +93,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branche, figée ici)
-        with:
-          toolchain: 1.99.1
-      # Mêmes paquets que le job rust, plus ceux que scripts/package.sh réclame
-      # (via scripts/deps.sh : libpam0g-dev, libssl-dev) et binutils (objdump,
-      # strip, pour la version glibc). nfpm tourne dans son image Docker,
-      # épinglée par condensat dans scripts/package.sh.
-      - run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libegl1-mesa-dev dbus-x11 libpam0g-dev libssl-dev binutils
+      # Compilé dans un conteneur Debian 13 (MLG-691), épinglé par condensat dans
+      # scripts/package.sh comme l'image de nfpm : glibc 2.41 au lieu de celle
+      # d'ubuntu-latest, que Fedora 43 n'a pas. binutils : objdump et strip.
+      - run: sudo apt-get update && sudo apt-get install -y binutils
       # Pas de rust-cache ici : le binaire publié est compilé de zéro.
-      - run: MAINTAINER="Jacques HULLU <jacquesh82@users.noreply.github.com>" bash scripts/package.sh deb rpm arch
+      - run: MAINTAINER="Jacques HULLU <jacquesh82@users.noreply.github.com>" bash scripts/package.sh --conteneur deb rpm arch
       # Composition du binaire (CycloneDX, depuis Cargo.lock), jointe à la release.
       - name: SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
