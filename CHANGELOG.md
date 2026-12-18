@@ -10,6 +10,17 @@ and this project adheres to
 
 ### Added
 
+- **HyprNote opens files of any size** — a file over 4 MiB, even larger
+  than memory, opens read-only instead of being refused. Only the lines on
+  screen are read, and an index is built in the background. Search runs over
+  the whole file, you can go to a line, and lines can be selected and copied
+  (up to 64 MiB). A single minified JSON line of gigabytes is shown in
+  colored pieces. The reader tells you when the file changes on disk and
+  reloads it where you were. Editing such files comes later (MLG-711).
+- **The Panorama's Notes tile opens HyprNote** — with no command set, the
+  tile starts a new note in HyprNote (a tab if HyprNote is already on that
+  workspace), with HyprNote's icon. A command you set still wins; clear it
+  to go back to HyprNote (MLG-726).
 - **HyprNote file explorer** — a built-in plugin, written with HyprFiles'
   components: the notes pane gains a “Files” tab (`Ctrl + Shift + E`) with
   a folder tree, the same file icons as HyprFiles and the desktop, and the

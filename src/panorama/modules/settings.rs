@@ -87,7 +87,7 @@ pub fn of(module: &str) -> &'static [Setting] {
                 key: "command",
                 label: "Commande",
                 kind: Kind::Text {
-                    placeholder: "gnome-text-editor",
+                    placeholder: super::notes::HYPRNOTE,
                 },
                 verify: None,
             },

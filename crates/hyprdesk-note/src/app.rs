@@ -28,7 +28,9 @@ use crate::ui::style::Design;
 use hyprnote_plugin::{Document, Event as PluginEvent, Portee};
 
 mod fichiers;
+mod lecture;
 pub use fichiers::{CHAMP_FICHIER, CHAMP_RECHERCHE, Geste, Icone};
+pub use lecture::{CHAMP_LIGNE, CHAMP_MOTIF, Geste as GesteLecture, Lecture};
 
 pub const EDITEUR: &str = "editeur";
 pub const CHAMP_NOTES: &str = "chercher-notes";
@@ -76,6 +78,8 @@ pub enum Conflit {
 pub enum Message {
     /// Explorateur de fichiers (MLG-720).
     Fichiers(Geste),
+    /// Gros fichier en lecture (MLG-711).
+    Lecture(GesteLecture),
     Edition(Action),
     /// Entrée dans l'éditeur : continue les listes.
     Entree,
@@ -171,6 +175,7 @@ pub struct Onglet {
     pub nom: String,
     recherche: Option<Recherche>,
     conflit: Option<Erreur>,
+    lecture: Option<Lecture>,
 }
 
 impl Onglet {
@@ -185,6 +190,7 @@ impl Onglet {
             nom: String::new(),
             recherche: None,
             conflit: None,
+            lecture: None,
         }
     }
 }
@@ -229,6 +235,9 @@ pub struct App {
     demande_liste: u64,
     pub recherche: Option<Recherche>,
     pub conflit: Option<Erreur>,
+    /// Un fichier trop gros pour l'éditeur, lu par morceaux (MLG-711) :
+    /// l'éditeur ne sert pas, rien ne s'enregistre.
+    pub lecture: Option<Lecture>,
     pub dialogue: Option<Suite>,
     pub erreur: Option<String>,
     pub info: Option<String>,
@@ -346,6 +355,7 @@ impl App {
             onglets: vec![Onglet::vide()],
             actif: 0,
             attente: Vec::new(),
+            lecture: None,
             fichiers: fichiers::Fichiers::new(),
         }
     }
@@ -400,7 +410,7 @@ impl App {
     /// Le bouton `.md` ↔ `.txt` : pour une note, jamais pour un autre
     /// fichier (`config.yml` ne devient pas `config.md`).
     pub fn note_convertible(&self) -> bool {
-        self.note.chemin.as_deref().is_none_or(depot::est_note)
+        self.lecture.is_none() && self.note.chemin.as_deref().is_none_or(depot::est_note)
     }
 
     /// Chasse fixe : demandée, ou un format de données.
@@ -465,6 +475,10 @@ impl App {
 
     /// Après chaque modification : aperçu et enregistrement différés.
     fn touchee(&mut self) -> Task<Message> {
+        // En lecture, rien ne compte comme une modification.
+        if self.lecture.is_some() {
+            return Task::none();
+        }
         if !self.note.modifiee {
             self.note.modifiee = true;
             self.enregistree = Instant::now();
@@ -652,6 +666,7 @@ impl App {
             nom: std::mem::take(&mut self.nom),
             recherche: self.recherche.take(),
             conflit: self.conflit.take(),
+            lecture: self.lecture.take(),
         }
     }
 
@@ -665,6 +680,7 @@ impl App {
         self.nom = o.nom;
         self.recherche = o.recherche;
         self.conflit = o.conflit;
+        self.lecture = o.lecture;
         // Les attentes (aperçu, enregistrement) de l'onglet quitté tombent.
         self.generation += 1;
         self.erreur = None;
@@ -725,6 +741,10 @@ impl App {
     }
 
     fn enregistrer(&mut self) -> Result<(), Erreur> {
+        // Un gros fichier se lit seulement : rien à écrire.
+        if self.lecture.is_some() {
+            return Ok(());
+        }
         let texte = self.texte();
         let chemin = match (self.note.chemin.clone(), &self.note.connu) {
             (None, _) if texte.trim().is_empty() => return Ok(()),
@@ -814,6 +834,24 @@ impl App {
             Ok(t) => (t.clone(), Some(t)),
             // Un nom donné en ligne de commande : créé à l'enregistrement.
             Err(Erreur::Disparu) => (String::new(), None),
+            // Trop gros pour l'éditeur : en lecture, par morceaux (MLG-711).
+            Err(Erreur::TropGros) => {
+                self.vider();
+                if !self.ouvrir_lecture(p) {
+                    return;
+                }
+                self.note = Ouverte {
+                    interne: false,
+                    markdown: false,
+                    signature: signer(p),
+                    chemin: Some(p.to_path_buf()),
+                    ..Default::default()
+                };
+                self.nom = depot::nom(p);
+                self.config.derniere = Some(p.to_path_buf());
+                self.autre_document();
+                return;
+            }
             Err(e) => {
                 self.erreur = Some(format!("{} — {}", p.display(), dire(&e)));
                 return;
@@ -848,6 +886,7 @@ impl App {
         self.nom.clear();
         self.recherche = None;
         self.conflit = None;
+        self.lecture = None;
         self.erreur = None;
         self.info = None;
         self.poser("");
@@ -981,6 +1020,9 @@ impl App {
     }
 
     fn renommer(&mut self) -> Task<Message> {
+        if self.lecture.is_some() {
+            return Task::none();
+        }
         let nom = self.nom.clone();
         let r = match self.note.chemin.clone() {
             // Pas encore de fichier : le nom le crée.
@@ -1390,10 +1432,17 @@ impl App {
             }
             Message::Liste(..) => {}
             Message::Tic => {
+                if self.lecture.is_some() {
+                    let _ = self.geste_lecture(GesteLecture::Avance);
+                }
                 self.surveiller();
                 return Task::batch([self.rafraichir(), self.relire_fichiers()]);
             }
             Message::Fichiers(g) => return self.geste_fichiers(g),
+            Message::Lecture(g) => return self.geste_lecture(g),
+            Message::ChercherNote if self.lecture.is_some() => {
+                return self.geste_lecture(GesteLecture::Chercher);
+            }
             Message::ChercherNote => {
                 if self.config.affichage == Affichage::Lecture {
                     self.config.affichage = Affichage::Edition;
@@ -1430,6 +1479,16 @@ impl App {
             }
             Message::Echap => {
                 if self.echap_fichiers() {
+                    return Task::none();
+                }
+                if let Some(l) = &mut self.lecture
+                    && (l.cherche || l.selection.is_some())
+                {
+                    if l.cherche {
+                        l.cherche = false;
+                    } else {
+                        l.selection = None;
+                    }
                     return Task::none();
                 }
                 if self.dialogue.take().is_some() {
@@ -1566,21 +1625,48 @@ impl App {
             Subscription::run(palette),
             Subscription::run(crate::plugins::appels),
             iced::time::every(Duration::from_secs(3)).map(|_| Message::Tic),
+            if self.indexe() {
+                iced::time::every(Duration::from_millis(250))
+                    .map(|_| Message::Lecture(GesteLecture::Avance))
+            } else {
+                Subscription::none()
+            },
             Subscription::run(crate::instance::demandes),
             iced::window::open_events().map(|id| Message::Fichiers(Geste::Fenetre(id))),
             Subscription::run(hyprdesk_dnd::events).map(|e| Message::Fichiers(Geste::Dnd(e))),
             iced::window::close_requests().map(|_| Message::Aller(Suite::Quitter)),
             iced::event::listen_with(|e, _, _| {
                 use iced::keyboard::{Event, Key, key::Named};
-                let iced::Event::Keyboard(Event::KeyPressed {
-                    key,
-                    physical_key,
-                    modifiers,
-                    ..
-                }) = e
-                else {
-                    return None;
+                let lecture = |g| Some(Message::Lecture(g));
+                let (key, physical_key, modifiers) = match e {
+                    iced::Event::Keyboard(Event::KeyPressed {
+                        key,
+                        physical_key,
+                        modifiers,
+                        ..
+                    }) => (key, physical_key, modifiers),
+                    // Maj tenue : un clic étend la sélection du lecteur.
+                    iced::Event::Keyboard(Event::ModifiersChanged(m)) => {
+                        return lecture(GesteLecture::Maj(m.shift()));
+                    }
+                    _ => return None,
                 };
+                // Gros fichier en lecture (sans effet sinon).
+                match (&key, modifiers.control(), modifiers.alt()) {
+                    (Key::Named(Named::PageDown), false, false) => {
+                        return lecture(GesteLecture::Page(true));
+                    }
+                    (Key::Named(Named::PageUp), false, false) => {
+                        return lecture(GesteLecture::Page(false));
+                    }
+                    (Key::Named(Named::Home), true, false) => {
+                        return lecture(GesteLecture::Bout(false));
+                    }
+                    (Key::Named(Named::End), true, false) => {
+                        return lecture(GesteLecture::Bout(true));
+                    }
+                    _ => {}
+                }
                 if key == Key::Named(Named::Escape) {
                     return Some(Message::Echap);
                 }
@@ -1634,6 +1720,8 @@ impl App {
                     ('t', false) => Some(Message::NouvelOnglet),
                     ('w', false) => Some(Message::FermerOnglet(usize::MAX)),
                     ('f', false) => Some(Message::ChercherNote),
+                    ('c', false) => lecture(GesteLecture::Copier),
+                    ('g', false) => lecture(GesteLecture::VersLigne),
                     ('f', true) => Some(Message::ChercherNotes),
                     ('q', false) => Some(Message::Aller(Suite::Quitter)),
                     (c, shift) => Some(Message::Raccourci(format!(
@@ -1949,6 +2037,30 @@ mod tests {
         assert!(!f.exists());
         b.msg(Message::Enregistrer);
         assert_eq!(lu(&f), "bonjour");
+    }
+
+    #[test]
+    fn gros_fichier_en_lecture() {
+        // Au-delà de 4 Mio : ouvert en lecture, jamais réécrit (MLG-711).
+        let mut b = Banc::new();
+        let ligne = "{\"n\": 1, \"ok\": true}\n";
+        let x = b.fichier("d/gros.json", &ligne.repeat(5 << 20 >> 4));
+        let avant = std::fs::metadata(&x).unwrap().len();
+        assert!(avant > 4 << 20);
+        b.ouvrir(&x);
+        assert!(b.app.lecture.is_some(), "{:?}", b.app.erreur);
+        assert_eq!(b.app.nom, "gros");
+        assert!(!b.app.note_convertible());
+        b.msg(Message::Nom("autre".into()));
+        b.msg(Message::Enregistrer);
+        b.msg(Message::Tic);
+        assert_eq!(std::fs::metadata(&x).unwrap().len(), avant);
+        assert!(x.exists());
+        // Un petit fichier ensuite : retour à l'éditeur.
+        let y = b.fichier("d/petit.txt", "petit");
+        b.ouvrir(&y);
+        assert!(b.app.lecture.is_none());
+        assert_eq!(b.app.texte(), "petit");
     }
 
     #[test]

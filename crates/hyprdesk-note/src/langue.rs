@@ -222,6 +222,40 @@ const EN: &[(&str, &str)] = &[
     ),
     ("Montrer les fichiers", "Show files"),
     ("Recherche", "Search"),
+    // Gros fichiers en lecture (MLG-711).
+    (
+        "Lecture seule, sans rien charger en mémoire",
+        "Read-only, nothing loaded into memory",
+    ),
+    ("Lecture seule", "Read-only"),
+    ("Chercher", "Find"),
+    ("Aller à la ligne", "Go to line"),
+    ("Recherche…", "Searching…"),
+    ("Rechercher dans le fichier", "Find in the file"),
+    ("Ligne", "Line"),
+    ("Index interrompu : {}", "Indexing stopped: {}"),
+    ("{} lignes, {}", "{} lines, {}"),
+    (
+        "Indexation {} % : {} lignes vues, {}",
+        "Indexing {}%: {} lines so far, {}",
+    ),
+    ("Fichier vide", "Empty file"),
+    ("Lecture…", "Reading…"),
+    ("{} ligne(s) copiée(s)", "{} line(s) copied"),
+    (
+        "Sélection trop grosse pour être copiée (64 Mio au plus)",
+        "Selection too large to copy (64 MiB at most)",
+    ),
+    ("Plus d'occurrence dans ce sens", "No more matches this way"),
+    (
+        "Ligne pas encore indexée : un instant",
+        "Line not indexed yet: one moment",
+    ),
+    ("Le fichier a {} lignes", "The file has {} lines"),
+    (
+        "Trouvé plus loin que l'index : un instant",
+        "Found past the index: one moment",
+    ),
     ("Précédent (alt+←)", "Back (alt+←)"),
     ("Suivant (alt+→)", "Forward (alt+→)"),
     ("Dossier parent (alt+↑)", "Parent folder (alt+↑)"),
@@ -258,6 +292,8 @@ mod tests {
             include_str!("ui/panneau.rs"),
             include_str!("ui/fichiers.rs"),
             include_str!("app/fichiers.rs"),
+            include_str!("ui/lecture.rs"),
+            include_str!("app/lecture.rs"),
         ];
         let mut vus = 0;
         for s in src {
