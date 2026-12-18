@@ -10,6 +10,13 @@ and this project adheres to
 
 ### Added
 
+- **HyprTerm: the keyboard follows the mouse between panes** — in a tab
+  split into panes, the pane the pointer enters takes the keyboard (accent
+  border) without a click, like kitty's `focus_follows_mouse`. Nothing moves
+  while a button is held (selection, divider, dragged pane or tab), nor
+  with a menu, a confirmation, the picker or the find bar being typed in.
+  On by default; Preferences → Behaviour, or
+  `hyprterm config set focus_follows_mouse false` (MLG-727).
 - **HyprNote editor context menu** — right-click in the editor for Undo,
   Redo, Cut, Copy, Paste and Select all, with their shortcuts; entries
   that can do nothing are greyed out. A right-click outside the selection
