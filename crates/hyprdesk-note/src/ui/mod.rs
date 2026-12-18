@@ -2,6 +2,7 @@
 
 pub mod editeur;
 pub mod fichiers;
+pub mod lecture;
 pub mod panneau;
 pub mod style;
 
@@ -304,6 +305,21 @@ fn note(app: &App, largeur: f32) -> Element<'_, Message> {
         col = col.push(onglets(app));
     }
     col = col.push(tete(app, place > 560.0));
+    // Un gros fichier en lecture (MLG-711) : ni éditeur ni aperçu.
+    if app.lecture.is_some() {
+        col = col.push(lecture::outils(app));
+        if let Some(e) = &app.erreur {
+            col = col.push(text(e.as_str()).size(13).color(d.danger));
+        }
+        if let Some(b) = lecture::barres(app) {
+            col = col.push(b);
+        }
+        return col
+            .push(feuille(d, lecture::vue(app)))
+            .push(pied(app))
+            .width(Fill)
+            .into();
+    }
     if affichage != Affichage::Lecture {
         col = col.push(outils(app));
     }
@@ -346,7 +362,7 @@ fn tete(app: &App, large: bool) -> Element<'_, Message> {
     let nom = row![
         petit(d, "☰", app.config.volet, Some(Message::Volet)),
         text_input(t("Sans titre"), &app.nom)
-            .on_input(Message::Nom)
+            .on_input_maybe(app.lecture.is_none().then_some(Message::Nom))
             .on_submit(Message::NomValide)
             .size(18)
             .padding([4, 6])
@@ -605,6 +621,8 @@ fn pied(app: &App) -> Element<'_, Message> {
     let d = &app.design;
     let etat = if let Some(i) = &app.info {
         i.clone()
+    } else if app.lecture.is_some() {
+        t("Lecture seule, sans rien charger en mémoire").into()
     } else if app.note.modifiee && app.note.interne {
         t("Modifiée").into()
     } else if app.note.modifiee {
@@ -627,7 +645,10 @@ fn pied(app: &App) -> Element<'_, Message> {
     } else {
         tf("{} caractères", &[&c])
     };
-    let compte = format!("{mots}, {caracteres}");
+    let compte = match &app.lecture {
+        Some(l) => lecture::pied(l),
+        None => format!("{mots}, {caracteres}"),
+    };
     row![
         text(etat).size(12).color(d.discret),
         Space::new().width(Fill),

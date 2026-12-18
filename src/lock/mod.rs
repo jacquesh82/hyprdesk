@@ -19,6 +19,7 @@
 
 // Authentification : crate `hyprdesk-auth` (crates/), chemins inchangés.
 pub use hyprdesk_auth::{enroll, faillock, fprint, pam};
+mod releve;
 mod scope;
 pub mod state;
 
@@ -797,6 +798,8 @@ impl Lock {
     }
 
     fn view(&self, id: iced::window::Id) -> Element<'_, Msg> {
+        // Une surface à dessiner : Hyprland a accepté cet écran.
+        releve::faite();
         let st = &self.st;
         let idle = self.last_input.elapsed() >= IDLE_DIM;
         // Le texte garde toujours son opacité : au repos, seul le voile du fond
@@ -1303,6 +1306,8 @@ fn holds_flock(locks: &str, major: u32, minor: u32, ino: u64) -> bool {
 
 /// Point d'entrée de `hyprdesk lock`.
 pub fn run() -> ExitCode {
+    // Reprise d'un écran figé dans le pilote graphique.
+    let relève = releve::reçue();
     // Hors du service de hyprdesk avant tout : son redémarrage ne doit plus
     // emporter l'écran de verrouillage (voir `scope`).
     if let Err(e) = scope::detach_from_service() {
@@ -1325,7 +1330,10 @@ pub fn run() -> ExitCode {
     let _guard = match single_instance() {
         Instance::Held(f) => Some(f),
         // Déjà verrouillé : rien à faire (hypridle peut appeler plusieurs fois).
-        Instance::Already => return ExitCode::SUCCESS,
+        Instance::Already => {
+            releve::faite();
+            return ExitCode::SUCCESS;
+        }
         // Verrou d'instance impossible : verrouiller quand même (une session
         // laissée ouverte serait pire qu'un second écran de verrouillage).
         Instance::Failed(e) => {
@@ -1346,6 +1354,7 @@ pub fn run() -> ExitCode {
     for face in crate::fonts::bundled() {
         app = app.font(face);
     }
+    releve::surveiller();
     match app.run() {
         Ok(()) => ExitCode::SUCCESS,
         // Refusé par Hyprland (session déjà verrouillée par un écran disparu,
@@ -1357,6 +1366,7 @@ pub fn run() -> ExitCode {
             let msg = crate::tr!("hyprdesk lock : verrouillage refusé ou interrompu par Hyprland");
             eprintln!("{msg}");
             pam::journal(msg);
+            releve::refusée(relève);
             ExitCode::FAILURE
         }
         Err(e) => {

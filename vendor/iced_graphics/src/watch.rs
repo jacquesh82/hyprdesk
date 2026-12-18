@@ -13,14 +13,14 @@ static CALLS: AtomicU64 = AtomicU64::new(0);
 
 /// Runs a call into the graphics driver. Not nested: the event loop is the
 /// only caller, one call at a time.
-pub(crate) fn graphics<R>(call: impl FnOnce() -> R) -> R {
+pub fn graphics<R>(call: impl FnOnce() -> R) -> R {
     struct End;
     impl Drop for End {
         fn drop(&mut self) {
-            CALLS.fetch_add(1, Ordering::Release);
+            let _ = CALLS.fetch_add(1, Ordering::Release);
         }
     }
-    CALLS.fetch_add(1, Ordering::Release);
+    let _ = CALLS.fetch_add(1, Ordering::Release);
     let _end = End;
     call()
 }

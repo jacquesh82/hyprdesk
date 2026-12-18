@@ -36,7 +36,7 @@ pub struct Couleurs {
 }
 
 impl Couleurs {
-    fn de(&self, j: Jeton) -> [u8; 3] {
+    pub fn couleur(&self, j: Jeton) -> [u8; 3] {
         match j {
             Jeton::Cle | Jeton::Balise => self.cle,
             Jeton::Chaine => self.chaine,
@@ -124,7 +124,7 @@ impl Highlighter for Coloration {
                 let c = self.r.couleurs;
                 out.extend(jetons.into_iter().map(|(r, j)| {
                     let g = match &c {
-                        Some(c) => Genre::Teinte(j, c.de(j)),
+                        Some(c) => Genre::Teinte(j, c.couleur(j)),
                         None => Genre::Syntaxe(j),
                     };
                     (r, g)

@@ -1958,6 +1958,7 @@ dependencies = [
  "iced_core",
  "iced_graphics",
  "libc",
+ "memchr",
  "serde",
  "serde_json",
  "tempfile",

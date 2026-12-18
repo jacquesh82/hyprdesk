@@ -17,6 +17,17 @@ and this project adheres to
   with a menu, a confirmation, the picker or the find bar being typed in.
   On by default; Preferences → Behaviour, or
   `hyprterm config set focus_follows_mouse false` (MLG-727).
+- **HyprNote opens files of any size** — a file over 4 MiB, even larger
+  than memory, opens read-only instead of being refused. Only the lines on
+  screen are read, and an index is built in the background. Search runs over
+  the whole file, you can go to a line, and lines can be selected and copied
+  (up to 64 MiB). A single minified JSON line of gigabytes is shown in
+  colored pieces. The reader tells you when the file changes on disk and
+  reloads it where you were. Editing such files comes later (MLG-711).
+- **The Panorama's Notes tile opens HyprNote** — with no command set, the
+  tile starts a new note in HyprNote (a tab if HyprNote is already on that
+  workspace), with HyprNote's icon. A command you set still wins; clear it
+  to go back to HyprNote (MLG-726).
 - **HyprNote file explorer** — a built-in plugin, written with HyprFiles'
   components: the notes pane gains a “Files” tab (`Ctrl + Shift + E`) with
   a folder tree, the same file icons as HyprFiles and the desktop, and the
@@ -115,6 +126,11 @@ and this project adheres to
   than Fedora package names, and install there too (MLG-700).
 
 ### Fixed
+
+- **Lock screen frozen after suspend** — when the NVIDIA driver lost work on
+  waking, the lock screen could freeze and leave no way back into the session.
+  It is now replaced within about ten seconds by one drawn without the graphics
+  card; the session stays locked throughout (MLG-698).
 
 - **JSON in HyprNote shown without colors** — three causes. A backup copy
   such as `credentials.json.avant-cle` opened as plain text: an unknown

@@ -9,11 +9,13 @@
 //! - [`annuler`] : historique d'annulation ;
 //! - [`texte`] : mise en forme Markdown et compteurs ;
 //! - [`syntaxe`] : coloration des formats de données (JSON, YAML, XML, INI,
-//!   TOML).
+//!   TOML) ;
+//! - [`gros`] : gros fichiers en lecture, par morceaux (MLG-711).
 
 pub mod annuler;
 pub mod depot;
 pub mod ecart;
+pub mod gros;
 pub mod recherche;
 pub mod syntaxe;
 pub mod texte;
