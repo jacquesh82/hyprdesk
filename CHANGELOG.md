@@ -10,6 +10,10 @@ and this project adheres to
 
 ### Added
 
+- **The Panorama's Notes tile opens HyprNote** — with no command set, the
+  tile starts a new note in HyprNote (a tab if HyprNote is already on that
+  workspace), with HyprNote's icon. A command you set still wins; clear it
+  to go back to HyprNote (MLG-726).
 - **HyprNote file explorer** — a built-in plugin, written with HyprFiles'
   components: the notes pane gains a “Files” tab (`Ctrl + Shift + E`) with
   a folder tree, the same file icons as HyprFiles and the desktop, and the
