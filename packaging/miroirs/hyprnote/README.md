@@ -101,7 +101,14 @@ Notes are in `Notes`, inside your Documents folder. To use another one, set
 `"dossier"` to its full path in `~/.config/hyprnote/config.json`. The interface
 follows `HYPRDESK_LANG` (`fr` or `en`), or the system language.
 
-Files up to 4 MiB, in UTF-8. Anything else is refused rather than damaged.
+Files up to 4 MiB open in the editor, in UTF-8. Larger ones, even larger than
+your memory, open read-only: HyprNote reads only the part on screen and
+indexes lines in the background, so the start shows at once. Syntax colors,
+line numbers and wrapping still apply; very long lines are shown in pieces.
+`Ctrl + F` searches the whole file, `Ctrl + G` goes to a line, `Page Up/Down`
+and `Ctrl + Home/End` move through it, and `Shift`-click then `Ctrl + C`
+copies whole lines (up to 64 MiB). Binary files are refused rather than
+shown garbled.
 
 ## License
 

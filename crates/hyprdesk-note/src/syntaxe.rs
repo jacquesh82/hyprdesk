@@ -60,7 +60,9 @@ impl Langage {
     fn de_l_extension(ext: &str) -> Langage {
         match ext {
             "md" | "markdown" | "mdown" | "mkd" => Langage::Markdown,
-            "json" | "jsonc" | "geojson" | "webmanifest" | "har" => Langage::Json,
+            "json" | "jsonc" | "jsonl" | "ndjson" | "geojson" | "webmanifest" | "har" => {
+                Langage::Json
+            }
             "yaml" | "yml" => Langage::Yaml,
             "xml" | "xsd" | "xsl" | "xslt" | "svg" | "plist" | "rss" | "atom" | "xhtml" | "kml"
             | "gpx" | "glade" | "ui" | "csproj" | "fsproj" | "vcxproj" | "nuspec" | "xaml" => {
