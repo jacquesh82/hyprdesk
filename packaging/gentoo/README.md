@@ -31,7 +31,7 @@ gui-apps/hyprdesk-bin`.
 
 | USE flag | Effect |
 | --- | --- |
-| `apps` (on) | HyprNote and HyprCalc |
+| `apps` (on) | The applications: HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote and HyprCalc |
 | `greeter` | greetd, for the hyprdesk login screen: `hyprdesk greeter setup install`, then `hyprdesk greeter setup enable`, as root |
 
 With OpenRC, a session started from a console needs a D-Bus session bus:

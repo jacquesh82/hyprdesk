@@ -9,8 +9,15 @@
 #                                        deux recettes visent la même version
 #
 # Les paquets sont comparés au SHA256SUMS de la release avant d'être repris.
+# Depuis la 0.5.2 : le bureau et un paquet par application
+# (packaging/applications.tsv, MLG-700).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+PAQUETS=(hyprdesk)
+while IFS=$'\t' read -r nom _; do
+    [[ -n "$nom" && "$nom" != \#* ]] && PAQUETS+=("$nom")
+done < packaging/applications.tsv
 
 GENTOO=packaging/gentoo/gui-apps/hyprdesk-bin
 NIX=packaging/nix/package.nix
@@ -27,7 +34,7 @@ nix_version() { sed -n 's/^  version = "\(.*\)";$/\1/p' "$NIX"; }
 if [[ "${1:-}" == --verifier ]]; then
     e="$(ebuild_version)" n="$(nix_version)"
     [[ -n "$e" && "$e" == "$n" ]] || { echo "recettes : Gentoo $e, NixOS $n" >&2; exit 1; }
-    for a in hyprdesk hyprdesk-apps; do
+    for a in "${PAQUETS[@]}"; do
         grep -q "^DIST $a-$e-1-x86_64.pkg.tar.zst " "$GENTOO/Manifest" \
             || { echo "recettes : $a $e absent du Manifest Gentoo" >&2; exit 1; }
     done
@@ -43,15 +50,15 @@ TMP="$(mktemp -d)"
 trap 'rm -rf -- "$TMP"' EXIT
 
 curl -fsSL -o "$TMP/SHA256SUMS" "$URL/SHA256SUMS"
-sri=()
+declare -A sri=()
 manifest=""
-for a in hyprdesk hyprdesk-apps; do
+for a in "${PAQUETS[@]}"; do
     f="$a-$V-1-x86_64.pkg.tar.zst"
     curl -fsSL -o "$TMP/$f" "$URL/$f"
     sha="$(sha256sum "$TMP/$f" | cut -d' ' -f1)"
     grep -qE "^$sha [ *](\./)?$f$" "$TMP/SHA256SUMS" \
         || { echo "$f : empreinte différente de SHA256SUMS" >&2; exit 1; }
-    sri+=("sha256-$(openssl dgst -sha256 -binary "$TMP/$f" | base64 -w0)")
+    sri[$a]="sha256-$(openssl dgst -sha256 -binary "$TMP/$f" | base64 -w0)"
     manifest+="DIST $f $(stat -c %s "$TMP/$f") BLAKE2B $(b2sum "$TMP/$f" | cut -d' ' -f1) SHA512 $(sha512sum "$TMP/$f" | cut -d' ' -f1)"$'\n'
 done
 
@@ -60,10 +67,13 @@ ancienne="$(ebuild_version)"
     || mv "$GENTOO/hyprdesk-bin-$ancienne.ebuild" "$GENTOO/hyprdesk-bin-$V.ebuild"
 printf '%s' "$manifest" > "$GENTOO/Manifest"
 
-awk -v v="$V" -v a="${sri[0]}" -v b="${sri[1]}" '
-    /^  version = "/ { $0 = "  version = \"" v "\";" }
-    /^ *hash = / { n++; sub(/hash = .*/, "hash = \"" (n == 1 ? a : b) "\";") }
-    { print }' "$NIX" > "$TMP/package.nix"
+cp "$NIX" "$TMP/package.nix"
+sed -i "s/^  version = \".*\";$/  version = \"$V\";/" "$TMP/package.nix"
+for a in "${PAQUETS[@]}"; do
+    grep -q "^    $a = " "$TMP/package.nix" \
+        || { echo "$NIX : pas d'empreinte pour $a" >&2; exit 1; }
+    sed -i "s|^\(    $a = \).*;$|\1\"${sri[$a]}\";|" "$TMP/package.nix"
+done
 cat "$TMP/package.nix" > "$NIX"
 
 bash "$0" --verifier

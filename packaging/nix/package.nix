@@ -13,24 +13,42 @@
   pam,
   vulkan-loader,
   wayland,
-  # HyprNote et HyprCalc (paquet hyprdesk-apps).
+  # Les six applications, un paquet chacune depuis la 0.5.2 (MLG-700).
   withApps ? true,
 }:
 
+let
+  # Empreintes des paquets Arch de la release, tenues par
+  # scripts/maj-recettes.sh.
+  hashes = {
+    hyprdesk = "sha256-TrXvyuRaaQ7BElmzuFumJGJmPB6xlR4MUT6vk4X3ZzA=";
+    hyprfiles = "sha256-noasB7dHsBvA5bTTs6kAY9yvF+YzeRy0w/F6ZuhMCL8=";
+    hyprterm = "sha256-Vv9Cmud03zpACab59z97M3hBhRPPm4xwim5zoyFYH1I=";
+    hyprperf = "sha256-RFhF+UBmP8+2izsR8aa6v7j52iaa+Ty6n+Z1ZGM+MS0=";
+    hyprstore = "sha256-cKn4jxd+k/XVduskHRxIsjUHE7JlN++2w7PDKaRWDWI=";
+    hyprnote = "sha256-HzoTfdSlFESUhpV73NwWDNm8Nr0ZCTrmgCinZeQ6wVs=";
+    hyprcalc = "sha256-4LZYnKOC7GenFDR3nRynIU8QIfkFz6YYb2tkQ+3p5tw=";
+  };
+  applications = [
+    "hyprfiles"
+    "hyprterm"
+    "hyprperf"
+    "hyprstore"
+    "hyprnote"
+    "hyprcalc"
+  ];
+in
 stdenv.mkDerivation (finalAttrs: {
   pname = "hyprdesk";
-  version = "0.5.1";
+  version = "0.5.2";
 
-  srcs = [
-    (fetchurl {
-      url = "https://github.com/jacquesh82/hyprdesk/releases/download/v${finalAttrs.version}/hyprdesk-${finalAttrs.version}-1-x86_64.pkg.tar.zst";
-      hash = "sha256-Lq5Wzrh3Ue90x2y7XqFpbBO4cROVSwLrtzAbu7ijHG0=";
-    })
-  ]
-  ++ lib.optional withApps (fetchurl {
-    url = "https://github.com/jacquesh82/hyprdesk/releases/download/v${finalAttrs.version}/hyprdesk-apps-${finalAttrs.version}-1-x86_64.pkg.tar.zst";
-    hash = "sha256-P1BsLUyXnD4mBrEhg1ThorNsedEwIvIQbbjwFk9zqmY=";
-  });
+  srcs = map (
+    name:
+    fetchurl {
+      url = "https://github.com/jacquesh82/hyprdesk/releases/download/v${finalAttrs.version}/${name}-${finalAttrs.version}-1-x86_64.pkg.tar.zst";
+      hash = hashes.${name};
+    }
+  ) ([ "hyprdesk" ] ++ lib.optionals withApps applications);
 
   nativeBuildInputs = [
     autoPatchelfHook

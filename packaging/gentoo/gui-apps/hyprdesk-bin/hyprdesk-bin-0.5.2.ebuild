@@ -13,9 +13,18 @@ MY_URI="https://github.com/jacquesh82/${MY_PN}/releases/download/v${PV}"
 
 DESCRIPTION="Desktop for Hyprland: bar, dock, launcher, settings, login and lock screens"
 HOMEPAGE="https://github.com/jacquesh82/hyprdesk"
+# Depuis la 0.5.2, chaque application a son paquet (MLG-700) : USE=apps les
+# prend toutes les six.
 SRC_URI="
 	${MY_URI}/${MY_PN}-${PV}-1-x86_64.pkg.tar.zst
-	apps? ( ${MY_URI}/${MY_PN}-apps-${PV}-1-x86_64.pkg.tar.zst )
+	apps? (
+		${MY_URI}/hyprfiles-${PV}-1-x86_64.pkg.tar.zst
+		${MY_URI}/hyprterm-${PV}-1-x86_64.pkg.tar.zst
+		${MY_URI}/hyprperf-${PV}-1-x86_64.pkg.tar.zst
+		${MY_URI}/hyprstore-${PV}-1-x86_64.pkg.tar.zst
+		${MY_URI}/hyprnote-${PV}-1-x86_64.pkg.tar.zst
+		${MY_URI}/hyprcalc-${PV}-1-x86_64.pkg.tar.zst
+	)
 "
 S="${WORKDIR}"
 
@@ -35,7 +44,7 @@ RDEPEND="
 	media-libs/fontconfig
 	media-libs/libglvnd
 	media-libs/vulkan-loader
-	>=sys-libs/glibc-2.43
+	>=sys-libs/glibc-2.39
 	sys-libs/pam
 	dev-libs/wayland
 	x11-libs/libxkbcommon
