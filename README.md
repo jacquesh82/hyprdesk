@@ -277,15 +277,19 @@ keyboard, theme, bar, and default apps.
 
 ### Packages
 
-| Distribution              | 0.5.2 desktop package                                                                                                                       |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Debian, Ubuntu (amd64)    | [hyprdesk_0.5.2-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk_0.5.2-1_amd64.deb)                   |
-| Fedora, openSUSE (x86_64) | [hyprdesk-0.5.2-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1.x86_64.rpm)                 |
-| Arch Linux (x86_64)       | [hyprdesk-0.5.2-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1-x86_64.pkg.tar.zst) |
+| Package | Debian, Ubuntu (amd64) | Fedora, openSUSE (x86_64) | Arch Linux (x86_64) |
+| --- | --- | --- | --- |
+| **The desktop** (`hyprdesk`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1-x86_64.pkg.tar.zst) |
+| **HyprFiles** (`hyprfiles`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1-x86_64.pkg.tar.zst) |
+| **HyprTerm** (`hyprterm`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1-x86_64.pkg.tar.zst) |
+| **HyprNote** (`hyprnote`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1-x86_64.pkg.tar.zst) |
+| **HyprCalc** (`hyprcalc`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1-x86_64.pkg.tar.zst) |
+| **HyprPerf** (`hyprperf`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1-x86_64.pkg.tar.zst) |
+| **HyprStore (preview)** (`hyprstore`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1-x86_64.pkg.tar.zst) |
 
-The `hyprdesk` package holds the desktop alone. Each application has its own
-package on the [same release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.2):
-`hyprfiles`, `hyprterm`, `hyprperf`, `hyprstore`, `hyprnote`, and `hyprcalc`.
+The `hyprdesk` package holds the desktop alone; each application installs
+with it or on its own
+([release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.2)).
 **Updating by hand from 0.5.1? Install the applications' packages along with
 `hyprdesk`**, or it removes HyprFiles, HyprTerm, HyprPerf, and HyprStore;
 `scripts/update.sh` does it for you. **Gentoo** ([`packaging/gentoo`](packaging/gentoo))
