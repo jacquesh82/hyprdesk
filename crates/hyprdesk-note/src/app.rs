@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use hyprdesk_note::annuler::{Copie, Genre, Historique};
 use hyprdesk_note::depot::{self, Erreur, Note};
 use hyprdesk_note::recherche::{self, Trouvee};
+use hyprdesk_note::syntaxe::Langage;
 use hyprdesk_note::texte::{self, Compte, Entree, Prefixe};
 use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
@@ -259,6 +260,29 @@ impl App {
 
     pub fn theme(&self) -> Theme {
         self.design.theme()
+    }
+
+    /// Langage de la note : Markdown, texte, ou format de données d'après
+    /// l'extension du fichier.
+    pub fn langage(&self) -> Langage {
+        if self.note.markdown {
+            return Langage::Markdown;
+        }
+        self.note
+            .chemin
+            .as_deref()
+            .map_or(Langage::Texte, Langage::du_chemin)
+    }
+
+    /// Le bouton `.md` ↔ `.txt` : pour une note, jamais pour un autre
+    /// fichier (`config.yml` ne devient pas `config.md`).
+    pub fn note_convertible(&self) -> bool {
+        self.note.chemin.as_deref().is_none_or(depot::est_note)
+    }
+
+    /// Chasse fixe : demandée, ou un format de données.
+    pub fn chasse_fixe(&self) -> bool {
+        self.config.chasse_fixe || self.langage().structure()
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -745,6 +769,9 @@ impl App {
     }
 
     fn format(&mut self) -> Task<Message> {
+        if !self.note_convertible() {
+            return Task::none();
+        }
         let ext = if self.note.markdown { "txt" } else { "md" };
         match self.note.chemin.clone() {
             Some(p) if self.note.connu.is_some() => {

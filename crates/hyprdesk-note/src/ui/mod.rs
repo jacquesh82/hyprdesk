@@ -250,8 +250,14 @@ fn tete(app: &App, large: bool) -> Element<'_, Message> {
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-    let format = if app.note.markdown { ".md" } else { ".txt" };
-    let mut boutons = row![petit(d, format, false, Some(Message::Format))].spacing(4);
+    let mut boutons = if app.note_convertible() {
+        let format = if app.note.markdown { ".md" } else { ".txt" };
+        row![petit(d, format, false, Some(Message::Format))]
+    } else {
+        // Un autre fichier garde son extension : son langage, pour mémoire.
+        row![petit(d, app.langage().nom(), false, None)]
+    }
+    .spacing(4);
     if app.note.markdown {
         for (a, nom) in [
             (Affichage::Edition, t("Écrire")),
@@ -302,11 +308,13 @@ fn outils(app: &App) -> Element<'_, Message> {
             r = r.push(petit(d, nom, false, Some(m)));
         }
     }
+    // Un format de données se lit toujours en chasse fixe.
+    let structure = app.langage().structure();
     r.push(petit(
         d,
         t("Chasse fixe"),
-        app.config.chasse_fixe,
-        Some(Message::ChasseFixe),
+        app.chasse_fixe(),
+        (!structure).then_some(Message::ChasseFixe),
     ))
     .wrap()
     .into()
@@ -314,7 +322,7 @@ fn outils(app: &App) -> Element<'_, Message> {
 
 fn editeur(app: &App) -> Element<'_, Message> {
     let reglages = Reglages {
-        markdown: app.note.markdown,
+        langage: app.langage(),
         motif: app
             .recherche
             .as_ref()
@@ -330,7 +338,7 @@ fn editeur(app: &App) -> Element<'_, Message> {
         .placeholder(t("Écrivez ici…"))
         .on_action(Message::Edition)
         .key_binding(touche)
-        .font(if app.config.chasse_fixe {
+        .font(if app.chasse_fixe() {
             Font::MONOSPACE
         } else {
             MINDLOG

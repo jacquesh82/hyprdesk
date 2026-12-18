@@ -10,6 +10,11 @@ and this project adheres to
 
 ### Added
 
+- **Syntax colors in HyprNote** — JSON, YAML, XML, INI and TOML files (and
+  systemd units, `.desktop` files, `Cargo.lock`…) are colored as you type:
+  keys, strings, numbers, booleans, comments, tags and attributes, sections.
+  They open in a monospace font, and the `.md` / `.txt` button gives way to the
+  name of the format: a `config.yml` is never renamed `config.md` (MLG-707).
 - **Zoom in HyprFiles** — `Ctrl` + wheel, `Ctrl` + `+` / `-` / `0`, or the
   slider at the end of the status bar change the size of the icons in the grid
   (32 to 192 px), and of the rows in the list and the columns; the selected
