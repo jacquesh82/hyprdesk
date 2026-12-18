@@ -323,6 +323,12 @@ fn outils(app: &App) -> Element<'_, Message> {
         app.config.numeros,
         Some(Message::Numeros),
     ))
+    .push(petit(
+        d,
+        t("À la ligne"),
+        app.config.retour,
+        Some(Message::RetourLigne),
+    ))
     .wrap()
     .into()
 }
@@ -354,6 +360,11 @@ fn editeur(app: &App) -> Element<'_, Message> {
         .line_height(1.5)
         .padding([12, 16])
         .numeros(app.config.numeros)
+        .wrapping(if app.config.retour {
+            text::Wrapping::WordOrGlyph
+        } else {
+            text::Wrapping::None
+        })
         .height(Fill)
         .style(app.design.editeur())
         .highlight_with::<Coloration>(reglages, coloration::format)

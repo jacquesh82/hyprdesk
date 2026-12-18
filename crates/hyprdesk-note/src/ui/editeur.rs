@@ -31,7 +31,7 @@ use iced_core::{
 };
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::ops;
 use std::ops::DerefMut;
@@ -44,10 +44,41 @@ pub use text::editor::{Action, Cursor, Edit, Line, LineEnding, Motion, Position,
 const CHIFFRE: f32 = 0.62;
 const ECART_NUMEROS: f32 = 1.0;
 
+/// HyprNote : place laissée au curseur au bout de la plus longue ligne.
+const MARGE_DROITE: f32 = 16.0;
+
+/// HyprNote : décalage horizontal du dessin, sans retour à la ligne. Le
+/// curseur est gardé en vue quand il bouge ; sinon le décalage tient (geste
+/// de la personne), borné par la plus longue ligne visible.
+fn suivre<H: text::Highlighter, E: Lignes + text::Editor>(
+    editor: &E,
+    state: &State<H>,
+    vue: f32,
+) -> f32 {
+    let largeur = editor.largeur();
+    state.largeurs.set((largeur, vue));
+    let mut d = state.decalage.get();
+    if let Selection::Caret(p) = editor.selection()
+        && state.dernier_curseur.get() != Some(p)
+    {
+        state.dernier_curseur.set(Some(p));
+        if p.x < d {
+            d = (p.x - MARGE_DROITE).max(0.0);
+        } else if p.x > d + vue - MARGE_DROITE {
+            d = p.x - vue + MARGE_DROITE;
+        }
+    }
+    let d = d.clamp(0.0, (largeur - vue + MARGE_DROITE).max(0.0));
+    state.decalage.set(d);
+    d
+}
+
 /// HyprNote : les lignes du tampon à l'écran — numéro, et haut de leur
 /// première rangée par rapport à la zone de texte (défilement compris).
 pub trait Lignes {
     fn visibles(&self) -> Vec<(usize, f32)>;
+    /// Largeur de la plus longue rangée visible.
+    fn largeur(&self) -> f32;
 }
 
 impl Lignes for iced_graphics::text::Editor {
@@ -59,6 +90,13 @@ impl Lignes for iced_graphics::text::Editor {
             }
         }
         v
+    }
+
+    fn largeur(&self) -> f32 {
+        self.buffer()
+            .layout_runs()
+            .map(|run| run.line_w)
+            .fold(0.0, f32::max)
     }
 }
 
@@ -307,7 +345,8 @@ where
         let internal = self.content.0.borrow_mut();
 
         let text_bounds = bounds.shrink(marges);
-        let translation = text_bounds.position() - Point::ORIGIN;
+        let translation =
+            text_bounds.position() - Point::ORIGIN - Vector::new(state.decalage.get(), 0.0);
 
         let cursor = match internal.editor.selection() {
             Selection::Caret(position) => position,
@@ -475,6 +514,17 @@ pub struct State<Highlighter: text::Highlighter> {
     last_click: Option<mouse::Click>,
     drag_click: Option<mouse::click::Kind>,
     partial_scroll: f32,
+    /// HyprNote : défilement horizontal sans retour à la ligne (NOTE.8),
+    /// tenu ici : cosmic-text en calcule un, que ni lui ni iced n'appliquent
+    /// au dessin. Le dessin le met à jour (suivre le curseur), les gestes
+    /// le lisent.
+    decalage: Cell<f32>,
+    /// Dernière position du curseur vue au dessin : il n'est suivi que
+    /// s'il bouge, pour qu'un défilement à la main tienne.
+    dernier_curseur: Cell<Option<Point>>,
+    /// Largeur de la plus longue ligne visible, et de la vue.
+    largeurs: Cell<(f32, f32)>,
+    modificateurs: keyboard::Modifiers,
     last_theme: RefCell<Option<String>>,
     highlighter: RefCell<Highlighter>,
     highlighter_settings: Highlighter::Settings,
@@ -548,6 +598,10 @@ where
             last_click: None,
             drag_click: None,
             partial_scroll: 0.0,
+            decalage: Cell::new(0.0),
+            dernier_curseur: Cell::new(None),
+            largeurs: Cell::new((0.0, 0.0)),
+            modificateurs: keyboard::Modifiers::default(),
             last_theme: RefCell::default(),
             highlighter: RefCell::new(Highlighter::new(&self.highlighter_settings)),
             highlighter_settings: self.highlighter_settings.clone(),
@@ -638,6 +692,9 @@ where
         let is_redraw = matches!(event, Event::Window(window::Event::RedrawRequested(_now)),);
 
         match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+                state.modificateurs = *m;
+            }
             Event::Window(window::Event::Unfocused) => {
                 if let Some(focus) = &mut state.focus {
                     focus.is_window_focused = false;
@@ -711,6 +768,15 @@ where
                     shell.publish(on_edit(Action::Scroll {
                         lines: lines as i32,
                     }));
+                    shell.capture_event();
+                }
+                Update::Horizontal(px) => {
+                    let (largeur, vue) = state.largeurs.get();
+                    let max = (largeur - vue + MARGE_DROITE).max(0.0);
+                    state
+                        .decalage
+                        .set((state.decalage.get() + px).clamp(0.0, max));
+                    shell.request_redraw();
                     shell.capture_event();
                 }
                 Update::InputMethod(update) => match update {
@@ -893,6 +959,14 @@ where
         );
 
         let text_bounds = bounds.shrink(marges);
+        let decalage = if self.wrapping == Wrapping::None {
+            suivre(&internal.editor, state, text_bounds.width)
+        } else {
+            state.decalage.set(0.0);
+            state.largeurs.set((0.0, 0.0));
+            0.0
+        };
+        let depart = text_bounds.position() - Vector::new(decalage, 0.0);
 
         // HyprNote : numéros de ligne, au haut de la première rangée de
         // chaque ligne visible ; celui du curseur en couleur du texte.
@@ -962,15 +1036,10 @@ where
                 );
             }
         } else {
-            renderer.fill_editor(
-                &internal.editor,
-                text_bounds.position(),
-                style.value,
-                text_bounds,
-            );
+            renderer.fill_editor(&internal.editor, depart, style.value, text_bounds);
         }
 
-        let translation = text_bounds.position() - Point::ORIGIN;
+        let translation = depart - Point::ORIGIN;
 
         if let Some(focus) = state.focus.as_ref() {
             match internal.editor.selection() {
@@ -1205,6 +1274,8 @@ enum Update<Message> {
     Drag(Point),
     Release,
     Scroll(f32),
+    /// HyprNote : défilement de côté, en pixels.
+    Horizontal(f32),
     InputMethod(Ime),
     Binding(Binding<Message>),
 }
@@ -1233,8 +1304,8 @@ impl<Message> Update<Message> {
             Event::Mouse(event) => match event {
                 mouse::Event::ButtonPressed(mouse::Button::Left) => {
                     if let Some(cursor_position) = cursor.position_in(bounds) {
-                        let cursor_position =
-                            cursor_position - Vector::new(padding.left, padding.top);
+                        let cursor_position = cursor_position
+                            - Vector::new(padding.left - state.decalage.get(), padding.top);
 
                         let click = mouse::Click::new(
                             cursor_position,
@@ -1252,14 +1323,28 @@ impl<Message> Update<Message> {
                 mouse::Event::ButtonReleased(mouse::Button::Left) => Some(Update::Release),
                 mouse::Event::CursorMoved { .. } => match state.drag_click {
                     Some(mouse::click::Kind::Single) => {
-                        let cursor_position =
-                            cursor.position_in(bounds)? - Vector::new(padding.left, padding.top);
+                        let cursor_position = cursor.position_in(bounds)?
+                            - Vector::new(padding.left - state.decalage.get(), padding.top);
 
                         Some(Update::Drag(cursor_position))
                     }
                     _ => None,
                 },
                 mouse::Event::WheelScrolled { delta } if cursor.is_over(bounds) => {
+                    // HyprNote : de côté, s'il y a de quoi (NOTE.8).
+                    let (largeur, vue) = state.largeurs.get();
+                    if largeur > vue {
+                        let (x, y, pas) = match delta {
+                            mouse::ScrollDelta::Lines { x, y } => (*x, *y, 48.0),
+                            mouse::ScrollDelta::Pixels { x, y } => (*x, *y, 1.0),
+                        };
+                        if state.modificateurs.shift() && y != 0.0 {
+                            return Some(Update::Horizontal(-y * pas));
+                        }
+                        if x.abs() > y.abs() {
+                            return Some(Update::Horizontal(-x * pas));
+                        }
+                    }
                     Some(Update::Scroll(match delta {
                         mouse::ScrollDelta::Lines { y, .. } => {
                             if y.abs() > 0.0 {

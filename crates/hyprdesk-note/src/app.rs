@@ -100,6 +100,7 @@ pub enum Message {
     Volet,
     ChasseFixe,
     Numeros,
+    RetourLigne,
     Taille(f32),
     Lien(String),
     OuvrirDossier,
@@ -1055,6 +1056,10 @@ impl App {
             }
             Message::Numeros => {
                 self.config.numeros = !self.config.numeros;
+                self.garder_reglages();
+            }
+            Message::RetourLigne => {
+                self.config.retour = !self.config.retour;
                 self.garder_reglages();
             }
             Message::Taille(d) => {

@@ -18,6 +18,9 @@ and this project adheres to
 - **Line numbers in HyprNote** — the “Line numbers” button shows them in a
   margin, facing the first row of each line when it wraps; the cursor's line
   stands out. The choice is kept (MLG-708, MLG-709).
+- **Wrap or not in HyprNote** — the “Wrap lines” button: off, long lines
+  scroll sideways (touchpad, Shift + wheel) and the view follows the cursor
+  (MLG-710).
 - **Zoom in HyprFiles** — `Ctrl` + wheel, `Ctrl` + `+` / `-` / `0`, or the
   slider at the end of the status bar change the size of the icons in the grid
   (32 to 192 px), and of the rows in the list and the columns; the selected

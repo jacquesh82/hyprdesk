@@ -23,6 +23,9 @@ pub struct Config {
     pub chasse_fixe: bool,
     /// Numéros de ligne dans une marge (NOTE.7).
     pub numeros: bool,
+    /// Retour à la ligne des lignes longues ; sinon défilement de côté
+    /// (NOTE.8).
+    pub retour: bool,
     pub taille: f32,
     /// Dernière note ouverte.
     pub derniere: Option<PathBuf>,
@@ -36,6 +39,7 @@ impl Default for Config {
             volet: true,
             chasse_fixe: false,
             numeros: false,
+            retour: true,
             taille: 16.0,
             derniere: None,
         }
