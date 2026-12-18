@@ -10,20 +10,22 @@
 
 ## Distributions
 
-Two things decide: Hyprland 0.57 or newer, and glibc 2.43 or newer for the
+Two things decide: Hyprland 0.57 or newer, and glibc 2.39 or newer for the
 release packages. Checked in December 2026:
 
 | Distribution | @VERSION@ release package | Where Hyprland 0.57 comes from |
 | --- | --- | --- |
 | Arch Linux, Artix | `.pkg.tar.zst` (x86_64), or `makepkg -si` with the PKGBUILD | The distribution |
 | Debian sid | `.deb` (amd64) | The distribution |
-| Fedora 44, 45 | `.rpm` (x86_64) | A COPR, such as `nett00n/hyprland` |
+| Fedora 43, 44, 45 | `.rpm` (x86_64) | A COPR, such as `nett00n/hyprland` |
 | Gentoo | [`packaging/gentoo`](https://github.com/jacquesh82/hyprdesk/tree/main/packaging/gentoo) (amd64) | hyproverlay |
 | NixOS unstable | [`packaging/nix`](https://github.com/jacquesh82/hyprdesk/tree/main/packaging/nix) (x86_64) | The distribution |
 
-The `.deb` also installs on Debian testing and Ubuntu 26.04, and the `.rpm`
-is made for openSUSE too, but Hyprland 0.57 has to come from elsewhere there.
-Fedora 43 has an older glibc: the package refuses to install.
+The `.deb` also installs on Debian 13, Debian testing, Ubuntu 24.04 and
+26.04, and the `.rpm` is made for openSUSE too, but Hyprland 0.57 has to come
+from elsewhere there. Each application (`hyprfiles`, `hyprterm`, `hyprperf`,
+`hyprstore`, `hyprnote`, `hyprcalc`) has its own package in the three formats,
+and installs without the desktop.
 
 The installer works with pacman, apt, dnf and zypper; on another
 distribution, build from source with `./scripts/install_nightly_build.sh`.
