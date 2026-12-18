@@ -10,12 +10,14 @@
 //! - [`texte`] : mise en forme Markdown et compteurs ;
 //! - [`syntaxe`] : coloration des formats de données (JSON, YAML, XML, INI,
 //!   TOML) ;
-//! - [`gros`] : gros fichiers en lecture, par morceaux (MLG-711).
+//! - [`gros`] : gros fichiers en lecture, par morceaux (MLG-711) ;
+//! - [`morceaux`] : leurs modifications, enregistrées en flux (MLG-712).
 
 pub mod annuler;
 pub mod depot;
 pub mod ecart;
 pub mod gros;
+pub mod morceaux;
 pub mod recherche;
 pub mod syntaxe;
 pub mod texte;
