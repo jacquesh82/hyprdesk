@@ -99,6 +99,7 @@ pub enum Message {
     Affichage(Affichage),
     Volet,
     ChasseFixe,
+    Numeros,
     Taille(f32),
     Lien(String),
     OuvrirDossier,
@@ -1050,6 +1051,10 @@ impl App {
             }
             Message::ChasseFixe => {
                 self.config.chasse_fixe = !self.config.chasse_fixe;
+                self.garder_reglages();
+            }
+            Message::Numeros => {
+                self.config.numeros = !self.config.numeros;
                 self.garder_reglages();
             }
             Message::Taille(d) => {

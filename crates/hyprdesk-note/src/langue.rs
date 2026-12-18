@@ -94,6 +94,7 @@ const EN: &[(&str, &str)] = &[
     ("Citation", "Quote"),
     ("Lien", "Link"),
     ("Chasse fixe", "Monospace"),
+    ("Numéros", "Line numbers"),
     ("Écrivez ici…", "Write here…"),
     ("Enregistrée", "Saved"),
     ("Modifiée", "Edited"),

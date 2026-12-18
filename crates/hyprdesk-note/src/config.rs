@@ -21,6 +21,8 @@ pub struct Config {
     pub affichage: Affichage,
     pub volet: bool,
     pub chasse_fixe: bool,
+    /// Numéros de ligne dans une marge (NOTE.7).
+    pub numeros: bool,
     pub taille: f32,
     /// Dernière note ouverte.
     pub derniere: Option<PathBuf>,
@@ -33,6 +35,7 @@ impl Default for Config {
             affichage: Affichage::Edition,
             volet: true,
             chasse_fixe: false,
+            numeros: false,
             taille: 16.0,
             derniere: None,
         }

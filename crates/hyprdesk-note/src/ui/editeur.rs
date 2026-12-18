@@ -39,6 +39,29 @@ use std::sync::Arc;
 
 pub use text::editor::{Action, Cursor, Edit, Line, LineEnding, Motion, Position, Selection};
 
+/// HyprNote : largeur d'un chiffre, et écart entre les numéros et le texte,
+/// en fractions de la taille du texte.
+const CHIFFRE: f32 = 0.62;
+const ECART_NUMEROS: f32 = 1.0;
+
+/// HyprNote : les lignes du tampon à l'écran — numéro, et haut de leur
+/// première rangée par rapport à la zone de texte (défilement compris).
+pub trait Lignes {
+    fn visibles(&self) -> Vec<(usize, f32)>;
+}
+
+impl Lignes for iced_graphics::text::Editor {
+    fn visibles(&self) -> Vec<(usize, f32)> {
+        let mut v: Vec<(usize, f32)> = Vec::new();
+        for run in self.buffer().layout_runs() {
+            if v.last().is_none_or(|(l, _)| *l != run.line_i) {
+                v.push((run.line_i, run.line_top));
+            }
+        }
+        v
+    }
+}
+
 /// A multi-line text input.
 ///
 pub struct TextEditor<'a, Highlighter, Message, Theme = iced::Theme, Renderer = iced::Renderer>
@@ -59,6 +82,8 @@ where
     max_height: f32,
     padding: Padding,
     wrapping: Wrapping,
+    /// HyprNote : marge des numéros de ligne (NOTE.7).
+    numeros: bool,
     class: Theme::Class<'a>,
     key_binding: Option<Box<dyn Fn(KeyPress) -> Option<Binding<Message>> + 'a>>,
     on_edit: Option<Box<dyn Fn(Action) -> Message + 'a>>,
@@ -87,6 +112,7 @@ where
             max_height: f32::INFINITY,
             padding: Padding::new(5.0),
             wrapping: Wrapping::default(),
+            numeros: false,
             class: <Theme as Catalog>::default(),
             key_binding: None,
             on_edit: None,
@@ -175,6 +201,29 @@ where
         self
     }
 
+    /// HyprNote : montre les numéros de ligne dans une marge à gauche.
+    pub fn numeros(mut self, numeros: bool) -> Self {
+        self.numeros = numeros;
+        self
+    }
+
+    /// HyprNote : marges du texte, celle des numéros comprise. À prendre
+    /// avant d'emprunter le contenu (elle compte ses lignes).
+    fn marges(&self, renderer: &Renderer) -> Padding {
+        let mut p = self.padding;
+        if self.numeros {
+            p.left += self.largeur_numeros(renderer);
+        }
+        p
+    }
+
+    /// Largeur de la marge : le plus long numéro, puis un écart.
+    fn largeur_numeros(&self, renderer: &Renderer) -> f32 {
+        let taille = f32::from(self.text_size.unwrap_or_else(|| renderer.default_size()));
+        let chiffres = self.content.line_count().max(1).ilog10() + 1;
+        chiffres.max(2) as f32 * taille * CHIFFRE + taille * ECART_NUMEROS
+    }
+
     /// Sets the [`Wrapping`] strategy of the [`TextEditor`].
     pub fn wrapping(mut self, wrapping: Wrapping) -> Self {
         self.wrapping = wrapping;
@@ -201,6 +250,7 @@ where
             max_height: self.max_height,
             padding: self.padding,
             wrapping: self.wrapping,
+            numeros: self.numeros,
             class: self.class,
             key_binding: self.key_binding,
             on_edit: self.on_edit,
@@ -253,9 +303,10 @@ where
         };
 
         let bounds = layout.bounds();
+        let marges = self.marges(renderer);
         let internal = self.content.0.borrow_mut();
 
-        let text_bounds = bounds.shrink(self.padding);
+        let text_bounds = bounds.shrink(marges);
         let translation = text_bounds.position() - Point::ORIGIN;
 
         let cursor = match internal.editor.selection() {
@@ -484,6 +535,7 @@ where
     Highlighter: text::Highlighter,
     Theme: Catalog,
     Renderer: text::Renderer,
+    Renderer::Editor: Lignes,
 {
     fn tag(&self) -> widget::tree::Tag {
         widget::tree::Tag::of::<State<Highlighter>>()
@@ -516,6 +568,7 @@ where
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
+        let marges = self.marges(renderer);
         let mut internal = self.content.0.borrow_mut();
         let state = tree.state.downcast_mut::<State<Highlighter>>();
 
@@ -541,7 +594,7 @@ where
             .max_height(self.max_height);
 
         internal.editor.update(
-            limits.shrink(self.padding).max(),
+            limits.shrink(marges).max(),
             self.font.unwrap_or_else(|| renderer.default_font()),
             self.text_size.unwrap_or_else(|| renderer.default_size()),
             self.line_height,
@@ -560,7 +613,7 @@ where
                     limits
                         .height(min_bounds.height)
                         .max()
-                        .expand(Size::new(0.0, self.padding.y())),
+                        .expand(Size::new(0.0, marges.y())),
                 )
             }
         }
@@ -620,7 +673,7 @@ where
             event,
             state,
             layout.bounds(),
-            self.padding,
+            self.marges(renderer),
             cursor,
             self.key_binding.as_deref(),
         ) {
@@ -803,6 +856,7 @@ where
         _viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
+        let marges = self.marges(renderer);
 
         let mut internal = self.content.0.borrow_mut();
         let state = tree.state.downcast_ref::<State<Highlighter>>();
@@ -838,7 +892,55 @@ where
             style.background,
         );
 
-        let text_bounds = bounds.shrink(self.padding);
+        let text_bounds = bounds.shrink(marges);
+
+        // HyprNote : numéros de ligne, au haut de la première rangée de
+        // chaque ligne visible ; celui du curseur en couleur du texte.
+        if self.numeros {
+            let taille = self.text_size.unwrap_or_else(|| renderer.default_size());
+            let hauteur = f32::from(self.line_height.to_absolute(taille));
+            let largeur = marges.left - self.padding.left - f32::from(taille) * ECART_NUMEROS;
+            let courante = internal.editor.cursor().position.line;
+            // Rognés en hauteur comme le texte : une ligne à moitié sortie
+            // garde un numéro à moitié sorti.
+            let rognage = Rectangle {
+                y: text_bounds.y,
+                height: text_bounds.height,
+                ..bounds
+            };
+            let lignes = if internal.editor.is_empty() {
+                vec![(0, 0.0)]
+            } else {
+                internal.editor.visibles()
+            };
+            for (i, haut) in lignes {
+                let y = text_bounds.y + haut;
+                if y + hauteur < bounds.y || y > bounds.y + bounds.height {
+                    continue;
+                }
+                renderer.fill_text(
+                    Text {
+                        content: (i + 1).to_string(),
+                        bounds: Size::new(largeur, hauteur),
+                        size: taille,
+                        line_height: self.line_height,
+                        font,
+                        align_x: text::Alignment::Right,
+                        align_y: alignment::Vertical::Top,
+                        shaping: text::Shaping::Basic,
+                        wrapping: Wrapping::None,
+                    },
+                    // Aligné à droite : le point donné est le bord droit.
+                    Point::new(bounds.x + self.padding.left + largeur, y),
+                    if i == courante {
+                        style.value
+                    } else {
+                        style.placeholder
+                    },
+                    rognage,
+                );
+            }
+        }
 
         if internal.editor.is_empty() {
             if let Some(placeholder) = self.placeholder.clone() {
@@ -956,6 +1058,7 @@ where
     Message: 'a,
     Theme: Catalog + 'a,
     Renderer: text::Renderer,
+    Renderer::Editor: Lignes,
 {
     fn from(text_editor: TextEditor<'a, Highlighter, Message, Theme, Renderer>) -> Self {
         Self::new(text_editor)

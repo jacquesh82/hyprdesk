@@ -18,7 +18,8 @@ database, no account, no format of its own.
   instead of overwriting. Deleting a note moves it to the trash.
 - **Any text file**: open one from your file manager or the terminal. Outside
   the notes folder, nothing is written until you press `Ctrl + S`. JSON, YAML,
-  XML, INI and TOML files get syntax colors and a monospace font.
+  XML, INI and TOML files get syntax colors and a monospace font. Line
+  numbers are one click away.
 
 ![Search across notes: each result shows the line that matches](screenshots/search.png)
 

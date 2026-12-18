@@ -317,6 +317,12 @@ fn outils(app: &App) -> Element<'_, Message> {
         app.chasse_fixe(),
         (!structure).then_some(Message::ChasseFixe),
     ))
+    .push(petit(
+        d,
+        t("Numéros"),
+        app.config.numeros,
+        Some(Message::Numeros),
+    ))
     .wrap()
     .into()
 }
@@ -347,6 +353,7 @@ fn editeur(app: &App) -> Element<'_, Message> {
         .size(app.config.taille)
         .line_height(1.5)
         .padding([12, 16])
+        .numeros(app.config.numeros)
         .height(Fill)
         .style(app.design.editeur())
         .highlight_with::<Coloration>(reglages, coloration::format)
