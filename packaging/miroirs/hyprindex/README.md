@@ -41,7 +41,19 @@ cargo build --release --locked -p hyprdesk-index
 install -Dm755 target/release/hyprdesk-index ~/.local/bin/hyprdesk-index
 ```
 
-To index at login, with the systemd user unit of this repository:
+To index at login, start `hyprdesk-index` with your session. This works with
+any init system. In a desktop that reads XDG autostart entries:
+
+```sh
+mkdir -p ~/.config/autostart
+printf '[Desktop Entry]\nType=Application\nName=HyprIndex\nExec=%s\n' \
+  "$HOME/.local/bin/hyprdesk-index" > ~/.config/autostart/hyprindex.desktop
+```
+
+In Hyprland, add `hl.exec_cmd("~/.local/bin/hyprdesk-index")` to the
+`hyprland.start` handler of `hyprland.lua`.
+
+With systemd, the user unit of this repository also restarts it if it stops:
 
 ```sh
 install -Dm644 hyprindex.service ~/.config/systemd/user/hyprindex.service

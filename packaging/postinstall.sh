@@ -24,11 +24,12 @@ hyprdesk installé. Deux modes, au choix :
   Dans Hyprland : votre session Hyprland et votre gestionnaire de connexion restent.
     hl.exec_cmd("hyprdesk start")   dans hl.on("hyprland.start", …) de hyprland.lua
     hyprdesk snippet                (cette ligne et les autres, à copier)
-  Bureau complet : la même chose, plus l'écran de connexion hyprdesk (greetd et cage requis).
+  Bureau complet : la même chose, plus l'écran de connexion hyprdesk (greetd requis).
     sudo hyprdesk greeter setup enable
   Mode montré par hyprdesk doctor : hyprdesk config set install_mode hyprland|full
 Ou, depuis le dépôt : ./scripts/install.sh --mode full|hyprland fait tout cela
 (sous Wayland, sans option : l'assistant d'installation de hyprdesk).
+Applications, un paquet chacune : hyprfiles hyprterm hyprperf hyprstore hyprnote hyprcalc
 Dépendances facultatives (veille, réseau, captures…) : hyprdesk doctor
 EOF
 exit 0

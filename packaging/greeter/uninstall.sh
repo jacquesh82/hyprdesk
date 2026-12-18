@@ -18,10 +18,8 @@ ROOT_DIR=/usr/local/bin
 
 comp_banner "hyprdesk-greeter" "Retrait de l'écran de connexion." "Removing the login screen."
 hd_step "🖥" "Gestionnaire de connexion" "Display manager"
-dm=""
-[[ -L /etc/systemd/system/display-manager.service ]] \
-    && dm="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
-if [[ "$dm" == greetd.service ]] && grep -qs hyprdesk /etc/greetd/config.toml; then
+dm="$(hyprdesk_dm)"
+if hyprdesk_greeter_ours; then
     if ! hyprdesk_root_owned "$ROOT_DIR/hyprdesk"; then
         hd_ko "$(hyprdesk_t "$ROOT_DIR/hyprdesk absent ou pas à root : gestionnaire d'avant non rétabli, rien n'est retiré" "$ROOT_DIR/hyprdesk missing or not root-owned: previous display manager not restored, nothing removed")"
         exit 1
@@ -32,7 +30,7 @@ if [[ "$dm" == greetd.service ]] && grep -qs hyprdesk /etc/greetd/config.toml; t
         hd_cmd "sudo $ROOT_DIR/hyprdesk greeter setup restore"
         exit 1
     }
-    ((COMP_DRY)) || hd_note "$(hyprdesk_t "redémarrer pour le retrouver : systemctl reboot" "reboot to get it back: systemctl reboot")"
+    ((COMP_DRY)) || hd_note "$(hyprdesk_t "redémarrer pour le retrouver :" "reboot to get it back:") $(hyprdesk_reboot_hint)"
 else
     hd_ok "$(hyprdesk_t "l'écran de hyprdesk n'est pas en place${dm:+ ($dm)} : rien à rendre" "the hyprdesk screen is not in place${dm:+ ($dm)}: nothing to give back")"
 fi

@@ -35,7 +35,7 @@ reach: no daemon, no Lua, no SQLite, no file index.
 | lock screen | `hyprdesk-lock` | the daemon, logind, hypridle, the laptop lid | a **separate** process that runs no Lua |
 | login screen | `hyprdesk-greeter` | greetd | before any user session exists |
 | polkit agent | `hyprdesk-polkit` | the daemon (supervised component) | authentication dialogs, no Lua |
-| root helper | `hyprdesk-helper` | `pkexec`, when you confirm an administrator action | the only hyprdesk binary run as root: one checked verb per action (printers, groups, cleanup, languages, updates password rule, GPU driver, system updates, login screen setup; `hyprdesk-gpu.service` at boot), its own polkit actions; no iced, no Lua. `hyprdesk doctor` shows which one is used |
+| root helper | `hyprdesk-helper` | `pkexec`, when you confirm an administrator action | the only hyprdesk binary run as root: one checked verb per action (printers, groups, cleanup, languages, updates password rule, GPU driver, system updates, login screen setup; the `hyprdesk-gpu` service at boot), its own polkit actions; no iced, no Lua. `hyprdesk doctor` shows which one is used |
 | theme engine | `hyprdesk-theme-engine` | you, a script, LYRA; `watch` stays resident | resolves packs, writes each app's files, publishes `palette.json`; no iced, no Lua. The daemon calls the same library in process |
 
 `hyprdesk lock`, `hyprdesk greeter` and `hyprdesk polkit-ui` are still valid
@@ -79,12 +79,28 @@ of them depends on iced or Lua.
   Sleep, power off and inhibitors go through logind or elogind. Machine
   services (Avahi, RustDesk, the firewall state) go through one crate,
   `crates/hyprdesk-hote`, with one file per init system; `tests/init_confine.rs`
-  fails if a command of an init system is run from anywhere else. Without
-  systemd, three things are greyed out: HyprPerf's groups and rules, the
-  hyprdesk login screen, and the GPU driver kept for boot. Setting the time
-  zone needs `timedate1` (`openrc-settingsd` on OpenRC). `hyprdesk doctor`
+  fails if a command of an init system is run from anywhere else. The install
+  scripts have the same rule: only `scripts/deps.sh` reads the init system and
+  the login manager, and `scripts/verifier-connexion.sh` tries it on fake
+  machines. The GPU
+  driver kept for boot is a service of the machine, `hyprdesk-gpu`: a systemd
+  unit, or `/etc/init.d/hyprdesk-gpu` on OpenRC, started before the login
+  screen. The hyprdesk login screen works with both.
+  Setting the time zone needs `timedate1` (`openrc-settingsd` on OpenRC). `hyprdesk doctor`
   shows all this under “Host system”; without a session bus, start Hyprland
   with `dbus-run-session start-hyprland`.
+- **HyprPerf's groups have two engines.** The kernel wants a single writer per
+  cgroup, so where systemd runs, limits go through its user manager. Elsewhere
+  HyprPerf writes to `/sys/fs/cgroup` itself
+  (`crates/hyprdesk-perfmon/src/natif.rs`). elogind keeps a whole session in
+  one cgroup owned by root: `hyprdesk-helper cgroup delegate` gives it to its
+  user (the directory, `cgroup.procs`, `cgroup.threads` and
+  `cgroup.subtree_control`; the limits of the session itself stay with root).
+  The verb takes no argument: the user comes from pkexec, the session from the
+  kernel, and elogind must agree that one owns the other. The daemon asks at
+  startup, only if polkit grants it without a password. The session then moves
+  to `session-<id>.scope`, next to `app.slice` and your groups. Needs cgroups
+  v2 (`rc_cgroup_mode="unified"`, the default of OpenRC), elogind and polkit.
 - **Nothing blocks rendering.** Hyprland calls that move windows go through
   a sequential actor. Widget data is collected off the UI thread, and only
   while the desktop is visible. External commands run with a time limit, a
@@ -402,7 +418,7 @@ without greetd. It offers suspend, restart and shut down.
 It shows the login manager in use and the pieces greetd needs, then does
 each system step through `pkexec hyprdesk greeter setup <action>`:
 
-- `packages` installs greetd and cage;
+- `packages` installs greetd, and cage when Hyprland is missing;
 - `install` makes greetd start a hyprdesk **installed as root**:
   `/usr/bin/hyprdesk` from the package, else `/usr/local/bin/hyprdesk` put
   there by `scripts/install.sh --from-source`, never the binary in
@@ -425,6 +441,18 @@ each system step through `pkexec hyprdesk greeter setup <action>`:
   piece is missing;
 - `restore` goes back to the previous manager. From a console:
   `sudo hyprdesk greeter setup restore`.
+
+On OpenRC, the same steps use the runlevel `default`. hyprdesk writes
+`/etc/init.d/greetd` when the distribution did not: on Artix, `greetd-openrc`
+and `sddm-openrc` exclude each other, so installing the first would remove the
+way back. greetd gets terminal 7, or the next one without a `getty`. If a
+console logs you in by itself and starts Hyprland (`agetty --autologin`), turn
+that off first: both sessions would start; the installer tells which file to
+change. A machine
+that had no login manager goes back to its console login. When the login does
+not open a session bus, the greeter starts the session with
+`dbus-run-session`. On Gentoo, hyprdesk sets `DISPLAYMANAGER` in
+`/etc/conf.d/display-manager` (tried in a virtual machine, with cage from GURU).
 
 ## Keyring: myMFA
 
@@ -494,7 +522,9 @@ carries its name, type (file, folder, link), path and size.
   normal priority. The daemon sets its own priority at start, so a
   `hyprdesk-index` started by hand follows `--resources` too. Changing the
   profile in Settings restarts the daemon; `hyprdesk index status` shows the
-  active one.
+  active one. The kernel holds the profile too, through the daemon's own cgroup
+  (`crates/hyprdesk-index/src/cgroup.rs`): a systemd scope, or, with elogind, a
+  group of the session once HyprPerf has set them up.
 - **Daemon**: the indexer is its own binary, `hyprdesk-index` (no iced, no
   Lua); `hyprdesk index daemon` hands over to it. The launcher starts it on
   the first `:f` query with the resolved settings; or enable `hyprdesk-index.service`

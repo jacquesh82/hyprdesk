@@ -49,16 +49,6 @@ plan_mode_retained() {
     case "$v" in full|hyprland) echo "$v" ;; esac
 }
 
-# Vrai si l'écran de connexion de hyprdesk (greetd) est en place.
-plan_greeter_ours() {
-    local dm b
-    [[ -L /etc/systemd/system/display-manager.service ]] || return 1
-    dm="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
-    [[ "$dm" == greetd.service ]] || return 1
-    b="$(plan_bin)"
-    [[ -n "$b" ]] && "$b" greeter setup status 2>/dev/null | grep -q hyprdesk
-}
-
 # plan_mode_resolve : MODE (explicite, sinon retenu, sinon « full » si l'écran
 # de hyprdesk est déjà là, sinon « hyprland ») et MODE_FROM (explicit, retained,
 # greeter, default).
@@ -70,7 +60,7 @@ plan_mode_resolve() {
     MODE="$(plan_mode_retained)"
     if [[ -n "$MODE" ]]; then
         MODE_FROM=retained
-    elif plan_greeter_ours; then
+    elif hyprdesk_greeter_ours; then
         MODE=full MODE_FROM=greeter
     else
         MODE=hyprland MODE_FROM=default
@@ -99,7 +89,9 @@ plan_mode_detail() {
 #   PLAN_GREETER           ours | ready | installable | unavailable
 #   PLAN_GREETER_WHY       raison quand il n'est pas proposable
 #   PLAN_HAS_LYRA, PLAN_HAS_MYMFA, PLAN_HAS_HYPRBARS, PLAN_HAS_HYPRPAPER   0 | 1
+#   PLAN_APPS              applications autonomes déjà là, « nom » séparés par des espaces
 #   PLAN_FP_READER         nom du lecteur d'empreintes, vide sans lecteur
+#   PLAN_POLKIT_OTHER      autre agent polkit lancé ou activé (MLG-703), vide sinon
 plan_probe() {
     local l v f pm
     PLAN_KB_CURRENT=""
@@ -116,31 +108,25 @@ plan_probe() {
     fi
     PLAN_KB_CURRENT="${PLAN_KB_CURRENT:-us}"
 
-    PLAN_DM=""
-    [[ -L /etc/systemd/system/display-manager.service ]] \
-        && PLAN_DM="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)" .service)"
-    case "$PLAN_DM" in gdm) PLAN_DM=GDM ;; sddm) PLAN_DM=SDDM ;; lightdm) PLAN_DM=LightDM ;; esac
+    PLAN_DM="$(hyprdesk_dm)"
+    case "$PLAN_DM" in gdm|gdm3) PLAN_DM=GDM ;; sddm) PLAN_DM=SDDM ;; lightdm) PLAN_DM=LightDM ;; esac
     PLAN_GREETER_WHY=""
     pm="$(hyprdesk_pm)"
-    if plan_greeter_ours; then
+    if hyprdesk_greeter_ours; then
         PLAN_GREETER=ours
-    elif [[ ! -d /run/systemd/system ]]; then
-        PLAN_GREETER=unavailable
-        PLAN_GREETER_WHY="$(hyprdesk_t "l'écran de connexion de hyprdesk demande systemd" "the hyprdesk login screen needs systemd")"
-    elif command -v greetd >/dev/null 2>&1 && command -v cage >/dev/null 2>&1; then
-        PLAN_GREETER=ready
-    elif [[ -n "$pm" ]] && hyprdesk_pkg_available "$pm" greetd && hyprdesk_pkg_available "$pm" cage; then
-        PLAN_GREETER=installable
     else
-        PLAN_GREETER=unavailable
-        PLAN_GREETER_WHY="$(hyprdesk_t "greetd ou cage absent, et pas dans les dépôts de ${pm:-la distribution}" \
-                                       "greetd or cage missing, and not in the ${pm:-distribution} repositories")"
+        hyprdesk_greeter_probe "$pm"
+        PLAN_GREETER="$HYPRDESK_GREETER" PLAN_GREETER_WHY="$HYPRDESK_GREETER_WHY"
     fi
 
     PLAN_HAS_LYRA=0
     { command -v hyprpanel-chat >/dev/null 2>&1 || [[ -x "$HOME/.local/bin/hyprpanel-chat" ]]; } && PLAN_HAS_LYRA=1
     PLAN_HAS_MYMFA=0
     { command -v mymfa >/dev/null 2>&1 || [[ -x "$HOME/.local/bin/mymfa" ]]; } && PLAN_HAS_MYMFA=1
+    PLAN_APPS=""
+    for l in "${HYPRDESK_APPS[@]}"; do
+        { hyprdesk_app_there "$HOME/.local/bin" "$l" || hyprdesk_app_there /usr/bin "$l"; } && PLAN_APPS+=" $l"
+    done
     PLAN_HAS_HYPRBARS=0
     for f in /var/cache/hyprpm/"${USER:-$(id -un)}"/hyprland-plugins/hyprbars.so /usr/lib/hyprland/plugins/hyprbars.so; do
         [[ -f "$f" ]] && { PLAN_HAS_HYPRBARS=1; break; }
@@ -149,6 +135,15 @@ plan_probe() {
     { grep -qE '^[[:space:]]*hl\.exec_cmd\(.*hyprpaper' "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua" 2>/dev/null \
         || systemctl --user is-enabled hyprpaper.service >/dev/null 2>&1; } && PLAN_HAS_HYPRPAPER=1
     PLAN_FP_READER="$(hyprdesk_fingerprint_reader 2>/dev/null || true)"
+    PLAN_POLKIT_OTHER=""
+    for l in polkit-kde-authentication-agent-1 polkit-gnome-authentication-agent-1 hyprpolkitagent lxpolkit polkit-mate-authentication-agent-1; do
+        # Nom de processus tronqué à 15 caractères par le noyau.
+        if pgrep -u "$(id -u)" -x "${l:0:15}" >/dev/null 2>&1 \
+            || systemctl --user is-enabled "$l.service" >/dev/null 2>&1; then
+            PLAN_POLKIT_OTHER="$l"
+            break
+        fi
+    done
     PLAN_PROBED=1
 }
 
@@ -205,7 +200,7 @@ plan_choices() {
     if [[ "$PLAN_GREETER" == unavailable ]]; then
         state=unavailable detail="$PLAN_GREETER_WHY"
     elif [[ "$PLAN_GREETER" == installable ]]; then
-        detail+="$(hyprdesk_t " (installe greetd et cage)" " (installs greetd and cage)")"
+        detail+="$(hyprdesk_t " (installe greetd)" " (installs greetd)")"
     elif [[ "$PLAN_GREETER" == ours ]]; then
         detail+="$(hyprdesk_t " (déjà en place)" " (already set)")"
     fi
@@ -231,6 +226,18 @@ plan_choices() {
     done < <(plan_keyboards "${KEYBOARD:-$PLAN_KB_CURRENT}")
     plan_line choice syskb bool offered "$(plan_b "$SYSTEM_KEYBOARD")" "--system-keyboard|" \
         "$(hyprdesk_t "Même clavier pour le système (TTY, autre écran de connexion)" "Same keyboard system-wide (TTY, other login screens)")" ""
+    # Applications autonomes (packaging/applications.tsv, MLG-700) : cochées,
+    # chacune son choix et son paquet. Déjà là, elles sont gardées et mises à
+    # jour, sauf --no-<nom>.
+    local a
+    for a in "${HYPRDESK_APPS[@]}"; do
+        v=0
+        plan_app_wanted "$a" && v=1
+        if [[ " $PLAN_APPS " == *" $a "* && "$v" == 1 ]]; then state=kept detail="$(hyprdesk_t "déjà là" "already there")"
+        elif [[ "${FROM_SOURCE:-0}" == 1 ]]; then state=offered detail="$(hyprdesk_t "compilé avec hyprdesk" "built with hyprdesk")"
+        else state=offered detail="$(hyprdesk_t "paquet $a" "$a package")"; fi
+        plan_line choice "$a" bool "$state" "$v" "--$a|--no-$a" "$(hyprdesk_app_label "$a")" "$detail"
+    done
     # Composants facultatifs.
     if [[ "$PLAN_HAS_LYRA" == 1 ]]; then state=kept v=1 detail="$(hyprdesk_t "déjà installée" "already installed")"
     else state=offered v="$(plan_b "$LYRA")" detail="$(hyprdesk_t "compilée depuis GitHub, 3 à 8 min" "built from GitHub, 3 to 8 min")"; fi
@@ -270,8 +277,13 @@ plan_choices() {
     plan_line choice widget_deps bool "$state" "$v" "--widget-deps|--no-widget-deps" \
         "$(hyprdesk_t "Programmes des widgets (réseau, Bluetooth, énergie)" "Widget programs (network, Bluetooth, power)")" "$detail"
     # Réglages de l'installation.
+    # Avant le premier paquet, la liste des dépôts est mise à jour (MLG-704) ;
+    # sur Arch, c'est le système entier.
+    local refresh=""
+    [[ "$(hyprdesk_pm)" == pacman ]] \
+        && refresh="$(hyprdesk_t "avant le premier paquet installé, le système est mis à jour (pacman -Syu : Arch n'accepte pas de mise à jour partielle)" "before the first package is installed, the system is updated (pacman -Syu: Arch does not support partial upgrades)")"
     plan_line choice deps bool offered "$([[ "${HYPRDESK_NO_DEPS:-0}" == 1 ]] && echo 0 || echo 1)" "|--no-deps" \
-        "$(hyprdesk_t "Installer les prérequis manquants (paquets, Rust récente)" "Install missing prerequisites (packages, recent Rust)")" ""
+        "$(hyprdesk_t "Installer les prérequis manquants (paquets, Rust récente)" "Install missing prerequisites (packages, recent Rust)")" "$refresh"
     # Celles qui manquent, d'après packaging/dependances.tsv (MLG-442).
     local absentes
     absentes="$(hyprdesk_optdeps_missing "$(hyprdesk_pm)" | cut -f1 | paste -sd, - | sed 's/,/, /g')"
@@ -280,6 +292,7 @@ plan_choices() {
     else
         detail="$(hyprdesk_t "toutes présentes" "all present")"
     fi
+    [[ -n "$refresh" && -n "$absentes" ]] && detail+=" — $refresh"
     plan_line choice optional_deps enum offered "${OPT_DEPS:-ask}" --optional-deps \
         "$(hyprdesk_t "Dépendances facultatives absentes (veille, captures, Bluetooth…)" "Missing optional dependencies (idle, screenshots, Bluetooth…)")" "$detail"
     plan_line option optional_deps ask offered "$(hyprdesk_t "Proposées à leur étape" "Offered at their step")" ""
@@ -289,6 +302,10 @@ plan_choices() {
         "$(hyprdesk_t "Démarrer hyprdesk à la connexion" "Start hyprdesk at login")" ""
     plan_line choice lockkey bool offered "$(plan_b "$LOCK_KEY")" "|--no-lock-key" \
         "$(hyprdesk_t "SUPER + L verrouille avec hyprdesk" "SUPER + L locks with hyprdesk")" ""
+    # Proposé seulement quand un autre agent est là ; sinon, rien à rendre.
+    [[ -n "$PLAN_POLKIT_OTHER" ]] && plan_line choice polkit bool offered "$(plan_b "$POLKIT_TAKE")" "|--keep-polkit-agent" \
+        "$(hyprdesk_t "Agent polkit de hyprdesk, à la place de $PLAN_POLKIT_OTHER" "hyprdesk polkit agent, instead of $PLAN_POLKIT_OTHER")" \
+        "$(hyprdesk_t "un seul agent par session ; l'autre n'est plus lancé, la désinstallation le remet" "one agent per session; the other is no longer started, uninstalling puts it back")"
     v="$(plan_b "$REMOVE_HYPRPAPER")"
     [[ "$REMOVE_HYPRPAPER_SET" == 0 ]] && v="$PLAN_HAS_HYPRPAPER"
     plan_line choice hyprpaper bool offered "$v" "--remove-hyprpaper|" \
@@ -331,6 +348,17 @@ plan_options() {
         '$1 == "option" && $2 == id { print $3 "\037" $4 "\037" $5 "\037" $6 }'
 }
 
+# plan_app_wanted <nom> : vrai si l'application est voulue. APP_WANT (tableau
+# associatif, options --<nom> | --no-<nom> d'install.sh) ; sans choix : oui.
+declare -gA APP_WANT 2>/dev/null || true
+plan_app_wanted() { [[ "${APP_WANT[$1]:-1}" == 1 ]]; }
+# plan_apps : celles qui le sont, un nom par ligne.
+plan_apps() {
+    local a
+    for a in "${HYPRDESK_APPS[@]}"; do plan_app_wanted "$a" && echo "$a"; done
+    return 0
+}
+
 # -- Étapes ------------------------------------------------------------------------
 # id|icône|titre fr|titre en, dans l'ordre d'install.sh.
 PLAN_STEPS="preflight|🔎|Contrôles préalables|Preflight checks
@@ -339,6 +367,7 @@ build|🦀|Compilation|Build
 release|🏷|Release|Release
 font|🔤|Police Mindlog|Mindlog font
 binary|📥|Binaire|Binary
+apps|🧰|Applications|Applications
 helper|🛡|Helper root des gestes d'administration|Root helper for administrator actions
 session|🖥|Session|Session
 config|🛠|Configuration|Configuration
@@ -350,6 +379,7 @@ keyboard|⌨|Clavier|Keyboard
 optional|🩺|Dépendances facultatives|Optional dependencies
 service|🔁|Supervision de hyprdesk|hyprdesk supervision
 portal|🧩|Backend de portail|Portal backend
+polkit|🛡|Agent polkit|Polkit agent
 autostart|🚀|Démarrage à la connexion|Start at login
 lockkey|🔐|Raccourci de verrouillage (SUPER + L)|Lock shortcut (SUPER + L)
 hyprpaper|🖼|hyprpaper retiré de l'autostart|hyprpaper removed from autostart
@@ -363,6 +393,7 @@ plan_step_on() {
         release) [[ "${FROM_SOURCE:-0}" != 1 ]] ;;
         # Paquet : le helper et sa politique sont dans le paquet (MLG-507).
         helper) [[ "${FROM_SOURCE:-0}" == 1 ]] ;;
+        apps) [[ -n "$(plan_apps)" ]] ;;
         session) [[ "$MODE" == full ]] ;;
         lyra) [[ "$LYRA" == 1 ]] ;;
         mymfa) [[ "$MYMFA" == 1 ]] ;;
@@ -372,6 +403,7 @@ plan_step_on() {
         autostart) [[ "$AUTOSTART" == 1 ]] ;;
         lockkey) [[ "$LOCK_KEY" == 1 ]] ;;
         hyprpaper) [[ "$REMOVE_HYPRPAPER" == 1 ]] ;;
+        polkit) [[ "${POLKIT_TAKE:-1}" == 1 ]] ;;
         fingerprint) [[ "$FINGERPRINT" == 1 ]] ;;
         *) return 0 ;;
     esac

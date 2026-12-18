@@ -197,6 +197,99 @@ fn anchor_aligns(anchor: u8) -> (Alignment, Alignment, Alignment) {
     (h(anchor), v(anchor), aux)
 }
 
+/// Marge, hauteur et largeur (à l'échelle 1) de ce que l'écran doit loger.
+const MARGIN: f32 = 48.0;
+const MARGIN_SMALL: f32 = 12.0;
+const CARD_WIDTH: f32 = 380.0;
+/// Rangée d'alimentation.
+const POWER_WIDTH: f32 = 310.0;
+const POWER_HEIGHT: f32 = 44.0;
+const LOGO_WIDTH: f32 = 300.0;
+/// Le formulaire dans son état le plus haut : identifiant, environnement,
+/// message sur deux lignes, question, réponse, erreur sur deux lignes.
+const FORM_HEIGHT: f32 = 300.0;
+/// Horloge et date, sous une horloge de 110.
+const CLOCK_HEIGHT: f32 = 212.0;
+const CLOCK_SIZE: f32 = 110.0;
+
+/// Mise en page pour une taille d'écran (en points) et une échelle du texte :
+/// l'identifiant, le mot de passe et les messages restent toujours visibles,
+/// dès 640×480 ; l'horloge, le logo et les marges cèdent la place (MLG-702).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Fit {
+    margin: f32,
+    pad: f32,
+    /// Échelle du texte retenue : celle de la session, réduite si le
+    /// formulaire ne tient pas.
+    scale: f32,
+    card: f32,
+    /// Corps de l'horloge ; 0 : ni horloge ni date.
+    clock: f32,
+    /// Largeur du logo ; 0 : absent.
+    logo: f32,
+    /// Alimentation sous le formulaire, faute de place à côté.
+    stacked: bool,
+}
+
+impl Fit {
+    fn new(w: f32, h: f32, scale: f32, anchor: u8) -> Self {
+        let full = |k: f32| (CLOCK_HEIGHT + FORM_HEIGHT + 56.0) * k;
+        let mut k = scale.clamp(0.75, 2.0);
+        let roomy = w >= (CARD_WIDTH + 56.0) * k + 2.0 * MARGIN && h >= full(k) + 2.0 * MARGIN;
+        let (margin, pad) = if roomy {
+            (MARGIN, 28.0)
+        } else {
+            (MARGIN_SMALL, 16.0)
+        };
+        // Place libre à côté du formulaire, pour l'alimentation et le logo.
+        let beside = |k: f32, card: f32| {
+            let outer = card + 2.0 * pad * k;
+            if anchor % 3 == 1 {
+                (w - outer) / 2.0 - margin
+            } else {
+                w - outer - 2.0 * margin
+            }
+        };
+        let stacks = |k: f32| beside(k, CARD_WIDTH * k) < POWER_WIDTH * k + 16.0;
+        let room = |k: f32| {
+            let under = if stacks(k) {
+                POWER_HEIGHT * k + 8.0
+            } else {
+                0.0
+            };
+            h - 2.0 * margin - under - 2.0 * pad * k
+        };
+        while k > 0.75 && (room(k) < FORM_HEIGHT * k || w < (POWER_WIDTH * k).max(300.0 * k)) {
+            k = (k - 0.05).max(0.75);
+        }
+        let card = (CARD_WIDTH * k)
+            .min(w - 2.0 * margin - 2.0 * pad * k)
+            .max(0.0);
+        let side = beside(k, card);
+        // Ce qui reste à l'horloge, la date gardant sa taille.
+        let left = room(k) / k - FORM_HEIGHT;
+        let clock = if left >= CLOCK_HEIGHT {
+            CLOCK_SIZE
+        } else {
+            let c = CLOCK_SIZE - (CLOCK_HEIGHT - left) / 1.3;
+            if c >= 32.0 { c } else { 0.0 }
+        };
+        Fit {
+            margin,
+            pad: pad * k,
+            scale: if k < scale { k } else { scale },
+            card,
+            clock,
+            logo: if side >= LOGO_WIDTH + 16.0 {
+                LOGO_WIDTH
+            } else {
+                0.0
+            },
+            stacked: stacks(k),
+        }
+    }
+}
+
 /// La vidéo de fond livrée : la copie posée dans un dossier inscriptible
 /// (état du greeter, session), ou celle du paquet en lecture directe.
 fn default_video_path() -> Option<std::path::PathBuf> {
@@ -820,10 +913,15 @@ impl Greeter {
                         let _ = std::fs::write(last_path(), body);
                     }
                     let (cmd, env) = match &s {
-                        Some(s) => (
-                            greeter::session_cmd(&greeter::login_shell(self.user.trim()), &s.exec),
-                            greeter::session_env(s),
-                        ),
+                        Some(s) => {
+                            let exec = if hyprdesk_hote::hote_de_la_machine().ouvre_un_bus() {
+                                s.exec.clone()
+                            } else {
+                                greeter::avec_bus(&s.exec)
+                            };
+                            let shell = greeter::login_shell(self.user.trim());
+                            (greeter::session_cmd(&shell, &exec), greeter::session_env(s))
+                        }
                         None => (
                             vec![greeter::login_shell(self.user.trim()), "-l".into()],
                             Vec::new(),
@@ -895,11 +993,22 @@ impl Greeter {
     }
 
     pub fn view(&self) -> Element<'_, GMsg> {
+        iced::widget::responsive(move |size| {
+            self.view_fit(Fit::new(size.width, size.height, self.scale, self.anchor))
+        })
+        .into()
+    }
+
+    /// Les mêmes widgets aux mêmes places quelle que soit `fit` : le champ garde son focus quand l'écran change
+    /// de taille, à l'ouverture de la fenêtre surtout.
+    fn view_fit(&self, fit: Fit) -> Element<'_, GMsg> {
         let th = &self.theme;
-        // Corps du texte à l'échelle de la session (HIG ACC-06) ; `k` la porte
-        // sur ce qui enveloppe le texte : formulaire, champs, boutons.
-        let px = |v: f32| crate::lock::ts(v, self.scale);
-        let k = self.scale.clamp(0.75, 2.0);
+        // Corps du texte à l'échelle de la session (HIG ACC-06), dans la limite
+        // de l'écran ; `k` la porte sur ce qui enveloppe le texte :
+        // formulaire, champs, boutons.
+        let scale = fit.scale;
+        let px = move |v: f32| crate::lock::ts(v, scale);
+        let k = scale.clamp(0.75, 2.0);
         let fg = rgba(th.fg, 1.0);
         let dim = rgba(th.fg, 0.65);
         let accent = rgba(th.accent, 1.0);
@@ -913,23 +1022,33 @@ impl Greeter {
             value: fg,
             selection: Color { a: 0.35, ..accent },
         };
-        let mut col = column![
-            text(now.format("%H:%M").to_string())
-                .font(self.title_font)
-                .size(px(110.0))
-                .color(fg),
-            text(
-                now.format_localized("%A %-d %B", crate::lock::locale())
-                    .to_string()
-            )
-            .font(self.font)
-            .size(px(22.0))
-            .color(dim),
-            Space::new().height(28.0 * k),
-        ]
-        .align_x(Alignment::Center)
-        .spacing(6)
-        .width(Length::Fixed(380.0 * k));
+        // Jamais tout à fait vide : iced retire d'une colonne un enfant sans
+        // taille, et le champ, décalé d'un rang, perdrait son focus.
+        let head: Element<'_, GMsg> = if fit.clock > 0.0 {
+            column![
+                text(now.format("%H:%M").to_string())
+                    .font(self.title_font)
+                    .size(px(fit.clock))
+                    .color(fg),
+                text(
+                    now.format_localized("%A %-d %B", crate::lock::locale())
+                        .to_string(),
+                )
+                .font(self.font)
+                .size(px(22.0))
+                .color(dim),
+                Space::new().height(28.0 * k),
+            ]
+            .align_x(Alignment::Center)
+            .spacing(6)
+            .into()
+        } else {
+            Space::new().width(1).height(1).into()
+        };
+        let mut col = column![head]
+            .align_x(Alignment::Center)
+            .spacing(6)
+            .width(Length::Fixed(fit.card));
         let choices: Vec<SessionChoice> = self
             .sessions
             .iter()
@@ -948,7 +1067,7 @@ impl Greeter {
             user = user.on_input(GMsg::User).on_submit(GMsg::Begin);
         }
         col = col.push(user);
-        col = col.push(self.session_picker(choices, current, accent, fg, dim));
+        col = col.push(self.session_picker(choices, current, &fit, accent, fg, dim));
         for m in &self.messages {
             col = col.push(
                 text(m.clone())
@@ -1064,8 +1183,10 @@ impl Greeter {
                 0.0
             },
         );
-        let card = container(col)
-            .padding(28.0 * k)
+        // Filet : ce qui dépasserait encore (long message de PAM, écran minuscule)
+        // défile, calé en bas, là où se trouvent la question et la réponse.
+        let card = container(iced::widget::scrollable(col).anchor_bottom())
+            .padding(fit.pad)
             .style(move |_| container::Style {
                 background: Some(veil.into()),
                 border: Border::default().rounded(28),
@@ -1091,14 +1212,29 @@ impl Greeter {
         let overlay = container(card)
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding(48)
-            .align_x(h_card)
+            .padding(iced::Padding {
+                bottom: if fit.stacked {
+                    fit.margin + POWER_HEIGHT * k + 8.0
+                } else {
+                    fit.margin
+                },
+                ..iced::Padding::new(fit.margin)
+            })
+            .align_x(if fit.stacked {
+                Alignment::Center
+            } else {
+                h_card
+            })
             .align_y(v_card);
         let power_overlay = container(power_row)
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding(48)
-            .align_x(h_aux)
+            .padding(fit.margin)
+            .align_x(if fit.stacked {
+                Alignment::Center
+            } else {
+                h_aux
+            })
             .align_y(Alignment::End);
         let back: Element<'_, GMsg> = match (&self.video_frame, &self.wallpaper) {
             (Some(t), _) if self.video.is_some() => t.view(1.0),
@@ -1109,11 +1245,16 @@ impl Greeter {
                 .into(),
             _ => Space::new().width(Length::Fill).height(Length::Fill).into(),
         };
-        // Logo en haut, à la largeur de la zone de connexion.
-        let logo = container(image(self.logo.clone()).width(300))
+        // Logo en haut, à la largeur de la zone de connexion, s'il y tient.
+        let logo: Element<'_, GMsg> = if fit.logo > 0.0 {
+            image(self.logo.clone()).width(fit.logo).into()
+        } else {
+            Space::new().into()
+        };
+        let logo = container(logo)
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding(48)
+            .padding(fit.margin)
             .align_x(h_aux)
             .align_y(Alignment::Start);
         container(stack![back, logo, power_overlay, overlay])
@@ -1129,25 +1270,40 @@ impl Greeter {
             .into()
     }
 
-    /// Choix de l'environnement : un bouton par session (jusqu'à cinq),
-    /// sinon une liste déroulante.
+    /// Choix de l'environnement : un bouton par session (jusqu'à cinq, deux
+    /// sur un petit écran), sinon une liste déroulante.
     fn session_picker(
         &self,
         choices: Vec<SessionChoice>,
         current: Option<SessionChoice>,
+        fit: &Fit,
         accent: Color,
         fg: Color,
         dim: Color,
     ) -> Element<'_, GMsg> {
         // Corps du texte à l'échelle de la session (HIG ACC-06).
-        let px = |v: f32| crate::lock::ts(v, self.scale);
-        let k = self.scale.clamp(0.75, 2.0);
-        if choices.len() > 5 {
+        let scale = fit.scale;
+        let px = move |v: f32| crate::lock::ts(v, scale);
+        let k = scale.clamp(0.75, 2.0);
+        let field_bg = rgba(self.theme.bg, 0.6);
+        // Horloge réduite ou absente : la place manque pour des boutons sur
+        // plusieurs lignes.
+        if choices.len() > if fit.clock < CLOCK_SIZE { 2 } else { 5 } {
             return pick_list(choices, current, GMsg::Session)
                 .font(self.font)
                 .text_size(px(16.0))
                 .width(Length::Fill)
                 .padding(10.0 * k)
+                .style(move |_, _| pick_list::Style {
+                    text_color: fg,
+                    placeholder_color: dim,
+                    handle_color: fg,
+                    background: field_bg.into(),
+                    border: Border::default()
+                        .rounded(12)
+                        .width(1)
+                        .color(Color { a: 0.35, ..accent }),
+                })
                 .into();
         }
         let mut chips = row![].spacing(8);
@@ -1401,6 +1557,80 @@ mod tests {
     }
 
     /// Placement de mpv : coin global de l'écran, taille logique.
+    /// Dès 640×480, quels que soient l'ancrage et l'échelle du texte, le
+    /// formulaire entier tient au-dessus de l'alimentation ou à côté d'elle.
+    #[test]
+    fn formulaire_toujours_visible() {
+        for (w, h) in [
+            (640.0, 480.0),
+            (800.0, 480.0),
+            (800.0, 600.0),
+            (1024.0, 600.0),
+            (1024.0, 768.0),
+            (1280.0, 720.0),
+            (480.0, 640.0),
+            (1920.0, 1080.0),
+            (1080.0, 1920.0),
+        ] {
+            for scale in [0.75, 1.0, 1.25, 1.5, 2.0] {
+                for anchor in 0..9 {
+                    let f = Fit::new(w, h, scale, anchor);
+                    let quoi = format!("{w}×{h}, échelle {scale}, ancrage {anchor} : {f:?}");
+                    let k = f.scale;
+                    let clock = if f.clock > 0.0 {
+                        (CLOCK_HEIGHT - (CLOCK_SIZE - f.clock) * 1.3) * k
+                    } else {
+                        0.0
+                    };
+                    let power = if f.stacked {
+                        POWER_HEIGHT * k + 8.0
+                    } else {
+                        0.0
+                    };
+                    let used = 2.0 * f.margin + 2.0 * f.pad + FORM_HEIGHT * k + clock + power;
+                    assert!(used <= h + 1.0, "{quoi} : {used} de haut");
+                    let outer = f.card + 2.0 * f.pad;
+                    assert!(
+                        outer + 2.0 * f.margin <= w + 1.0,
+                        "{quoi} : {outer} de large"
+                    );
+                    assert!(k >= 0.75 && k <= scale, "{quoi}");
+                    if !f.stacked {
+                        // Le formulaire et l'alimentation ne se recouvrent pas.
+                        let side = if anchor % 3 == 1 {
+                            (w - outer) / 2.0
+                        } else {
+                            w - outer - f.margin
+                        };
+                        assert!(side >= f.margin + POWER_WIDTH * k, "{quoi}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Un écran courant garde la mise en page d'origine.
+    #[test]
+    fn mise_en_page_d_origine() {
+        for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
+            assert_eq!(
+                Fit::new(w, h, 1.0, 8),
+                Fit {
+                    margin: 48.0,
+                    pad: 28.0,
+                    scale: 1.0,
+                    card: 380.0,
+                    clock: 110.0,
+                    logo: 300.0,
+                    stacked: false,
+                }
+            );
+        }
+        // 640×480 : sans horloge ni logo, alimentation dessous, texte entier.
+        let f = Fit::new(640.0, 480.0, 1.0, 8);
+        assert!(f.stacked && f.clock == 0.0 && f.logo == 0.0 && f.scale == 1.0);
+    }
+
     #[test]
     fn rectangle_logique() {
         assert_eq!(

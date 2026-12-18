@@ -74,11 +74,12 @@ commandes), trois binaires dédiés s'occupent de l'authentification :
 démon, ni Lua, ni index de fichiers), et `hyprdesk lock`, `hyprdesk greeter`
 et `hyprdesk polkit-ui` leur passent la main. Un quatrième,
 `hyprdesk-theme-engine`, tient le thème : Réglages → Thème et
-`hyprdesk config set theme.*` passent par le même moteur. Deux autres les
-accompagnent : `hyprdesk-portal`, le backend des portails freedesktop
+`hyprdesk config set theme.*` passent par le même moteur. Un autre les
+accompagne : `hyprdesk-portal`, le backend des portails freedesktop
 (dialogue de fichiers, captures, sélecteur du partage d'écran, raccourcis
-globaux, impression…), et `hyprdesk-scout`, le gestionnaire de fichiers
-HyprFiles, avec son lien `hyprfiles`. `install.sh`, `update.sh` et
+globaux, impression…). Les applications (HyprFiles, HyprTerm, HyprPerf,
+HyprStore, HyprNote, HyprCalc) ont chacune leur paquet, à côté de celui du
+bureau. `install.sh`, `update.sh` et
 `uninstall.sh` les posent, les mettent à jour et les retirent tous de la
 même façon, par le paquet comme en compilation ; le bilan de l'installation
 vérifie que chacun est en place.
@@ -193,6 +194,8 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 | `--greeter` / `--no-greeter` | `--greeter` vaut `--mode full` ; `--no-greeter` laisse l'écran de connexion tel quel cette fois, quel que soit le mode |
 | `--optional-deps ask\|all\|none` | comment traiter les dépendances facultatives |
 | `--widget-deps` / `--no-widget-deps` | installe les programmes des widgets Réseau, Bluetooth et énergie (NetworkManager, bluez, power-profiles-daemon, brightnessctl) et démarre leurs services, ou les laisse de côté. Coché dans l'assistant. NetworkManager n'est pas proposé quand un autre programme tient le réseau (dhcpcd, systemd-networkd, iwd…), ni power-profiles-daemon à côté de TLP, tuned ou auto-cpufreq |
+| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc` / `--no-…` | installe cette application, ou la laisse de côté. Chacune a sa case dans l'assistant, cochée par défaut, et se met à jour avec hyprdesk. HyprNote devient l'éditeur par défaut des fichiers texte (texte, Markdown, YAML, JSON, XML, TOML, CSV, journaux) qui n'en ont pas encore ; un éditeur que vous avez choisi le reste |
+| `--no-apps` | écarte les six : le bureau seul |
 | `--lyra` / `--no-lyra` | installe l'assistante LYRA, ou non (non, sauf demandée ; gardée si déjà là) |
 | `--mymfa` / `--no-mymfa` | installe le trousseau myMFA, l'intégration Secret Service et le module PAM, ou non (non, sauf demandé ; gardé si déjà là) |
 | `--no-hyprbars` | passe le plugin de barres de titre Hyprbars |
@@ -202,6 +205,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 | `--no-autostart` | passe l'entrée de démarrage de Hyprland |
 | `--no-lock-key` | passe le raccourci de verrouillage `SUPER + L` |
 | `--remove-hyprpaper` | retire hyprpaper du démarrage automatique |
+| `--keep-polkit-agent` | garde l'agent polkit déjà lancé (polkit-kde, hyprpolkitagent…) au lieu de celui de hyprdesk |
 | `--verbose` | sortie complète des commandes au terminal |
 
 ### Intégrations
@@ -298,7 +302,7 @@ et LYRA peut le ranger avec vous.
   démarrage automatique) ; l'entrée posée se voit et se règle dans
   Réglages → Démarrage automatique.
 - **Écran de connexion** (`GDM`, `SDDM`, `LightDM`) : un greeter sous greetd
-  et cage prend la place au prochain démarrage ; `sudo hyprdesk greeter
+  prend la place au prochain démarrage, avec systemd ou OpenRC ; `sudo hyprdesk greeter
   setup restore` revient à l'écran d'avant. Fond image ou **vidéo en boucle**
   (rendue par mpv en GPU quand il est là, décodée par hyprdesk sinon), vidéo
   livrée par défaut, et formulaire placable en neuf points de l'écran.
@@ -650,16 +654,17 @@ Le raccourci se règle dans **Réglages → Raccourcis** (`keys.perfmon`, `none`
 le coupe). Le rouvrir lève la fenêtre déjà ouverte.
 
 Chaque application lancée par hyprdesk (Lanceur, Dock, bureau, Panorama)
-tourne dans sa propre scope systemd, que HyprPerf plafonne, gèle ou arrête
+tourne dans son propre groupe (cgroup), que HyprPerf plafonne, gèle ou arrête
 d'un bloc. L'onglet **Règles** de HyprPerf envoie un programme dans un
 groupe (`firefox → navigateurs.slice`) et dit ce que le démon fait seul :
 plus de processeur pour la fenêtre active, une alerte quand une application
 d'arrière-plan tient plusieurs cœurs pendant des minutes, une garde mémoire
 pour le bureau, les groupes Arrière-plan freinés en économie d'énergie, et
 24 h d'historique montrées dans Performances. Depuis un terminal :
-`hyprperf run <groupe> -- <commande>`. Groupes et règles demandent
-systemd : sous OpenRC leurs onglets sont grisés, Performances et Processus
-marchent en entier.
+`hyprperf run <groupe> -- <commande>`. Groupes et règles marchent avec ou
+sans systemd, et sans droits d'administration. Sous OpenRC, hyprdesk les
+active à l'ouverture de la session ; s'ils sont inactifs, l'onglet
+**Groupes** dit pourquoi et propose **Activer les groupes**.
 
 **Ajouter ses propres raccourcis.** En tête de **Réglages → Raccourcis**, le
 bouton **Ajouter un raccourci** (la recherche des Réglages le trouve aussi)

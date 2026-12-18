@@ -2,6 +2,8 @@
 # Boucle de vérification reproductible, sans démarrer le démon de la session.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Aucun essai ne s'adresse au Hyprland de la session.
+unset HYPRLAND_INSTANCE_SIGNATURE
 cargo fmt --all -- --check
 # Scripts d'installation (MLG-442) : syntaxe, puis shellcheck comme la CI.
 # La table des dépendances et la liste des binaires sont comparées aux
@@ -16,6 +18,7 @@ if command -v shellcheck >/dev/null; then
     shellcheck scripts/*.sh packaging/*.sh packaging/*/*.sh
 fi
 bash scripts/verifier-demarrage.sh
+bash scripts/verifier-connexion.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --workspace
@@ -32,6 +35,8 @@ if command -v dbus-run-session >/dev/null && [[ "${HYPRDESK_SKIP_DBUS:-0}" != "1
         XDG_DATA_HOME="$essai_bus" dbus-run-session -- cargo test --locked bus::tests::relance_sur_le_bus -- --ignored --test-threads=1
     fi
     # Le bus « système » de cet essai est le bus privé : jamais le vrai logind.
+    # L'adresse n'est connue que dans le bus privé : guillemets simples voulus.
+    # shellcheck disable=SC2016
     dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec cargo test --locked logind::tests::logind_factice_sur_le_bus -- --ignored --test-threads=1'
     dbus-run-session -- cargo test --locked tray::tests::native_watcher_lifecycle -- --ignored --test-threads=1
     dbus-run-session -- cargo test --locked notifications::tests::serveur_sur_le_bus -- --ignored --test-threads=1

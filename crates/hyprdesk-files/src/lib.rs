@@ -14,6 +14,8 @@
 //! - [`icons`] : icône d'un fichier d'après son type MIME (MLG-515) ;
 //! - [`bridge`] : glisser de HyprFiles au bureau et retour (MLG-515) ;
 //! - [`recent`] : fichiers récents partagés (GTK, Qt/KDE) ;
+//! - [`search`] : langage de recherche de HyprFiles, repris par HyprNote
+//!   (MLG-724) ;
 //! - [`chooser`] : HyprFiles en dialogue Ouvrir / Enregistrer du portail
 //!   (MLG-597).
 
@@ -22,6 +24,7 @@ pub mod chooser;
 pub mod clipboard;
 pub mod icons;
 pub mod recent;
+pub mod search;
 pub mod selection;
 pub mod transfer;
 pub mod uri;

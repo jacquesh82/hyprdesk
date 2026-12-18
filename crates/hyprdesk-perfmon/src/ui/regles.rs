@@ -243,7 +243,7 @@ pub fn vue(app: &App) -> Element<'_, Message> {
                     app,
                     c.scopes,
                     "Une scope par application",
-                    "Le Lanceur, le Dock, le bureau, le Panorama et « hyprdesk launch » lancent chaque application dans sa scope systemd : elle se plafonne, se gèle ou s'arrête d'un bloc dans Groupes.",
+                    "Le Lanceur, le Dock, le bureau, le Panorama et « hyprdesk launch » lancent chaque application dans sa propre scope : elle se plafonne, se gèle ou s'arrête d'un bloc dans Groupes.",
                     |c, b| c.scopes = b,
                 ),
                 rule::horizontal(1),

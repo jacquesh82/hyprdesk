@@ -1029,3 +1029,116 @@ fn enter_renames_like_the_finder_but_never_in_a_file_dialog() {
             .is_some_and(|b| matches!(b.dialog, Some(Dialog::Text { .. })))
     );
 }
+
+// ── Zoom ─────────────────────────────────────────────────────────────────
+
+impl Bench {
+    /// Dossier de `count` fichiers dans une vue de 800 × 600, défilée.
+    fn long(mode: Mode, count: usize, offset: f32) -> Self {
+        let mut bench = Self::new();
+        for n in 0..count {
+            std::fs::write(bench.folder.join(format!("f{n:04}.txt")), "").unwrap();
+        }
+        let folder = bench.folder.clone();
+        let tab = bench.app.browsers.get_mut(&bench.id).unwrap().tab_mut();
+        tab.mode = mode;
+        fill(tab, &folder);
+        tab.slot_mut().scroll = crate::browser::Viewport {
+            offset,
+            width: 800.,
+            height: 600.,
+        };
+        bench
+    }
+
+    /// Ordonnée d'un élément à l'écran, d'après les tailles en vigueur.
+    fn top(&self, index: usize) -> f32 {
+        use crate::browser::{grid_columns, grid_pitch, list_pitch};
+        let tab = self.browser().tab();
+        let view = &tab.slot().scroll;
+        let text = self.app.design.typography.body_size;
+        let settings = &self.app.settings;
+        let (columns, pitch) = if tab.mode == Mode::Icons {
+            (
+                grid_columns(view.width, settings.icon_size),
+                grid_pitch(settings.icon_size, text),
+            )
+        } else {
+            (1, list_pitch(settings.row_size, text))
+        };
+        (index / columns) as f32 * pitch - view.offset
+    }
+}
+
+#[test]
+fn zoom_keys_resize_the_active_view_only() {
+    let mut bench = Bench::long(Mode::Icons, 40, 0.);
+    bench.key("+", Modifiers::CTRL);
+    assert_eq!(bench.app.settings.icon_size, 64.);
+    assert_eq!(bench.app.settings.row_size, 21.);
+    bench.key("-", Modifiers::CTRL);
+    bench.key("-", Modifiers::CTRL);
+    assert_eq!(bench.app.settings.icon_size, 48.);
+    bench.key("0", Modifiers::CTRL);
+    assert_eq!(bench.app.settings.icon_size, 56.);
+    bench.act(Action::Tab(TabAction::Mode(Mode::List)));
+    bench.key("=", Modifiers::CTRL);
+    assert_eq!(bench.app.settings.icon_size, 56.);
+    assert_eq!(bench.app.settings.row_size, 26.);
+}
+
+#[test]
+fn zoom_keeps_the_chosen_entry_in_place() {
+    use crate::zoom::Zoom;
+    for mode in [Mode::Icons, Mode::List] {
+        let mut bench = Bench::long(mode, 900, 4000.);
+        // Un élément à l'écran, vers le milieu.
+        let index = (0..900).find(|index| bench.top(*index) > 200.).unwrap();
+        let before = bench.top(index);
+        let tab = bench.app.browsers.get_mut(&bench.id).unwrap().tab_mut();
+        tab.slot_mut().select(index, false, false);
+        for _ in 0..4 {
+            bench.act(Action::Tab(TabAction::Zoom(None, Zoom::Step(1))));
+            assert!((bench.top(index) - before).abs() < 1., "{mode:?}");
+        }
+        bench.act(Action::Tab(TabAction::Zoom(None, Zoom::Reset)));
+        assert!((bench.top(index) - before).abs() < 1., "{mode:?}");
+    }
+}
+
+#[test]
+fn zoom_never_scrolls_past_the_content() {
+    use crate::zoom::Zoom;
+    let mut bench = Bench::long(Mode::List, 60, 1400.);
+    bench.act(Action::Tab(TabAction::Zoom(None, Zoom::Set(64.))));
+    bench.act(Action::Tab(TabAction::Zoom(None, Zoom::Set(16.))));
+    let len = bench.browser().tab().slot().entries.len();
+    let offset = bench.browser().tab().slot().scroll.offset;
+    assert!(offset >= 0. && bench.top(len) >= 590., "{offset}");
+    // Un dossier qui tient à l'écran ne défile pas.
+    let mut short = Bench::long(Mode::List, 0, 0.);
+    short.act(Action::Tab(TabAction::Zoom(None, Zoom::Step(1))));
+    assert_eq!(short.browser().tab().slot().scroll.offset, 0.);
+}
+
+#[test]
+fn zoom_of_the_gallery_needs_a_picture() {
+    let mut bench = Bench::long(Mode::Gallery, 3, 0.);
+    bench.key("+", Modifiers::CTRL);
+    assert_eq!(bench.browser().tab().magnifier.zoom, 1.);
+    let path = bench.folder.join("a.txt");
+    let tab = bench.app.browsers.get_mut(&bench.id).unwrap().tab_mut();
+    tab.preview = Some((
+        path,
+        Ok(crate::preview::Preview::Image {
+            handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]),
+            dimensions: (1, 1),
+        }),
+    ));
+    bench.key("+", Modifiers::CTRL);
+    assert_eq!(bench.browser().tab().magnifier.zoom, 1.25);
+    // Ni la grille ni la liste n'ont bougé ; un autre fichier repart ajusté.
+    assert_eq!(bench.app.settings.icon_size, 56.);
+    bench.click("b.txt");
+    assert_eq!(bench.browser().tab().magnifier.zoom, 1.);
+}

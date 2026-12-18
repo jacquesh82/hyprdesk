@@ -30,6 +30,7 @@ L’association système `inode/directory` s’active au choix avec `bash packag
 | Action | Raccourci |
 | --- | --- |
 | Grille, liste, colonnes de Miller, galerie | Ctrl+1 à Ctrl+4 |
+| Agrandir, réduire, taille d’origine | Ctrl++, Ctrl+-, Ctrl+0, ou Ctrl+molette |
 | Double panneau | Ctrl+5 |
 | Nouvel onglet, nouvelle fenêtre | Ctrl+T, Ctrl+N |
 | Fermer ou rouvrir un onglet | Ctrl+W, Ctrl+Maj+T |
@@ -47,6 +48,8 @@ L’association système `inode/directory` s’active au choix avec `bash packag
 **Réglages → Comportement** pose d’un clic la manière de faire de **hyprdesk**, de **macOS** ou de **Windows 11** : le jeu de raccourcis, la vue par défaut et la place de la barre de chemin. Ce que vous changez ensuite (vue, raccourcis, disposition) est gardé pour ce profil et revient avec lui ; **Rétablir ce profil** rend ses préréglages. **Comme le bureau** prend le profil choisi dans hyprdesk (Réglages → Fenêtres → Style) et change avec lui, fenêtres ouvertes comprises ; c’est le choix de départ d’une nouvelle installation, une installation existante garde son profil. Sans hyprdesk, c’est le profil hyprdesk. Dans un dialogue Ouvrir ou Enregistrer, Entrée valide toujours, même avec le profil macOS, où elle renomme ailleurs.
 
 Ce tableau est le jeu **HyprFiles**. **Réglages → Raccourcis clavier** propose aussi ceux de l’**Explorateur** Windows (Retour arrière revient au dossier précédent, Alt+D ou F4 pour le chemin, Ctrl+E ou F3 pour rechercher, Ctrl+D met à la corbeille), du **Finder** (⌘ devient Ctrl : Ctrl+↑ parent, Ctrl+↓ ouvrir, Ctrl+[ et Ctrl+] pour l’historique, Entrée renomme, Ctrl+Retour arrière met à la corbeille, Ctrl+I les informations, Ctrl+Maj+. les fichiers cachés) ou de **Nautilus** (Alt+flèches, Alt+Origine pour le dossier personnel, Ctrl+I, F9 pour la barre latérale, Ctrl+1 liste et Ctrl+2 grille ; Retour arrière n’y navigue pas). Les touches du tableau restent valables quand le jeu choisi ne les reprend pas. Les menus, les bulles de la barre d’outils et la visite guidée affichent les touches du jeu choisi.
+
+**Zoom.** Ctrl+molette, les touches ci-dessus ou le curseur au bout de la barre d’état changent la taille des icônes de la vue active : la grille d’un côté, la liste et les colonnes de l’autre. L’élément choisi reste en place pendant le zoom. En liste, à partir de 32 px, les images et les vidéos montrent leur vignette. Dans la galerie et le Coup d’œil, c’est l’image qui s’agrandit, jusqu’à 8 fois ; elle se déplace alors au glissé. Le pourcentage de la barre d’état rend la taille d’origine. Les tailles sont gardées d’une session à l’autre et se règlent aussi dans **Réglages**. Sur un clavier français, Ctrl et les chiffres de la rangée marchent sans Maj.
 
 En vue liste et en vue colonnes, les noms trop longs se terminent par une ellipse. Survolez un nom pour l’afficher en entier ou ouvrez ses propriétés avec Alt+Entrée.
 
@@ -126,6 +129,7 @@ Le fichier `$XDG_CONFIG_HOME/hyprfiles/config.json` utilise le schéma 1. Il est
   "sidebar_width": 205,
   "inspector_width": 260,
   "icon_size": 56,
+  "row_size": 21,
   "text_size": 14,
   "restore_session": true,
   "file_manager_dbus": false,

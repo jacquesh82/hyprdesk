@@ -469,6 +469,7 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             p1 = path.display()
         )
     );
+    hyprdesk::gel::surveiller_démon();
     let r = ui::run(path);
     let reason = control::EXIT_REASON.lock().ok().and_then(|r| r.clone());
     match (r, reason) {
@@ -2356,8 +2357,8 @@ fn main() -> ExitCode {
             }
         }
         c @ ("autostart" | "lid" | "power" | "window" | "hyprland-check" | "hyprland-fix"
-        | "hyprland-adopt" | "window-places" | "icons" | "app-theme" | "colors" | "launch"
-        | "ai-ask") => match cli_tools::run(c, &config_path, &args[1..]) {
+        | "hyprland-adopt" | "polkit-take" | "window-places" | "icons" | "app-theme"
+        | "colors" | "launch" | "ai-ask") => match cli_tools::run(c, &config_path, &args[1..]) {
             Some(Ok(out)) => {
                 println!("{}", out.trim_end());
                 ExitCode::SUCCESS

@@ -59,11 +59,11 @@ local function ask(m, g, target, title, note)
         return
     end
     if not g.can_keep then
-        -- Le choix du démarrage est un service systemd : grisé ailleurs.
+        -- Le choix du démarrage est un service, systemd ou OpenRC : grisé ailleurs.
         m[#m + 1] = { label = hd.t("Cette session seulement"), icon = "hyprdesk-gpu-symbolic",
                       action = function() hd.spawn(cmd(g, target)) end }
         m[#m + 1] = { label = hd.t("Aussi aux prochains démarrages"), disabled = true,
-                      detail = hd.t("demande systemd") }
+                      detail = hd.t("demande systemd ou OpenRC") }
         return
     end
     m[#m + 1] = { label = hd.t("Cette session seulement"), icon = "hyprdesk-gpu-symbolic",
@@ -83,7 +83,7 @@ local function display_menu(m, g)
     m[#m + 1] = { header = hd.t("Affichage actif — la session tient la carte") }
     if not g.can_keep then
         m[#m + 1] = { label = hd.t("Changer de pilote au prochain démarrage"), disabled = true,
-                      detail = hd.t("demande systemd") }
+                      detail = hd.t("demande systemd ou OpenRC") }
         return
     end
     for _, target in ipairs({ "vfio", "nvidia" }) do

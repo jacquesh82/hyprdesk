@@ -38,7 +38,7 @@ pub enum Step {
         address: String,
         persist: Persist,
     },
-    /// Choix du démarrage appliqués (hyprdesk-gpu.service).
+    /// Choix du démarrage appliqués (service hyprdesk-gpu).
     GpuBoot,
     /// Écran de connexion (module [`crate::greeter`]).
     GreeterPackages,
@@ -50,6 +50,8 @@ pub enum Step {
     /// Mot de passe permanent de RustDesk, lu sur l'entrée du helper (jamais
     /// dans la ligne de commande du helper ni dans `--dry-run`).
     RemotePassword,
+    /// Le cgroup de la session donné à l'appelant (module [`crate::cgroup`]).
+    CgroupDelegate,
     /// Ce que le système hôte ne permet pas, et pourquoi : toujours refusé.
     Refuse(&'static str),
 }
@@ -66,10 +68,14 @@ pub const SYSTEM_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 
 /// Aucun gestionnaire de services connu.
 const SANS_SERVICES: &str = "ce système ne laisse pas hyprdesk piloter ses services";
-/// L'écran de connexion et la carte graphique au démarrage sont des services
-/// que hyprdesk écrit lui-même : pour systemd seulement.
+/// Le pilote de la carte graphique au démarrage est un service que hyprdesk
+/// écrit lui-même.
 const SANS_DEMARRAGE: &str =
-    "hyprdesk ne sait poser ses services au démarrage de la machine qu'avec systemd";
+    "hyprdesk ne sait poser ses services au démarrage de la machine qu'avec systemd ou OpenRC";
+const SANS_ECRAN: &str = "hyprdesk ne sait poser son écran de connexion qu'avec systemd ou OpenRC";
+
+/// Avec systemd, l'arbre des cgroups est à lui.
+const DEJA_DELEGUE: &str = "systemd tient déjà les groupes de cette session : rien à déléguer";
 
 /// Le plan de `v` sur cette machine.
 pub fn plan(v: &Verb) -> Vec<Step> {
@@ -90,18 +96,18 @@ pub fn plan_pour(v: &Verb, hote: &dyn Hote) -> Vec<Step> {
                 .collect(),
             None => vec![Step::Refuse(SANS_SERVICES)],
         };
-    let au_demarrage = matches!(
-        v,
-        Verb::GreeterInstall { .. }
-            | Verb::GreeterEnable
-            | Verb::GreeterRestore
-            | Verb::GpuApply {
-                persist: Persist::Boot | Persist::Next,
-                ..
-            }
-    );
-    if au_demarrage && !hote.pose_au_demarrage() {
-        return vec![Step::Refuse(SANS_DEMARRAGE)];
+    let refus = match v {
+        Verb::GreeterInstall { .. } | Verb::GreeterEnable | Verb::GreeterRestore => {
+            (!hote.pose_l_ecran_de_connexion()).then_some(SANS_ECRAN)
+        }
+        Verb::GpuApply {
+            persist: Persist::Boot | Persist::Next,
+            ..
+        } => (!hote.garde_le_pilote()).then_some(SANS_DEMARRAGE),
+        _ => None,
+    };
+    if let Some(raison) = refus {
+        return vec![Step::Refuse(raison)];
     }
     let run = |program: &'static str, args: &[&str]| Step::Run {
         program,
@@ -188,6 +194,8 @@ pub fn plan_pour(v: &Verb, hote: &dyn Hote) -> Vec<Step> {
             .collect(),
         Verb::RemoteOff => service(|h, s| h.couper(s), Service::RustDesk),
         Verb::RemotePassword => vec![Step::RemotePassword],
+        Verb::CgroupDelegate if hote.id() == "systemd" => vec![Step::Refuse(DEJA_DELEGUE)],
+        Verb::CgroupDelegate => vec![Step::CgroupDelegate],
         // Les commandes de hyprdesk avant le helper (MLG-31), sans question.
         Verb::UpdatesSystem { manager } => match manager {
             Manager::Pacman => vec![run("pacman", &["-Syu", "--noconfirm"])],
@@ -248,6 +256,9 @@ pub fn describe(s: &Step) -> String {
         ),
         Step::GreeterEnable => "switch to greetd at next boot".to_string(),
         Step::GreeterRestore => "switch back to the previous display manager".to_string(),
+        Step::CgroupDelegate => {
+            "give the caller the cgroup of their own elogind session".to_string()
+        }
         Step::Refuse(_) => "refused: not possible on this system".to_string(),
         Step::RemotePassword => {
             "set the RustDesk permanent password read from standard input".to_string()
@@ -301,6 +312,21 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// Avec systemd, on ne touche pas à son arbre.
+    #[test]
+    fn cgroups_de_la_session() {
+        assert_eq!(
+            plan_pour(&Verb::CgroupDelegate, hote("systemd")),
+            [Step::Refuse(DEJA_DELEGUE)]
+        );
+        for h in ["openrc", "aucun"] {
+            assert_eq!(
+                plan_pour(&Verb::CgroupDelegate, hote(h)),
+                [Step::CgroupDelegate]
+            );
+        }
     }
 
     /// MLG-607 : options du réseau local seul et de l'accord, puis le
@@ -377,19 +403,28 @@ mod tests {
             address: "0000:01:00.0".into(),
             persist,
         };
-        for v in [Verb::GreeterEnable, gpu(Persist::Boot), gpu(Persist::Next)] {
+        for h in ["systemd", "openrc"] {
             assert_eq!(
-                plan_pour(&v, hote("openrc")),
-                [Step::Refuse(SANS_DEMARRAGE)]
+                plan_pour(&Verb::GreeterEnable, hote(h)),
+                [Step::GreeterEnable]
             );
-            assert_ne!(
-                plan_pour(&v, hote("systemd")),
-                [Step::Refuse(SANS_DEMARRAGE)]
-            );
+        }
+        assert_eq!(
+            plan_pour(&Verb::GreeterEnable, hote("aucun")),
+            [Step::Refuse(SANS_ECRAN)]
+        );
+        for v in [gpu(Persist::Boot), gpu(Persist::Next)] {
+            for h in ["systemd", "openrc"] {
+                assert!(matches!(
+                    plan_pour(&v, hote(h))[..],
+                    [Step::GpuApply { .. }]
+                ));
+            }
+            assert_eq!(plan_pour(&v, hote("aucun")), [Step::Refuse(SANS_DEMARRAGE)]);
         }
         // La bascule à chaud ne demande rien au démarrage.
         assert!(matches!(
-            plan_pour(&gpu(Persist::Session), hote("openrc"))[..],
+            plan_pour(&gpu(Persist::Session), hote("aucun"))[..],
             [Step::GpuApply { .. }]
         ));
     }

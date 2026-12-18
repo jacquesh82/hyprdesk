@@ -199,6 +199,20 @@ pub fn session_cmd(shell: &str, exec: &str) -> Vec<String> {
     )]
 }
 
+/// `exec`, avec un bus de session si la machine n'en ouvre pas à la connexion
+/// (OpenRC sans service d'utilisateur) : sans lui, ni portails ni
+/// notifications. Un bus déjà là est gardé.
+pub fn avec_bus(exec: &str) -> String {
+    format!(
+        "sh -c {}",
+        crate::launch::sh_quote(&format!(
+            "[ -n \"$DBUS_SESSION_BUS_ADDRESS\" ] || [ -S \"$XDG_RUNTIME_DIR/bus\" ] \
+             || ! command -v dbus-run-session >/dev/null \
+             || exec dbus-run-session -- {exec}; exec {exec}"
+        ))
+    )
+}
+
 /// Environnement de la session lancée.
 pub fn session_env(s: &Session) -> Vec<String> {
     let mut env = vec![format!(
@@ -222,6 +236,32 @@ pub fn exchange(stream: &mut UnixStream, req: &Request) -> std::io::Result<Respo
     read_msg(stream)
 }
 
+/// Ce qu'un refus de greetd veut dire. Il n'en donne que le nom dans PAM
+/// (« pam_authenticate: AUTH_ERR ») ; un nom inconnu est rendu tel quel. Un
+/// compte qui n'existe pas se lit comme un mauvais mot de passe, même quand
+/// PAM répond SERVICE_ERR (Artix) : l'écran ne dit pas quels comptes existent.
+fn motif(description: String) -> String {
+    let (étape, nom) = description
+        .rsplit_once(": ")
+        .unwrap_or(("", description.as_str()));
+    let clair = match nom {
+        "SERVICE_ERR" if étape != "pam_authenticate" => return description,
+        "AUTH_ERR" | "USER_UNKNOWN" | "CRED_INSUFFICIENT" | "SERVICE_ERR" => {
+            crate::i18n::tr("Mot de passe refusé, réessayez.")
+        }
+        "MAXTRIES" => crate::i18n::tr("Trop d'essais : attendez un peu, puis réessayez."),
+        "NEW_AUTHTOK_REQD" | "AUTHTOK_EXPIRED" => crate::i18n::tr(
+            "Mot de passe expiré : changez-le sur une console (Ctrl+Alt+F3), puis reconnectez-vous.",
+        ),
+        "ACCT_EXPIRED" | "PERM_DENIED" => {
+            crate::i18n::tr("Ce compte ne peut pas se connecter ici.")
+        }
+        _ => return description,
+    };
+    tracing::warn!("greetd : {description}");
+    clair.into()
+}
+
 /// Suite à donner à une réponse de greetd (écran graphique, pas à pas).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
@@ -242,7 +282,7 @@ pub fn step(started: bool, r: Response) -> Step {
     match (started, r) {
         (false, Response::Success) => Step::Start,
         (true, Response::Success) => Step::Done,
-        (_, Response::Error { description, .. }) => Step::Fail(description),
+        (_, Response::Error { description, .. }) => Step::Fail(motif(description)),
         (true, Response::AuthMessage { auth_message, .. }) => Step::Fail(auth_message),
         (
             false,
@@ -290,7 +330,7 @@ pub fn login(
     loop {
         match read_msg::<Response>(stream).map_err(io)? {
             Response::Success => break,
-            Response::Error { description, .. } => return fail(stream, description),
+            Response::Error { description, .. } => return fail(stream, motif(description)),
             Response::AuthMessage {
                 auth_message_type: kind,
                 auth_message: text,
@@ -397,6 +437,46 @@ mod tests {
         );
     }
     use std::os::unix::net::UnixListener;
+
+    /// Le bus est lancé s'il manque, gardé s'il est là, et son absence du
+    /// système n'empêche pas d'ouvrir la session.
+    #[test]
+    fn session_avec_son_bus() {
+        let d = std::env::temp_dir().join(format!("hyprdesk-bus-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let faux = d.join("dbus-run-session");
+        std::fs::write(&faux, "#!/bin/sh\necho bus \"$@\"\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |m| std::fs::set_permissions(&faux, std::fs::Permissions::from_mode(m));
+        mode(0o755).unwrap();
+        // Comme greetd : une seule ligne de shell, par le shell de connexion.
+        let ligne = session_cmd("/bin/sh", &avec_bus("echo 'ma session'")).join(" ");
+        let lancer = |bus: Option<&str>| {
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args(["-c", &format!("exec {ligne}")])
+                .env("HOME", &d)
+                .env("XDG_RUNTIME_DIR", &d)
+                .env("ENV", "")
+                .env_remove("DBUS_SESSION_BUS_ADDRESS");
+            if let Some(b) = bus {
+                c.env("DBUS_SESSION_BUS_ADDRESS", b);
+            }
+            // Le profil du système peut remettre PATH : le faux passe devant.
+            std::fs::write(
+                d.join(".profile"),
+                format!("PATH={}:/usr/bin:/bin\n", d.display()),
+            )
+            .unwrap();
+            let s = c.output().unwrap().stdout;
+            String::from_utf8_lossy(&s).trim().to_string()
+        };
+        assert_eq!(lancer(None), "bus -- echo ma session");
+        assert_eq!(lancer(Some("unix:path=/x")), "ma session");
+        let _prise = UnixListener::bind(d.join("bus")).unwrap();
+        assert_eq!(lancer(None), "ma session");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn messages_au_format_de_greetd() {
@@ -524,7 +604,27 @@ mod tests {
         let mut conv = Script(vec!["faux"], Vec::new());
         let r = login(&mut s, "x", vec!["sh".into()], vec![], &mut conv);
         h.join().unwrap();
-        assert_eq!(r, Err("pam_authenticate: AUTH_ERR".into()));
+        assert_eq!(r, Err("Mot de passe refusé, réessayez.".into()));
+    }
+
+    #[test]
+    fn motifs_de_refus() {
+        // Un compte inconnu ne se distingue pas d'un mauvais mot de passe.
+        for nom in ["USER_UNKNOWN", "SERVICE_ERR"] {
+            assert_eq!(
+                motif(format!("pam_authenticate: {nom}")),
+                motif("pam_authenticate: AUTH_ERR".into())
+            );
+        }
+        assert!(motif("pam_acct_mgmt: NEW_AUTHTOK_REQD".into()).contains("expiré"));
+        for brut in [
+            "pam_setcred: SERVICE_ERR",
+            "pam_open_session: SESSION_ERR",
+            "refusé",
+            "",
+        ] {
+            assert_eq!(motif(brut.into()), brut);
+        }
     }
 
     #[test]

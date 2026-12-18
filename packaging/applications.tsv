@@ -1,0 +1,23 @@
+# Applications autonomes de hyprdesk : la source unique (MLG-700).
+#
+# Chacune marche sans le bureau et a son paquet (deb, rpm, archlinux) ; le
+# paquet hyprdesk n'en contient aucune. Lue par scripts/deps.sh, donc par
+# install.sh (une option --<nom> | --no-<nom> chacune), install-plan.sh (un
+# choix chacune dans les deux assistants), update.sh et uninstall.sh, et par
+# scripts/package.sh (gabarit packaging/nfpm-application.yaml.in). Tenue
+# d'accord avec le workspace, packaging/<nom>/ et packaging/arch/PKGBUILD par
+# les tests de src/companion.rs.
+#
+# Cinq colonnes séparées par une tabulation :
+#   nom       le paquet, la commande et le dossier packaging/<nom>/
+#   binaire   le programme (et la crate), que la commande <nom> désigne
+#   français  ce que montre l'installation
+#   english   la même chose en anglais
+#   requiert  paquets sans lesquels elle ne sert à rien, séparés par des virgules
+#             (même nom partout) ; « - » : aucun
+hyprfiles	hyprdesk-scout	HyprFiles, le gestionnaire de fichiers	HyprFiles, the file manager	xdg-utils
+hyprterm	hyprdesk-term	HyprTerm, le terminal	HyprTerm, the terminal	-
+hyprperf	hyprdesk-perfmon	HyprPerf, le moniteur système	HyprPerf, the system monitor	-
+hyprstore	hyprdesk-store	HyprStore, le centre logiciel	HyprStore, the software center	-
+hyprnote	hyprdesk-note	HyprNote, le bloc-notes	HyprNote, the notepad	-
+hyprcalc	hyprdesk-calc	HyprCalc, la calculatrice	HyprCalc, the calculator	-

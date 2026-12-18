@@ -811,22 +811,46 @@ pub async fn avatar(chemin: Option<String>, fichier: PathBuf) -> Result<(), Stri
     }
 }
 
-#[link(name = "crypt")]
-unsafe extern "C" {
-    fn crypt_gensalt_rn(
-        prefix: *const libc::c_char,
-        count: libc::c_ulong,
-        rbytes: *const libc::c_char,
-        nrbytes: libc::c_int,
-        output: *mut libc::c_char,
-        output_size: libc::c_int,
-    ) -> *mut libc::c_char;
-    fn crypt_rn(
-        phrase: *const libc::c_char,
-        setting: *const libc::c_char,
-        data: *mut libc::c_void,
-        size: libc::c_int,
-    ) -> *mut libc::c_char;
+/// `crypt_gensalt_rn` et `crypt_rn` de libxcrypt (crypt.h).
+type Gensalt = unsafe extern "C" fn(
+    prefix: *const libc::c_char,
+    count: libc::c_ulong,
+    rbytes: *const libc::c_char,
+    nrbytes: libc::c_int,
+    output: *mut libc::c_char,
+    output_size: libc::c_int,
+) -> *mut libc::c_char;
+type Crypt = unsafe extern "C" fn(
+    phrase: *const libc::c_char,
+    setting: *const libc::c_char,
+    data: *mut libc::c_void,
+    size: libc::c_int,
+) -> *mut libc::c_char;
+
+/// libxcrypt, chargée au premier mot de passe. Pas de lien à la compilation :
+/// son numéro change d'une distribution à l'autre (`.so.1` sous Debian et
+/// openSUSE, `.so.2` sous Arch et Fedora), et un paquet fabriqué sur l'une
+/// ne démarrait pas sur l'autre.
+fn libxcrypt() -> Option<(Gensalt, Crypt)> {
+    let lib = [c"libcrypt.so.2", c"libcrypt.so.1"]
+        .into_iter()
+        // SAFETY : dlopen d'une bibliothèque système par son nom ; la poignée
+        // n'est jamais refermée (les fonctions restent valides).
+        .map(|n| unsafe { libc::dlopen(n.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) })
+        .find(|l| !l.is_null())?;
+    // SAFETY : symboles de l'API publique de libxcrypt, les mêmes dans les
+    // deux numéros, de la signature déclarée ci-dessus ; nuls écartés.
+    unsafe {
+        let gensalt = libc::dlsym(lib, c"crypt_gensalt_rn".as_ptr());
+        let crypt = libc::dlsym(lib, c"crypt_rn".as_ptr());
+        if gensalt.is_null() || crypt.is_null() {
+            return None;
+        }
+        Some((
+            std::mem::transmute::<*mut libc::c_void, Gensalt>(gensalt),
+            std::mem::transmute::<*mut libc::c_void, Crypt>(crypt),
+        ))
+    }
 }
 
 /// Taille de `struct crypt_data` de libxcrypt.
@@ -836,6 +860,8 @@ const CRYPT_DATA: usize = 32768;
 /// libxcrypt (yescrypt) et un sel tiré du système.
 pub fn hacher(mot_de_passe: &str) -> Result<String, String> {
     use zeroize::Zeroize;
+    let (crypt_gensalt_rn, crypt_rn) =
+        libxcrypt().ok_or_else(|| crate::i18n::tr("libxcrypt absente").to_string())?;
     let mut phrase =
         CString::new(mot_de_passe).map_err(|_| crate::i18n::tr("caractère nul").to_string())?;
     let mut sel = [0 as libc::c_char; 128];

@@ -71,10 +71,11 @@ dedicated binaries handle authentication: `hyprdesk-lock` (lock screen),
 one only contains its own code (no daemon, no Lua, no file index), and
 `hyprdesk lock`, `hyprdesk greeter` and `hyprdesk polkit-ui` hand over to
 them. A fourth one, `hyprdesk-theme-engine`, owns the theme: Settings → Theme
-and `hyprdesk config set theme.*` go through the same engine. Two more come
+and `hyprdesk config set theme.*` go through the same engine. Another comes
 along: `hyprdesk-portal`, the freedesktop portal backend (file dialog,
-screenshots, screen sharing picker, global shortcuts, printing…), and
-`hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link.
+screenshots, screen sharing picker, global shortcuts, printing…). The
+applications (HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc)
+each have a package of their own, next to the desktop's.
 `install.sh`, `update.sh` and `uninstall.sh` install, update and remove all
 of them the same way, from the package or from a build; the install report
 checks that each one is in place.
@@ -184,6 +185,8 @@ The installer can install missing build dependencies and use rustup in
 | `--greeter` / `--no-greeter` | `--greeter` is `--mode full`; `--no-greeter` leaves the login screen untouched this time, whatever the mode |
 | `--optional-deps ask\|all\|none` | Choose how to handle optional dependencies |
 | `--widget-deps` / `--no-widget-deps` | Install the programs of the Network, Bluetooth and power widgets (NetworkManager, bluez, power-profiles-daemon, brightnessctl) and start their services, or leave them out. Checked in the setup assistant. NetworkManager is not offered when another program runs the network (dhcpcd, systemd-networkd, iwd…), nor power-profiles-daemon next to TLP, tuned or auto-cpufreq |
+| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc` / `--no-…` | Install that application, or leave it out. Each is a checkbox of the setup assistant, checked by default, and is updated with hyprdesk. HyprNote becomes the default editor of text files (text, Markdown, YAML, JSON, XML, TOML, CSV, logs) that have none yet; an editor you chose stays the default |
+| `--no-apps` | Leave out all six: the desktop alone |
 | `--lyra` / `--no-lyra` | Install the LYRA assistant, or not (off unless asked; kept if already installed) |
 | `--mymfa` / `--no-mymfa` | Install the myMFA keyring, its Secret Service integration, and PAM module, or not (off unless asked; kept if already installed) |
 | `--no-hyprbars` | Skip the Hyprbars title-bar plugin |
@@ -193,6 +196,7 @@ The installer can install missing build dependencies and use rustup in
 | `--no-autostart` | Skip the Hyprland startup entry |
 | `--no-lock-key` | Skip the `SUPER + L` lock shortcut |
 | `--remove-hyprpaper` | Remove hyprpaper from autostart |
+| `--keep-polkit-agent` | Keep the polkit agent already started (polkit-kde, hyprpolkitagent…) instead of the hyprdesk one |
 | `--verbose` | Show full command output in the terminal |
 
 ### Integrations
@@ -286,7 +290,7 @@ can tidy it with you.
   checkbox); the written entry is visible and manageable in Settings →
   Autostart.
 - **Login screen** (`GDM`, `SDDM`, `LightDM`): an optional greeter under
-  greetd and cage takes over at the next boot; `sudo hyprdesk greeter setup
+  greetd takes over at the next boot, with systemd or OpenRC; `sudo hyprdesk greeter setup
   restore` switches back to the previous one. Image or **looping video**
   background (played by mpv on the GPU when present, decoded by hyprdesk
   otherwise), a bundled default video, and a login form placeable on nine
@@ -630,15 +634,16 @@ shortcut is set in **Settings → Shortcuts** (`keys.perfmon`, `none` turns it
 off). Opening it again raises the open window.
 
 Each application started by hyprdesk (Launcher, Dock, desktop, Panorama)
-runs in its own systemd scope, which HyprPerf caps, freezes or stops as a
+runs in its own group (cgroup), which HyprPerf caps, freezes or stops as a
 whole. HyprPerf's **Rules** tab sends a program to a group
 (`firefox → browsers.slice`) and sets what the daemon does on its own: more
 CPU for the focused window, a warning when a background application holds
 several cores for minutes, a memory guard for the desktop, Background
 groups slowed down in power-saver mode, and 24 hours of history shown in
 Performance. From a terminal: `hyprperf run <group> -- <command>`.
-Groups and rules need systemd: on OpenRC their tabs are greyed out, while
-Performance and Processes work fully.
+Groups and rules work with or without systemd, and without administrator
+rights. On OpenRC, hyprdesk turns them on when the session opens; if they are
+inactive, the **Groups** tab says why and offers **Turn on groups**.
 
 **Adding your own shortcuts.** At the top of **Settings → Shortcuts**, the
 **Add a shortcut** button (the Settings search finds it too) first captures

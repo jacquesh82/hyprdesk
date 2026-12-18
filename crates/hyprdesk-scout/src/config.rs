@@ -96,7 +96,9 @@ pub struct Settings {
     pub inspector: bool,
     pub sidebar_width: f32,
     pub inspector_width: f32,
+    /// Icônes de la grille, et des lignes de la liste et des colonnes.
     pub icon_size: f32,
+    pub row_size: f32,
     pub text_size: f32,
     pub restore_session: bool,
     /// Aperçu d'un binaire inconnu : son début en hexadécimal (MLG-463) ;
@@ -145,7 +147,8 @@ impl Default for Settings {
             inspector: false,
             sidebar_width: 205.,
             inspector_width: 260.,
-            icon_size: 56.,
+            icon_size: crate::zoom::ICON_DEFAULT,
+            row_size: crate::zoom::ROW_DEFAULT,
             text_size: 14.,
             restore_session: true,
             preview_hex: false,
@@ -177,7 +180,11 @@ impl Settings {
         }
         settings.sidebar_width = settings.sidebar_width.clamp(140., 420.);
         settings.inspector_width = settings.inspector_width.clamp(180., 440.);
-        settings.icon_size = settings.icon_size.clamp(32., 128.);
+        let within = |value: f32, range: std::ops::RangeInclusive<f32>| {
+            value.clamp(*range.start(), *range.end())
+        };
+        settings.icon_size = within(settings.icon_size, crate::zoom::ICON);
+        settings.row_size = within(settings.row_size, crate::zoom::ROW);
         settings.text_size = settings.text_size.clamp(12., 22.);
         settings.layout.normalize();
         settings.behavior_kept.normalize();

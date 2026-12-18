@@ -28,7 +28,7 @@
 //! session » (le démarrage reste tel quel), « aussi au démarrage », ou
 //! « au prochain démarrage » sans rien basculer maintenant. Le choix
 //! est gardé dans `/etc/hyprdesk/gpu-boot` et appliqué tôt par le service
-//! système `hyprdesk-gpu.service`, avant le gestionnaire de connexion ; la
+//! système `hyprdesk-gpu` (systemd ou OpenRC), avant le gestionnaire de connexion ; la
 //! ligne de démarrage (`vfio-pci.ids`) n'est jamais modifiée. Revenir au
 //! pilote d'origine efface le choix (et le service, s'il ne sert plus).
 //!

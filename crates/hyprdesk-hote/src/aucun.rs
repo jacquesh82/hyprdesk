@@ -1,6 +1,6 @@
 //! Init inconnu : rien n'est piloté, le reste de hyprdesk marche.
 
-use crate::{Commande, Hote, ServiceUtilisateur, Services, activation_dbus};
+use crate::{Commande, Connexion, Demarrage, Hote, ServiceUtilisateur, Services, activation_dbus};
 
 pub struct Aucun;
 
@@ -18,6 +18,14 @@ impl Hote for Aucun {
     }
 
     fn services(&self) -> Option<&dyn Services> {
+        None
+    }
+
+    fn connexion(&self) -> Option<&dyn Connexion> {
+        None
+    }
+
+    fn demarrage(&self) -> Option<&dyn Demarrage> {
         None
     }
 }

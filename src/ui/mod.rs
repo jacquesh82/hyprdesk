@@ -2042,16 +2042,19 @@ impl App {
     /// Hyprbars : chargé en plein bureau si l'option est active, déchargé
     /// sinon (hors du fil de l'interface).
     fn sync_hyprbars(&mut self) -> Task<Msg> {
+        // Aperçu et tests : lancés depuis une session Hyprland, ils y
+        // chargeraient le plugin, que le démon n'attend pas et laisserait.
+        if self.preview {
+            return Task::none();
+        }
         let bars = crate::window_profile::prefs(&self.cfg).bars;
         // Recompilé dès que Hyprland est mis à jour, sauf chemin réglé ; rien
         // tant que le plein bureau n'a pas servi (le style par défaut a des
         // barres, même pour qui reste en mosaïque).
         crate::hyprbars_build::watch(
-            !self.preview
-                && bars
-                && (self.hyprbars_on
-                    || self.cfg.general.hyprbars
-                    || self.cfg.general.window_profile.full_desktop())
+            bars && (self.hyprbars_on
+                || self.cfg.general.hyprbars
+                || self.cfg.general.window_profile.full_desktop())
                 && self.cfg.general.hyprbars_path.trim().is_empty(),
         );
         // Plugin global : chargé dès qu'un écran est en plein bureau.
@@ -8397,6 +8400,17 @@ mod regression_tests {
 
     fn app() -> App {
         App::boot_with(PathBuf::from("/tmp/hyprdesk-ui-test/config.lua"), true).0
+    }
+
+    /// Un aperçu ou un test lancé depuis une session Hyprland n'y charge pas
+    /// Hyprbars : le démon de la session ne le retirerait pas.
+    #[test]
+    fn un_apercu_ne_charge_pas_hyprbars() {
+        let mut a = app();
+        assert!(crate::window_profile::prefs(&a.cfg).bars);
+        a.test_mode(DesktopMode::FullDesktop);
+        let _ = a.sync_hyprbars();
+        assert!(!a.hyprbars_on);
     }
 
     /// Démon démarré pendant le verrou, écrans éteints (MLG-440) : le nom
