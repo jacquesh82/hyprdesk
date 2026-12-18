@@ -91,7 +91,9 @@ pub fn est_markdown(p: &Path) -> bool {
     )
 }
 
-fn est_note(p: &Path) -> bool {
+/// Une note : Markdown ou texte (`.txt`) ; les autres fichiers gardent leur
+/// extension.
+pub fn est_note(p: &Path) -> bool {
     est_markdown(p) || matches!(extension(p).as_deref(), Some("txt" | "text"))
 }
 

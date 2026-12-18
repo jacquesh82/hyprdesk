@@ -21,6 +21,14 @@ pub struct Config {
     pub affichage: Affichage,
     pub volet: bool,
     pub chasse_fixe: bool,
+    /// Numéros de ligne dans une marge (NOTE.7).
+    pub numeros: bool,
+    /// Retour à la ligne des lignes longues ; sinon défilement de côté
+    /// (NOTE.8).
+    pub retour: bool,
+    /// Panneau ouvert à droite : le plugin, ou la liste des plugins
+    /// (MLG-714).
+    pub panneau: Option<String>,
     pub taille: f32,
     /// Dernière note ouverte.
     pub derniere: Option<PathBuf>,
@@ -33,6 +41,9 @@ impl Default for Config {
             affichage: Affichage::Edition,
             volet: true,
             chasse_fixe: false,
+            numeros: false,
+            retour: true,
+            panneau: None,
             taille: 16.0,
             derniere: None,
         }

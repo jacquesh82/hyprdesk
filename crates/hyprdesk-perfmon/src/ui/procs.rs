@@ -4,25 +4,70 @@ use hyprdesk_perfmon::applications::{self, Application, Fenetre};
 use hyprdesk_perfmon::cgroup::desechapper;
 use hyprdesk_perfmon::format::{debit, duree, octets};
 use hyprdesk_perfmon::processus::{Proc, Signal};
-use iced::widget::{Space, button, checkbox, column, container, row, scrollable, text, text_input};
-use iced::{Alignment, Element, Fill, Length};
+use iced::widget::text::Wrapping;
+use iced::widget::{
+    Space, button, checkbox, column, container, mouse_area, responsive, row, scrollable, text,
+    text_input,
+};
+use iced::{Alignment, Element, Fill, mouse};
 
 use crate::app::{App, Message, Tri, VueProcs};
+use crate::colonnes::ECART;
 use crate::langue::{fr, t};
 
 /// Lignes montrées au plus (la liste se filtre au-delà).
 const LIGNES: usize = 400;
 
-const COLONNES: [(Tri, &str, u16); 8] = [
-    (Tri::Nom, "Nom", 5),
-    (Tri::Pid, "PID", 1),
-    (Tri::Utilisateur, "Utilisateur", 2),
-    (Tri::Cpu, "CPU", 1),
-    (Tri::Memoire, "Mémoire", 2),
-    (Tri::Disque, "Disque", 2),
-    (Tri::Gpu, "GPU", 1),
-    (Tri::Priorite, "Priorité", 1),
+/// Colonnes après le nom, dans l'ordre de [`crate::colonnes::CLES`] ;
+/// `None` : pas de tri (Groupe).
+const COLONNES: [(Option<Tri>, &str); 8] = [
+    (Some(Tri::Pid), "PID"),
+    (Some(Tri::Utilisateur), "Utilisateur"),
+    (Some(Tri::Cpu), "CPU"),
+    (Some(Tri::Memoire), "Mémoire"),
+    (Some(Tri::Disque), "Disque"),
+    (Some(Tri::Gpu), "GPU"),
+    (Some(Tri::Priorite), "Priorité"),
+    (None, "Groupe"),
 ];
+
+/// Retrait du texte dans une ligne, à gauche et à droite.
+const RETRAIT: f32 = 6.0;
+/// Barre de défilement de la liste (10 px) et son écart (4 px) : la place
+/// est retenue, pour que l'en-tête et les lignes aient la même largeur.
+const BARRE: f32 = 14.0;
+
+/// Largeurs du tableau à dessiner : le nom, puis les colonnes.
+#[derive(Clone, Copy)]
+struct Grille {
+    nom: f32,
+    cols: [f32; 8],
+}
+
+impl Grille {
+    /// Une ligne : le nom, puis chaque colonne précédée de son écart (ou,
+    /// dans l'en-tête, de sa poignée).
+    fn ligne<'a>(
+        self,
+        nom: Element<'a, Message>,
+        cases: [Element<'a, Message>; 8],
+        mut ecart: impl FnMut(usize) -> Element<'a, Message>,
+    ) -> iced::widget::Row<'a, Message> {
+        let mut r = row![case(nom, self.nom)].align_y(Alignment::Center);
+        for (i, c) in cases.into_iter().enumerate() {
+            r = r.push(ecart(i)).push(case(c, self.cols[i]));
+        }
+        r
+    }
+
+    fn donnees<'a>(
+        self,
+        nom: Element<'a, Message>,
+        cases: [Element<'a, Message>; 8],
+    ) -> iced::widget::Row<'a, Message> {
+        self.ligne(nom, cases, |_| Space::new().width(ECART).into())
+    }
+}
 
 pub fn vue(app: &App) -> Element<'_, Message> {
     let d = &app.design;
@@ -61,58 +106,9 @@ pub fn vue(app: &App) -> Element<'_, Message> {
     .spacing(14)
     .align_y(Alignment::Center);
 
-    let entete = row(COLONNES.iter().map(|&(tri, nom, part)| {
-        // Vue Applications : la colonne PID compte les processus.
-        let nom = if tri == Tri::Pid && app.vue_procs == VueProcs::Applications {
-            "Proc."
-        } else {
-            nom
-        };
-        let fleche = if app.tri == tri {
-            if app.descendant { " ↓" } else { " ↑" }
-        } else {
-            ""
-        };
-        button(
-            text(format!("{}{fleche}", t(nom)))
-                .size(12)
-                .color(d.discret),
-        )
-        .padding([4, 6])
-        .width(Length::FillPortion(part))
-        .style(d.element(false))
-        .on_press(Message::Tri(tri))
-        .into()
-    }))
-    .push(
-        text(t("Groupe"))
-            .size(12)
-            .color(d.discret)
-            .width(Length::FillPortion(3)),
-    );
-
-    let liste: Element<'_, Message> = match app.vue_procs {
-        VueProcs::Liste => column(app.procs_visibles().take(LIGNES).map(|p| ligne(app, p, 0)))
-            .spacing(1)
-            .into(),
-        VueProcs::Arbre => {
-            let procs: Vec<&Proc> = app.procs_visibles().collect();
-            let vus: Vec<Proc> = procs.iter().map(|p| (*p).clone()).collect();
-            column(
-                applications::arbre(&vus)
-                    .into_iter()
-                    .take(LIGNES)
-                    .map(|(prof, i)| ligne(app, procs[i], prof)),
-            )
-            .spacing(1)
-            .into()
-        }
-        VueProcs::Applications => vue_applications(app),
-    };
-
     let mut corps = column![
         outils,
-        container(column![entete, scrollable(liste).height(Fill)].spacing(4))
+        container(responsive(move |taille| tableau(app, taille.width)))
             .padding(8)
             .height(Fill)
             .style(d.carte()),
@@ -125,6 +121,101 @@ pub fn vue(app: &App) -> Element<'_, Message> {
         corps = corps.push(actions(app, p));
     }
     corps.into()
+}
+
+/// En-tête et liste, aux largeurs de colonnes de la personne.
+fn tableau(app: &App, largeur: f32) -> Element<'_, Message> {
+    let (nom, cols) = app
+        .colonnes
+        .disposer((largeur - BARRE - 2.0 * RETRAIT).max(0.0));
+    let g = Grille { nom, cols };
+    let liste: Element<'_, Message> = match app.vue_procs {
+        VueProcs::Liste => column(
+            app.procs_visibles()
+                .take(LIGNES)
+                .map(|p| ligne(app, g, p, 0)),
+        )
+        .spacing(1)
+        .into(),
+        VueProcs::Arbre => {
+            let procs: Vec<&Proc> = app.procs_visibles().collect();
+            let vus: Vec<Proc> = procs.iter().map(|p| (*p).clone()).collect();
+            column(
+                applications::arbre(&vus)
+                    .into_iter()
+                    .take(LIGNES)
+                    .map(|(prof, i)| ligne(app, g, procs[i], prof)),
+            )
+            .spacing(1)
+            .into()
+        }
+        VueProcs::Applications => vue_applications(app, g),
+    };
+    column![
+        entete(app, g),
+        scrollable(liste).spacing(BARRE - 10.0).height(Fill),
+    ]
+    .spacing(4)
+    .into()
+}
+
+fn entete(app: &App, g: Grille) -> Element<'_, Message> {
+    let d = &app.design;
+    let titre = |tri: Option<Tri>, nom: &'static str| -> Element<'_, Message> {
+        let fleche = match tri {
+            Some(tri) if app.tri == tri => {
+                if app.descendant {
+                    " ↓"
+                } else {
+                    " ↑"
+                }
+            }
+            _ => "",
+        };
+        let etiquette = text(format!("{}{fleche}", t(nom)))
+            .size(12)
+            .color(d.discret)
+            .wrapping(Wrapping::None);
+        match tri {
+            Some(tri) => mouse_area(container(etiquette).padding([4, 0]))
+                .on_press(Message::Tri(tri))
+                .interaction(mouse::Interaction::Pointer)
+                .into(),
+            None => container(etiquette).padding([4, 0]).into(),
+        }
+    };
+    let cases = COLONNES.map(|(tri, nom)| {
+        // Vue Applications : la colonne PID compte les processus.
+        let nom = if tri == Some(Tri::Pid) && app.vue_procs == VueProcs::Applications {
+            "Proc."
+        } else {
+            nom
+        };
+        titre(tri, nom)
+    });
+    container(g.ligne(titre(Some(Tri::Nom), "Nom"), cases, |i| poignee(app, i)))
+        .padding([0.0, RETRAIT])
+        .into()
+}
+
+/// Poignée avant une colonne : la glisser change sa largeur, un double-clic
+/// la remet d'origine.
+fn poignee(app: &App, i: usize) -> Element<'_, Message> {
+    let tenue = app.saisie.is_some_and(|s| s.colonne == i);
+    let trait_ = if tenue {
+        app.design.accent
+    } else {
+        app.design.trait_
+    };
+    let barre = container(Space::new().width(1).height(16)).style(move |_| container::Style {
+        background: Some(trait_.into()),
+        ..Default::default()
+    });
+    mouse_area(container(barre).center_x(ECART).center_y(24))
+        .on_press(Message::SaisirColonne(i))
+        .on_double_click(Message::ColonneDefaut(i))
+        .interaction(mouse::Interaction::ResizingHorizontally)
+        .into()
 }
 
 /// Fenêtre d'un processus ou de son plus proche ancêtre qui en a une.
@@ -140,7 +231,7 @@ fn fenetre_de(app: &App, pid: i32) -> Option<&Fenetre> {
 }
 
 /// Applications à fenêtres, puis arrière-plan par unité (MLG-527).
-fn vue_applications(app: &App) -> Element<'_, Message> {
+fn vue_applications(app: &App, g: Grille) -> Element<'_, Message> {
     let d = &app.design;
     let procs: Vec<Proc> = app
         .procs
@@ -183,13 +274,13 @@ fn vue_applications(app: &App) -> Element<'_, Message> {
     trier(&mut fond);
     let mut c = column![titre("Applications", apps.len())].spacing(1);
     for a in apps {
-        c = c.push(ligne_app(app, a));
+        c = c.push(ligne_app(app, g, a));
     }
     c = c
         .push(Space::new().height(8))
         .push(titre("Processus d'arrière-plan", fond.len()));
     for a in fond.into_iter().take(LIGNES) {
-        c = c.push(ligne_app(app, a));
+        c = c.push(ligne_app(app, g, a));
     }
     c.into()
 }
@@ -203,15 +294,15 @@ fn court(s: &str, n: usize) -> String {
     }
 }
 
-fn ligne_app<'a>(app: &'a App, a: &Application) -> Element<'a, Message> {
+fn ligne_app<'a>(app: &'a App, g: Grille, a: &Application) -> Element<'a, Message> {
     let d = &app.design;
     let f = fr();
-    let mut nom = court(&a.nom, 44);
+    let mut nom = a.nom.clone();
     if a.fenetres.len() > 1 {
         nom.push_str(&format!(" · {} {}", a.fenetres.len(), t("fenêtres")));
     } else if let Some(w) = a.fenetres.first().filter(|w| !w.titre.is_empty()) {
         nom.push_str(" — ");
-        nom.push_str(&court(&w.titre, 36));
+        nom.push_str(&court(&w.titre, 60));
     }
     let choisi = app.pid.is_some_and(|p| a.pids.contains(&p));
     let cpu = text(format!("{:.1}", a.cpu))
@@ -220,67 +311,82 @@ fn ligne_app<'a>(app: &'a App, a: &Application) -> Element<'a, Message> {
             d.niveau(a.cpu.min(100.0))
         } else {
             d.encre
-        })
-        .width(Length::FillPortion(1));
-    let mut r = row![
-        cellule(nom, 5),
-        cellule(a.pids.len().to_string(), 1),
-        cellule(String::new(), 2),
-        cpu,
-        cellule(octets(a.mem, f), 2),
-        cellule(
-            if a.io > 0.0 {
-                debit(a.io, f)
-            } else {
-                String::new()
-            },
-            2
-        ),
-        cellule(String::new(), 1),
-        cellule(String::new(), 1),
-        text(court(&desechapper(&a.unite), 30))
-            .size(12)
-            .color(d.discret)
-            .width(Length::FillPortion(3)),
-    ]
-    .spacing(0)
-    .align_y(Alignment::Center);
-    if choisi {
+        });
+    // Application choisie : ses boutons dans la case du nom, qui se coupe
+    // avant eux.
+    let nom: Element<'a, Message> = if choisi {
         let protegee = app
             .procs
             .iter()
             .any(|p| a.pids.contains(&p.pid) && hyprdesk_perfmon::coupables::protege(p));
-        r = r.push(
-            row![
-                a.fenetres.first().map(|w| {
-                    button(text(t("Aller à la fenêtre")).size(12))
-                        .padding([3, 8])
-                        .style(iced::widget::button::primary)
-                        .on_press(Message::AllerFenetre(w.adresse.clone()))
-                }),
-                // Hyprland ou le bureau dedans (`session-2.scope`) : tout
-                // terminer fermerait la session.
-                button(text(t("Terminer l'application")).size(12))
+        row![
+            case(cellule(nom), Fill),
+            a.fenetres.first().map(|w| {
+                button(text(t("Aller à la fenêtre")).size(12))
                     .padding([3, 8])
-                    .style(iced::widget::button::secondary)
-                    .on_press_maybe((!protegee).then(|| Message::TerminerApp(a.pids.clone()))),
-            ]
-            .spacing(6),
-        );
-    }
+                    .style(iced::widget::button::primary)
+                    .on_press(Message::AllerFenetre(w.adresse.clone()))
+            }),
+            // Hyprland ou le bureau dedans (`session-2.scope`) : tout
+            // terminer fermerait la session.
+            button(text(t("Terminer l'application")).size(12))
+                .padding([3, 8])
+                .style(iced::widget::button::secondary)
+                .on_press_maybe((!protegee).then(|| Message::TerminerApp(a.pids.clone()))),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        cellule(nom)
+    };
+    let r = g.donnees(
+        nom,
+        [
+            cellule(a.pids.len().to_string()),
+            Space::new().into(),
+            cpu.wrapping(Wrapping::None).into(),
+            cellule(octets(a.mem, f)),
+            cellule(if a.io > 0.0 {
+                debit(a.io, f)
+            } else {
+                String::new()
+            }),
+            Space::new().into(),
+            Space::new().into(),
+            groupe(app, desechapper(&a.unite)),
+        ],
+    );
     button(r)
-        .padding([3, 6])
+        .padding([3.0, RETRAIT])
         .width(Fill)
+        .clip(true)
         .style(d.element(choisi))
         .on_press(Message::ChoisirPid(a.racine()))
         .into()
 }
 
-fn cellule<'a>(s: String, part: u16) -> Element<'a, Message> {
-    text(s).size(13).width(Length::FillPortion(part)).into()
+/// Texte d'une case : une ligne, la case le coupe à sa largeur. Sans cela
+/// un nom sans espace (`chromium-browser`, un chemin) déborde sur les
+/// colonnes voisines : le texte ne se coupe qu'entre deux mots.
+fn cellule<'a>(s: String) -> Element<'a, Message> {
+    text(s).size(13).wrapping(Wrapping::None).into()
 }
 
-fn ligne<'a>(app: &'a App, p: &'a Proc, profondeur: usize) -> Element<'a, Message> {
+fn groupe<'a>(app: &App, s: String) -> Element<'a, Message> {
+    text(s)
+        .size(12)
+        .color(app.design.discret)
+        .wrapping(Wrapping::None)
+        .into()
+}
+
+/// Case du tableau, à sa largeur, qui rogne ce qui dépasse.
+fn case<'a>(e: Element<'a, Message>, largeur: impl Into<iced::Length>) -> Element<'a, Message> {
+    container(e).width(largeur).clip(true).into()
+}
+
+fn ligne<'a>(app: &'a App, g: Grille, p: &'a Proc, profondeur: usize) -> Element<'a, Message> {
     let d = &app.design;
     let f = fr();
     let retrait = if profondeur > 0 {
@@ -305,34 +411,27 @@ fn ligne<'a>(app: &'a App, p: &'a Proc, profondeur: usize) -> Element<'a, Messag
         } else {
             d.encre
         })
-        .width(Length::FillPortion(1));
-    button(
-        row![
-            cellule(nom, 5),
-            cellule(p.pid.to_string(), 1),
-            cellule(p.user.clone(), 2),
-            cpu,
-            cellule(octets(p.mem, f), 2),
-            cellule(
-                if p.io > 0.0 {
-                    debit(p.io, f)
-                } else {
-                    String::new()
-                },
-                2
-            ),
-            cellule(gpu, 1),
-            cellule(p.nice.to_string(), 1),
-            text(court(&desechapper(p.unit()), 30))
-                .size(12)
-                .color(d.discret)
-                .width(Length::FillPortion(3)),
-        ]
-        .spacing(0)
-        .align_y(Alignment::Center),
-    )
-    .padding([3, 6])
+        .wrapping(Wrapping::None);
+    button(g.donnees(
+        cellule(nom),
+        [
+            cellule(p.pid.to_string()),
+            cellule(p.user.clone()),
+            cpu.into(),
+            cellule(octets(p.mem, f)),
+            cellule(if p.io > 0.0 {
+                debit(p.io, f)
+            } else {
+                String::new()
+            }),
+            cellule(gpu),
+            cellule(p.nice.to_string()),
+            groupe(app, desechapper(p.unit())),
+        ],
+    ))
+    .padding([3.0, RETRAIT])
     .width(Fill)
+    .clip(true)
     .style(d.element(app.pid == Some(p.pid)))
     .on_press(Message::ChoisirPid(p.pid))
     .into()

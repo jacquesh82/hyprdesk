@@ -1,12 +1,14 @@
 //! Vues de HyprNote : la liste des notes, l'éditeur, l'aperçu.
 
+pub mod editeur;
+pub mod panneau;
 pub mod style;
 
 use std::time::SystemTime;
 
+use editeur::{Action, Binding, Edit};
 use hyprdesk_note::depot::{self, Erreur};
 use hyprdesk_note::texte::Prefixe;
-use iced::widget::text_editor::{self, Action, Binding, Edit};
 use iced::widget::{
     Space, button, column, container, markdown, opaque, responsive, row, rule, scrollable, stack,
     text, text_input,
@@ -19,18 +21,33 @@ use crate::config::Affichage;
 use crate::langue::{fr, t, tf};
 use style::Design;
 
-const MINDLOG: Font = Font::with_name("Mindlog");
+pub(crate) const MINDLOG: Font = Font::with_name("Mindlog");
 
 pub fn vue(app: &App) -> Element<'_, Message> {
     let fond = app.design.fond;
     let corps = responsive(|taille| {
-        let note = note(app, taille.width);
+        // Panneau des plugins à droite (MLG-714), s'il reste de la place
+        // pour écrire.
+        let ouvert = app
+            .config
+            .panneau
+            .as_deref()
+            .filter(|_| taille.width >= 620.0);
+        let large = ouvert.map_or(0.0, |_| panneau::largeur(taille.width));
+        let note = note(
+            app,
+            taille.width - if large > 0.0 { large + 12.0 } else { 0.0 },
+        );
+        let mut r = row![].spacing(12);
         if app.config.volet {
             let l = if taille.width < 720.0 { 190.0 } else { 250.0 };
-            row![volet(app, l), note].spacing(12).into()
-        } else {
-            note
+            r = r.push(volet(app, l));
         }
+        r = r.push(note);
+        if let Some(o) = ouvert {
+            r = r.push(panneau::panneau(app, o, large));
+        }
+        r.into()
     });
     let page = container(corps)
         .padding(12)
@@ -46,7 +63,7 @@ pub fn vue(app: &App) -> Element<'_, Message> {
     }
 }
 
-fn petit<'a>(
+pub(crate) fn petit<'a>(
     d: &Design,
     nom: impl text::IntoFragment<'a>,
     choisi: bool,
@@ -59,6 +76,40 @@ fn petit<'a>(
         .into()
 }
 
+// ---- Onglets ----
+
+/// Un onglet par note ouverte dans la fenêtre (affichée dès le deuxième).
+fn onglets(app: &App) -> Element<'_, Message> {
+    let d = &app.design;
+    let mut r = row![].spacing(4).align_y(Alignment::Center);
+    for (i, (nom, modifiee)) in app.titres().into_iter().enumerate() {
+        let choisi = i == app.actif;
+        let mut nom: String = nom.chars().take(28).collect();
+        if modifiee {
+            nom.insert_str(0, "● ");
+        }
+        let onglet = row![
+            button(text(nom).size(13).wrapping(text::Wrapping::None))
+                .padding([4, 9])
+                .style(d.element(choisi))
+                .on_press(Message::Onglet(i)),
+            button(text("×").size(13).line_height(1.0))
+                .padding([4, 6])
+                .style(d.element(false))
+                .on_press(Message::FermerOnglet(i)),
+        ]
+        .align_y(Alignment::Center);
+        r = r.push(onglet);
+    }
+    r = r.push(
+        button(text("+").size(14).line_height(1.0))
+            .padding([4, 9])
+            .style(d.element(false))
+            .on_press(Message::NouvelOnglet),
+    );
+    r.wrap().vertical_spacing(4).into()
+}
+
 // ---- Liste ----
 
 fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
@@ -69,11 +120,20 @@ fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
             ..MINDLOG
         }),
         Space::new().width(Fill),
+        button(text(t("Onglet")).size(13))
+            .padding([4, 8])
+            .style(d.element(false))
+            .on_press(Message::NouvelOnglet),
+        button(text(t("Fenêtre")).size(13))
+            .padding([4, 8])
+            .style(d.element(false))
+            .on_press(Message::NouvelleFenetre),
         button(text("+").size(18).line_height(1.0))
             .padding([3, 10])
             .style(d.principal())
             .on_press(Message::Aller(Suite::Nouvelle)),
     ]
+    .spacing(4)
     .align_y(Alignment::Center);
     let champ = container(
         text_input(t("Rechercher dans les notes"), &app.requete)
@@ -199,7 +259,11 @@ fn note(app: &App, largeur: f32) -> Element<'_, Message> {
         Affichage::Edition
     };
     let place = largeur - if app.config.volet { 250.0 } else { 0.0 };
-    let mut col = column![tete(app, place > 560.0)].spacing(8);
+    let mut col = column![].spacing(8);
+    if app.onglets.len() > 1 {
+        col = col.push(onglets(app));
+    }
+    col = col.push(tete(app, place > 560.0));
     if affichage != Affichage::Lecture {
         col = col.push(outils(app));
     }
@@ -250,8 +314,14 @@ fn tete(app: &App, large: bool) -> Element<'_, Message> {
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-    let format = if app.note.markdown { ".md" } else { ".txt" };
-    let mut boutons = row![petit(d, format, false, Some(Message::Format))].spacing(4);
+    let mut boutons = if app.note_convertible() {
+        let format = if app.note.markdown { ".md" } else { ".txt" };
+        row![petit(d, format, false, Some(Message::Format))]
+    } else {
+        // Un autre fichier garde son extension : son langage, pour mémoire.
+        row![petit(d, app.langage().nom(), false, None)]
+    }
+    .spacing(4);
     if app.note.markdown {
         for (a, nom) in [
             (Affichage::Edition, t("Écrire")),
@@ -263,6 +333,17 @@ fn tete(app: &App, large: bool) -> Element<'_, Message> {
         }
     }
     boutons = boutons.push(petit(d, t("Corbeille"), false, Some(Message::Corbeille)));
+    // Panneaux des plugins (LYRA…), sinon la liste des plugins.
+    let ouvert = app.config.panneau.as_deref();
+    let mut panneaux = app.plugins.avec_panneau();
+    if panneaux.is_empty() {
+        panneaux.push((crate::plugins::GESTION.to_owned(), t("Plugins").to_owned()));
+    }
+    for (id, titre) in panneaux {
+        let choisi = ouvert == Some(id.as_str());
+        let m = Message::Panneau((!choisi).then_some(id));
+        boutons = boutons.push(petit(d, titre, choisi, Some(m)));
+    }
     if large {
         nom.push(boutons).into()
     } else {
@@ -302,11 +383,25 @@ fn outils(app: &App) -> Element<'_, Message> {
             r = r.push(petit(d, nom, false, Some(m)));
         }
     }
+    // Un format de données se lit toujours en chasse fixe.
+    let structure = app.langage().structure();
     r.push(petit(
         d,
         t("Chasse fixe"),
-        app.config.chasse_fixe,
-        Some(Message::ChasseFixe),
+        app.chasse_fixe(),
+        (!structure).then_some(Message::ChasseFixe),
+    ))
+    .push(petit(
+        d,
+        t("Numéros"),
+        app.config.numeros,
+        Some(Message::Numeros),
+    ))
+    .push(petit(
+        d,
+        t("À la ligne"),
+        app.config.retour,
+        Some(Message::RetourLigne),
     ))
     .wrap()
     .into()
@@ -314,7 +409,7 @@ fn outils(app: &App) -> Element<'_, Message> {
 
 fn editeur(app: &App) -> Element<'_, Message> {
     let reglages = Reglages {
-        markdown: app.note.markdown,
+        langage: app.langage(),
         motif: app
             .recherche
             .as_ref()
@@ -325,12 +420,12 @@ fn editeur(app: &App) -> Element<'_, Message> {
             .as_ref()
             .and_then(|r| r.trouvees.get(r.i).cloned()),
     };
-    text_editor::TextEditor::new(&app.contenu)
+    editeur::TextEditor::new(&app.contenu)
         .id(EDITEUR)
         .placeholder(t("Écrivez ici…"))
         .on_action(Message::Edition)
         .key_binding(touche)
-        .font(if app.config.chasse_fixe {
+        .font(if app.chasse_fixe() {
             Font::MONOSPACE
         } else {
             MINDLOG
@@ -338,6 +433,12 @@ fn editeur(app: &App) -> Element<'_, Message> {
         .size(app.config.taille)
         .line_height(1.5)
         .padding([12, 16])
+        .numeros(app.config.numeros)
+        .wrapping(if app.config.retour {
+            text::Wrapping::WordOrGlyph
+        } else {
+            text::Wrapping::None
+        })
         .height(Fill)
         .style(app.design.editeur())
         .highlight_with::<Coloration>(reglages, coloration::format)
@@ -345,9 +446,9 @@ fn editeur(app: &App) -> Element<'_, Message> {
 }
 
 /// Raccourcis propres à l'éditeur ; le reste garde son sens habituel.
-fn touche(k: text_editor::KeyPress) -> Option<Binding<Message>> {
+fn touche(k: editeur::KeyPress) -> Option<Binding<Message>> {
     use keyboard::key::Named;
-    if !matches!(k.status, text_editor::Status::Focused { .. }) {
+    if !matches!(k.status, editeur::Status::Focused { .. }) {
         return None;
     }
     let m = k.modifiers;

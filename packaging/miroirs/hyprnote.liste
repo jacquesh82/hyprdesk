@@ -6,6 +6,7 @@ depot   jacquesh82/hyprnote
 paquet  hyprdesk-note
 membre  crates/hyprdesk-note
 membre  crates/hyprdesk-theme-client
+membre  crates/hyprnote-plugin
 patch   iced_wgpu
 patch   iced_graphics
 patch   iced_tiny_skia

@@ -1,8 +1,10 @@
-//! Couleurs de l'éditeur : Markdown, et ce que la recherche a trouvé.
+//! Couleurs de l'éditeur : Markdown, formats de données (JSON, YAML, XML,
+//! INI, TOML : [`hyprdesk_note::syntaxe`]), et ce que la recherche a trouvé.
 
 use std::ops::Range;
 
 use hyprdesk_note::recherche;
+use hyprdesk_note::syntaxe::{self, Etat, Jeton, Langage};
 use hyprdesk_note::texte::decouper;
 use iced::advanced::text::Highlighter;
 use iced::advanced::text::highlighter::Format;
@@ -10,7 +12,7 @@ use iced::{Color, Font, Theme, font};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Reglages {
-    pub markdown: bool,
+    pub langage: Langage,
     pub motif: String,
     /// L'occurrence courante : ligne et octets.
     pub courante: Option<(usize, Range<usize>)>,
@@ -26,12 +28,14 @@ pub enum Genre {
     Citation,
     Trouve,
     Courant,
+    Syntaxe(Jeton),
 }
 
 pub struct Coloration {
     r: Reglages,
-    /// Pour chaque ligne vue : elle commence dans un bloc de code.
-    dans_code: Vec<bool>,
+    /// Pour chaque ligne vue : l'état où elle commence (bloc de code,
+    /// commentaire XML…).
+    etats: Vec<Etat>,
     ligne: usize,
 }
 
@@ -43,7 +47,7 @@ impl Highlighter for Coloration {
     fn new(r: &Reglages) -> Self {
         Self {
             r: r.clone(),
-            dans_code: vec![false],
+            etats: vec![Etat::Rien],
             ligne: 0,
         }
     }
@@ -55,27 +59,40 @@ impl Highlighter for Coloration {
     fn change_line(&mut self, ligne: usize) {
         if ligne < self.ligne {
             self.ligne = ligne;
-            self.dans_code.truncate(ligne + 1);
+            self.etats.truncate(ligne + 1);
         }
     }
 
     fn highlight_line(&mut self, l: &str) -> Self::Iterator<'_> {
         let n = self.ligne;
         self.ligne += 1;
-        let code = self.dans_code.get(n).copied().unwrap_or(false);
+        let etat = self.etats.get(n).copied().unwrap_or_default();
         let mut out = Vec::new();
-        let mut suite = code;
-        if self.r.markdown {
-            let cloture = l.trim_start().starts_with("```") || l.trim_start().starts_with("~~~");
-            suite = code != cloture;
-            if code || cloture {
-                out.push((0..l.len(), Genre::Code));
-            } else {
-                markdown(l, &mut out);
+        let suite = match self.r.langage {
+            Langage::Markdown => {
+                let code = etat == Etat::CodeMarkdown;
+                let cloture =
+                    l.trim_start().starts_with("```") || l.trim_start().starts_with("~~~");
+                if code || cloture {
+                    out.push((0..l.len(), Genre::Code));
+                } else {
+                    markdown(l, &mut out);
+                }
+                if code != cloture {
+                    Etat::CodeMarkdown
+                } else {
+                    Etat::Rien
+                }
             }
-        }
-        self.dans_code.truncate(n + 1);
-        self.dans_code.push(suite);
+            langage => {
+                let mut jetons = Vec::new();
+                let suite = syntaxe::ligne(langage, etat, l, &mut jetons);
+                out.extend(jetons.into_iter().map(|(r, j)| (r, Genre::Syntaxe(j))));
+                suite
+            }
+        };
+        self.etats.truncate(n + 1);
+        self.etats.push(suite);
         for r in recherche::occurrences(l, &self.r.motif) {
             let courant = self.r.courante.as_ref() == Some(&(n, r.clone()));
             out.push((
@@ -142,6 +159,13 @@ pub fn format(g: &Genre, theme: &Theme) -> Format<Font> {
         weight: font::Weight::Bold,
         ..Font::with_name("Mindlog")
     };
+    // Entre deux couleurs du thème.
+    let entre = |a: Color, b: Color, t: f32| Color {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: 1.0,
+    };
     let (color, font) = match g {
         Genre::Titre => (p.primary, Some(gras)),
         Genre::Marque | Genre::Lien => (p.primary, None),
@@ -150,10 +174,28 @@ pub fn format(g: &Genre, theme: &Theme) -> Format<Font> {
         Genre::Citation => (pale, None),
         Genre::Trouve => (p.warning, None),
         Genre::Courant => (p.danger, Some(gras)),
+        Genre::Syntaxe(j) => match j {
+            Jeton::Cle | Jeton::Balise => (p.primary, None),
+            Jeton::Section => (p.primary, Some(gras_fixe())),
+            Jeton::Chaine => (p.success, None),
+            Jeton::Nombre | Jeton::Mot => (entre(p.danger, p.primary, 0.45), None),
+            Jeton::Attribut => (entre(p.primary, p.success, 0.5), None),
+            Jeton::Commentaire => (Color { a: 0.5, ..p.text }, None),
+            Jeton::Marque => (entre(p.text, p.primary, 0.5), None),
+        },
     };
     Format {
         color: Some(color),
         font,
+    }
+}
+
+/// Chasse fixe grasse, pour les sections : les formats de données se lisent
+/// en chasse fixe.
+fn gras_fixe() -> Font {
+    Font {
+        weight: font::Weight::Bold,
+        ..Font::MONOSPACE
     }
 }
 
@@ -170,7 +212,7 @@ mod tests {
     #[test]
     fn lignes_de_markdown() {
         let mut h = Coloration::new(&Reglages {
-            markdown: true,
+            langage: Langage::Markdown,
             ..Default::default()
         });
         assert_eq!(c(&mut h, "# Été"), [("# Été".into(), Genre::Titre)]);
@@ -193,6 +235,29 @@ mod tests {
         h.change_line(4);
         assert_eq!(h.current_line(), 4);
         assert_eq!(c(&mut h, "# pas un titre")[0].1, Genre::Code);
+    }
+
+    #[test]
+    fn formats_de_donnees() {
+        let mut h = Coloration::new(&Reglages {
+            langage: Langage::Xml,
+            motif: "b".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            c(&mut h, "<!-- a"),
+            [("<!-- a".into(), Genre::Syntaxe(Jeton::Commentaire))]
+        );
+        // L'état passe à la ligne suivante, et la recherche colore par-dessus.
+        assert_eq!(
+            c(&mut h, "b -->"),
+            [
+                ("b -->".into(), Genre::Syntaxe(Jeton::Commentaire)),
+                ("b".into(), Genre::Trouve)
+            ]
+        );
+        h.change_line(1);
+        assert_eq!(c(&mut h, "x")[0].1, Genre::Syntaxe(Jeton::Commentaire));
     }
 
     #[test]
