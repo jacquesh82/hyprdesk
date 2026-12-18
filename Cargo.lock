@@ -1950,6 +1950,8 @@ version = "0.1.0"
 dependencies = [
  "hyprdesk-theme-client",
  "iced",
+ "iced_core",
+ "iced_graphics",
  "libc",
  "serde",
  "serde_json",

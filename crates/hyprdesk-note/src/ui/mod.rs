@@ -1,12 +1,13 @@
 //! Vues de HyprNote : la liste des notes, l'éditeur, l'aperçu.
 
+pub mod editeur;
 pub mod style;
 
 use std::time::SystemTime;
 
+use editeur::{Action, Binding, Edit};
 use hyprdesk_note::depot::{self, Erreur};
 use hyprdesk_note::texte::Prefixe;
-use iced::widget::text_editor::{self, Action, Binding, Edit};
 use iced::widget::{
     Space, button, column, container, markdown, opaque, responsive, row, rule, scrollable, stack,
     text, text_input,
@@ -333,7 +334,7 @@ fn editeur(app: &App) -> Element<'_, Message> {
             .as_ref()
             .and_then(|r| r.trouvees.get(r.i).cloned()),
     };
-    text_editor::TextEditor::new(&app.contenu)
+    editeur::TextEditor::new(&app.contenu)
         .id(EDITEUR)
         .placeholder(t("Écrivez ici…"))
         .on_action(Message::Edition)
@@ -353,9 +354,9 @@ fn editeur(app: &App) -> Element<'_, Message> {
 }
 
 /// Raccourcis propres à l'éditeur ; le reste garde son sens habituel.
-fn touche(k: text_editor::KeyPress) -> Option<Binding<Message>> {
+fn touche(k: editeur::KeyPress) -> Option<Binding<Message>> {
     use keyboard::key::Named;
-    if !matches!(k.status, text_editor::Status::Focused { .. }) {
+    if !matches!(k.status, editeur::Status::Focused { .. }) {
         return None;
     }
     let m = k.modifiers;

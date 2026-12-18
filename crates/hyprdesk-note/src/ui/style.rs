@@ -2,7 +2,9 @@
 //! (lue par `hyprdesk-theme-client`), sinon un thème sombre par défaut.
 
 use hyprdesk_theme_client::Palette;
-use iced::widget::{button, container, text_editor, text_input};
+use iced::widget::{button, container, text_input};
+
+use crate::ui::editeur as text_editor;
 use iced::{Background, Border, Color, Theme};
 
 #[derive(Debug, Clone, Copy)]

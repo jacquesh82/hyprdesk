@@ -22,7 +22,7 @@ required-features = ["ui"]
 
 [features]
 default = ["ui"]
-ui = ["dep:iced", "dep:tokio", "dep:hyprdesk-theme-client"]
+ui = ["dep:iced", "dep:iced_core", "dep:iced_graphics", "dep:tokio", "dep:hyprdesk-theme-client"]
 
 [dependencies]
 libc = "0.2"
@@ -33,4 +33,8 @@ tempfile = "3"
 trash = "5.4"
 hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
 iced = { version = "0.14", features = ["advanced", "markdown", "tokio"], optional = true }
+# L'éditeur copié d'iced (src/ui/editeur.rs) : iced_core pour ses types,
+# iced_graphics (vendor/) pour lire les lignes visibles de son tampon.
+iced_core = { version = "0.14", optional = true }
+iced_graphics = { version = "0.14", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util"], optional = true }

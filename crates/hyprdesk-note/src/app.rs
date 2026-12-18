@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::ui::editeur::{Action, Content, Cursor, Edit, Position};
 use hyprdesk_note::annuler::{Copie, Genre, Historique};
 use hyprdesk_note::depot::{self, Erreur, Note};
 use hyprdesk_note::recherche::{self, Trouvee};
@@ -16,7 +17,6 @@ use hyprdesk_note::syntaxe::Langage;
 use hyprdesk_note::texte::{self, Compte, Entree, Prefixe};
 use hyprdesk_theme_client::{Palette, ThemeClient};
 use iced::futures::{SinkExt, Stream};
-use iced::widget::text_editor::{Action, Content, Cursor, Edit, Position};
 use iced::widget::{markdown, operation};
 use iced::{Element, Subscription, Task, Theme, stream};
 use serde::{Deserialize, Serialize};
