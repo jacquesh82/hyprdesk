@@ -27,8 +27,10 @@ use crate::plugins::{Effet, GESTION, Plugins};
 use crate::ui::style::Design;
 use hyprnote_plugin::{Document, Event as PluginEvent, Portee};
 
+mod edition;
 mod fichiers;
 mod lecture;
+pub use edition::{Chemin, Commande, Sens, chemin_de, formatable};
 pub use fichiers::{CHAMP_FICHIER, CHAMP_RECHERCHE, Geste, Icone};
 pub use lecture::{CHAMP_LIGNE, CHAMP_MOTIF, Geste as GesteLecture, Lecture};
 
@@ -81,6 +83,9 @@ pub enum Message {
     /// Gros fichier en lecture (MLG-711).
     Lecture(GesteLecture),
     Edition(Action),
+    /// Menu contextuel, presse-papiers, chemin, format, sélection
+    /// verticale (MLG-728 à MLG-731).
+    Commande(Commande),
     /// Entrée dans l'éditeur : continue les listes.
     Entree,
     Annuler,
@@ -244,6 +249,11 @@ pub struct App {
     pub dialogue: Option<Suite>,
     pub erreur: Option<String>,
     pub info: Option<String>,
+    /// Menu contextuel de l'éditeur ouvert, au point de la fenêtre
+    /// (MLG-728).
+    pub menu_editeur: Option<iced::Point>,
+    /// Sélection verticale en cours (MLG-731).
+    pub bloc: Option<hyprdesk_note::colonne::Bloc>,
     pub plugins: Plugins,
     /// Tous les onglets ; celui d'indice `actif` est vide, sa note est
     /// dans les champs ci-dessus.
@@ -354,6 +364,8 @@ impl App {
             dialogue: None,
             erreur: None,
             info: None,
+            menu_editeur: None,
+            bloc: None,
             plugins: Plugins::aucun(crate::langue::fr()),
             onglets: vec![Onglet::vide()],
             actif: 0,
@@ -468,6 +480,7 @@ impl App {
     }
 
     fn revenir(&mut self, c: Copie) -> Task<Message> {
+        self.bloc = None;
         self.contenu = Content::with_text(&c.texte);
         self.contenu.move_to(Cursor {
             position: position(c.curseur.0, c.curseur.1),
@@ -1227,6 +1240,8 @@ impl App {
     }
 
     fn autre_document(&mut self) {
+        self.bloc = None;
+        self.menu_editeur = None;
         // Les propositions portaient sur l'ancien document.
         while !self.plugins.propositions.is_empty() {
             self.plugins.trancher(0, false);
@@ -1359,6 +1374,15 @@ impl App {
         }
         match m {
             Message::Edition(a) => {
+                self.menu_editeur = None;
+                if let Action::Edit(e) = &a
+                    && let Some(tache) = self.edition_bloc(e)
+                {
+                    return tache;
+                }
+                if !matches!(a, Action::Scroll { .. } | Action::Edit(_)) {
+                    self.bloc = None;
+                }
                 let genre = match &a {
                     Action::Edit(Edit::Insert(_)) => Genre::Frappe,
                     Action::Edit(Edit::Backspace | Edit::Delete) => Genre::Effacement,
@@ -1372,7 +1396,11 @@ impl App {
                 self.contenu.perform(a);
                 return self.touchee();
             }
-            Message::Entree => return self.entree(),
+            Message::Commande(c) => return self.commande(c),
+            Message::Entree => {
+                self.bloc = None;
+                return self.entree();
+            }
             Message::Annuler => {
                 let c = &self.contenu;
                 if let Some(c) = self.historique.annuler(|| Self::copie(c)) {
@@ -1491,6 +1519,9 @@ impl App {
                 }
             }
             Message::Echap => {
+                if self.menu_editeur.take().is_some() || self.bloc.take().is_some() {
+                    return Task::none();
+                }
                 if self.echap_fichiers() {
                     return Task::none();
                 }
