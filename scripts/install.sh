@@ -59,6 +59,8 @@
 #   --no-autostart           ne pas ajouter le démarrage à la connexion
 #   --no-lock-key            ne pas poser SUPER + L -> hyprdesk lock
 #   --remove-hyprpaper       retirer hyprpaper de l'autostart (hyprdesk dessine le fond)
+#   --keep-polkit-agent      garder l'agent polkit déjà lancé (polkit-kde…) ; sinon
+#                            celui de hyprdesk prend sa place (MLG-703)
 #   --greeter                comme --mode full
 #   --no-greeter             l'écran de connexion n'est pas touché cette fois,
 #                            quel que soit le mode (update.sh)
@@ -71,9 +73,11 @@
 #                            brightnessctl) : installés et leurs services démarrés
 #                            (coché dans l'assistant), ou laissés de côté ; sans
 #                            l'un ni l'autre : avec les dépendances facultatives
-#   --note-calc | --no-note-calc  installer HyprNote (bloc-notes) et HyprCalc
-#                            (calculatrice), ou non (installés par défaut, cochés
-#                            dans l'assistant ; non : des copies déjà là restent)
+#   --<application> | --no-<application>  installer une application autonome, ou
+#                            non : hyprfiles, hyprterm, hyprperf, hyprstore, hyprnote,
+#                            hyprcalc (installées par défaut, cochées dans
+#                            l'assistant ; non : une copie déjà là reste)
+#   --no-apps                aucune application : le bureau seul
 #   --lyra | --no-lyra       installer LYRA, l'assistante IA, ou non (sans l'un ni
 #                            l'autre : gardée si déjà là ; compilée depuis
 #                            mindlog.hyprland_tools, à la release de
@@ -114,6 +118,7 @@ SYSTEM_KEYBOARD=0
 AUTOSTART=1
 LOCK_KEY=1
 REMOVE_HYPRPAPER=0
+POLKIT_TAKE=1
 GREETER=""
 MODE=""
 MODE_FROM=""
@@ -123,7 +128,7 @@ REMOVE_HYPRPAPER_SET=0
 GREETER_KEEP=0
 OPT_DEPS=""
 WIDGET_DEPS=""
-NOTE_CALC=1
+declare -A APP_WANT=()
 LYRA=auto
 MYMFA=auto
 HYPRBARS=1
@@ -145,6 +150,7 @@ while [ $# -gt 0 ]; do
         --no-autostart) AUTOSTART=0 ;;
         --no-lock-key) LOCK_KEY=0 ;;
         --remove-hyprpaper) REMOVE_HYPRPAPER=1; REMOVE_HYPRPAPER_SET=1 ;;
+        --keep-polkit-agent) POLKIT_TAKE=0 ;;
         --mode) MODE="${2:?--mode full|hyprland}"; MODE_FROM=explicit; shift ;;
         --greeter) GREETER=yes ;;
         --no-greeter) GREETER=no; GREETER_KEEP=1 ;;
@@ -153,8 +159,10 @@ while [ $# -gt 0 ]; do
         --optional-deps) OPT_DEPS="${2:?--optional-deps ask|all|none}"; shift ;;
         --widget-deps) WIDGET_DEPS=1 ;;
         --no-widget-deps) WIDGET_DEPS=0 ;;
-        --note-calc) NOTE_CALC=1 ;;
-        --no-note-calc) NOTE_CALC=0 ;;
+        --no-apps) while IFS=$'\t' read -r app _; do APP_WANT[$app]=0; done < <(grep -v '^#' packaging/applications.tsv) ;;
+        # Options de la 0.5, retenues par des installations (install-options).
+        --note-calc) APP_WANT[hyprnote]=1 APP_WANT[hyprcalc]=1 ;;
+        --no-note-calc) APP_WANT[hyprnote]=0 APP_WANT[hyprcalc]=0 ;;
         --lyra) LYRA=1 ;;
         --no-lyra) LYRA=0 ;;
         --mymfa) MYMFA=1 ;;
@@ -163,8 +171,14 @@ while [ $# -gt 0 ]; do
         --fingerprint) FINGERPRINT=1 ;;
         --no-fingerprint) FINGERPRINT=0 ;;
         --verbose) export HYPRDESK_VERBOSE=1 ;;
-        -h|--help) sed -n '7,95p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-        *) echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2 ;;
+        -h|--help) sed -n '7,/^set /p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit 0 ;;
+        # Applications autonomes : --<nom> | --no-<nom> (packaging/applications.tsv).
+        *) app="${1#--}"; app="${app#no-}"
+            if [[ "$1" == --* ]] && grep -q "^$app"$'\t' packaging/applications.tsv; then
+                [[ "$1" == --no-* ]] && APP_WANT[$app]=0 || APP_WANT[$app]=1
+            else
+                echo "argument inconnu / unknown argument : $1 (--help)" >&2; exit 2
+            fi ;;
     esac
     shift
 done
@@ -416,7 +430,11 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
         "cargo build --release: 3 to 10 min the first time, a few seconds afterwards."
     HD_HINT="$(t "lisez l'erreur ci-dessus ; une bibliothèque de développement absente se règle en relançant sans --no-deps" \
                  "read the error above; a missing development library is fixed by running again without --no-deps")"
-    hd_run "$(t "compilation de hyprdesk" "building hyprdesk")" cargo build --release --locked
+    # Le bureau et les applications choisies, rien d'autre.
+    mapfile -t APPS < <(plan_apps)
+    mapfile -t BUILD_ARGS < <(hyprdesk_build_args "${APPS[@]}")
+    hd_run "$(t "compilation de hyprdesk" "building hyprdesk")${APPS[*]:+, ${APPS[*]}}" \
+        cargo build --release --locked "${BUILD_ARGS[@]}"
     PKG_FILE=""
     # Pile PAM du verrouillage, que le paquet pose sinon (postinstall.sh) :
     # sans elle, hyprdesk se replie sur « login ». Jamais écrasée.
@@ -462,7 +480,7 @@ else
         exit 1
     fi
     hd_sudo_ready "$(t "installer le paquet hyprdesk $REL" "install the hyprdesk $REL package")" || exit 1
-    hd_run "$(t "installation du paquet" "installing the package")" release_pkg_install "$PKG_FILE" "$PM"
+    hd_run "$(t "installation du paquet" "installing the package")" release_pkg_install "$PM" "$PKG_FILE"
     hd_ok "hyprdesk $REL → /usr/bin/hyprdesk"
 fi
 
@@ -485,15 +503,14 @@ plan_step binary "$BIN" "$BIN"
 HD_HINT="$(t "vérifiez que $BIN_DIR est accessible en écriture" "check that $BIN_DIR is writable")"
 mkdir -p "$BIN_DIR"
 if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
-    # Tous les binaires du dépôt (HYPRDESK_BINARIES, MLG-442) : les dédiés
-    # d'abord (verrouillage, connexion, polkit, portail, moteur de thème),
-    # HyprFiles (hyprdesk-scout et son lien hyprfiles), hyprdesk en dernier :
-    # il ne lance les autres que s'ils sont là. Chaque copie remplace
+    # Les binaires du bureau (HYPRDESK_BINARIES, MLG-442) : les dédiés d'abord
+    # (verrouillage, connexion, polkit, portail, moteur de thème), hyprdesk en
+    # dernier : il ne lance les autres que s'ils sont là. Chaque copie remplace
     # l'ancienne d'un coup (mv), jamais un binaire à moitié écrit.
     hyprdesk_bins_place "${CARGO_TARGET_DIR:-target}/release" "$BIN_DIR"
     BINS_STALE="$(hyprdesk_bins_differ "${CARGO_TARGET_DIR:-target}/release" "$BIN_DIR" | tr '\n' ' ')"
     [[ -z "$BINS_STALE" ]] || { hd_die_line "$(t "binaires différents de la compilation :" "binaries differ from the build:") $BINS_STALE"; false; }
-    hd_ok "$(t "${#HYPRDESK_BINARIES[@]} binaires posés dans" "${#HYPRDESK_BINARIES[@]} binaries installed in") ${BIN_DIR/#$HOME/\~} : ${HYPRDESK_BINARIES[*]}, ${HYPRDESK_BIN_LINKS[*]%%:*}"
+    hd_ok "$(t "${#HYPRDESK_BINARIES[@]} binaires posés dans" "${#HYPRDESK_BINARIES[@]} binaries installed in") ${BIN_DIR/#$HOME/\~} : ${HYPRDESK_BINARIES[*]}"
     # Commit de la compilation, pour update.sh (seconde ligne « modifie » :
     # arbre de travail modifié, compilé tel quel).
     INSTALL_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hyprdesk"
@@ -503,7 +520,7 @@ if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
 else
     # Une ancienne copie dans ~/.local/bin (installations d'avant, ou une
     # compilation) passerait devant /usr/bin dans le PATH : chaque binaire
-    # que le paquet fournit y est retiré (HyprFiles avec son lien).
+    # que le paquet fournit y est retiré.
     while IFS= read -r b; do
         hd_note "$(t "ancienne copie retirée : $BIN_DIR/$b (le paquet fait foi)" "old copy removed: $BIN_DIR/$b (the package is the reference)")"
     done < <(hyprdesk_bins_clear_user "$BIN_DIR")
@@ -513,56 +530,90 @@ else
 fi
 hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
 
-# -- HyprNote et HyprCalc --------------------------------------------------------------
-# Au choix, cochés par défaut (MLG-679, MLG-683) : compilés avec le dépôt, ou
-# par leur paquet de la release (hyprdesk-apps), vérifié comme celui de
-# hyprdesk. Jamais bloquant : sans eux, hyprdesk est complet. L'application
-# qui ouvrait les fichiers texte et Markdown le reste.
-APPS_OK=0
-if [[ "$NOTE_CALC" == 1 ]]; then
+# -- Applications autonomes --------------------------------------------------------------
+# HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc
+# (packaging/applications.tsv, MLG-700) : au choix, cochées par défaut ;
+# compilées avec le dépôt, ou chacune par son paquet de la release, vérifié
+# comme celui de hyprdesk. Jamais bloquant : sans elles, hyprdesk est complet.
+# HyprNote devient l'éditeur des fichiers texte (texte, Markdown, YAML, JSON,
+# XML…) là où aucun n'est choisi ; un éditeur choisi reste (MLG-706).
+mapfile -t APPS < <(plan_apps)
+APPS_DONE=()
+if ((${#APPS[@]} > 0)); then
     plan_step apps \
-        "le bloc-notes (texte et Markdown) et la calculatrice (scientifique, courbes)." \
-        "the notepad (text and Markdown) and the calculator (scientific, graphs)."
-    TEXT_DEFAULTS="$(hyprdesk_text_defaults)"
+        "celles que vous avez choisies, chacune indépendante du bureau." \
+        "the ones you chose, each independent from the desktop."
+    HD_HINT="$(t "relancez l'installation : seules celles qui manquent sont en cause" "run the install again: only the missing ones are concerned")"
     if [[ "${FROM_SOURCE:-0}" == 1 ]]; then
         APPS_DIR="$BIN_DIR"
-        hd_run "$(t "compilation de HyprNote et HyprCalc" "building HyprNote and HyprCalc")" \
-                cargo build --release --locked -p hyprdesk-note -p hyprdesk-calc \
-            && hd_run "$(t "pose dans" "installing into") ${BIN_DIR/#$HOME/\~}" \
-                hyprdesk_apps_place "${CARGO_TARGET_DIR:-target}/release" "$BIN_DIR" \
-            && APPS_OK=1
+        for a in "${APPS[@]}"; do
+            hd_run "$(hyprdesk_app_label "$a")" hyprdesk_apps_place "${CARGO_TARGET_DIR:-target}/release" "$BIN_DIR" "$a" \
+                && APPS_DONE+=("$a")
+        done
     else
         APPS_DIR=/usr/bin
-        APPS_URL="$(release_pkg_url "$REL" "$PM" hyprdesk-apps || true)"
-        if [[ -z "$APPS_URL" ]]; then
-            hd_note "$(t "la release $REL n'a pas encore le paquet hyprdesk-apps" "the $REL release does not have the hyprdesk-apps package yet")"
-        else
-            APPS_FILE="$(mktemp -d)/$(basename "$APPS_URL")"
-            hd_run "$(t "téléchargement de" "downloading") hyprdesk-apps $REL" \
-                    curl -fsSL --proto '=https' --max-time 300 -o "$APPS_FILE" "$APPS_URL" \
-                && hd_run "$(t "empreinte et signature du paquet" "package checksum and signature")" release_verify "$REL" "$APPS_FILE" \
-                && hd_sudo_ready "$(t "installer le paquet hyprdesk-apps $REL" "install the hyprdesk-apps $REL package")" \
-                && hd_run "$(t "installation du paquet" "installing the package")" release_pkg_install "$APPS_FILE" "$PM" \
-                && APPS_OK=1
-            rm -rf -- "$(dirname "$APPS_FILE")"
+        # Téléchargées et vérifiées une à une, puis installées d'un coup (une
+        # seule autorisation).
+        APPS_TMP="$(mktemp -d)"
+        RELEASE_CACHE="$APPS_TMP"
+        APPS_PKGS=() APPS_READY=()
+        for a in "${APPS[@]}"; do
+            APP_URL="$(release_pkg_url "$REL" "$PM" "$a" || true)"
+            if [[ -z "$APP_URL" ]]; then
+                # Jusqu'à la 0.5.1, le paquet hyprdesk contenait les quatre premières.
+                if hyprdesk_app_there /usr/bin "$a"; then
+                    APPS_DONE+=("$a")
+                else
+                    hd_note "$(t "la release $REL n'a pas le paquet $a" "the $REL release does not have the $a package")"
+                fi
+                continue
+            fi
+            APP_FILE="$APPS_TMP/$(basename "$APP_URL")"
+            if hd_run "$(t "téléchargement de" "downloading") $a $REL" \
+                    curl -fsSL --proto '=https' --max-time 300 -o "$APP_FILE" "$APP_URL" \
+                && hd_run "$(t "empreinte et signature de" "checksum and signature of") $a" release_verify "$REL" "$APP_FILE"; then
+                APPS_PKGS+=("$APP_FILE") APPS_READY+=("$a")
+            fi
+        done
+        if ((${#APPS_PKGS[@]} > 0)) \
+            && hd_sudo_ready "$(t "installer les applications :" "install the applications:") ${APPS_READY[*]}" \
+            && hd_run "$(t "installation des paquets" "installing the packages")" release_pkg_install "$PM" "${APPS_PKGS[@]}"; then
+            APPS_DONE+=("${APPS_READY[@]}")
         fi
+        rm -rf -- "$APPS_TMP"
+        RELEASE_CACHE=""
         # Copies de l'utilisateur : elles passeraient devant /usr/bin.
         while IFS= read -r b; do
             hd_note "$(t "ancienne copie retirée : $BIN_DIR/$b (le paquet fait foi)" "old copy removed: $BIN_DIR/$b (the package is the reference)")"
         done < <(hyprdesk_apps_remove "$BIN_DIR" --si-paquet)
     fi
-    if [[ "$APPS_OK" == 1 ]]; then
+    if ((${#APPS_DONE[@]} > 0)); then
         if [[ "$APPS_DIR" == "$BIN_DIR" ]] && command -v update-desktop-database >/dev/null 2>&1; then
             update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" >>"$HD_LOG" 2>&1 || true
         fi
-        while IFS= read -r b; do
-            hd_note "$(t "application par défaut gardée pour" "default application kept for") $b"
-        done < <(hyprdesk_text_defaults_keep "$TEXT_DEFAULTS")
-        hd_ok "hyprnote, hyprcalc → ${APPS_DIR/#$HOME/\~}"
-    else
-        hd_warn "$(t "HyprNote et HyprCalc non installés : hyprdesk continue sans eux" "HyprNote and HyprCalc not installed: hyprdesk goes on without them")"
+        hd_ok "${APPS_DONE[*]} → ${APPS_DIR/#$HOME/\~}"
+        if [[ " ${APPS_DONE[*]} " == *" hyprnote "* ]]; then
+            POSES=()
+            while IFS=$'\t' read -r quoi m app; do
+                if [[ "$quoi" == pose ]]; then
+                    POSES+=("$m")
+                elif [[ "$app" != "$HYPRNOTE_DESKTOP" ]]; then
+                    hd_note "$(t "éditeur choisi gardé pour $m :" "chosen editor kept for $m:") ${app%.desktop}"
+                fi
+            done < <(hyprdesk_hyprnote_defaults)
+            if ((${#POSES[@]} > 0)); then
+                hd_ok "$(t "HyprNote ouvre par défaut :" "HyprNote opens by default:") ${POSES[*]}"
+            fi
+        fi
     fi
 fi
+# Voulues et absentes : dites ici, reprises à la fin (« Facultatif »).
+APPS_KO=()
+for a in "${APPS[@]}"; do
+    [[ " ${APPS_DONE[*]:-} " == *" $a "* ]] || APPS_KO+=("$a")
+done
+((${#APPS_KO[@]} == 0)) \
+    || hd_warn "$(t "non installées, hyprdesk continue sans elles :" "not installed, hyprdesk goes on without them:") ${APPS_KO[*]}"
 
 # -- Helper root -----------------------------------------------------------------------
 # MLG-507 : le seul binaire que hyprdesk lance en root, posé par root dans
@@ -1231,6 +1282,28 @@ else
                  "outside a Hyprland session: hyprdesk starts at next login")"
 fi
 
+# -- Agent polkit (MLG-703) ----------------------------------------------------------------
+# polkit n'accepte qu'un agent par session, le premier inscrit : un autre
+# (polkit-kde, hyprpolkitagent…) laissait celui de hyprdesk « occupé ». Ses
+# lancements sont coupés là où ils sont (hyprland.lua et ce qu'il charge,
+# services --user), puis il s'arrête si celui de hyprdesk attend la place ;
+# la désinstallation les remet (polkit-take, dans le dossier d'état).
+if [[ "$POLKIT_TAKE" == 1 ]]; then
+    plan_step polkit \
+        "Un seul agent par session : celui de hyprdesk demande les mots de passe d'administration." \
+        "One agent per session: the hyprdesk one asks for administrator passwords."
+    POLKIT_OK=1
+    POLKIT_OUT="$("$BIN" polkit-take 2>&1)" || POLKIT_OK=0
+    printf '%s\n' "$POLKIT_OUT" >>"$HD_LOG"
+    while IFS= read -r l; do
+        [[ -n "$l" ]] || continue
+        l="${l#hyprdesk polkit-take : }"
+        if [[ "$POLKIT_OK" == 1 ]]; then hd_ok "$l"; else hd_warn "$l"; fi
+    done <<< "$POLKIT_OUT"
+    [[ "$POLKIT_OK" == 1 ]] \
+        || hd_hint "$(t "ce qui lance encore un autre agent : hyprdesk polkit-take --dry-run" "what still starts another agent: hyprdesk polkit-take --dry-run")"
+fi
+
 if [[ "$AUTOSTART" == 1 ]]; then
     plan_step autostart \
         "Une ligne dans hyprland.lua, la même avec systemd, OpenRC ou un autre." \
@@ -1478,11 +1551,11 @@ check() {
 JOURNAL="hyprdesk logs -n 50"
 check 1 "binaire $BIN ($("$BIN" --version 2>/dev/null))" "binary $BIN ($("$BIN" --version 2>/dev/null))" \
     "relancez l'installation" "run the install again" test -x "$BIN"
-# Tous les binaires du dépôt, et le lien hyprfiles, là où ils doivent être
+# Tous les binaires du bureau, là où ils doivent être
 # (MLG-442) : ~/.local/bin en compilation, /usr/bin avec le paquet.
 BINS_DIR="$(dirname "$BIN")"
-check 1 "binaires du dépôt dans $BINS_DIR (${HYPRDESK_BINARIES[*]}, hyprfiles)" \
-    "repository binaries in $BINS_DIR (${HYPRDESK_BINARIES[*]}, hyprfiles)" \
+check 1 "binaires du bureau dans $BINS_DIR (${HYPRDESK_BINARIES[*]})" \
+    "desktop binaries in $BINS_DIR (${HYPRDESK_BINARIES[*]})" \
     "absents : $(hyprdesk_bins_missing "$BINS_DIR" | tr '\n' ' ')— relancez l'installation" \
     "missing: $(hyprdesk_bins_missing "$BINS_DIR" | tr '\n' ' ')— run the install again" \
     test -z "$(hyprdesk_bins_missing "$BINS_DIR")"
@@ -1528,6 +1601,12 @@ if [[ -n "$KEYBOARD" ]]; then
     check 0 "clavier : $KB_LAYOUT ${KB_VARIANT:-}" "keyboard: $KB_LAYOUT ${KB_VARIANT:-}" \
         "Réglages → Clavier et souris" "Settings → Keyboard and mouse" \
         bash -c "grep -q 'kb_layout = \"$KB_LAYOUT\"' '$CONFIG_DIR/inputs.lua' && grep -qE '^[[:space:]]*require\\(\"inputs\"\\)' '$HYPR_CONF'"
+fi
+if [[ "$POLKIT_TAKE" == 1 && "$IN_SESSION" == 1 ]]; then
+    check 0 "agent polkit : celui de hyprdesk" "polkit agent: the hyprdesk one" \
+        "ce qui lance encore un autre agent : hyprdesk polkit-take --dry-run" \
+        "what still starts another agent: hyprdesk polkit-take --dry-run" \
+        "$BIN" polkit-take --check
 fi
 if [[ "$REMOVE_HYPRPAPER" == 1 ]]; then
     check 0 "hyprpaper retiré de l'autostart" "hyprpaper removed from autostart" "" "" \
@@ -1631,8 +1710,9 @@ fi
 if [[ "$MYMFA" == 1 ]] && ! mymfa_ready; then
     optional "$(t "myMFA : dépôt public non joint à l'installation, à retenter (réseau, ou HYPRDESK_MYMFA_SRC)" "myMFA: public repository not reached during install, try again (network, or HYPRDESK_MYMFA_SRC)")" "./scripts/install.sh --mymfa"
 fi
-if [[ "$APPS_OK" == 0 && -n "$(hyprdesk_apps_missing "$BIN_DIR")" && -n "$(hyprdesk_apps_missing /usr/bin)" ]]; then
-    optional "$(t "HyprNote et HyprCalc (bloc-notes, calculatrice)" "HyprNote and HyprCalc (notepad, calculator)")" "./scripts/$([[ "${FROM_SOURCE:-0}" == 1 ]] && echo install_nightly_build.sh || echo install.sh) --note-calc"
+if ((${#APPS_KO[@]} > 0)); then
+    optional "$(t "applications à retenter :" "applications to try again:") ${APPS_KO[*]}" \
+        "./scripts/$([[ "${FROM_SOURCE:-0}" == 1 ]] && echo install_nightly_build.sh || echo install.sh) ${APPS_KO[*]/#/--}"
 fi
 if [[ "$LYRA" == 0 ]]; then
     optional "$(t "LYRA, l'assistante IA (tiroir du dock, « Demander à LYRA »)" "LYRA, the AI assistant (dock drawer, “Ask LYRA”)")" "./scripts/install.sh --lyra"

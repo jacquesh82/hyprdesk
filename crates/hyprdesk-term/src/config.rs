@@ -53,6 +53,11 @@ pub const GLOBAL: &[Key] = &[
     key("ghost", "Suggestion de l'historique", Kind::Bool),
     key("shell_integration", "Intégration au shell", Kind::Bool),
     key(
+        "focus_follows_mouse",
+        "Le panneau sous la souris prend le clavier",
+        Kind::Bool,
+    ),
+    key(
         "confirm_close",
         "Demander avant de fermer un programme en cours",
         Kind::Bool,
@@ -118,6 +123,7 @@ fn defaults() -> Value {
         "completion": true,
         "ghost": true,
         "shell_integration": true,
+        "focus_follows_mouse": true,
         "confirm_close": true,
         "remote_control": "off",
         "shortcuts": {},
@@ -190,6 +196,9 @@ pub struct Config {
     pub completion: bool,
     pub ghost: bool,
     pub shell_integration: bool,
+    /// Dans un onglet partagé en panneaux, celui où entre le pointeur
+    /// prend le clavier, sans clic (MLG-727).
+    pub focus_follows_mouse: bool,
     pub confirm_close: bool,
     pub remote_control: Remote,
     /// Action → raccourcis ; une liste vide la laisse sans raccourci.
@@ -591,6 +600,7 @@ impl Store {
             completion: flag("completion"),
             ghost: flag("ghost"),
             shell_integration: flag("shell_integration"),
+            focus_follows_mouse: flag("focus_follows_mouse"),
             confirm_close: flag("confirm_close"),
             remote_control: match string("remote_control").as_str() {
                 "on" => Remote::On,

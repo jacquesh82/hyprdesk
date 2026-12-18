@@ -55,7 +55,8 @@ nouveau dessin demandé : la surface est reconfigurée au dessin suivant.
 Si les échecs se suivent, `WindowState::present_failed` (vendor/layershellev)
 espace les essais et dit quand reconfigurer (MLG-630).
 
-Ajout : `watch` (`src/watch.rs`, `src/multi_window.rs`,
+Ajout : `watch`, module d'iced_graphics (vendor/iced_graphics), autour des
+appels au compositeur graphique (`src/multi_window.rs`,
 `src/multi_window/window_manager.rs`, MLG-687). wgpu attend sans limite la fin
 des travaux de la carte avant de configurer ou de détruire une surface ; si le
 pilote en a perdu un (réveil d'une veille, NVIDIA), la boucle ne revient

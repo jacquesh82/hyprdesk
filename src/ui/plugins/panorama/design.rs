@@ -377,13 +377,17 @@ impl App {
                     })
                     .text_size(13),
                 );
-            for (key, label, v, max) in [
-                ("x", "Position horizontale (%)", tile.x, 1.0 - tile.w),
-                ("y", "Position verticale (%)", tile.y, 1.0 - tile.h),
-                ("w", "Largeur (%)", tile.w, 1.0 - tile.x),
-                ("h", "Hauteur (%)", tile.h, 1.0 - tile.y),
+            // Les curseurs s'arrêtent au bord des zones voisines : une zone
+            // n'en recouvre jamais une autre.
+            let (x0, x1) = crate::panorama::design::free_span(&tiles, selected, true);
+            let (y0, y1) = crate::panorama::design::free_span(&tiles, selected, false);
+            for (key, label, v, min, max) in [
+                ("x", "Position horizontale (%)", tile.x, x0, x1 - tile.w),
+                ("y", "Position verticale (%)", tile.y, y0, y1 - tile.h),
+                ("w", "Largeur (%)", tile.w, 0.05, x1 - tile.x),
+                ("h", "Hauteur (%)", tile.h, 0.05, y1 - tile.y),
             ] {
-                let minimum = if key == "w" || key == "h" { 5.0 } else { 0.0 };
+                let minimum = min * 100.0;
                 let spec = SliderSpec::new(
                     format!("zone.{key}"),
                     (f64::from(minimum), f64::from((max * 100.0).max(minimum))),
@@ -408,7 +412,7 @@ impl App {
                 );
             }
         }
-        col.push(text("Les zones peuvent se superposer volontairement. La zone placée en dernier apparaît au-dessus.").size(crate::ui::tokens::ts(12.0))).into()
+        col.push(text("Les zones ne se recouvrent pas : une zone s'arrête au bord de ses voisines. Pour la passer de l'autre côté, déplacez-la d'abord sur l'autre axe ou réduisez la voisine.").size(crate::ui::tokens::ts(12.0))).into()
     }
 
     pub(super) fn panorama_shortcuts_tab(&self) -> Element<'_, UiMsg> {
@@ -591,13 +595,17 @@ impl App {
                 }
             }
             Msg::TileNumber(key, v) => {
-                if let Some(t) = board_tiles_mut(&mut c, board).get_mut(self.panorama.selected_tile)
-                {
+                let tiles = board_tiles_mut(&mut c, board);
+                let i = self.panorama.selected_tile;
+                // Bornes des voisines : jamais par-dessus une autre zone.
+                let (x0, x1) = crate::panorama::design::free_span(tiles, i, true);
+                let (y0, y1) = crate::panorama::design::free_span(tiles, i, false);
+                if let Some(t) = tiles.get_mut(i) {
                     match key.as_str() {
-                        "x" => t.x = v.clamp(0.0, 1.0 - t.w),
-                        "y" => t.y = v.clamp(0.0, 1.0 - t.h),
-                        "w" => t.w = v.clamp(0.05, 1.0 - t.x),
-                        "h" => t.h = v.clamp(0.05, 1.0 - t.y),
+                        "x" => t.x = v.clamp(x0, (x1 - t.w).max(x0)),
+                        "y" => t.y = v.clamp(y0, (y1 - t.h).max(y0)),
+                        "w" => t.w = v.clamp(0.05, (x1 - t.x).max(0.05)),
+                        "h" => t.h = v.clamp(0.05, (y1 - t.y).max(0.05)),
                         _ => {}
                     }
                 }

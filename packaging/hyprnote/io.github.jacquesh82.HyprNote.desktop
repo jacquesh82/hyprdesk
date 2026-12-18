@@ -12,12 +12,17 @@ TryExec=hyprdesk-note
 Icon=io.github.jacquesh82.HyprNote
 Terminal=false
 Categories=Utility;TextEditor;
-MimeType=text/plain;text/markdown;
+MimeType=text/plain;text/markdown;application/json;application/yaml;application/x-yaml;application/xml;application/toml;text/csv;text/tab-separated-values;text/x-log;
 StartupNotify=true
 StartupWMClass=io.github.jacquesh82.HyprNote
-Actions=new;
+Actions=new;new-window;
 
 [Desktop Action new]
 Name=New Note
 Name[fr]=Nouvelle note
 Exec=hyprnote --new
+
+[Desktop Action new-window]
+Name=New Window
+Name[fr]=Nouvelle fenêtre
+Exec=hyprnote --new-window --new

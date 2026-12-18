@@ -32,6 +32,11 @@ pub struct Preferences {
     /// icônes d'applications (`smartui`) : actif par défaut.
     #[serde(default = "yes")]
     pub smartui_pack: bool,
+    /// Profil de fenêtres de hyprdesk (MLG-648) : `hyprland`, `windows` ou
+    /// `macos`. Du texte, pour qu'un profil ajouté plus tard ne rende pas
+    /// tout le document illisible. Absent avec un hyprdesk plus ancien.
+    #[serde(default)]
+    pub window_profile: Option<String>,
 }
 
 fn yes() -> bool {

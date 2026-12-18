@@ -4,8 +4,14 @@
 # depuis l'archive du tag v$pkgver, selon les Arch package guidelines et les
 # Rust package guidelines. Le paquet binaire de scripts/package.sh (nfpm) en
 # est la version précompilée, pour qui ne veut pas construire.
+#
+# Plusieurs paquets d'une seule construction, les mêmes que ceux de la release
+# (MLG-700) : hyprdesk, le bureau seul, et un par application autonome
+# (packaging/applications.tsv). Les tableaux ci-dessous sont ceux de hyprdesk ;
+# chaque application a les siens dans sa fonction.
 
-pkgname=hyprdesk
+pkgbase=hyprdesk
+pkgname=('hyprdesk' 'hyprfiles' 'hyprterm' 'hyprperf' 'hyprstore' 'hyprnote' 'hyprcalc')
 pkgver=0.5.1
 pkgrel=1
 pkgdesc='Desktop for Hyprland: bar, launcher, lock, per-workspace wallpapers and widgets'
@@ -36,10 +42,12 @@ makedepends=('cargo')
 # packaging/dependances.tsv, la source unique (MLG-442) ; .SRCINFO reprend
 # cette liste à la lettre (tests de src/doctor.rs).
 optdepends=(
-  'gvfs-smb: HyprFiles SMB plugin'
-  'gvfs-nfs: HyprFiles NFS plugin'
-  'gvfs-dnssd: HyprFiles WebDAV plugin'
-  'sshfs: HyprFiles SSHFS plugin'
+  'hyprfiles: file manager'
+  'hyprterm: terminal'
+  'hyprperf: system monitor'
+  'hyprstore: software center'
+  'hyprnote: notepad'
+  'hyprcalc: calculator'
   'greetd: full desktop mode, hyprdesk login screen (hyprdesk greeter setup)'
   'cage: full desktop mode, kiosk compositor of the login screen'
   'hypridle: idle and automatic lock'
@@ -100,15 +108,13 @@ optdepends=(
   'wvkbd: on-screen keyboard'
   'fprintd: fingerprint at the lock screen'
   'pavucontrol: advanced sound settings'
-  'libarchive: HyprFiles: open and create archives; icon pack import'
-  '7zip: HyprFiles: 7z and RAR archives'
+  'libarchive: icon pack import'
   'pciutils: Graphics cards: model name'
   'openssl: Remote desktop over VNC: encrypted connection'
   'libpulse: Sound: volume followed live (otherwise read every 2 s)'
   'unzip: .zip themes'
   'git: plugins from a git repository'
   'kitty: application theme (terminal)'
-  'kitty-terminfo: HyprTerm kitty protocols (TERM=xterm-kitty)'
   'wayle: notifications through wayle (AUR; without it, hyprdesk shows them)'
 )
 # Sans LTO : le -flto=auto de makepkg fait de la Lua compilée par mlua (C)
@@ -117,7 +123,7 @@ options=('!lto')
 install=hyprdesk.install
 # Pile PAM du verrouillage (MLG-153), gardée à la mise à jour si modifiée.
 backup=('etc/pam.d/hyprdesk-lock')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 # Renseigné par la CI au moment du tag (job release de ci.yml) : empreinte
 # de git archive du tag, égale à l'archive servie par GitHub, proposée en
 # pull request sur main. 'SKIP' en attendant. Cohérence avec .SRCINFO et
@@ -125,28 +131,29 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('5d6075619bd6b3db7e4309d26089b6aa38baf30722a1f3c34a18f9bb0d27eba5')
 
 prepare() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc --print host-tuple)"
 }
 
 build() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo build --frozen --release
+  cargo build --frozen --release -p hyprdesk-note -p hyprdesk-calc
 }
 
 check() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo test --frozen --release
 }
 
-package() {
-  cd "$pkgname-$pkgver"
-  install -Dm0755 -t "$pkgdir/usr/bin/" "target/release/$pkgname"
+package_hyprdesk() {
+  cd "$pkgbase-$pkgver"
+  install -Dm0755 -t "$pkgdir/usr/bin/" "target/release/hyprdesk"
   # Binaires dédiés (à partir de la 0.1.9) : verrouillage, connexion, polkit ;
   # backend de portail (MLG-384) ; moteur de thème (MLG-230) ; démon d'index
   # (MLG-465). La liste suit
@@ -178,13 +185,6 @@ package() {
       > "$pkgdir/usr/share/polkit-1/actions/io.github.jacquesh82.hyprdesk.helper.policy"
   fi
 
-  bash packaging/hyprfiles/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-scout
-  bash packaging/hyprterm/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-term
-  # HyprPerf (MLG-524) : moniteur système, gestionnaire de tâches, cgroups.
-  bash packaging/hyprperf/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-perfmon
-  # HyprStore (MLG-532) : centre logiciel, lien hyprstore.
-  bash packaging/hyprstore/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-store
-
   # Unit systemd utilisateur, transition vers `hyprdesk start` (MLG-627) :
   # celle du dépôt vise ~/.local/bin (scripts/install.sh).
   sed -e 's#%h/\.local/bin/hyprdesk#/usr/bin/hyprdesk#' \
@@ -205,9 +205,96 @@ package() {
     install -Dm0644 packaging/pam/hyprdesk-lock.system-auth "$pkgdir/etc/pam.d/hyprdesk-lock"
   fi
 
-  install -Dm0644 -t "$pkgdir/usr/share/fonts/$pkgname/Mindlog/" assets/fonts/mindlog/*.ttf
-  install -Dm0644 -t "$pkgdir/usr/share/doc/$pkgname/" \
+  install -Dm0644 -t "$pkgdir/usr/share/fonts/hyprdesk/Mindlog/" assets/fonts/mindlog/*.ttf
+  install -Dm0644 -t "$pkgdir/usr/share/doc/hyprdesk/" \
     README.md README.fr.md docs/PLUGINS.md docs/PLUGINS.en.md
-  install -Dm0644 -t "$pkgdir/usr/share/licenses/$pkgname/" LICENSE
-  install -Dm0644 assets/fonts/mindlog/OFL.txt "$pkgdir/usr/share/licenses/$pkgname/OFL-Mindlog.txt"
+  install -Dm0644 -t "$pkgdir/usr/share/licenses/hyprdesk/" LICENSE
+  install -Dm0644 assets/fonts/mindlog/OFL.txt "$pkgdir/usr/share/licenses/hyprdesk/OFL-Mindlog.txt"
+}
+
+# Applications autonomes. Jusqu'à la 0.5.1, hyprdesk contenait les quatre
+# premières : le conflit fait passer par la mise à jour de hyprdesk.
+package_hyprfiles() {
+  pkgdesc='File manager for Wayland, with tabs, previews and encrypted archives'
+  depends=('fontconfig' 'glibc' 'libgcc' 'libglvnd' 'libxkbcommon' 'vulkan-icd-loader' 'wayland' 'xdg-utils')
+  optdepends=(
+    'poppler: Quick Look, pages of PDFs and office documents (pdftoppm)'
+    'ffmpegthumbnailer: Quick Look, video thumbnails'
+    'firefox: Quick Look, rendering of HTML pages'
+    'libreoffice-fresh: Quick Look, pages of office documents'
+    'ffmpeg: Quick Look, duration, title and cover of audio and video files (ffprobe)'
+    'mpv: Quick Look, playback of audio and video files (libmpv)'
+    'libarchive: open and create archives'
+    '7zip: 7z and RAR archives'
+    'gvfs-smb: SMB plugin'
+    'gvfs-nfs: NFS plugin'
+    'gvfs-dnssd: WebDAV plugin'
+    'sshfs: SSHFS plugin'
+  )
+  conflicts=('hyprdesk<0.5.2' 'hyprdesk-scout')
+  replaces=('hyprdesk-scout')
+  backup=()
+  install=
+  cd "$pkgbase-$pkgver"
+  bash packaging/hyprfiles/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-scout
+}
+
+package_hyprterm() {
+  pkgdesc="Terminal for Wayland, with kitty's engine, split tabs, profiles and plugins"
+  depends=('fontconfig' 'glibc' 'libgcc' 'libglvnd' 'libxkbcommon' 'vulkan-icd-loader' 'wayland')
+  optdepends=('kitty-terminfo: kitty protocols (TERM=xterm-kitty)')
+  conflicts=('hyprdesk<0.5.2' 'hyprdesk-term')
+  replaces=('hyprdesk-term')
+  backup=()
+  install=
+  cd "$pkgbase-$pkgver"
+  bash packaging/hyprterm/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-term
+}
+
+package_hyprperf() {
+  pkgdesc='System monitor for Wayland, with one resource group per application'
+  depends=('fontconfig' 'glibc' 'libgcc' 'libglvnd' 'libxkbcommon' 'vulkan-icd-loader' 'wayland')
+  optdepends=()
+  conflicts=('hyprdesk<0.5.2' 'hyprdesk-perfmon')
+  replaces=('hyprdesk-perfmon')
+  backup=()
+  install=
+  cd "$pkgbase-$pkgver"
+  bash packaging/hyprperf/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-perfmon
+}
+
+package_hyprstore() {
+  pkgdesc='Software center for pacman, Flatpak and AppImage'
+  depends=('fontconfig' 'glibc' 'libgcc' 'libglvnd' 'libxkbcommon' 'vulkan-icd-loader' 'wayland')
+  optdepends=()
+  conflicts=('hyprdesk<0.5.2' 'hyprdesk-store')
+  replaces=('hyprdesk-store')
+  backup=()
+  install=
+  cd "$pkgbase-$pkgver"
+  bash packaging/hyprstore/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-store
+}
+
+package_hyprnote() {
+  pkgdesc='Notepad for plain text and Markdown, notes kept as ordinary files'
+  depends=('fontconfig' 'glibc' 'libgcc' 'libglvnd' 'libxkbcommon' 'vulkan-icd-loader' 'wayland')
+  optdepends=()
+  conflicts=('hyprdesk-apps')
+  replaces=('hyprdesk-apps')
+  backup=()
+  install=
+  cd "$pkgbase-$pkgver"
+  bash packaging/hyprnote/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-note
+}
+
+package_hyprcalc() {
+  pkgdesc='Scientific and graphing calculator'
+  depends=('fontconfig' 'glibc' 'libgcc' 'libglvnd' 'libxkbcommon' 'vulkan-icd-loader' 'wayland')
+  optdepends=()
+  conflicts=('hyprdesk-apps')
+  replaces=('hyprdesk-apps')
+  backup=()
+  install=
+  cd "$pkgbase-$pkgver"
+  bash packaging/hyprcalc/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-calc
 }

@@ -8,7 +8,6 @@ mod event;
 mod multi_window;
 mod proxy;
 mod user_interface;
-pub mod watch;
 
 pub mod settings;
 
@@ -34,6 +33,8 @@ pub mod reexport {
 }
 
 mod ime_preedit;
+
+pub use iced_graphics::watch;
 
 pub use iced_layershell_macros::to_layer_message;
 

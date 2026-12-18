@@ -7,7 +7,7 @@ license = "GPL-3.0-or-later"
 description = "HyprNote, the notepad of hyprdesk: plain text and Markdown notes kept as ordinary files, for Linux"
 publish = false
 
-# Crate autonome : ni hyprdesk, ni Lua. La bibliothèque (dossier de notes,
+# Crate autonome : sans hyprdesk. La bibliothèque (dossier de notes,
 # écriture atomique, recherche, historique d'annulation) se teste sans
 # fenêtre. Le binaire (src/main.rs) demande « ui ».
 [lib]
@@ -22,15 +22,36 @@ required-features = ["ui"]
 
 [features]
 default = ["ui"]
-ui = ["dep:iced", "dep:tokio", "dep:hyprdesk-theme-client"]
+ui = [
+    "dep:iced",
+    "dep:iced_core",
+    "dep:iced_graphics",
+    "dep:tokio",
+    "dep:hyprdesk-theme-client",
+    "dep:hyprnote-plugin",
+    "dep:hyprdesk-files",
+    "dep:hyprdesk-dnd",
+]
 
 [dependencies]
 libc = "0.2"
+# Gros fichiers (MLG-711) : sauts de ligne et recherche en flux.
+memchr = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 # Corbeille freedesktop, comme HyprFiles.
 trash = "5.4"
 hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
-iced = { version = "0.14", features = ["advanced", "markdown", "tokio"], optional = true }
+# Plugins Lua (MLG-713) : l'application seulement, la bibliothèque reste sans Lua.
+hyprnote-plugin = { path = "../hyprnote-plugin", optional = true }
+iced = { version = "0.14", features = ["advanced", "markdown", "tokio", "svg", "image"], optional = true }
+# Explorateur (MLG-720) : icônes de fichiers de HyprFiles, et son glisser
+# Wayland (MLG-722).
+hyprdesk-files = { path = "../hyprdesk-files", features = ["theme"], optional = true }
+hyprdesk-dnd = { path = "../hyprdesk-dnd", optional = true }
+# L'éditeur copié d'iced (src/ui/editeur.rs) : iced_core pour ses types,
+# iced_graphics (vendor/) pour lire les lignes visibles de son tampon.
+iced_core = { version = "0.14", optional = true }
+iced_graphics = { version = "0.14", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util"], optional = true }

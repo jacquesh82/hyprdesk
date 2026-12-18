@@ -407,11 +407,20 @@ fn panes<'a>(
             },
             ..Default::default()
         });
-        if several && !overlay && cfg!(unix) {
-            pane_grid::Content::new(stack![framed, grip(c, id, tid, active)])
+        let body: Element<'_, Message> = if several && !overlay && cfg!(unix) {
+            stack![framed, grip(c, id, tid, active)].into()
         } else {
-            pane_grid::Content::new(framed)
-        }
+            framed.into()
+        };
+        // Le clavier suit la souris (MLG-727) : un message à l'entrée du
+        // pointeur seulement, pas à chaque mouvement.
+        let area = mouse_area(body);
+        let area = if several && app.config.focus_follows_mouse {
+            area.on_enter(Message::PaneHovered(id, pane))
+        } else {
+            area
+        };
+        pane_grid::Content::new(area)
     })
     .spacing(PANE_SPACING)
     .on_click(move |p| Message::PaneClicked(id, p))

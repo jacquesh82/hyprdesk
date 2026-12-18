@@ -8,6 +8,9 @@
 //!
 //! Des réglages d'avant les profils sont donc des retouches du profil
 //! hyprdesk : rien ne change à la mise à jour.
+//!
+//! « Comme le bureau » (MLG-648) prend le profil de fenêtres que hyprdesk
+//! publie, et change avec lui.
 
 use crate::{
     config::Settings,
@@ -15,6 +18,7 @@ use crate::{
     layout::{Block, Edge, Layout},
     model::Mode,
 };
+use hyprdesk_theme_client::desktop::Preferences;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +39,16 @@ impl Profile {
             Self::Hyprdesk => "hyprdesk",
             Self::Macos => "macOS",
             Self::Windows => "Windows 11",
+        }
+    }
+
+    /// Profil du bureau, d'après le profil de fenêtres publié ; celui de
+    /// hyprdesk s'il n'y en a pas, ou s'il est inconnu ici.
+    pub fn of_desktop(desktop: Option<&Preferences>) -> Self {
+        match desktop.and_then(|d| d.window_profile.as_deref()) {
+            Some("macos") => Self::Macos,
+            Some("windows") => Self::Windows,
+            _ => Self::Hyprdesk,
         }
     }
 
@@ -156,6 +170,12 @@ impl Settings {
         true
     }
 
+    /// Aligne le profil sur celui du bureau, si c'est le choix fait ; faux si
+    /// rien ne change.
+    pub fn follow_desktop(&mut self, desktop: Option<&Preferences>) -> bool {
+        self.behavior_follows_desktop && self.switch_behavior(Profile::of_desktop(desktop))
+    }
+
     /// Rend les préréglages du profil en vigueur ; faux s'ils y étaient.
     pub fn reset_behavior(&mut self) -> bool {
         let edited = self.behavior_edited(self.behavior);
@@ -216,5 +236,56 @@ mod tests {
         assert!(settings.reset_behavior());
         assert_eq!(settings.default_mode, Mode::List);
         assert!(!settings.reset_behavior());
+    }
+
+    fn desktop(window_profile: Option<&str>) -> Preferences {
+        let mut json = serde_json::json!({
+            "schema": 1, "smartui": false, "icon_theme": null, "font": null,
+            "text_scale": 1.0, "language": "fr", "terminal": [],
+        });
+        if let Some(profile) = window_profile {
+            json["window_profile"] = profile.into();
+        }
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn the_desktop_gives_its_profile_or_the_hyprdesk_one() {
+        for (published, profile) in [
+            (Some("hyprland"), Profile::Hyprdesk),
+            (Some("macos"), Profile::Macos),
+            (Some("windows"), Profile::Windows),
+            // hyprdesk plus récent, ou plus ancien.
+            (Some("plan9"), Profile::Hyprdesk),
+            (None, Profile::Hyprdesk),
+        ] {
+            assert_eq!(Profile::of_desktop(Some(&desktop(published))), profile);
+        }
+        assert_eq!(Profile::of_desktop(None), Profile::Hyprdesk);
+    }
+
+    #[test]
+    fn only_a_new_install_follows_the_desktop() {
+        let macos = desktop(Some("macos"));
+        let mut new = Settings::default();
+        assert!(new.follow_desktop(Some(&macos)));
+        assert_eq!(new.keymap, Keymap::Finder);
+        assert!(!new.follow_desktop(Some(&macos)));
+        // Le choix revient du fichier, avec le profil en vigueur.
+        let json = serde_json::to_string(&new).unwrap();
+        let mut again: Settings = serde_json::from_str(&json).unwrap();
+        assert!(!again.follow_desktop(Some(&macos)));
+        assert!(again.follow_desktop(None));
+        assert_eq!(again.behavior, Profile::Hyprdesk);
+
+        for before in [
+            r#"{"version":1}"#,
+            r#"{"version":1,"behavior":"windows","keymap":"explorer"}"#,
+        ] {
+            let mut existing: Settings = serde_json::from_str(before).unwrap();
+            let behavior = existing.behavior;
+            assert!(!existing.follow_desktop(Some(&macos)));
+            assert_eq!(existing.behavior, behavior);
+        }
     }
 }

@@ -7,6 +7,11 @@ suffixe, avec la variante `tnum` activée dans cosmic-text. Les horloges et
 le monitoring de hyprdesk s'en servent quand le thème veut des chiffres
 tabulaires ; une police sans `tnum` garde ses chiffres d'origine.
 
+Ajout : `watch` (`src/watch.rs`, MLG-687, MLG-698), le compte des appels au
+pilote graphique en cours. Les boucles d'événements (vendor/iced_layershell,
+vendor/iced_sessionlock) y passent les leurs ; un autre fil voit par
+`running_call()` qu'un même appel ne finit pas.
+
 ## Origine
 
 - Archive de départ : `iced_graphics-0.14.0.crate`, https://static.crates.io/crates/iced_graphics/iced_graphics-0.14.0.crate

@@ -44,8 +44,11 @@ impl App {
         let dim = fx::alpha(fg, 0.65);
         let (command, monitor) = notes::options(&self.cfg);
         let side = (size.width.min(size.height) * 0.32).clamp(40.0, 96.0);
-        let icon = self
-            .icon_named("accessories-text-editor", side, fg)
+        // L'icône de HyprNote quand c'est lui que la tuile lance.
+        let icon = notes::lance_hyprnote(&command)
+            .then(|| self.icon_named("io.github.jacquesh82.HyprNote", side, fg))
+            .flatten()
+            .or_else(|| self.icon_named("accessories-text-editor", side, fg))
             .unwrap_or_else(|| text("✎").size(side * 0.7).color(fg).into());
         let hint = if command.is_empty() {
             crate::i18n::tr("Réglez l'éditeur dans Réglages → Plugins → Modules.").to_string()

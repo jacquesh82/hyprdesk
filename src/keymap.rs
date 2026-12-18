@@ -454,7 +454,7 @@ pub fn parse_source(src: &str) -> Vec<SourceBind> {
 
 /// Modules chargés par `require("…")` dans un fichier Lua (lignes non
 /// commentées), dans l'ordre : `ui/init`, `binds`.
-fn requires(src: &str) -> Vec<String> {
+pub(crate) fn requires(src: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in src.lines() {
         // Sans le commentaire de fin de ligne.
@@ -479,7 +479,7 @@ fn requires(src: &str) -> Vec<String> {
 
 /// Fichier d'un module Lua (`ui/init`, `ui.binds`) : `<dir>/ui/init.lua`,
 /// sinon `<dir>/ui/init/init.lua`. Chemin relatif à `dir`.
-fn module_file(dir: &Path, name: &str) -> Option<String> {
+pub(crate) fn module_file(dir: &Path, name: &str) -> Option<String> {
     let base = name.replace('.', "/");
     [format!("{base}.lua"), format!("{base}/init.lua")]
         .into_iter()

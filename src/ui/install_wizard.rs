@@ -85,7 +85,7 @@ pub struct PageDef {
     pub ids: &'static [&'static str],
 }
 
-pub const PAGES: [PageDef; 4] = [
+pub const PAGES: [PageDef; 5] = [
     PageDef {
         label: "Mode",
         summary: "Comment hyprdesk prend place sur ce poste. Dans les deux modes, il tient le dialogue de fichiers, les applications par défaut et les portails.",
@@ -97,21 +97,33 @@ pub const PAGES: [PageDef; 4] = [
         ids: &["lang", "keyboard", "syskb"],
     },
     PageDef {
+        label: "Applications",
+        summary: "Les programmes de hyprdesk, chacun avec son paquet. Cochés, ils sont installés ; décochés, le bureau marche sans eux.",
+        ids: &[
+            "hyprfiles",
+            "hyprterm",
+            "hyprperf",
+            "hyprstore",
+            "hyprnote",
+            "hyprcalc",
+        ],
+    },
+    PageDef {
         label: "Composants",
         summary: "Ce qui s'ajoute à hyprdesk. Rien n'est installé sans être coché ; ce qui est déjà là est gardé.",
-        ids: &[
-            "note_calc",
-            "widget_deps",
-            "lyra",
-            "mymfa",
-            "hyprbars",
-            "fingerprint",
-        ],
+        ids: &["widget_deps", "lyra", "mymfa", "hyprbars", "fingerprint"],
     },
     PageDef {
         label: "Installation",
         summary: "Prérequis, démarrage et raccourcis. Les valeurs proposées conviennent à la plupart des postes.",
-        ids: &["deps", "optional_deps", "autostart", "lockkey", "hyprpaper"],
+        ids: &[
+            "deps",
+            "optional_deps",
+            "autostart",
+            "lockkey",
+            "polkit",
+            "hyprpaper",
+        ],
     },
 ];
 
@@ -1655,6 +1667,12 @@ fn sample_plan() -> Plan {
         "option\tlang\ten\toffered\tEnglish\t",
         "choice\tkeyboard\ttext\toffered\tfr\t--keyboard\tClavier de la session (et de l'écran de connexion)\tdisposition[:variante] xkb, ex. pt, de:nodeadkeys",
         "option\tkeyboard\tfr\toffered\tFrançais (AZERTY)\t",
+        "choice\thyprfiles\tbool\toffered\t1\t--hyprfiles|--no-hyprfiles\tHyprFiles, le gestionnaire de fichiers\tpaquet hyprfiles",
+        "choice\thyprterm\tbool\toffered\t1\t--hyprterm|--no-hyprterm\tHyprTerm, le terminal\tpaquet hyprterm",
+        "choice\thyprperf\tbool\toffered\t1\t--hyprperf|--no-hyprperf\tHyprPerf, le moniteur système\tpaquet hyprperf",
+        "choice\thyprstore\tbool\toffered\t1\t--hyprstore|--no-hyprstore\tHyprStore, le centre logiciel\tpaquet hyprstore",
+        "choice\thyprnote\tbool\toffered\t1\t--hyprnote|--no-hyprnote\tHyprNote, le bloc-notes\tpaquet hyprnote",
+        "choice\thyprcalc\tbool\toffered\t1\t--hyprcalc|--no-hyprcalc\tHyprCalc, la calculatrice\tpaquet hyprcalc",
         "choice\tlyra\tbool\tkept\t1\t--lyra|--no-lyra\tLYRA, l'assistante IA\tdéjà installée",
         "choice\tmymfa\tbool\toffered\t0\t--mymfa|--no-mymfa\tmyMFA, le trousseau (mots de passe, codes 2FA)\tdépôt public GitHub",
         "choice\tfingerprint\tbool\tunavailable\t0\t--fingerprint|--no-fingerprint\tDéverrouiller au doigt\taucun lecteur détecté",
@@ -1893,7 +1911,7 @@ mod tests {
     #[test]
     fn plan_d_apercu_lisible() {
         let p = plan();
-        assert_eq!(p.choices.len(), 6);
+        assert_eq!(p.choices.len(), 12);
         assert_eq!(p.steps.len(), 8);
     }
 
@@ -1922,7 +1940,7 @@ mod tests {
         // Sans choix des réglages ni futur : la page « Installation » disparaît.
         let p = plan();
         let pg = pages(&p);
-        assert_eq!(pg.len(), 3);
+        assert_eq!(pg.len(), 4);
         assert!(pg.iter().all(|(_, ids)| !ids.is_empty()));
     }
 
@@ -1982,12 +2000,13 @@ mod tests {
     fn parcours_simule() {
         let mut w = preview_state(false);
         w.dry_run = true;
-        // Page 1 → 2 → 3 → récapitulatif.
+        // Page 1 → 2 → 3 → 4 → récapitulatif.
         for _ in 0..w.pages.len() {
             let _ = w.update(WMsg::Next);
         }
         assert_eq!(w.stage, Stage::Summary);
         // Clavier vide refusé : la page reste.
+        let _ = w.update(WMsg::Back);
         let _ = w.update(WMsg::Back);
         let _ = w.update(WMsg::Back);
         assert_eq!(w.stage, Stage::Page(1));
@@ -1996,6 +2015,7 @@ mod tests {
         assert_eq!(w.stage, Stage::Page(1));
         assert!(w.notice.is_some());
         let _ = w.update(WMsg::Set("keyboard".into(), "de".into()));
+        let _ = w.update(WMsg::Next);
         let _ = w.update(WMsg::Next);
         let _ = w.update(WMsg::Next);
         assert_eq!(w.stage, Stage::Summary);

@@ -53,9 +53,13 @@ impl App {
                 }
             }
             PanelAction::Properties => {
+                // Chaque ouverture part de Général, droits relus.
+                browser.info.page = crate::info::Page::General;
+                browser.info.paths.clear();
                 browser.dialog = Some(Dialog::Properties);
                 return self.update_preview(id, browser, true);
             }
+            PanelAction::Info(action) => return self.info_action(id, browser, action),
             PanelAction::Form(command) => {
                 let value = match command {
                     TextCommand::Rename => {

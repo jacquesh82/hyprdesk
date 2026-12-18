@@ -203,7 +203,7 @@ pub fn logs(args: &[String]) -> Result<std::convert::Infallible, String> {
 
 /// Le programme hyprdesk, même remplacé pendant qu'il tourne (le noyau
 /// ajoute alors « (deleted) » à son chemin).
-fn programme() -> String {
+pub fn programme() -> String {
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "hyprdesk".into());

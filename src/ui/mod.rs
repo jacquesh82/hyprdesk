@@ -1569,17 +1569,7 @@ impl App {
             self.shown.clear();
         }
         let mut tasks = Vec::new();
-        if !self.preview
-            && (self.icons_gen == 0
-                || o.launcher.smartui != n.launcher.smartui
-                || o.icon_pack != n.icon_pack
-                || o.icon_theme != n.icon_theme
-                || o.font != n.font
-                || o.text_scale != n.text_scale
-                || o.language != n.language
-                || o.terminal != n.terminal
-                || o.apps.get("terminal") != n.apps.get("terminal"))
-        {
+        if !self.preview && (self.icons_gen == 0 || crate::desktop_context::changed(o, n)) {
             let cfg = self.cfg.clone();
             let change = crate::desktop_context::next_change();
             tasks.push(Task::perform(

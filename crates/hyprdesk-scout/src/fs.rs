@@ -1,4 +1,5 @@
 use crate::model::{Entry, Kind, Place, Sort, display_name, sort};
+use hyprdesk_files::search::{Criterion, Query, sensitive};
 use std::{
     collections::BTreeSet,
     ffi::{OsStr, OsString},
@@ -9,7 +10,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 
 pub type Cancel = std::sync::Arc<AtomicBool>;
@@ -39,18 +40,13 @@ pub fn classify(path: &Path, metadata: &fs::Metadata) -> Kind {
 /// Le genre d'un fichier d'après son extension (membres d'une archive
 /// compris, MLG-592).
 pub fn kind_of_name(path: &Path) -> Kind {
-    let extension = path
-        .extension()
-        .and_then(OsStr::to_str)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    match extension.as_str() {
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "svg" => Kind::Image,
-        "txt" | "md" | "json" | "yaml" | "yml" | "toml" | "rs" | "py" | "c" | "h" | "cpp"
-        | "js" | "ts" | "html" | "css" | "lua" | "log" | "sh" | "xml" | "ini" | "csv" => Kind::Text,
+    // La table est partagée avec HyprNote (`type:` de la recherche).
+    match hyprdesk_files::search::category(path) {
+        "image" => Kind::Image,
+        "text" => Kind::Text,
         "pdf" => Kind::Pdf,
-        "mp4" | "mkv" | "webm" | "mp3" | "flac" | "ogg" | "wav" | "mov" => Kind::Media,
-        "zip" | "tar" | "gz" | "xz" | "zst" | "7z" | "rar" => Kind::Archive,
+        "media" => Kind::Media,
+        "archive" => Kind::Archive,
         _ => Kind::File,
     }
 }
@@ -464,203 +460,61 @@ fn list_trash() -> Result<Listing, String> {
     Ok(Listing { entries, partial })
 }
 
-#[derive(Debug)]
-struct Query(Vec<Vec<(bool, Criterion)>>);
-
-#[derive(Debug)]
-enum Criterion {
-    Name(String),
-    Extension(String),
-    Type(String),
-    Path(String),
-    Content(String),
-    TagName(String),
-    TagId(String),
-    Size(bool, u64),
-    Modified(Duration),
-}
-
-impl Query {
-    fn parse(query: &str) -> Result<Self, String> {
-        let mut tokens = Vec::new();
-        let mut token = String::new();
-        let mut quoted = false;
-        for character in query.chars() {
-            match character {
-                '"' => quoted = !quoted,
-                c if c.is_whitespace() && !quoted => {
-                    if !token.is_empty() {
-                        tokens.push(std::mem::take(&mut token));
-                    }
-                }
-                c => token.push(c),
-            }
+/// Un élément répond-il à la recherche (langage partagé avec HyprNote,
+/// `hyprdesk_files::search`) ?
+fn query_matches(
+    query: &Query,
+    item: &Entry,
+    ids: &[String],
+    tags: &[crate::metadata::Tag],
+) -> bool {
+    query.matches(|condition| match condition {
+        Criterion::Name(needle) => item.name.to_string_lossy().to_lowercase().contains(needle),
+        Criterion::Extension(ext) => item
+            .path
+            .extension()
+            .and_then(OsStr::to_str)
+            .is_some_and(|extension| extension.eq_ignore_ascii_case(ext)),
+        Criterion::Type(kind) => {
+            let category = match item.kind {
+                Kind::Directory => "directory",
+                Kind::Image => "image",
+                Kind::Text => "text",
+                Kind::Pdf => "pdf",
+                Kind::Media => "media",
+                Kind::Archive => "archive",
+                Kind::File => "file",
+                Kind::Special => "special",
+            };
+            kind == category || (kind == "folder" && item.is_dir())
         }
-        if quoted {
-            return Err("Unclosed quote / Guillemets non fermés".into());
-        }
-        if !token.is_empty() {
-            tokens.push(token);
-        }
-        let mut groups = vec![Vec::new()];
-        let mut negate = false;
-        for token in tokens {
-            match token.as_str() {
-                "OR" if !negate && groups.last().is_some_and(|group| !group.is_empty()) => {
-                    groups.push(Vec::new())
-                }
-                "AND" if !negate && groups.last().is_some_and(|group| !group.is_empty()) => {}
-                "NOT" => negate = !negate,
-                "OR" | "AND" => {
-                    return Err(format!("Invalid operator / Opérateur invalide · {token}"));
-                }
-                _ => {
-                    let (key, value) = token.split_once(':').unwrap_or(("name", &token));
-                    let value = value.to_lowercase();
-                    let criterion = match key {
-                        "name" => Criterion::Name(value),
-                        "ext" => Criterion::Extension(value.trim_start_matches('.').into()),
-                        "type" => Criterion::Type(value),
-                        "path" => Criterion::Path(value),
-                        "tag" => Criterion::TagName(value),
-                        "tagid" => Criterion::TagId(value),
-                        "content" if !value.is_empty() => Criterion::Content(value),
-                        "size" => {
-                            let larger = value.starts_with('>');
-                            let number = value.trim_start_matches(['>', '<']);
-                            let digits = number.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-                            let units = match &number[digits.len()..] {
-                                "" | "b" => 1,
-                                "kb" | "kib" => 1024,
-                                "mb" | "mib" => 1024 * 1024,
-                                "gb" | "gib" => 1024 * 1024 * 1024,
-                                _ => 0,
-                            };
-                            let size = digits
-                                .parse::<u64>()
-                                .ok()
-                                .and_then(|n| n.checked_mul(units))
-                                .filter(|_| units != 0)
-                                .ok_or("Invalid size / Taille invalide")?;
-                            Criterion::Size(larger, size)
-                        }
-                        "modified" => {
-                            let days = match value.as_str() {
-                                "today" => 1, "last-week" => 7, "last-month" => 30,
-                                _ => return Err("Use today, last-week or last-month / Utiliser today, last-week ou last-month".into()),
-                            };
-                            Criterion::Modified(Duration::from_secs(days * 86400))
-                        }
-                        _ => return Err(format!("Unknown criterion / Critère inconnu · {key}")),
-                    };
-                    if let Some(group) = groups.last_mut() {
-                        group.push((std::mem::take(&mut negate), criterion));
-                    }
-                }
-            }
-        }
-        if negate || groups.last().is_none_or(Vec::is_empty) {
-            return Err("Incomplete search / Recherche incomplète".into());
-        }
-        Ok(Self(groups))
-    }
-
-    fn needs_tags(&self) -> bool {
-        self.0
+        Criterion::TagId(id) => ids.contains(id),
+        Criterion::TagName(name) => tags
             .iter()
-            .flatten()
-            .any(|(_, rule)| matches!(rule, Criterion::TagName(_) | Criterion::TagId(_)))
-    }
-
-    /// Chaque branche de la recherche exige un tag : seuls des fichiers
-    /// étiquetés peuvent répondre, le registre suffit (MLG-560).
-    fn requires_tag(&self) -> bool {
-        self.0.iter().all(|group| {
-            group.iter().any(|(negate, rule)| {
-                !negate && matches!(rule, Criterion::TagName(_) | Criterion::TagId(_))
-            })
-        })
-    }
-
-    fn matches(&self, item: &Entry, ids: &[String], tags: &[crate::metadata::Tag]) -> bool {
-        self.0.iter().any(|group| {
-            group.iter().all(|(negate, condition)| {
-                *negate
-                    != match condition {
-                        Criterion::Name(needle) => {
-                            item.name.to_string_lossy().to_lowercase().contains(needle)
-                        }
-                        Criterion::Extension(ext) => item
-                            .path
-                            .extension()
-                            .and_then(OsStr::to_str)
-                            .is_some_and(|extension| extension.eq_ignore_ascii_case(ext)),
-                        Criterion::Type(kind) => {
-                            let category = match item.kind {
-                                Kind::Directory => "directory",
-                                Kind::Image => "image",
-                                Kind::Text => "text",
-                                Kind::Pdf => "pdf",
-                                Kind::Media => "media",
-                                Kind::Archive => "archive",
-                                Kind::File => "file",
-                                Kind::Special => "special",
-                            };
-                            kind == category || (kind == "folder" && item.is_dir())
-                        }
-                        Criterion::TagId(id) => ids.contains(id),
-                        Criterion::TagName(name) => tags
-                            .iter()
-                            .any(|tag| tag.name.to_lowercase() == *name && ids.contains(&tag.id)),
-                        Criterion::Path(needle) => {
-                            item.path.to_string_lossy().to_lowercase().contains(needle)
-                        }
-                        Criterion::Size(larger, size) => {
-                            if *larger {
-                                item.size > *size
-                            } else {
-                                item.size < *size
-                            }
-                        }
-                        Criterion::Modified(age) => item.modified.is_some_and(|when| {
-                            SystemTime::now()
-                                .duration_since(when)
-                                .is_ok_and(|elapsed| elapsed <= *age)
-                        }),
-                        Criterion::Content(needle) => {
-                            !item.link
-                                && item.kind == Kind::Text
-                                && !item.path.components().any(|c| sensitive(c.as_os_str()))
-                                && crate::preview::read_text(&item.path, 256 * 1024)
-                                    .ok()
-                                    .flatten()
-                                    .is_some_and(|text| text.to_lowercase().contains(needle))
-                        }
-                    }
-            })
-        })
-    }
-}
-
-fn sensitive(name: &OsStr) -> bool {
-    let name = name.to_string_lossy().to_ascii_lowercase();
-    matches!(
-        name.as_str(),
-        ".git"
-            | ".ssh"
-            | ".gnupg"
-            | ".aws"
-            | ".cache"
-            | ".mozilla"
-            | ".kube"
-            | "node_modules"
-            | "secrets"
-            | "credentials"
-            | "id_rsa"
-            | "id_ed25519"
-    ) || name.starts_with(".env")
-        || name.ends_with(".pem")
-        || name.ends_with(".key")
+            .any(|tag| tag.name.to_lowercase() == *name && ids.contains(&tag.id)),
+        Criterion::Path(needle) => item.path.to_string_lossy().to_lowercase().contains(needle),
+        Criterion::Size(larger, size) => {
+            if *larger {
+                item.size > *size
+            } else {
+                item.size < *size
+            }
+        }
+        Criterion::Modified(age) => item.modified.is_some_and(|when| {
+            SystemTime::now()
+                .duration_since(when)
+                .is_ok_and(|elapsed| elapsed <= *age)
+        }),
+        Criterion::Content(needle) => {
+            !item.link
+                && item.kind == Kind::Text
+                && !item.path.components().any(|c| sensitive(c.as_os_str()))
+                && crate::preview::read_text(&item.path, 256 * 1024)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|text| text.to_lowercase().contains(needle))
+        }
+    })
 }
 
 fn search(
@@ -720,7 +574,7 @@ fn search(
                 };
                 if ids.is_empty() {
                     store.forget(&path);
-                } else if query.matches(&item, &ids, definitions) {
+                } else if query_matches(&query, &item, &ids, definitions) {
                     entries.push(item);
                 }
             }
@@ -779,7 +633,7 @@ fn search(
         {
             store.remember(&item.path);
         }
-        if query.matches(&item, &ids, definitions) {
+        if query_matches(&query, &item, &ids, definitions) {
             entries.push(item);
         }
     }

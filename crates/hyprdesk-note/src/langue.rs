@@ -67,6 +67,32 @@ pub fn tf(s: &'static str, valeurs: &[&dyn std::fmt::Display]) -> String {
 }
 
 const EN: &[(&str, &str)] = &[
+    // Menu contextuel, chemin, format, sélection verticale (MLG-728 à 731).
+    ("Copier", "Copy"),
+    ("Coller", "Paste"),
+    ("Tout sélectionner", "Select all"),
+    ("Copier le chemin JSON", "Copy JSON path"),
+    ("Copier le XPath", "Copy XPath"),
+    ("Format automatique", "Auto format"),
+    (
+        "Sélection verticale : Alt + glisser",
+        "Column selection: Alt + drag",
+    ),
+    ("Copié : {}", "Copied: {}"),
+    ("Aucun élément sous le curseur", "Nothing under the cursor"),
+    ("Déjà en forme", "Already formatted"),
+    ("Mis en forme", "Formatted"),
+    ("chaîne non fermée", "unclosed string"),
+    ("fermeture en trop", "extra closing bracket"),
+    (
+        "</{}> attendue, </{}> trouvée",
+        "expected </{}>, found </{}>",
+    ),
+    ("« {} » jamais fermé", "“{}” never closed"),
+    (
+        "Pas de mise en forme, ligne {} : {}",
+        "Not formatted, line {}: {}",
+    ),
     ("Nouvelle note", "New note"),
     ("Rechercher dans les notes", "Search notes"),
     (
@@ -94,6 +120,8 @@ const EN: &[(&str, &str)] = &[
     ("Citation", "Quote"),
     ("Lien", "Link"),
     ("Chasse fixe", "Monospace"),
+    ("Numéros", "Line numbers"),
+    ("À la ligne", "Wrap lines"),
     ("Écrivez ici…", "Write here…"),
     ("Enregistrée", "Saved"),
     ("Modifiée", "Edited"),
@@ -151,6 +179,174 @@ const EN: &[(&str, &str)] = &[
     ),
     ("le fichier n'est plus là", "the file is gone"),
     ("Lien non ouvert : {}", "Link not opened: {}"),
+    (
+        "le document a changé depuis la proposition",
+        "the document changed since the suggestion",
+    ),
+    (
+        "le texte visé a changé depuis la proposition",
+        "the targeted text changed since the suggestion",
+    ),
+    ("Plugins", "Plugins"),
+    ("Chargement…", "Loading…"),
+    ("Remplace la sélection", "Replaces the selection"),
+    ("Remplace tout le document", "Replaces the whole document"),
+    ("S'insère au curseur", "Inserted at the cursor"),
+    ("Proposition", "Suggestion"),
+    ("Rien ne change.", "Nothing changes."),
+    ("Appliquer", "Apply"),
+    ("Écarter", "Discard"),
+    (
+        "Les plugins ajoutent des fonctions à HyprNote. Les vôtres vont dans ~/.config/hyprnote/plugins ; ils n'agissent qu'avec les permissions affichées, et une modification vous est toujours proposée avant d'être appliquée.",
+        "Plugins add features to HyprNote. Yours go in ~/.config/hyprnote/plugins; they only act with the permissions shown, and a change is always shown to you before it is applied.",
+    ),
+    ("livré avec HyprNote", "bundled with HyprNote"),
+    ("Couper", "Turn off"),
+    ("Activer", "Turn on"),
+    (
+        "Remplace le plugin livré du même nom.",
+        "Replaces the bundled plugin of the same name.",
+    ),
+    (
+        "Demande plus de permissions qu'accordé : coupez puis réactivez-le.",
+        "Asks for more permissions than granted: turn it off and on again.",
+    ),
+    ("Dossier des plugins", "Plugins folder"),
+    ("Relire", "Reload"),
+    ("Fenêtre", "Window"),
+    ("Onglet", "Tab"),
+    ("Fichiers", "Files"),
+    ("Dossier vide", "Empty folder"),
+    ("… et {} autres", "… and {} more"),
+    ("+ Fichier", "+ File"),
+    ("+ Dossier", "+ Folder"),
+    ("Cachés", "Hidden"),
+    ("Suivre", "Follow"),
+    ("Nom du dossier", "Folder name"),
+    ("Nom du fichier", "File name"),
+    ("Nouveau fichier", "New file"),
+    ("Nouveau dossier", "New folder"),
+    ("Renommer", "Rename"),
+    ("Prendre comme racine", "Use as root"),
+    ("Copier le chemin", "Copy path"),
+    ("Montrer dans HyprFiles", "Show in HyprFiles"),
+    ("Montrer dans les fichiers", "Show in file manager"),
+    ("Mettre à la corbeille", "Move to trash"),
+    ("« {} » mis à la corbeille", "“{}” moved to the trash"),
+    ("Explorateur de fichiers", "File explorer"),
+    (
+        "intégré à HyprNote, avec les composants de HyprFiles",
+        "built into HyprNote, with HyprFiles components",
+    ),
+    (
+        "Parcourt les dossiers dans le volet de gauche (onglet Fichiers) : ouvrir dans un onglet, créer, renommer, mettre à la corbeille, glisser vers d'autres applications.",
+        "Browses folders in the left pane (Files tab): open in a tab, create, rename, move to the trash, drag to other applications.",
+    ),
+    (
+        "Lire et modifier les fichiers que vous choisissez",
+        "Read and change the files you choose",
+    ),
+    ("Montrer les fichiers", "Show files"),
+    ("Recherche", "Search"),
+    // Gros fichiers en lecture (MLG-711).
+    // Gros fichiers modifiés (MLG-712).
+    ("Modifier", "Edit"),
+    ("Refaire", "Redo"),
+    (
+        "Ligne {} du fichier, dans l'éditeur",
+        "Line {} of the file, in the editor",
+    ),
+    (
+        "Lignes {} à {} du fichier, dans l'éditeur",
+        "Lines {} to {} of the file, in the editor",
+    ),
+    ("Abandonner", "Discard"),
+    ("Terminer", "Done"),
+    ("Enregistrement… {} %", "Saving… {}%"),
+    (
+        "Terminer (Échap) rend le passage au fichier ; Ctrl+S l'enregistre",
+        "Done (Esc) puts the passage back into the file; Ctrl+S saves it",
+    ),
+    (
+        "{} modification(s) en attente : Ctrl+S pour enregistrer",
+        "{} pending change(s): Ctrl+S to save",
+    ),
+    (
+        "Gros fichier : seul l'écran est en mémoire",
+        "Large file: only what is on screen is in memory",
+    ),
+    (
+        "Ce fichier a changé sur le disque : le relire perd vos modifications en attente.",
+        "This file changed on disk: reloading it drops your pending changes.",
+    ),
+    (
+        "Ce passage ne peut pas être rendu au fichier",
+        "This passage cannot be put back into the file",
+    ),
+    ("Enregistré", "Saved"),
+    ("Pas enregistré : {}", "Not saved: {}"),
+    ("Enregistrement en cours : un instant", "Saving: one moment"),
+    (
+        "Passage trop gros pour l'éditeur (4 Mio au plus) : sélectionnez moins de lignes",
+        "Passage too large for the editor (4 MiB at most): select fewer lines",
+    ),
+    (
+        "Ce passage n'est pas du texte UTF-8 : il n'est pas modifiable",
+        "This passage is not UTF-8 text: it cannot be edited",
+    ),
+    (
+        "Trop de modifications en attente : enregistrez (Ctrl+S) avant de continuer",
+        "Too many pending changes: save (Ctrl+S) before going on",
+    ),
+    ("Chercher", "Find"),
+    ("Aller à la ligne", "Go to line"),
+    ("Recherche…", "Searching…"),
+    ("Rechercher dans le fichier", "Find in the file"),
+    ("Ligne", "Line"),
+    ("Index interrompu : {}", "Indexing stopped: {}"),
+    ("{} lignes, {}", "{} lines, {}"),
+    (
+        "Indexation {} % : {} lignes vues, {}",
+        "Indexing {}%: {} lines so far, {}",
+    ),
+    ("Fichier vide", "Empty file"),
+    ("Lecture…", "Reading…"),
+    ("{} ligne(s) copiée(s)", "{} line(s) copied"),
+    (
+        "Sélection trop grosse pour être copiée (64 Mio au plus)",
+        "Selection too large to copy (64 MiB at most)",
+    ),
+    ("Plus d'occurrence dans ce sens", "No more matches this way"),
+    (
+        "Ligne pas encore indexée : un instant",
+        "Line not indexed yet: one moment",
+    ),
+    ("Le fichier a {} lignes", "The file has {} lines"),
+    (
+        "Trouvé plus loin que l'index : un instant",
+        "Found past the index: one moment",
+    ),
+    ("Précédent (alt+←)", "Back (alt+←)"),
+    ("Suivant (alt+→)", "Forward (alt+→)"),
+    ("Dossier parent (alt+↑)", "Parent folder (alt+↑)"),
+    ("Dossier personnel (alt+origine)", "Home folder (alt+home)"),
+    ("Relire (F5)", "Reload (F5)"),
+    (
+        "Chercher (nom, ext:md, content:…)",
+        "Search (name, ext:md, content:…)",
+    ),
+    ("Dans {}", "In {}"),
+    (
+        "Mots du nom, ou ext:, type:, path:, content:, size:>1mb, modified:today ; OR, NOT, guillemets.",
+        "Words of the name, or ext:, type:, path:, content:, size:>1mb, modified:today; OR, NOT, quotes.",
+    ),
+    ("Recherche… {} trouvés", "Searching… {} found"),
+    (
+        "{} trouvés (recherche limitée)",
+        "{} found (search limited)",
+    ),
+    ("Rien trouvé", "Nothing found"),
+    ("{} trouvés", "{} found"),
 ];
 
 #[cfg(test)]
@@ -160,11 +356,20 @@ mod tests {
     /// Chaque `t("…")` de la crate a sa traduction.
     #[test]
     fn table_complete() {
-        let src = [include_str!("app.rs"), include_str!("ui/mod.rs")];
+        let src = [
+            include_str!("app.rs"),
+            include_str!("ui/mod.rs"),
+            include_str!("ui/panneau.rs"),
+            include_str!("ui/fichiers.rs"),
+            include_str!("app/fichiers.rs"),
+            include_str!("ui/lecture.rs"),
+            include_str!("app/lecture.rs"),
+        ];
         let mut vus = 0;
         for s in src {
-            for (i, _) in s.match_indices("(\"") {
-                // `t("…")` et `tf("…", …)`, pas `creer_libre("…")`.
+            for (i, _) in s.match_indices('(') {
+                // `t("…")` et `tf("…", …)`, pas `creer_libre("…")`, le texte
+                // éventuellement à la ligne suivante.
                 let avant = s[..i].trim_end_matches('f');
                 let Some(avant) = avant.strip_suffix('t') else {
                     continue;
@@ -172,7 +377,9 @@ mod tests {
                 if avant.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
                     continue;
                 }
-                let lit = &s[i + 2..];
+                let Some(lit) = s[i + 1..].trim_start().strip_prefix('"') else {
+                    continue;
+                };
                 let lit = &lit[..lit.find('"').unwrap()];
                 assert!(EN.iter().any(|(f, _)| *f == lit), "sans anglais : {lit}");
                 vus += 1;

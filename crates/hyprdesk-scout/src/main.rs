@@ -19,6 +19,7 @@ mod desktop;
 mod filename;
 mod fs;
 mod hyprland;
+mod info;
 mod ipc;
 mod keymap;
 mod keyring;
@@ -42,6 +43,7 @@ mod tour;
 mod udisks;
 mod ui;
 mod watch;
+mod zoom;
 
 fn main() -> std::process::ExitCode {
     let mut arguments: Vec<_> = std::env::args_os().skip(1).collect();

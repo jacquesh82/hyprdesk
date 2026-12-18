@@ -285,8 +285,8 @@ In both modes, the file dialog, default apps, and portals follow hyprdesk.
 Run the installer again (`--mode full|hyprland`) to switch; going back to
 *inside Hyprland* gives back your previous login manager. The assistant then
 asks for your language, keyboard, and integrations. By default it installs
-the desktop with HyprNote and HyprCalc (`--no-note-calc` leaves them out):
-LYRA and myMFA stay off until you pick them.
+the desktop with its six applications, each one its own checkbox
+(`--no-hyprterm`, `--no-apps`…); LYRA and myMFA stay off until you pick them.
 
 Under Wayland the assistant is a hyprdesk window. On a first install, the
 release package is downloaded and verified first to open it, and nothing is
@@ -303,9 +303,12 @@ keyboard, theme, bar, and default apps.
 | Fedora, openSUSE (x86_64) | [hyprdesk-0.5.1-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.1/hyprdesk-0.5.1-1.x86_64.rpm)                 |
 | Arch Linux (x86_64)       | [hyprdesk-0.5.1-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.1/hyprdesk-0.5.1-1-x86_64.pkg.tar.zst) |
 
-HyprNote and HyprCalc come in a separate package, `hyprdesk-apps`, on the
-[same release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.1);
-the installer adds it when you keep them checked.
+From 0.5.2 on, the `hyprdesk` package holds the desktop alone, and each
+application has a package of its own on the same release page: `hyprfiles`,
+`hyprterm`, `hyprperf`, `hyprstore`, `hyprnote`, and `hyprcalc`. They install
+without the desktop too, and the installer adds the ones you keep checked.
+(0.5.1 still has the first four inside `hyprdesk`, and the last two in
+`hyprdesk-apps`.)
 
 Two more recipes install the same release: **Gentoo**, with OpenRC or systemd
 ([`packaging/gentoo`](packaging/gentoo)), and **NixOS** unstable
@@ -321,27 +324,20 @@ with `makepkg -si`. It is not on the AUR yet.
 build of the repository in `~/.local/bin`: `hyprdesk` (the daemon and its
 commands), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals),
-`hyprdesk-index` (the file index behind `:f`, MLG-465), and `hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link. The
-0.5.1 package has them all, along with the HyprTerm terminal
-(`hyprdesk-term`, `hyprterm` link) and the HyprPerf system monitor
-(`hyprdesk-perfmon`, `hyprperf` link). `install.sh`,
-`update.sh`, and `uninstall.sh` handle them all the same way, and the
-install report checks each one.
+`hyprdesk-index` (the file index behind `:f`, MLG-465),
+`hyprdesk-screensaver`, and `hyprdesk-helper` (administrator steps). Each
+application adds its binary and a link: `hyprfiles`, `hyprterm`, `hyprperf`,
+`hyprstore`, `hyprnote`, `hyprcalc`. `install.sh`, `update.sh`, and
+`uninstall.sh` handle them all the same way, and the install report checks
+each one.
 
-**HyprFiles alone.** [`packaging/hyprfiles/`](packaging/hyprfiles/)
-packages `hyprdesk-scout` without the desktop: `makepkg -si` in that folder
-on Arch, or `bash packaging/hyprfiles/install.sh` after
-`cargo build --release --locked -p hyprdesk-scout` for `~/.local/bin`. The
-hyprdesk package already includes it, so the two never install side by side.
-
-**HyprTerm alone.** [`packaging/hyprterm/`](packaging/hyprterm/) does the
-same for `hyprdesk-term` and its `hyprterm` link (`makepkg -si`, or
-`bash packaging/hyprterm/install.sh` after
-`cargo build --release --locked -p hyprdesk-term`).
-
-**HyprNote and HyprCalc alone.** [`packaging/hyprnote/`](packaging/hyprnote/)
-and [`packaging/hyprcalc/`](packaging/hyprcalc/) each have an `install.sh`, to
-run after `cargo build --release --locked -p hyprdesk-note -p hyprdesk-calc`.
+**One application, built from source.** Each has a folder under
+[`packaging/`](packaging/) with an `install.sh` for `~/.local/bin`: for
+example `bash packaging/hyprfiles/install.sh` after
+`cargo build --release --locked -p hyprdesk-scout`. The list, with the crate
+of each, is in [`packaging/applications.tsv`](packaging/applications.tsv). On
+Arch, `makepkg -si` in [`packaging/hyprfiles/`](packaging/hyprfiles/) or
+[`packaging/hyprterm/`](packaging/hyprterm/) builds that application alone.
 
 **Public mirrors.** HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc and
 HyprIndex (the file index daemon, `crates/hyprdesk-index`) each have their own

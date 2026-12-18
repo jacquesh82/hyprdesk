@@ -153,10 +153,20 @@ pkg_owned() {
         *) return 1 ;;
     esac
 }
+pkg_installed() {
+    case "$(hyprdesk_pm)" in
+        pacman) pacman -Qq "$1" >/dev/null 2>&1 ;;
+        apt-get) grep -q "install ok installed" < <(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) ;;
+        dnf|zypper) rpm -q "$1" >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
 pkg_remove_cmd() {
-    local p=hyprdesk
-    # HyprNote et HyprCalc ont leur paquet (MLG-679, MLG-683).
-    pkg_owned /usr/bin/hyprdesk-note && p="hyprdesk hyprdesk-apps"
+    local p=hyprdesk a
+    # Chaque application autonome a son paquet (MLG-700) ; avant la 0.5.2,
+    # elles étaient dans hyprdesk et hyprdesk-apps.
+    for a in "${HYPRDESK_APPS[@]}"; do pkg_installed "$a" && p+=" $a"; done
+    pkg_installed hyprdesk-apps && p+=" hyprdesk-apps"
     case "$(hyprdesk_pm)" in
         pacman) echo "sudo pacman -R $p" ;;
         apt-get) echo "sudo apt-get remove $p" ;;
@@ -211,7 +221,7 @@ else
     hd_info "$(t "écran de connexion et session Hyprland gardés tels quels (dans Hyprland)" "login screen and Hyprland session kept as they are (inside Hyprland)")"
 fi
 hd_info "$(t "démarrage de hyprdesk retiré de hyprland.lua" "hyprdesk startup removed from hyprland.lua")"
-hd_info "$(t "service hyprdesk arrêté et retiré ; binaires (${HYPRDESK_BINARIES[*]}, lien hyprfiles) et police supprimés" "hyprdesk service stopped and removed; binaries (${HYPRDESK_BINARIES[*]}, hyprfiles link) and font deleted")"
+hd_info "$(t "service hyprdesk arrêté et retiré ; binaires (${HYPRDESK_BINARIES[*]}), applications (${HYPRDESK_APPS[*]}) et police supprimés" "hyprdesk service stopped and removed; binaries (${HYPRDESK_BINARIES[*]}), applications (${HYPRDESK_APPS[*]}) and font deleted")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "hyprland.lua et binds.lua nettoyés (copie de sauvegarde d'abord)" "hyprland.lua and binds.lua cleaned up (backup copy first)")"
 [[ "$RESTORE" == 1 ]] || hd_info "$(t "thème des applications retiré (kitty, Thunar, GTK, Qt)" "application theme removed (kitty, Thunar, GTK, Qt)")"
 if [[ "$RESTORE" == 1 ]]; then
@@ -386,6 +396,14 @@ EDITED=()
 ERRORS_BEFORE="$(config_errors)"
 # --restore : ces fichiers reviennent tels qu'avant hyprdesk (plus bas).
 CLEAN_FILES=("$HYPR_CONF" "$HYPR_DIR/binds.lua" "$HYPR_DIR/autostart.lua")
+# Agent polkit rendu à hyprdesk (MLG-703) : les fichiers où ses lancements ont
+# été mis en commentaire (ui/startup.lua…) sont nettoyés eux aussi.
+POLKIT_REC="$STATE/polkit-take"
+if [[ -f "$POLKIT_REC" ]]; then
+    while read -r kind a _; do
+        [[ "$kind" == file && -f "$a" && " ${CLEAN_FILES[*]} " != *" $a "* ]] && CLEAN_FILES+=("$a")
+    done < "$POLKIT_REC"
+fi
 [[ "$RESTORE" == 1 ]] && CLEAN_FILES=() && hd_ok "$(t "remis comme avant plus bas (--restore)" "put back as before further down (--restore)")"
 for f in "${CLEAN_FILES[@]}"; do
     [[ -f "$f" ]] || continue
@@ -417,6 +435,19 @@ if ((${#EDITED[@]} > 0)) && [[ "$IN_SESSION" == 1 ]]; then
         hd_ok "$(t "Hyprland rechargé, sans nouvelle erreur" "Hyprland reloaded, no new error")"
     fi
 fi
+# Ses services : réactivés (ou démasqués), puis lancés au prochain démarrage
+# de session ; --restore les remet par l'état d'origine.
+if [[ -f "$POLKIT_REC" && "$RESTORE" != 1 ]] && hyprdesk_systemd_user; then
+    while read -r kind a b; do
+        [[ "$kind" == unit && -n "$a" ]] || continue
+        if [[ "$b" == masked ]]; then
+            do_ "$(t "$a démasqué (agent polkit d'avant)" "$a unmasked (previous polkit agent)")" systemctl --user unmask "$a" || true
+        else
+            do_ "$(t "$a réactivé (agent polkit d'avant)" "$a re-enabled (previous polkit agent)")" systemctl --user enable "$a" || true
+        fi
+    done < "$POLKIT_REC"
+fi
+[[ "$DRY" == 1 || ! -f "${POLKIT_REC:-}" ]] || rm -f "$POLKIT_REC"
 if [[ -f "$STATE/install-options" ]] && grep -qx -- --remove-hyprpaper "$STATE/install-options"; then
     TODO+=("$(t "fond d'écran : hyprpaper avait été retiré à l'installation" "wallpaper: hyprpaper was removed at install time") — $(
         if hyprdesk_systemd_user; then echo "systemctl --user enable --now hyprpaper.service"
@@ -496,28 +527,22 @@ fi
 
 # -- 6. Fichiers ---------------------------------------------------------------------------
 hd_section "🗑" "Fichiers" "Files"
-# Tous les binaires du dépôt (scripts/deps.sh, HYPRDESK_BINARIES, MLG-442),
-# ceux que install.sh pose en compilation : hyprdesk, ses binaires dédiés,
-# hyprdesk-scout, et leurs liens (hyprfiles, s'il vise bien hyprdesk-scout).
-for l in "${HYPRDESK_BIN_LINKS[@]}"; do
-    if [[ -L "$BIN_DIR/${l%%:*}" && $(readlink -- "$BIN_DIR/${l%%:*}") == "${l#*:}" ]]; then
-        rm_path "$BIN_DIR/${l%%:*}"
-    fi
-done
+# Les binaires du bureau (scripts/deps.sh, HYPRDESK_BINARIES, MLG-442), ceux
+# que install.sh pose en compilation.
 for b in "${HYPRDESK_BINARIES[@]}"; do rm_path "$BIN_DIR/$b"; done
-# HyprNote et HyprCalc (MLG-679, MLG-683) ; les notes restent.
-for l in "${HYPRDESK_APP_LINKS[@]}"; do
-    [[ -e "$BIN_DIR/${l#*:}" ]] || continue
-    do_ "$(t "${l%%:*} retiré" "${l%%:*} removed")" bash "packaging/${l%%:*}/uninstall.sh" --bin-dir "$BIN_DIR" || true
+# Applications autonomes posées pour l'utilisateur : chacune par son script
+# (binaire, commande, entrée .desktop, icône, licences) ; les notes restent.
+for a in "${HYPRDESK_APPS[@]}"; do
+    [[ -e "$BIN_DIR/$(hyprdesk_app "$a" 2)" || -L "$BIN_DIR/$a" ]] || continue
+    do_ "$(t "$a retiré" "$a removed")" bash "packaging/$a/uninstall.sh" --bin-dir "$BIN_DIR" || true
 done
 rm_path "$DATA/fonts/hyprdesk" "$CFG/hyprpanel/context.d/hyprdesk.md" "$CFG/hyprdesk-mimeapps.list"
-scout_id=io.github.jacquesh82.HyprFiles
-rm_path "$DATA/applications/$scout_id.desktop" "$DATA/icons/hicolor/scalable/apps/$scout_id.svg" \
-    "$DATA/metainfo/$scout_id.metainfo.xml" "$DATA/licenses/hyprdesk-scout/OFL-Mindlog.txt"
-term_id=io.github.jacquesh82.HyprTerm
-rm_path "$DATA/applications/$term_id.desktop" "$DATA/icons/hicolor/scalable/apps/$term_id.svg" \
-    "$DATA/metainfo/$term_id.metainfo.xml" "$DATA/licenses/hyprdesk-term/OFL-Mindlog-Terminal.txt" \
-    "$DATA/licenses/hyprdesk-term/OFL-Mindlog.txt"
+# HyprNote, éditeur par défaut des fichiers texte (MLG-706) : ses lignes
+# partent avec lui, les autres choix restent.
+if grep -qF "=$HYPRNOTE_DESKTOP" "$CFG/mimeapps.list" 2>/dev/null; then
+    do_ "$(t "HyprNote n'est plus l'éditeur par défaut des fichiers texte" "HyprNote is no longer the default text editor")" \
+        hyprdesk_hyprnote_defaults_remove "$CFG/mimeapps.list" || true
+fi
 # Copies root de la compilation (/usr/local/bin : écran de connexion,
 # gestes root), rendues inutiles une fois l'écran de connexion rétabli.
 rm_system /usr/local/bin/hyprdesk "$(t "copie root de hyprdesk" "root copy of hyprdesk")"
