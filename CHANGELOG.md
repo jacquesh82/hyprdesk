@@ -10,6 +10,13 @@ and this project adheres to
 
 ### Added
 
+- **HyprTerm: the keyboard follows the mouse between panes** — in a tab
+  split into panes, the pane the pointer enters takes the keyboard (accent
+  border) without a click, like kitty's `focus_follows_mouse`. Nothing moves
+  while a button is held (selection, divider, dragged pane or tab), nor
+  with a menu, a confirmation, the picker or the find bar being typed in.
+  On by default; Preferences → Behaviour, or
+  `hyprterm config set focus_follows_mouse false` (MLG-727).
 - **HyprNote file explorer** — a built-in plugin, written with HyprFiles'
   components: the notes pane gains a “Files” tab (`Ctrl + Shift + E`) with
   a folder tree, the same file icons as HyprFiles and the desktop, and the
