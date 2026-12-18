@@ -29,6 +29,8 @@ ui = [
     "dep:tokio",
     "dep:hyprdesk-theme-client",
     "dep:hyprnote-plugin",
+    "dep:hyprdesk-files",
+    "dep:hyprdesk-dnd",
 ]
 
 [dependencies]
@@ -41,7 +43,11 @@ trash = "5.4"
 hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
 # Plugins Lua (MLG-713) : l'application seulement, la bibliothèque reste sans Lua.
 hyprnote-plugin = { path = "../hyprnote-plugin", optional = true }
-iced = { version = "0.14", features = ["advanced", "markdown", "tokio"], optional = true }
+iced = { version = "0.14", features = ["advanced", "markdown", "tokio", "svg", "image"], optional = true }
+# Explorateur (MLG-720) : icônes de fichiers de HyprFiles, et son glisser
+# Wayland (MLG-722).
+hyprdesk-files = { path = "../hyprdesk-files", features = ["theme"], optional = true }
+hyprdesk-dnd = { path = "../hyprdesk-dnd", optional = true }
 # L'éditeur copié d'iced (src/ui/editeur.rs) : iced_core pour ses types,
 # iced_graphics (vendor/) pour lire les lignes visibles de son tampon.
 iced_core = { version = "0.14", optional = true }

@@ -10,6 +10,31 @@ and this project adheres to
 
 ### Added
 
+- **HyprNote file explorer** — a built-in plugin, written with HyprFiles'
+  components: the notes pane gains a “Files” tab (`Ctrl + Shift + E`) with
+  a folder tree, the same file icons as HyprFiles and the desktop, and the
+  current file shown. Its root follows the current file, or stays where you
+  put it (↑, “Use as root”). A click opens a file in a tab; right-click to
+  create, rename (open tabs follow), move to the trash, copy the path or
+  show it in HyprFiles. Drag a file from the tree to another application,
+  and drop files on HyprNote to open them — dropping from HyprFiles did
+  nothing before. It can be turned off in the Plugins tab (MLG-720 to 722).
+  HyprFiles' icon lookup (design, then icon theme) now lives in
+  `hyprdesk-files`, shared by both (MLG-719).
+- **Explorer navigation in HyprNote** — back, forward, parent folder, home
+  folder and reload buttons head the Files tab, with tooltips, and greyed
+  out when they would do nothing; `Alt + ←/→/↑`, `Alt + Home` and `F5` do
+  the same when the pane has the focus (MLG-723).
+- **HyprFiles' search in HyprNote** — a third “Search” tab
+  (`Ctrl + Shift + H`) searches under the explorer's root with the same
+  query language as HyprFiles: words in names, `ext:`, `type:`, `path:`,
+  `content:`, `size:`, `modified:`, `OR`, `NOT`, quotes, secrets and
+  caches never searched. Results come as they are found; `content:` lists
+  the matching lines, and a click opens the file in a tab at that line, the
+  word selected. A folder found becomes the explorer's root. The query
+  language moved from HyprFiles to `hyprdesk-files`, shared by both
+  (MLG-724).
+
 - **Syntax colors in HyprNote** — JSON, YAML, XML, INI and TOML files (and
   systemd units, `.desktop` files, `Cargo.lock`…) are colored as you type:
   keys, strings, numbers, booleans, comments, tags and attributes, sections.

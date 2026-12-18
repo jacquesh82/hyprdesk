@@ -27,6 +27,9 @@ use crate::plugins::{Effet, GESTION, Plugins};
 use crate::ui::style::Design;
 use hyprnote_plugin::{Document, Event as PluginEvent, Portee};
 
+mod fichiers;
+pub use fichiers::{CHAMP_FICHIER, CHAMP_RECHERCHE, Geste, Icone};
+
 pub const EDITEUR: &str = "editeur";
 pub const CHAMP_NOTES: &str = "chercher-notes";
 pub const CHAMP_NOTE: &str = "chercher-note";
@@ -71,6 +74,8 @@ pub enum Conflit {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// Explorateur de fichiers (MLG-720).
+    Fichiers(Geste),
     Edition(Action),
     /// Entrée dans l'éditeur : continue les listes.
     Entree,
@@ -234,6 +239,7 @@ pub struct App {
     pub actif: usize,
     /// Ouvertures arrivées pendant une question.
     attente: Vec<Demande>,
+    pub fichiers: fichiers::Fichiers,
 }
 
 fn dire(e: &Erreur) -> String {
@@ -340,6 +346,7 @@ impl App {
             onglets: vec![Onglet::vide()],
             actif: 0,
             attente: Vec::new(),
+            fichiers: fichiers::Fichiers::new(),
         }
     }
 
@@ -1267,6 +1274,7 @@ impl App {
             let d = self.attente.remove(0);
             taches.push(self.ouvrir_onglet(d.fichier, true));
         }
+        taches.push(self.suivre_fichiers());
         // Les autres fenêtres demandent quels fichiers celle-ci tient.
         crate::instance::tenir(self.chemins());
         Task::batch(taches)
@@ -1282,6 +1290,14 @@ impl App {
                     | Message::Plugin(_)
                     | Message::Liste(..)
                     | Message::Apercu(_)
+                    | Message::Fichiers(
+                        Geste::Lu(..)
+                            | Geste::Icones(_)
+                            | Geste::Fenetre(_)
+                            | Geste::Poignees(..)
+                            | Geste::Trouves(..)
+                            | Geste::Fin(..)
+                    )
                     | Message::Echap
             )
         {
@@ -1375,8 +1391,9 @@ impl App {
             Message::Liste(..) => {}
             Message::Tic => {
                 self.surveiller();
-                return self.rafraichir();
+                return Task::batch([self.rafraichir(), self.relire_fichiers()]);
             }
+            Message::Fichiers(g) => return self.geste_fichiers(g),
             Message::ChercherNote => {
                 if self.config.affichage == Affichage::Lecture {
                     self.config.affichage = Affichage::Edition;
@@ -1412,6 +1429,9 @@ impl App {
                 }
             }
             Message::Echap => {
+                if self.echap_fichiers() {
+                    return Task::none();
+                }
                 if self.dialogue.take().is_some() {
                     return Task::none();
                 }
@@ -1547,6 +1567,8 @@ impl App {
             Subscription::run(crate::plugins::appels),
             iced::time::every(Duration::from_secs(3)).map(|_| Message::Tic),
             Subscription::run(crate::instance::demandes),
+            iced::window::open_events().map(|id| Message::Fichiers(Geste::Fenetre(id))),
+            Subscription::run(hyprdesk_dnd::events).map(|e| Message::Fichiers(Geste::Dnd(e))),
             iced::window::close_requests().map(|_| Message::Aller(Suite::Quitter)),
             iced::event::listen_with(|e, _, _| {
                 use iced::keyboard::{Event, Key, key::Named};
@@ -1561,6 +1583,20 @@ impl App {
                 };
                 if key == Key::Named(Named::Escape) {
                     return Some(Message::Echap);
+                }
+                // Navigation de l'explorateur (MLG-723), quand il est montré.
+                let nav = |g| Some(Message::Fichiers(Geste::Clavier(Box::new(g))));
+                if modifiers.alt() && !modifiers.control() && !modifiers.shift() {
+                    match key {
+                        Key::Named(Named::ArrowLeft) => return nav(Geste::Precedent),
+                        Key::Named(Named::ArrowRight) => return nav(Geste::Suivant),
+                        Key::Named(Named::ArrowUp) => return nav(Geste::Monter),
+                        Key::Named(Named::Home) => return nav(Geste::Accueil),
+                        _ => {}
+                    }
+                }
+                if key == Key::Named(Named::F5) && modifiers.is_empty() {
+                    return nav(Geste::Actualiser);
                 }
                 if !modifiers.control() || modifiers.alt() {
                     return None;
@@ -1589,6 +1625,12 @@ impl App {
                     ('s', false) => Some(Message::Enregistrer),
                     ('n', false) => Some(Message::Aller(Suite::Nouvelle)),
                     ('n', true) => Some(Message::NouvelleFenetre),
+                    ('e', true) => {
+                        Some(Message::Fichiers(Geste::Vue(crate::config::Vue::Fichiers)))
+                    }
+                    ('h', true) => {
+                        Some(Message::Fichiers(Geste::Vue(crate::config::Vue::Recherche)))
+                    }
                     ('t', false) => Some(Message::NouvelOnglet),
                     ('w', false) => Some(Message::FermerOnglet(usize::MAX)),
                     ('f', false) => Some(Message::ChercherNote),
@@ -1849,6 +1891,52 @@ mod tests {
         assert_eq!((b.app.onglets.len(), b.app.texte().as_str()), (1, "un"));
         b.msg(Message::NouvelOnglet);
         assert_eq!((b.app.onglets.len(), b.app.actif), (2, 1));
+    }
+
+    #[test]
+    fn explorateur_creer_et_renommer() {
+        let mut b = Banc::new();
+        let y = b.fichier("projet/y.txt", "deux");
+        let dir = y.parent().unwrap().to_path_buf();
+        let g = |g| Message::Fichiers(g);
+        b.ouvrir(&y);
+        b.msg(g(Geste::Vue(crate::config::Vue::Fichiers)));
+        assert!(b.app.voit_fichiers());
+        // La racine suit le fichier courant.
+        assert_eq!(b.app.racine_fichiers(), dir);
+        // Nouveau fichier : créé, ouvert dans un onglet.
+        b.msg(g(Geste::Nouveau {
+            dans: dir.clone(),
+            dossier: false,
+        }));
+        b.msg(g(Geste::Saisie("n.md".into())));
+        b.msg(g(Geste::Valider));
+        assert!(dir.join("n.md").is_file());
+        assert_eq!(b.app.onglets.len(), 2);
+        // Un nom déjà pris : rien ne change.
+        b.msg(g(Geste::Renommer(dir.join("n.md"))));
+        b.msg(g(Geste::Saisie("y.txt".into())));
+        b.msg(g(Geste::Valider));
+        assert!(b.app.erreur.is_some() && dir.join("n.md").is_file());
+        // Renommer un fichier ouvert dans l'autre onglet : l'onglet suit.
+        b.msg(g(Geste::Renommer(y.clone())));
+        b.msg(g(Geste::Saisie("z.txt".into())));
+        b.msg(g(Geste::Valider));
+        assert!(!y.exists() && dir.join("z.txt").is_file());
+        assert!(b.app.chemins().contains(&dir.join("z.txt")));
+        let noms: Vec<String> = b.app.titres().into_iter().map(|t| t.0).collect();
+        assert_eq!(noms, ["z", "n"]);
+        // Le dossier renommé emporte ce qu'il contient.
+        b.msg(g(Geste::Racine(b.d.path().to_path_buf())));
+        b.msg(g(Geste::Renommer(dir.clone())));
+        b.msg(g(Geste::Saisie("travail".into())));
+        b.msg(g(Geste::Valider));
+        assert_eq!(
+            b.app.note.chemin.as_deref(),
+            Some(b.d.path().join("travail/n.md").as_path())
+        );
+        b.msg(g(Geste::Activer(false)));
+        assert!(!b.app.voit_fichiers());
     }
 
     #[test]

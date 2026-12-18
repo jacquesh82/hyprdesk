@@ -7,9 +7,15 @@ paquet  hyprdesk-note
 membre  crates/hyprdesk-note
 membre  crates/hyprdesk-theme-client
 membre  crates/hyprnote-plugin
+# Explorateur : icônes de fichiers et glisser de HyprFiles (MLG-720, MLG-722).
+membre  crates/hyprdesk-files
+membre  crates/hyprdesk-dnd
 patch   iced_wgpu
 patch   iced_graphics
 patch   iced_tiny_skia
+# Glisser-déposer Wayland : la copie complétée reçoit les dépôts (MLG-722).
+patch   smithay-clipboard
+patch   iced_winit
 chemin  assets/fonts/mindlog
 chemin  packaging/hyprnote
 chemin  LICENSE

@@ -13,6 +13,16 @@ pub enum Affichage {
     Lecture,
 }
 
+/// Ce que montre le volet de gauche (MLG-720, MLG-724).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Vue {
+    #[default]
+    Notes,
+    Fichiers,
+    Recherche,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -29,6 +39,14 @@ pub struct Config {
     /// Panneau ouvert à droite : le plugin, ou la liste des plugins
     /// (MLG-714).
     pub panneau: Option<String>,
+    /// Explorateur de fichiers (plugin intégré, MLG-720) : activé.
+    pub explorateur: bool,
+    /// Notes, fichiers ou recherche dans les fichiers.
+    pub vue: Vue,
+    /// Racine de l'explorateur ; vide : le dossier du fichier courant.
+    pub racine_fichiers: Option<PathBuf>,
+    /// Fichiers cachés (commençant par un point) montrés.
+    pub caches: bool,
     pub taille: f32,
     /// Dernière note ouverte.
     pub derniere: Option<PathBuf>,
@@ -44,6 +62,10 @@ impl Default for Config {
             numeros: false,
             retour: true,
             panneau: None,
+            explorateur: true,
+            vue: Vue::Notes,
+            racine_fichiers: None,
+            caches: false,
             taille: 16.0,
             derniere: None,
         }
