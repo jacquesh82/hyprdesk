@@ -36,7 +36,28 @@ impl Langage {
             ".clang-format" | ".yamllint" => return Langage::Yaml,
             _ => {}
         }
-        let ext = nom.rsplit_once('.').map_or("", |(_, e)| e);
+        // `x.json.bak`, `x.json.avant-cle`, `x.yml~` : un suffixe inconnu
+        // laisse parler l'extension d'avant.
+        // Extensions, de la dernière à la première ; le début du nom n'en
+        // est pas une (`.bashrc`, `json.bak`).
+        let exts: Vec<&str> = nom
+            .trim_end_matches('~')
+            .split('.')
+            .skip(1)
+            .filter(|e| !e.is_empty())
+            .collect();
+        let mut l = Langage::Texte;
+        for (i, ext) in exts.iter().rev().take(3).enumerate() {
+            l = Self::de_l_extension(ext);
+            // `.txt` dit « texte » ; un suffixe inconnu ne dit rien.
+            if l != Langage::Texte || (i == 0 && matches!(*ext, "txt" | "text")) {
+                break;
+            }
+        }
+        l
+    }
+
+    fn de_l_extension(ext: &str) -> Langage {
         match ext {
             "md" | "markdown" | "mdown" | "mkd" => Langage::Markdown,
             "json" | "jsonc" | "geojson" | "webmanifest" | "har" => Langage::Json,
@@ -665,6 +686,14 @@ mod tests {
         assert_eq!(l("notes.md"), Langage::Markdown);
         assert_eq!(l("a.txt"), Langage::Texte);
         assert_eq!(l("config"), Langage::Texte);
+        // Copies de sauvegarde : l'extension d'avant le suffixe.
+        assert_eq!(l("credentials.json.avant-cle"), Langage::Json);
+        assert_eq!(l("a.yml.bak"), Langage::Yaml);
+        assert_eq!(l("a.toml~"), Langage::Toml);
+        assert_eq!(l("compose.yaml.j2"), Langage::Yaml);
+        assert_eq!(l("a.json.txt"), Langage::Texte);
+        assert_eq!(l("json.bak"), Langage::Texte);
+        assert_eq!(l(".bashrc"), Langage::Texte);
         assert!(Langage::Yaml.structure() && !Langage::Markdown.structure());
     }
 

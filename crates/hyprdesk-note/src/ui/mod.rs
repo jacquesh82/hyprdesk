@@ -459,6 +459,7 @@ fn editeur(app: &App) -> Element<'_, Message> {
             .recherche
             .as_ref()
             .and_then(|r| r.trouvees.get(r.i).cloned()),
+        couleurs: app.design.syntaxe,
     };
     editeur::TextEditor::new(&app.contenu)
         .id(EDITEUR)

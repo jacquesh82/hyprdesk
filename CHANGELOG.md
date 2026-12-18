@@ -109,6 +109,13 @@ and this project adheres to
 
 ### Fixed
 
+- **JSON in HyprNote shown without colors** — three causes. A backup copy
+  such as `credentials.json.avant-cle` opened as plain text: an unknown
+  suffix now lets the extension before it speak (`.bak`, `~`, `.j2`…). Keys
+  took the theme's accent, which a warm theme makes almost the color of the
+  text: syntax colors now come from the theme's terminal colors, as in
+  HyprTerm (blue keys, green strings, magenta numbers). And a theme change
+  left the open note in the old colors (MLG-725).
 - **Packages installed from an up-to-date list** — the setup installed
   packages from the list of the last update: weeks old, it named versions the
   mirrors no longer had, and every optional dependency failed (“failed
