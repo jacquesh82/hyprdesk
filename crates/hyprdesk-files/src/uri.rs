@@ -46,7 +46,8 @@ pub fn to_path(uri: &str) -> Option<PathBuf> {
             i += 1;
         }
     }
-    Some(PathBuf::from(OsString::from_vec(bytes)))
+    // Aucun nom de fichier ne porte d'octet nul.
+    (!bytes.contains(&0)).then(|| PathBuf::from(OsString::from_vec(bytes)))
 }
 
 /// Liste `text/uri-list` (RFC 2483) : une URI par ligne, `#` commente.

@@ -100,6 +100,9 @@ hyprterm-vt = { path = "crates/hyprterm-vt" }
 hyprdesk-preview = { path = "crates/hyprdesk-preview" }
 # Règles des objets fichiers communes avec HyprFiles (MLG-509, MLG-511).
 hyprdesk-files = { path = "crates/hyprdesk-files" }
+# Presse-papiers de fichiers et portail de transfert (Flatpak), communs avec
+# HyprFiles (MLG-643).
+hyprdesk-dnd = { path = "crates/hyprdesk-dnd" }
 # Index de fichiers (MLG-466), repris sous crate::fileindex.
 hyprdesk-index = { path = "crates/hyprdesk-index" }
 # Relevés de HyprPerf (capteurs, processus, cgroups) sans sa fenêtre : la
