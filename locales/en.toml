@@ -6618,6 +6618,7 @@
 "Taille normale" = "Normal size"
 # HyprTerm (MLG-573) : complétion à la saisie
 "Complétion à la saisie" = "Completion while typing"
+"Le panneau sous la souris prend le clavier" = "The pane under the mouse takes the keyboard"
 "Activée" = "On"
 "Désactivée" = "Off"
 "commande" = "command"

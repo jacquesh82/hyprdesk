@@ -10,6 +10,13 @@ and this project adheres to
 
 ### Added
 
+- **HyprTerm: the keyboard follows the mouse between panes** — in a tab
+  split into panes, the pane the pointer enters takes the keyboard (accent
+  border) without a click, like kitty's `focus_follows_mouse`. Nothing moves
+  while a button is held (selection, divider, dragged pane or tab), nor
+  with a menu, a confirmation, the picker or the find bar being typed in.
+  On by default; Preferences → Behaviour, or
+  `hyprterm config set focus_follows_mouse false` (MLG-727).
 - **HyprNote opens files of any size** — a file over 4 MiB, even larger
   than memory, opens read-only instead of being refused. Only the lines on
   screen are read, and an index is built in the background. Search runs over
