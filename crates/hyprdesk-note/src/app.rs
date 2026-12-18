@@ -23,7 +23,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{self, Affichage, Config, TAILLES};
 use crate::langue::{t, tf};
+use crate::plugins::{Effet, GESTION, Plugins};
 use crate::ui::style::Design;
+use hyprnote_plugin::{Document, Event as PluginEvent, Portee};
 
 pub const EDITEUR: &str = "editeur";
 pub const CHAMP_NOTES: &str = "chercher-notes";
@@ -106,6 +108,22 @@ pub enum Message {
     OuvrirDossier,
     Demande(Demande),
     Palette(Box<Palette>),
+    /// Appel d'un plugin (MLG-713).
+    Plugin(Box<hyprnote_plugin::Call>),
+    /// Panneau à ouvrir (un plugin, ou la liste), ou à fermer.
+    Panneau(Option<String>),
+    /// Bouton (valeur `None`) ou champ validé dans le panneau d'un plugin.
+    PluginGeste(String, String, Option<String>),
+    /// Saisie dans un champ du panneau d'un plugin.
+    PluginChamp(String, String, String),
+    PluginAction(String, String),
+    /// Proposition appliquée (`true`) ou écartée.
+    Proposition(usize, bool),
+    PluginActiver(String, bool),
+    PluginsRelire,
+    PluginsDossier,
+    /// Ctrl + touche sans usage dans HyprNote : peut-être un plugin.
+    Raccourci(String),
 }
 
 /// La note dans l'éditeur.
@@ -156,6 +174,7 @@ pub struct App {
     pub dialogue: Option<Suite>,
     pub erreur: Option<String>,
     pub info: Option<String>,
+    pub plugins: Plugins,
 }
 
 fn dire(e: &Erreur) -> String {
@@ -181,6 +200,36 @@ fn position(line: usize, column: usize) -> Position {
     Position { line, column }
 }
 
+/// Un remplacement garde la fin de ligne finale du texte remplacé : une
+/// réponse d'IA arrive rognée, le fichier ne doit pas perdre son dernier
+/// saut de ligne.
+fn garder_fin(avant: &str, mut apres: String) -> String {
+    if avant.ends_with('\n') && !apres.is_empty() && !apres.ends_with('\n') {
+        apres.push('\n');
+    }
+    apres
+}
+
+/// Position (ligne, octet dans la ligne) d'un décalage dans le texte.
+fn vers_position(texte: &str, o: usize) -> Position {
+    let avant = &texte[..o];
+    let line = avant.matches('\n').count();
+    let column = o - avant.rfind('\n').map_or(0, |i| i + 1);
+    position(line, column)
+}
+
+/// Décalage dans le texte d'une position (bornée au texte).
+fn vers_decalage(texte: &str, p: Position) -> usize {
+    let mut o = 0;
+    for (i, l) in texte.split('\n').enumerate() {
+        if i == p.line {
+            return o + p.column.min(l.len());
+        }
+        o += l.len() + 1;
+    }
+    texte.len()
+}
+
 impl App {
     pub fn ouvrir(d: Demande, dossier: Option<PathBuf>) -> (Self, Task<Message>) {
         let fichier = config::fichier();
@@ -194,6 +243,7 @@ impl App {
         let design = Design::new(ThemeClient::new().palette().ok().as_ref());
         let mut app = Self::new(config, racine, design);
         app.fichier_config = fichier.filter(|_| reecrire);
+        app.plugins = Plugins::demarrer(crate::langue::fr());
         app.premiere(d);
         let liste = app.rafraichir();
         (app, Task::batch([liste, operation::focus(EDITEUR)]))
@@ -226,6 +276,7 @@ impl App {
             dialogue: None,
             erreur: None,
             info: None,
+            plugins: Plugins::aucun(crate::langue::fr()),
         }
     }
 
@@ -589,6 +640,7 @@ impl App {
         self.nom = depot::nom(p);
         self.config.derniere = Some(p.to_path_buf());
         self.poser(&texte);
+        self.autre_document();
     }
 
     /// Page blanche ; ne touche à aucun fichier.
@@ -606,6 +658,7 @@ impl App {
         self.erreur = None;
         self.info = None;
         self.poser("");
+        self.autre_document();
     }
 
     /// Quitte la note courante sans rien perdre : elle s'enregistre, ou la
@@ -884,6 +937,114 @@ impl App {
         }
     }
 
+    // ---- Plugins ----
+
+    /// Le document tel que les plugins le voient ; l'hôte retire ce que
+    /// leurs permissions ne couvrent pas.
+    pub fn document_plugin(&self) -> Document {
+        let p = self.contenu.cursor().position;
+        Document {
+            chemin: self.note.chemin.as_ref().map(|c| c.display().to_string()),
+            nom: if self.nom.is_empty() {
+                t("Sans titre").to_owned()
+            } else {
+                self.nom.clone()
+            },
+            langage: match self.langage() {
+                Langage::Texte => "text",
+                Langage::Markdown => "markdown",
+                Langage::Json => "json",
+                Langage::Yaml => "yaml",
+                Langage::Xml => "xml",
+                Langage::Ini => "ini",
+                Langage::Toml => "toml",
+            }
+            .to_owned(),
+            texte: self.contenu.text().into(),
+            selection: self.contenu.selection(),
+            ligne: p.line + 1,
+        }
+    }
+
+    fn autre_document(&mut self) {
+        // Les propositions portaient sur l'ancien document.
+        while !self.plugins.propositions.is_empty() {
+            self.plugins.trancher(0, false);
+        }
+        let d = self.document_plugin();
+        self.plugins.a_tous(&PluginEvent::Document(d));
+    }
+
+    fn action_plugin(&mut self, plugin: String, action: String) {
+        if self
+            .plugins
+            .avec_panneau()
+            .iter()
+            .any(|(id, _)| *id == plugin)
+        {
+            self.config.panneau = Some(plugin.clone());
+        }
+        let d = self.document_plugin();
+        self.plugins
+            .envoyer(&plugin, PluginEvent::Action(action, d));
+    }
+
+    /// Applique une proposition, en un pas d'annulation. Le texte qu'elle
+    /// remplace doit être toujours là : sinon elle reste, avec un mot.
+    fn appliquer(&mut self, i: usize) -> Task<Message> {
+        let Some(pr) = self.plugins.propositions.get(i) else {
+            return Task::none();
+        };
+        let texte = self.contenu.text();
+        let (de, a) = match pr.p.portee {
+            Portee::Curseur => {
+                let (d, _) = self.selection();
+                (d, d)
+            }
+            Portee::Document if texte == pr.p.avant => {
+                (position(0, 0), vers_position(&texte, texte.len()))
+            }
+            Portee::Document => {
+                self.erreur = Some(t("le document a changé depuis la proposition").to_owned());
+                return Task::none();
+            }
+            Portee::Selection => {
+                // Le texte visé, cherché dans le document : celui qui
+                // contient le curseur, sinon le plus proche. La sélection
+                // ne suffit pas : une ligne ou un mot choisis d'un double
+                // ou triple clic ne sont pas rendus comme une étendue par
+                // `Content::cursor`, et la personne a pu bouger depuis.
+                let ici = vers_decalage(&texte, self.contenu.cursor().position);
+                let n = pr.p.avant.len();
+                let Some(o) = texte
+                    .match_indices(pr.p.avant.as_str())
+                    .map(|(o, _)| o)
+                    .min_by_key(|o| {
+                        if (*o..=o + n).contains(&ici) {
+                            0
+                        } else {
+                            o.abs_diff(ici).min((o + n).abs_diff(ici))
+                        }
+                    })
+                else {
+                    self.erreur =
+                        Some(t("le texte visé a changé depuis la proposition").to_owned());
+                    return Task::none();
+                };
+                (
+                    vers_position(&texte, o),
+                    vers_position(&texte, o + pr.p.avant.len()),
+                )
+            }
+        };
+        let Some(pr) = self.plugins.trancher(i, true) else {
+            return Task::none();
+        };
+        self.erreur = None;
+        let apres = garder_fin(&pr.p.avant, pr.p.apres);
+        Task::batch([self.remplacer(de, a, apres), operation::focus(EDITEUR)])
+    }
+
     fn garder_reglages(&self) {
         if let Some(f) = &self.fichier_config
             && let Err(e) = config::ecrire(f, &self.config)
@@ -901,6 +1062,7 @@ impl App {
                 m,
                 Message::Repondre(_)
                     | Message::Palette(_)
+                    | Message::Plugin(_)
                     | Message::Liste(..)
                     | Message::Apercu(_)
                     | Message::Echap
@@ -1093,6 +1255,61 @@ impl App {
                 }
             }
             Message::Palette(p) => self.design = Design::new(Some(&p)),
+            Message::Plugin(c) => match self.plugins.recevoir(*c) {
+                Effet::Rien => {}
+                Effet::Notifier(m) => self.info = Some(m),
+                Effet::PressePapiers(m) => return iced::clipboard::write(m),
+                Effet::Montrer(id) => self.config.panneau = Some(id),
+            },
+            Message::Panneau(id) => {
+                self.config.panneau = id.clone();
+                self.garder_reglages();
+                if let Some(id) = id
+                    && id != GESTION
+                {
+                    let d = self.document_plugin();
+                    self.plugins.envoyer(&id, PluginEvent::Panneau(d));
+                }
+            }
+            Message::PluginGeste(p, id, valeur) => {
+                if valeur.is_some()
+                    && let Some(x) = self.plugins.panneaux.get_mut(&p)
+                {
+                    x.champs.remove(&id);
+                }
+                let doc = self.document_plugin();
+                self.plugins
+                    .envoyer(&p, PluginEvent::Geste { id, valeur, doc });
+            }
+            Message::PluginChamp(p, id, v) => {
+                self.plugins
+                    .panneaux
+                    .entry(p)
+                    .or_default()
+                    .champs
+                    .insert(id, v);
+            }
+            Message::PluginAction(p, a) => self.action_plugin(p, a),
+            Message::Raccourci(k) => {
+                if let Some((p, a)) = self.plugins.raccourci(&k) {
+                    self.action_plugin(p, a);
+                }
+            }
+            Message::Proposition(i, true) => return self.appliquer(i),
+            Message::Proposition(i, false) => {
+                self.plugins.trancher(i, false);
+            }
+            Message::PluginActiver(id, on) => {
+                self.plugins.activer(&id, on);
+                if !on && self.config.panneau.as_deref() == Some(&id) {
+                    self.config.panneau = Some(GESTION.to_owned());
+                }
+            }
+            Message::PluginsRelire => self.plugins.relire(),
+            Message::PluginsDossier => match Plugins::dossier() {
+                Ok(d) => ouvrir_dehors(d),
+                Err(e) => self.erreur = Some(tf("Erreur : {}", &[&e.to_string()])),
+            },
         }
         Task::none()
     }
@@ -1101,6 +1318,7 @@ impl App {
         Subscription::batch([
             Subscription::run(palette),
             Subscription::run(crate::instance::demandes),
+            Subscription::run(crate::plugins::appels),
             iced::time::every(Duration::from_secs(3)).map(|_| Message::Tic),
             iced::window::close_requests().map(|_| Message::Aller(Suite::Quitter)),
             iced::event::listen_with(|e, _, _| {
@@ -1134,7 +1352,11 @@ impl App {
                     ('f', false) => Some(Message::ChercherNote),
                     ('f', true) => Some(Message::ChercherNotes),
                     ('q', false) => Some(Message::Aller(Suite::Quitter)),
-                    _ => None,
+                    (c, shift) => Some(Message::Raccourci(format!(
+                        "ctrl{}+{}",
+                        if shift { "+shift" } else { "" },
+                        c.to_ascii_lowercase()
+                    ))),
                 }
             }),
         ])
@@ -1500,5 +1722,44 @@ mod tests {
         b.msg(Message::Occurrence(true));
         b.msg(Message::Echap);
         assert!(b.app.recherche.is_none());
+    }
+
+    #[test]
+    fn proposition_sur_une_ligne_choisie_au_triple_clic() {
+        use hyprnote_plugin::Proposition;
+        let mut b = Banc::new();
+        b.app
+            .poser("titre\nUne erreur ici et la\nfin\nUne erreur ici et la\n");
+        // Triple clic sur la 4e ligne : sélection de ligne, curseur au
+        // milieu.
+        b.app.contenu.move_to(Cursor {
+            position: position(3, 7),
+            selection: None,
+        });
+        b.app.contenu.perform(Action::SelectLine);
+        let avant = b.app.contenu.selection().unwrap();
+        assert_eq!(avant, "Une erreur ici et la");
+        b.app.plugins.propositions.push(crate::plugins::Proposee {
+            plugin: "essai".into(),
+            ecarts: Vec::new(),
+            p: Proposition {
+                id: "p1".into(),
+                titre: String::new(),
+                portee: Portee::Selection,
+                avant,
+                apres: "Une faute ici et là".into(),
+            },
+        });
+        b.msg(Message::Proposition(0, true));
+        assert_eq!(
+            b.app.contenu.text(),
+            "titre\nUne erreur ici et la\nfin\nUne faute ici et là\n"
+        );
+        // Un pas d'annulation.
+        b.msg(Message::Annuler);
+        assert_eq!(
+            b.app.contenu.text(),
+            "titre\nUne erreur ici et la\nfin\nUne erreur ici et la\n"
+        );
     }
 }

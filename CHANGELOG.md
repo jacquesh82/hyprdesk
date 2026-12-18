@@ -21,6 +21,18 @@ and this project adheres to
 - **Wrap or not in HyprNote** — the “Wrap lines” button: off, long lines
   scroll sideways (touchpad, Shift + wheel) and the view follows the cursor
   (MLG-710).
+- **Ask LYRA in HyprNote** — the “LYRA” button opens a panel to talk with LYRA
+  about the open document, or its selection: summarize, explain, proofread,
+  translate, continue, or any question. A change LYRA makes comes back as a
+  suggestion, shown line by line, that you apply (one `Ctrl + Z` undoes it) or
+  discard; nothing is written behind your back. The question goes to the AI
+  service chosen for “HyprNote” in Settings → AI → Other AI services (LYRA by
+  default), or straight to LYRA without hyprdesk (MLG-715, MLG-716).
+- **Lua plugins in HyprNote** — like HyprTerm's: files in
+  `~/.config/hyprnote/plugins` on the `hn.*` API (read the document, describe a
+  panel, suggest changes, ask the AI), each with the permissions it shows; a
+  user plugin waits until it is turned on in the “Plugins” tab. “Ask LYRA” is
+  itself a plugin, written on that API (MLG-713, MLG-714).
 - **Zoom in HyprFiles** — `Ctrl` + wheel, `Ctrl` + `+` / `-` / `0`, or the
   slider at the end of the status bar change the size of the icons in the grid
   (32 to 192 px), and of the rows in the list and the columns; the selected

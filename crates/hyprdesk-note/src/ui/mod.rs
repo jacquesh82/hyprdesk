@@ -1,6 +1,7 @@
 //! Vues de HyprNote : la liste des notes, l'éditeur, l'aperçu.
 
 pub mod editeur;
+pub mod panneau;
 pub mod style;
 
 use std::time::SystemTime;
@@ -20,18 +21,33 @@ use crate::config::Affichage;
 use crate::langue::{fr, t, tf};
 use style::Design;
 
-const MINDLOG: Font = Font::with_name("Mindlog");
+pub(crate) const MINDLOG: Font = Font::with_name("Mindlog");
 
 pub fn vue(app: &App) -> Element<'_, Message> {
     let fond = app.design.fond;
     let corps = responsive(|taille| {
-        let note = note(app, taille.width);
+        // Panneau des plugins à droite (MLG-714), s'il reste de la place
+        // pour écrire.
+        let ouvert = app
+            .config
+            .panneau
+            .as_deref()
+            .filter(|_| taille.width >= 620.0);
+        let large = ouvert.map_or(0.0, |_| panneau::largeur(taille.width));
+        let note = note(
+            app,
+            taille.width - if large > 0.0 { large + 12.0 } else { 0.0 },
+        );
+        let mut r = row![].spacing(12);
         if app.config.volet {
             let l = if taille.width < 720.0 { 190.0 } else { 250.0 };
-            row![volet(app, l), note].spacing(12).into()
-        } else {
-            note
+            r = r.push(volet(app, l));
         }
+        r = r.push(note);
+        if let Some(o) = ouvert {
+            r = r.push(panneau::panneau(app, o, large));
+        }
+        r.into()
     });
     let page = container(corps)
         .padding(12)
@@ -47,7 +63,7 @@ pub fn vue(app: &App) -> Element<'_, Message> {
     }
 }
 
-fn petit<'a>(
+pub(crate) fn petit<'a>(
     d: &Design,
     nom: impl text::IntoFragment<'a>,
     choisi: bool,
@@ -270,6 +286,17 @@ fn tete(app: &App, large: bool) -> Element<'_, Message> {
         }
     }
     boutons = boutons.push(petit(d, t("Corbeille"), false, Some(Message::Corbeille)));
+    // Panneaux des plugins (LYRA…), sinon la liste des plugins.
+    let ouvert = app.config.panneau.as_deref();
+    let mut panneaux = app.plugins.avec_panneau();
+    if panneaux.is_empty() {
+        panneaux.push((crate::plugins::GESTION.to_owned(), t("Plugins").to_owned()));
+    }
+    for (id, titre) in panneaux {
+        let choisi = ouvert == Some(id.as_str());
+        let m = Message::Panneau((!choisi).then_some(id));
+        boutons = boutons.push(petit(d, titre, choisi, Some(m)));
+    }
     if large {
         nom.push(boutons).into()
     } else {

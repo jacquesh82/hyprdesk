@@ -7,6 +7,7 @@ mod coloration;
 mod config;
 mod instance;
 mod langue;
+mod plugins;
 mod ui;
 
 use std::path::PathBuf;

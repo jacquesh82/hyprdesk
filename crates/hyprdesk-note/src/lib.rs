@@ -13,6 +13,7 @@
 
 pub mod annuler;
 pub mod depot;
+pub mod ecart;
 pub mod recherche;
 pub mod syntaxe;
 pub mod texte;

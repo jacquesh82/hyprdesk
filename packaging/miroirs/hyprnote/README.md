@@ -20,6 +20,16 @@ database, no account, no format of its own.
   the notes folder, nothing is written until you press `Ctrl + S`. JSON, YAML,
   XML, INI and TOML files get syntax colors and a monospace font. Line
   numbers and line wrapping are one click away.
+- **Ask LYRA**: a side panel to summarize, explain, proofread, translate or
+  continue the open document (or its selection), or ask anything about it.
+  Changes come back as suggestions, shown line by line: you apply them, one
+  `Ctrl + Z` undoes them. Needs [LYRA](https://github.com/jacquesh82/hyprdesk)
+  (`hyprpanel-chat`), or hyprdesk and the AI service you chose there.
+- **Plugins**: Lua files in `~/.config/hyprnote/plugins`, on the `hn.*` API
+  (read the document, a panel of their own, suggested changes, questions to
+  the AI). Each one shows the permissions it asks for and waits until you turn
+  it on; “Ask LYRA” is itself such a plugin. The “Plugins” tab opens the
+  folder, with the API annotations for your editor.
 
 ![Search across notes: each result shows the line that matches](screenshots/search.png)
 
@@ -62,6 +72,7 @@ hyprnote --folder ~/Work     # another notes folder, in its own window
 | `Ctrl + B`, `I`, `E`, `K` | Bold, italic, code, link |
 | `Tab` / `Shift + Tab` | Indent / unindent |
 | `Ctrl + +`, `-`, `0` | Text size |
+| `Ctrl + Shift + L` | Summarize with LYRA |
 
 Notes are in `Notes`, inside your Documents folder. To use another one, set
 `"dossier"` to its full path in `~/.config/hyprnote/config.json`. The interface

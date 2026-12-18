@@ -153,6 +153,40 @@ const EN: &[(&str, &str)] = &[
     ),
     ("le fichier n'est plus là", "the file is gone"),
     ("Lien non ouvert : {}", "Link not opened: {}"),
+    (
+        "le document a changé depuis la proposition",
+        "the document changed since the suggestion",
+    ),
+    (
+        "le texte visé a changé depuis la proposition",
+        "the targeted text changed since the suggestion",
+    ),
+    ("Plugins", "Plugins"),
+    ("Chargement…", "Loading…"),
+    ("Remplace la sélection", "Replaces the selection"),
+    ("Remplace tout le document", "Replaces the whole document"),
+    ("S'insère au curseur", "Inserted at the cursor"),
+    ("Proposition", "Suggestion"),
+    ("Rien ne change.", "Nothing changes."),
+    ("Appliquer", "Apply"),
+    ("Écarter", "Discard"),
+    (
+        "Les plugins ajoutent des fonctions à HyprNote. Les vôtres vont dans ~/.config/hyprnote/plugins ; ils n'agissent qu'avec les permissions affichées, et une modification vous est toujours proposée avant d'être appliquée.",
+        "Plugins add features to HyprNote. Yours go in ~/.config/hyprnote/plugins; they only act with the permissions shown, and a change is always shown to you before it is applied.",
+    ),
+    ("livré avec HyprNote", "bundled with HyprNote"),
+    ("Couper", "Turn off"),
+    ("Activer", "Turn on"),
+    (
+        "Remplace le plugin livré du même nom.",
+        "Replaces the bundled plugin of the same name.",
+    ),
+    (
+        "Demande plus de permissions qu'accordé : coupez puis réactivez-le.",
+        "Asks for more permissions than granted: turn it off and on again.",
+    ),
+    ("Dossier des plugins", "Plugins folder"),
+    ("Relire", "Reload"),
 ];
 
 #[cfg(test)]
@@ -162,7 +196,11 @@ mod tests {
     /// Chaque `t("…")` de la crate a sa traduction.
     #[test]
     fn table_complete() {
-        let src = [include_str!("app.rs"), include_str!("ui/mod.rs")];
+        let src = [
+            include_str!("app.rs"),
+            include_str!("ui/mod.rs"),
+            include_str!("ui/panneau.rs"),
+        ];
         let mut vus = 0;
         for s in src {
             for (i, _) in s.match_indices("(\"") {

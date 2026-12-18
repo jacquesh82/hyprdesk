@@ -26,6 +26,9 @@ pub struct Config {
     /// Retour à la ligne des lignes longues ; sinon défilement de côté
     /// (NOTE.8).
     pub retour: bool,
+    /// Panneau ouvert à droite : le plugin, ou la liste des plugins
+    /// (MLG-714).
+    pub panneau: Option<String>,
     pub taille: f32,
     /// Dernière note ouverte.
     pub derniere: Option<PathBuf>,
@@ -40,6 +43,7 @@ impl Default for Config {
             chasse_fixe: false,
             numeros: false,
             retour: true,
+            panneau: None,
             taille: 16.0,
             derniere: None,
         }

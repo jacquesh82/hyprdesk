@@ -498,10 +498,10 @@ where
     Renderer::Editor: fmt::Debug,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let internal = self.0.borrow();
-
-        f.debug_struct("Content")
-            .field("editor", &internal.editor)
+        // HyprNote : en tuple, sans nom de champ (le catalogue de hyprdesk
+        // prendrait `.field("…")` pour un texte à traduire).
+        f.debug_tuple("Content")
+            .field(&self.0.borrow().editor)
             .finish()
     }
 }

@@ -7,7 +7,7 @@ license = "GPL-3.0-or-later"
 description = "HyprNote, the notepad of hyprdesk: plain text and Markdown notes kept as ordinary files, for Linux"
 publish = false
 
-# Crate autonome : ni hyprdesk, ni Lua. La bibliothèque (dossier de notes,
+# Crate autonome : sans hyprdesk. La bibliothèque (dossier de notes,
 # écriture atomique, recherche, historique d'annulation) se teste sans
 # fenêtre. Le binaire (src/main.rs) demande « ui ».
 [lib]
@@ -22,7 +22,14 @@ required-features = ["ui"]
 
 [features]
 default = ["ui"]
-ui = ["dep:iced", "dep:iced_core", "dep:iced_graphics", "dep:tokio", "dep:hyprdesk-theme-client"]
+ui = [
+    "dep:iced",
+    "dep:iced_core",
+    "dep:iced_graphics",
+    "dep:tokio",
+    "dep:hyprdesk-theme-client",
+    "dep:hyprnote-plugin",
+]
 
 [dependencies]
 libc = "0.2"
@@ -32,6 +39,8 @@ tempfile = "3"
 # Corbeille freedesktop, comme HyprFiles.
 trash = "5.4"
 hyprdesk-theme-client = { path = "../hyprdesk-theme-client", optional = true }
+# Plugins Lua (MLG-713) : l'application seulement, la bibliothèque reste sans Lua.
+hyprnote-plugin = { path = "../hyprnote-plugin", optional = true }
 iced = { version = "0.14", features = ["advanced", "markdown", "tokio"], optional = true }
 # L'éditeur copié d'iced (src/ui/editeur.rs) : iced_core pour ses types,
 # iced_graphics (vendor/) pour lire les lignes visibles de son tampon.
