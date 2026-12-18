@@ -44,6 +44,11 @@ and this project adheres to
   assistant (a new “Applications” page) and their own option
   (`--hyprterm` / `--no-hyprterm`…); `--no-apps` installs the desktop alone
   (MLG-700).
+- **Resizable columns in HyprPerf** — in the Processes tab, drag the line
+  before a column to change its width (the name takes what is left);
+  double-click it to restore the default. The widths are kept in
+  `~/.config/hyprperf/colonnes.json`. A long name is now cut at the edge of its
+  column instead of running over the next ones (MLG-705).
 
 ### Changed
 
