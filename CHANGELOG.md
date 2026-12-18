@@ -52,6 +52,12 @@ and this project adheres to
 
 ### Changed
 
+- **Several HyprNote windows** — HyprNote no longer sends every opening to
+  the window already open. Opening a file that a window already shows brings
+  that window forward; any other file opens in a new window, and launching it
+  with no file while a window is open starts a new note beside it.
+  `Ctrl + Shift + N`, the “Window” button of the notes list, the launcher's
+  “New Window” action and `hyprnote --new-window` open one more (MLG-717).
 - **HyprNote opens text files by default** — text (`.txt`, `.ini`), Markdown,
   YAML, JSON, XML, TOML, CSV, TSV and log files open in HyprNote, which now
   declares them all. The installer makes it their default editor only where

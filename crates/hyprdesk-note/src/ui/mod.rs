@@ -86,11 +86,16 @@ fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
             ..MINDLOG
         }),
         Space::new().width(Fill),
+        button(text(t("Fenêtre")).size(13))
+            .padding([4, 8])
+            .style(d.element(false))
+            .on_press(Message::NouvelleFenetre),
         button(text("+").size(18).line_height(1.0))
             .padding([3, 10])
             .style(d.principal())
             .on_press(Message::Aller(Suite::Nouvelle)),
     ]
+    .spacing(4)
     .align_y(Alignment::Center);
     let champ = container(
         text_input(t("Rechercher dans les notes"), &app.requete)

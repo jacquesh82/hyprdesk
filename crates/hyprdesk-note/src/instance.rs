@@ -1,169 +1,197 @@
-//! Instance unique, comme HyprTerm et HyprFiles : la première fenêtre tient
-//! `$XDG_RUNTIME_DIR/hyprnote/control.sock` (dossier en 0700, gardé par un
-//! verrou) ; une seconde ouverture lui passe le fichier demandé, donne le
-//! focus à la fenêtre existante et s'arrête.
+//! Fenêtres de HyprNote : autant que la personne en ouvre, une par
+//! processus. Chacune tient `$XDG_RUNTIME_DIR/hyprnote/<pid>.sock` (dossier
+//! en 0700) et répond à une seule question : « as-tu ce fichier ? ». Une
+//! ouverture d'un fichier déjà ouvert donne le focus à sa fenêtre plutôt
+//! que d'en ouvrir une seconde dessus ; le reste ouvre une fenêtre.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
-use iced::futures::{SinkExt, Stream};
-
-use crate::app::{Demande, Message};
-
 /// Ce que devient ce processus.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Role {
-    /// Première fenêtre : le serveur est prêt.
-    Serveur,
-    /// Une fenêtre existait : la demande lui a été passée.
-    Transmis,
-    /// Pas d'instance unique possible (pas de dossier privé) : on ouvre.
-    Seul,
+    /// Une fenêtre à ouvrir ; `autres` : d'autres fenêtres sont ouvertes.
+    Fenetre { autres: bool },
+    /// Le fichier était ouvert ailleurs : sa fenêtre a le focus.
+    Montre,
 }
 
-static ECOUTE: OnceLock<Mutex<Option<UnixListener>>> = OnceLock::new();
-static VERROU: OnceLock<std::fs::File> = OnceLock::new();
+/// Fichier de la note de cette fenêtre, lu par le fil qui répond.
+static OUVERT: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Prise de cette fenêtre, retirée en partant.
+static PRISE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 fn dossier() -> Option<PathBuf> {
     let r = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty())?;
-    Some(PathBuf::from(r).join("hyprnote"))
-}
-
-fn encoder(d: &Demande) -> String {
-    let mut s = serde_json::to_string(d).unwrap_or_default();
-    s.push('\n');
-    s
-}
-
-fn decoder(ligne: &str) -> Demande {
-    serde_json::from_str(ligne.trim()).unwrap_or_default()
-}
-
-/// Prend la place de première fenêtre, ou passe la demande à celle qui
-/// l'a déjà.
-pub fn prendre(d: &Demande) -> Role {
-    let Some(dir) = dossier() else {
-        return Role::Seul;
-    };
+    let dir = PathBuf::from(r).join("hyprnote");
     if std::fs::DirBuilder::new().mode(0o700).create(&dir).is_err() && !dir.is_dir() {
-        return Role::Seul;
+        return None;
     }
     // SAFETY : getuid ne peut pas échouer.
     let uid = unsafe { libc::getuid() };
-    let prive = std::fs::symlink_metadata(&dir)
-        .is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0);
-    if !prive {
-        return Role::Seul;
-    }
-    let Ok(verrou) = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join("lock"))
-    else {
-        return Role::Seul;
-    };
-    let socket = dir.join("control.sock");
-    // SAFETY : descripteur valide, tenu par `verrou`.
-    let pris = unsafe { libc::flock(verrou.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-    if !pris {
-        return match transmettre(&socket, d) {
-            Ok(()) => {
-                lever_la_fenetre();
-                Role::Transmis
-            }
-            Err(_) => Role::Seul,
-        };
-    }
-    let _ = std::fs::remove_file(&socket);
-    let Ok(l) = UnixListener::bind(&socket) else {
-        return Role::Seul;
-    };
-    let _ = VERROU.set(verrou);
-    let _ = ECOUTE.set(Mutex::new(Some(l)));
-    Role::Serveur
+    std::fs::symlink_metadata(&dir)
+        .is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0)
+        .then_some(dir)
 }
 
-fn transmettre(socket: &std::path::Path, d: &Demande) -> std::io::Result<()> {
-    let debut = std::time::Instant::now();
-    let mut c = loop {
-        match UnixStream::connect(socket) {
-            Ok(c) => break c,
-            Err(_) if debut.elapsed() < Duration::from_millis(400) => {
-                std::thread::sleep(Duration::from_millis(20))
+/// Même fichier, quel que soit le chemin pris pour le nommer.
+fn meme(a: &Path, b: &Path) -> bool {
+    let c = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    a == b || c(a) == c(b)
+}
+
+/// La note que montre cette fenêtre (après chaque message).
+pub fn tenir(chemin: Option<&Path>) {
+    let mut o = OUVERT.lock().unwrap_or_else(|e| e.into_inner());
+    if o.as_deref() != chemin {
+        *o = chemin.map(Path::to_path_buf);
+    }
+}
+
+/// Cherche le fichier dans les autres fenêtres, puis prend sa propre prise.
+/// `seule` : une fenêtre de plus, sans chercher (`--new-window`).
+pub fn prendre(fichier: Option<&Path>, seule: bool) -> Role {
+    let Some(dir) = dossier() else {
+        return Role::Fenetre { autres: false };
+    };
+    let mut autres = false;
+    let mut prises: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "sock"))
+        .collect();
+    prises.sort();
+    for p in prises {
+        match demander(&p, fichier.filter(|_| !seule)) {
+            // Fenêtre partie sans ranger (arrêt brutal) : sa prise traîne.
+            Err(_) => {
+                let _ = std::fs::remove_file(&p);
             }
-            Err(e) => return Err(e),
+            Ok(false) => autres = true,
+            Ok(true) => {
+                if let Some(pid) = p.file_stem().and_then(|s| s.to_str()) {
+                    lever(pid);
+                }
+                return Role::Montre;
+            }
         }
-    };
-    c.set_write_timeout(Some(Duration::from_secs(2)))?;
-    c.set_read_timeout(Some(Duration::from_secs(2)))?;
-    c.write_all(encoder(d).as_bytes())?;
-    let mut ok = String::new();
-    BufReader::new(c).read_line(&mut ok)?;
-    if ok.trim() == "ok" {
-        Ok(())
-    } else {
-        Err(std::io::Error::other("refusé"))
+    }
+    let prise = dir.join(format!("{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&prise);
+    if let Ok(l) = UnixListener::bind(&prise) {
+        *PRISE.lock().unwrap_or_else(|e| e.into_inner()) = Some(prise);
+        let _ = std::thread::Builder::new()
+            .name("hyprnote fenêtres".into())
+            .spawn(move || repondre(l));
+    }
+    Role::Fenetre { autres }
+}
+
+/// Retire la prise de cette fenêtre.
+pub fn quitter() {
+    if let Some(p) = PRISE.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = std::fs::remove_file(p);
     }
 }
 
-/// Focus à la fenêtre existante (Hyprland, configuration Lua).
-fn lever_la_fenetre() {
+/// « As-tu ce fichier ? » (sans fichier : « es-tu là ? »).
+fn demander(prise: &Path, fichier: Option<&Path>) -> std::io::Result<bool> {
+    let mut c = UnixStream::connect(prise)?;
+    c.set_write_timeout(Some(Duration::from_millis(500)))?;
+    c.set_read_timeout(Some(Duration::from_millis(500)))?;
+    let q = serde_json::json!({ "fichier": fichier }).to_string();
+    c.write_all(format!("{q}\n").as_bytes())?;
+    let mut r = String::new();
+    BufReader::new(c).read_line(&mut r)?;
+    Ok(r.trim() == "oui")
+}
+
+fn repondre(l: UnixListener) {
+    // SAFETY : getuid ne peut pas échouer.
+    let uid = unsafe { libc::getuid() };
+    for c in l.incoming().flatten() {
+        let a_soi = uid_du_pair(&c).is_some_and(|u| u == uid);
+        if !a_soi {
+            continue;
+        }
+        let _ = c.set_read_timeout(Some(Duration::from_millis(500)));
+        let mut ligne = String::new();
+        let mut r = BufReader::new(&c);
+        if r.read_line(&mut ligne).is_err() {
+            continue;
+        }
+        let demande = serde_json::from_str::<serde_json::Value>(ligne.trim())
+            .ok()
+            .and_then(|v| v.get("fichier")?.as_str().map(PathBuf::from));
+        let oui = demande.is_some_and(|f| {
+            OUVERT
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_deref()
+                .is_some_and(|o| meme(o, &f))
+        });
+        let _ = (&c).write_all(if oui { b"oui\n" } else { b"non\n" });
+    }
+}
+
+/// Propriétaire de l'autre bout.
+fn uid_du_pair(c: &UnixStream) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut n = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY : tampon et longueur valides, descripteur tenu par `c`.
+    let r = unsafe {
+        libc::getsockopt(
+            c.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred).cast(),
+            &mut n,
+        )
+    };
+    (r == 0).then_some(cred.uid)
+}
+
+/// Focus à la fenêtre de ce processus (Hyprland, configuration Lua).
+fn lever(pid: &str) {
+    if !pid.chars().all(|c| c.is_ascii_digit()) {
+        return;
+    }
     let _ = std::process::Command::new("hyprctl")
         .arg("dispatch")
-        .arg(format!(
-            "hl.dsp.focus({{ window = \"class:{}\" }})",
-            hyprdesk_note::APP_ID
-        ))
+        .arg(format!("hl.dsp.focus({{ window = \"pid:{pid}\" }})"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
 }
 
-/// Demandes des ouvertures suivantes.
-pub fn demandes() -> impl Stream<Item = Message> {
-    iced::stream::channel(4, async |mut out| {
-        let Some(l) = ECOUTE
-            .get()
-            .and_then(|m| m.lock().ok().and_then(|mut l| l.take()))
-        else {
-            return;
-        };
-        if l.set_nonblocking(true).is_err() {
-            return;
-        }
-        let Ok(l) = tokio::net::UnixListener::from_std(l) else {
-            return;
-        };
-        // SAFETY : getuid ne peut pas échouer.
-        let uid = unsafe { libc::getuid() };
-        loop {
-            let Ok((c, _)) = l.accept().await else {
-                continue;
-            };
-            if !c.peer_cred().is_ok_and(|p| p.uid() == uid) {
-                continue;
-            }
-            use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-            let mut r = tokio::io::BufReader::new(c);
-            let mut ligne = String::new();
-            if tokio::time::timeout(Duration::from_secs(2), r.read_line(&mut ligne))
-                .await
-                .is_err()
-            {
-                continue;
-            }
-            let _ = r.get_mut().write_all(b"ok\n").await;
-            if out.send(Message::Demande(decoder(&ligne))).await.is_err() {
-                return;
-            }
-        }
-    })
+/// Ouvre une autre fenêtre, sur une nouvelle note.
+pub fn nouvelle_fenetre() {
+    // Après une mise à jour, l'exécutable en cours peut avoir été remplacé :
+    // le nom de PATH, alors.
+    let exe = std::env::current_exe()
+        .ok()
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from("hyprdesk-note"));
+    let mut c = std::process::Command::new(exe);
+    c.arg("--new-window").arg("--new");
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+    }
+    if let Err(e) = c.spawn() {
+        eprintln!("hyprdesk-note : nouvelle fenêtre : {e}");
+    }
 }
 
 #[cfg(test)]
@@ -171,14 +199,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn demande_aller_retour() {
-        let d = Demande {
-            fichier: Some("/tmp/é\n;=.md".into()),
-            nouvelle: true,
-        };
-        let s = encoder(&d);
-        assert_eq!(s.matches('\n').count(), 1);
-        assert_eq!(decoder(&s), d);
-        assert_eq!(decoder("x"), Demande::default());
+    fn une_fenetre_repond_pour_son_fichier() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("a.md");
+        std::fs::write(&f, "x").unwrap();
+        let prise = d.path().join("1.sock");
+        let l = UnixListener::bind(&prise).unwrap();
+        std::thread::spawn(move || repondre(l));
+        tenir(Some(&f));
+        assert!(demander(&prise, Some(&f)).unwrap());
+        // Un autre chemin vers le même fichier.
+        let detour = d.path().join(".").join("a.md");
+        assert!(demander(&prise, Some(&detour)).unwrap());
+        assert!(!demander(&prise, Some(&d.path().join("b.md"))).unwrap());
+        assert!(!demander(&prise, None).unwrap());
+        // Prise sans fenêtre derrière.
+        assert!(demander(&d.path().join("2.sock"), None).is_err());
     }
 }

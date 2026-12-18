@@ -187,6 +187,7 @@ const EN: &[(&str, &str)] = &[
     ),
     ("Dossier des plugins", "Plugins folder"),
     ("Relire", "Reload"),
+    ("Fenêtre", "Window"),
 ];
 
 #[cfg(test)]

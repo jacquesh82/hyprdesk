@@ -61,11 +61,16 @@ hyprnote                     # the window, on the last note
 hyprnote --new               # a new note
 hyprnote todo.txt            # a file, created when you save it
 hyprnote --folder ~/Work     # another notes folder, in its own window
+hyprnote --new-window        # one more window, on a new note
 ```
+
+Open as many windows as you like. Opening a file that is already open brings
+its window forward instead of editing it twice.
 
 | Shortcut | |
 |---|---|
 | `Ctrl + N` | New note |
+| `Ctrl + Shift + N` | New window |
 | `Ctrl + S` | Save now |
 | `Ctrl + F` / `Ctrl + Shift + F` | Find in the note / in every note |
 | `Ctrl + Z` / `Ctrl + Shift + Z` | Undo / redo |

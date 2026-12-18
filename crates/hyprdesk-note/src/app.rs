@@ -106,7 +106,8 @@ pub enum Message {
     Taille(f32),
     Lien(String),
     OuvrirDossier,
-    Demande(Demande),
+    /// Une fenêtre de plus (Ctrl+Maj+N).
+    NouvelleFenetre,
     Palette(Box<Palette>),
     /// Appel d'un plugin (MLG-713).
     Plugin(Box<hyprnote_plugin::Call>),
@@ -245,6 +246,7 @@ impl App {
         app.fichier_config = fichier.filter(|_| reecrire);
         app.plugins = Plugins::demarrer(crate::langue::fr());
         app.premiere(d);
+        crate::instance::tenir(app.note.chemin.as_deref());
         let liste = app.rafraichir();
         (app, Task::batch([liste, operation::focus(EDITEUR)]))
     }
@@ -1056,6 +1058,13 @@ impl App {
     // ---- Messages ----
 
     pub fn update(&mut self, m: Message) -> Task<Message> {
+        let t = self.traiter(m);
+        // Les autres fenêtres demandent quel fichier celle-ci tient.
+        crate::instance::tenir(self.note.chemin.as_deref());
+        t
+    }
+
+    fn traiter(&mut self, m: Message) -> Task<Message> {
         // Une question est posée : seule la réponse compte.
         if self.dialogue.is_some()
             && !matches!(
@@ -1245,15 +1254,7 @@ impl App {
                     ouvrir_dehors(&self.racine);
                 }
             }
-            Message::Demande(d) => {
-                if let Some(f) = d.fichier {
-                    if self.note.chemin.as_ref() != Some(&f) {
-                        return self.partir(Suite::Ouvrir(f));
-                    }
-                } else if d.nouvelle {
-                    return self.partir(Suite::Nouvelle);
-                }
-            }
+            Message::NouvelleFenetre => crate::instance::nouvelle_fenetre(),
             Message::Palette(p) => self.design = Design::new(Some(&p)),
             Message::Plugin(c) => match self.plugins.recevoir(*c) {
                 Effet::Rien => {}
@@ -1317,7 +1318,6 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             Subscription::run(palette),
-            Subscription::run(crate::instance::demandes),
             Subscription::run(crate::plugins::appels),
             iced::time::every(Duration::from_secs(3)).map(|_| Message::Tic),
             iced::window::close_requests().map(|_| Message::Aller(Suite::Quitter)),
@@ -1349,6 +1349,7 @@ impl App {
                 match (key.to_latin(physical_key)?, modifiers.shift()) {
                     ('s', false) => Some(Message::Enregistrer),
                     ('n', false) => Some(Message::Aller(Suite::Nouvelle)),
+                    ('n', true) => Some(Message::NouvelleFenetre),
                     ('f', false) => Some(Message::ChercherNote),
                     ('f', true) => Some(Message::ChercherNotes),
                     ('q', false) => Some(Message::Aller(Suite::Quitter)),
@@ -1557,10 +1558,7 @@ mod tests {
     fn un_fichier_a_creer() {
         let mut b = Banc::new();
         let f = b.d.path().join("neuf.txt");
-        b.msg(Message::Demande(Demande {
-            fichier: Some(f.clone()),
-            nouvelle: false,
-        }));
+        b.ouvrir(&f);
         b.taper("bonjour");
         b.repos();
         assert!(!f.exists());
