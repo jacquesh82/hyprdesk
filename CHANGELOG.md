@@ -168,6 +168,13 @@ and this project adheres to
   text: syntax colors now come from the theme's terminal colors, as in
   HyprTerm (blue keys, green strings, magenta numbers). And a theme change
   left the open note in the old colors (MLG-725).
+
+- **Panorama pages without overlapping panes** — a page saved with one pane on
+  top of another (the clock over a full-screen weather pane) is separated when
+  read: the larger pane shrinks to the biggest part the other leaves free (the
+  weather keeps the right of the screen). In Settings → Panorama → Pages, the
+  position and size sliders stop at the edge of the neighbouring panes, so a
+  pane can no longer be pushed over another (MLG-615).
 - **Packages installed from an up-to-date list** — the setup installed
   packages from the list of the last update: weeks old, it named versions the
   mirrors no longer had, and every optional dependency failed (“failed
