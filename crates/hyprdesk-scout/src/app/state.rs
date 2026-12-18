@@ -23,6 +23,8 @@ pub struct BackupState {
     pub available: bool,
     pub busy: bool,
     pub sources: Vec<PathBuf>,
+    /// La liste a été lue au moins une fois (MLG-732).
+    pub listed: bool,
 }
 
 /// Montages réseau, protocoles prêts et connexion en cours.

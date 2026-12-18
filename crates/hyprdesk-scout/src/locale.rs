@@ -522,6 +522,68 @@ impl Lang {
             "Fullscreen" => "Plein écran",
             "Previous item" => "Élément précédent",
             "Next item" => "Élément suivant",
+            // Informations en onglets (MLG-732).
+            "General" => "Général",
+            "Access rights" => "Droits",
+            "Read" => "Lecture",
+            "Write" => "Écriture",
+            "Execute" => "Exécution",
+            "Group" => "Groupe",
+            "Others" => "Autres",
+            "Apply" => "Appliquer",
+            "Reset" => "Rétablir",
+            "Remove" => "Retirer",
+            "Apply to enclosed items" => "Appliquer aux éléments contenus",
+            "Folders get these rights; files get read and write, and keep their execute bit. For a folder, execute means entering it." => {
+                "Les dossiers prennent ces droits ; les fichiers en prennent la lecture et l’écriture, et gardent leur exécution. Pour un dossier, l’exécution permet d’y entrer."
+            }
+            "Applies to the selected items:" => "S’applique aux éléments sélectionnés :",
+            "The items have different rights: those of the first one are shown." => {
+                "Les éléments n’ont pas tous les mêmes droits : ceux du premier sont affichés."
+            }
+            "Only the owner can change these rights." => {
+                "Seul le propriétaire peut changer ces droits."
+            }
+            "was" => "avant",
+            "items changed" => "éléments changés",
+            "refused" => "refusés",
+            "Counting the selection…" => "Décompte de la sélection…",
+            "Largest selected items" => "Plus gros éléments sélectionnés",
+            "Selected files" => "Fichiers sélectionnés",
+            "Transparent compression" => "Compression transparente",
+            "Follows the volume" => "Suit le volume",
+            "no compression" => "sans compression",
+            "Off" => "Désactivée",
+            "Volume default" => "Celle du volume",
+            "None" => "Aucune",
+            "Applies to data written from now on; a folder passes it on to the items created inside." => {
+                "S’applique aux données écrites désormais ; un dossier la transmet aux éléments qu’on y crée."
+            }
+            "Compression set" => "Compression réglée",
+            "Recompress existing data" => "Recompresser les données existantes",
+            "Existing data recompressed." => "Données existantes recompressées.",
+            "Rewrites the data: space shared with snapshots is duplicated." => {
+                "Récrit les données : la place partagée avec les instantanés est dupliquée."
+            }
+            "Install btrfs-progs to recompress existing data." => {
+                "Installez btrfs-progs pour recompresser les données existantes."
+            }
+            "Transparent compression needs a Btrfs file system." => {
+                "La compression transparente demande un système de fichiers Btrfs."
+            }
+            "Archive" => "Archive",
+            "Turn on the Compression plugin to create archives." => {
+                "Activez le plugin Compression pour créer des archives."
+            }
+            "Turn on the Backup plugin to back up these items." => {
+                "Activez le plugin Sauvegarde pour sauvegarder ces éléments."
+            }
+            "Backup needs hyprdesk, which is not installed." => {
+                "La sauvegarde demande hyprdesk, qui n’est pas installé."
+            }
+            "Backed up" => "Sauvegardé",
+            "Backed up with" => "Sauvegardé avec",
+            "Not backed up" => "Non sauvegardé",
             _ => label,
         }
     }

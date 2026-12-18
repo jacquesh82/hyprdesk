@@ -35,14 +35,7 @@ impl<'a> Ui<'a> {
                 .map_or_else(|| entry.path.clone(), |trash| trash.original_path());
             let properties = [
                 ("Type", self.lang.kind(entry.kind).into()),
-                (
-                    "Size",
-                    if entry.is_dir() {
-                        "—".into()
-                    } else {
-                        byte_size(entry.size)
-                    },
-                ),
+                ("Size", self.entry_size(tab, entry)),
                 ("Modified", date(entry.modified)),
                 ("Permissions", format!("{:04o}", entry.mode & 0o7777)),
                 ("Owner", format!("UID {} · GID {}", entry.uid, entry.gid)),
@@ -91,7 +84,11 @@ impl<'a> Ui<'a> {
             if self.app.settings.plugins.checksum && !entry.is_dir() {
                 fields = fields.push(self.checksums(tab, entry));
             }
-            fields = fields.push(self.info_actions(browser));
+            // La fenêtre Informations range les gestes dans ses onglets
+            // (MLG-732) ; seul le panneau latéral garde ses Actions.
+            if !full {
+                fields = fields.push(self.info_actions(browser));
+            }
         } else {
             fields = fields.push(self.caption(self.tr_label("No selection")));
         }
@@ -99,6 +96,32 @@ impl<'a> Ui<'a> {
         scrollable(container(fields).padding(iced::Padding::ZERO.right(12)))
             .width(Fill)
             .into()
+    }
+
+    /// La taille d'un élément ; celle d'un dossier est son contenu entier
+    /// quand l'occupation est connue (MLG-732), « … » pendant le calcul.
+    fn entry_size(self, tab: &'a Tab, entry: &'a Entry) -> String {
+        use crate::occupancy::files;
+        if !entry.is_dir() {
+            return byte_size(entry.size);
+        }
+        let state = tab.occupancy.as_ref().filter(|o| o.path == entry.path);
+        match state.and_then(|o| o.result.as_ref()) {
+            Some(Ok(o)) => {
+                let least = if o.complete() {
+                    String::new()
+                } else {
+                    format!("{} ", self.tr_label("at least"))
+                };
+                format!(
+                    "{least}{} · {}",
+                    byte_size(o.size),
+                    files(self.lang, o.files)
+                )
+            }
+            _ if state.is_some_and(|o| o.busy) => "…".into(),
+            _ => "—".into(),
+        }
     }
 
     /// Le chemin des Informations, segment par segment (MLG-579) : un clic
@@ -499,7 +522,7 @@ impl<'a> Ui<'a> {
                 .spacing(10)
                 .align_x(Alignment::Center);
                 if let Some(occupancy) = self.occupancy(tab) {
-                    body = body.push(occupancy);
+                    body = body.push(container(occupancy).max_width(360));
                 }
                 scrollable(container(body).center_x(Fill).padding(16))
                     .width(Fill)
@@ -547,6 +570,33 @@ impl<'a> Ui<'a> {
             Some(Err(Failure::Cancelled)) => return None,
             Some(Ok(o)) => o,
         };
+        let mut c = self.usage(o, false);
+        let mut foot = row![
+            self.caption(occ::age(lang, occ::now(), o.computed))
+                .width(Fill)
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        foot = if state.busy {
+            foot.push(self.caption(self.tr_label("Updating…")))
+        } else {
+            foot.push(self.control("Refresh", Action::Peek(PeekAction::RefreshOccupancy)))
+        };
+        c = c.push(foot);
+        Some(c.into())
+    }
+
+    /// Ce que contient un dossier ou une sélection : total, barre empilée
+    /// par type et sa légende (taille, nombre, part), puis les plus gros
+    /// sous-dossiers. `selection` : ceux d'une sélection multiple — les
+    /// dossiers choisis, et ensemble les fichiers choisis.
+    pub(super) fn usage(
+        self,
+        o: &'a crate::occupancy::Occupancy,
+        selection: bool,
+    ) -> widget::Column<'a, Message> {
+        use crate::occupancy as occ;
+        let lang = self.lang;
         let d = self.design;
         let tints = occ::tints(d.accent, d.surface, d.ink);
         let least = if o.complete() {
@@ -554,14 +604,20 @@ impl<'a> Ui<'a> {
         } else {
             format!("{} ", self.tr_label("at least"))
         };
+        let folders = match (lang.french(), o.dirs) {
+            (_, 0) => String::new(),
+            (false, 1) => " · 1 folder".into(),
+            (false, n) => format!(" · {n} folders"),
+            (true, 1) => " · 1 dossier".into(),
+            (true, n) => format!(" · {n} dossiers"),
+        };
         let mut c = column![self.body(format!(
-            "{least}{} · {}",
+            "{least}{} · {}{folders}",
             byte_size(o.size),
             occ::files(lang, o.files)
         ))]
         .spacing(8)
-        .width(Fill)
-        .max_width(360);
+        .width(Fill);
         let portions = o.portions();
         if !portions.is_empty() {
             let mut bar = row![].spacing(2).height(8).width(Fill);
@@ -615,10 +671,21 @@ impl<'a> Ui<'a> {
         }
         let largest = o.largest(3);
         if !largest.is_empty() {
-            c = c.push(self.caption(self.tr_label("Largest subfolders")));
+            c = c.push(self.caption(self.tr_label(if selection {
+                "Largest selected items"
+            } else {
+                "Largest subfolders"
+            })));
             for (name, size) in largest {
                 let name = name.map_or_else(
-                    || self.tr_label("Files in this folder").to_owned(),
+                    || {
+                        self.tr_label(if selection {
+                            "Selected files"
+                        } else {
+                            "Files in this folder"
+                        })
+                        .to_owned()
+                    },
                     str::to_owned,
                 );
                 let ratio = if o.size == 0 {
@@ -656,19 +723,7 @@ impl<'a> Ui<'a> {
                 );
             }
         }
-        let mut foot = row![
-            self.caption(occ::age(lang, occ::now(), o.computed))
-                .width(Fill)
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-        foot = if state.busy {
-            foot.push(self.caption(self.tr_label("Updating…")))
-        } else {
-            foot.push(self.control("Refresh", Action::Peek(PeekAction::RefreshOccupancy)))
-        };
-        c = c.push(foot);
-        Some(c.into())
+        c
     }
 
     /// Une image à sa place dans l'aperçu : ajustée, ou agrandie et

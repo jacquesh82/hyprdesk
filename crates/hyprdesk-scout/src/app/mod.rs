@@ -32,6 +32,7 @@ use std::{
 pub(crate) mod archive;
 mod chooser;
 mod files;
+mod info;
 mod nav;
 mod net;
 mod panel;
@@ -134,6 +135,17 @@ pub enum Message {
     Volumes(Vec<Volume>),
     VolumeReady(window::Id, VolumeId, Result<VolumeChange, String>),
     BackupReady(window::Id, Result<Vec<PathBuf>, String>),
+    /// Contenu d'une sélection multiple des Informations (MLG-732).
+    InfoSummary {
+        window: window::Id,
+        generation: u64,
+        result: Option<crate::occupancy::Occupancy>,
+    },
+    /// Un geste des Informations a fini (droits, recompression).
+    InfoDone {
+        window: window::Id,
+        result: Result<String, String>,
+    },
     BackupHistory(window::Id, u64, Result<Vec<backup::Version>, String>),
     BackupChecked(window::Id, u64, Result<Vec<PathBuf>, String>),
     BackupRestored(window::Id, u64, Result<Vec<backup::RestoreResult>, String>),
@@ -223,6 +235,7 @@ pub enum NetworkChange {
     },
 }
 
+pub use info::{page as info_page, pages as info_pages};
 pub use state::{BackupState, ClipState, NetState, StorageState};
 use state::{DragOut, NetworkJob};
 
@@ -768,6 +781,18 @@ impl App {
     }
 
     fn update_preview(
+        &mut self,
+        id: window::Id,
+        browser: &mut Browser,
+        force: bool,
+    ) -> Task<Message> {
+        // Les Informations suivent la sélection (MLG-732).
+        let info = self.sync_info(id, browser);
+        let preview = self.update_preview_only(id, browser, force);
+        Task::batch([info, preview])
+    }
+
+    fn update_preview_only(
         &mut self,
         id: window::Id,
         browser: &mut Browser,
@@ -1706,10 +1731,19 @@ impl App {
                     }
                 });
             }
+            Message::InfoSummary {
+                window,
+                generation,
+                result,
+            } => self.info_summary(window, generation, result),
+            Message::InfoDone { window, result } => self.info_done(window, result),
             Message::BackupReady(id, result) => {
                 self.backup.busy = false;
                 match result {
-                    Ok(sources) => self.backup.sources = sources,
+                    Ok(sources) => {
+                        self.backup.sources = sources;
+                        self.backup.listed = true;
+                    }
                     Err(error) => {
                         if let Some(browser) = self.browsers.get_mut(&id) {
                             browser.status = Some(error);
@@ -2784,18 +2818,23 @@ impl App {
             .any(|job| job.outcome.is_none() && matches!(job.operation, Operation::EmptyTrash(_)))
     }
 
+    /// `show` : ouvre la fenêtre Sauvegarde ; sinon (Informations) la
+    /// liste se met à jour sans rien ouvrir.
     fn backup_selection(
         &mut self,
         id: window::Id,
         browser: &mut Browser,
         request: crate::backup::Request,
+        show: bool,
     ) -> Task<Message> {
         if !self.settings.plugins.backup || !self.backup.available || self.backup.busy {
             return Task::none();
         }
         self.backup.busy = true;
         browser.status = None;
-        browser.dialog = Some(Dialog::Backup);
+        if show {
+            browser.dialog = Some(Dialog::Backup);
+        }
         Task::perform(crate::backup::selections(request), move |result| {
             Message::BackupReady(id, result)
         })

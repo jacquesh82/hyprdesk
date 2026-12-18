@@ -40,6 +40,7 @@ mod archive;
 mod arrange;
 mod chooser;
 mod dialogs;
+mod info;
 mod inspector;
 #[cfg(test)]
 pub(crate) use inspector::path_segments;
