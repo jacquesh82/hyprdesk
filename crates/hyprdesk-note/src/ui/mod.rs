@@ -1,6 +1,7 @@
 //! Vues de HyprNote : la liste des notes, l'éditeur, l'aperçu.
 
 pub mod editeur;
+pub mod fichiers;
 pub mod panneau;
 pub mod style;
 
@@ -114,11 +115,50 @@ fn onglets(app: &App) -> Element<'_, Message> {
 
 fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
     let d = &app.design;
+    // L'explorateur (plugin intégré, MLG-720) partage le volet : deux
+    // onglets, Notes et Fichiers.
+    let bascule = app.config.explorateur.then(|| {
+        use crate::config::Vue;
+        let onglet = |nom, v| {
+            let m = Message::Fichiers(crate::app::Geste::Vue(v));
+            petit(d, nom, app.config.vue == v, Some(m))
+        };
+        row![
+            onglet(t("Notes"), Vue::Notes),
+            onglet(t("Fichiers"), Vue::Fichiers),
+            onglet(t("Recherche"), Vue::Recherche),
+        ]
+        .spacing(2)
+        .wrap()
+    });
+    let explorateur = if app.voit_fichiers() {
+        Some(fichiers::fichiers(app))
+    } else if app.voit_recherche() {
+        Some(fichiers::recherche(app))
+    } else {
+        None
+    };
+    if let Some(e) = explorateur {
+        return container(column![bascule, e].spacing(10))
+            .padding(12)
+            .width(Length::Fixed(largeur))
+            .height(Fill)
+            .style(d.carte())
+            .into();
+    }
+    let titre: Element<'_, Message> = if bascule.is_some() {
+        Space::new().width(0).into()
+    } else {
+        text(t("Notes"))
+            .size(15)
+            .font(Font {
+                weight: font::Weight::Bold,
+                ..MINDLOG
+            })
+            .into()
+    };
     let tete = row![
-        text(t("Notes")).size(15).font(Font {
-            weight: font::Weight::Bold,
-            ..MINDLOG
-        }),
+        titre,
         Space::new().width(Fill),
         button(text(t("Onglet")).size(13))
             .padding([4, 8])
@@ -202,7 +242,7 @@ fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
         false,
         Some(Message::OuvrirDossier),
     );
-    container(column![tete, champ, liste, pied].spacing(10))
+    container(column![bascule, tete, champ, liste, pied].spacing(10))
         .padding(12)
         .width(Length::Fixed(largeur))
         .height(Fill)
@@ -419,6 +459,7 @@ fn editeur(app: &App) -> Element<'_, Message> {
             .recherche
             .as_ref()
             .and_then(|r| r.trouvees.get(r.i).cloned()),
+        couleurs: app.design.syntaxe,
     };
     editeur::TextEditor::new(&app.contenu)
         .id(EDITEUR)

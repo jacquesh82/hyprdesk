@@ -64,6 +64,17 @@ hyprnote --folder ~/Work     # another notes folder, in its own window
 hyprnote --new-window        # one more window, on a new note
 ```
 
+The notes pane has a **Files** tab: a folder tree with HyprFiles' icons.
+Click a file to open it in a tab; right-click to create, rename, move to the
+trash or show it in HyprFiles. Drag files out to other applications, or drop
+them on HyprNote to open them. ←, →, ↑, ⌂ and ⟳ go back, forward, up, home
+and reload.
+
+The **Search** tab searches the files under the explorer's root with
+HyprFiles' query language: `rapport ext:md`, `content:"to do" NOT path:old`,
+`type:image size:>1mb`, `modified:last-week`… A `content:` search lists the
+matching lines; click one to open the file there.
+
 A file opened while a HyprNote window is on the current workspace becomes a
 tab in that window; on another workspace it gets its own window. Opening a
 file that is already open brings its window and tab forward instead of
@@ -75,6 +86,9 @@ editing it twice.
 | `Ctrl + T` / `Ctrl + W` | New tab / close tab |
 | `Ctrl + Tab` / `Ctrl + Shift + Tab` | Next / previous tab |
 | `Ctrl + Shift + N` | New window |
+| `Ctrl + Shift + E` | Show the file explorer |
+| `Ctrl + Shift + H` | Search the files |
+| `Alt + ←` / `Alt + →` / `Alt + ↑` | Explorer: back / forward / parent folder |
 | `Ctrl + S` | Save now |
 | `Ctrl + F` / `Ctrl + Shift + F` | Find in the note / in every note |
 | `Ctrl + Z` / `Ctrl + Shift + Z` | Undo / redo |

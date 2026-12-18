@@ -16,6 +16,38 @@ pub struct Reglages {
     pub motif: String,
     /// L'occurrence courante : ligne et octets.
     pub courante: Option<(usize, Range<usize>)>,
+    /// Couleurs de syntaxe prises au thème du bureau ; sans elles, tirées
+    /// des six couleurs d'iced. Dans les réglages : un thème qui change
+    /// recolore la note.
+    pub couleurs: Option<Couleurs>,
+}
+
+/// Une couleur par genre de jeton, en RGB.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Couleurs {
+    pub cle: [u8; 3],
+    pub chaine: [u8; 3],
+    pub nombre: [u8; 3],
+    pub mot: [u8; 3],
+    pub attribut: [u8; 3],
+    pub section: [u8; 3],
+    pub commentaire: [u8; 3],
+    pub marque: [u8; 3],
+}
+
+impl Couleurs {
+    fn de(&self, j: Jeton) -> [u8; 3] {
+        match j {
+            Jeton::Cle | Jeton::Balise => self.cle,
+            Jeton::Chaine => self.chaine,
+            Jeton::Nombre => self.nombre,
+            Jeton::Mot => self.mot,
+            Jeton::Attribut => self.attribut,
+            Jeton::Section => self.section,
+            Jeton::Commentaire => self.commentaire,
+            Jeton::Marque => self.marque,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +61,8 @@ pub enum Genre {
     Trouve,
     Courant,
     Syntaxe(Jeton),
+    /// Un jeton, dans la couleur que le thème lui donne.
+    Teinte(Jeton, [u8; 3]),
 }
 
 pub struct Coloration {
@@ -87,7 +121,14 @@ impl Highlighter for Coloration {
             langage => {
                 let mut jetons = Vec::new();
                 let suite = syntaxe::ligne(langage, etat, l, &mut jetons);
-                out.extend(jetons.into_iter().map(|(r, j)| (r, Genre::Syntaxe(j))));
+                let c = self.r.couleurs;
+                out.extend(jetons.into_iter().map(|(r, j)| {
+                    let g = match &c {
+                        Some(c) => Genre::Teinte(j, c.de(j)),
+                        None => Genre::Syntaxe(j),
+                    };
+                    (r, g)
+                }));
                 suite
             }
         };
@@ -174,6 +215,10 @@ pub fn format(g: &Genre, theme: &Theme) -> Format<Font> {
         Genre::Citation => (pale, None),
         Genre::Trouve => (p.warning, None),
         Genre::Courant => (p.danger, Some(gras)),
+        Genre::Teinte(j, [r, g, b]) => (
+            Color::from_rgb8(*r, *g, *b),
+            (*j == Jeton::Section).then(gras_fixe),
+        ),
         Genre::Syntaxe(j) => match j {
             Jeton::Cle | Jeton::Balise => (p.primary, None),
             Jeton::Section => (p.primary, Some(gras_fixe())),
@@ -207,6 +252,38 @@ mod tests {
         h.highlight_line(l)
             .map(|(r, g)| (l[r].to_string(), g))
             .collect()
+    }
+
+    #[test]
+    fn couleurs_du_theme() {
+        let couleurs = Couleurs {
+            cle: [1, 1, 1],
+            chaine: [2, 2, 2],
+            nombre: [3, 3, 3],
+            mot: [4, 4, 4],
+            attribut: [5, 5, 5],
+            section: [6, 6, 6],
+            commentaire: [7, 7, 7],
+            marque: [8, 8, 8],
+        };
+        let mut h = Coloration::new(&Reglages {
+            langage: Langage::Json,
+            couleurs: Some(couleurs),
+            ..Default::default()
+        });
+        assert_eq!(
+            c(&mut h, r#"{"a": "b", "n": 3, "v": null}"#),
+            [
+                (r#""a""#.into(), Genre::Teinte(Jeton::Cle, [1, 1, 1])),
+                (r#""b""#.into(), Genre::Teinte(Jeton::Chaine, [2, 2, 2])),
+                (r#""n""#.into(), Genre::Teinte(Jeton::Cle, [1, 1, 1])),
+                ("3".into(), Genre::Teinte(Jeton::Nombre, [3, 3, 3])),
+                (r#""v""#.into(), Genre::Teinte(Jeton::Cle, [1, 1, 1])),
+                ("null".into(), Genre::Teinte(Jeton::Mot, [4, 4, 4])),
+            ]
+        );
+        let f = format(&Genre::Teinte(Jeton::Chaine, [2, 2, 2]), &Theme::Dark);
+        assert_eq!(f.color, Some(Color::from_rgb8(2, 2, 2)));
     }
 
     #[test]

@@ -365,3 +365,47 @@ pub fn names_in(db: &MimeDb, path: &Path, is_dir: bool) -> Vec<String> {
     }
     out
 }
+
+/// Icône `name` dessinée par le design actif (SmartUI), si les préférences
+/// publiées par hyprdesk en donnent un : le pack des fichiers et des
+/// emplacements, puis les icônes d'applications. `apps` :
+/// [`hyprdesk_theme_client::desktop::smartui_apps`].
+#[cfg(feature = "theme")]
+pub fn find_design(
+    name: &str,
+    preferences: &hyprdesk_theme_client::desktop::Preferences,
+    apps: &Path,
+) -> Option<PathBuf> {
+    hyprdesk_theme_client::desktop::smartui_find(
+        apps,
+        name,
+        preferences.smartui_pack,
+        preferences.smartui,
+    )
+}
+
+/// Fichier de l'icône `name` : le design d'abord, puis le thème d'icônes
+/// choisi dans hyprdesk, sinon celui du système. Sans préférences (une
+/// application lancée hors de hyprdesk) : le thème du système seul. Lit des
+/// fichiers : hors du fil de l'interface (MLG-719, sorti de HyprFiles).
+#[cfg(feature = "theme")]
+pub fn find(
+    name: &str,
+    preferences: Option<&hyprdesk_theme_client::desktop::Preferences>,
+    apps: &Path,
+    size: u16,
+) -> Option<PathBuf> {
+    if let Some(found) = preferences.and_then(|p| find_design(name, p, apps)) {
+        return Some(found);
+    }
+    let system = system_theme();
+    let theme = preferences
+        .and_then(|p| p.icon_theme.as_deref())
+        .filter(|theme| *theme != hyprdesk_theme_client::desktop::SMARTUI_THEME)
+        .or(system.as_deref());
+    let lookup = freedesktop_icons::lookup(name).with_size(size);
+    match theme {
+        Some(theme) => lookup.with_theme(theme).find(),
+        None => lookup.find(),
+    }
+}

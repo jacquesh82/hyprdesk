@@ -189,6 +189,60 @@ const EN: &[(&str, &str)] = &[
     ("Relire", "Reload"),
     ("Fenêtre", "Window"),
     ("Onglet", "Tab"),
+    ("Fichiers", "Files"),
+    ("Dossier vide", "Empty folder"),
+    ("… et {} autres", "… and {} more"),
+    ("+ Fichier", "+ File"),
+    ("+ Dossier", "+ Folder"),
+    ("Cachés", "Hidden"),
+    ("Suivre", "Follow"),
+    ("Nom du dossier", "Folder name"),
+    ("Nom du fichier", "File name"),
+    ("Nouveau fichier", "New file"),
+    ("Nouveau dossier", "New folder"),
+    ("Renommer", "Rename"),
+    ("Prendre comme racine", "Use as root"),
+    ("Copier le chemin", "Copy path"),
+    ("Montrer dans HyprFiles", "Show in HyprFiles"),
+    ("Montrer dans les fichiers", "Show in file manager"),
+    ("Mettre à la corbeille", "Move to trash"),
+    ("« {} » mis à la corbeille", "“{}” moved to the trash"),
+    ("Explorateur de fichiers", "File explorer"),
+    (
+        "intégré à HyprNote, avec les composants de HyprFiles",
+        "built into HyprNote, with HyprFiles components",
+    ),
+    (
+        "Parcourt les dossiers dans le volet de gauche (onglet Fichiers) : ouvrir dans un onglet, créer, renommer, mettre à la corbeille, glisser vers d'autres applications.",
+        "Browses folders in the left pane (Files tab): open in a tab, create, rename, move to the trash, drag to other applications.",
+    ),
+    (
+        "Lire et modifier les fichiers que vous choisissez",
+        "Read and change the files you choose",
+    ),
+    ("Montrer les fichiers", "Show files"),
+    ("Recherche", "Search"),
+    ("Précédent (alt+←)", "Back (alt+←)"),
+    ("Suivant (alt+→)", "Forward (alt+→)"),
+    ("Dossier parent (alt+↑)", "Parent folder (alt+↑)"),
+    ("Dossier personnel (alt+origine)", "Home folder (alt+home)"),
+    ("Relire (F5)", "Reload (F5)"),
+    (
+        "Chercher (nom, ext:md, content:…)",
+        "Search (name, ext:md, content:…)",
+    ),
+    ("Dans {}", "In {}"),
+    (
+        "Mots du nom, ou ext:, type:, path:, content:, size:>1mb, modified:today ; OR, NOT, guillemets.",
+        "Words of the name, or ext:, type:, path:, content:, size:>1mb, modified:today; OR, NOT, quotes.",
+    ),
+    ("Recherche… {} trouvés", "Searching… {} found"),
+    (
+        "{} trouvés (recherche limitée)",
+        "{} found (search limited)",
+    ),
+    ("Rien trouvé", "Nothing found"),
+    ("{} trouvés", "{} found"),
 ];
 
 #[cfg(test)]
@@ -202,11 +256,14 @@ mod tests {
             include_str!("app.rs"),
             include_str!("ui/mod.rs"),
             include_str!("ui/panneau.rs"),
+            include_str!("ui/fichiers.rs"),
+            include_str!("app/fichiers.rs"),
         ];
         let mut vus = 0;
         for s in src {
-            for (i, _) in s.match_indices("(\"") {
-                // `t("…")` et `tf("…", …)`, pas `creer_libre("…")`.
+            for (i, _) in s.match_indices('(') {
+                // `t("…")` et `tf("…", …)`, pas `creer_libre("…")`, le texte
+                // éventuellement à la ligne suivante.
                 let avant = s[..i].trim_end_matches('f');
                 let Some(avant) = avant.strip_suffix('t') else {
                     continue;
@@ -214,7 +271,9 @@ mod tests {
                 if avant.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
                     continue;
                 }
-                let lit = &s[i + 2..];
+                let Some(lit) = s[i + 1..].trim_start().strip_prefix('"') else {
+                    continue;
+                };
                 let lit = &lit[..lit.find('"').unwrap()];
                 assert!(EN.iter().any(|(f, _)| *f == lit), "sans anglais : {lit}");
                 vus += 1;

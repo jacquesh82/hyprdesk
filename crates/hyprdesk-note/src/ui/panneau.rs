@@ -284,6 +284,54 @@ fn proposition<'a>(app: &'a App, i: usize, p: &'a Proposee) -> Element<'a, Messa
 }
 
 /// La liste des plugins : activer, couper, ce qu'ils peuvent faire.
+/// Fiche de l'explorateur : plugin intégré, écrit en Rust avec les
+/// composants de HyprFiles (MLG-720).
+fn explorateur(app: &App) -> Element<'_, Message> {
+    let d = &app.design;
+    let allume = app.config.explorateur;
+    let bouton = button(text(if allume { t("Couper") } else { t("Activer") }).size(13))
+        .padding([4, 10])
+        .style(if allume {
+            Box::new(d.element(true)) as Box<dyn Fn(&_, _) -> _>
+        } else {
+            Box::new(d.principal())
+        })
+        .on_press(Message::Fichiers(crate::app::Geste::Activer(!allume)));
+    let mut fiche = column![
+        row![
+            text(t("Explorateur de fichiers")).size(14).font(Font {
+                weight: font::Weight::Bold,
+                ..MINDLOG
+            }),
+            Space::new().width(Fill),
+            bouton,
+        ]
+        .align_y(Alignment::Center),
+        texte(t("intégré à HyprNote, avec les composants de HyprFiles"), d.discret),
+        texte(
+            t("Parcourt les dossiers dans le volet de gauche (onglet Fichiers) : ouvrir dans un onglet, créer, renommer, mettre à la corbeille, glisser vers d'autres applications."),
+            d.encre,
+        ),
+        texte(format!("• {}", t("Lire et modifier les fichiers que vous choisissez")), d.discret),
+    ]
+    .spacing(4);
+    if allume {
+        fiche = fiche.push(petit(
+            d,
+            format!("{}  (ctrl+shift+e)", t("Montrer les fichiers")),
+            false,
+            Some(Message::Fichiers(crate::app::Geste::Vue(
+                crate::config::Vue::Fichiers,
+            ))),
+        ));
+    }
+    container(fiche)
+        .padding(10)
+        .width(Fill)
+        .style(cadre(d.releve, d.trait_))
+        .into()
+}
+
 fn gestion(app: &App) -> Element<'_, Message> {
     let d = &app.design;
     let reg = &app.plugins.registre;
@@ -292,6 +340,7 @@ fn gestion(app: &App) -> Element<'_, Message> {
         d.discret
     )]
     .spacing(12);
+    col = col.push(explorateur(app));
     for p in &reg.plugins {
         let nom = p
             .manifest

@@ -5,6 +5,8 @@
 mod app;
 mod coloration;
 mod config;
+mod explorateur;
+mod fouille;
 mod instance;
 mod langue;
 mod plugins;
