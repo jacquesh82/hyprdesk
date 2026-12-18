@@ -280,27 +280,90 @@ hyprdesk_build_args() {
     for x in "$@"; do printf '%s\n' -p "$(hyprdesk_app "$x" 2)"; done
 }
 
-# Une application posée ne prend pas la place d'une autre : celle qui ouvrait
-# les fichiers texte et Markdown avant HyprNote le reste. Sans réglage
-# explicite, le système prendrait sinon la première qui se déclare.
-#   hyprdesk_text_defaults           → « type<TAB>application » en place
-#   hyprdesk_text_defaults_keep <…>  → remet celles qui ont changé (écrit leur
-#                                      nom) ; rien là où il n'y en avait pas
-hyprdesk_text_defaults() {
-    local m
-    command -v xdg-mime >/dev/null 2>&1 || return 0
-    for m in text/plain text/markdown; do
-        printf '%s\t%s\n' "$m" "$(xdg-mime query default "$m" 2>/dev/null || true)"
+# HyprNote, éditeur des fichiers texte : ces types (MLG-706), déclarés aussi
+# par son .desktop (src/companion.rs le vérifie). Il en devient l'éditeur par
+# défaut là où la personne n'en a pas choisi.
+HYPRNOTE_TYPES=(text/plain text/markdown application/json application/yaml application/x-yaml application/xml application/toml text/csv text/tab-separated-values text/x-log)
+HYPRNOTE_DESKTOP=io.github.jacquesh82.HyprNote.desktop
+
+# hyprdesk_mime_choice <type> : l'application choisie pour ce type, rien
+# sinon. Un choix est une ligne de [Default Applications] d'un mimeapps.list de
+# configuration (le sien, celui de l'administrateur), pour le type ou l'un de
+# ses alias (application/x-yaml ↔ application/yaml) ; ce que le système prend
+# faute de choix (la première application qui se déclare, le défaut de la
+# distribution) n'en est pas un.
+hyprdesk_mime_choice() {
+    local cfg="${XDG_CONFIG_HOME:-$HOME/.config}" d desk f app
+    local -a types=("$1") dirs files desks
+    IFS=: read -ra dirs <<< "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    for d in "${dirs[@]}"; do
+        [[ -r "$d/mime/aliases" ]] || continue
+        mapfile -t -O "${#types[@]}" types < <(awk -v t="$1" '$1 == t { print $2 } $2 == t { print $1 }' "$d/mime/aliases")
     done
-}
-hyprdesk_text_defaults_keep() {
-    local m app
-    while IFS=$'\t' read -r m app; do
-        [[ -n "$app" ]] || continue
-        [[ "$(xdg-mime query default "$m" 2>/dev/null || true)" == "$app" ]] && continue
-        xdg-mime default "$app" "$m" >/dev/null 2>&1 && echo "$m : ${app%.desktop}"
-    done <<< "$1"
+    IFS=: read -ra desks <<< "${XDG_CURRENT_DESKTOP:-}"
+    IFS=: read -ra dirs <<< "${XDG_CONFIG_DIRS:-/etc/xdg}"
+    for d in "$cfg" "${dirs[@]}"; do
+        for desk in "${desks[@]}"; do
+            [[ -n "$desk" ]] && files+=("$d/${desk,,}-mimeapps.list")
+        done
+        files+=("$d/mimeapps.list")
+    done
+    # Celui de hyprdesk (« Toujours ouvrir avec »), et l'ancien emplacement.
+    files+=("$cfg/hyprdesk-mimeapps.list" "${XDG_DATA_HOME:-$HOME/.local/share}/applications/mimeapps.list")
+    for f in "${files[@]}"; do
+        [[ -r "$f" ]] || continue
+        app="$(awk -v t="${types[*]}" '
+            BEGIN { n = split(t, l, " "); for (i = 1; i <= n; i++) voulu[l[i]] = 1 }
+            /^[ \t]*\[/ { dans = ($0 ~ /^[ \t]*\[Default Applications\][ \t]*$/); next }
+            dans {
+                k = $0; sub(/[ \t]*=.*/, "", k); sub(/^[ \t]+/, "", k)
+                if (!(k in voulu) || index($0, "=") == 0) next
+                v = substr($0, index($0, "=") + 1); gsub(/^[ \t;]+|[ \t;]+$/, "", v)
+                sub(/;.*/, "", v)
+                if (v != "") { print v; exit }
+            }' "$f")"
+        [[ -n "$app" ]] && { echo "$app"; return 0; }
+    done
     return 0
+}
+
+# hyprdesk_hyprnote_defaults : HyprNote par défaut pour chaque type de
+# HYPRNOTE_TYPES sans choix. Une ligne par type : « pose<TAB>type », ou
+# « garde<TAB>type<TAB>application choisie ».
+hyprdesk_hyprnote_defaults() {
+    local m app
+    command -v xdg-mime >/dev/null 2>&1 || return 0
+    for m in "${HYPRNOTE_TYPES[@]}"; do
+        app="$(hyprdesk_mime_choice "$m")"
+        if [[ -n "$app" ]]; then
+            printf 'garde\t%s\t%s\n' "$m" "$app"
+        elif xdg-mime default "$HYPRNOTE_DESKTOP" "$m" >/dev/null 2>&1; then
+            printf 'pose\t%s\n' "$m"
+        fi
+    done
+    return 0
+}
+
+# hyprdesk_hyprnote_defaults_remove <mimeapps.list> : retire de
+# [Default Applications] les lignes qui donnent HyprNote seul à un type de
+# HYPRNOTE_TYPES (désinstallation) ; le système reprend son choix d'avant.
+hyprdesk_hyprnote_defaults_remove() {
+    local f="$1" tmp
+    [[ -f "$f" ]] || return 0
+    tmp="$(mktemp "$f.XXXXXX")" || return 1
+    if awk -v t="${HYPRNOTE_TYPES[*]}" -v app="$HYPRNOTE_DESKTOP" '
+        BEGIN { n = split(t, l, " "); for (i = 1; i <= n; i++) voulu[l[i]] = 1 }
+        /^[ \t]*\[/ { dans = ($0 ~ /^[ \t]*\[Default Applications\][ \t]*$/) }
+        dans && index($0, "=") {
+            k = $0; sub(/[ \t]*=.*/, "", k); sub(/^[ \t]+/, "", k)
+            v = substr($0, index($0, "=") + 1); gsub(/^[ \t;]+|[ \t;]+$/, "", v)
+            if ((k in voulu) && v == app) next
+        }
+        { print }' "$f" > "$tmp" && mv -f -- "$tmp" "$f"; then
+        return 0
+    fi
+    rm -f -- "$tmp"
+    return 1
 }
 
 # hyprdesk_bins_place <dossier construit> <dossier cible> : compilation, pose
