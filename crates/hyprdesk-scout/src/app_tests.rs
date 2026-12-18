@@ -1103,3 +1103,70 @@ fn zoom_of_the_gallery_needs_a_picture() {
     bench.click("b.txt");
     assert_eq!(bench.browser().tab().magnifier.zoom, 1.);
 }
+
+// MLG-732 : Informations en onglets.
+
+#[test]
+fn get_info_opens_on_general_and_shows_only_the_tabs_that_apply() {
+    use crate::{browser::InfoAction, info::Page};
+    let info = |action| Action::Panel(PanelAction::Info(action));
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    bench.act(Action::Panel(PanelAction::Properties));
+    let pages = crate::app::info_pages(bench.browser());
+    assert_eq!(
+        pages,
+        vec![
+            Page::General,
+            Page::Permissions,
+            Page::Compression,
+            Page::Backup
+        ],
+        "un fichier seul n'a pas d'onglet Contenu"
+    );
+    assert_eq!(crate::app::info_page(bench.browser()), Page::General);
+    let path = bench.folder.join("a.txt");
+    assert_eq!(bench.browser().info.paths, vec![path.clone()]);
+
+    // Droits : une case bascule un bit, Rétablir rend ceux du fichier.
+    bench.act(info(InfoAction::Page(Page::Permissions)));
+    assert_eq!(crate::app::info_page(bench.browser()), Page::Permissions);
+    let original = bench.browser().info.original;
+    bench.act(info(InfoAction::Toggle(0o002)));
+    assert_eq!(bench.browser().info.mode, original ^ 0o002);
+    assert!(bench.browser().info.changed());
+    bench.act(info(InfoAction::ResetMode));
+    assert_eq!(bench.browser().info.mode, original);
+    assert!(!bench.browser().info.changed());
+
+    // Rouvertes, les Informations repartent de Général.
+    bench.act(Action::Panel(PanelAction::Dismiss));
+    bench.click("sub");
+    bench.act(Action::Panel(PanelAction::Properties));
+    assert_eq!(crate::app::info_page(bench.browser()), Page::General);
+    assert!(crate::app::info_pages(bench.browser()).contains(&Page::Contents));
+}
+
+#[test]
+fn get_info_permissions_apply_to_the_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut bench = Bench::new();
+    bench.click("a.txt");
+    bench.act(Action::Panel(PanelAction::Properties));
+    let path = bench.folder.join("a.txt");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let done = crate::info::apply_mode(
+        std::slice::from_ref(&path),
+        0o600,
+        false,
+        &std::sync::atomic::AtomicBool::new(false),
+    );
+    assert_eq!(done.changed, 1);
+    let _ = bench.app.update(Message::InfoDone {
+        window: bench.id,
+        result: Ok("1".into()),
+    });
+    let info = &bench.browser().info;
+    assert_eq!((info.original, info.mode), (0o600, 0o600), "droits relus");
+    assert!(matches!(info.message, Some(Ok(_))));
+}

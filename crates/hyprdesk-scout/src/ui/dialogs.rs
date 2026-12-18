@@ -391,7 +391,7 @@ impl<'a> Ui<'a> {
                 "Tags"
             }
             Dialog::Properties => {
-                content = content.push(self.inspector(browser, true));
+                content = content.push(self.info_page(browser));
                 "Get Info"
             }
         };
@@ -407,18 +407,26 @@ impl<'a> Ui<'a> {
             ),
         ]
         .align_y(Alignment::Center);
-        let body = column![
-            heading,
-            self.rule(),
-            scrollable(content.padding(2)).width(Fill)
-        ]
-        .spacing(12);
-        self.panel(body, self.design.raised, 15.)
+        // Informations (MLG-732) : les onglets restent en haut, et la fenêtre
+        // garde sa hauteur d'un onglet à l'autre pour qu'ils ne bougent pas.
+        let properties = matches!(dialog, Dialog::Properties);
+        let mut body = column![heading, self.rule()].spacing(12);
+        if properties && let Some(tabs) = self.info_tabs(browser) {
+            body = body.push(tabs);
+        }
+        let body = body.push(scrollable(content.padding(2)).width(Fill));
+        let height = (browser.size.height - 45.).clamp(330., 600.);
+        let panel = self
+            .panel(body, self.design.raised, 15.)
             .padding(16)
             .width(Fill)
             .max_width(500)
-            .max_height((browser.size.height - 45.).clamp(330., 600.))
-            .into()
+            .max_height(height);
+        if properties {
+            panel.height(height.min(540.)).into()
+        } else {
+            panel.into()
+        }
     }
 
     /// Mot de passe pour reprendre en administrateur une opération refusée.

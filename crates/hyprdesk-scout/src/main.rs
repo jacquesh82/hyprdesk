@@ -19,6 +19,7 @@ mod desktop;
 mod filename;
 mod fs;
 mod hyprland;
+mod info;
 mod ipc;
 mod keymap;
 mod keyring;

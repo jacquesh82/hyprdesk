@@ -423,6 +423,8 @@ pub struct Browser {
     pub column_grab: Option<crate::columns::ColumnGrab>,
     /// Chiffrement du formulaire « Compresser » (MLG-586).
     pub secret: Secret,
+    /// La fenêtre Informations : onglet, droits retouchés… (MLG-732).
+    pub info: crate::info::Info,
     /// Fenêtre de choix du dialogue Ouvrir / Enregistrer (MLG-597).
     pub chooser: Option<Box<crate::chooser::Chooser>>,
 }
@@ -500,6 +502,7 @@ impl Browser {
             arrange: None,
             column_grab: None,
             secret: Secret::default(),
+            info: crate::info::Info::default(),
             chooser: None,
         }
     }
@@ -847,10 +850,29 @@ pub enum PanelAction {
     PaletteInput(String),
     PaletteSubmit,
     Properties,
+    /// Gestes des onglets de la fenêtre Informations (MLG-732).
+    Info(InfoAction),
     Form(TextCommand),
     FormInput(String),
     SubmitForm,
     Dismiss,
+}
+
+/// Fenêtre Informations en onglets (MLG-732).
+#[derive(Debug, Clone)]
+pub enum InfoAction {
+    Page(crate::info::Page),
+    /// Bascule un bit des droits retouchés (0o400…0o001).
+    Toggle(u32),
+    Recursive(bool),
+    ResetMode,
+    ApplyMode,
+    /// Compression propre aux éléments : un algorithme, `"none"`, ou
+    /// `None` pour suivre le volume.
+    Compression(Option<&'static str>),
+    Recompress,
+    AddToBackup,
+    RemoveFromBackup(PathBuf),
 }
 
 /// Étiquettes.

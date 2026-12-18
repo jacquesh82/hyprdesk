@@ -10,6 +10,20 @@ and this project adheres to
 
 ### Added
 
+- **HyprFiles: Get Info in tabs** — the Get Info window no longer repeats
+  the right-click actions; it is split into tabs. *General* gives a
+  folder's full size and file count, and the total of a multiple
+  selection. *Contents* shows size and number of items per type (images,
+  videos, sounds, documents, code, archives, other) for a folder or a
+  whole selection. *Access rights* shows owner and group by name, with
+  read/write/execute boxes for owner, group and others, applied on demand,
+  optionally to everything inside a folder (files keep their execute bit).
+  *Compression* sets Btrfs transparent compression per item (volume
+  default, zstd, lzo, zlib or none), can recompress existing data with
+  btrfs-progs, and creates an archive. *Backup* tells whether each item is
+  in the Hyprdesk backup, and through which folder, to add or remove it or
+  browse its versions. The window keeps its height from tab to tab; the
+  side inspector keeps its actions (MLG-732).
 - **HyprTerm: the keyboard follows the mouse between panes** — in a tab
   split into panes, the pane the pointer enters takes the keyboard (accent
   border) without a click, like kitty's `focus_follows_mouse`. Nothing moves
