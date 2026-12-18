@@ -40,11 +40,34 @@ pub fn octets(n: u64) -> String {
     }
 }
 
-/// Les boutons au-dessus du texte : ce qui a un sens en lecture.
+/// Les boutons au-dessus du texte.
 pub fn outils(app: &App) -> Element<'_, Message> {
     let d = &app.design;
+    let Some(l) = &app.lecture else {
+        return Space::new().into();
+    };
+    let libre = l.ecriture.is_none();
+    let si = |ok: bool, g: Geste| (ok && libre).then_some(geste(g));
     row![
-        container(text(t("Lecture seule")).size(13).color(d.discret)).padding([4, 9]),
+        petit(d, t("Modifier"), false, si(true, Geste::Modifier)),
+        petit(
+            d,
+            t("Annuler"),
+            false,
+            si(l.doc.peut_annuler(), Geste::Annuler)
+        ),
+        petit(
+            d,
+            t("Refaire"),
+            false,
+            si(l.doc.peut_refaire(), Geste::Refaire)
+        ),
+        petit(
+            d,
+            t("Enregistrer"),
+            false,
+            (l.doc.modifie() && libre).then_some(Message::Enregistrer)
+        ),
         petit(d, t("Chercher"), false, Some(geste(Geste::Chercher))),
         petit(
             d,
@@ -65,6 +88,62 @@ pub fn outils(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+/// Au-dessus de l'éditeur, quand il tient un passage du gros fichier.
+pub fn bandeau_edition(app: &App) -> Option<Element<'_, Message>> {
+    let d = &app.design;
+    let l = app.lecture.as_ref()?;
+    let e = l.edition.as_ref()?;
+    let premiere = e.passage.ligne + 1;
+    let derniere = premiere + e.passage.texte.matches('\n').count() as u64;
+    let quoi = if premiere == derniere {
+        tf("Ligne {} du fichier, dans l'éditeur", &[&premiere])
+    } else {
+        tf(
+            "Lignes {} à {} du fichier, dans l'éditeur",
+            &[&premiere, &derniere],
+        )
+    };
+    let mut col = column![
+        container(
+            row![
+                text(quoi).size(14),
+                Space::new().width(Fill),
+                petit(d, t("Abandonner"), false, Some(geste(Geste::Abandonner))),
+                petit(d, t("Terminer"), false, Some(geste(Geste::Terminer))),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([8, 12])
+        .width(Fill)
+        .style(d.bandeau()),
+    ]
+    .spacing(6);
+    if let Some(m) = &l.message {
+        col = col.push(text(m.as_str()).size(13).color(d.discret));
+    }
+    Some(col.into())
+}
+
+/// État de la barre du bas.
+pub fn statut(l: &Lecture) -> String {
+    if let Some(e) = &l.ecriture {
+        let pc = e.ecrits.load(std::sync::atomic::Ordering::Relaxed) as f64 * 100.0
+            / e.total.max(1) as f64;
+        tf("Enregistrement… {} %", &[&(pc as u32)])
+    } else if l.edition.is_some() {
+        t("Terminer (Échap) rend le passage au fichier ; Ctrl+S l'enregistre").into()
+    } else if l.doc.modifie() {
+        let n = l.doc.retouches();
+        tf(
+            "{} modification(s) en attente : Ctrl+S pour enregistrer",
+            &[&n],
+        )
+    } else {
+        t("Gros fichier : seul l'écran est en mémoire").into()
+    }
+}
+
 /// Barre de recherche et d'accès à une ligne, bandeau de changement.
 pub fn barres(app: &App) -> Option<Element<'_, Message>> {
     let d = &app.design;
@@ -74,7 +153,12 @@ pub fn barres(app: &App) -> Option<Element<'_, Message>> {
         col = col.push(
             container(
                 row![
-                    text(t("Ce fichier a changé sur le disque depuis son ouverture.")).size(14),
+                    text(if l.doc.modifie() {
+                        t("Ce fichier a changé sur le disque : le relire perd vos modifications en attente.")
+                    } else {
+                        t("Ce fichier a changé sur le disque depuis son ouverture.")
+                    })
+                    .size(14),
                     Space::new().width(Fill),
                     petit(d, t("Relire"), false, Some(geste(Geste::Relire))),
                 ]
@@ -136,14 +220,14 @@ pub fn barres(app: &App) -> Option<Element<'_, Message>> {
 /// État du pied de page : avancement de l'index, ou lignes et taille.
 pub fn pied(l: &Lecture) -> String {
     let e = &l.etat;
-    let taille = octets(l.lecteur.taille);
+    let taille = octets(l.doc.taille());
     if let Some(err) = &e.erreur {
         return tf("Index interrompu : {}", &[err]);
     }
     if e.fini {
         tf("{} lignes, {}", &[&e.lignes, &taille])
     } else {
-        let pc = (e.lus as f64 * 100.0 / l.lecteur.taille.max(1) as f64) as u32;
+        let pc = (e.lus as f64 * 100.0 / l.doc.lecteur.taille.max(1) as f64) as u32;
         tf(
             "Indexation {} % : {} lignes vues, {}",
             &[&pc, &e.lignes, &taille],
@@ -225,11 +309,12 @@ fn lignes<'a>(app: &'a App, l: &'a Lecture, n: usize, largeur: f32) -> Element<'
         col = col.push(text(vide).size(taille).color(d.discret));
     }
     // Caractères par ligne d'écran, pour estimer ce qu'un segment occupe.
-    let num = if app.config.numeros {
-        large + 10.0
-    } else {
-        0.0
-    };
+    let num = 13.0
+        + if app.config.numeros {
+            large + 10.0
+        } else {
+            0.0
+        };
     // Chasse fixe : 0,6 cadratin ; police proportionnelle : moins, en moyenne.
     let chasse = if police == Font::MONOSPACE { 0.6 } else { 0.5 };
     let par_ligne = ((largeur - 32.0 - num) / (taille * chasse)).max(10.0) as usize;
@@ -265,7 +350,18 @@ fn lignes<'a>(app: &'a App, l: &'a Lecture, n: usize, largeur: f32) -> Element<'
         } else {
             1
         };
-        let mut r = row![].spacing(10);
+        // Un trait d'accent devant ce qui attend d'être enregistré.
+        let trait_ = s.modifie.then_some(Background::Color(d.accent));
+        let mut r = row![
+            container(Space::new())
+                .width(3)
+                .height(Length::Fixed(taille * 1.5))
+                .style(move |_| container::Style {
+                    background: trait_,
+                    ..Default::default()
+                })
+        ]
+        .spacing(10);
         if app.config.numeros {
             let num = if s.suite {
                 "↪".to_owned()
@@ -277,7 +373,7 @@ fn lignes<'a>(app: &'a App, l: &'a Lecture, n: usize, largeur: f32) -> Element<'
                     .size(taille * 0.8)
                     .line_height(1.5 * 1.25)
                     .font(Font::MONOSPACE)
-                    .color(d.discret)
+                    .color(if s.modifie { d.accent } else { d.discret })
                     .width(large)
                     .align_x(iced::alignment::Horizontal::Right),
             );

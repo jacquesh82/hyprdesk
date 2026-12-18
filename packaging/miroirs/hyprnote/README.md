@@ -102,13 +102,20 @@ Notes are in `Notes`, inside your Documents folder. To use another one, set
 follows `HYPRDESK_LANG` (`fr` or `en`), or the system language.
 
 Files up to 4 MiB open in the editor, in UTF-8. Larger ones, even larger than
-your memory, open read-only: HyprNote reads only the part on screen and
+your memory, open in a reader: HyprNote reads only the part on screen and
 indexes lines in the background, so the start shows at once. Syntax colors,
 line numbers and wrapping still apply; very long lines are shown in pieces.
 `Ctrl + F` searches the whole file, `Ctrl + G` goes to a line, `Page Up/Down`
 and `Ctrl + Home/End` move through it, and `Shift`-click then `Ctrl + C`
 copies whole lines (up to 64 MiB). Binary files are refused rather than
 shown garbled.
+
+To change such a file, select lines and press **Edit** (with no selection, the
+lines on screen): they go into the editor, up to 4 MiB at a time. **Done**
+(`Esc`) gives them back, marked by an accent bar. Changes wait in memory over
+the file on disk, with `Ctrl + Z` and `Ctrl + Shift + Z`; `Ctrl + S` writes a
+new copy beside the file, after checking there is room for it, then swaps it
+in. If the file changed on disk meanwhile, nothing is overwritten.
 
 ## License
 

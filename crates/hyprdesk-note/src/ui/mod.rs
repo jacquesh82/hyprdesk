@@ -447,8 +447,12 @@ fn note(app: &App, largeur: f32) -> Element<'_, Message> {
         col = col.push(onglets(app));
     }
     col = col.push(tete(app, place > 560.0));
-    // Un gros fichier en lecture (MLG-711) : ni éditeur ni aperçu.
-    if app.lecture.is_some() {
+    // Un gros fichier (MLG-711) : le lecteur, ou (MLG-712) un passage dans
+    // l'éditeur, sous un bandeau.
+    if let Some(b) = lecture::bandeau_edition(app) {
+        col = col.push(b);
+    }
+    if app.lecture.as_ref().is_some_and(|l| l.edition.is_none()) {
         col = col.push(lecture::outils(app));
         if let Some(e) = &app.erreur {
             col = col.push(text(e.as_str()).size(13).color(d.danger));
@@ -786,8 +790,8 @@ fn pied(app: &App) -> Element<'_, Message> {
     let d = &app.design;
     let etat = if let Some(i) = &app.info {
         i.clone()
-    } else if app.lecture.is_some() {
-        t("Lecture seule, sans rien charger en mémoire").into()
+    } else if let Some(l) = &app.lecture {
+        lecture::statut(l)
     } else if app.note.modifiee && app.note.interne {
         t("Modifiée").into()
     } else if app.note.modifiee {
@@ -811,8 +815,8 @@ fn pied(app: &App) -> Element<'_, Message> {
         tf("{} caractères", &[&c])
     };
     let compte = match &app.lecture {
-        Some(l) => lecture::pied(l),
-        None => format!("{mots}, {caracteres}"),
+        Some(l) if l.edition.is_none() => lecture::pied(l),
+        _ => format!("{mots}, {caracteres}"),
     };
     row![
         text(etat).size(12).color(d.discret),

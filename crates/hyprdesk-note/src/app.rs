@@ -201,7 +201,10 @@ impl Onglet {
 }
 
 /// Du texte que le disque n'a pas.
-fn perdrait(note: &Ouverte, contenu: &Content) -> bool {
+fn perdrait(note: &Ouverte, contenu: &Content, lecture: Option<&Lecture>) -> bool {
+    if let Some(l) = lecture {
+        return App::lecture_a_perdre(l, &contenu.text());
+    }
     if !note.modifiee {
         return false;
     }
@@ -488,8 +491,12 @@ impl App {
 
     /// Après chaque modification : aperçu et enregistrement différés.
     fn touchee(&mut self) -> Task<Message> {
-        // En lecture, rien ne compte comme une modification.
-        if self.lecture.is_some() {
+        // Un gros fichier : le passage modifié attend « Terminer » ; rien
+        // ne s'enregistre tout seul.
+        if let Some(l) = &self.lecture {
+            if l.edition.is_some() {
+                self.note.modifiee = true;
+            }
             return Task::none();
         }
         if !self.note.modifiee {
@@ -618,7 +625,7 @@ impl App {
 
     /// Il y a du texte que le disque n'a pas.
     fn a_perdre(&self) -> bool {
-        perdrait(&self.note, &self.contenu)
+        perdrait(&self.note, &self.contenu, self.lecture.as_ref())
     }
 
     // ---- Onglets ----
@@ -754,9 +761,9 @@ impl App {
     }
 
     fn enregistrer(&mut self) -> Result<(), Erreur> {
-        // Un gros fichier se lit seulement : rien à écrire.
+        // Un gros fichier s'écrit en flux (MLG-712).
         if self.lecture.is_some() {
-            return Ok(());
+            return self.enregistrer_gros_maintenant().map_err(Erreur::Io);
         }
         let texte = self.texte();
         let chemin = match (self.note.chemin.clone(), &self.note.connu) {
@@ -926,7 +933,12 @@ impl App {
                 // Un autre onglet a du texte à mettre à l'abri : on y passe,
                 // celui-ci (déjà à l'abri) fermé, et la question revient.
                 let autre = (0..self.onglets.len()).find(|&j| {
-                    j != self.actif && perdrait(&self.onglets[j].note, &self.onglets[j].contenu)
+                    j != self.actif
+                        && perdrait(
+                            &self.onglets[j].note,
+                            &self.onglets[j].contenu,
+                            self.onglets[j].lecture.as_ref(),
+                        )
                 });
                 let Some(j) = autre else {
                     self.garder_reglages();
@@ -1418,6 +1430,7 @@ impl App {
                 }
             }
             Message::Apercu(_) | Message::Repos(_) => {}
+            Message::Enregistrer if self.lecture.is_some() => return self.enregistrer_gros(),
             Message::Enregistrer => {
                 if self.tenter() {
                     return self.rafraichir();
@@ -1511,6 +1524,9 @@ impl App {
                 }
                 if self.echap_fichiers() {
                     return Task::none();
+                }
+                if self.lecture.as_ref().is_some_and(|l| l.edition.is_some()) {
+                    return self.geste_lecture(GesteLecture::Terminer);
                 }
                 if let Some(l) = &mut self.lecture
                     && (l.cherche || l.selection.is_some())
@@ -1752,6 +1768,10 @@ impl App {
                     ('w', false) => Some(Message::FermerOnglet(usize::MAX)),
                     ('f', false) => Some(Message::ChercherNote),
                     ('c', false) => lecture(GesteLecture::Copier),
+                    // Gros fichier : annuler et refaire ses modifications
+                    // (l'éditeur garde les siennes).
+                    ('z', false) => lecture(GesteLecture::Annuler),
+                    ('z', true) | ('y', false) => lecture(GesteLecture::Refaire),
                     ('g', false) => lecture(GesteLecture::VersLigne),
                     ('f', true) => Some(Message::ChercherNotes),
                     ('q', false) => Some(Message::Aller(Suite::Quitter)),
@@ -2092,6 +2112,71 @@ mod tests {
         b.ouvrir(&y);
         assert!(b.app.lecture.is_none());
         assert_eq!(b.app.texte(), "petit");
+    }
+
+    #[test]
+    fn gros_fichier_modifie() {
+        // MLG-712 : un passage dans l'éditeur, rendu au document, annulé,
+        // refait, puis le fichier réécrit.
+        let mut b = Banc::new();
+        let t: String = (0..400_000).map(|i| format!("ligne {i}\n")).collect();
+        let x = b.fichier("d/gros.log", &t);
+        b.ouvrir(&x);
+        for _ in 0..1000 {
+            b.msg(Message::Lecture(GesteLecture::Avance));
+            if b.app.lecture.as_ref().is_some_and(|l| l.etat.fini) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        fn l(b: &Banc) -> &Lecture {
+            b.app.lecture.as_ref().unwrap()
+        }
+        // Lignes 3 et 4 (segments 2 et 3), choisies au clic puis Maj+clic.
+        b.msg(Message::Lecture(GesteLecture::Clic(2)));
+        b.msg(Message::Lecture(GesteLecture::Maj(true)));
+        b.msg(Message::Lecture(GesteLecture::Clic(3)));
+        b.msg(Message::Lecture(GesteLecture::Maj(false)));
+        b.msg(Message::Lecture(GesteLecture::Modifier));
+        assert!(l(&b).edition.is_some());
+        assert_eq!(b.app.texte(), "ligne 2\nligne 3");
+        b.app.contenu.perform(Action::SelectAll);
+        b.taper("UN\nDEUX\nTROIS");
+        assert!(b.app.a_perdre());
+        // Échap : rendu au document, rien encore sur le disque.
+        b.msg(Message::Echap);
+        assert!(l(&b).edition.is_none());
+        assert!(l(&b).doc.modifie() && b.app.note.modifiee);
+        let textes: Vec<&str> = l(&b).fenetre[..6]
+            .iter()
+            .map(|s| s.texte.as_str())
+            .collect();
+        assert_eq!(
+            textes,
+            ["ligne 0", "ligne 1", "UN", "DEUX", "TROIS", "ligne 4"]
+        );
+        assert!(l(&b).fenetre[2].modifie && !l(&b).fenetre[5].modifie);
+        assert_eq!(l(&b).etat.lignes, 400_001);
+        assert_eq!(std::fs::read_to_string(&x).unwrap(), t);
+        // Partir demande ; annuler et refaire suivent le document.
+        b.msg(Message::Aller(Suite::Nouvelle));
+        assert!(b.app.dialogue.is_some());
+        b.msg(Message::Repondre(Reponse::Revenir));
+        b.msg(Message::Lecture(GesteLecture::Annuler));
+        assert!(!l(&b).doc.modifie() && !b.app.note.modifiee);
+        assert_eq!(l(&b).fenetre[2].texte, "ligne 2");
+        b.msg(Message::Lecture(GesteLecture::Refaire));
+        assert_eq!(l(&b).fenetre[2].texte, "UN");
+        // Enregistré : le fichier est le document, rouvert à la même place.
+        b.app.enregistrer_gros_maintenant().unwrap();
+        let ecrit = std::fs::read_to_string(&x).unwrap();
+        assert!(ecrit.starts_with("ligne 0\nligne 1\nUN\nDEUX\nTROIS\nligne 4\n"));
+        assert_eq!(
+            ecrit.len(),
+            t.len() + "UN\nDEUX\nTROIS".len() - "ligne 2\nligne 3".len()
+        );
+        assert!(!b.app.note.modifiee && !l(&b).doc.modifie());
+        assert!(!b.app.a_perdre());
     }
 
     #[test]

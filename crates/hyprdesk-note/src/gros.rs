@@ -27,7 +27,7 @@ pub const SEGMENT: usize = 2048;
 /// Un point d'index tous les `PAS` segments.
 pub const PAS: u64 = 1024;
 /// Taille des lectures du fil d'index et de la recherche.
-const BLOC: usize = 1 << 20;
+pub(crate) const BLOC: usize = 1 << 20;
 
 /// Un point d'index : où commence le segment `k * PAS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +64,8 @@ pub struct Segment {
     pub suite: bool,
     /// Le texte, en UTF-8 (octets invalides remplacés).
     pub texte: String,
+    /// Il vient d'une modification pas encore enregistrée (MLG-712).
+    pub modifie: bool,
 }
 
 /// Le fichier a changé (taille ou date) depuis son ouverture.
@@ -91,7 +93,7 @@ impl Drop for Lecteur {
 /// le fichier) : le saut de ligne s'il vient dans les `SEGMENT` octets, sinon
 /// la coupe. `None` : `b` ne va pas assez loin pour le dire (et ce n'est pas
 /// la fin du fichier).
-fn fin_segment(b: &[u8], debut: usize, eof: bool) -> Option<(usize, bool)> {
+pub(crate) fn fin_segment(b: &[u8], debut: usize, eof: bool) -> Option<(usize, bool)> {
     let borne = (debut + SEGMENT + 1).min(b.len());
     if let Some(n) = memchr::memchr(b'\n', &b[debut.min(borne)..borne]) {
         // (fin du segment, saut de ligne après)
@@ -175,6 +177,14 @@ impl Lecteur {
         if self.change() {
             return Err(Change);
         }
+        // Plus loin que l'index : attendre qu'il y arrive plutôt que de
+        // parcourir le fichier jusque-là (le fil de l'interface attendrait).
+        {
+            let i = self.index.lock().unwrap_or_else(|e| e.into_inner());
+            if !i.fini && premier >= i.segments {
+                return Ok(Vec::new());
+            }
+        }
         let Some((mut numero, mut p)) = self.point(premier) else {
             return Ok(Vec::new());
         };
@@ -215,6 +225,7 @@ impl Lecteur {
                     ligne: p.ligne,
                     suite: p.suite,
                     texte: texte_du_segment(&tampon, debut, fin, p.suite),
+                    modifie: false,
                 });
             }
             let suivant = base + fin as u64 + u64::from(saut);
@@ -231,7 +242,7 @@ impl Lecteur {
         Ok(v)
     }
 
-    fn lire_a(&self, b: &mut [u8], o: u64) -> Result<usize, Change> {
+    pub(crate) fn lire_a(&self, b: &mut [u8], o: u64) -> Result<usize, Change> {
         let mut n = 0;
         while n < b.len() {
             match self.fichier.read_at(&mut b[n..], o + n as u64) {
@@ -259,19 +270,29 @@ impl Lecteur {
             }
             (k as u64 - 1) * PAS
         };
-        // Avancer depuis ce point, un paquet de segments à la fois.
+        // Avancer depuis ce point, un paquet de segments à la fois. Un
+        // segment finit où commence le suivant (son saut de ligne compris) ;
+        // le dernier du paquet se décide avec le paquet d'après.
         let mut n = numero;
         loop {
-            let v = self.segments(n, PAS as usize)?;
-            let Some(dernier) = v.last() else {
+            let v = self.segments(n, PAS as usize + 1)?;
+            if v.is_empty() {
                 return Ok(None);
-            };
-            for s in &v {
-                if o < s.decalage + s.longueur as u64 + 1 {
+            }
+            for (i, s) in v.iter().enumerate() {
+                let fin = match v.get(i + 1) {
+                    Some(x) => x.decalage,
+                    None if v.len() <= PAS as usize => s.decalage + s.longueur as u64 + 1,
+                    None => break,
+                };
+                if o < fin {
                     return Ok(Some(s.numero));
                 }
             }
-            n = dernier.numero + 1;
+            if v.len() <= PAS as usize {
+                return Ok(None);
+            }
+            n = v[v.len() - 1].numero;
         }
     }
 
@@ -340,20 +361,37 @@ impl Lecteur {
         avant: bool,
         arret: &AtomicBool,
     ) -> Result<Option<u64>, Change> {
-        let m: Vec<u8> = motif.bytes().map(|b| b.to_ascii_lowercase()).collect();
-        if m.is_empty() {
+        self.chercher_entre(motif.as_bytes(), 0, self.taille, depuis, avant, arret)
+    }
+
+    /// Comme [`Lecteur::chercher`], parmi les occurrences entières dans
+    /// `de..a` : la première qui commence en `depuis` ou après, ou (`avant`)
+    /// la dernière qui commence avant.
+    pub fn chercher_entre(
+        &self,
+        motif: &[u8],
+        de: u64,
+        a: u64,
+        depuis: u64,
+        avant: bool,
+        arret: &AtomicBool,
+    ) -> Result<Option<u64>, Change> {
+        let m: Vec<u8> = motif.iter().map(u8::to_ascii_lowercase).collect();
+        let a = a.min(self.taille);
+        if m.is_empty() || a < de + m.len() as u64 {
             return Ok(None);
         }
         let chevauche = m.len() - 1;
         let finder = memchr::memmem::Finder::new(&m);
         let mut b = vec![0u8; BLOC + chevauche];
         if !avant {
-            let mut o = depuis;
-            while o < self.taille {
+            let mut o = depuis.max(de);
+            while o < a {
                 if arret.load(Ordering::Relaxed) {
                     return Ok(None);
                 }
-                let n = self.lire_a(&mut b, o)?;
+                let lon = ((a - o) as usize).min(b.len());
+                let n = self.lire_a(&mut b[..lon], o)?;
                 if n == 0 {
                     break;
                 }
@@ -361,21 +399,20 @@ impl Lecteur {
                 if let Some(i) = finder.find(&b[..n]) {
                     return Ok(Some(o + i as u64));
                 }
-                if n < m.len() {
+                if n < m.len() || o + n as u64 >= a {
                     break;
                 }
                 o += (n - chevauche) as u64;
             }
         } else {
-            // Blocs vers le début ; une occurrence finit avant `depuis`.
-            let mut fin = depuis.min(self.taille);
-            while fin > 0 {
+            // Blocs vers le début ; une occurrence commence avant `depuis`.
+            let mut fin = depuis.min(a);
+            while fin > de {
                 if arret.load(Ordering::Relaxed) {
                     return Ok(None);
                 }
-                let debut = fin.saturating_sub(BLOC as u64);
-                let lon = (fin - debut) as usize + chevauche;
-                let lon = lon.min((self.taille - debut) as usize);
+                let debut = fin.saturating_sub(BLOC as u64).max(de);
+                let lon = ((fin - debut) as usize + chevauche).min((a - debut) as usize);
                 let n = self.lire_a(&mut b[..lon], debut)?;
                 b[..n].make_ascii_lowercase();
                 // Les occurrences qui commencent avant `fin`.
@@ -410,7 +447,7 @@ impl Index {
 /// segment qui commence au milieu d'un caractère le laisse au précédent,
 /// un qui finit au milieu le prend en entier. Deux segments voisins ne
 /// montrent jamais le même caractère.
-fn texte_du_segment(b: &[u8], debut: usize, fin: usize, coupe: bool) -> String {
+pub(crate) fn texte_du_segment(b: &[u8], debut: usize, fin: usize, coupe: bool) -> String {
     let suite = |i: usize| b.get(i).is_some_and(|c| c & 0xC0 == 0x80);
     let mut d = debut;
     for _ in 0..3 {
