@@ -18,6 +18,46 @@ impl<'a> Ui<'a> {
         }
         // Profil de comportement (MLG-647) : chaque carte dit ce qu'il pose,
         // retouches comprises.
+        let follows = settings.behavior_follows_desktop;
+        let published = self
+            .app
+            .desktop
+            .preferences
+            .as_ref()
+            .is_some_and(|d| d.window_profile.is_some());
+        // « Comme le bureau » (MLG-648), avec le profil que cela donne.
+        let as_desktop = self
+            .panel(
+                self.button(
+                    column![
+                        row![
+                            self.body(self.tr_label("Same as the desktop"))
+                                .font(self.design.typography.title),
+                            Space::new().width(Fill),
+                            self.caption(format!(
+                                "{} {}",
+                                self.tr_label("Now:"),
+                                Profile::of_desktop(self.app.desktop.preferences.as_ref()).label()
+                            )),
+                        ]
+                        .align_y(Alignment::Center),
+                        self.caption(self.tr_label(if published {
+                            "Changes with Settings → Windows → Style in hyprdesk."
+                        } else {
+                            "hyprdesk does not give its window profile: the hyprdesk profile is used."
+                        }))
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                    ]
+                    .spacing(3)
+                    .width(Fill),
+                    Some(Action::Pref(PrefAction::BehaviorDesktop)),
+                    follows,
+                )
+                .width(Fill),
+                Color::TRANSPARENT,
+                7.,
+            )
+            .width(Fill);
         let mut behaviors = row![].spacing(7);
         for profile in Profile::ALL {
             let prefs = settings.behavior_prefs(profile);
@@ -60,7 +100,7 @@ impl<'a> Ui<'a> {
                     self.button(
                         card,
                         Some(Action::Pref(PrefAction::Behavior(profile))),
-                        settings.behavior == profile,
+                        settings.behavior == profile && !follows,
                     )
                     .width(Fill),
                     Color::TRANSPARENT,
@@ -137,6 +177,7 @@ impl<'a> Ui<'a> {
                 ),
             ]
             .align_y(Alignment::Center),
+            as_desktop,
             behaviors,
             self.caption(self.tr_label(
                 "The view, shortcuts and layout below belong to the chosen profile; each profile keeps its own."

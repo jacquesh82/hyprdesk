@@ -951,6 +951,45 @@ fn a_behavior_profile_changes_view_shortcuts_and_layout_at_once() {
     assert_eq!(bench.app.settings.keymap, Keymap::Hyprfiles);
 }
 
+/// MLG-648 : « Comme le bureau » suit à chaud le profil de fenêtres publié ;
+/// une vue choisie reste, et choisir un profil arrête le suivi.
+#[test]
+fn the_window_follows_the_profile_of_the_desktop() {
+    use crate::{behavior::Profile, keymap::Keymap};
+    fn publish(bench: &mut Bench, profile: &str) {
+        let preferences = serde_json::from_value(serde_json::json!({
+            "schema": 1, "smartui": false, "icon_theme": null, "font": null,
+            "text_scale": 1.0, "language": "fr", "terminal": [],
+            "window_profile": profile,
+        }))
+        .unwrap();
+        let mut desktop = crate::desktop::Desktop::default();
+        desktop.preferences = Some(preferences);
+        let _ = bench.app.update(Message::Desktop(desktop));
+    }
+    let mut bench = Bench::new();
+    bench.app.settings = crate::config::Settings::default();
+    bench.act(Action::Tab(TabAction::Mode(Mode::Icons)));
+    bench.act(Action::Panel(PanelAction::Settings));
+    publish(&mut bench, "windows");
+    assert_eq!(bench.app.settings.behavior, Profile::Windows);
+    assert_eq!(bench.app.settings.keymap, Keymap::Explorer);
+    assert_eq!(bench.browser().tab().mode, Mode::List);
+    assert!(matches!(bench.browser().dialog, Some(Dialog::Settings)));
+
+    bench.act(Action::Tab(TabAction::Mode(Mode::Columns)));
+    publish(&mut bench, "macos");
+    assert_eq!(bench.app.settings.keymap, Keymap::Finder);
+    assert_eq!(bench.browser().tab().mode, Mode::Columns);
+
+    // Le profil déjà en vigueur, choisi : il ne bouge plus.
+    bench.act(Action::Pref(PrefAction::Behavior(Profile::Macos)));
+    publish(&mut bench, "windows");
+    assert_eq!(bench.app.settings.behavior, Profile::Macos);
+    bench.act(Action::Pref(PrefAction::BehaviorDesktop));
+    assert_eq!(bench.app.settings.behavior, Profile::Windows);
+}
+
 /// Avec le jeu du Finder, Entrée renomme ; dans un dialogue Ouvrir, elle
 /// valide quand même (MLG-647).
 #[test]

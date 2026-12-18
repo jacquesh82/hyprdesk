@@ -489,6 +489,7 @@ fn icone_du_design_avant_le_theme() {
         index_socket: None,
         icons_stamp: 0,
         smartui_pack: true,
+        window_profile: None,
     };
     let trouve = crate::icons::find("text-x-generic", Some(&p), &apps, 48);
     assert_eq!(trouve, Some(pack.join("text-x-generic.svg")));

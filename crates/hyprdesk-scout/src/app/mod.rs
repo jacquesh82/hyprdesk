@@ -298,7 +298,7 @@ impl App {
         request: Request,
         server: Option<Arc<ipc::Server>>,
     ) -> (Self, Task<Message>) {
-        let (settings, startup_error) = Settings::load(&roots).map_or_else(
+        let (mut settings, startup_error) = Settings::load(&roots).map_or_else(
             |error| (Settings::default(), Some(error)),
             |settings| (settings, None),
         );
@@ -306,6 +306,7 @@ impl App {
             .then(|| hyprdesk_theme_client::ThemeClient::new().palette().ok())
             .flatten();
         let desktop = crate::desktop::Desktop::initial();
+        settings.follow_desktop(desktop.preferences.as_ref());
         let design =
             crate::theme::Design::new(&settings, palette.as_ref(), desktop.preferences.as_ref());
         let theme = crate::theme::theme(design);
@@ -1569,6 +1570,7 @@ impl App {
                 }
             }
             Message::Desktop(desktop) => {
+                let mut view = Task::none();
                 if self.desktop.preferences != desktop.preferences {
                     self.lang = Lang::new(
                         self.settings
@@ -1579,6 +1581,7 @@ impl App {
                     .share();
                     self.desktop = desktop;
                     self.refresh_theme();
+                    view = self.follow_desktop();
                 } else {
                     self.desktop = desktop;
                 }
@@ -1592,7 +1595,7 @@ impl App {
                     .flat_map(|tab| tab.slots.iter())
                     .flat_map(|slot| slot.entries.iter().cloned())
                     .collect();
-                return self.want_entry_icons(&entries);
+                return Task::batch([view, self.want_entry_icons(&entries)]);
             }
             Message::ArchiveListed(id, generation, result) => {
                 return self.archive_listed(id, generation, result);

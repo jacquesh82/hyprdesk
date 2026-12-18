@@ -892,6 +892,8 @@ pub enum PrefAction {
     Appearance(crate::config::Appearance),
     /// Profil de comportement (MLG-647).
     Behavior(crate::behavior::Profile),
+    /// Profil « Comme le bureau » (MLG-648).
+    BehaviorDesktop,
     /// Rend les préréglages du profil en vigueur.
     BehaviorReset,
     DefaultMode(Mode),

@@ -286,6 +286,10 @@ drive the whole desktop.
   “Restore this profile” brings its presets back. Existing settings stay as
   they are. In Open and Save dialogs, Enter now always confirms, even with
   the Finder shortcuts (MLG-647).
+- **HyprFiles follows the desktop** — the “Same as the desktop” behavior takes
+  the window profile chosen in hyprdesk (Settings → Windows → Style) and
+  changes with it, in windows already open. New installs start with it;
+  existing ones keep their profile until you choose it (MLG-648).
 - **HyprTerm: profiles, preferences and a command palette** — `Ctrl + ,`
   opens a Preferences window for behavior, profiles (font, colors, cursor,
   program, starting folder), shortcuts, plugins and passwords; changes apply
