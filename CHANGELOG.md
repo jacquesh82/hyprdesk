@@ -8,6 +8,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **Panorama: System module scrolls smoothly** — in the side-by-side zone and
+  in the modules band, the curves of the System module now scroll
+  continuously, as on a System page, instead of jumping once per second. Its
+  readings are also taken when no page shows System.
+
 ## [0.5.2] - 2026-12-18
 
 Every application now has a package of its own: the `hyprdesk` package holds

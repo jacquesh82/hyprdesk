@@ -1218,10 +1218,70 @@ impl App {
             crate::panorama::design::metric_of(w).is_some_and(|(_, s)| s == "graphs")
                 || (w == "system" && self.cfg.general.panorama.design.system_style == "graphs")
         };
+        // Module Système : des courbes, sauf en jauges (il n'a pas de cartes).
+        let module = self.cfg.general.panorama.design.system_style != "gauges";
         self.panorama_surfs().iter().any(|s| {
             !self.panorama.hidden.contains(&s.key)
-                && self.panorama_geo(s).panes.iter().any(|p| graphs(&p.widget))
+                && self.panorama_geo(s).panes.iter().any(|p| {
+                    graphs(&p.widget) || (module && self.panorama_pane_module(p, "system"))
+                })
         })
+    }
+
+    /// Un widget Système ou une tuile de mesure est affiché : les mesures
+    /// sont relevées à chaque battement.
+    fn panorama_sys_wanted(&self) -> bool {
+        use crate::panorama::config::Layout;
+        let c = &self.cfg.general.panorama;
+        let measures = |w: &str| w == "system" || crate::panorama::design::metric_of(w).is_some();
+        // Composition du profil, et bande des modules du profil Raccourcis.
+        let dashboard = c.layout == Layout::Dashboard
+            && (c
+                .design
+                .active_tiles(1600.0, 450.0)
+                .iter()
+                .any(|t| measures(&t.widget))
+                || (c.design.shortcut_profile == "system"
+                    && c.design.modules().iter().any(|m| measures(m))));
+        let page = self
+            .panorama
+            .surfaces
+            .values()
+            .map(String::as_str)
+            .chain(self.panorama.preview.map(|_| PREVIEW))
+            .filter_map(|m| self.panorama_page_at(m))
+            .any(|p| p.tiles.iter().any(|t| measures(&t.widget)));
+        let split =
+            c.layout != Layout::Single && c.panes_of(c.layout).iter().any(|p| p == "system");
+        // Module de la zone d'accueil du côte à côte.
+        let module = || {
+            self.panorama_surfs().iter().any(|s| {
+                self.panorama_geo(s)
+                    .panes
+                    .iter()
+                    .any(|p| self.panorama_pane_module(p, "system"))
+            })
+        };
+        dashboard || page || split || module()
+    }
+
+    /// Module affiché dans cette zone : bande des modules, ou zone d'accueil
+    /// du côte à côte (sans fenêtre invitée, qui la couvre, ni choix ouvert).
+    fn panorama_pane_module(&self, p: &panes::Pane, id: &str) -> bool {
+        match p.widget.as_str() {
+            "modules" => self
+                .cfg
+                .general
+                .panorama
+                .design
+                .modules()
+                .iter()
+                .any(|m| m == id),
+            "aside" => self.panorama.split.as_ref().is_some_and(|sp| {
+                sp.guest.is_none() && !sp.picking && sp.modules.iter().any(|m| m == id)
+            }),
+            _ => false,
+        }
     }
 
     /// Sources du lecteur visibles (profil Musique : services de musique ;
@@ -2217,51 +2277,7 @@ impl App {
                     strays,
                     Task::perform(crate::widgets::media::status(), |s| wrap(PMsg::Media(s))),
                 ]);
-                let wants_sys = (self.cfg.general.panorama.layout
-                    == crate::panorama::config::Layout::Dashboard
-                    && self
-                        .cfg
-                        .general
-                        .panorama
-                        .design
-                        .active_tiles(1600.0, 450.0)
-                        .iter()
-                        .map(|t| t.widget.clone())
-                        // Bande des modules du profil Raccourcis.
-                        .chain(
-                            if self.cfg.general.panorama.design.shortcut_profile == "system" {
-                                self.cfg.general.panorama.design.modules()
-                            } else {
-                                Default::default()
-                            },
-                        )
-                        .any(|w| {
-                            w == "system" || crate::panorama::design::metric_of(&w).is_some()
-                        }))
-                    || self
-                        .panorama
-                        .surfaces
-                        .values()
-                        .map(String::as_str)
-                        .chain(self.panorama.preview.map(|_| PREVIEW))
-                        .any(|m| {
-                            self.panorama_page_at(m).is_some_and(|p| {
-                                p.tiles.iter().any(|t| {
-                                    t.widget == "system"
-                                        || crate::panorama::design::metric_of(&t.widget).is_some()
-                                })
-                            })
-                        })
-                    || (self.cfg.general.panorama.layout
-                        != crate::panorama::config::Layout::Single
-                        && self
-                            .cfg
-                            .general
-                            .panorama
-                            .panes_of(self.cfg.general.panorama.layout)
-                            .iter()
-                            .any(|p| p == "system"));
-                if !wants_sys {
+                if !self.panorama_sys_wanted() {
                     return media;
                 }
                 // Mesures du widget Système, et de chaque tuile de mesure
