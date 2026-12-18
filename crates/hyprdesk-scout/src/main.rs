@@ -52,6 +52,14 @@ fn main() -> std::process::ExitCode {
     if arguments.first().is_some_and(|arg| arg == admin::COMMAND) {
         return admin::main(arguments.split_off(1));
     }
+    // Processus sans fenêtre qui tient les fichiers copiés (presse-papiers).
+    #[cfg(target_os = "linux")]
+    if arguments
+        .first()
+        .is_some_and(|arg| arg == hyprdesk_dnd::clipboard::COMMAND)
+    {
+        return hyprdesk_dnd::clipboard::serve();
+    }
     let roots = config::Roots::new();
     // Le lecteur des sons et des vidéos de l'aperçu (MLG-463), lancé par
     // HyprFiles lui-même : un processus à part, comme pour le Coup d'œil.

@@ -8,6 +8,9 @@ ajoutés à layershellev (voir vendor/layershellev/HYPRDESK.md).
 - mouvement : `CursorMoved` ; sortie : `FilesHoveredLeft` ;
 - dépôt : position, puis un `window::Event::FileDropped(chemin)` par fichier, puis `FilesHoveredLeft` (même sans fichier : aucune cible ne reste allumée).
 
+`reexport::set_dnd_portal` (layershellev) : crochet du portail de transfert,
+pour les fichiers lâchés par une application Flatpak (MLG-643).
+
 Fichiers touchés : `src/event.rs`, `src/conversion.rs`, `src/multi_window.rs`.
 
 Ajout : lecture du presse-papiers par `wl-paste` (`src/clipboard.rs`). Le

@@ -1,6 +1,6 @@
 --- a/src/dnd.rs
 +++ b/src/dnd.rs
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,280 @@
 +//! Ajout hyprdesk : réception de fichiers glissés (`text/uri-list`).
 +//!
 +//! Le périphérique de données du presse-papiers est le premier que
@@ -13,15 +13,20 @@
 +//! acceptée (copie, déplacement ou « demander », copie de préférence) ; le
 +//! premier type offert de la liste est lu au dépôt, dans un fil à part,
 +//! puis l'offre est terminée. L'application reçoit le type et les octets
-+//! tels que la source les a écrits.
++//! tels que la source les a écrits ; un second crochet ([`set_more_hook`])
++//! peut demander un autre type quand le premier ne suffit pas (chemins d'un
++//! bac à sable : la clé du portail). La source n'est pas sûre : taille et
++//! durée de la lecture sont bornées.
 +
-+use std::io::Read;
-+use std::os::fd::{FromRawFd, OwnedFd};
++use std::io::{Error, ErrorKind, Read};
++use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 +use std::sync::{Mutex, OnceLock};
++use std::time::{Duration, Instant};
 +
 +use sctk::data_device_manager::data_device::DataDeviceData;
 +use sctk::reexports::client::protocol::wl_data_device::WlDataDevice;
 +use sctk::reexports::client::protocol::wl_data_device_manager::DndAction;
++use sctk::reexports::client::protocol::wl_data_offer::WlDataOffer;
 +use sctk::reexports::client::protocol::wl_surface::WlSurface;
 +use sctk::reexports::client::{Connection, Proxy};
 +
@@ -29,15 +34,25 @@
 +pub const URI_LIST: &str = "text/uri-list";
 +
 +/// Types acceptés, du préféré au moins bon : listes de fichiers (freedesktop,
-+/// KDE), lien de Firefox (UTF-16), texte (chemins ou URI, une par ligne).
-+pub const ACCEPTED: [&str; 6] = [
++/// KDE), lien de Firefox (UTF-16), fichiers du portail (applications Flatpak),
++/// texte.
++pub const ACCEPTED: [&str; 10] = [
 +    URI_LIST,
 +    "application/x-kde4-urilist",
 +    "text/x-moz-url",
++    "application/vnd.portal.filetransfer",
++    "application/vnd.portal.files",
 +    "text/plain;charset=utf-8",
 +    "UTF8_STRING",
 +    "text/plain",
++    "TEXT",
++    "STRING",
 +];
++
++/// Le plus qu'un dépôt puisse porter.
++pub const MAX_DROP: usize = 16 << 20;
++/// Attente de la source, pour chaque type demandé.
++pub const DROP_WAIT: Duration = Duration::from_secs(5);
 +
 +/// Ce que l'application apprend d'un glisser au-dessus de ses surfaces.
 +/// `surface` : le pointeur `wl_surface*` de la surface survolée.
@@ -65,7 +80,11 @@
 +
 +type Hook = Box<dyn Fn(DndEvent) + Send + Sync>;
 +
++/// Type lu, ses octets, types offerts → type à lire à la place, s'il en faut un.
++type More = Box<dyn Fn(&str, &[u8], &[String]) -> Option<String> + Send + Sync>;
++
 +static HOOK: OnceLock<Hook> = OnceLock::new();
++static MORE: OnceLock<More> = OnceLock::new();
 +/// Surface survolée par un glisser accepté, et le type qui sera lu.
 +static CURRENT: Mutex<Option<(usize, String)>> = Mutex::new(None);
 +
@@ -73,6 +92,14 @@
 +/// processus (`false` s'il l'était déjà).
 +pub fn set_dnd_hook(hook: impl Fn(DndEvent) + Send + Sync + 'static) -> bool {
 +    HOOK.set(Box::new(hook)).is_ok()
++}
++
++/// Pose le crochet qui, au dépôt, demande un autre type que le premier lu ; son
++/// résultat remplace le premier s'il est lisible.
++pub fn set_more_hook(
++    hook: impl Fn(&str, &[u8], &[String]) -> Option<String> + Send + Sync + 'static,
++) -> bool {
++    MORE.set(Box::new(hook)).is_ok()
 +}
 +
 +fn emit(event: DndEvent) {
@@ -143,32 +170,128 @@
 +    if offer.selected_action.contains(DndAction::Ask) {
 +        offer.set_actions(DndAction::Copy, DndAction::Copy);
 +    }
-+    let mut fds = [0; 2];
-+    // Sûreté : `fds` a la taille que `pipe2` attend.
-+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-+        return;
-+    }
-+    // Sûreté : descripteurs neufs, chacun possédé une seule fois.
-+    let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-+    sctk::data_device_manager::data_offer::receive_to_fd(offer.inner(), mime.clone(), write);
-+    let _ = conn.flush();
++    let offered = offer.with_mime_types(|types| types.to_vec());
 +    let (x, y) = (offer.x, offer.y);
 +    let conn = conn.clone();
-+    // La source peut être ce processus même, servie par un autre fil : la
++    // Demandé ici, avant tout autre événement ; lu dans un fil à part : la
++    // source peut être ce processus même, servie par un autre fil, et la
 +    // lecture ne doit pas bloquer celui du presse-papiers.
++    let first = request(&conn, offer.inner(), &mime);
 +    let _ = std::thread::Builder::new().name("dnd-receive".into()).spawn(move || {
-+        let mut data = Vec::new();
-+        let _ = std::fs::File::from(read).take(64 << 20).read_to_end(&mut data);
++        let mut mime = mime;
++        let mut data = first.and_then(|fd| read_bounded(fd, MAX_DROP, DROP_WAIT));
++        let more = MORE.get().and_then(|more| {
++            more(&mime, data.as_deref().unwrap_or_default(), &offered)
++                .filter(|next| *next != mime && offered.contains(next))
++        });
++        if let Some(next) = more
++            && let Ok(bytes) = request(&conn, offer.inner(), &next)
++                .and_then(|fd| read_bounded(fd, MAX_DROP, DROP_WAIT))
++            && !bytes.is_empty()
++        {
++            mime = next;
++            data = Ok(bytes);
++        }
 +        // Accepté à l'entrée, lâché avec une action choisie : `finish` est
 +        // permis (sinon le compositeur n'aurait pas envoyé `drop`).
 +        offer.finish();
 +        let _ = conn.flush();
++        let data = data.unwrap_or_default();
 +        emit(DndEvent::Drop { surface, x, y, mime, data, action });
 +    });
 +}
++
++/// Demande `mime` à la source ; le côté à lire du tube.
++fn request(conn: &Connection, offer: &WlDataOffer, mime: &str) -> std::io::Result<OwnedFd> {
++    let mut fds = [0; 2];
++    // Sûreté : `fds` a la taille que `pipe2` attend.
++    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
++        return Err(Error::last_os_error());
++    }
++    // Sûreté : descripteurs neufs, chacun possédé une seule fois.
++    let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
++    sctk::data_device_manager::data_offer::receive_to_fd(offer, mime.to_owned(), write);
++    let _ = conn.flush();
++    Ok(read)
++}
++
++/// Lit un tube jusqu'à sa fermeture : `max` octets et `wait` au plus, une
++/// erreur au-delà (une liste coupée en route ne vaut rien).
++pub fn read_bounded(fd: OwnedFd, max: usize, wait: Duration) -> std::io::Result<Vec<u8>> {
++    let deadline = Instant::now() + wait;
++    let mut file = std::fs::File::from(fd);
++    let mut data = Vec::new();
++    let mut buffer = [0; 16 << 10];
++    loop {
++        let left = deadline.saturating_duration_since(Instant::now());
++        if left.is_zero() {
++            return Err(ErrorKind::TimedOut.into());
++        }
++        let mut poll = libc::pollfd { fd: file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
++        // Sûreté : un seul `pollfd`, vivant pendant l'appel.
++        match unsafe { libc::poll(&mut poll, 1, left.as_millis().clamp(1, 60_000) as i32) } {
++            0 => continue,
++            n if n < 0 => {
++                let err = Error::last_os_error();
++                if err.kind() == ErrorKind::Interrupted {
++                    continue;
++                }
++                return Err(err);
++            },
++            _ => (),
++        }
++        match file.read(&mut buffer) {
++            Ok(0) => return Ok(data),
++            Ok(n) if data.len() + n > max => return Err(ErrorKind::InvalidData.into()),
++            Ok(n) => data.extend_from_slice(&buffer[..n]),
++            Err(err) if err.kind() == ErrorKind::Interrupted => (),
++            Err(err) => return Err(err),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::io::Write;
++
++    fn pipe() -> (OwnedFd, std::fs::File) {
++        let mut fds = [0; 2];
++        // Sûreté : comme dans `request`.
++        unsafe {
++            assert_eq!(libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC), 0);
++            (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]).into())
++        }
++    }
++
++    #[test]
++    fn lecture_bornee() {
++        let wait = Duration::from_millis(80);
++        let (read, mut write) = pipe();
++        write.write_all(b"abc").unwrap();
++        drop(write);
++        assert_eq!(read_bounded(read, 3, wait).unwrap(), b"abc");
++        // Trop gros.
++        let (read, mut write) = pipe();
++        write.write_all(b"abcd").unwrap();
++        drop(write);
++        assert_eq!(read_bounded(read, 3, wait).unwrap_err().kind(), ErrorKind::InvalidData);
++        // Une source qui ne ferme jamais.
++        let (read, _write) = pipe();
++        assert_eq!(read_bounded(read, 3, wait).unwrap_err().kind(), ErrorKind::TimedOut);
++    }
++}
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -12,6 +12,8 @@
+@@ -6,20 +6,35 @@
+ #![deny(clippy::all, clippy::if_not_else, clippy::enum_glob_use)]
+ use std::ffi::c_void;
+ use std::io::Result;
++use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::mpsc::{self, Receiver};
++use std::time::{Duration, Instant};
+ 
+ use sctk::reexports::calloop::channel::{self, Sender};
  use sctk::reexports::client::Connection;
  use sctk::reexports::client::backend::Backend;
  
@@ -177,9 +300,417 @@
  mod mime;
  mod state;
  mod worker;
+ 
++/// hyprdesk: longest wait for the application that owns the selection. The
++/// caller is the interface thread: a frozen or hostile source must not freeze
++/// the window that pastes.
++pub const LOAD_TIMEOUT: Duration = Duration::from_secs(2);
++
++/// hyprdesk: largest text read from a selection.
++pub const MAX_TEXT: usize = 64 << 20;
++
+ /// Access to a Wayland clipboard.
+ pub struct Clipboard {
+     request_sender: Sender<worker::Command>,
+-    request_receiver: Receiver<Result<String>>,
++    request_receiver: Receiver<(u64, Result<String>)>,
++    /// hyprdesk: number of the last request; a reply that comes after its
++    /// deadline must not answer the next one.
++    request: AtomicU64,
+     clipboard_thread: Option<std::thread::JoinHandle<()>>,
+ }
+ 
+@@ -43,21 +58,35 @@
+         let name = String::from("smithay-clipboard");
+         let clipboard_thread = worker::spawn(name, connection, rx_chan, clipboard_reply_sender);
+ 
+-        Self { request_receiver, request_sender, clipboard_thread }
++        Self { request_receiver, request_sender, request: AtomicU64::new(0), clipboard_thread }
+     }
+ 
+     /// Load clipboard data.
+     ///
+     /// Loads content from a clipboard on a last observed seat.
+     pub fn load(&self) -> Result<String> {
+-        let _ = self.request_sender.send(worker::Command::Load);
++        self.request(worker::Command::Load)
++    }
+ 
+-        if let Ok(reply) = self.request_receiver.recv() {
+-            reply
+-        } else {
+-            // The clipboard thread is dead, however we shouldn't crash downstream, so
+-            // propogating an error.
+-            Err(std::io::Error::other("clipboard is dead."))
++    /// Sends a load request and waits for its reply, [`LOAD_TIMEOUT`] at most.
++    fn request(&self, command: impl FnOnce(u64) -> worker::Command) -> Result<String> {
++        let id = self.request.fetch_add(1, Ordering::Relaxed) + 1;
++        let _ = self.request_sender.send(command(id));
++        let deadline = Instant::now() + LOAD_TIMEOUT;
++        loop {
++            match self.request_receiver.recv_timeout(deadline - Instant::now().min(deadline)) {
++                Ok((reply_to, reply)) if reply_to == id => return reply,
++                // Late reply to an abandoned request.
++                Ok(_) => (),
++                Err(mpsc::RecvTimeoutError::Timeout) => {
++                    return Err(std::io::ErrorKind::TimedOut.into());
++                },
++                // The clipboard thread is dead, however we shouldn't crash downstream, so
++                // propogating an error.
++                Err(mpsc::RecvTimeoutError::Disconnected) => {
++                    return Err(std::io::Error::other("clipboard is dead."));
++                },
++            }
+         }
+     }
+ 
+@@ -73,15 +102,7 @@
+     ///
+     /// Loads content from a  primary clipboard on a last observed seat.
+     pub fn load_primary(&self) -> Result<String> {
+-        let _ = self.request_sender.send(worker::Command::LoadPrimary);
+-
+-        if let Ok(reply) = self.request_receiver.recv() {
+-            reply
+-        } else {
+-            // The clipboard thread is dead, however we shouldn't crash downstream, so
+-            // propogating an error.
+-            Err(std::io::Error::other("clipboard is dead."))
+-        }
++        self.request(worker::Command::LoadPrimary)
+     }
+ 
+     /// Store to a primary clipboard.
+--- a/src/mime.rs
++++ b/src/mime.rs
+@@ -1,9 +1,10 @@
+-/// List of allowed mimes.
+-pub static ALLOWED_MIME_TYPES: [&str; 3] =
+-    ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
++/// Types offered for text (hyprdesk: `TEXT` and `STRING` added, for X11 clients
++/// behind XWayland that know no other; wl-clipboard offers the same five).
++pub static ALLOWED_MIME_TYPES: [&str; 5] =
++    ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
+ 
+-/// Mime type supported by clipboard.
+-#[derive(Clone, Copy, Eq, PartialEq, Debug)]
++/// Mime type supported by clipboard, from the best to the last resort.
++#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Debug)]
+ pub enum MimeType {
+     /// text/plain;charset=utf-8 mime type.
+     ///
+@@ -18,34 +19,98 @@
+     ///
+     /// Fallback without charset parameter.
+     TextPlain = 2,
++    /// `TEXT` and `STRING` targets of old X11 clients: UTF-8 or Latin-1.
++    X11Text = 3,
++    /// Copied files without any text type (Qt): their paths, one per line.
++    UriList = 4,
+ }
+ 
+ impl MimeType {
+-    /// Find first allowed mime type among the `offered_mime_types`.
+-    ///
+-    /// `find_allowed()` searches for mime type clipboard supports, if we have a
+-    /// match, returns `Some(MimeType)`, otherwise `None`.
+-    pub fn find_allowed(offered_mime_types: &[String]) -> Option<Self> {
+-        let mut fallback = None;
+-        for offered_mime_type in offered_mime_types.iter() {
+-            if offered_mime_type == ALLOWED_MIME_TYPES[Self::TextPlainUtf8 as usize] {
+-                return Some(Self::TextPlainUtf8);
+-            } else if offered_mime_type == ALLOWED_MIME_TYPES[Self::Utf8String as usize] {
+-                return Some(Self::Utf8String);
+-            } else if offered_mime_type == ALLOWED_MIME_TYPES[Self::TextPlain as usize] {
+-                // Only use this mime type as a fallback.
+-                fallback = Some(Self::TextPlain);
+-            }
++    /// The kind of an offered type, `None` if it is not text we can read.
++    fn of(offered: &str) -> Option<Self> {
++        match offered {
++            "UTF8_STRING" => return Some(Self::Utf8String),
++            "TEXT" | "STRING" => return Some(Self::X11Text),
++            "text/uri-list" => return Some(Self::UriList),
++            _ => (),
++        }
++        // `charset=UTF-8`, `; charset="utf-8"`: same type, written otherwise.
++        let mut parts = offered.split(';').map(str::trim);
++        if !parts.next()?.eq_ignore_ascii_case("text/plain") {
++            return None;
++        }
++        let charset = parts.find_map(|part| {
++            let (name, value) = part.split_once('=')?;
++            name.trim().eq_ignore_ascii_case("charset").then(|| value.trim().trim_matches('"'))
++        });
++        match charset {
++            None => Some(Self::TextPlain),
++            Some(value) if value.eq_ignore_ascii_case("utf-8") => Some(Self::TextPlainUtf8),
++            Some(value) if value.eq_ignore_ascii_case("us-ascii") => Some(Self::TextPlain),
++            Some(_) => None,
+         }
++    }
++
++    /// Find the best allowed mime type among the `offered_mime_types`.
++    ///
++    /// Returns its kind and its name as the source wrote it: this very name
++    /// must be requested.
++    pub fn find_allowed(offered_mime_types: &[String]) -> Option<(Self, String)> {
++        offered_mime_types
++            .iter()
++            .filter_map(|offered| Some((Self::of(offered)?, offered)))
++            .min_by_key(|(kind, _)| *kind)
++            .map(|(kind, offered)| (kind, offered.clone()))
++    }
+ 
+-        fallback
++    /// Text of the received bytes.
++    pub fn decode(self, bytes: Vec<u8>) -> String {
++        let text = match String::from_utf8(bytes) {
++            Ok(text) => text,
++            // ICCCM: `STRING` is Latin-1.
++            Err(err) if self == Self::X11Text => {
++                err.into_bytes().into_iter().map(char::from).collect()
++            },
++            Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
++        };
++        match self {
++            Self::TextPlainUtf8 | Self::TextPlain => normalize_to_lf(text),
++            Self::Utf8String | Self::X11Text => text,
++            Self::UriList => uris_to_text(&text),
++        }
+     }
+ }
+ 
+-impl std::fmt::Display for MimeType {
+-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        write!(f, "{}", ALLOWED_MIME_TYPES[*self as usize])
++/// Local paths of a `text/uri-list`, one per line; other URIs are kept.
++fn uris_to_text(list: &str) -> String {
++    list.lines()
++        .map(str::trim)
++        .filter(|line| !line.is_empty() && !line.starts_with('#'))
++        .map(|uri| local_path(uri).unwrap_or_else(|| uri.to_owned()))
++        .collect::<Vec<_>>()
++        .join("\n")
++}
++
++fn local_path(uri: &str) -> Option<String> {
++    let rest = uri.strip_prefix("file://")?;
++    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
++    if !rest.starts_with('/') {
++        return None;
+     }
++    let mut bytes = Vec::with_capacity(rest.len());
++    let mut left = rest.as_bytes();
++    while let Some((&byte, tail)) = left.split_first() {
++        left = tail;
++        if byte == b'%' {
++            let hex = std::str::from_utf8(tail.get(..2)?).ok()?;
++            bytes.push(u8::from_str_radix(hex, 16).ok()?);
++            left = &tail[2..];
++        } else {
++            bytes.push(byte);
++        }
++    }
++    // A control character in a name would be a key press in a terminal.
++    String::from_utf8(bytes).ok().filter(|path| !path.chars().any(char::is_control))
+ }
+ 
+ /// Normalize CR and CRLF into LF.
+@@ -56,3 +121,38 @@
+ pub fn normalize_to_lf(text: String) -> String {
+     text.replace("\r\n", "\n").replace('\r', "\n")
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn find(offered: &[&str]) -> Option<(MimeType, String)> {
++        MimeType::find_allowed(&offered.iter().map(|t| t.to_string()).collect::<Vec<_>>())
++    }
++
++    #[test]
++    fn best_text_type() {
++        assert_eq!(
++            find(&["STRING", "text/plain", "text/html", "text/plain;charset=UTF-8"]),
++            Some((MimeType::TextPlainUtf8, "text/plain;charset=UTF-8".into()))
++        );
++        assert_eq!(find(&["TEXT", "UTF8_STRING"]).unwrap().0, MimeType::Utf8String);
++        assert_eq!(find(&["STRING"]), Some((MimeType::X11Text, "STRING".into())));
++        assert_eq!(find(&["text/uri-list", "TEXT"]).unwrap().0, MimeType::X11Text);
++        assert_eq!(find(&["text/uri-list"]).unwrap().0, MimeType::UriList);
++        assert_eq!(find(&["text/plain;charset=utf-16", "image/png", "text/html"]), None);
++    }
++
++    #[test]
++    fn decoding() {
++        assert_eq!(MimeType::X11Text.decode(b"\xe9t\xe9".to_vec()), "été");
++        assert_eq!(MimeType::X11Text.decode("été".into()), "été");
++        assert_eq!(
++            MimeType::UriList.decode(
++                b"#x\r\nfile:///a%20b/%C3%A9\r\nhttps://x.org/%20\r\nfile:///c%0Ad\r\n".to_vec()
++            ),
++            "/a b/é\nhttps://x.org/%20\nfile:///c%0Ad"
++        );
++        assert_eq!(MimeType::TextPlain.decode(b"a\r\nb\rc".to_vec()), "a\nb\nc");
++    }
++}
 --- a/src/state.rs
 +++ b/src/state.rs
-@@ -389,22 +389,30 @@
+@@ -1,7 +1,5 @@
+-use std::borrow::Cow;
+ use std::collections::HashMap;
+ use std::io::{Error, ErrorKind, Read, Result, Write};
+-use std::mem;
+ use std::os::unix::io::{AsRawFd, RawFd};
+ use std::rc::Rc;
+ use std::sync::mpsc::Sender;
+@@ -21,6 +19,7 @@
+     delegate_seat, registry_handlers,
+ };
+ 
++use sctk::reexports::calloop::timer::{TimeoutAction, Timer};
+ use sctk::reexports::calloop::{LoopHandle, PostAction};
+ use sctk::reexports::client::globals::GlobalList;
+ use sctk::reexports::client::protocol::wl_data_device::WlDataDevice;
+@@ -37,12 +36,13 @@
+ };
+ use wayland_backend::client::ObjectId;
+ 
+-use crate::mime::{ALLOWED_MIME_TYPES, MimeType, normalize_to_lf};
++use crate::mime::{ALLOWED_MIME_TYPES, MimeType};
++use crate::{LOAD_TIMEOUT, MAX_TEXT};
+ 
+ pub struct State {
+     pub primary_selection_manager_state: Option<PrimarySelectionManagerState>,
+     pub data_device_manager_state: Option<DataDeviceManagerState>,
+-    pub reply_tx: Sender<Result<String>>,
++    pub reply_tx: Sender<(u64, Result<String>)>,
+     pub exit: bool,
+ 
+     registry_state: RegistryState,
+@@ -68,7 +68,7 @@
+         globals: &GlobalList,
+         queue_handle: &QueueHandle<Self>,
+         loop_handle: LoopHandle<'static, Self>,
+-        reply_tx: Sender<Result<String>>,
++        reply_tx: Sender<(u64, Result<String>)>,
+     ) -> Option<Self> {
+         // NOTE: while it's mutable, it's not part of the hash compute.
+         #[allow(clippy::mutable_key_type)]
+@@ -142,7 +142,7 @@
+     }
+ 
+     /// Load selection for the given target.
+-    pub fn load_selection(&mut self, ty: SelectionTarget) -> Result<()> {
++    pub fn load_selection(&mut self, ty: SelectionTarget, id: u64) -> Result<()> {
+         let latest = self
+             .latest_seat
+             .as_ref()
+@@ -161,13 +161,13 @@
+                     .and_then(|data| data.data().selection_offer())
+                     .ok_or_else(|| Error::other("selection is empty"))?;
+ 
+-                let mime_type =
++                let (mime_type, name) =
+                     selection.with_mime_types(MimeType::find_allowed).ok_or_else(|| {
+                         Error::new(ErrorKind::NotFound, "supported mime-type is not found")
+                     })?;
+ 
+                 (
+-                    selection.receive(mime_type.to_string()).map_err(|err| match err {
++                    selection.receive(name).map_err(|err| match err {
+                         DataOfferError::InvalidReceive => Error::other("offer is not ready yet"),
+                         DataOfferError::Io(err) => err,
+                     })?,
+@@ -181,12 +181,12 @@
+                     .and_then(|data| data.data().selection_offer())
+                     .ok_or_else(|| Error::other("selection is empty"))?;
+ 
+-                let mime_type =
++                let (mime_type, name) =
+                     selection.with_mime_types(MimeType::find_allowed).ok_or_else(|| {
+                         Error::new(ErrorKind::NotFound, "supported mime-type is not found")
+                     })?;
+ 
+-                (selection.receive(mime_type.to_string())?, mime_type)
++                (selection.receive(name)?, mime_type)
+             },
+         };
+ 
+@@ -195,49 +195,47 @@
+ 
+         let mut reader_buffer = [0; 4096];
+         let mut content = Vec::new();
+-        let _ = self.loop_handle.insert_source(read_pipe, move |_, file, state| {
++        let source = self.loop_handle.insert_source(read_pipe, move |_, file, state| {
+             let file = unsafe { file.get_mut() };
+             loop {
+                 match file.read(&mut reader_buffer) {
+                     Ok(0) => {
+-                        let utf8 = String::from_utf8_lossy(&content);
+-                        let content = match utf8 {
+-                            Cow::Borrowed(_) => {
+-                                // Don't clone the read data.
+-                                let mut to_send = Vec::new();
+-                                mem::swap(&mut content, &mut to_send);
+-                                String::from_utf8(to_send).unwrap()
+-                            },
+-                            Cow::Owned(content) => content,
+-                        };
+-
+-                        // Post-process the content according to mime type.
+-                        let content = match mime_type {
+-                            MimeType::TextPlainUtf8 | MimeType::TextPlain => {
+-                                normalize_to_lf(content)
+-                            },
+-                            MimeType::Utf8String => content,
+-                        };
+-
+-                        let _ = state.reply_tx.send(Ok(content));
++                        let content = mime_type.decode(std::mem::take(&mut content));
++                        let _ = state.reply_tx.send((id, Ok(content)));
++                        break PostAction::Remove;
++                    },
++                    // hyprdesk: a selection without end must not fill the memory.
++                    Ok(n) if content.len() + n > MAX_TEXT => {
++                        let err = Error::new(ErrorKind::InvalidData, "selection is too large");
++                        let _ = state.reply_tx.send((id, Err(err)));
+                         break PostAction::Remove;
+                     },
+                     Ok(n) => content.extend_from_slice(&reader_buffer[..n]),
+                     Err(err) if err.kind() == ErrorKind::WouldBlock => break PostAction::Continue,
+                     Err(err) => {
+-                        let _ = state.reply_tx.send(Err(err));
++                        let _ = state.reply_tx.send((id, Err(err)));
+                         break PostAction::Remove;
+                     },
+                 };
+             }
+         });
+ 
++        // hyprdesk: nobody waits any longer for a source that does not answer;
++        // its pipe is closed.
++        if let Ok(source) = source {
++            let timer = Timer::from_duration(LOAD_TIMEOUT);
++            let _ = self.loop_handle.insert_source(timer, move |_, _, state| {
++                state.loop_handle.remove(source);
++                TimeoutAction::Drop
++            });
++        }
++
+         Ok(())
+     }
+ 
+     fn send_request(&mut self, ty: SelectionTarget, write_pipe: WritePipe, mime: String) {
+         // We can only send strings, so don't do anything with the mime-type.
+-        if MimeType::find_allowed(&[mime]).is_none() {
++        if !ALLOWED_MIME_TYPES.contains(&mime.as_str()) {
+             return;
+         }
+ 
+@@ -389,22 +387,30 @@
  }
  
  impl DataDeviceHandler for State {
@@ -217,3 +748,66 @@
  
      // The selection is finished and ready to be used.
      fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
+--- a/src/worker.rs
++++ b/src/worker.rs
+@@ -15,7 +15,7 @@
+     name: String,
+     display: Connection,
+     rx_chan: Channel<Command>,
+-    worker_replier: Sender<Result<String>>,
++    worker_replier: Sender<(u64, Result<String>)>,
+ ) -> Option<std::thread::JoinHandle<()>> {
+     std::thread::Builder::new()
+         .name(name)
+@@ -32,10 +32,10 @@
+     Store(String),
+     /// Store data to a primary selection.
+     StorePrimary(String),
+-    /// Load data from a clipboard.
+-    Load,
++    /// Load data from a clipboard; the number comes back with the reply.
++    Load(u64),
+     /// Load primary selection.
+-    LoadPrimary,
++    LoadPrimary(u64),
+     /// Shutdown the worker.
+     Exit,
+ }
+@@ -44,7 +44,7 @@
+ fn worker_impl(
+     connection: Connection,
+     rx_chan: Channel<Command>,
+-    reply_tx: Sender<Result<String>>,
++    reply_tx: Sender<(u64, Result<String>)>,
+ ) {
+     let (globals, event_queue) = match registry_queue_init(&connection) {
+         Ok(data) => data,
+@@ -70,20 +70,20 @@
+                     Command::Store(contents) => {
+                         state.store_selection(SelectionTarget::Clipboard, contents);
+                     },
+-                    Command::Load if state.data_device_manager_state.is_some() => {
+-                        if let Err(err) = state.load_selection(SelectionTarget::Clipboard) {
+-                            let _ = state.reply_tx.send(Err(err));
++                    Command::Load(id) if state.data_device_manager_state.is_some() => {
++                        if let Err(err) = state.load_selection(SelectionTarget::Clipboard, id) {
++                            let _ = state.reply_tx.send((id, Err(err)));
+                         }
+                     },
+-                    Command::LoadPrimary if state.data_device_manager_state.is_some() => {
+-                        if let Err(err) = state.load_selection(SelectionTarget::Primary) {
+-                            let _ = state.reply_tx.send(Err(err));
++                    Command::LoadPrimary(id) if state.data_device_manager_state.is_some() => {
++                        if let Err(err) = state.load_selection(SelectionTarget::Primary, id) {
++                            let _ = state.reply_tx.send((id, Err(err)));
+                         }
+                     },
+-                    Command::Load | Command::LoadPrimary => {
++                    Command::Load(id) | Command::LoadPrimary(id) => {
+                         let _ = state
+                             .reply_tx
+-                            .send(Err(Error::other("requested selection is not supported")));
++                            .send((id, Err(Error::other("requested selection is not supported"))));
+                     },
+                     Command::Exit => state.exit = true,
+                 }

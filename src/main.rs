@@ -906,6 +906,14 @@ fn index_cli(args: &[String]) -> ExitCode {
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Processus sans fenêtre qui tient les fichiers copiés (presse-papiers,
+    // MLG-643) : rien d'autre, ni configuration ni fil.
+    if args
+        .first()
+        .is_some_and(|a| a == hyprdesk_dnd::clipboard::COMMAND)
+    {
+        return hyprdesk_dnd::clipboard::serve();
+    }
     let mut config_path = config::default_path();
     if let Some(i) = args.iter().position(|a| a == "--config" || a == "-c") {
         let Some(p) = args.get(i + 1).cloned() else {

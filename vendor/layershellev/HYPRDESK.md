@@ -4,7 +4,8 @@ Ajout : glisser-déposer de fichiers vers les surfaces (`src/dnd.rs`).
 
 - `wl_data_device_manager` lié après le siège (facultatif) ;
 - `DispatchMessage::{DndEnter, DndMotion, DndLeave, DndDrop}` (`src/events.rs`) ;
-- dès l'entrée, la liste `text/uri-list` est lue auprès de la source dans un fil à part (3 s au plus par lecture), pour ne pas figer la boucle : attendue 30 ms à l'entrée et portée par `DndEnter { paths }`, sinon redite par un second `DndEnter` au premier mouvement qui la trouve lue ; resservie au dépôt, attendue alors 3 s au plus. Wayland crée une offre par surface survolée : une lecture par surface.
+- dès l'entrée, la liste `text/uri-list` est lue auprès de la source dans un fil à part (3 s au plus par lecture), pour ne pas figer la boucle : attendue 30 ms à l'entrée et portée par `DndEnter { paths }`, sinon redite par un second `DndEnter` au premier mouvement qui la trouve lue ; resservie au dépôt. Wayland crée une offre par surface survolée : une lecture par surface.
+- liste KDE (`application/x-kde4-urilist`) et déplacement acceptés, lecture bornée en taille et en durée, attente du dépôt ramenée à 1 s ; `set_dnd_portal` pose un crochet qui échange la clé du portail d'une application Flatpak contre de vrais chemins, quand ceux de la liste ne s'ouvrent pas ici (MLG-643) ;
 - `leave` reçu après `drop` (wlroots l'envoie) n'émet pas de `DndLeave` : la surface est déjà servie.
 
 À reporter lors d'une mise à jour (ou à proposer en amont : waycrate/exwlshelleventloop).

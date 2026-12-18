@@ -2134,7 +2134,8 @@ impl App {
                     hyprdesk_files::bridge::show_ghost(&[]);
                 }
                 match outcome {
-                    hyprdesk_dnd::Event::Received { .. } => {}
+                    // Un texte n'a pas de place dans un dossier.
+                    hyprdesk_dnd::Event::Received { .. } | hyprdesk_dnd::Event::Text { .. } => {}
                     hyprdesk_dnd::Event::Dropped(id) => {
                         if self
                             .drag_out

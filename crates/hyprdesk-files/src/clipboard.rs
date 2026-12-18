@@ -2,14 +2,15 @@
 //! HyprFiles copie se colle sur le bureau, dans Nautilus ou Dolphin, et
 //! l'inverse.
 //!
-//! - Écriture : `wl-copy --type text/uri-list` (le type que GTK, Qt,
-//!   Thunar et les autres savent coller). wl-copy n'offre qu'un type : le
+//! - Écriture : `hyprdesk_dnd::clipboard` offre tous les types ; ici, le
+//!   repli, `wl-copy --type text/uri-list` (le type que GTK, Qt, Thunar et
+//!   les autres savent coller). wl-copy n'offre qu'un type : le
 //!   « couper » de HyprFiles et du bureau passe par une marque dans
 //!   `$XDG_RUNTIME_DIR`, qui ne vaut que si le presse-papiers porte encore
 //!   les mêmes fichiers.
 //! - Lecture : `x-special/gnome-copied-files` d'abord (Nautilus, Nemo,
-//!   Caja : `copy` ou `cut` puis les URI), sinon `text/uri-list` et la
-//!   marque.
+//!   Caja : `copy` ou `cut` puis les URI), sinon `text/uri-list` avec
+//!   `application/x-kde-cutselection` (Dolphin) ou la marque.
 //!
 //! Les appels lancent wl-copy ou wl-paste et attendent leur fin : à faire
 //! hors du fil de l'interface. Un presse-papiers qui ne répond pas est
@@ -23,6 +24,10 @@ use std::time::{Duration, Instant};
 
 pub const URI_LIST: &str = "text/uri-list";
 pub const GNOME: &str = "x-special/gnome-copied-files";
+/// `1` quand les fichiers de la liste d'URI sont coupés (Dolphin).
+pub const KDE_CUT: &str = "application/x-kde-cutselection";
+/// Le plus qu'une liste de fichiers puisse peser.
+const MAX: u64 = 16 << 20;
 
 /// Attente maximale d'un wl-paste : l'application source peut être figée.
 pub const WAIT: Duration = Duration::from_secs(2);
@@ -77,21 +82,37 @@ pub fn read() -> io::Result<Option<Files>> {
     let types = String::from_utf8_lossy(&types);
     let has = |t: &str| types.lines().any(|line| line.trim() == t);
     if has(GNOME) {
-        let data = run(Command::new("wl-paste").args(["--no-newline", "--type", GNOME]))?
-            .unwrap_or_default();
+        let data = raw(GNOME)?.unwrap_or_default();
         return Ok(parse_gnome(&String::from_utf8_lossy(&data)));
     }
     if has(URI_LIST) {
-        let data = run(Command::new("wl-paste").args(["--no-newline", "--type", URI_LIST]))?
-            .unwrap_or_default();
+        let data = raw(URI_LIST)?.unwrap_or_default();
         let paths = uri::parse_list(&String::from_utf8_lossy(&data));
         if paths.is_empty() {
             return Ok(None);
         }
-        let cut = runtime_dir().is_some_and(|dir| marked_cut(&dir, &paths));
+        let cut = has(KDE_CUT) && raw(KDE_CUT)?.is_some_and(|data| data.first() == Some(&b'1'))
+            || runtime_dir().is_some_and(|dir| marked_cut(&dir, &paths));
         return Ok(Some(Files { paths, cut }));
     }
     Ok(None)
+}
+
+/// Octets du presse-papiers pour un type ; `None` s'il ne l'offre pas.
+pub fn raw(mime: &str) -> io::Result<Option<Vec<u8>>> {
+    run(Command::new("wl-paste").args(["--no-newline", "--type", mime]))
+}
+
+/// Le presse-papiers offre-t-il ce type ?
+pub fn offers(mime: &str) -> bool {
+    run(Command::new("wl-paste").arg("--list-types"))
+        .ok()
+        .flatten()
+        .is_some_and(|types| {
+            String::from_utf8_lossy(&types)
+                .lines()
+                .any(|line| line.trim() == mime)
+        })
 }
 
 /// Le presse-papiers porte des fichiers (pour offrir « Coller ») ; `None`
@@ -99,18 +120,18 @@ pub fn read() -> io::Result<Option<Files>> {
 pub fn offers_files() -> Option<bool> {
     let types = run(Command::new("wl-paste").arg("--list-types")).ok()?;
     Some(types.is_some_and(|types| {
-        String::from_utf8_lossy(&types)
-            .lines()
-            .any(|line| matches!(line.trim(), URI_LIST | GNOME))
+        String::from_utf8_lossy(&types).lines().any(|line| {
+            let line = line.trim();
+            // La clé du portail : fichiers copiés dans un bac à sable.
+            matches!(line, URI_LIST | GNOME) || line == "application/vnd.portal.filetransfer"
+        })
     }))
 }
 
 /// Après le collage de fichiers coupés : ils ont changé de place, le
 /// presse-papiers est vidé (comme Nautilus) pour ne pas les recoller.
 pub fn cut_pasted() {
-    if let Some(dir) = runtime_dir() {
-        let _ = std::fs::remove_file(dir.join(MARK));
-    }
+    unmark();
     let _ = Command::new("wl-copy")
         .arg("--clear")
         .stdout(Stdio::null())
@@ -130,13 +151,21 @@ pub fn parse_gnome(text: &str) -> Option<Files> {
     (!paths.is_empty()).then_some(Files { paths, cut })
 }
 
-fn gnome_text(paths: &[PathBuf], cut: bool) -> String {
+/// L'inverse de [`parse_gnome`].
+pub fn gnome_text(paths: &[PathBuf], cut: bool) -> String {
     let mut text = String::from(if cut { "cut" } else { "copy" });
     for uri in paths.iter().filter_map(|path| uri::from_path(path)) {
         text.push('\n');
         text.push_str(&uri);
     }
     text
+}
+
+/// Oublie la marque du « couper » : la sélection le dit elle-même.
+pub fn unmark() {
+    if let Some(dir) = runtime_dir() {
+        let _ = std::fs::remove_file(dir.join(MARK));
+    }
 }
 
 /// Note ce que porte le presse-papiers, coupé ou copié.
@@ -181,7 +210,8 @@ fn run(command: &mut Command) -> io::Result<Option<Vec<u8>>> {
         .ok_or_else(|| io::Error::other("stdout"))?;
     let reader = std::thread::spawn(move || {
         let mut out = Vec::new();
-        stdout.read_to_end(&mut out).map(|_| out)
+        // Au-delà, le tube se ferme et wl-paste finit en erreur.
+        stdout.by_ref().take(MAX).read_to_end(&mut out).map(|_| out)
     });
     let start = Instant::now();
     let status = loop {

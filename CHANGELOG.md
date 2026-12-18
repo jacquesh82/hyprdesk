@@ -179,6 +179,16 @@ and this project adheres to
   packages asked for glibc 2.43; they are now built on Debian 13 and ask for
   2.39. Hyprland 0.57 is still needed (MLG-691).
 
+- **Copy and drag between any applications** — files copied in HyprFiles (or
+  with “Copy file” on the desktop) now paste into Flatpak applications, which
+  get access to them through the document portal, and Nautilus and Dolphin
+  know whether they were cut or copied. Cut files from Dolphin move instead of
+  being copied, and files dropped or pasted from a sandbox arrive with a path
+  that opens. Files copied in a Qt application paste as paths in HyprTerm and
+  in text fields, text dragged from any application onto HyprTerm is typed
+  at the prompt, and old X11 applications find a text type they know. An
+  application that stops answering no longer freezes the window you paste
+  into (MLG-643).
 - **Lock screen frozen after suspend** — when the NVIDIA driver lost work on
   waking, the lock screen could freeze and leave no way back into the session.
   It is now replaced within about ten seconds by one drawn without the graphics

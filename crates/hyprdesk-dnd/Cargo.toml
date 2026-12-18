@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
-description = "Glisser-déposer de fichiers sous Wayland pour les applications iced (HyprFiles, HyprTerm) : glissé vers les autres applications, fichiers reçus"
+description = "Glisser-déposer et presse-papiers de fichiers sous Wayland pour les applications iced (HyprFiles, HyprTerm) : glissé vers les autres applications, fichiers reçus"
 publish = false
 
 [dependencies]
@@ -22,10 +22,13 @@ wayland-client = "0.31"
 # Dialogue rattaché à une autre application : xdg-foreign v2 (unstable) et
 # xdg-dialog v1 (staging), MLG-600.
 wayland-protocols = { version = "0.32", features = ["client", "unstable", "staging"] }
+# Presse-papiers de fichiers : ext-data-control (staging, ci-dessus) et son
+# aîné wlr-data-control. Déjà au graphe, aucune crate nouvelle.
+wayland-protocols-wlr = { version = "0.3", default-features = false, features = ["client"] }
 # Fichiers offerts aux applications Flatpak par le portail de transfert
 # (application/vnd.portal.filetransfer), MLG-599.
 libc = "0.2"
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
