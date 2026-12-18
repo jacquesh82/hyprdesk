@@ -236,6 +236,21 @@ fn lignes<'a>(app: &'a App, l: &'a Lecture, n: usize, largeur: f32) -> Element<'
     // `montres` : ce qui tient à coup sûr ; deux de plus, rognés par le
     // cadre, pour ne pas laisser de blanc quand l'estimation se trompe.
     let (mut occupees, mut montres, mut rendus) = (0, 0, 0);
+    // Sans retour à la ligne, le texte défile de côté : une largeur « Fill »
+    // y serait infinie et rien ne s'afficherait. Les lignes prennent celle
+    // de la plus longue à l'écran (le fond de la sélection les couvre).
+    let large_ligne = if retour {
+        Length::Fill
+    } else {
+        let plus_longue = l
+            .fenetre
+            .iter()
+            .take(n + 2)
+            .map(|s| s.texte.chars().count())
+            .max()
+            .unwrap_or(0);
+        Length::Fixed((plus_longue as f32 * taille * 0.62 + num + 8.0).max(largeur - 32.0))
+    };
     for s in &l.fenetre {
         if occupees >= n {
             if rendus >= montres + 2 {
@@ -287,7 +302,7 @@ fn lignes<'a>(app: &'a App, l: &'a Lecture, n: usize, largeur: f32) -> Element<'
         col = col.push(
             mouse_area(
                 container(r)
-                    .width(Length::Fill)
+                    .width(large_ligne)
                     .style(move |_| container::Style {
                         background: fond,
                         ..Default::default()
@@ -304,7 +319,7 @@ fn lignes<'a>(app: &'a App, l: &'a Lecture, n: usize, largeur: f32) -> Element<'
         // Sans retour à la ligne : on glisse de côté pour lire la suite.
         scrollable(col)
             .direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::new(),
+                scrollable::Scrollbar::new().spacing(4),
             ))
             .height(Fill)
             .into()
