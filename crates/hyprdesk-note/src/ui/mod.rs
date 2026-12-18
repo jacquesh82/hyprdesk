@@ -76,6 +76,40 @@ pub(crate) fn petit<'a>(
         .into()
 }
 
+// ---- Onglets ----
+
+/// Un onglet par note ouverte dans la fenêtre (affichée dès le deuxième).
+fn onglets(app: &App) -> Element<'_, Message> {
+    let d = &app.design;
+    let mut r = row![].spacing(4).align_y(Alignment::Center);
+    for (i, (nom, modifiee)) in app.titres().into_iter().enumerate() {
+        let choisi = i == app.actif;
+        let mut nom: String = nom.chars().take(28).collect();
+        if modifiee {
+            nom.insert_str(0, "● ");
+        }
+        let onglet = row![
+            button(text(nom).size(13).wrapping(text::Wrapping::None))
+                .padding([4, 9])
+                .style(d.element(choisi))
+                .on_press(Message::Onglet(i)),
+            button(text("×").size(13).line_height(1.0))
+                .padding([4, 6])
+                .style(d.element(false))
+                .on_press(Message::FermerOnglet(i)),
+        ]
+        .align_y(Alignment::Center);
+        r = r.push(onglet);
+    }
+    r = r.push(
+        button(text("+").size(14).line_height(1.0))
+            .padding([4, 9])
+            .style(d.element(false))
+            .on_press(Message::NouvelOnglet),
+    );
+    r.wrap().vertical_spacing(4).into()
+}
+
 // ---- Liste ----
 
 fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
@@ -86,6 +120,10 @@ fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
             ..MINDLOG
         }),
         Space::new().width(Fill),
+        button(text(t("Onglet")).size(13))
+            .padding([4, 8])
+            .style(d.element(false))
+            .on_press(Message::NouvelOnglet),
         button(text(t("Fenêtre")).size(13))
             .padding([4, 8])
             .style(d.element(false))
@@ -221,7 +259,11 @@ fn note(app: &App, largeur: f32) -> Element<'_, Message> {
         Affichage::Edition
     };
     let place = largeur - if app.config.volet { 250.0 } else { 0.0 };
-    let mut col = column![tete(app, place > 560.0)].spacing(8);
+    let mut col = column![].spacing(8);
+    if app.onglets.len() > 1 {
+        col = col.push(onglets(app));
+    }
+    col = col.push(tete(app, place > 560.0));
     if affichage != Affichage::Lecture {
         col = col.push(outils(app));
     }

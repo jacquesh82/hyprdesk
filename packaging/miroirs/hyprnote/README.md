@@ -64,12 +64,16 @@ hyprnote --folder ~/Work     # another notes folder, in its own window
 hyprnote --new-window        # one more window, on a new note
 ```
 
-Open as many windows as you like. Opening a file that is already open brings
-its window forward instead of editing it twice.
+A file opened while a HyprNote window is on the current workspace becomes a
+tab in that window; on another workspace it gets its own window. Opening a
+file that is already open brings its window and tab forward instead of
+editing it twice.
 
 | Shortcut | |
 |---|---|
 | `Ctrl + N` | New note |
+| `Ctrl + T` / `Ctrl + W` | New tab / close tab |
+| `Ctrl + Tab` / `Ctrl + Shift + Tab` | Next / previous tab |
 | `Ctrl + Shift + N` | New window |
 | `Ctrl + S` | Save now |
 | `Ctrl + F` / `Ctrl + Shift + F` | Find in the note / in every note |

@@ -1,8 +1,12 @@
 //! Fenêtres de HyprNote : autant que la personne en ouvre, une par
 //! processus. Chacune tient `$XDG_RUNTIME_DIR/hyprnote/<pid>.sock` (dossier
-//! en 0700) et répond à une seule question : « as-tu ce fichier ? ». Une
-//! ouverture d'un fichier déjà ouvert donne le focus à sa fenêtre plutôt
-//! que d'en ouvrir une seconde dessus ; le reste ouvre une fenêtre.
+//! en 0700) qui répond à « as-tu ce fichier ? » et prend « ouvre ceci ».
+//!
+//! Une ouverture, dans l'ordre :
+//! - fichier déjà ouvert : sa fenêtre passe devant, sur son onglet ;
+//! - une fenêtre HyprNote sur le bureau actif (Hyprland) : un onglet chez
+//!   elle ;
+//! - sinon une fenêtre. `--new-window` va droit à la fenêtre.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -11,17 +15,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use iced::futures::channel::mpsc;
+use iced::futures::{SinkExt, Stream, StreamExt};
+
+use crate::app::{Demande, Message};
+
 /// Ce que devient ce processus.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Role {
     /// Une fenêtre à ouvrir ; `autres` : d'autres fenêtres sont ouvertes.
     Fenetre { autres: bool },
-    /// Le fichier était ouvert ailleurs : sa fenêtre a le focus.
-    Montre,
+    /// Une autre fenêtre a pris l'ouverture et passe devant.
+    Transmis,
 }
 
-/// Fichier de la note de cette fenêtre, lu par le fil qui répond.
-static OUVERT: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Fichiers ouverts dans cette fenêtre, lus par le fil qui répond.
+static OUVERTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// Ouvertures reçues, vers l'application.
+static RECUES: Mutex<Option<mpsc::UnboundedReceiver<Demande>>> = Mutex::new(None);
 /// Prise de cette fenêtre, retirée en partant.
 static PRISE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -39,26 +50,27 @@ fn dossier() -> Option<PathBuf> {
 }
 
 /// Même fichier, quel que soit le chemin pris pour le nommer.
-fn meme(a: &Path, b: &Path) -> bool {
+pub fn meme(a: &Path, b: &Path) -> bool {
     let c = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     a == b || c(a) == c(b)
 }
 
-/// La note que montre cette fenêtre (après chaque message).
-pub fn tenir(chemin: Option<&Path>) {
-    let mut o = OUVERT.lock().unwrap_or_else(|e| e.into_inner());
-    if o.as_deref() != chemin {
-        *o = chemin.map(Path::to_path_buf);
+/// Les fichiers que tient cette fenêtre (après chaque message).
+pub fn tenir(chemins: Vec<PathBuf>) {
+    let mut o = OUVERTS.lock().unwrap_or_else(|e| e.into_inner());
+    if *o != chemins {
+        *o = chemins;
     }
 }
 
 /// Cherche le fichier dans les autres fenêtres, puis prend sa propre prise.
 /// `seule` : une fenêtre de plus, sans chercher (`--new-window`).
-pub fn prendre(fichier: Option<&Path>, seule: bool) -> Role {
+pub fn prendre(d: &Demande, seule: bool) -> Role {
+    let fichier = d.fichier.as_deref();
     let Some(dir) = dossier() else {
         return Role::Fenetre { autres: false };
     };
-    let mut autres = false;
+    let mut vivantes: Vec<(u32, PathBuf)> = Vec::new();
     let mut prises: Vec<PathBuf> = std::fs::read_dir(&dir)
         .into_iter()
         .flatten()
@@ -73,22 +85,40 @@ pub fn prendre(fichier: Option<&Path>, seule: bool) -> Role {
             Err(_) => {
                 let _ = std::fs::remove_file(&p);
             }
-            Ok(false) => autres = true,
+            Ok(false) => {
+                if let Some(pid) = pid_de(&p) {
+                    vivantes.push((pid, p));
+                }
+            }
+            // Elle montre l'onglet de ce fichier, et passe devant.
             Ok(true) => {
-                if let Some(pid) = p.file_stem().and_then(|s| s.to_str()) {
+                if transmettre(&p, d).is_ok()
+                    && let Some(pid) = pid_de(&p)
+                {
                     lever(pid);
                 }
-                return Role::Montre;
+                return Role::Transmis;
             }
         }
     }
+    // Une fenêtre sur ce bureau : un onglet chez elle.
+    if !seule
+        && let Some((pid, p)) = sur_ce_bureau(&vivantes)
+        && transmettre(&p, d).is_ok()
+    {
+        lever(pid);
+        return Role::Transmis;
+    }
+    let autres = !vivantes.is_empty();
+    let (envoi, recues) = mpsc::unbounded();
+    *RECUES.lock().unwrap_or_else(|e| e.into_inner()) = Some(recues);
     let prise = dir.join(format!("{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&prise);
     if let Ok(l) = UnixListener::bind(&prise) {
         *PRISE.lock().unwrap_or_else(|e| e.into_inner()) = Some(prise);
         let _ = std::thread::Builder::new()
             .name("hyprnote fenêtres".into())
-            .spawn(move || repondre(l));
+            .spawn(move || repondre(l, envoi, &OUVERTS));
     }
     Role::Fenetre { autres }
 }
@@ -100,19 +130,83 @@ pub fn quitter() {
     }
 }
 
-/// « As-tu ce fichier ? » (sans fichier : « es-tu là ? »).
-fn demander(prise: &Path, fichier: Option<&Path>) -> std::io::Result<bool> {
+fn pid_de(prise: &Path) -> Option<u32> {
+    prise.file_stem()?.to_str()?.parse().ok()
+}
+
+fn echanger(prise: &Path, q: serde_json::Value) -> std::io::Result<String> {
     let mut c = UnixStream::connect(prise)?;
     c.set_write_timeout(Some(Duration::from_millis(500)))?;
     c.set_read_timeout(Some(Duration::from_millis(500)))?;
-    let q = serde_json::json!({ "fichier": fichier }).to_string();
     c.write_all(format!("{q}\n").as_bytes())?;
     let mut r = String::new();
     BufReader::new(c).read_line(&mut r)?;
-    Ok(r.trim() == "oui")
+    Ok(r.trim().to_owned())
 }
 
-fn repondre(l: UnixListener) {
+/// « As-tu ce fichier ? » (sans fichier : « es-tu là ? »).
+fn demander(prise: &Path, fichier: Option<&Path>) -> std::io::Result<bool> {
+    Ok(echanger(prise, serde_json::json!({ "fichier": fichier }))? == "oui")
+}
+
+/// « Ouvre ceci » : la fenêtre en fait un onglet.
+fn transmettre(prise: &Path, d: &Demande) -> std::io::Result<()> {
+    match echanger(prise, serde_json::json!({ "ouvrir": d }))?.as_str() {
+        "ok" => Ok(()),
+        _ => Err(std::io::Error::other("refusé")),
+    }
+}
+
+/// Fenêtre HyprNote du bureau actif parmi `vivantes`, la plus récemment
+/// active d'abord. Sans Hyprland : aucune.
+fn sur_ce_bureau(vivantes: &[(u32, PathBuf)]) -> Option<(u32, PathBuf)> {
+    let lire = |quoi: &str| -> Option<serde_json::Value> {
+        let o = std::process::Command::new("hyprctl")
+            .args(["-j", quoi])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        if !o.status.success() {
+            return None;
+        }
+        serde_json::from_slice(&o.stdout).ok()
+    };
+    let bureau = lire("activeworkspace")?.get("id")?.as_i64()?;
+    let clients = lire("clients")?;
+    let mut ici: Vec<(i64, u32)> = clients
+        .as_array()?
+        .iter()
+        .filter(|c| c["class"].as_str() == Some(hyprdesk_note::APP_ID))
+        .filter(|c| c["workspace"]["id"].as_i64() == Some(bureau))
+        .filter_map(|c| {
+            let pid = u32::try_from(c["pid"].as_i64()?).ok()?;
+            Some((c["focusHistoryID"].as_i64().unwrap_or(i64::MAX), pid))
+        })
+        .collect();
+    ici.sort();
+    ici.into_iter()
+        .find_map(|(_, pid)| vivantes.iter().find(|(p, _)| *p == pid).cloned())
+}
+
+/// Ouvertures passées par les autres lancements.
+pub fn demandes() -> impl Stream<Item = Message> {
+    iced::stream::channel(4, async |mut out| {
+        let Some(mut recues) = RECUES.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+            return;
+        };
+        while let Some(d) = recues.next().await {
+            if out.send(Message::Demande(d)).await.is_err() {
+                return;
+            }
+        }
+    })
+}
+
+fn repondre(
+    l: UnixListener,
+    envoi: mpsc::UnboundedSender<Demande>,
+    ouverts: &'static Mutex<Vec<PathBuf>>,
+) {
     // SAFETY : getuid ne peut pas échouer.
     let uid = unsafe { libc::getuid() };
     for c in l.incoming().flatten() {
@@ -126,17 +220,26 @@ fn repondre(l: UnixListener) {
         if r.read_line(&mut ligne).is_err() {
             continue;
         }
-        let demande = serde_json::from_str::<serde_json::Value>(ligne.trim())
-            .ok()
-            .and_then(|v| v.get("fichier")?.as_str().map(PathBuf::from));
-        let oui = demande.is_some_and(|f| {
-            OUVERT
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_deref()
-                .is_some_and(|o| meme(o, &f))
-        });
-        let _ = (&c).write_all(if oui { b"oui\n" } else { b"non\n" });
+        let v = serde_json::from_str::<serde_json::Value>(ligne.trim()).unwrap_or_default();
+        let reponse: &[u8] = if let Some(d) = v.get("ouvrir") {
+            let d: Demande = serde_json::from_value(d.clone()).unwrap_or_default();
+            if envoi.unbounded_send(d).is_ok() {
+                b"ok\n"
+            } else {
+                b"non\n"
+            }
+        } else {
+            let f = v.get("fichier").and_then(|f| f.as_str()).map(PathBuf::from);
+            let oui = f.is_some_and(|f| {
+                ouverts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .any(|o| meme(o, &f))
+            });
+            if oui { b"oui\n" } else { b"non\n" }
+        };
+        let _ = (&c).write_all(reponse);
     }
 }
 
@@ -163,10 +266,7 @@ fn uid_du_pair(c: &UnixStream) -> Option<u32> {
 }
 
 /// Focus à la fenêtre de ce processus (Hyprland, configuration Lua).
-fn lever(pid: &str) {
-    if !pid.chars().all(|c| c.is_ascii_digit()) {
-        return;
-    }
+fn lever(pid: u32) {
     let _ = std::process::Command::new("hyprctl")
         .arg("dispatch")
         .arg(format!("hl.dsp.focus({{ window = \"pid:{pid}\" }})"))
@@ -205,14 +305,24 @@ mod tests {
         std::fs::write(&f, "x").unwrap();
         let prise = d.path().join("1.sock");
         let l = UnixListener::bind(&prise).unwrap();
-        std::thread::spawn(move || repondre(l));
-        tenir(Some(&f));
+        let (envoi, mut recues) = mpsc::unbounded();
+        static OUVERTS_ESSAI: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+        *OUVERTS_ESSAI.lock().unwrap() = vec![d.path().join("autre.md"), f.clone()];
+        std::thread::spawn(move || repondre(l, envoi, &OUVERTS_ESSAI));
         assert!(demander(&prise, Some(&f)).unwrap());
         // Un autre chemin vers le même fichier.
         let detour = d.path().join(".").join("a.md");
         assert!(demander(&prise, Some(&detour)).unwrap());
         assert!(!demander(&prise, Some(&d.path().join("b.md"))).unwrap());
         assert!(!demander(&prise, None).unwrap());
+        // « Ouvre ceci » arrive à l'application.
+        let o = Demande {
+            fichier: Some(d.path().join("c.md")),
+            nouvelle: false,
+        };
+        transmettre(&prise, &o).unwrap();
+        assert_eq!(recues.try_recv().ok(), Some(o));
+        assert_eq!(pid_de(Path::new("/r/hyprnote/42.sock")), Some(42));
         // Prise sans fenêtre derrière.
         assert!(demander(&d.path().join("2.sock"), None).is_err());
     }

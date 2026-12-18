@@ -50,6 +50,8 @@ pub struct Demande {
 pub enum Suite {
     Ouvrir(PathBuf),
     Nouvelle,
+    /// Ferme l'onglet courant.
+    Fermer,
     Quitter,
 }
 
@@ -108,6 +110,13 @@ pub enum Message {
     OuvrirDossier,
     /// Une fenêtre de plus (Ctrl+Maj+N).
     NouvelleFenetre,
+    /// Une ouverture passée par une autre (instance.rs) : un onglet.
+    Demande(Demande),
+    NouvelOnglet,
+    Onglet(usize),
+    /// Onglet suivant (+1) ou précédent (-1).
+    OngletVoisin(i64),
+    FermerOnglet(usize),
     Palette(Box<Palette>),
     /// Appel d'un plugin (MLG-713).
     Plugin(Box<hyprnote_plugin::Call>),
@@ -145,6 +154,49 @@ pub struct Ouverte {
     pub modifiee: bool,
 }
 
+/// Une note dans un onglet qu'on ne voit pas : ce que l'onglet courant
+/// tient dans `App`, mis de côté.
+pub struct Onglet {
+    note: Ouverte,
+    contenu: Content,
+    apercu: markdown::Content,
+    compte: Compte,
+    historique: Historique,
+    enregistree: Instant,
+    pub nom: String,
+    recherche: Option<Recherche>,
+    conflit: Option<Erreur>,
+}
+
+impl Onglet {
+    fn vide() -> Self {
+        Self {
+            note: Ouverte::default(),
+            contenu: Content::new(),
+            apercu: markdown::Content::new(),
+            compte: Compte::default(),
+            historique: Historique::default(),
+            enregistree: Instant::now(),
+            nom: String::new(),
+            recherche: None,
+            conflit: None,
+        }
+    }
+}
+
+/// Du texte que le disque n'a pas.
+fn perdrait(note: &Ouverte, contenu: &Content) -> bool {
+    if !note.modifiee {
+        return false;
+    }
+    let t = contenu.text();
+    let t = if note.crlf { texte::vers_crlf(&t) } else { t };
+    match &note.connu {
+        Some(c) => *c != t,
+        None => !t.trim().is_empty(),
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Recherche {
     pub motif: String,
@@ -176,6 +228,12 @@ pub struct App {
     pub erreur: Option<String>,
     pub info: Option<String>,
     pub plugins: Plugins,
+    /// Tous les onglets ; celui d'indice `actif` est vide, sa note est
+    /// dans les champs ci-dessus.
+    pub onglets: Vec<Onglet>,
+    pub actif: usize,
+    /// Ouvertures arrivées pendant une question.
+    attente: Vec<Demande>,
 }
 
 fn dire(e: &Erreur) -> String {
@@ -246,7 +304,7 @@ impl App {
         app.fichier_config = fichier.filter(|_| reecrire);
         app.plugins = Plugins::demarrer(crate::langue::fr());
         app.premiere(d);
-        crate::instance::tenir(app.note.chemin.as_deref());
+        crate::instance::tenir(app.chemins());
         let liste = app.rafraichir();
         (app, Task::batch([liste, operation::focus(EDITEUR)]))
     }
@@ -279,6 +337,9 @@ impl App {
             erreur: None,
             info: None,
             plugins: Plugins::aucun(crate::langue::fr()),
+            onglets: vec![Onglet::vide()],
+            actif: 0,
+            attente: Vec::new(),
         }
     }
 
@@ -523,14 +584,137 @@ impl App {
 
     /// Il y a du texte que le disque n'a pas.
     fn a_perdre(&self) -> bool {
-        if !self.note.modifiee {
-            return false;
+        perdrait(&self.note, &self.contenu)
+    }
+
+    // ---- Onglets ----
+
+    /// Fichiers ouverts dans cette fenêtre, tous onglets.
+    pub fn chemins(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = self
+            .onglets
+            .iter()
+            .filter_map(|o| o.note.chemin.clone())
+            .collect();
+        v.extend(self.note.chemin.clone());
+        v
+    }
+
+    /// Nom et état de chaque onglet, pour la barre.
+    pub fn titres(&self) -> Vec<(String, bool)> {
+        let titre = |nom: &str| {
+            if nom.is_empty() {
+                t("Nouvelle note").to_owned()
+            } else {
+                nom.to_owned()
+            }
+        };
+        self.onglets
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                if i == self.actif {
+                    (titre(&self.nom), self.note.modifiee)
+                } else {
+                    (titre(&o.nom), o.note.modifiee)
+                }
+            })
+            .collect()
+    }
+
+    fn onglet_de(&self, p: &Path) -> Option<usize> {
+        (0..self.onglets.len()).find(|&i| {
+            let c = if i == self.actif {
+                self.note.chemin.as_deref()
+            } else {
+                self.onglets[i].note.chemin.as_deref()
+            };
+            c.is_some_and(|c| crate::instance::meme(c, p))
+        })
+    }
+
+    /// Met la note courante de côté, dans son onglet.
+    fn ranger(&mut self) -> Onglet {
+        Onglet {
+            note: std::mem::take(&mut self.note),
+            contenu: std::mem::take(&mut self.contenu),
+            apercu: std::mem::replace(&mut self.apercu, markdown::Content::new()),
+            compte: std::mem::take(&mut self.compte),
+            historique: std::mem::take(&mut self.historique),
+            enregistree: self.enregistree,
+            nom: std::mem::take(&mut self.nom),
+            recherche: self.recherche.take(),
+            conflit: self.conflit.take(),
         }
-        let t = self.texte();
-        match &self.note.connu {
-            Some(c) => *c != t,
-            None => !t.trim().is_empty(),
+    }
+
+    fn reprendre(&mut self, o: Onglet) {
+        self.note = o.note;
+        self.contenu = o.contenu;
+        self.apercu = o.apercu;
+        self.compte = o.compte;
+        self.historique = o.historique;
+        self.enregistree = o.enregistree;
+        self.nom = o.nom;
+        self.recherche = o.recherche;
+        self.conflit = o.conflit;
+        // Les attentes (aperçu, enregistrement) de l'onglet quitté tombent.
+        self.generation += 1;
+        self.erreur = None;
+        self.info = None;
+        if let Some(p) = &self.note.chemin {
+            self.config.derniere = Some(p.clone());
         }
+        self.autre_document();
+    }
+
+    /// Passe à l'onglet `i` ; la note quittée s'enregistre si elle peut.
+    fn montrer(&mut self, i: usize) -> Task<Message> {
+        if i == self.actif || i >= self.onglets.len() {
+            return Task::none();
+        }
+        self.enregistrer_seul();
+        let o = self.ranger();
+        self.onglets[self.actif] = o;
+        let n = std::mem::replace(&mut self.onglets[i], Onglet::vide());
+        self.actif = i;
+        self.reprendre(n);
+        Task::batch([self.rafraichir(), operation::focus(EDITEUR)])
+    }
+
+    /// Un onglet de plus, à droite du courant, sur ce fichier ou sur une
+    /// nouvelle note. Un fichier déjà ouvert : son onglet. `reprendre_vide` :
+    /// une page blanche intacte sert d'onglet plutôt que d'en garder une.
+    fn ouvrir_onglet(&mut self, f: Option<PathBuf>, reprendre_vide: bool) -> Task<Message> {
+        if let Some(i) = f.as_deref().and_then(|p| self.onglet_de(p)) {
+            return self.montrer(i);
+        }
+        let vide = self.note.chemin.is_none() && self.contenu.text().trim().is_empty();
+        if !(reprendre_vide && vide) {
+            self.enregistrer_seul();
+            let o = self.ranger();
+            self.onglets[self.actif] = o;
+            self.actif += 1;
+            self.onglets.insert(self.actif, Onglet::vide());
+        }
+        self.vider();
+        if let Some(p) = f {
+            self.charger(&p);
+        }
+        Task::batch([self.rafraichir(), operation::focus(EDITEUR)])
+    }
+
+    /// Retire l'onglet courant, déjà mis à l'abri ; le dernier laisse une
+    /// page blanche.
+    fn retirer(&mut self) {
+        if self.onglets.len() <= 1 {
+            self.vider();
+            return;
+        }
+        self.onglets.remove(self.actif);
+        self.actif = self.actif.min(self.onglets.len() - 1);
+        let n = std::mem::replace(&mut self.onglets[self.actif], Onglet::vide());
+        self.reprendre(n);
     }
 
     fn enregistrer(&mut self) -> Result<(), Erreur> {
@@ -678,9 +862,22 @@ impl App {
         match s {
             Suite::Ouvrir(p) => self.charger(&p),
             Suite::Nouvelle => self.vider(),
+            Suite::Fermer => self.retirer(),
             Suite::Quitter => {
-                self.garder_reglages();
-                return iced::exit();
+                // Un autre onglet a du texte à mettre à l'abri : on y passe,
+                // celui-ci (déjà à l'abri) fermé, et la question revient.
+                let autre = (0..self.onglets.len()).find(|&j| {
+                    j != self.actif && perdrait(&self.onglets[j].note, &self.onglets[j].contenu)
+                });
+                let Some(j) = autre else {
+                    self.garder_reglages();
+                    return iced::exit();
+                };
+                self.onglets.remove(self.actif);
+                self.actif = if j > self.actif { j - 1 } else { j };
+                let n = std::mem::replace(&mut self.onglets[self.actif], Onglet::vide());
+                self.reprendre(n);
+                return Task::batch([self.partir(Suite::Quitter), operation::focus(EDITEUR)]);
             }
         }
         Task::batch([self.rafraichir(), operation::focus(EDITEUR)])
@@ -1058,10 +1255,21 @@ impl App {
     // ---- Messages ----
 
     pub fn update(&mut self, m: Message) -> Task<Message> {
-        let t = self.traiter(m);
-        // Les autres fenêtres demandent quel fichier celle-ci tient.
-        crate::instance::tenir(self.note.chemin.as_deref());
-        t
+        let mut taches = vec![match m {
+            // Une ouverture attend la fin de la question posée.
+            Message::Demande(d) if self.dialogue.is_some() => {
+                self.attente.push(d);
+                Task::none()
+            }
+            m => self.traiter(m),
+        }];
+        while self.dialogue.is_none() && !self.attente.is_empty() {
+            let d = self.attente.remove(0);
+            taches.push(self.ouvrir_onglet(d.fichier, true));
+        }
+        // Les autres fenêtres demandent quels fichiers celle-ci tient.
+        crate::instance::tenir(self.chemins());
+        Task::batch(taches)
     }
 
     fn traiter(&mut self, m: Message) -> Task<Message> {
@@ -1130,6 +1338,12 @@ impl App {
                 }
             }
             Message::Aller(Suite::Ouvrir(p)) if self.note.chemin.as_ref() == Some(&p) => {}
+            // Déjà ouvert dans un autre onglet : on y va.
+            Message::Aller(Suite::Ouvrir(p)) if self.onglet_de(&p).is_some() => {
+                return self
+                    .onglet_de(&p)
+                    .map_or_else(Task::none, |i| self.montrer(i));
+            }
             Message::Aller(s) => return self.partir(s),
             Message::Repondre(r) => {
                 let Some(s) = self.dialogue.take() else {
@@ -1255,6 +1469,18 @@ impl App {
                 }
             }
             Message::NouvelleFenetre => crate::instance::nouvelle_fenetre(),
+            Message::Demande(d) => return self.ouvrir_onglet(d.fichier, true),
+            Message::NouvelOnglet => return self.ouvrir_onglet(None, false),
+            Message::Onglet(i) => return self.montrer(i),
+            Message::OngletVoisin(pas) => {
+                let n = self.onglets.len() as i64;
+                let i = (self.actif as i64 + pas).rem_euclid(n) as usize;
+                return self.montrer(i);
+            }
+            Message::FermerOnglet(i) => {
+                let t = self.montrer(i);
+                return Task::batch([t, self.partir(Suite::Fermer)]);
+            }
             Message::Palette(p) => self.design = Design::new(Some(&p)),
             Message::Plugin(c) => match self.plugins.recevoir(*c) {
                 Effet::Rien => {}
@@ -1320,6 +1546,7 @@ impl App {
             Subscription::run(palette),
             Subscription::run(crate::plugins::appels),
             iced::time::every(Duration::from_secs(3)).map(|_| Message::Tic),
+            Subscription::run(crate::instance::demandes),
             iced::window::close_requests().map(|_| Message::Aller(Suite::Quitter)),
             iced::event::listen_with(|e, _, _| {
                 use iced::keyboard::{Event, Key, key::Named};
@@ -1338,6 +1565,18 @@ impl App {
                 if !modifiers.control() || modifiers.alt() {
                     return None;
                 }
+                match key {
+                    Key::Named(Named::Tab) => {
+                        return Some(Message::OngletVoisin(if modifiers.shift() {
+                            -1
+                        } else {
+                            1
+                        }));
+                    }
+                    Key::Named(Named::PageDown) => return Some(Message::OngletVoisin(1)),
+                    Key::Named(Named::PageUp) => return Some(Message::OngletVoisin(-1)),
+                    _ => {}
+                }
                 if let Key::Character(c) = &key {
                     match c.as_str() {
                         "+" | "=" => return Some(Message::Taille(1.0)),
@@ -1350,6 +1589,8 @@ impl App {
                     ('s', false) => Some(Message::Enregistrer),
                     ('n', false) => Some(Message::Aller(Suite::Nouvelle)),
                     ('n', true) => Some(Message::NouvelleFenetre),
+                    ('t', false) => Some(Message::NouvelOnglet),
+                    ('w', false) => Some(Message::FermerOnglet(usize::MAX)),
                     ('f', false) => Some(Message::ChercherNote),
                     ('f', true) => Some(Message::ChercherNotes),
                     ('q', false) => Some(Message::Aller(Suite::Quitter)),
@@ -1552,6 +1793,62 @@ mod tests {
         b.msg(Message::Aller(Suite::Nouvelle));
         b.msg(Message::Repondre(Reponse::Abandonner));
         assert_eq!((lu(&f).as_str(), b.app.texte().as_str()), ("1a", ""));
+    }
+
+    #[test]
+    fn onglets() {
+        let mut b = Banc::new();
+        let x = b.fichier("Notes/x.md", "un");
+        let y = b.fichier("y.txt", "deux");
+        let demande = |f: &Path| {
+            Message::Demande(Demande {
+                fichier: Some(f.into()),
+                nouvelle: false,
+            })
+        };
+        b.ouvrir(&x);
+        b.msg(demande(&y));
+        assert_eq!((b.app.onglets.len(), b.app.actif), (2, 1));
+        assert_eq!(b.app.texte(), "deux");
+        // Le même fichier : son onglet, pas un troisième.
+        b.msg(demande(&x));
+        assert_eq!((b.app.onglets.len(), b.app.actif), (2, 0));
+        assert_eq!(b.app.texte(), "un");
+        assert_eq!(b.app.chemins().len(), 2);
+        // Chaque onglet garde son texte et son historique.
+        b.msg(Message::Onglet(1));
+        b.taper("!");
+        b.msg(Message::OngletVoisin(1));
+        assert_eq!(b.app.texte(), "un");
+        b.msg(Message::OngletVoisin(-1));
+        assert_eq!(b.app.texte(), "!deux");
+        assert!(b.app.historique.peut_annuler());
+        // Hors du dossier de notes, rien d'écrit : la fermeture demande.
+        b.msg(Message::FermerOnglet(1));
+        assert!(b.app.dialogue.is_some());
+        // Une ouverture pendant la question attend sa réponse.
+        let z = b.fichier("z.txt", "trois");
+        b.msg(demande(&z));
+        assert_eq!(b.app.onglets.len(), 2);
+        b.msg(Message::Repondre(Reponse::Enregistrer));
+        assert_eq!(lu(&y), "!deux");
+        let noms: Vec<String> = b.app.titres().into_iter().map(|t| t.0).collect();
+        assert_eq!(noms, ["x", "z"]);
+        assert_eq!(b.app.texte(), "trois");
+        // Quitter passe par l'onglet qui a du texte à perdre.
+        b.taper("?");
+        b.msg(Message::Onglet(0));
+        b.msg(Message::Aller(Suite::Quitter));
+        assert!(b.app.dialogue.is_some());
+        assert_eq!((b.app.onglets.len(), b.app.texte().as_str()), (1, "?trois"));
+        // Une page blanche intacte sert d'onglet.
+        b.msg(Message::Repondre(Reponse::Revenir));
+        b.msg(Message::Aller(Suite::Nouvelle));
+        b.msg(Message::Repondre(Reponse::Abandonner));
+        b.msg(demande(&x));
+        assert_eq!((b.app.onglets.len(), b.app.texte().as_str()), (1, "un"));
+        b.msg(Message::NouvelOnglet);
+        assert_eq!((b.app.onglets.len(), b.app.actif), (2, 1));
     }
 
     #[test]

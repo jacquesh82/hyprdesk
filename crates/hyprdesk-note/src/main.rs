@@ -20,7 +20,8 @@ hyprdesk-note (HyprNote) — bloc-notes, texte brut et Markdown
 Usage : hyprnote [<fichier>] [--new] [--new-window] [--folder <dossier>]
 
   <fichier>     ouvre ce fichier (créé à l'enregistrement s'il n'existe pas) ;
-                déjà ouvert dans une fenêtre : celle-ci passe devant
+                déjà ouvert : sa fenêtre passe devant, sur son onglet ; une
+                fenêtre HyprNote sur ce bureau : un onglet chez elle
   --new         commence une nouvelle note
   --new-window  une fenêtre de plus, même sur un fichier déjà ouvert
                 (sans fichier, une seconde fenêtre commence une nouvelle note)
@@ -87,8 +88,8 @@ fn main() -> std::process::ExitCode {
         }
     };
     let (mut demande, dossier) = (l.demande, l.dossier);
-    match instance::prendre(demande.fichier.as_deref(), l.fenetre) {
-        instance::Role::Montre => return std::process::ExitCode::SUCCESS,
+    match instance::prendre(&demande, l.fenetre) {
+        instance::Role::Transmis => return std::process::ExitCode::SUCCESS,
         // Une fenêtre de plus, sans fichier : une page blanche plutôt que la
         // dernière note, sans doute déjà ouverte à côté.
         instance::Role::Fenetre { autres: true } if demande.fichier.is_none() => {
