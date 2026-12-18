@@ -8,7 +8,10 @@
 //! quand le jeu a déjà pris la touche (Entrée renomme dans le Finder).
 
 use crate::{locale::Lang, model::Mode};
-use iced::keyboard::{Key, Modifiers, key::Named};
+use iced::keyboard::{
+    Key, Modifiers,
+    key::{Code, Named, Physical},
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +60,9 @@ pub enum Command {
     Tour,
     Actions,
     View(Mode),
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
     Split,
     Sidebar,
     Inspector,
@@ -113,6 +119,13 @@ const COMMON: &[Binding] = &[
     (C, Ch("3"), View(Mode::Columns)),
     (C, Ch("4"), View(Mode::Gallery)),
     (C, Ch("5"), Split),
+    (C, Ch("+"), ZoomIn),
+    (C | S, Ch("+"), ZoomIn),
+    // La touche du « + » sans Maj (clavier français, américain).
+    (C, Ch("="), ZoomIn),
+    (C | S, Ch("="), ZoomIn),
+    (C, Ch("-"), ZoomOut),
+    (C, Ch("0"), ZoomReset),
 ];
 
 /// HyprFiles : la table commune, et Retour arrière remonte d'un dossier.
@@ -222,6 +235,43 @@ impl Keymap {
             .find(|&&(want, k, _)| want == mods && same_k(k, key))
             .map(|&(_, _, command)| command)
     }
+}
+
+/// La touche d'un raccourci. Avec Ctrl, les chiffres comptent aussi là où
+/// ils demandent Maj (rangée d'un clavier français) et sur le pavé
+/// numérique : iced y donne « à » ou « Inser » pour le 0.
+pub fn pressed(key: Key, typed: Key, physical: Physical, modifiers: Modifiers) -> Key {
+    if !modifiers.control() {
+        return key;
+    }
+    if let Key::Character(c) = &typed
+        && c.len() == 1
+        && c.as_bytes()[0].is_ascii_digit()
+    {
+        return typed;
+    }
+    let Key::Character(c) = &key else { return key };
+    // Le « - » d'un clavier français est sur la touche du 6.
+    if c.is_ascii() && !matches!(c.as_str(), "&" | "\"" | "'" | "(" | "_") {
+        return key;
+    }
+    let Physical::Code(code) = physical else {
+        return key;
+    };
+    let digit = match code {
+        Code::Digit0 => "0",
+        Code::Digit1 => "1",
+        Code::Digit2 => "2",
+        Code::Digit3 => "3",
+        Code::Digit4 => "4",
+        Code::Digit5 => "5",
+        Code::Digit6 => "6",
+        Code::Digit7 => "7",
+        Code::Digit8 => "8",
+        Code::Digit9 => "9",
+        _ => return key,
+    };
+    Key::Character(digit.into())
 }
 
 fn same(want: K, key: &Key) -> bool {
@@ -394,6 +444,45 @@ mod tests {
         let en = Lang::default();
         assert_eq!(Keymap::Hyprfiles.label(Home, en), Some("Alt+Home"));
         assert_eq!(Keymap::Finder.label(Home, en), Some("Ctrl+Shift+H"));
+    }
+
+    #[test]
+    fn zoom_dans_tous_les_jeux() {
+        let key = |c: &str| Key::Character(c.into());
+        for keymap in Keymap::ALL {
+            for (c, mods, command) in [
+                ("+", Modifiers::CTRL, ZoomIn),
+                ("=", Modifiers::CTRL, ZoomIn),
+                ("=", Modifiers::CTRL | Modifiers::SHIFT, ZoomIn),
+                ("-", Modifiers::CTRL, ZoomOut),
+                ("0", Modifiers::CTRL, ZoomReset),
+            ] {
+                assert_eq!(press(keymap, key(c), mods), Some(command), "{keymap:?} {c}");
+            }
+        }
+        let en = Lang::default();
+        assert_eq!(Keymap::Hyprfiles.label(ZoomIn, en), Some("Ctrl++"));
+    }
+
+    /// Clavier français : la rangée donne « & é " ' ( - è _ ç à » sans Maj.
+    #[test]
+    fn chiffres_du_clavier_francais_et_du_pave() {
+        let ch = |c: &str| Key::Character(c.into());
+        let seen = |key: &str, code, mods| pressed(ch(key), ch(key), Physical::Code(code), mods);
+        let ctrl = Modifiers::CTRL;
+        assert_eq!(seen("à", Code::Digit0, ctrl), ch("0"));
+        assert_eq!(seen("&", Code::Digit1, ctrl), ch("1"));
+        assert_eq!(seen("\"", Code::Digit3, ctrl), ch("3"));
+        assert_eq!(seen("(", Code::Digit5, ctrl), ch("5"));
+        // Le « - » reste lui-même : il réduit.
+        assert_eq!(seen("-", Code::Digit6, ctrl), ch("-"));
+        assert_eq!(seen("à", Code::Digit0, Modifiers::empty()), ch("à"));
+        assert_eq!(seen("l", Code::KeyL, ctrl), ch("l"));
+        // Pavé numérique verrouillé : Inser, qui tape 0.
+        let insert = Key::Named(Named::Insert);
+        let pad = Physical::Code(Code::Numpad0);
+        assert_eq!(pressed(insert.clone(), ch("0"), pad, ctrl), ch("0"));
+        assert_eq!(pressed(insert.clone(), insert.clone(), pad, ctrl), insert);
     }
 
     #[test]

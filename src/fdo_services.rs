@@ -99,6 +99,16 @@ pub fn render(list: &[Service]) -> String {
         let state = match (&s.holder, v) {
             (Holder::Hyprdesk(by), _) if by == "hyprdesk" => "hyprdesk".to_string(),
             (Holder::Hyprdesk(by), _) => crate::tr!("hyprdesk ({by})", by = by.clone()).to_string(),
+            // L'agent polkit : une commande le rend, sans LYRA (MLG-703).
+            (Holder::Other(by), Verdict::Foreign)
+                if s.note.is_none() && s.label.starts_with("Authentification administrateur") =>
+            {
+                crate::tr!(
+                    "tenu par {by} : hyprdesk polkit-take le rend à hyprdesk",
+                    by = by.clone()
+                )
+                .to_string()
+            }
             (Holder::Other(by), Verdict::Foreign) if s.note.is_none() => crate::tr!(
                 "tenu par {by} : Réglages propose de le rendre à hyprdesk (LYRA)",
                 by = by.clone()

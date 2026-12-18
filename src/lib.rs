@@ -95,6 +95,7 @@ pub mod perfmon_veille;
 pub mod permission_store;
 pub mod policy;
 pub mod polkit;
+pub mod polkit_take;
 pub mod portal;
 pub mod portal_access;
 pub mod portal_appchooser;
@@ -355,6 +356,9 @@ Commandes :
   hyprland-fix (--safe | <ligne>… | <fichier>:<ligne>… | backups)
                     applique les corrections du ménage (copie de hyprland.lua d'abord ;
                     binds.lua:28 : une ligne d'un fichier que hyprland.lua charge)
+  polkit-take [--dry-run | --check]
+                    rend l'agent polkit à hyprdesk : coupe les lancements d'un autre agent
+                    (hyprland.lua et ce qu'il charge, services --user, processus)
   window-places [forget]
                     places des fenêtres choisies en plein bureau ; les oublier
   icons [list | add app|path|exec <valeur> | remove <id>]

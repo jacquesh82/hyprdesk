@@ -1875,6 +1875,8 @@ dependencies = [
 name = "hyprdesk-files"
 version = "0.1.0"
 dependencies = [
+ "freedesktop-icons",
+ "hyprdesk-theme-client",
  "serde",
  "serde_json",
  "tempfile",
@@ -1948,8 +1950,13 @@ dependencies = [
 name = "hyprdesk-note"
 version = "0.1.0"
 dependencies = [
+ "hyprdesk-dnd",
+ "hyprdesk-files",
  "hyprdesk-theme-client",
+ "hyprnote-plugin",
  "iced",
+ "iced_core",
+ "iced_graphics",
  "libc",
  "serde",
  "serde_json",
@@ -1989,7 +1996,6 @@ name = "hyprdesk-scout"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "freedesktop-icons",
  "hyprdesk-dnd",
  "hyprdesk-files",
  "hyprdesk-keyring",
@@ -2079,6 +2085,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hyprnote-plugin"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "mlua",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

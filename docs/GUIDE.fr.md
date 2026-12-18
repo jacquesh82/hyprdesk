@@ -74,11 +74,12 @@ commandes), trois binaires dédiés s'occupent de l'authentification :
 démon, ni Lua, ni index de fichiers), et `hyprdesk lock`, `hyprdesk greeter`
 et `hyprdesk polkit-ui` leur passent la main. Un quatrième,
 `hyprdesk-theme-engine`, tient le thème : Réglages → Thème et
-`hyprdesk config set theme.*` passent par le même moteur. Deux autres les
-accompagnent : `hyprdesk-portal`, le backend des portails freedesktop
+`hyprdesk config set theme.*` passent par le même moteur. Un autre les
+accompagne : `hyprdesk-portal`, le backend des portails freedesktop
 (dialogue de fichiers, captures, sélecteur du partage d'écran, raccourcis
-globaux, impression…), et `hyprdesk-scout`, le gestionnaire de fichiers
-HyprFiles, avec son lien `hyprfiles`. `install.sh`, `update.sh` et
+globaux, impression…). Les applications (HyprFiles, HyprTerm, HyprPerf,
+HyprStore, HyprNote, HyprCalc) ont chacune leur paquet, à côté de celui du
+bureau. `install.sh`, `update.sh` et
 `uninstall.sh` les posent, les mettent à jour et les retirent tous de la
 même façon, par le paquet comme en compilation ; le bilan de l'installation
 vérifie que chacun est en place.
@@ -193,7 +194,8 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 | `--greeter` / `--no-greeter` | `--greeter` vaut `--mode full` ; `--no-greeter` laisse l'écran de connexion tel quel cette fois, quel que soit le mode |
 | `--optional-deps ask\|all\|none` | comment traiter les dépendances facultatives |
 | `--widget-deps` / `--no-widget-deps` | installe les programmes des widgets Réseau, Bluetooth et énergie (NetworkManager, bluez, power-profiles-daemon, brightnessctl) et démarre leurs services, ou les laisse de côté. Coché dans l'assistant. NetworkManager n'est pas proposé quand un autre programme tient le réseau (dhcpcd, systemd-networkd, iwd…), ni power-profiles-daemon à côté de TLP, tuned ou auto-cpufreq |
-| `--note-calc` / `--no-note-calc` | installe HyprNote (bloc-notes, texte et Markdown) et HyprCalc (calculatrice scientifique et graphique), ou les laisse de côté. Coché dans l'assistant, installé par défaut et mis à jour avec hyprdesk. L'application qui ouvrait vos fichiers texte et Markdown le reste |
+| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc` / `--no-…` | installe cette application, ou la laisse de côté. Chacune a sa case dans l'assistant, cochée par défaut, et se met à jour avec hyprdesk. HyprNote devient l'éditeur par défaut des fichiers texte (texte, Markdown, YAML, JSON, XML, TOML, CSV, journaux) qui n'en ont pas encore ; un éditeur que vous avez choisi le reste |
+| `--no-apps` | écarte les six : le bureau seul |
 | `--lyra` / `--no-lyra` | installe l'assistante LYRA, ou non (non, sauf demandée ; gardée si déjà là) |
 | `--mymfa` / `--no-mymfa` | installe le trousseau myMFA, l'intégration Secret Service et le module PAM, ou non (non, sauf demandé ; gardé si déjà là) |
 | `--no-hyprbars` | passe le plugin de barres de titre Hyprbars |
@@ -203,6 +205,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 | `--no-autostart` | passe l'entrée de démarrage de Hyprland |
 | `--no-lock-key` | passe le raccourci de verrouillage `SUPER + L` |
 | `--remove-hyprpaper` | retire hyprpaper du démarrage automatique |
+| `--keep-polkit-agent` | garde l'agent polkit déjà lancé (polkit-kde, hyprpolkitagent…) au lieu de celui de hyprdesk |
 | `--verbose` | sortie complète des commandes au terminal |
 
 ### Intégrations

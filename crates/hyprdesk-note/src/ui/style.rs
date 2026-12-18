@@ -2,7 +2,9 @@
 //! (lue par `hyprdesk-theme-client`), sinon un thème sombre par défaut.
 
 use hyprdesk_theme_client::Palette;
-use iced::widget::{button, container, text_editor, text_input};
+use iced::widget::{button, container, text_input};
+
+use crate::ui::editeur as text_editor;
 use iced::{Background, Border, Color, Theme};
 
 #[derive(Debug, Clone, Copy)]
@@ -17,6 +19,8 @@ pub struct Design {
     pub succes: Color,
     pub alerte: Color,
     pub danger: Color,
+    /// Couleurs de syntaxe, prises aux couleurs de terminal du thème.
+    pub syntaxe: Option<crate::coloration::Couleurs>,
 }
 
 fn rgb(v: u32) -> Color {
@@ -43,6 +47,7 @@ impl Design {
             succes: pick("success", 0x6fd3a0, 0x1f8a55),
             alerte: pick("warning", 0xf2c46d, 0xa66a00),
             danger: pick("danger", 0xff7b8a, 0xc0303f),
+            syntaxe: p.and_then(|p| syntaxe(p, sombre)),
         }
     }
 
@@ -162,4 +167,24 @@ impl Design {
             selection: Color { a: 0.35, ..a },
         }
     }
+}
+
+/// Les couleurs de syntaxe d'après les couleurs de terminal du thème (ses
+/// `ansi_*`), comme HyprTerm colore : clés bleues, chaînes vertes, nombres
+/// magenta, mots jaunes, attributs cyan. Sur fond sombre, les teintes
+/// claires (8 à 15). L'accent, souvent proche du texte, ne colore plus que
+/// les sections. Sans couleurs de terminal : `None`.
+fn syntaxe(p: &Palette, sombre: bool) -> Option<crate::coloration::Couleurs> {
+    let c = |n: &str| p.slot(n).map(|c| [c.r, c.g, c.b]);
+    let ansi = |base: u8| c(&format!("ansi_{}", if sombre { base + 8 } else { base }));
+    Some(crate::coloration::Couleurs {
+        cle: ansi(4)?,
+        chaine: ansi(2)?,
+        nombre: ansi(5)?,
+        mot: ansi(3)?,
+        attribut: ansi(6)?,
+        section: c("accent")?,
+        commentaire: c("fg_muted").or_else(|| c("ansi_8"))?,
+        marque: ansi(5)?,
+    })
 }

@@ -173,9 +173,15 @@ impl<'a> Ui<'a> {
             ]
             .spacing(7),
             self.rule(),
-            setting("Icon size", 32. ..=128., settings.icon_size, |v| {
+            setting("Icon size", crate::zoom::ICON, settings.icon_size, |v| {
                 Action::Pref(PrefAction::IconSize(v))
             }),
+            setting(
+                "Icon size in lists",
+                crate::zoom::ROW,
+                settings.row_size,
+                |v| Action::Pref(PrefAction::RowSize(v))
+            ),
             setting("Text size", 12. ..=22., settings.text_size, |v| {
                 Action::Pref(PrefAction::TextSize(v))
             }),

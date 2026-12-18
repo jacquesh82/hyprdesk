@@ -197,51 +197,62 @@ hyprdesk_root_install_build() {
 # shellcheck disable=SC2034 # lue par les scripts qui sourcent celui-ci
 HYPRDESK_COMPANIONS=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver)
 
-# Tous les binaires du dépôt (MLG-442), dans l'ordre de la pose : les dédiés,
-# HyprFiles (hyprdesk-scout, crates/hyprdesk-scout, avec son lien hyprfiles,
-# son entrée .desktop et son icône : packaging/hyprfiles/install.sh), HyprTerm
-# (hyprdesk-term, crates/hyprdesk-term, avec son lien hyprterm :
-# packaging/hyprterm/install.sh), HyprPerf (hyprdesk-perfmon,
-# crates/hyprdesk-perfmon, avec son lien hyprperf : packaging/hyprperf/install.sh ;
-# HyprStore, crates/hyprdesk-store, lien hyprstore : packaging/hyprstore/install.sh), puis
-# hyprdesk en dernier (il ne lance les autres que s'ils sont là). Posés,
-# mis à jour et retirés de la même façon par install.sh, update.sh et
-# uninstall.sh ; un test (src/companion.rs) compare la liste aux [[bin]] de
-# Cargo.toml et aux crates du workspace. Les sous-commandes qui tournent en
-# processus à part (hyprdesk media-player, hyprdesk-portal
-# --selecteur-partage) sont dans ces binaires : rien d'autre à poser.
-HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver hyprdesk-scout hyprdesk-term hyprdesk-perfmon hyprdesk-store hyprdesk)
+# Les binaires du bureau (MLG-442), dans l'ordre de la pose : les dédiés, puis
+# hyprdesk en dernier (il ne lance les autres que s'ils sont là). Posés, mis à
+# jour et retirés de la même façon par install.sh, update.sh et uninstall.sh ;
+# un test (src/companion.rs) compare la liste aux [[bin]] de Cargo.toml et aux
+# crates du workspace. Les sous-commandes qui tournent en processus à part
+# (hyprdesk media-player, hyprdesk-portal --selecteur-partage) sont dans ces
+# binaires : rien d'autre à poser. C'est tout ce que contient le paquet
+# hyprdesk : les applications autonomes sont plus bas.
+HYPRDESK_BINARIES=(hyprdesk-lock hyprdesk-greeter hyprdesk-polkit hyprdesk-portal hyprdesk-theme-engine hyprdesk-index hyprdesk-screensaver hyprdesk)
 # Binaires root seulement (MLG-507), jamais posés pour l'utilisateur : le
 # helper des gestes d'administration, posé par root (/usr/bin par le paquet,
 # /usr/local/bin par install.sh) avec sa politique polkit.
 # shellcheck disable=SC2034 # lue par src/companion.rs (test)
 HYPRDESK_ROOT_BINARIES=(hyprdesk-helper)
-# Liens posés avec eux : <lien>:<binaire visé>.
-HYPRDESK_BIN_LINKS=(hyprfiles:hyprdesk-scout hyprterm:hyprdesk-term hyprperf:hyprdesk-perfmon hyprstore:hyprdesk-store)
+# Les crates qui les construisent (cargo build -p).
+HYPRDESK_CRATES=(hyprdesk hyprdesk-index hyprdesk-screensaver hyprdesk-helper)
 
-# HyprNote et HyprCalc (MLG-679, MLG-683) : applications au choix, cochées par
-# défaut dans l'installation (--note-calc | --no-note-calc). À part des
-# binaires ci-dessus, que hyprdesk attend tous : celles-ci peuvent manquer.
-# Compilation : leur script (packaging/<lien>/install.sh) ; release : leur
-# paquet, hyprdesk-apps (packaging/nfpm-apps.yaml.in).
+# -- Applications autonomes : packaging/applications.tsv (MLG-700) --------------
+# HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote et HyprCalc : au choix,
+# cochées par défaut (--<nom> | --no-<nom>). À part des binaires ci-dessus, que
+# hyprdesk attend tous : celles-ci peuvent manquer. Compilation : leur script
+# (packaging/<nom>/install.sh) ; release : leur paquet, du même nom.
+
+# Les lignes de la table, sans commentaires.
+hyprdesk_apps_rows() {
+    grep -v -e '^#' -e '^[[:space:]]*$' -- "$(dirname "${BASH_SOURCE[0]}")/../packaging/applications.tsv"
+}
 # shellcheck disable=SC2034 # lue aussi par les scripts qui sourcent celui-ci
-HYPRDESK_APPS=(hyprdesk-note hyprdesk-calc)
-HYPRDESK_APP_LINKS=(hyprnote:hyprdesk-note hyprcalc:hyprdesk-calc)
+mapfile -t HYPRDESK_APPS < <(hyprdesk_apps_rows | cut -f1)
 
-# hyprdesk_apps_place <dossier construit> <dossier cible>
+# hyprdesk_app <nom> <colonne> : 2 binaire, 3 français, 4 anglais, 5 requiert.
+hyprdesk_app() { hyprdesk_apps_rows | awk -F '\t' -v n="$1" -v c="$2" '$1 == n { print $c }'; }
+# hyprdesk_app_label <nom> : son libellé, dans la langue des messages.
+hyprdesk_app_label() { hyprdesk_t "$(hyprdesk_app "$1" 3)" "$(hyprdesk_app "$1" 4)"; }
+# hyprdesk_app_there <dossier> <nom> : son binaire et sa commande y sont.
+hyprdesk_app_there() {
+    local b
+    b="$(hyprdesk_app "$2" 2)"
+    [[ -x "$1/$b" && "$(readlink -- "$1/$2")" == "$b" ]]
+}
+
+# hyprdesk_apps_place <dossier construit> <dossier cible> <nom…>
 hyprdesk_apps_place() {
-    local src="$1" dst="$2" l
-    for l in "${HYPRDESK_APP_LINKS[@]}"; do
-        bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/${l%%:*}/install.sh" \
-            --bin-dir "$dst" --binary "$src/${l#*:}" || return 1
+    local src="$1" dst="$2" a
+    shift 2
+    for a in "$@"; do
+        bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/$a/install.sh" \
+            --bin-dir "$dst" --binary "$src/$(hyprdesk_app "$a" 2)" || return 1
     done
 }
 
 # hyprdesk_apps_missing <dossier> : celles qui manquent, un nom par ligne.
 hyprdesk_apps_missing() {
-    local dir="$1" l
-    for l in "${HYPRDESK_APP_LINKS[@]}"; do
-        [[ -x "$dir/${l#*:}" && "$(readlink -- "$dir/${l%%:*}")" == "${l#*:}" ]] || echo "${l%%:*}"
+    local a
+    for a in "${HYPRDESK_APPS[@]}"; do
+        hyprdesk_app_there "$1" "$a" || echo "$a"
     done
     return 0
 }
@@ -250,68 +261,120 @@ hyprdesk_apps_missing() {
 # l'utilisateur ; --si-paquet : seulement celles que /usr/bin fournit (elles
 # passeraient devant dans le PATH). Écrit les noms retirés.
 hyprdesk_apps_remove() {
-    local dir="$1" l
-    for l in "${HYPRDESK_APP_LINKS[@]}"; do
-        [[ -e "$dir/${l#*:}" ]] || continue
-        [[ "${2:-}" != --si-paquet || -x "/usr/bin/${l#*:}" ]] || continue
-        bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/${l%%:*}/uninstall.sh" --bin-dir "$dir" || continue
-        echo "${l%%:*}"
+    local dir="$1" a b
+    for a in "${HYPRDESK_APPS[@]}"; do
+        b="$(hyprdesk_app "$a" 2)"
+        [[ -e "$dir/$b" || -L "$dir/$a" ]] || continue
+        [[ "${2:-}" != --si-paquet || -x "/usr/bin/$b" ]] || continue
+        bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/$a/uninstall.sh" --bin-dir "$dir" || continue
+        echo "$a"
     done
     return 0
 }
 
-# Une application posée ne prend pas la place d'une autre : celle qui ouvrait
-# les fichiers texte et Markdown avant HyprNote le reste. Sans réglage
-# explicite, le système prendrait sinon la première qui se déclare.
-#   hyprdesk_text_defaults           → « type<TAB>application » en place
-#   hyprdesk_text_defaults_keep <…>  → remet celles qui ont changé (écrit leur
-#                                      nom) ; rien là où il n'y en avait pas
-hyprdesk_text_defaults() {
-    local m
-    command -v xdg-mime >/dev/null 2>&1 || return 0
-    for m in text/plain text/markdown; do
-        printf '%s\t%s\n' "$m" "$(xdg-mime query default "$m" 2>/dev/null || true)"
-    done
+# hyprdesk_build_args <nom…> : les options de cargo build pour le bureau et
+# ces applications, une par ligne.
+hyprdesk_build_args() {
+    local x
+    for x in "${HYPRDESK_CRATES[@]}"; do printf '%s\n' -p "$x"; done
+    for x in "$@"; do printf '%s\n' -p "$(hyprdesk_app "$x" 2)"; done
 }
-hyprdesk_text_defaults_keep() {
-    local m app
-    while IFS=$'\t' read -r m app; do
-        [[ -n "$app" ]] || continue
-        [[ "$(xdg-mime query default "$m" 2>/dev/null || true)" == "$app" ]] && continue
-        xdg-mime default "$app" "$m" >/dev/null 2>&1 && echo "$m : ${app%.desktop}"
-    done <<< "$1"
+
+# HyprNote, éditeur des fichiers texte : ces types (MLG-706), déclarés aussi
+# par son .desktop (src/companion.rs le vérifie). Il en devient l'éditeur par
+# défaut là où la personne n'en a pas choisi.
+HYPRNOTE_TYPES=(text/plain text/markdown application/json application/yaml application/x-yaml application/xml application/toml text/csv text/tab-separated-values text/x-log)
+HYPRNOTE_DESKTOP=io.github.jacquesh82.HyprNote.desktop
+
+# hyprdesk_mime_choice <type> : l'application choisie pour ce type, rien
+# sinon. Un choix est une ligne de [Default Applications] d'un mimeapps.list de
+# configuration (le sien, celui de l'administrateur), pour le type ou l'un de
+# ses alias (application/x-yaml ↔ application/yaml) ; ce que le système prend
+# faute de choix (la première application qui se déclare, le défaut de la
+# distribution) n'en est pas un.
+hyprdesk_mime_choice() {
+    local cfg="${XDG_CONFIG_HOME:-$HOME/.config}" d desk f app
+    local -a types=("$1") dirs files desks
+    IFS=: read -ra dirs <<< "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    for d in "${dirs[@]}"; do
+        [[ -r "$d/mime/aliases" ]] || continue
+        mapfile -t -O "${#types[@]}" types < <(awk -v t="$1" '$1 == t { print $2 } $2 == t { print $1 }' "$d/mime/aliases")
+    done
+    IFS=: read -ra desks <<< "${XDG_CURRENT_DESKTOP:-}"
+    IFS=: read -ra dirs <<< "${XDG_CONFIG_DIRS:-/etc/xdg}"
+    for d in "$cfg" "${dirs[@]}"; do
+        for desk in "${desks[@]}"; do
+            [[ -n "$desk" ]] && files+=("$d/${desk,,}-mimeapps.list")
+        done
+        files+=("$d/mimeapps.list")
+    done
+    # Celui de hyprdesk (« Toujours ouvrir avec »), et l'ancien emplacement.
+    files+=("$cfg/hyprdesk-mimeapps.list" "${XDG_DATA_HOME:-$HOME/.local/share}/applications/mimeapps.list")
+    for f in "${files[@]}"; do
+        [[ -r "$f" ]] || continue
+        app="$(awk -v t="${types[*]}" '
+            BEGIN { n = split(t, l, " "); for (i = 1; i <= n; i++) voulu[l[i]] = 1 }
+            /^[ \t]*\[/ { dans = ($0 ~ /^[ \t]*\[Default Applications\][ \t]*$/); next }
+            dans {
+                k = $0; sub(/[ \t]*=.*/, "", k); sub(/^[ \t]+/, "", k)
+                if (!(k in voulu) || index($0, "=") == 0) next
+                v = substr($0, index($0, "=") + 1); gsub(/^[ \t;]+|[ \t;]+$/, "", v)
+                sub(/;.*/, "", v)
+                if (v != "") { print v; exit }
+            }' "$f")"
+        [[ -n "$app" ]] && { echo "$app"; return 0; }
+    done
     return 0
+}
+
+# hyprdesk_hyprnote_defaults : HyprNote par défaut pour chaque type de
+# HYPRNOTE_TYPES sans choix. Une ligne par type : « pose<TAB>type », ou
+# « garde<TAB>type<TAB>application choisie ».
+hyprdesk_hyprnote_defaults() {
+    local m app
+    command -v xdg-mime >/dev/null 2>&1 || return 0
+    for m in "${HYPRNOTE_TYPES[@]}"; do
+        app="$(hyprdesk_mime_choice "$m")"
+        if [[ -n "$app" ]]; then
+            printf 'garde\t%s\t%s\n' "$m" "$app"
+        elif xdg-mime default "$HYPRNOTE_DESKTOP" "$m" >/dev/null 2>&1; then
+            printf 'pose\t%s\n' "$m"
+        fi
+    done
+    return 0
+}
+
+# hyprdesk_hyprnote_defaults_remove <mimeapps.list> : retire de
+# [Default Applications] les lignes qui donnent HyprNote seul à un type de
+# HYPRNOTE_TYPES (désinstallation) ; le système reprend son choix d'avant.
+hyprdesk_hyprnote_defaults_remove() {
+    local f="$1" tmp
+    [[ -f "$f" ]] || return 0
+    tmp="$(mktemp "$f.XXXXXX")" || return 1
+    if awk -v t="${HYPRNOTE_TYPES[*]}" -v app="$HYPRNOTE_DESKTOP" '
+        BEGIN { n = split(t, l, " "); for (i = 1; i <= n; i++) voulu[l[i]] = 1 }
+        /^[ \t]*\[/ { dans = ($0 ~ /^[ \t]*\[Default Applications\][ \t]*$/) }
+        dans && index($0, "=") {
+            k = $0; sub(/[ \t]*=.*/, "", k); sub(/^[ \t]+/, "", k)
+            v = substr($0, index($0, "=") + 1); gsub(/^[ \t;]+|[ \t;]+$/, "", v)
+            if ((k in voulu) && v == app) next
+        }
+        { print }' "$f" > "$tmp" && mv -f -- "$tmp" "$f"; then
+        return 0
+    fi
+    rm -f -- "$tmp"
+    return 1
 }
 
 # hyprdesk_bins_place <dossier construit> <dossier cible> : compilation, pose
-# de tous les binaires. Chaque copie remplace l'ancienne d'un coup (mv),
-# jamais un binaire à moitié écrit ; HyprFiles par son script (lien, entrée
-# .desktop, icône). Code 1 au premier binaire absent ou impossible à poser.
+# de tous les binaires du bureau. Chaque copie remplace l'ancienne d'un coup
+# (mv), jamais un binaire à moitié écrit. Code 1 au premier binaire absent ou
+# impossible à poser.
 hyprdesk_bins_place() {
     local src="$1" dst="$2" b stage
     mkdir -p -- "$dst" || return 1
     for b in "${HYPRDESK_BINARIES[@]}"; do
         [[ -x "$src/$b" ]] || { hd_ko "$b : $(hyprdesk_t "absent de" "missing from") $src"; return 1; }
-        if [[ "$b" == hyprdesk-scout ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprfiles/install.sh" \
-                --bin-dir "$dst" --binary "$src/$b" || return 1
-            continue
-        fi
-        if [[ "$b" == hyprdesk-term ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprterm/install.sh" \
-                --bin-dir "$dst" --binary "$src/$b" || return 1
-            continue
-        fi
-        if [[ "$b" == hyprdesk-perfmon ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprperf/install.sh" \
-                --bin-dir "$dst" --binary "$src/$b" || return 1
-            continue
-        fi
-        if [[ "$b" == hyprdesk-store ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprstore/install.sh" \
-                --bin-dir "$dst" --binary "$src/$b" || return 1
-            continue
-        fi
         stage="$(mktemp "$dst/.hyprdesk-install.XXXXXX")" || return 1
         if ! install -m755 -- "$src/$b" "$stage" || ! mv -f -- "$stage" "$dst/$b"; then
             rm -f -- "$stage"
@@ -320,15 +383,12 @@ hyprdesk_bins_place() {
     done
 }
 
-# hyprdesk_bins_missing <dossier> : les binaires (et liens) absents du
-# dossier, un par ligne.
+# hyprdesk_bins_missing <dossier> : les binaires absents du dossier, un par
+# ligne.
 hyprdesk_bins_missing() {
-    local dir="$1" b l
+    local dir="$1" b
     for b in "${HYPRDESK_BINARIES[@]}"; do
         [[ -x "$dir/$b" ]] || echo "$b"
-    done
-    for l in "${HYPRDESK_BIN_LINKS[@]}"; do
-        [[ -L "$dir/${l%%:*}" && "$(readlink -- "$dir/${l%%:*}")" == "${l#*:}" ]] || echo "${l%%:*}"
     done
     return 0
 }
@@ -346,24 +406,14 @@ hyprdesk_bins_differ() {
 # hyprdesk_bins_clear_user <dossier> : paquet installé, les copies de
 # l'utilisateur (installations d'avant, ou une compilation) passeraient
 # devant /usr/bin dans le PATH : chaque binaire que le paquet fournit est
-# retiré du dossier (HyprFiles avec son lien et son entrée .desktop). Écrit
-# les noms retirés ; ceux que le paquet ne fournit pas restent.
+# retiré du dossier. Écrit les noms retirés ; ceux que le paquet ne fournit
+# pas restent.
 hyprdesk_bins_clear_user() {
     local dir="$1" b
     for b in "${HYPRDESK_BINARIES[@]}"; do
         [[ -e "$dir/$b" || -L "$dir/$b" ]] || continue
         [[ -x "/usr/bin/$b" ]] || continue
-        if [[ "$b" == hyprdesk-scout ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprfiles/uninstall.sh" --bin-dir "$dir" || continue
-        elif [[ "$b" == hyprdesk-term ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprterm/uninstall.sh" --bin-dir "$dir" || continue
-        elif [[ "$b" == hyprdesk-perfmon ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprperf/uninstall.sh" --bin-dir "$dir" || continue
-        elif [[ "$b" == hyprdesk-store ]]; then
-            bash "$(dirname "${BASH_SOURCE[0]}")/../packaging/hyprstore/uninstall.sh" --bin-dir "$dir" || continue
-        else
-            rm -f -- "${dir:?}/$b" || continue
-        fi
+        rm -f -- "${dir:?}/$b" || continue
         echo "$b"
     done
     return 0
@@ -849,13 +899,32 @@ hyprdesk_fingerprint_reader() {
     return 1
 }
 
+# hyprdesk_refresh_repos <gestionnaire> : la liste des paquets à jour, une
+# fois par installation (HYPRDESK_REPOS_FRESH), avant d'en installer. Sans
+# elle, une liste vieille de quelques semaines nomme des versions que les
+# miroirs n'ont plus : tout échoue (« failed retrieving file », MLG-704).
+# Arch n'accepte pas de rafraîchir sans mettre à jour (mise à jour partielle) :
+# le système entier est mis à jour, comme pour Hyprland.
+hyprdesk_refresh_repos() {
+    [[ "${HYPRDESK_REPOS_FRESH:-0}" == 1 ]] && return 0
+    case "$1" in
+        pacman) hyprdesk_root pacman -Syu --noconfirm ;;
+        apt-get) hyprdesk_root apt-get update -qq ;;
+        dnf) hyprdesk_root dnf makecache -q ;;
+        zypper) hyprdesk_root zypper --non-interactive --quiet refresh ;;
+        *) return 0 ;;
+    esac || return 1
+    export HYPRDESK_REPOS_FRESH=1
+}
+
 hyprdesk_install_packages() {
     local pm="$1"; shift
     # Notés dans l'état d'origine : uninstall.sh --restore propose de les retirer.
     if command -v origine_note_pkgs >/dev/null 2>&1; then origine_note_pkgs "$@"; fi
+    hyprdesk_refresh_repos "$pm" || return 1
     case "$pm" in
         pacman) hyprdesk_root pacman -S --needed --noconfirm "$@" ;;
-        apt-get) hyprdesk_root apt-get update -qq && hyprdesk_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null ;;
+        apt-get) hyprdesk_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null ;;
         dnf) hyprdesk_root dnf install -y -q "$@" ;;
         zypper) hyprdesk_root zypper --non-interactive --quiet install "$@" ;;
     esac
@@ -886,7 +955,7 @@ hyprdesk_hyprland_abi() {
 # complète, pacman n'acceptant pas de mise à jour partielle).
 hyprdesk_upgrade_hyprland() {
     case "${1:-$(hyprdesk_pm)}" in
-        pacman) hyprdesk_root pacman -Syu --needed --noconfirm hyprland ;;
+        pacman) hyprdesk_root pacman -Syu --needed --noconfirm hyprland && export HYPRDESK_REPOS_FRESH=1 ;;
         apt-get) hyprdesk_root apt-get update -qq && hyprdesk_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hyprland >/dev/null ;;
         dnf) hyprdesk_root dnf install -y -q hyprland && hyprdesk_root dnf upgrade -y -q hyprland ;;
         zypper) hyprdesk_root zypper --non-interactive --quiet install hyprland ;;
