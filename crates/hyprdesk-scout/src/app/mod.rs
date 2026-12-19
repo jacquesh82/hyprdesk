@@ -288,6 +288,10 @@ pub struct App {
     startup_error: Option<String>,
     server: Option<Arc<ipc::Server>>,
     focused: Option<window::Id>,
+    /// Sélection dite au bureau (aperçu du Panorama, MLG-735).
+    published: HashSet<PathBuf>,
+    /// Dernière fois que le retour du clavier l'a fait redire.
+    said_again: Option<std::time::Instant>,
 }
 
 const START_SIZE: Size = Size::new(1140., 725.);
@@ -360,6 +364,8 @@ impl App {
             startup_error,
             server,
             focused: None,
+            published: HashSet::new(),
+            said_again: None,
         };
         if matches!(request, Request::Restore) && app.settings.restore_session {
             let previous = config::read::<Vec<SavedWindow>>(&app.roots.state.join("session.json"));
@@ -1105,6 +1111,39 @@ impl App {
             ))
         });
         Task::batch([worker, Task::stream(receive)])
+    }
+
+    /// `update`, puis la sélection de la fenêtre de devant dite au bureau si
+    /// elle a changé, ou si cette fenêtre vient de prendre le clavier (le
+    /// bureau a pu montrer la sienne entre-temps).
+    pub fn step(&mut self, message: Message) -> Task<Message> {
+        // Au plus une fois par seconde : lire le presse-papiers peut prendre
+        // et rendre le clavier en boucle (compositeur sans `data-control`).
+        let focus = matches!(message, Message::Focused(_))
+            && self
+                .said_again
+                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1));
+        if focus {
+            self.said_again = Some(std::time::Instant::now());
+        }
+        let task = self.update(message);
+        if let Some(paths) = self.selection_to_publish(focus) {
+            hyprdesk_files::bridge::publish_selection(&paths);
+        }
+        task
+    }
+
+    /// La sélection à dire au bureau ; `None` : rien de nouveau.
+    pub(crate) fn selection_to_publish(&mut self, again: bool) -> Option<Vec<PathBuf>> {
+        let browser = self.target_window().and_then(|id| self.browsers.get(&id));
+        let none = HashSet::new();
+        let selected = browser.map_or(&none, |b| &b.tab().slot().selected);
+        if *selected == self.published && !(again && !selected.is_empty()) {
+            return None;
+        }
+        let paths = browser.map(selected_paths).unwrap_or_default();
+        self.published = selected.clone();
+        Some(paths)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {

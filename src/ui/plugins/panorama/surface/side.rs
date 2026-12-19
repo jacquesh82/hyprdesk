@@ -337,6 +337,7 @@ impl App {
                     "meteo" if self.panorama_meteo_shown() => self.panorama_meteo_refresh(),
                     "news" => self.panorama_news_tick(),
                     "youtube" => self.panorama_youtube_tick(),
+                    "quicklook" => self.panorama_look_tick(),
                     _ => Task::none(),
                 };
                 Task::batch([remember, read])
@@ -714,6 +715,9 @@ impl App {
         }
         if c.modules.iter().any(|m| m == "youtube") {
             tasks.push(self.panorama_youtube_tick());
+        }
+        if c.modules.iter().any(|m| m == "quicklook") {
+            tasks.push(self.panorama_look_tick());
         }
         Task::batch(tasks)
     }

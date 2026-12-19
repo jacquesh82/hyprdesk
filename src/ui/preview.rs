@@ -45,7 +45,7 @@ struct Preview {
     dialogue: super::filechooser::Dialogue,
 }
 
-const SCENES: [&str; 257] = [
+const SCENES: [&str; 260] = [
     "desktop",
     "typography",
     "icons",
@@ -245,6 +245,9 @@ const SCENES: [&str; 257] = [
     "panorama-notes-reglages",
     // StreamDeck : le pavé dans la zone d'accueil du côte à côte (deux pages),
     // vide, seul dans la bande du profil Raccourcis, puis son panneau.
+    "panorama-quicklook",
+    "panorama-quicklook-seul",
+    "panorama-quicklook-vide",
     "panorama-streamdeck",
     "panorama-streamdeck-vide",
     "panorama-streamdeck-bande",
@@ -4932,6 +4935,25 @@ impl Preview {
                 p.meteo_read = true;
                 let sp = p.split.insert(Default::default());
                 sp.modules = vec!["notes".into(), "meteo".into(), "hue".into(), "voice".into()];
+            }
+            // Coup d'œil (MLG-735) dans la zone d'accueil : la mosaïque à côté
+            // d'un autre module, un seul fichier en grand, aucun.
+            if let Some(scene) = SCENES[self.scene].strip_prefix("panorama-quicklook") {
+                use crate::panorama::modules::quicklook;
+                let g = &mut Arc::make_mut(&mut self.app.cfg).general;
+                g.panorama.layout = Layout::Dashboard;
+                g.panorama.design.shortcut_profile = "audio".into();
+                let theme = g.icon_theme.clone();
+                let mut paths = demo::selection();
+                match scene {
+                    "-seul" => paths.truncate(1),
+                    "-vide" => paths.clear(),
+                    _ => {}
+                }
+                let p = &mut self.app.panorama;
+                p.look = panorama::Look::sample(paths, theme.as_deref());
+                let sp = p.split.insert(Default::default());
+                sp.modules = vec![quicklook::ID.into()];
             }
             // StreamDeck : le pavé dans la zone d'accueil du côte à côte
             // (profil Musique) — deux pages de touches de la bibliothèque —,

@@ -645,7 +645,6 @@ impl App {
             PMsg::Layout(l) => {
                 // Nouvelle disposition : chaque écran revient à sa vue composée.
                 self.panorama.page.clear();
-                self.panorama.picker = None;
                 self.panorama_save_cfg(|c| c.layout = l)
             }
             PMsg::Pane(i, d) => {
@@ -1528,9 +1527,6 @@ impl App {
                 Some(s) if self.panorama.notifs.as_deref() == Some(s.key.as_str()) => {
                     stack![inner, self.panorama_notifs(&s)].into()
                 }
-                Some(s) if self.panorama.picker.as_deref() == Some(s.key.as_str()) => {
-                    stack![inner, self.panorama_picker(&s)].into()
-                }
                 Some(s) => {
                     let mut layers = vec![inner];
                     layers.extend(self.panorama_dots_overlay(&s));
@@ -1909,120 +1905,6 @@ impl App {
             .into()
     }
 
-    /// Choix de la disposition (geste de bas en haut) : une tuile par
-    /// disposition, avec son schéma ; toucher à côté ou glisser vers le bas
-    /// le ferme.
-    fn panorama_picker(&self, s: &Surf) -> Element<'_, Msg> {
-        let (bg, fg, accent) = self.panorama_palette();
-        let c = &self.cfg.general.panorama;
-        let n = Layout::ALL.len() as f32;
-        let side = (s.h * 0.62).min((s.w * 0.9) / n - 16.0).max(60.0);
-        let plan_h = side * 0.5;
-        let plan_w = if s.w >= s.h {
-            (plan_h * s.w / s.h).min(side * 0.86)
-        } else {
-            plan_h * 0.6
-        };
-        let mut tiles = row![].spacing(16).align_y(Alignment::Center);
-        for l in Layout::ALL {
-            let on = l == c.layout;
-            // Schéma : les zones de la disposition, à l'échelle de l'écran.
-            let rects: Vec<[f32; 4]> = match l {
-                Layout::Single => vec![[0.0, 0.0, plan_w, plan_h]],
-                Layout::Dashboard => c
-                    .design
-                    .active_tiles(plan_w, plan_h)
-                    .iter()
-                    .map(|t| [t.x * plan_w, t.y * plan_h, t.w * plan_w, t.h * plan_h])
-                    .collect(),
-                l => c
-                    .split_of(l)
-                    .map(|sp| sp.rects(plan_w, plan_h, 3.0))
-                    .unwrap_or_default(),
-            };
-            let mut plan = iced::widget::Stack::new().width(plan_w).height(plan_h);
-            for [x, y, w, h] in rects {
-                plan = plan.push(
-                    iced::widget::pin(
-                        container(Space::new())
-                            .width(w.max(2.0))
-                            .height(h.max(2.0))
-                            .style(move |_| container::Style {
-                                background: Some(Color { a: 0.35, ..accent }.into()),
-                                border: Border::default().rounded(3.0),
-                                ..Default::default()
-                            }),
-                    )
-                    .x(x)
-                    .y(y),
-                );
-            }
-            tiles = tiles.push(
-                button(
-                    column![
-                        plan,
-                        text(l.short())
-                            .size(side * 0.16)
-                            .font(self.panorama_font())
-                            .color(fg),
-                    ]
-                    .spacing(side * 0.08)
-                    .align_x(Alignment::Center),
-                )
-                .width(side)
-                .height(side)
-                .padding(side * 0.1)
-                .on_press(wrap(PMsg::Layout(l)))
-                .style(move |_, st| button::Style {
-                    background: Some(
-                        match st {
-                            button::Status::Pressed => Color { a: 0.5, ..accent },
-                            _ if on => Color { a: 0.22, ..accent },
-                            button::Status::Hovered => Color { a: 0.16, ..fg },
-                            _ => Color { a: 0.08, ..fg },
-                        }
-                        .into(),
-                    ),
-                    border: Border {
-                        color: Color {
-                            a: if on { 0.9 } else { 0.2 },
-                            ..accent
-                        },
-                        width: if on { 2.0 } else { 1.0 },
-                        radius: (side * 0.14).into(),
-                    },
-                    ..Default::default()
-                }),
-            );
-        }
-        let axis = if s.w >= s.h {
-            Axis::Horizontal
-        } else {
-            Axis::Vertical
-        };
-        let panel = iced::widget::mouse_area(
-            container(tiles)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill)
-                .style(move |_| container::Style {
-                    background: Some(Color { a: 0.82, ..bg }.into()),
-                    ..Default::default()
-                }),
-        )
-        .on_press(wrap(PMsg::PickerClose));
-        swipe(panel, axis, |_| wrap(PMsg::PickerClose))
-            .on_cross(|d| {
-                if d < 0 {
-                    wrap(PMsg::PickerClose)
-                } else {
-                    wrap(PMsg::Pressed)
-                }
-            })
-            .into()
-    }
-
     fn view_panorama_surface_inner(&self, id: Id) -> Element<'_, Msg> {
         let Some(s) = self.panorama_surf(id) else {
             return Space::new().into();
@@ -2282,6 +2164,7 @@ impl App {
             "news" => self.panorama_news(iced::Size::new(content.w, content.h)),
             "youtube" => self.panorama_youtube(iced::Size::new(content.w, content.h)),
             "streamdeck" => self.panorama_streamdeck(&s.key, iced::Size::new(content.w, content.h)),
+            "quicklook" => self.panorama_quicklook(iced::Size::new(content.w, content.h)),
             "updates" => self.panorama_updates(iced::Size::new(content.w, content.h)),
             "aside" => self.panorama_aside(&s.key, iced::Size::new(content.w, content.h)),
             // Webradio en cours : barre « flux vocal ».
@@ -3103,15 +2986,13 @@ impl App {
 }
 
 /// Bords suivis sur les pages du Panorama.
-const EDGES: &[Edge] = &[Edge::Bottom, Edge::Top, Edge::Right];
+const EDGES: &[Edge] = &[Edge::Top, Edge::Right];
 
-/// Bas : choix de la disposition ; haut : fermer ou masquer ; droite :
-/// notifications.
+/// Haut : fermer ou masquer ; droite : notifications.
 fn edge_msg(key: String) -> impl Fn(Edge) -> Msg {
     move |e| match e {
-        Edge::Bottom => wrap(PMsg::Cross(key.clone(), 1)),
-        Edge::Top => wrap(PMsg::Cross(key.clone(), -1)),
-        Edge::Right | Edge::Left => wrap(PMsg::Notifs(Some(key.clone()))),
+        Edge::Top => wrap(PMsg::Dismiss(key.clone())),
+        Edge::Right | Edge::Bottom | Edge::Left => wrap(PMsg::Notifs(Some(key.clone()))),
     }
 }
 

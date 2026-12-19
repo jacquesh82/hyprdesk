@@ -114,6 +114,9 @@ pub enum Command {
     /// HyprFiles : icône d'éléments glissés hors de sa fenêtre, à dessiner
     /// au-dessus de tout (`drag-ghost show <uri>…` / `hide`, MLG-515).
     DragGhost(String),
+    /// HyprFiles : ses éléments choisis, pour l'aperçu du Panorama
+    /// (`files-selection <total> <uri>…`, MLG-735).
+    FilesSelection(String),
 }
 
 /// Réponse de l'interface à la `drop-query` en cours.
@@ -195,6 +198,9 @@ impl Command {
             "panorama" => Command::Panorama("toggle".into()),
             m if m.starts_with("panorama ") => Command::Panorama(m[9..].trim().to_string()),
             m if m.starts_with("drop-query ") => Command::DropQuery(m[11..].trim().to_string()),
+            m if m.starts_with("files-selection ") => {
+                Command::FilesSelection(m[16..].trim().to_string())
+            }
             m if m.starts_with("drag-ghost ") => Command::DragGhost(m[11..].trim().to_string()),
             m if m.starts_with("problem-show ") => {
                 Command::ProblemShow(serde_json::from_str(&m[13..]).ok()?)
@@ -224,6 +230,7 @@ impl Command {
             Command::Panorama(a) => format!("panorama {a}"),
             Command::DropQuery(q) => format!("drop-query {q}"),
             Command::DragGhost(q) => format!("drag-ghost {q}"),
+            Command::FilesSelection(q) => format!("files-selection {q}"),
             Command::Ask(o, t) => format!(
                 "ask {}",
                 serde_json::to_string(&(o, t)).unwrap_or_else(|_| "[\"\",\"\"]".into())
@@ -283,6 +290,7 @@ impl Command {
             Command::Panorama(_) => "panorama",
             Command::DropQuery(_) => "drop-query",
             Command::DragGhost(_) => "drag-ghost",
+            Command::FilesSelection(_) => "files-selection",
         }
     }
 }

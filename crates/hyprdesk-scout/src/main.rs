@@ -182,7 +182,7 @@ fn run(
     };
     let result = iced::daemon(
         move || app::App::boot(roots.clone(), request.clone(), server.clone()),
-        app::App::update,
+        app::App::step,
         app::App::view,
     )
     .title(app::App::title)
@@ -193,6 +193,7 @@ fn run(
     .font(include_bytes!("../../../assets/fonts/mindlog/Mindlog-SemiBold.ttf").as_slice())
     .default_font(iced::Font::with_name("Mindlog"))
     .run();
+    hyprdesk_files::bridge::clear_selection();
     if let Err(error) = result {
         eprintln!("hyprdesk-scout: {error}");
         return std::process::ExitCode::FAILURE;

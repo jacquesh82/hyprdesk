@@ -385,6 +385,10 @@ pub fn get_weighted(name: &str, weight: iced::font::Weight) -> Option<svg::Handl
         "hyprdesk-youtube" => {
             r#"<rect x="3" y="4" width="18" height="12" rx="3"/><path d="M10.5 7.5v5l4-2.5z"/><path d="M6 20v-1M10 20v-1M14 20v-1M18 20v-1"/>"#
         }
+        // Coup d'œil : un œil.
+        "hyprdesk-quicklook" => {
+            r#"<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>"#
+        }
         // Notes : un crayon.
         "accessories-text-editor" | "document-edit" => {
             r#"<path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M14 8l3 3"/>"#

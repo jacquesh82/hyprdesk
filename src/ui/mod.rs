@@ -4915,6 +4915,7 @@ impl App {
             self.sync_hyprbars(),
             self.sync_desktop_focus(),
             self.sync_drag_ghost(),
+            self.panorama_look_desk(),
         ]);
         tracing::trace!(
             message = name,
@@ -5139,6 +5140,7 @@ impl App {
                 control::Command::ScreensOff => self.screens_off(),
                 control::Command::DropQuery(q) => self.desk_drop_query(q),
                 control::Command::DragGhost(q) => self.files_ghost_request(&q),
+                control::Command::FilesSelection(q) => self.panorama_look_files(&q),
                 control::Command::ColorTest => {
                     self.colors_update(if self.color_test.wins.is_empty() {
                         plugins::colors::Msg::TestOpen
