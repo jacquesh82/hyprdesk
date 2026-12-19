@@ -113,7 +113,7 @@ pub struct TerminalView<'a, Message> {
     on_scroll: Option<Callback<'a, i32, Message>>,
     on_open: Option<Callback<'a, String, Message>>,
     on_word: Option<Callback<'a, String, Message>>,
-    on_path: Option<Callback<'a, Vec<String>, Message>>,
+    on_path: Option<Callback<'a, Vec<String>, Option<Message>>>,
     on_hint: Option<HintHook<'a, Message>>,
     on_select: Option<Callback<'a, Option<String>, Message>>,
     on_animate: Option<Box<dyn Fn() -> Message + 'a>>,
@@ -219,7 +219,9 @@ impl<'a, Message> TerminalView<'a, Message> {
 
     /// Ctrl + clic sur un chemin (MLG-598) : ses formes possibles, de la
     /// plus longue recollée à travers les fins de ligne au mot seul.
-    pub fn on_path(mut self, f: impl Fn(Vec<String>) -> Message + 'a) -> Self {
+    /// `None` : aucune n'existe ; si le programme a pris la souris, le clic
+    /// lui revient (MLG-738).
+    pub fn on_path(mut self, f: impl Fn(Vec<String>) -> Option<Message> + 'a) -> Self {
         self.on_path = Some(Box::new(f));
         self
     }

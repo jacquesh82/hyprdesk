@@ -27,6 +27,11 @@ and this project adheres to
   in the modules band, the curves of the System module now scroll
   continuously, as on a System page, instead of jumping once per second. Its
   readings are also taken when no page shows System.
+- **HyprTerm: Ctrl + click on a path works inside programs that take the
+  mouse** — in Claude Code's full-screen view, vim or htop, the click went to
+  the program and nothing opened. A path that exists, or a `file://` link, now
+  shows in HyprFiles there too; anything else still goes to the program.
+  `file://` links show in HyprFiles instead of opening the file (MLG-738).
 
 ## [0.5.2] - 2026-12-18
 

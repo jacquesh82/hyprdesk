@@ -375,7 +375,9 @@ fn panes<'a>(
             .on_resize(move |g| Message::Resize(tid, g))
             .on_scroll(move |n| Message::Scroll(tid, n))
             .on_open(Message::OpenUrl)
-            .on_path(move |paths| Message::OpenPath(tid, paths))
+            .on_path(move |paths| {
+                crate::app::resolve_path(&paths, t.prompt_cwd().as_deref()).map(Message::ShowPath)
+            })
             // La liste de complétion passe avant les raccourcis.
             .on_key(move |k, p, m| {
                 app.complete_key(tid, k, m)
