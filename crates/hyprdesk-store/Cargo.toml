@@ -34,7 +34,7 @@ serde_json = "1"
 # Catalogue et historique ; SQLite embarqué (FTS5 compris), déjà au graphe.
 rusqlite = { version = "0.43", features = ["bundled"] }
 # config.toml.
-toml = "0.9"
+toml = "1.2"
 # Catalogues AppStream (XML, souvent compressés).
 flate2 = "1.1.11"
 quick-xml = "0.41"
