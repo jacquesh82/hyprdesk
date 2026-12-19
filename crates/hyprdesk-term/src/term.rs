@@ -259,7 +259,7 @@ impl Term {
                 }
                 ScreenEvent::Bell => out.push(Effect::Bell),
                 ScreenEvent::Cwd(url) => {
-                    if let Some(cwd) = cwd_of_url(&url) {
+                    if let Some(cwd) = path_of_url(&url) {
                         if self.osc7.as_ref() != Some(&cwd) {
                             out.push(Effect::Cwd);
                         }
@@ -388,8 +388,8 @@ impl Drop for Term {
     }
 }
 
-/// `file://hôte/chemin` (OSC 7) → chemin, s'il est local.
-fn cwd_of_url(url: &str) -> Option<PathBuf> {
+/// `file://hôte/chemin` (OSC 7, OSC 8) → chemin, s'il est local.
+pub fn path_of_url(url: &str) -> Option<PathBuf> {
     let rest = url
         .strip_prefix("file://")
         .or_else(|| url.strip_prefix("kitty-shell-cwd://"))?;
@@ -488,23 +488,23 @@ mod tests {
     #[test]
     fn dossier_osc7() {
         assert_eq!(
-            cwd_of_url("file://machine/home/moi/Mes%20documents"),
+            path_of_url("file://machine/home/moi/Mes%20documents"),
             Some(PathBuf::from("/home/moi/Mes documents"))
         );
-        assert_eq!(cwd_of_url("file:///tmp"), Some(PathBuf::from("/tmp")));
-        assert_eq!(cwd_of_url("http://x/y"), None);
-        assert_eq!(cwd_of_url("file://%"), None);
+        assert_eq!(path_of_url("file:///tmp"), Some(PathBuf::from("/tmp")));
+        assert_eq!(path_of_url("http://x/y"), None);
+        assert_eq!(path_of_url("file://%"), None);
     }
 
     #[cfg(windows)]
     #[test]
     fn dossier_osc7_windows() {
         assert_eq!(
-            cwd_of_url("file://localhost/C:/Mes%20documents/%C3%A9t%C3%A9"),
+            path_of_url("file://localhost/C:/Mes%20documents/%C3%A9t%C3%A9"),
             Some(PathBuf::from("C:/Mes documents/été"))
         );
-        assert_eq!(cwd_of_url("file://remote/C:/Windows"), None);
-        assert_eq!(cwd_of_url("file:///home/moi"), None);
+        assert_eq!(path_of_url("file://remote/C:/Windows"), None);
+        assert_eq!(path_of_url("file:///home/moi"), None);
     }
 
     #[test]

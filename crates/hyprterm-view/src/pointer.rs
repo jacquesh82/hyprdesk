@@ -54,6 +54,24 @@ impl<'a, Message> TerminalView<'a, Message> {
         self.screen.modes.mouse_tracking != MouseTracking::None && !state.modifiers.shift()
     }
 
+    /// Fichier local sous la cellule, que Ctrl + clic ouvre même quand le
+    /// programme a pris la souris (MLG-738) : lien `file://`, sinon chemin
+    /// qui existe. Les adresses web restent au programme, qui les ouvre
+    /// lui-même.
+    fn local_target(&self, abs: i64, x: usize) -> Option<Message> {
+        if let Some(url) = hyprterm_vt::links::link_at(self.screen, abs, x) {
+            return url
+                .starts_with("file://")
+                .then(|| self.on_open.as_ref().map(|f| f(url)))
+                .flatten();
+        }
+        let paths = hyprterm_vt::paths::path_candidates(self.screen, abs, x);
+        if paths.is_empty() {
+            return None;
+        }
+        self.on_path.as_ref().and_then(|f| f(paths))
+    }
+
     fn send(&self, shell: &mut Shell<'_, Message>, bytes: Vec<u8>) {
         if let Some(f) = &self.on_input {
             shell.publish(f(bytes));
@@ -119,6 +137,16 @@ impl<'a, Message> TerminalView<'a, Message> {
                     return false;
                 };
                 if self.reporting(state) {
+                    if button == vtmouse::LEFT
+                        && state.modifiers.control()
+                        && !state.modifiers.alt()
+                        && let Some(message) = self.local_target(abs, cell.0)
+                    {
+                        // Ni l'appui ni le relâchement ne vont au programme.
+                        state.pressed = None;
+                        shell.publish(message);
+                        return true;
+                    }
                     state.pressed = Some((button, true));
                     self.report(state, shell, button, Action::Press, cell, pixel);
                     return true;
@@ -150,7 +178,9 @@ impl<'a, Message> TerminalView<'a, Message> {
                         {
                             let paths = hyprterm_vt::paths::path_candidates(s, abs, cell.0);
                             if !paths.is_empty() {
-                                shell.publish(f(paths));
+                                if let Some(message) = f(paths) {
+                                    shell.publish(message);
+                                }
                                 return true;
                             }
                         }
@@ -342,6 +372,9 @@ impl<'a, Message> TerminalView<'a, Message> {
         };
         let (x, y) = self.cell_at(bounds, m, pos);
         let abs = self.screen.absolute_line_of_visible(y);
+        if self.reporting(state) {
+            return self.local_target(abs, x).is_some();
+        }
         hyprterm_vt::links::link_at(self.screen, abs, x).is_some()
             || self
                 .on_hint
@@ -350,7 +383,85 @@ impl<'a, Message> TerminalView<'a, Message> {
             || (self.on_path.is_some()
                 && !hyprterm_vt::paths::path_candidates(self.screen, abs, x).is_empty())
             || (self.on_word.is_some()
-                && !self.reporting(state)
                 && hyprterm_vt::words::word_at(self.screen, abs, x).is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyprterm_vt::Parser;
+    use hyprterm_vt::screen::Screen;
+    use iced::advanced::clipboard;
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum Msg {
+        Url(String),
+        Path(String),
+        Input,
+    }
+
+    /// Appui puis relâchement sur la colonne `x` de la première ligne ; un
+    /// chemin « existe » s'il commence par `/oui`.
+    fn click(text: &str, x: usize, modifiers: keyboard::Modifiers) -> Vec<Msg> {
+        let mut screen = Screen::new(3, 60, 10);
+        Parser::new().feed(text.as_bytes(), &mut screen);
+        let view = TerminalView::new(&screen)
+            .on_input(|_| Msg::Input)
+            .on_open(Msg::Url)
+            .on_path(|p| p.into_iter().find(|p| p.starts_with("/oui")).map(Msg::Path));
+        let m = Metrics {
+            cell_width: 10.0,
+            cell_height: 20.0,
+            font_size: 12.0,
+        };
+        let pad = view.appearance.padding;
+        let cursor =
+            mouse::Cursor::Available(iced::Point::new(pad + x as f32 * 10.0 + 5.0, pad + 10.0));
+        let bounds = Rectangle::new(iced::Point::ORIGIN, iced::Size::new(700.0, 100.0));
+        let mut state = State {
+            modifiers,
+            ..Default::default()
+        };
+        let mut out = Vec::new();
+        let mut shell = Shell::new(&mut out);
+        for event in [
+            mouse::Event::ButtonPressed(mouse::Button::Left),
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+        ] {
+            view.handle_mouse(
+                &mut state,
+                &event,
+                cursor,
+                bounds,
+                m,
+                &mut clipboard::Null,
+                &mut shell,
+            );
+        }
+        out
+    }
+
+    /// Un programme qui a pris la souris (Claude Code, vim) ne retient pas
+    /// Ctrl + clic sur un fichier (MLG-738).
+    #[test]
+    fn ctrl_clic_sur_un_chemin_souris_prise() {
+        let ctrl = keyboard::Modifiers::CTRL;
+        let grab = "\x1b[?1000h\x1b[?1006h";
+        let path = vec![Msg::Path("/oui/a.rs".into())];
+        let program = vec![Msg::Input, Msg::Input];
+        assert_eq!(click("/oui/a.rs", 3, ctrl), path);
+        assert_eq!(click(&format!("{grab}/oui/a.rs"), 3, ctrl), path);
+        // Sans Ctrl, ou sur un chemin qui n'existe pas : au programme.
+        let none = keyboard::Modifiers::empty();
+        assert_eq!(click(&format!("{grab}/oui/a.rs"), 3, none), program);
+        assert_eq!(click(&format!("{grab}/non/a.rs"), 3, ctrl), program);
+        // Lien file:// : ouvert ; adresse web : au programme.
+        let link = |u: &str| format!("{grab}\x1b]8;;{u}\x1b\\ici\x1b]8;;\x1b\\");
+        assert_eq!(
+            click(&link("file:///oui/b"), 1, ctrl),
+            vec![Msg::Url("file:///oui/b".into())]
+        );
+        assert_eq!(click(&link("https://x.org/a"), 1, ctrl), program);
     }
 }

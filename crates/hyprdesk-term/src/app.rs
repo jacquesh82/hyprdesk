@@ -150,8 +150,6 @@ pub enum Message {
     Paste(TermId),
     Pasted(TermId, Option<String>),
     OpenUrl(String),
-    /// Ctrl + clic sur un chemin (MLG-598) : ses formes possibles.
-    OpenPath(TermId, Vec<String>),
     /// Ctrl + clic sur le motif `n` d'un plugin, et le texte reconnu.
     Hint(TermId, usize, String),
     /// Une image animée de ce terminal passe à la suivante.
@@ -1886,13 +1884,12 @@ impl App {
                 }
             }
             Message::Dnd(_) => {}
-            Message::OpenUrl(url) => open_url(&url),
-            Message::OpenPath(id, paths) => {
-                let cwd = self.terms.get(&id).and_then(Term::prompt_cwd);
-                if let Some(path) = resolve_path(&paths, cwd.as_deref()) {
-                    show_in_files(&path);
-                }
-            }
+            // Un lien vers un fichier d'ici se montre comme un chemin ; pas
+            // sous Windows, où « explorer » lancerait un programme.
+            Message::OpenUrl(url) => match crate::term::path_of_url(&url) {
+                Some(path) if cfg!(unix) && path.exists() => show_in_files(&path),
+                _ => open_url(&url),
+            },
             Message::ShowPath(path) => show_in_files(&path),
             Message::Hint(id, n, text) => {
                 if let Some(h) = self.plugins.hints.get(n) {
