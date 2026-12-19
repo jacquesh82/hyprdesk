@@ -11,7 +11,7 @@ hyprdesk is installed. Two modes, your choice:
   Mode shown by hyprdesk doctor: hyprdesk config set install_mode hyprland|full
 Or, from the repository: ./scripts/install.sh --mode full|hyprland does all of it
 (under Wayland, without options: the hyprdesk install assistant).
-Applications, one package each: hyprfiles hyprterm hyprperf hyprstore hyprnote hyprcalc
+Applications, one package each: hyprfiles hyprterm hyprperf hyprstore hyprnote hyprcalc hyprdisk
 Optional dependencies (idle, network, screenshots…): hyprdesk doctor
 Network, Bluetooth and power widgets of the bar (hidden without their programs):
     sudo pacman -S --needed networkmanager bluez bluez-utils power-profiles-daemon python-gobject brightnessctl

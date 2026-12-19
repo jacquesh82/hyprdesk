@@ -75,7 +75,7 @@
 #                            l'un ni l'autre : avec les dépendances facultatives
 #   --<application> | --no-<application>  installer une application autonome, ou
 #                            non : hyprfiles, hyprterm, hyprperf, hyprstore, hyprnote,
-#                            hyprcalc (installées par défaut, cochées dans
+#                            hyprcalc, hyprdisk (installées par défaut, cochées dans
 #                            l'assistant ; non : une copie déjà là reste)
 #   --no-apps                aucune application : le bureau seul
 #   --lyra | --no-lyra       installer LYRA, l'assistante IA, ou non (sans l'un ni
@@ -531,7 +531,7 @@ fi
 hd_ok "$("$BIN" --version 2>/dev/null || echo hyprdesk) → $BIN"
 
 # -- Applications autonomes --------------------------------------------------------------
-# HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc
+# HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc, HyprDisk
 # (packaging/applications.tsv, MLG-700) : au choix, cochées par défaut ;
 # compilées avec le dépôt, ou chacune par son paquet de la release, vérifié
 # comme celui de hyprdesk. Jamais bloquant : sans elles, hyprdesk est complet.

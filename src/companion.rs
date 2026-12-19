@@ -295,7 +295,7 @@ mod tests {
             .expect("PKGBUILD : applications après le bureau");
         let reste = format!("\npackage_hyprfiles() {{{reste}");
         let applis = applications();
-        assert_eq!(applis.len(), 6);
+        assert_eq!(applis.len(), 7);
         for (nom, seul) in &applis {
             assert!(workspace.remove(*seul), "{seul} absent du workspace");
             let lire = |f: String| {

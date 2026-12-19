@@ -78,7 +78,7 @@ et `hyprdesk polkit-ui` leur passent la main. Un quatrième,
 accompagne : `hyprdesk-portal`, le backend des portails freedesktop
 (dialogue de fichiers, captures, sélecteur du partage d'écran, raccourcis
 globaux, impression…). Les applications (HyprFiles, HyprTerm, HyprPerf,
-HyprStore, HyprNote, HyprCalc) ont chacune leur paquet, à côté de celui du
+HyprStore, HyprNote, HyprCalc, HyprDisk) ont chacune leur paquet, à côté de celui du
 bureau. `install.sh`, `update.sh` et
 `uninstall.sh` les posent, les mettent à jour et les retirent tous de la
 même façon, par le paquet comme en compilation ; le bilan de l'installation
@@ -194,7 +194,7 @@ dans `~/.cargo` si la Rust du système est trop ancienne.
 | `--greeter` / `--no-greeter` | `--greeter` vaut `--mode full` ; `--no-greeter` laisse l'écran de connexion tel quel cette fois, quel que soit le mode |
 | `--optional-deps ask\|all\|none` | comment traiter les dépendances facultatives |
 | `--widget-deps` / `--no-widget-deps` | installe les programmes des widgets Réseau, Bluetooth et énergie (NetworkManager, bluez, power-profiles-daemon, brightnessctl) et démarre leurs services, ou les laisse de côté. Coché dans l'assistant. NetworkManager n'est pas proposé quand un autre programme tient le réseau (dhcpcd, systemd-networkd, iwd…), ni power-profiles-daemon à côté de TLP, tuned ou auto-cpufreq |
-| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc` / `--no-…` | installe cette application, ou la laisse de côté. Chacune a sa case dans l'assistant, cochée par défaut, et se met à jour avec hyprdesk. HyprNote devient l'éditeur par défaut des fichiers texte (texte, Markdown, YAML, JSON, XML, TOML, CSV, journaux) qui n'en ont pas encore ; un éditeur que vous avez choisi le reste |
+| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc`, `--hyprdisk` / `--no-…` | installe cette application, ou la laisse de côté. Chacune a sa case dans l'assistant, cochée par défaut, et se met à jour avec hyprdesk. HyprNote devient l'éditeur par défaut des fichiers texte (texte, Markdown, YAML, JSON, XML, TOML, CSV, journaux) qui n'en ont pas encore ; un éditeur que vous avez choisi le reste |
 | `--no-apps` | écarte les six : le bureau seul |
 | `--lyra` / `--no-lyra` | installe l'assistante LYRA, ou non (non, sauf demandée ; gardée si déjà là) |
 | `--mymfa` / `--no-mymfa` | installe le trousseau myMFA, l'intégration Secret Service et le module PAM, ou non (non, sauf demandé ; gardé si déjà là) |

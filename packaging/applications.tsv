@@ -21,3 +21,4 @@ hyprperf	hyprdesk-perfmon	HyprPerf, le moniteur système	HyprPerf, the system mo
 hyprstore	hyprdesk-store	HyprStore, le centre logiciel	HyprStore, the software center	-
 hyprnote	hyprdesk-note	HyprNote, le bloc-notes	HyprNote, the notepad	-
 hyprcalc	hyprdesk-calc	HyprCalc, la calculatrice	HyprCalc, the calculator	-
+hyprdisk	hyprdesk-disk	HyprDisk, l'analyseur de disques	HyprDisk, the disk usage analyzer	xdg-utils

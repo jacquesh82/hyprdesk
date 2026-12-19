@@ -29,7 +29,7 @@ hyprdesk installé. Deux modes, au choix :
   Mode montré par hyprdesk doctor : hyprdesk config set install_mode hyprland|full
 Ou, depuis le dépôt : ./scripts/install.sh --mode full|hyprland fait tout cela
 (sous Wayland, sans option : l'assistant d'installation de hyprdesk).
-Applications, un paquet chacune : hyprfiles hyprterm hyprperf hyprstore hyprnote hyprcalc
+Applications, un paquet chacune : hyprfiles hyprterm hyprperf hyprstore hyprnote hyprcalc hyprdisk
 Dépendances facultatives (veille, réseau, captures…) : hyprdesk doctor
 EOF
 exit 0

@@ -74,7 +74,7 @@ them. A fourth one, `hyprdesk-theme-engine`, owns the theme: Settings → Theme
 and `hyprdesk config set theme.*` go through the same engine. Another comes
 along: `hyprdesk-portal`, the freedesktop portal backend (file dialog,
 screenshots, screen sharing picker, global shortcuts, printing…). The
-applications (HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc)
+applications (HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc, HyprDisk)
 each have a package of their own, next to the desktop's.
 `install.sh`, `update.sh` and `uninstall.sh` install, update and remove all
 of them the same way, from the package or from a build; the install report
@@ -185,7 +185,7 @@ The installer can install missing build dependencies and use rustup in
 | `--greeter` / `--no-greeter` | `--greeter` is `--mode full`; `--no-greeter` leaves the login screen untouched this time, whatever the mode |
 | `--optional-deps ask\|all\|none` | Choose how to handle optional dependencies |
 | `--widget-deps` / `--no-widget-deps` | Install the programs of the Network, Bluetooth and power widgets (NetworkManager, bluez, power-profiles-daemon, brightnessctl) and start their services, or leave them out. Checked in the setup assistant. NetworkManager is not offered when another program runs the network (dhcpcd, systemd-networkd, iwd…), nor power-profiles-daemon next to TLP, tuned or auto-cpufreq |
-| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc` / `--no-…` | Install that application, or leave it out. Each is a checkbox of the setup assistant, checked by default, and is updated with hyprdesk. HyprNote becomes the default editor of text files (text, Markdown, YAML, JSON, XML, TOML, CSV, logs) that have none yet; an editor you chose stays the default |
+| `--hyprfiles`, `--hyprterm`, `--hyprperf`, `--hyprstore`, `--hyprnote`, `--hyprcalc`, `--hyprdisk` / `--no-…` | Install that application, or leave it out. Each is a checkbox of the setup assistant, checked by default, and is updated with hyprdesk. HyprNote becomes the default editor of text files (text, Markdown, YAML, JSON, XML, TOML, CSV, logs) that have none yet; an editor you chose stays the default |
 | `--no-apps` | Leave out all six: the desktop alone |
 | `--lyra` / `--no-lyra` | Install the LYRA assistant, or not (off unless asked; kept if already installed) |
 | `--mymfa` / `--no-mymfa` | Install the myMFA keyring, its Secret Service integration, and PAM module, or not (off unless asked; kept if already installed) |

@@ -14,6 +14,16 @@ and this project adheres to
   or on the desktop, in the free zone of the side-by-side view, in the modules
   band or as a widget of a layout. A single file is shown large, several as a
   grid; tap a thumbnail to enlarge it (MLG-735).
+- **HyprDisk** — a disk usage analyzer, as an application of its own (command
+  `hyprdisk`, package `hyprdisk`, checked by default in the installer). Pick
+  your home folder, the system or a mounted volume, and see what takes up
+  space: as rings or as a map, by file type, by folder, and as a list of the
+  largest files, filtered by type with a click on the legend. The whole tree
+  is read once, by several threads and without a time limit, then kept in
+  memory: entering a folder or going back up no longer reads the disk again.
+  Sizes are the space taken on the disk, or the length of the files.
+  Folders and files go to the trash in two clicks, and the figures follow.
+  In the terminal, `hyprdisk --print` and `--json`.
 
 ### Removed
 

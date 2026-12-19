@@ -70,7 +70,7 @@ if [ "$BUILD" = 1 ] && [ "$CONTENEUR" = 1 ]; then
                 libwayland-dev libxkbcommon-dev libegl-dev libfontconfig-dev libssl-dev >/dev/null
             trap "chown -R $PROPRIO /cible" EXIT
             cargo build --profile dist --locked
-            cargo build --profile dist --locked -p hyprdesk-note -p hyprdesk-calc'
+            cargo build --profile dist --locked -p hyprdesk-note -p hyprdesk-calc -p hyprdesk-disk'
 elif [ "$BUILD" = 1 ]; then
     # Prérequis manquants (paquets, Rust assez récente) : installés d'abord.
     # HYPRDESK_ROOT est lu par deps.sh, sourcé juste après.
@@ -81,7 +81,7 @@ elif [ "$BUILD" = 1 ]; then
     hyprdesk_deps
     echo "== build release"
     cargo build --profile dist --locked
-    cargo build --profile dist --locked -p hyprdesk-note -p hyprdesk-calc
+    cargo build --profile dist --locked -p hyprdesk-note -p hyprdesk-calc -p hyprdesk-disk
 fi
 BIN="${CARGO_TARGET_DIR:-target}/dist/hyprdesk"
 [ -x "$BIN" ] || { echo "$BIN absent : lancer sans --no-build" >&2; exit 1; }
@@ -214,6 +214,15 @@ while IFS=$'\t' read -r nom binaire libelle _ requiert; do
             remplir RPM_REPLACES hyprdesk-apps
             remplir ARCH_CONFLICTS hyprdesk-apps
             remplir ARCH_REPLACES hyprdesk-apps ;;
+        hyprdisk)
+            # Aucune version d'avant : rien à remplacer.
+            remplir DEB_BREAKS ""
+            remplir DEB_CONFLICTS ""
+            remplir DEB_REPLACES ""
+            remplir RPM_CONFLICTS ""
+            remplir RPM_REPLACES ""
+            remplir ARCH_CONFLICTS ""
+            remplir ARCH_REPLACES "" ;;
         *)
             remplir DEB_BREAKS "\"hyprdesk (<< $SEPARATION)\""
             remplir DEB_CONFLICTS ""

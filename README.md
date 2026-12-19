@@ -77,6 +77,7 @@ installer.
 | **[HyprTerm](docs/hyprterm/README.md)** ([repository](https://github.com/jacquesh82/hyprterm)) | Terminal with kitty's engine: profiles, split tabs where the keyboard follows the mouse, command palette, sandboxed Lua plugins, images, passwords from the keyring |
 | **HyprNote** ([repository](https://github.com/jacquesh82/hyprnote)) | Text editor for notes, Markdown and configuration files: tabs and windows, file explorer and search, syntax colors (JSON, YAML, XML, TOML, INI), JSON path and XPath, auto format, column selection, files of any size (gigabytes of logs), LYRA and Lua plugins |
 | **HyprCalc** ([repository](https://github.com/jacquesh82/hyprcalc)) | Standard and scientific calculator with graphs of up to six functions, also usable from the terminal (`hyprcalc '2*(3+4)'`) |
+| **HyprDisk** | Disk usage analyzer: rings or map of any folder, file types, largest files, and the trash in two clicks; the whole tree is kept in memory, so entering a folder is immediate. Also in the terminal (`hyprdisk --print`, `--json`) |
 | **HyprPerf** ([repository](https://github.com/jacquesh82/hyprperf)) | System monitor that caps, freezes, or stops each application as a group |
 | **HyprStore** (preview) | Software center: browses and searches the pacman repositories (Arch), with AppStream descriptions and screenshots; installing comes in a later release |
 
@@ -422,7 +423,7 @@ daemon, its command line, and the dedicated binaries in `src/bin/`
 (`hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
 `hyprdesk-theme-engine`). Under `crates/` live the applications
 (`hyprdesk-scout` for HyprFiles, `hyprdesk-term`, `hyprdesk-perfmon`,
-`hyprdesk-store`, `hyprdesk-note`, `hyprdesk-calc`), the file index
+`hyprdesk-store`, `hyprdesk-note`, `hyprdesk-calc`, `hyprdesk-disk`), the file index
 (`hyprdesk-index`), and the libraries they share, such as `hyprdesk-files`
 (file objects, icons, search), `hyprdesk-theme-client` (the palette for other
 apps), `hyprdesk-auth` (PAM, fprintd), and `hyprdesk-i18n` (translations).

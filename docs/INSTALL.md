@@ -10,7 +10,7 @@ installs on its own, and where the optional programs come from.
 
 Each release on the
 [releases page](https://github.com/jacquesh82/hyprdesk/releases/latest)
-carries seven packages, each as `.deb` (amd64), `.rpm` (x86_64) and
+carries one package for the desktop and one per application, each as `.deb` (amd64), `.rpm` (x86_64) and
 `.pkg.tar.zst` (x86_64):
 
 | Package | What it holds | Needs the desktop |
@@ -22,6 +22,7 @@ carries seven packages, each as `.deb` (amd64), `.rpm` (x86_64) and
 | `hyprstore` | HyprStore, the software center (preview) | no |
 | `hyprnote` | HyprNote, the text editor | no |
 | `hyprcalc` | HyprCalc, the calculator | no |
+| `hyprdisk` (after 0.5.2) | HyprDisk, the disk usage analyzer | no |
 
 Until 0.5.1, the `hyprdesk` package also held HyprFiles, HyprTerm, HyprPerf
 and HyprStore, and `hyprdesk-apps` held HyprNote and HyprCalc. **When you
@@ -47,7 +48,7 @@ commands), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
 `hyprdesk-index` (the file index behind `:f`, MLG-465),
 `hyprdesk-screensaver`, and `hyprdesk-helper` (administrator steps). Each
 application adds its binary and a link: `hyprfiles`, `hyprterm`, `hyprperf`,
-`hyprstore`, `hyprnote`, `hyprcalc`. `install.sh`, `update.sh`, and
+`hyprstore`, `hyprnote`, `hyprcalc`, `hyprdisk`. `install.sh`, `update.sh`, and
 `uninstall.sh` handle them all the same way, and the install report checks
 each one.
 

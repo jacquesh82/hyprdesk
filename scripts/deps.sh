@@ -215,7 +215,7 @@ HYPRDESK_ROOT_BINARIES=(hyprdesk-helper)
 HYPRDESK_CRATES=(hyprdesk hyprdesk-index hyprdesk-screensaver hyprdesk-helper)
 
 # -- Applications autonomes : packaging/applications.tsv (MLG-700) --------------
-# HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote et HyprCalc : au choix,
+# HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc et HyprDisk : au choix,
 # cochées par défaut (--<nom> | --no-<nom>). À part des binaires ci-dessus, que
 # hyprdesk attend tous : celles-ci peuvent manquer. Compilation : leur script
 # (packaging/<nom>/install.sh) ; release : leur paquet, du même nom.
