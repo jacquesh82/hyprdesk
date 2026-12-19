@@ -11,7 +11,7 @@
 # chaque application a les siens dans sa fonction.
 
 pkgbase=hyprdesk
-pkgname=('hyprdesk' 'hyprfiles' 'hyprterm' 'hyprperf' 'hyprstore' 'hyprnote' 'hyprcalc')
+pkgname=('hyprdesk' 'hyprfiles' 'hyprterm' 'hyprperf' 'hyprstore' 'hyprnote' 'hyprcalc' 'hyprdisk')
 pkgver=0.5.2
 pkgrel=1
 pkgdesc='Desktop for Hyprland: bar, launcher, lock, per-workspace wallpapers and widgets'
@@ -48,6 +48,7 @@ optdepends=(
   'hyprstore: software center'
   'hyprnote: notepad'
   'hyprcalc: calculator'
+  'hyprdisk: disk usage analyzer'
   'greetd: full desktop mode, hyprdesk login screen (hyprdesk greeter setup)'
   'cage: full desktop mode, kiosk compositor of the login screen'
   'hypridle: idle and automatic lock'
@@ -141,7 +142,7 @@ build() {
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo build --frozen --release
-  cargo build --frozen --release -p hyprdesk-note -p hyprdesk-calc
+  cargo build --frozen --release -p hyprdesk-note -p hyprdesk-calc -p hyprdesk-disk
 }
 
 check() {
@@ -297,4 +298,16 @@ package_hyprcalc() {
   install=
   cd "$pkgbase-$pkgver"
   bash packaging/hyprcalc/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-calc
+}
+
+package_hyprdisk() {
+  pkgdesc='Disk usage analyzer: rings, map, file types and largest files'
+  depends=('fontconfig' 'glibc' 'libgcc' 'libglvnd' 'libxkbcommon' 'vulkan-icd-loader' 'wayland' 'xdg-utils')
+  optdepends=()
+  conflicts=()
+  replaces=()
+  backup=()
+  install=
+  cd "$pkgbase-$pkgver"
+  bash packaging/hyprdisk/install.sh --prefix "$pkgdir/usr" --binary target/release/hyprdesk-disk
 }

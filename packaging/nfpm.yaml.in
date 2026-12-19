@@ -16,7 +16,7 @@ homepage: https://github.com/jacquesh82/hyprdesk
 # GPL-3.0-or-later pour le code, OFL-1.1 pour la police Mindlog embarquée (SPDX).
 license: GPL-3.0-or-later AND OFL-1.1
 
-# Le bureau seul. HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote et HyprCalc
+# Le bureau seul. HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote, HyprCalc et HyprDisk
 # ont chacun leur paquet (packaging/applications.tsv, MLG-700).
 contents:
   - src: "@STAGE@/usr/bin/hyprdesk"
@@ -237,6 +237,7 @@ overrides:
       - hyprstore
       - hyprnote
       - hyprcalc
+      - hyprdisk
       - greetd
       - cage
       - ffmpeg
@@ -328,6 +329,7 @@ overrides:
       - hyprstore
       - hyprnote
       - hyprcalc
+      - hyprdisk
       - greetd
       - cage
       - ffmpeg
@@ -411,6 +413,7 @@ overrides:
       - "hyprstore: le centre logiciel"
       - "hyprnote: le bloc-notes"
       - "hyprcalc: la calculatrice"
+      - "hyprdisk: l'analyseur d'occupation des disques"
       - "greetd: mode bureau complet, écran de connexion de hyprdesk (hyprdesk greeter setup)"
       - "cage: mode bureau complet, compositeur de l'écran de connexion"
       - "ffmpeg: fonds d'écran vidéo (dont celui de l'écran de connexion) ; Coup d'œil, durée et pochette (ffprobe)"

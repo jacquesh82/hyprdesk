@@ -106,6 +106,7 @@ pub const PAGES: [PageDef; 5] = [
             "hyprstore",
             "hyprnote",
             "hyprcalc",
+            "hyprdisk",
         ],
     },
     PageDef {
@@ -1673,6 +1674,7 @@ fn sample_plan() -> Plan {
         "choice\thyprstore\tbool\toffered\t1\t--hyprstore|--no-hyprstore\tHyprStore, le centre logiciel\tpaquet hyprstore",
         "choice\thyprnote\tbool\toffered\t1\t--hyprnote|--no-hyprnote\tHyprNote, le bloc-notes\tpaquet hyprnote",
         "choice\thyprcalc\tbool\toffered\t1\t--hyprcalc|--no-hyprcalc\tHyprCalc, la calculatrice\tpaquet hyprcalc",
+        "choice\thyprdisk\tbool\toffered\t1\t--hyprdisk|--no-hyprdisk\tHyprDisk, l'analyseur de disques\tpaquet hyprdisk",
         "choice\tlyra\tbool\tkept\t1\t--lyra|--no-lyra\tLYRA, l'assistante IA\tdéjà installée",
         "choice\tmymfa\tbool\toffered\t0\t--mymfa|--no-mymfa\tmyMFA, le trousseau (mots de passe, codes 2FA)\tdépôt public GitHub",
         "choice\tfingerprint\tbool\tunavailable\t0\t--fingerprint|--no-fingerprint\tDéverrouiller au doigt\taucun lecteur détecté",
@@ -1911,7 +1913,7 @@ mod tests {
     #[test]
     fn plan_d_apercu_lisible() {
         let p = plan();
-        assert_eq!(p.choices.len(), 12);
+        assert_eq!(p.choices.len(), 13);
         assert_eq!(p.steps.len(), 8);
     }
 

@@ -83,6 +83,7 @@ l'installateur.
 | **[HyprTerm](docs/hyprterm/README.md)** ([dépôt](https://github.com/jacquesh82/hyprterm)) | Terminal au moteur de kitty : profils, onglets scindés où le clavier suit la souris, palette de commandes, plugins Lua bridés, images, mots de passe du trousseau |
 | **HyprNote** ([dépôt](https://github.com/jacquesh82/hyprnote)) | Éditeur de texte pour les notes, le Markdown et les fichiers de configuration : onglets et fenêtres, explorateur et recherche de fichiers, couleurs syntaxiques (JSON, YAML, XML, TOML, INI), chemin JSON et XPath, mise en forme automatique, sélection en colonne, fichiers de toute taille (des journaux de plusieurs gigaoctets), LYRA et plugins Lua |
 | **HyprCalc** ([dépôt](https://github.com/jacquesh82/hyprcalc)) | Calculatrice standard et scientifique, avec le graphe de six fonctions au plus, utilisable aussi au terminal (`hyprcalc '2*(3+4)'`) |
+| **HyprDisk** | Analyseur d'occupation des disques : anneaux ou carte de n'importe quel dossier, types de fichiers, plus gros fichiers, corbeille en deux clics ; tout l'arbre reste en mémoire, on entre dans un dossier sans attendre. Aussi au terminal (`hyprdisk --print`, `--json`) |
 | **HyprPerf** ([dépôt](https://github.com/jacquesh82/hyprperf)) | Moniteur système qui plafonne, gèle ou arrête chaque application comme un groupe |
 | **HyprStore** (avant-première) | Centre logiciel : parcourt et fouille les dépôts pacman (Arch), avec les descriptions et captures AppStream ; l'installation viendra dans une prochaine version |
 
@@ -456,7 +457,7 @@ démon, ses commandes et les binaires dédiés de `src/bin/` (`hyprdesk-lock`,
 `hyprdesk-greeter`, `hyprdesk-polkit`, `hyprdesk-theme-engine`). Dans
 `crates/` vivent les applications (`hyprdesk-scout` pour HyprFiles,
 `hyprdesk-term`, `hyprdesk-perfmon`, `hyprdesk-store`, `hyprdesk-note`,
-`hyprdesk-calc`), l'index de fichiers (`hyprdesk-index`) et les bibliothèques
+`hyprdesk-calc`, `hyprdesk-disk`), l'index de fichiers (`hyprdesk-index`) et les bibliothèques
 qu'elles partagent, comme `hyprdesk-files` (objets fichiers, icônes,
 recherche), `hyprdesk-theme-client` (la palette pour les autres
 applications), `hyprdesk-auth` (PAM, fprintd) et `hyprdesk-i18n`

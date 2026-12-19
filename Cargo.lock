@@ -1782,6 +1782,7 @@ dependencies = [
  "flate2",
  "freedesktop-icons",
  "hyprdesk-auth",
+ "hyprdesk-disk",
  "hyprdesk-dnd",
  "hyprdesk-files",
  "hyprdesk-helper",
@@ -1853,6 +1854,23 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "hyprdesk-disk"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-i18n",
+ "hyprdesk-preview",
+ "hyprdesk-theme-client",
+ "iced",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "trash",
+ "zbus",
 ]
 
 [[package]]

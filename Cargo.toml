@@ -67,6 +67,7 @@ members = [
     "crates/hyprdesk-perfmon",
     "crates/hyprdesk-store",
     "crates/hyprdesk-calc",
+    "crates/hyprdesk-disk",
     "crates/hyprdesk-note",
     "crates/hyprnote-plugin",
 ]
@@ -108,6 +109,9 @@ hyprdesk-index = { path = "crates/hyprdesk-index" }
 # Relevés de HyprPerf (capteurs, processus, cgroups) sans sa fenêtre : la
 # barre, les widgets et le Panorama lisent le même code que hyprdesk-perfmon.
 hyprdesk-perfmon = { path = "crates/hyprdesk-perfmon", default-features = false }
+# Graphiques d'occupation (anneaux, carte) de HyprDisk, sans sa fenêtre :
+# Réglages → Stockage → Occupation montre les mêmes.
+hyprdesk-disk = { path = "crates/hyprdesk-disk", default-features = false, features = ["graphe"] }
 # Format .hyprscene et dossier des scènes, sans l'interface du binaire
 # autonome hyprdesk-screensaver (MLG-489).
 hyprdesk-screensaver = { path = "crates/hyprdesk-screensaver", default-features = false }

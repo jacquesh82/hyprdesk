@@ -10,7 +10,7 @@ chaque pièce s'installe seule, et d'où viennent les programmes facultatifs.
 
 Chaque release, sur la
 [page des releases](https://github.com/jacquesh82/hyprdesk/releases/latest),
-porte sept paquets, chacun en `.deb` (amd64), `.rpm` (x86_64) et
+porte un paquet pour le bureau et un par application, chacun en `.deb` (amd64), `.rpm` (x86_64) et
 `.pkg.tar.zst` (x86_64) :
 
 | Paquet | Ce qu'il contient | Demande le bureau |
@@ -22,6 +22,7 @@ porte sept paquets, chacun en `.deb` (amd64), `.rpm` (x86_64) et
 | `hyprstore` | HyprStore, le centre logiciel (avant-première) | non |
 | `hyprnote` | HyprNote, l'éditeur de texte | non |
 | `hyprcalc` | HyprCalc, la calculatrice | non |
+| `hyprdisk` (après la 0.5.2) | HyprDisk, l'analyseur d'occupation des disques | non |
 
 Jusqu'à la 0.5.1, le paquet `hyprdesk` contenait aussi HyprFiles, HyprTerm,
 HyprPerf et HyprStore, et `hyprdesk-apps` HyprNote et HyprCalc. **Pour une
@@ -47,7 +48,7 @@ commandes), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
 `hyprdesk-index` (l'index de fichiers de `:f`, MLG-465),
 `hyprdesk-screensaver` et `hyprdesk-helper` (gestes d'administration). Chaque
 application ajoute son binaire et un lien : `hyprfiles`, `hyprterm`,
-`hyprperf`, `hyprstore`, `hyprnote`, `hyprcalc`. `install.sh`, `update.sh` et
+`hyprperf`, `hyprstore`, `hyprnote`, `hyprcalc`, `hyprdisk`. `install.sh`, `update.sh` et
 `uninstall.sh` les traitent tous de la même façon, et le bilan d'installation
 vérifie chacun.
 

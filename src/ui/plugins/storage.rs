@@ -1072,8 +1072,8 @@ impl App {
             col = col.push(graphe::vue(graphe::Graphe {
                 arbre: arbre.clone(),
                 forme: s.forme,
-                accent: th.accent,
-                bg: th.bg,
+                accent: super::super::color(th.accent, 1.0),
+                bg: super::super::color(th.bg, 1.0),
                 fg: ink.fg,
                 dim: ink.dim,
                 font: self.font,
