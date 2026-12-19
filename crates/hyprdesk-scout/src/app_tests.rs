@@ -165,6 +165,31 @@ fn fill(tab: &mut Tab, folder: &Path) {
 // ── Sélection ────────────────────────────────────────────────────────────
 
 #[test]
+fn selection_told_to_the_desktop_once_per_change() {
+    let mut bench = Bench::new();
+    assert_eq!(
+        bench.app.selection_to_publish(false),
+        None,
+        "rien de choisi"
+    );
+    bench.click(FILES[0]);
+    let first = bench.folder.join(FILES[0]);
+    assert_eq!(
+        bench.app.selection_to_publish(false),
+        Some(vec![first.clone()])
+    );
+    assert_eq!(bench.app.selection_to_publish(false), None, "déjà dite");
+    assert_eq!(
+        bench.app.selection_to_publish(true),
+        Some(vec![first]),
+        "redite quand la fenêtre reprend le clavier"
+    );
+    bench.act(Action::Pick(PickAction::SelectAll));
+    let all = bench.app.selection_to_publish(false).unwrap();
+    assert_eq!(all.len(), bench.browser().tab().slot().entries.len());
+}
+
+#[test]
 fn a_click_selects_one_entry_and_replaces_the_selection() {
     let mut bench = Bench::new();
     bench.click("a.txt");

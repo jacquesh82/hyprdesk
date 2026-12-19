@@ -4,12 +4,8 @@
 //! Tant que le geste n'a pas dépassé le seuil, les boutons de la page
 //! reçoivent l'appui comme d'habitude ; au-delà, ils ne le reçoivent plus.
 //!
-//! Un geste sur l'autre axe (de bas en haut ou de haut en bas pour un
-//! bandeau paysage) publie `on_cross(+1)` (vers le haut) ou `-1`.
-//!
 //! Un geste parti d'un bord (`on_edge`) et qui rentre vers le centre publie
-//! ce bord ; il passe avant le changement de page, et l'autre axe ne part
-//! alors plus que des bords.
+//! ce bord ; il passe avant le changement de page.
 
 use std::time::{Duration, Instant};
 
@@ -88,8 +84,6 @@ pub struct Swipe<'a> {
     content: Element<'a, Msg>,
     axis: Axis,
     on_swipe: Box<dyn Fn(i32) -> Msg + 'a>,
-    /// Geste sur l'autre axe : +1 vers le haut (ou la gauche), -1 vers le bas.
-    on_cross: Option<Box<dyn Fn(i32) -> Msg + 'a>>,
     /// Zones (relatives au widget) qui ont leur propre glisser latéral :
     /// un geste qui y part ne change pas de page (les bords restent).
     yields: Vec<Rectangle>,
@@ -109,7 +103,6 @@ pub fn swipe<'a>(
         content: content.into(),
         axis,
         on_swipe: Box::new(on_swipe),
-        on_cross: None,
         on_edge: None,
         yields: Vec::new(),
         on_press: None,
@@ -122,12 +115,7 @@ impl<'a> Swipe<'a> {
         self.duration = duration;
         self
     }
-    pub fn on_cross(mut self, f: impl Fn(i32) -> Msg + 'a) -> Self {
-        self.on_cross = Some(Box::new(f));
-        self
-    }
-    /// Geste parti d'un de ces bords vers le centre. L'autre axe
-    /// (`on_cross`) ne part alors plus que des bords.
+    /// Geste parti d'un de ces bords vers le centre.
     pub fn on_edge(mut self, edges: &'static [Edge], f: impl Fn(Edge) -> Msg + 'a) -> Self {
         self.on_edge = Some((edges, Box::new(f)));
         self
@@ -149,10 +137,6 @@ struct State {
     /// Doigt suivi (aucun : la souris).
     finger: Option<touch::Finger>,
     dragging: bool,
-    /// Geste reconnu sur l'autre axe (le contenu ne suit pas).
-    crossing: bool,
-    /// Déplacement sur l'autre axe.
-    cross: f32,
     /// Bord d'où part l'appui (s'il en est un de suivi).
     edge: Option<Edge>,
     /// Geste de bord reconnu (le contenu ne suit pas).
@@ -307,7 +291,7 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Swipe<'_> {
                 Ev::Move(p, f) if s.start.is_some() && s.finger == f => {
                     let start = s.start.unwrap_or(p);
                     let (along, across) = self.along(p - start);
-                    if !s.dragging && !s.crossing && !s.edging {
+                    if !s.dragging && !s.edging {
                         let inward = s.edge.map(|e| e.inward(p - start));
                         if let Some((run, side)) = inward
                             && run > SLOP
@@ -319,12 +303,6 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Swipe<'_> {
                             && along.abs() > across.abs() * 1.5
                         {
                             s.dragging = true;
-                        } else if self.on_cross.is_some()
-                            && self.on_edge.is_none()
-                            && across.abs() > SLOP
-                            && across.abs() > along.abs() * 1.5
-                        {
-                            s.crossing = true;
                         }
                     }
                     if s.edging
@@ -340,19 +318,6 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Swipe<'_> {
                         }
                         s.last = Some((run, now));
                         s.run = run;
-                        shell.capture_event();
-                        forward = false;
-                    }
-                    if s.crossing {
-                        let now = Instant::now();
-                        if let Some((prev, t)) = s.last {
-                            let dt = now.duration_since(t).as_secs_f32() * 1000.0;
-                            if dt > 0.5 {
-                                s.velocity = 0.7 * ((across - prev) / dt) + 0.3 * s.velocity;
-                            }
-                        }
-                        s.last = Some((across, now));
-                        s.cross = across;
                         shell.capture_event();
                         forward = false;
                     }
@@ -381,27 +346,6 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Swipe<'_> {
                             && let (Some(e), Some((_, f))) = (s.edge, &self.on_edge)
                         {
                             shell.publish(f(e));
-                        }
-                        shell.capture_event();
-                        child_cursor = mouse::Cursor::Unavailable;
-                        s.reset();
-                    } else if s.crossing {
-                        let cancelled =
-                            matches!(event, Event::Touch(touch::Event::FingerLost { .. }));
-                        let cross_extent = match self.axis {
-                            Axis::Horizontal => b.height,
-                            Axis::Vertical => b.width,
-                        };
-                        // Même règle que les pages : assez long ou assez vif.
-                        let dir = if cancelled {
-                            0
-                        } else {
-                            decide(s.cross, s.velocity, cross_extent)
-                        };
-                        if dir != 0
-                            && let Some(f) = &self.on_cross
-                        {
-                            shell.publish(f(dir));
                         }
                         shell.capture_event();
                         child_cursor = mouse::Cursor::Unavailable;
@@ -453,7 +397,7 @@ impl Widget<Msg, iced::Theme, iced::Renderer> for Swipe<'_> {
                 }
                 _ => {}
             }
-            if s.dragging || s.crossing || s.edging {
+            if s.dragging || s.edging {
                 child_cursor = mouse::Cursor::Unavailable;
             }
             if let Some(settle) = s.settle {

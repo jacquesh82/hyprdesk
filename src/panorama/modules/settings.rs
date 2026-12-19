@@ -143,6 +143,7 @@ mod tests {
             "calendar",
             "system",
             "streamdeck",
+            "quicklook",
             "inconnu",
         ] {
             assert!(of(m).is_empty(), "{m}");

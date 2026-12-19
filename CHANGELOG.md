@@ -8,6 +8,26 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Panorama: Quick Look module** — previews every file selected in HyprFiles
+  or on the desktop, in the free zone of the side-by-side view, in the modules
+  band or as a widget of a layout. A single file is shown large, several as a
+  grid; tap a thumbnail to enlarge it (MLG-735).
+
+### Removed
+
+- **Panorama: layout picker** — swiping up from the bottom edge no longer
+  covers the screen with the layout tiles. The layout is set in Settings →
+  Panorama (MLG-736).
+
+### Fixed
+
+- **Panorama: System module scrolls smoothly** — in the side-by-side zone and
+  in the modules band, the curves of the System module now scroll
+  continuously, as on a System page, instead of jumping once per second. Its
+  readings are also taken when no page shows System.
+
 ## [0.5.2] - 2026-12-18
 
 Every application now has a package of its own: the `hyprdesk` package holds

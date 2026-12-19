@@ -17,6 +17,7 @@ mod halo;
 mod hold;
 mod instruments;
 mod modules;
+pub(in crate::ui) use modules::quicklook::Look;
 mod panes;
 mod pip_offer;
 mod side;
@@ -281,8 +282,6 @@ pub struct State {
     pub edit_board: Option<usize>,
     /// Noms de page en cours de saisie (Réglages).
     pub page_names: HashMap<usize, String>,
-    /// Écran où le choix de la disposition est ouvert (geste de bas en haut).
-    pub picker: Option<String>,
     /// Écran où les notifications sont ouvertes (geste du bord droit).
     pub notifs: Option<String>,
     /// Bloc des raccourcis : 0 les touches, 1 les fenêtres ouvertes.
@@ -328,6 +327,8 @@ pub struct State {
     pub youtube_channel: String,
     pub youtube_busy: bool,
     pub youtube_sort: crate::panorama::modules::youtube::Sort,
+    /// Coup d'œil : les fichiers choisis et leurs aperçus (MLG-735).
+    pub look: modules::quicklook::Look,
     /// Réglages d'un module ouverts sur un écran (appui long sur une tuile) :
     /// (écran, module).
     pub module_sheet: Option<(String, String)>,
@@ -491,6 +492,12 @@ pub enum PMsg {
     /// Suivi YouTube : une page s'ouvre dans le navigateur.
     YoutubeOpen(String),
     YoutubeSort(crate::panorama::modules::youtube::Sort),
+    /// Coup d'œil : un aperçu lu (lecture, rang, entier ou réduit).
+    LookRead(u64, usize, bool, Box<crate::ui::quicklook::Content>),
+    /// Coup d'œil : une vignette passe en grand ; `None` : la mosaïque.
+    LookFocus(Option<usize>),
+    /// Coup d'œil : le fichier montré s'ouvre dans la fenêtre du Coup d'œil.
+    LookOpen,
     /// Réglages d'un module sur un écran : (écran, module) ; `None` referme.
     ModuleSettings(Option<(String, String)>),
     /// Le panneau des réglages est touché : il reprend le clavier s'il l'a
@@ -605,11 +612,9 @@ pub enum PMsg {
     /// Écrans et tactiles relus.
     Detected(Vec<Screen>, Vec<String>),
     Swipe(String, i32),
-    /// Geste depuis le bord bas (+1, choix de la disposition) ou le bord
-    /// haut (-1 : ferme ce qui est ouvert, sinon masque le Panorama).
-    Cross(String, i32),
-    /// Ferme le choix de la disposition.
-    PickerClose,
+    /// Geste depuis le bord haut : ferme ce qui est ouvert, sinon masque le
+    /// Panorama.
+    Dismiss(String),
     /// Notifications (geste depuis le bord droit) : ouvre sur cet écran,
     /// `None` ferme.
     Notifs(Option<String>),
@@ -1218,10 +1223,70 @@ impl App {
             crate::panorama::design::metric_of(w).is_some_and(|(_, s)| s == "graphs")
                 || (w == "system" && self.cfg.general.panorama.design.system_style == "graphs")
         };
+        // Module Système : des courbes, sauf en jauges (il n'a pas de cartes).
+        let module = self.cfg.general.panorama.design.system_style != "gauges";
         self.panorama_surfs().iter().any(|s| {
             !self.panorama.hidden.contains(&s.key)
-                && self.panorama_geo(s).panes.iter().any(|p| graphs(&p.widget))
+                && self.panorama_geo(s).panes.iter().any(|p| {
+                    graphs(&p.widget) || (module && self.panorama_pane_module(p, "system"))
+                })
         })
+    }
+
+    /// Un widget Système ou une tuile de mesure est affiché : les mesures
+    /// sont relevées à chaque battement.
+    fn panorama_sys_wanted(&self) -> bool {
+        use crate::panorama::config::Layout;
+        let c = &self.cfg.general.panorama;
+        let measures = |w: &str| w == "system" || crate::panorama::design::metric_of(w).is_some();
+        // Composition du profil, et bande des modules du profil Raccourcis.
+        let dashboard = c.layout == Layout::Dashboard
+            && (c
+                .design
+                .active_tiles(1600.0, 450.0)
+                .iter()
+                .any(|t| measures(&t.widget))
+                || (c.design.shortcut_profile == "system"
+                    && c.design.modules().iter().any(|m| measures(m))));
+        let page = self
+            .panorama
+            .surfaces
+            .values()
+            .map(String::as_str)
+            .chain(self.panorama.preview.map(|_| PREVIEW))
+            .filter_map(|m| self.panorama_page_at(m))
+            .any(|p| p.tiles.iter().any(|t| measures(&t.widget)));
+        let split =
+            c.layout != Layout::Single && c.panes_of(c.layout).iter().any(|p| p == "system");
+        // Module de la zone d'accueil du côte à côte.
+        let module = || {
+            self.panorama_surfs().iter().any(|s| {
+                self.panorama_geo(s)
+                    .panes
+                    .iter()
+                    .any(|p| self.panorama_pane_module(p, "system"))
+            })
+        };
+        dashboard || page || split || module()
+    }
+
+    /// Module affiché dans cette zone : bande des modules, ou zone d'accueil
+    /// du côte à côte (sans fenêtre invitée, qui la couvre, ni choix ouvert).
+    fn panorama_pane_module(&self, p: &panes::Pane, id: &str) -> bool {
+        match p.widget.as_str() {
+            "modules" => self
+                .cfg
+                .general
+                .panorama
+                .design
+                .modules()
+                .iter()
+                .any(|m| m == id),
+            "aside" => self.panorama.split.as_ref().is_some_and(|sp| {
+                sp.guest.is_none() && !sp.picking && sp.modules.iter().any(|m| m == id)
+            }),
+            _ => false,
+        }
     }
 
     /// Sources du lecteur visibles (profil Musique : services de musique ;
@@ -1972,17 +2037,11 @@ impl App {
                 let offers = self.panorama_offers();
                 Task::batch([self.sync_bars(), self.sync_panorama(), offers])
             }
-            PMsg::Cross(mon, dir) => {
+            PMsg::Dismiss(mon) => {
                 self.panorama.last_press = Some(Instant::now());
-                if dir > 0 {
-                    self.panorama.notifs = None;
-                    self.panorama.picker = Some(mon);
-                    Task::none()
-                } else if self.panorama_module_sheet_on(&mon) {
+                if self.panorama_module_sheet_on(&mon) {
                     self.panorama_module_sheet_close()
-                } else if self.panorama.picker.take().is_some()
-                    || self.panorama.notifs.take().is_some()
-                {
+                } else if self.panorama.notifs.take().is_some() {
                     Task::none()
                 } else {
                     self.panorama_update(PMsg::Hide(mon))
@@ -2007,7 +2066,10 @@ impl App {
             | PMsg::YoutubeRead(..)
             | PMsg::YoutubeRefresh
             | PMsg::YoutubeOpen(_)
-            | PMsg::YoutubeSort(_)) => self.panorama_modules_update(m),
+            | PMsg::YoutubeSort(_)
+            | PMsg::LookRead(..)
+            | PMsg::LookFocus(_)
+            | PMsg::LookOpen) => self.panorama_modules_update(m),
             m @ (PMsg::ModuleSettings(_)
             | PMsg::ModuleSheetTouched
             | PMsg::ModuleSheetFocus
@@ -2024,17 +2086,10 @@ impl App {
             m @ (PMsg::StreamDeckPress(_) | PMsg::StreamDeckRun(_) | PMsg::StreamDeckPage(_)) => {
                 self.panorama_streamdeck_update(m)
             }
-            PMsg::PickerClose => {
-                self.panorama.picker = None;
-                Task::none()
-            }
             PMsg::Notifs(mon) => {
                 self.panorama.last_press = Some(Instant::now());
                 // Le volet des notifications qui s'ouvre lit tout (HIG SYS-02).
                 let opened = mon.is_some();
-                if opened {
-                    self.panorama.picker = None;
-                }
                 self.panorama.notifs = mon;
                 if opened {
                     self.toasts_update(crate::ui::toasts::TMsg::Read)
@@ -2157,6 +2212,7 @@ impl App {
                     self.panorama_meteo_tick(),
                     self.panorama_news_tick(),
                     self.panorama_youtube_tick(),
+                    self.panorama_look_tick(),
                     self.panorama_module_sheet_tick(),
                 ]);
                 if !self.panorama.orphans_checked {
@@ -2217,51 +2273,7 @@ impl App {
                     strays,
                     Task::perform(crate::widgets::media::status(), |s| wrap(PMsg::Media(s))),
                 ]);
-                let wants_sys = (self.cfg.general.panorama.layout
-                    == crate::panorama::config::Layout::Dashboard
-                    && self
-                        .cfg
-                        .general
-                        .panorama
-                        .design
-                        .active_tiles(1600.0, 450.0)
-                        .iter()
-                        .map(|t| t.widget.clone())
-                        // Bande des modules du profil Raccourcis.
-                        .chain(
-                            if self.cfg.general.panorama.design.shortcut_profile == "system" {
-                                self.cfg.general.panorama.design.modules()
-                            } else {
-                                Default::default()
-                            },
-                        )
-                        .any(|w| {
-                            w == "system" || crate::panorama::design::metric_of(&w).is_some()
-                        }))
-                    || self
-                        .panorama
-                        .surfaces
-                        .values()
-                        .map(String::as_str)
-                        .chain(self.panorama.preview.map(|_| PREVIEW))
-                        .any(|m| {
-                            self.panorama_page_at(m).is_some_and(|p| {
-                                p.tiles.iter().any(|t| {
-                                    t.widget == "system"
-                                        || crate::panorama::design::metric_of(&t.widget).is_some()
-                                })
-                            })
-                        })
-                    || (self.cfg.general.panorama.layout
-                        != crate::panorama::config::Layout::Single
-                        && self
-                            .cfg
-                            .general
-                            .panorama
-                            .panes_of(self.cfg.general.panorama.layout)
-                            .iter()
-                            .any(|p| p == "system"));
-                if !wants_sys {
+                if !self.panorama_sys_wanted() {
                     return media;
                 }
                 // Mesures du widget Système, et de chaque tuile de mesure

@@ -337,6 +337,7 @@ impl App {
                     "meteo" if self.panorama_meteo_shown() => self.panorama_meteo_refresh(),
                     "news" => self.panorama_news_tick(),
                     "youtube" => self.panorama_youtube_tick(),
+                    "quicklook" => self.panorama_look_tick(),
                     _ => Task::none(),
                 };
                 Task::batch([remember, read])
@@ -714,6 +715,9 @@ impl App {
         }
         if c.modules.iter().any(|m| m == "youtube") {
             tasks.push(self.panorama_youtube_tick());
+        }
+        if c.modules.iter().any(|m| m == "quicklook") {
+            tasks.push(self.panorama_look_tick());
         }
         Task::batch(tasks)
     }
@@ -1459,6 +1463,46 @@ mod tests {
         let _ = app.panorama_update(PMsg::TerminalReady(stamp, Ok("0x42".into())));
         assert!(app.panorama_aside_target().is_none());
         assert_eq!(app.cfg.general.panorama, before);
+    }
+
+    /// Le module Système de la zone d'accueil trace des courbes : il défile
+    /// en continu comme une page Système, sauf en jauges, sous une fenêtre
+    /// invitée ou pendant le choix d'un module.
+    #[test]
+    fn module_systeme_anime_dans_la_zone_d_accueil() {
+        let mut app = App::boot_with("/tmp/hyprdesk-module-systeme-test.lua".into(), true).0;
+        {
+            let c = &mut std::sync::Arc::make_mut(&mut app.cfg).general.panorama;
+            c.layout = crate::panorama::config::Layout::Dashboard;
+            c.sleep_minutes = 0;
+            c.design.set("shortcut_profile", "video").unwrap();
+            c.design.set("system_style", "cards").unwrap();
+            // Première page sans mesure : elle ne demande aucun relevé.
+            c.pages = vec![crate::panorama::design::Page::single("meteo")];
+        }
+        app.panorama.preview = Some(super::super::Preview {
+            win: iced::window::Id::unique(),
+            virtual_size: (1600, 450),
+            scale: 1.0,
+        });
+        app.panorama.split = Some(SideBySide::default());
+        assert!(!app.panorama_graphs_shown(), "zone d'accueil vide");
+        assert!(!app.panorama_sys_wanted());
+
+        app.panorama.split.as_mut().unwrap().modules = vec!["system".into()];
+        assert!(app.panorama_graphs_shown());
+        assert!(app.panorama_sys_wanted(), "relevés, sinon courbe figée");
+        app.panorama.split.as_mut().unwrap().picking = true;
+        assert!(!app.panorama_graphs_shown(), "choix ouvert");
+        app.panorama.split.as_mut().unwrap().picking = false;
+        std::sync::Arc::make_mut(&mut app.cfg)
+            .general
+            .panorama
+            .design
+            .set("system_style", "gauges")
+            .unwrap();
+        assert!(!app.panorama_graphs_shown(), "jauges : rien ne défile");
+        assert!(app.panorama_sys_wanted(), "les jauges aussi se relèvent");
     }
 
     #[test]

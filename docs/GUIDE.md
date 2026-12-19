@@ -1180,8 +1180,8 @@ keyboard from your windows. Tuck it away to use the screen for windows.
 - **Compositions.** Forest, telemetry, studio, applications, and cinematic
   compositions place clocks, the player, gauges, history graphs, the
   calendar, and touch shortcuts freely. After the main view, the carousel
-  holds more pages, each with its own composition. Swipe up for a layout
-  picker, swipe down to hide the Panorama.
+  holds more pages, each with its own composition. Swipe down to
+  hide the Panorama.
 - **Zones.** Split the Panorama into up to nine zones (1×2 to 3×3), each
   with its own widget. Each layout keeps its own settings.
 - **Video and music.** The Video widget plays Free TV, Netflix, Disney+, HBO

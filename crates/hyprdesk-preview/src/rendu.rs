@@ -29,6 +29,18 @@ impl Pixels {
             rgba,
         }
     }
+
+    /// L'image réduite pour tenir dans `côté` ; telle quelle si elle y tient.
+    pub fn réduite(self, côté: u32) -> Pixels {
+        if self.largeur.max(self.hauteur) <= côté {
+            return self;
+        }
+        let (w, h) = fit(self.largeur, self.hauteur, côté);
+        match ::image::RgbaImage::from_raw(self.largeur, self.hauteur, self.rgba) {
+            Some(image) => Pixels::de(w, h, ::image::imageops::thumbnail(&image, w, h).into_raw()),
+            None => Pixels::de(0, 0, Vec::new()),
+        }
+    }
 }
 
 impl std::fmt::Debug for Pixels {
@@ -90,6 +102,35 @@ pub struct Aperçu {
 }
 
 impl Aperçu {
+    /// Pour une vignette (MLG-735) : images réduites à `côté`, une page
+    /// longue coupée à son début, la première page seule d'un document.
+    pub fn réduit(mut self, côté: u32) -> Aperçu {
+        self.corps = match self.corps {
+            Corps::Image(p) => Corps::Image(p.réduite(côté)),
+            Corps::Trames(v) => Corps::Trames(
+                v.into_iter()
+                    .take(1)
+                    .map(|(p, d)| (p.réduite(côté), d))
+                    .collect(),
+            ),
+            Corps::Pages(v) => {
+                Corps::Pages(v.into_iter().take(1).map(|p| p.réduite(côté)).collect())
+            }
+            Corps::Son(p) => Corps::Son(p.map(|p| p.réduite(côté))),
+            c => c,
+        };
+        self.page = self.page.map(|mut page| {
+            // Toute la hauteur réduite à la vignette serait un filet.
+            let p = &mut page.image;
+            let haut = p.hauteur.min(p.largeur);
+            p.rgba.truncate(p.largeur as usize * haut as usize * 4);
+            p.hauteur = haut;
+            page.image = page.image.réduite(côté);
+            page
+        });
+        self
+    }
+
     /// La fiche a sa grande icône : rien d'autre à montrer du contenu.
     pub fn veut_une_icône(&self) -> bool {
         matches!(
@@ -528,16 +569,7 @@ pub fn vignette_vidéo(
         .and_then(|o| ql::parse_ffprobe(&o))
         .and_then(|m| ql::video_seek(m.duration));
     let p = thumbnail(tool, path, &meta, at)?;
-    if p.largeur.max(p.hauteur) <= côté {
-        return Some(p);
-    }
-    let (w, h) = fit(p.largeur, p.hauteur, côté);
-    let image = ::image::RgbaImage::from_raw(p.largeur, p.hauteur, p.rgba)?;
-    Some(Pixels::de(
-        w,
-        h,
-        ::image::imageops::thumbnail(&image, w, h).into_raw(),
-    ))
+    Some(p.réduite(côté))
 }
 
 /// Forme d'onde d'un son (MLG-437) : ses crêtes, reprises du cache si le

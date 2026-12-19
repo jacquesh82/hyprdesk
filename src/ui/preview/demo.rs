@@ -72,6 +72,24 @@ pub(super) fn quicklook_next() -> PathBuf {
     home().join("Documents/Notes.md")
 }
 
+/// Les fichiers choisis du module Coup d'œil du Panorama : un de chaque type.
+pub(super) fn selection() -> Vec<PathBuf> {
+    let home = home();
+    [
+        Some(home.join("Pictures/Futuristic city.png")),
+        Some(home.join("Pictures/Island bar.jpg")),
+        sample("pdf"),
+        Some(home.join("Projects/hyprdesk/control.rs")),
+        Some(home.join("Videos/Evening rain.mp4")),
+        sample("mp3"),
+        Some(home.join("Documents")),
+        Some(home.join("Documents/Notes.md")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// Dossier ouvert par une scène du dialogue de fichiers, et la ligne
 /// choisie d'avance.
 pub(super) struct Chooser {

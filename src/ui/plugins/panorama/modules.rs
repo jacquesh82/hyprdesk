@@ -857,6 +857,19 @@ impl App {
             );
         }
 
+        // Coup d'œil : rien à régler, ce qu'il montre.
+        col = col.push(self.section("Coup d'œil")).push(
+            text(
+                "L'aperçu des fichiers choisis dans HyprFiles ou sur le bureau : un seul en \
+                 grand, plusieurs en mosaïque. Une vignette touchée passe en grand ; « Coup \
+                 d'œil » ouvre la fenêtre d'aperçu, qui lit les sons et les vidéos. Rien à \
+                 régler.",
+            )
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
+        );
+
         // StreamDeck : ses touches. Le pavé se règle aussi au doigt, d'un
         // appui long sur une de ses cases.
         let keys = streamdeck::keys(&self.cfg);
