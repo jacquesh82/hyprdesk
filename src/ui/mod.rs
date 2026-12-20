@@ -650,6 +650,9 @@ pub struct App {
     subtabs: HashMap<&'static str, &'static str>,
     /// Sections avancées dépliées dans les Réglages, par leur clé (HIG LAY-01).
     adv_open: std::collections::HashSet<String>,
+    /// Endroits avancés affichés en configuration de base : modifiés (`true`)
+    /// ou atteints par la recherche, un lien (`plugins::avance`, MLG-620).
+    adv_shown: std::collections::HashMap<plugins::avance::Place, bool>,
     /// Dernier paquet consulté dans le tiroir des réglages : c'est sur lui
     /// que le tiroir rouvre (HIG PAT-09).
     panel_tab: &'static str,
@@ -1308,6 +1311,7 @@ impl App {
             chat_session: 0,
             subtabs: HashMap::new(),
             adv_open: Default::default(),
+            adv_shown: Default::default(),
             panel_tab: plugins::desktop::INFO.id,
             reglages_recents: Vec::new(),
             drop_hover: None,
@@ -5263,6 +5267,8 @@ impl App {
                     let tab = plugins::find(pkg).map_or("desktop", |p| p.id);
                     if let Some(sub) = plugins::find_tab(tab, sub) {
                         self.subtabs.insert(tab, sub);
+                        // Un onglet avancé demandé par son nom s'affiche.
+                        self.adv_reveal(tab, Some(sub), None);
                     }
                     Task::batch([s, o, Task::done(Msg::Panel(PanelMsg::Tab(tab)))])
                 }
@@ -5535,6 +5541,8 @@ impl App {
             Msg::Screens(list) => {
                 if !list.is_empty() {
                     self.screens = list;
+                    // Image en miroir : sa section avancée se montre.
+                    self.adv_sweep(plugins::screens::INFO.id);
                 }
                 Task::none()
             }

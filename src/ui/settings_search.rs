@@ -88,8 +88,18 @@ pub struct Entry {
     /// Section de la page qui le montre (`self.section("…")` qui le
     /// précède dans la même fonction) : le bloc affiché en résultat.
     pub section: Option<String>,
+    /// Section avancée qui le contient (`self.adv("…")`), par son intitulé.
+    pub fold: Option<&'static str>,
     /// Place dans le source (fichier, position) : l'ordre du bloc.
     pub at: (usize, usize),
+}
+
+impl Entry {
+    /// Réglage que la configuration de base masque : page, onglet ou section
+    /// avancés (MLG-620).
+    pub fn advanced(&self) -> bool {
+        self.fold.is_some() || plugins::is_advanced(self.page, self.tab)
+    }
 }
 
 /// Lit une chaîne Rust à partir du guillemet ouvrant ; rend (texte, fin).
@@ -123,41 +133,379 @@ pub(in crate::ui) fn literal(s: &str, start: usize) -> Option<(String, usize)> {
     None
 }
 
-/// Appels qui affichent un libellé.
+/// Appels qui affichent un libellé, donné en premier (ou après un rang, pour
+/// les raccourcis).
 const PATTERNS: &[&str] = &[
-    "text(\"",
-    "self.field(\"",
-    ".adv(\"",
-    "self.section(\"",
-    "section(crate::i18n::tr(\"",
-    "field(crate::i18n::tr(\"",
-    ".label(crate::i18n::tr(\"",
-    ".label(\"",
+    "text(",
+    "field(",
+    ".adv(",
+    "section(",
+    ".label(",
+    "panorama_design_slider(",
+    "panorama_design_input(",
+    "panorama_design_choice(",
 ];
 
-/// Onglet de chaque fonction de page : `on_subtab(INFO.id, "x")` puis `self.f(`.
-fn tab_functions(src: &str, tabs: &[plugins::SubTab]) -> Vec<(String, &'static str)> {
+/// Littéral d'un appel ouvert juste avant `at` : blancs, passage à la ligne,
+/// rang et traduction (`crate::i18n::tr(…)`) sont franchis.
+fn argument(src: &str, at: usize) -> Option<String> {
+    let skip = |at: usize| at + src[at..].len() - src[at..].trim_start().len();
+    let mut at = skip(at);
+    let digits = src[at..].bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 && src[at + digits..].starts_with(',') {
+        at = skip(at + digits + 1);
+    }
+    // En deux morceaux : le relevé des traductions y verrait un appel.
+    const TR: &str = concat!("crate::i18n::tr", "(");
+    if src[at..].starts_with(TR) {
+        at = skip(at + TR.len());
+    }
+    literal(src, at).map(|(t, _)| t)
+}
+
+/// Fin du bloc ouvert en `open` (parenthèse, crochet ou accolade) : juste
+/// après le signe fermant. Chaînes, caractères et commentaires sont sautés.
+fn close_of(s: &str, open: usize) -> usize {
+    let b = s.as_bytes();
+    let (mut i, mut depth) = (open, 0usize);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i = literal(s, i).map_or(b.len(), |(_, end)| end);
+                continue;
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                i += s[i..].find('\n').unwrap_or(s.len() - i);
+                continue;
+            }
+            // Caractère ('(', '\'') ; une durée de vie n'a pas d'apostrophe fermante.
+            b'\'' => {
+                let rest = &b[i + 1..];
+                if rest.first() == Some(&b'\\') && rest.get(2) == Some(&b'\'') {
+                    i += 4;
+                    continue;
+                }
+                if rest.get(1) == Some(&b'\'') {
+                    i += 3;
+                    continue;
+                }
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    s.len()
+}
+
+/// Où s'affiche un libellé : page, onglet, section avancée.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Place {
+    page: &'static str,
+    tab: Option<&'static str>,
+    fold: Option<&'static str>,
+}
+
+/// Une fonction d'un source.
+struct Func {
+    file: usize,
+    name: &'static str,
+    start: usize,
+    end: usize,
+    /// Onglet de son corps quand elle distribue tous les autres.
+    rest: Option<&'static str>,
+    place: Place,
+}
+
+/// Un morceau de source propre à un onglet ou à une section avancée.
+enum Zone {
+    Tab(&'static str),
+    Fold(&'static str),
+}
+
+/// Nom écrit à partir de `at`.
+fn ident(s: &str, at: usize) -> &str {
+    let rest = &s[at..];
+    let n = rest
+        .find(|c: char| !c.is_alphanumeric() && c != '_')
+        .unwrap_or(rest.len());
+    &rest[..n]
+}
+
+/// Fonctions d'un source, d'une déclaration à la suivante.
+fn functions(file: usize, page: &'static str, src: &'static str) -> Vec<Func> {
+    let end = src.find("#[cfg(test)]").unwrap_or(src.len());
+    let mut out: Vec<Func> = Vec::new();
+    for (pos, _) in src[..end].match_indices("fn ") {
+        let line = src[..pos].rfind('\n').map_or(0, |i| i + 1);
+        let before = src[line..pos].trim();
+        let name = ident(src, pos + 3);
+        // Déclarations seulement : ni prose, ni type `fn(…)`.
+        if name.is_empty()
+            || !(before.is_empty() || before.starts_with("pub") || before.ends_with("const"))
+        {
+            continue;
+        }
+        if let Some(f) = out.last_mut() {
+            f.end = pos;
+        }
+        out.push(Func {
+            file,
+            name,
+            start: pos,
+            end,
+            rest: None,
+            place: Place {
+                page,
+                ..Place::default()
+            },
+        });
+    }
+    out
+}
+
+/// Zones d'un source : branches d'onglet (`if self.on_subtab(INFO.id, "x") {`,
+/// `"x" => …`) et sections avancées (`self.adv("…", || …)`), avec les
+/// morceaux d'une colonne construite avant d'y être pliée (`|| fine`).
+fn zones(page: &str, src: &'static str, funcs: &[Func]) -> Vec<(std::ops::Range<usize>, Zone)> {
+    let tabs = plugins::tabs(page);
     let mut out = Vec::new();
-    let mut rest = src;
-    while let Some(i) = rest.find("on_subtab(INFO.id, \"") {
-        let after = &rest[i + 20..];
-        let Some(end) = after.find('"') else { break };
-        let tab = &after[..end];
-        if let Some(&(t, _)) = tabs.iter().find(|(t, _)| *t == tab) {
-            let window: String = after[end..].chars().take(160).collect();
-            if let Some(j) = window.find("self.") {
-                let name: String = window[j + 5..]
-                    .chars()
-                    .take_while(|c| c.is_alphanumeric() || *c == '_')
-                    .collect();
-                if !name.is_empty() {
-                    out.push((name, t));
+    let end = src.find("#[cfg(test)]").unwrap_or(src.len());
+    for (t, _) in tabs {
+        let cond = format!("on_subtab(INFO.id, \"{t}\") {{");
+        for (i, m) in src[..end].match_indices(cond.as_str()) {
+            let open = i + m.len() - 1;
+            out.push((open..close_of(src, open), Zone::Tab(t)));
+        }
+        let arm = format!("\"{t}\" => ");
+        for (i, m) in src[..end].match_indices(arm.as_str()) {
+            let at = i + m.len();
+            // Seulement une branche qui affiche : un bloc, ou un appel de vue.
+            let open = match src[at..].find(['{', '(', ',', ';']) {
+                Some(k) if matches!(src.as_bytes()[at + k], b'{' | b'(') => at + k,
+                _ => continue,
+            };
+            let body = &src[at..close_of(src, open)];
+            if body.contains("self.") {
+                out.push((at..at + body.len(), Zone::Tab(t)));
+            }
+        }
+    }
+    for (i, m) in src[..end].match_indices("self.adv(") {
+        let open = i + m.len() - 1;
+        let close = close_of(src, open);
+        let at = open + 1 + (src[open + 1..].len() - src[open + 1..].trim_start().len());
+        let Some((title, after)) = literal(src, at) else {
+            continue;
+        };
+        let title: &'static str = title.leak();
+        out.push((open..close, Zone::Fold(title)));
+        // `|| fine` ou `fine` : la variable, remplie plus haut dans la fonction.
+        let content = src[after..close - 1]
+            .trim_start_matches([',', ' ', '\n'])
+            .trim_start_matches("||")
+            .trim();
+        let var = ident(content, 0);
+        if var.is_empty() || var != content.trim_end_matches(',').trim() {
+            continue;
+        }
+        let from = funcs
+            .iter()
+            .rev()
+            .find(|f| f.start < i)
+            .map_or(0, |f| f.start);
+        for lead in [
+            format!("let mut {var} = "),
+            format!("let {var} = "),
+            format!(" {var} = {var}"),
+        ] {
+            for (k, m) in src[from..i].match_indices(lead.as_str()) {
+                let at = from + k + m.len();
+                if let Some(o) = src[at..i].find(['(', '[', '{']) {
+                    // Les appels enchaînés (`.push(…).push(…)`) suivent.
+                    let mut stop = close_of(src, at + o);
+                    while let Some(n) = src[stop..i].trim_start().strip_prefix('.') {
+                        let Some(p) = n.find('(') else { break };
+                        let next = i - n.len() + p;
+                        stop = close_of(src, next);
+                    }
+                    out.push((at..stop.min(i), Zone::Fold(title)));
                 }
             }
         }
-        rest = after;
     }
+    // Morceaux de vue nommés (`let surfaces = || …;`) : à la place de leur
+    // unique appel dans la fonction.
+    let mut named = Vec::new();
+    for (i, m) in src[..end].match_indices(" = || ") {
+        let Some(lead) = src[..i].rfind("let ") else {
+            continue;
+        };
+        let name = &src[lead + 4..i];
+        if name.is_empty() || ident(name, 0) != name {
+            continue;
+        }
+        let at = i + m.len();
+        let Some(open) = src[at..end].find(['(', '[', '{']) else {
+            continue;
+        };
+        let body = at..close_of(src, at + open);
+        let stop = funcs.iter().find(|f| f.start > i).map_or(end, |f| f.start);
+        let call = format!(" {name}()");
+        let mut calls = src[body.end..stop].match_indices(call.as_str());
+        let (Some((c, _)), None) = (calls.next(), calls.next()) else {
+            continue;
+        };
+        let c = body.end + c + 1;
+        for (r, z) in &out {
+            if r.contains(&c) {
+                named.push((
+                    body.clone(),
+                    match z {
+                        Zone::Tab(t) => Zone::Tab(t),
+                        Zone::Fold(t) => Zone::Fold(t),
+                    },
+                ));
+            }
+        }
+    }
+    out.extend(named);
     out
+}
+
+/// Place du code écrit en `pos` : la fonction, précisée par ses zones.
+fn place_at(zones: &[(std::ops::Range<usize>, Zone)], f: &Func, pos: usize) -> Place {
+    let mut p = f.place;
+    p.tab = p.tab.or(f.rest);
+    for (r, z) in zones {
+        if r.contains(&pos) && r.start >= f.start {
+            match z {
+                Zone::Tab(t) => p.tab = Some(t),
+                Zone::Fold(t) => p.fold = Some(t),
+            }
+        }
+    }
+    p
+}
+
+/// Fonctions et zones de chaque source, chaque fonction à sa place : celle de
+/// ses appels, suivis d'une fonction à l'autre. Appelée de plusieurs places,
+/// elle garde ce qu'elles ont en commun.
+#[allow(clippy::type_complexity)]
+fn places() -> (Vec<Vec<(std::ops::Range<usize>, Zone)>>, Vec<Func>) {
+    let mut funcs: Vec<Func> = Vec::new();
+    let mut all = Vec::new();
+    for (file, (page, src)) in SOURCES.iter().enumerate() {
+        let mut own = functions(file, page, src);
+        let z = zones(page, src, &own);
+        // La fonction qui distribue tous les onglets sauf un affiche celui-là.
+        let tabs = plugins::tabs(page);
+        for f in &mut own {
+            let body = &src[f.start..f.end];
+            let sent = |t: &str| {
+                body.contains(&format!("on_subtab(INFO.id, \"{t}\")"))
+                    || z.iter().any(|(r, z)| {
+                        f.start <= r.start
+                            && r.start < f.end
+                            && matches!(z, Zone::Tab(x) if *x == t)
+                    })
+            };
+            let mut left = tabs.iter().filter(|(t, _)| !sent(t));
+            if let (Some((t, _)), None) = (left.next(), left.next())
+                && tabs.len() > 1
+            {
+                f.rest = Some(t);
+            }
+            // `if !self.on_subtab(INFO.id, "x") { return …; }` : la suite.
+            if let Some((t, _)) = tabs
+                .iter()
+                .find(|(t, _)| body.contains(&format!("!self.on_subtab(INFO.id, \"{t}\")")))
+            {
+                f.rest = Some(t);
+            }
+        }
+        funcs.extend(own);
+        all.push(z);
+    }
+    // Noms déclarés une seule fois : les autres ne se suivent pas.
+    let mut count = std::collections::HashMap::<&str, usize>::new();
+    for f in &funcs {
+        *count.entry(f.name).or_default() += 1;
+    }
+    let index: std::collections::HashMap<&str, usize> = funcs
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| count[f.name] == 1)
+        .map(|(i, f)| (f.name, i))
+        .collect();
+    // Appels : (appelante, position, appelée).
+    let mut calls = Vec::new();
+    for (i, f) in funcs.iter().enumerate() {
+        let src = SOURCES[f.file].1;
+        for (k, m) in src[f.start..f.end].match_indices("self.") {
+            let at = f.start + k + m.len();
+            let name = ident(src, at);
+            if src[at + name.len()..].starts_with('(')
+                && let Some(&g) = index.get(name)
+                && g != i
+            {
+                calls.push((i, f.start + k, g));
+            }
+        }
+    }
+    // La page Historique : sa vue vit
+    // dans le source de Configuration de Hyprland.
+    if let Some(&g) = index.get("hyprconfig_history") {
+        funcs[g].place.page = "history";
+    }
+    let common = |a: Option<&'static str>, b: Option<&'static str>| a.filter(|_| a == b);
+    // Les chaînes d'appels des pages sont courtes : quelques passes suffisent.
+    for _ in 0..8 {
+        let mut next: Vec<Option<Place>> = funcs.iter().map(|_| None).collect();
+        for &(from, pos, to) in &calls {
+            let f = &funcs[from];
+            let p = place_at(&all[f.file], f, pos);
+            next[to] = Some(match next[to] {
+                None => p,
+                // Servie à plusieurs pages : celle de son source l'emporte.
+                Some(q) if q.page != p.page => {
+                    let home = SOURCES[funcs[to].file].0;
+                    [q, p]
+                        .into_iter()
+                        .find(|x| x.page == home)
+                        .unwrap_or(Place {
+                            page: home,
+                            ..Place::default()
+                        })
+                }
+                Some(q) => Place {
+                    page: p.page,
+                    tab: common(q.tab, p.tab),
+                    // Dans deux sections avancées : l'une ou l'autre la montre.
+                    fold: p.fold.and(q.fold),
+                },
+            });
+        }
+        let mut changed = false;
+        for (f, p) in funcs.iter_mut().zip(next) {
+            if let Some(p) = p
+                && p != f.place
+            {
+                f.place = p;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    (all, funcs)
 }
 
 fn build() -> Vec<Entry> {
@@ -169,6 +517,7 @@ fn build() -> Vec<Entry> {
             text: info.label.to_string(),
             kind: Kind::Page,
             section: None,
+            fold: None,
             at: (0, 0),
         });
         v.push(Entry {
@@ -177,6 +526,7 @@ fn build() -> Vec<Entry> {
             text: info.summary.to_string(),
             kind: Kind::Help,
             section: None,
+            fold: None,
             at: (0, 0),
         });
         for (t, l) in plugins::tabs(info.id) {
@@ -186,41 +536,40 @@ fn build() -> Vec<Entry> {
                 text: l.to_string(),
                 kind: Kind::Tab,
                 section: None,
+                fold: None,
                 at: (0, 0),
             });
         }
     }
-    for (file, (page, src)) in SOURCES.iter().enumerate() {
-        let tabs = plugins::tabs(page);
-        let funcs = tab_functions(src, tabs);
-        // Début de chaque fonction : (position, onglet).
-        let mut starts: Vec<(usize, Option<&'static str>)> = Vec::new();
-        for (pos, _) in src.match_indices("fn ") {
-            let name: String = src[pos + 3..]
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            starts.push((pos, funcs.iter().find(|(f, _)| *f == name).map(|x| x.1)));
-        }
+    let (all_zones, funcs) = places();
+    for (file, (file_page, src)) in SOURCES.iter().enumerate() {
+        let own: Vec<&Func> = funcs.iter().filter(|f| f.file == file).collect();
+        let at = |pos: usize| -> Place {
+            own.iter().rev().find(|f| f.start < pos).map_or(
+                Place {
+                    page: file_page,
+                    ..Place::default()
+                },
+                |f| place_at(&all_zones[file], f, pos),
+            )
+        };
         // Les essais ne sont pas des pages.
         let end = src.find("#[cfg(test)]").unwrap_or(src.len());
         // Titres de section : (position, titre).
         let mut sections: Vec<(usize, String)> = Vec::new();
-        for pat in ["self.section(\"", "section(crate::i18n::tr(\""] {
-            for (pos, _) in src[..end].match_indices(pat) {
-                if let Some((t, _)) = literal(src, pos + pat.len() - 1) {
-                    sections.push((pos, t.trim().to_string()));
-                }
+        for (pos, pat) in src[..end].match_indices("section(") {
+            if let Some(t) = argument(src, pos + pat.len()) {
+                sections.push((pos, t.trim().to_string()));
             }
         }
         sections.sort_by_key(|x| x.0);
         // Section d'un libellé : la dernière ouverte avant lui, dans sa fonction.
         let section_at = |pos: usize| -> Option<String> {
-            let f = starts
+            let f = own
                 .iter()
                 .rev()
-                .find(|(p, _)| *p < pos)
-                .map_or(0, |x| x.0);
+                .find(|f| f.start < pos)
+                .map_or(0, |f| f.start);
             sections
                 .iter()
                 .rev()
@@ -247,25 +596,22 @@ fn build() -> Vec<Entry> {
             if !first_upper || s.contains('{') || s.chars().count() > 70 {
                 continue;
             }
-            let tab = starts
-                .iter()
-                .rev()
-                .find(|(p, _)| *p < pos)
-                .and_then(|x| x.1);
-            if !v.iter().any(|e: &Entry| e.page == *page && e.text == s) {
+            let Place { page, tab, fold } = at(pos);
+            if !v.iter().any(|e: &Entry| e.page == page && e.text == s) {
                 v.push(Entry {
                     page,
                     tab,
                     text: s,
                     kind: Kind::Label,
                     section: section_at(pos),
+                    fold,
                     at: (file + 1, pos),
                 });
             }
         }
         for pat in PATTERNS {
             for (pos, _) in src[..end].match_indices(pat) {
-                let Some((s, _)) = literal(src, pos + pat.len() - 1) else {
+                let Some(s) = argument(src, pos + pat.len()) else {
                     continue;
                 };
                 let s = s.trim().to_string();
@@ -273,25 +619,93 @@ fn build() -> Vec<Entry> {
                 if letters < 3 || s.contains('{') || s.chars().count() > 260 {
                     continue;
                 }
-                let tab = starts
-                    .iter()
-                    .rev()
-                    .find(|(p, _)| *p < pos)
-                    .and_then(|x| x.1);
+                let Place { page, tab, fold } = at(pos + pat.len() - 1);
                 let kind = if s.chars().count() > 70 {
                     Kind::Help
                 } else {
                     Kind::Label
                 };
-                if !v.iter().any(|e: &Entry| e.page == *page && e.text == s) {
+                if !v.iter().any(|e: &Entry| e.page == page && e.text == s) {
                     v.push(Entry {
                         page,
                         tab,
                         text: s,
                         kind,
                         section: section_at(pos),
+                        fold,
                         at: (file + 1, pos),
                     });
+                }
+            }
+        }
+    }
+    // Réglages tenus par un registre, absents du source des pages.
+    let mut registry = |page: &'static str,
+                        tab: Option<&'static str>,
+                        section: Option<&'static str>,
+                        fold: Option<&'static str>,
+                        label: &str| {
+        let i = v.len();
+        v.push(Entry {
+            page,
+            tab,
+            text: label.to_string(),
+            kind: Kind::Label,
+            section: section.map(str::to_string),
+            fold,
+            at: (SOURCES.len() + 1, i),
+        });
+    };
+    // Options de Hyprland.
+    for info in plugins::BUILTIN {
+        for s in plugins::avance::hypr_sections(info.id) {
+            for o in s.paths.iter().filter_map(|p| crate::hyprset::opt(p)) {
+                registry(info.id, s.tab, s.title, s.fold, o.label);
+            }
+        }
+    }
+    // Effets : ceux d'Animations, puis ceux de Performances.
+    for (title, keys) in crate::fx::GROUPS {
+        for o in keys.iter().filter_map(|k| crate::fx::opt(k)) {
+            let fine = crate::fx::ADVANCED.contains(&o.path().as_str());
+            registry(
+                "animations",
+                Some("effets"),
+                Some(title),
+                fine.then_some("Réglages fins des effets"),
+                o.label,
+            );
+        }
+    }
+    for (title, items) in crate::perf::GROUPS {
+        for o in items.iter().filter_map(|i| crate::fx::opt(i.path)) {
+            registry(
+                "performance",
+                Some("hyprland"),
+                Some(title),
+                Some("Effets un par un"),
+                o.label,
+            );
+        }
+    }
+    // Options des composants (Thème → Composants).
+    for tab in plugins::theme::COMPONENT_TABS {
+        for sec in tab.sections {
+            for fine in [false, true] {
+                for k in sec.options(fine) {
+                    let Some(o) = crate::design_options::OPTIONS
+                        .iter()
+                        .find(|o| o.component == sec.component && o.key == k)
+                    else {
+                        continue;
+                    };
+                    registry(
+                        "theme",
+                        Some("composants"),
+                        Some(sec.title),
+                        fine.then(|| plugins::theme::fine_title(tab.id)),
+                        o.label,
+                    );
                 }
             }
         }
@@ -300,6 +714,14 @@ fn build() -> Vec<Entry> {
 }
 
 static INDEX: LazyLock<Vec<Entry>> = LazyLock::new(build);
+
+/// Onglet qui contient une section avancée.
+pub fn fold_tab(page: &str, fold: &str) -> Option<&'static str> {
+    INDEX
+        .iter()
+        .find(|e| e.page == page && e.fold == Some(fold))
+        .and_then(|e| e.tab)
+}
 
 /// Nombre de réglages de l'index sur les pages affichées (accueil de la
 /// disposition « Recherche d'abord », MLG-616).
@@ -422,10 +844,11 @@ pub fn block(e: &Entry) -> Vec<&'static Entry> {
                 && x.at.0 == e.at.0
                 && matches!(x.kind, Kind::Label | Kind::Help)
                 && x.section == e.section
+                && x.fold == e.fold
         })
         .collect();
     v.sort_by_key(|x| x.at);
-    if e.section.is_none() || e.at.0 == 0 {
+    if (e.section.is_none() && e.fold.is_none()) || e.at.0 == 0 {
         // Pas de section : trois voisines de part et d'autre.
         let i = v.iter().position(|x| std::ptr::eq(*x, e)).unwrap_or(0);
         let lo = i.saturating_sub(3);
@@ -522,6 +945,98 @@ mod tests {
         );
         // Sans préfixe ni mots : rien à ouvrir.
         assert!(launcher("   ", |_| true).is_empty());
+    }
+
+    /// Un réglage avancé se trouve, avec l'onglet et la section qui le
+    /// montrent : ouvrir le résultat les déplie (MLG-620).
+    #[test]
+    fn avance_trouve_et_situe() {
+        let find = |page: &str, text: &str| {
+            INDEX
+                .iter()
+                .find(|e| e.page == page && e.text == text)
+                .unwrap_or_else(|| panic!("{page} : « {text} » absent de l'index"))
+        };
+        for (page, text, tab, fold) in [
+            // Écrit dans la section.
+            (
+                "lock",
+                "hyprdesk gère la veille",
+                Some("veille"),
+                Some("Gestion par hyprdesk et réveil par le volume"),
+            ),
+            // Dans une fonction appelée par la section.
+            (
+                "desktop",
+                "Une fenêtre prend le focus",
+                Some("affichage"),
+                Some("Focus, barres de titre et voile du mode verre"),
+            ),
+            // Dans une colonne construite avant d'être pliée.
+            (
+                "index",
+                "Extensions exclues",
+                None,
+                Some("Exclusions, ressources, stockage et rescan"),
+            ),
+            // Fonction d'un autre paquet : la page qui l'affiche.
+            ("theme", "Hinting", Some("texte"), Some("Rendu du texte")),
+            ("theme", "Taille du texte", Some("texte"), None),
+            // Onglet avancé, sans section.
+            ("performance", "Rendu de hyprdesk", Some("gpu"), None),
+            // Morceau de vue nommé, puis l'intitulé même de la section.
+            (
+                "theme",
+                "Adaptatif",
+                Some("transparence"),
+                Some("Matériau, opacité et flou de chaque surface"),
+            ),
+            (
+                "animations",
+                "Durée des fondus",
+                Some("bureau"),
+                Some("Durée des fondus"),
+            ),
+            // De base.
+            (
+                "lock",
+                "Retenir la veille pendant une lecture vidéo",
+                Some("veille"),
+                None,
+            ),
+            ("index", "Racines indexées", None, None),
+        ] {
+            let e = find(page, text);
+            assert_eq!((e.tab, e.fold), (tab, fold), "{page} : « {text} »");
+        }
+        assert!(find("performance", "Rendu de hyprdesk").advanced());
+        assert!(find("hyprconfig", "Ajouter un dépôt").advanced());
+        assert!(!find("index", "Racines indexées").advanced());
+        // Registres : options de Hyprland, effets, composants.
+        for (page, fold) in [
+            ("windows", "Bordures et espacement : détails"),
+            ("animations", "Réglages fins des effets"),
+            ("performance", "Effets un par un"),
+            ("theme", "Cadrage, retouche et fonds animés"),
+        ] {
+            assert!(
+                INDEX
+                    .iter()
+                    .any(|e| e.page == page && e.fold == Some(fold) && e.at.0 > SOURCES.len()),
+                "{page} : « {fold} » vide"
+            );
+        }
+        // Chaque section nommée par l'index existe dans sa page.
+        for e in INDEX.iter() {
+            if let Some(f) = e.fold {
+                assert!(
+                    plugins::adv_hidden(e.page).iter().any(|h| h.id == f),
+                    "{} : section « {f} » inconnue ({})",
+                    e.page,
+                    e.text
+                );
+            }
+        }
     }
 
     /// Un réglage trouvé vient avec son bloc : la section qui le montre.

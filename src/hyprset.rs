@@ -661,7 +661,7 @@ pub const OPTIONS: &[Opt] = &[
 /// (`fenetres`, `comportement-fenetres`, `groupes`, `curseur`, `gestes`,
 /// `avance`), ou une section avancée ajoutée sous une page existante
 /// (`ui::plugins::ADVANCED_PLACES` : souris, pavé, workspaces, raccourcis,
-/// veille, fond, flou) — là où on cherche le réglage.
+/// fond), ou dans celle qu'elle a déjà (`MERGED_GROUPS` : veille, flou) — là où on cherche le réglage.
 pub const GROUPS: &[(&str, &str, &[&str])] = &[
     (
         "fenetres",

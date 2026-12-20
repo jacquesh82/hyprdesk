@@ -144,6 +144,54 @@ pub const COMPONENT_TABS: &[ComponentTab] = &[
     },
 ];
 
+/// Options de Thème → Composants réservées à la configuration avancée
+/// (MLG-620) : dimensions en pixels, seuils, cadrage et retouches fines.
+pub const FINE: &[(&str, &str)] = &[
+    ("workspaces", "capsule_width"),
+    ("monitoring", "threshold"),
+    ("media", "cover_size"),
+    ("controls", "width"),
+    ("notifications", "width"),
+    ("wallpaper", "focal_x"),
+    ("wallpaper", "focal_y"),
+    ("wallpaper", "saturation"),
+    ("wallpaper", "contrast"),
+    ("wallpaper", "vignette"),
+    ("wallpaper", "speed"),
+    ("wallpaper", "fps"),
+    ("wallpaper", "glass_tint"),
+    ("lock", "panel_opacity"),
+];
+
+/// Intitulé du repli avancé d'un onglet de Thème → Composants.
+pub fn fine_title(tab: &str) -> &'static str {
+    match tab {
+        "bar" => "Dimensions et seuil d'alerte",
+        "controls" => "Largeur du panneau",
+        "notifications" => "Largeur des cartes",
+        "wallpaper" => "Cadrage, retouche et fonds animés",
+        _ => "Densité du panneau",
+    }
+}
+
+impl ComponentSection {
+    /// Ses options, de base ou avancées (`FINE`), dans l'ordre affiché.
+    pub fn options(&self, fine: bool) -> Vec<&'static str> {
+        let all: Vec<&'static str> = if self.keys.is_empty() {
+            crate::design_options::OPTIONS
+                .iter()
+                .filter(|o| o.component == self.component)
+                .map(|o| o.key)
+                .collect()
+        } else {
+            self.keys.to_vec()
+        };
+        all.into_iter()
+            .filter(|k| FINE.contains(&(self.component, *k)) == fine)
+            .collect()
+    }
+}
+
 pub fn wrap(m: Msg) -> UiMsg {
     UiMsg::Panel(PanelMsg::Plugin(PluginMsg::Theme(m)))
 }
@@ -378,7 +426,10 @@ impl App {
                     (true, true) => Some(tab.label),
                     _ => Some(sec.title),
                 };
-                col = col.push(self.design_section(title, sec.component, sec.keys));
+                let keys = sec.options(false);
+                if !keys.is_empty() {
+                    col = col.push(self.design_section(title, sec.component, &keys));
+                }
             }
             if tab.id == "bar" {
                 col = col.push(
@@ -387,6 +438,28 @@ impl App {
                         .size(crate::ui::tokens::ts(12.0))
                         .color(dim),
                 );
+            }
+            // Dimensions et retouches fines : un repli par onglet, au bas.
+            let fine = || self.components_fine(tab);
+            col = col.push(match tab.id {
+                "bar" => self.adv("Dimensions et seuil d'alerte", fine),
+                "controls" => self.adv("Largeur du panneau", fine),
+                "notifications" => self.adv("Largeur des cartes", fine),
+                "wallpaper" => self.adv("Cadrage, retouche et fonds animés", fine),
+                _ => self.adv("Densité du panneau", fine),
+            });
+        }
+        col.into()
+    }
+
+    /// Options avancées d'un onglet de Thème → Composants.
+    fn components_fine(&self, tab: &'static ComponentTab) -> Element<'_, UiMsg> {
+        let mut col = column![].spacing(14);
+        for sec in tab.sections {
+            let keys = sec.options(true);
+            if !keys.is_empty() {
+                let title = (tab.sections.len() > 1).then_some(sec.title);
+                col = col.push(self.design_section(title, sec.component, &keys));
             }
         }
         col.into()
@@ -1001,7 +1074,14 @@ impl App {
                 .spacing(14)
                 .into();
             }
-            "texte" => return self.typography(),
+            "texte" => {
+                return column![
+                    self.typography(),
+                    self.adv("Rendu du texte", || self.text_rendering()),
+                ]
+                .spacing(14)
+                .into();
+            }
             "composants" => return self.design_components(),
             "transparence" => {
                 return column![

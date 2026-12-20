@@ -660,8 +660,38 @@ impl App {
         };
         let mut col = column![tabs].spacing(14);
         if view == "video" {
-            col = col.push(self.adv("Sortie du plein écran",
-                || column![
+            col = col.push(self.panorama_pip_section());
+            col = col.push(self.panorama_veil_section());
+        }
+        col = col.push(self.panorama_sources_section(view)).push(extra);
+        // Un seul repli, au bas de l'onglet (MLG-620) ; la webradio n'a pas
+        // de réglage fin.
+        match view {
+            "video" => col.push(
+                self.adv("Voile, incrustations, navigateur et plein écran", || {
+                    self.panorama_player_fine()
+                }),
+            ),
+            "music" => {
+                col.push(self.adv("Commande du navigateur", || self.panorama_browser_command()))
+            }
+            _ => col,
+        }
+        .into()
+    }
+
+    /// Réglages fins du lecteur vidéo.
+    fn panorama_player_fine(&self) -> Element<'_, UiMsg> {
+        let mut col = column![].spacing(14);
+        if self.panorama_cfg().video_dim.on {
+            col = col.push(self.panorama_veil_fine());
+        }
+        col.push(self.panorama_pip_titles())
+            .push(self.section("Navigateur"))
+            .push(self.panorama_browser_command())
+            .push(self.section("Sortie du plein écran"))
+            .push(
+                column![
                     self.toggle(self.panorama_cfg().restore_on_fullscreen_exit)
                         .label(crate::i18n::tr("Remettre la fenêtre à sa place à la sortie du plein écran"))
                         .font(self.font)
@@ -673,12 +703,7 @@ impl App {
                         .color(self.ink().dim),
                 ]
                 .spacing(8),
-            ));
-            col = col.push(self.panorama_pip_section());
-            col = col.push(self.panorama_veil_section());
-        }
-        col.push(self.panorama_sources_section(view))
-            .push(extra)
+            )
             .into()
     }
 
@@ -721,6 +746,14 @@ impl App {
                 SliderLook::fixed(13.0, 260, Alignment::Center),
             ),
         ));
+        col.into()
+    }
+
+    /// Portée, pause, fondu et survol du voile.
+    fn panorama_veil_fine(&self) -> Element<'_, UiMsg> {
+        let dim = self.ink().dim;
+        let v = self.panorama_cfg().video_dim;
+        let mut col = column![self.section("Voile pendant la lecture")].spacing(10);
         let scope = Some(if v.scope == "background" {
             "background"
         } else {
@@ -758,7 +791,7 @@ impl App {
                 .text_size(13)
                 .on_toggle(|b| wrap(Msg::DimPaused(b))),
         );
-        col.push(self.adv("Fondu du voile", || column![
+        col.push(column![
             self.field(
                 "Durée du fondu",
                 "",
@@ -790,7 +823,7 @@ impl App {
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
         ]
-        .spacing(10)))
+        .spacing(10))
         .into()
     }
 
@@ -1382,7 +1415,7 @@ impl App {
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim)
         };
-        let mut col = column![
+        let col = column![
             self.section("Incrustations (PiP)"),
             small(
                 crate::i18n::tr(
@@ -1405,6 +1438,20 @@ impl App {
             ),
         ]
         .spacing(8);
+        col.into()
+    }
+
+    /// Titres de fenêtres reconnus ou ignorés comme incrustations.
+    fn panorama_pip_titles(&self) -> Element<'_, UiMsg> {
+        let dim = self.ink().dim;
+        let c = self.panorama_cfg();
+        let small = |s: String| {
+            text(s)
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim)
+        };
+        let mut col = column![self.section("Titres des incrustations")].spacing(8);
         let line = |t: &str, msg: UiMsg| -> Element<'_, UiMsg> {
             row![
                 text(t.to_string())
@@ -1466,33 +1513,37 @@ impl App {
         col.into()
     }
 
+    /// Commande du navigateur (vide : détection automatique).
+    fn panorama_browser_command(&self) -> Element<'_, UiMsg> {
+        let c = self.panorama_cfg();
+        let found = crate::panorama::video::browser(&c.browser).map(|(cmd, _)| cmd);
+        self.field(
+            "Commande du navigateur",
+            "panorama",
+            iced::widget::text_input(
+                found
+                    .as_deref()
+                    .unwrap_or("brave, chromium, google-chrome-stable…"),
+                &self
+                    .panorama
+                    .browser_draft
+                    .clone()
+                    .unwrap_or_else(|| c.browser.clone()),
+            )
+            .on_input(|v| wrap(Msg::Browser(v)))
+            .on_submit(wrap(Msg::BrowserCommit))
+            .size(crate::ui::tokens::ts(13.0))
+            .width(320),
+        )
+    }
+
     fn panorama_browser_section(&self) -> Element<'_, UiMsg> {
         let dim = self.ink().dim;
         let c = self.panorama_cfg();
         let mut col = column![self.section("Navigateur")].spacing(8);
         let found = crate::panorama::video::browser(&c.browser).map(|(cmd, _)| cmd);
-        // La commande du navigateur : avancé (vide : détection automatique) ;
-        // le navigateur trouvé, ou son absence, reste dit à tous.
-        col = col.push(self.adv("Navigateur", || {
-            self.field(
-                "",
-                "panorama",
-                iced::widget::text_input(
-                    found
-                        .as_deref()
-                        .unwrap_or("brave, chromium, google-chrome-stable…"),
-                    &self
-                        .panorama
-                        .browser_draft
-                        .clone()
-                        .unwrap_or_else(|| c.browser.clone()),
-                )
-                .on_input(|v| wrap(Msg::Browser(v)))
-                .on_submit(wrap(Msg::BrowserCommit))
-                .size(crate::ui::tokens::ts(13.0))
-                .width(320),
-            )
-        }));
+        // La commande est avancée (`panorama_browser_command`) ; le navigateur
+        // trouvé, ou son absence, reste dit à tous.
         col = col.push(
             text(match found {
                 Some(cmd) => crate::tr!(

@@ -327,22 +327,6 @@ impl App {
             ]
             .spacing(10)
             .align_y(Alignment::Center),
-            self.field(
-                "Barres de titre Hyprbars en plein bureau (plugin Hyprland)",
-                "hyprbars",
-                self.focusable(self.toggle(crate::window_profile::prefs(&self.cfg).bars).on_toggle(|v| wrap(Msg::Hyprbars(v)))),
-            ),
-            // Chemin, commande, URL : à sélectionner et à copier (HIG LAY-05).
-            crate::ui::selectable::selectable(match hyprbars_found {
-                None => crate::i18n::tr("Recherche du plugin…").to_string(),
-                Some(Some(p)) if g.hyprbars_path.trim().is_empty() => crate::tr!("Chargé en entrant en plein bureau, déchargé en sortant ({p}). Recompilé tout seul quand Hyprland est mis à jour.", p = p.display()),
-                Some(Some(p)) => crate::tr!("Chargé en entrant en plein bureau, déchargé en sortant ({p}).", p = p.display()),
-                Some(None) => crate::i18n::tr("Hyprbars n'est pas encore compilé : hyprdesk le fait en plein bureau, l'option active (il faut git, make, g++ et les en-têtes de Hyprland).").to_string(),
-            })
-            .font(self.font)
-            .size(crate::ui::tokens::ts(12.0))
-            .color(dim),
-            self.focus_section(),
             self.section("Mode"),
             self.field(
                 "Mode par défaut",
@@ -363,8 +347,28 @@ impl App {
                 ]
                 .spacing(16),
             ),
-            self.adv("Opacité du voile (verre)", || self.field(
-                "",
+            // Focus, barres de titre et opacité du voile : un seul repli, au
+            // bas de l'onglet (MLG-620).
+            self.adv("Focus, barres de titre et voile du mode verre", || column![
+            self.field(
+                "Barres de titre Hyprbars en plein bureau (plugin Hyprland)",
+                "hyprbars",
+                self.focusable(self.toggle(crate::window_profile::prefs(&self.cfg).bars).on_toggle(|v| wrap(Msg::Hyprbars(v)))),
+            ),
+            // Chemin, commande, URL : à sélectionner et à copier (HIG LAY-05).
+            crate::ui::selectable::selectable(match hyprbars_found {
+                None => crate::i18n::tr("Recherche du plugin…").to_string(),
+                Some(Some(p)) if g.hyprbars_path.trim().is_empty() => crate::tr!("Chargé en entrant en plein bureau, déchargé en sortant ({p}). Recompilé tout seul quand Hyprland est mis à jour.", p = p.display()),
+                Some(Some(p)) => crate::tr!("Chargé en entrant en plein bureau, déchargé en sortant ({p}).", p = p.display()),
+                Some(None) => crate::i18n::tr("Hyprbars n'est pas encore compilé : hyprdesk le fait en plein bureau, l'option active (il faut git, make, g++ et les en-têtes de Hyprland).").to_string(),
+            })
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
+            self.focus_section(),
+            self.section("Mode verre"),
+            self.field(
+                "Opacité du voile (verre)",
                 "glass_opacity",
                 self.slider(
                     &SliderSpec::new(
@@ -378,7 +382,9 @@ impl App {
                     |v| format!("{:.0} %", v),
                     SliderLook::fixed(13.0, 260, Alignment::Start),
                 ),
-            )),
+            ),
+            ]
+            .spacing(14)),
         ]
         .spacing(14)
         .into()
@@ -570,7 +576,6 @@ impl App {
                     SliderLook::fixed(13.0, 260, Alignment::Start),
                 ),
             ),
-            self.text_rendering(),
         ]
         .spacing(14)
         .into()
@@ -589,7 +594,7 @@ impl App {
 
     /// Rendu du texte de toutes les applications (MLG-371) : préréglages,
     /// les quatre réglages, aperçu de `pango-view` et conflits.
-    fn text_rendering(&self) -> Element<'_, UiMsg> {
+    pub(in crate::ui) fn text_rendering(&self) -> Element<'_, UiMsg> {
         let dim = self.ink().dim;
         let info = self.panel.as_ref().and_then(|p| p.desktop.render.as_ref());
         let screens = info.map(|i| i.screens.clone()).unwrap_or_default();

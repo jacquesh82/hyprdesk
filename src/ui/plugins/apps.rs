@@ -317,8 +317,9 @@ impl App {
             );
         }
         col = col.push(self.file_manager_section());
-        col = col.push(self.file_dialog_section());
         col = col.push(self.permissions_section());
+        // Portail et fond des dialogues : avancé (MLG-620).
+        col = col.push(self.adv("Dialogue de fichiers", || self.file_dialog_section()));
         col.into()
     }
 
@@ -574,7 +575,6 @@ impl App {
             }
         }
         column![
-            self.section("Dialogue de fichiers"),
             text(
                 "Un seul dialogue d'ouverture et d'enregistrement pour GTK, Qt, Electron et Chromium, \
                  celui du portail choisi. Vaut pour les applications lancées ensuite ; \

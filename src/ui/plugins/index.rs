@@ -511,8 +511,28 @@ impl App {
                 .color(dim),
         );
 
+        // — Démarrage —
+        col = col.push(self.section("Démarrage"));
+        col = col.push(
+            self.field(
+                "Lancer l'index avec hyprdesk",
+                "index_autostart",
+                self.focusable(
+                    self.toggle(self.cfg.general.index_autostart)
+                        .on_toggle(|v| wrap(Msg::Autostart(v))),
+                ),
+            ),
+        );
+        col = col.push(
+            text("Désactivé : le démon démarre à la première recherche « :f ».")
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
+        );
+
         // — Exclusions —
-        // Réglages fins : configuration avancée.
+        // Tout ce qui suit est affaire de réglage fin : un seul repli, au
+        // bas de la page (MLG-620).
         let mut fine = column![].spacing(10);
         fine = fine.push(self.section("Exclusions"));
         fine = fine.push(
@@ -660,10 +680,9 @@ impl App {
                     .on_input(|v| wrap(Msg::MaxText(v))),
             ),
         );
-        col = col.push(self.adv("Exclusions et taille maximale", || fine));
 
         // — Consommation (MLG-465) —
-        col = col.push(self.section("Consommation"));
+        fine = fine.push(self.section("Consommation"));
         {
             use crate::fileindex::Ressources;
             let actuel = self.cfg.general.index_resources;
@@ -678,7 +697,7 @@ impl App {
                     .font(self.font),
                 )
             };
-            col = col.push(
+            fine = fine.push(
                 self.field(
                     "",
                     "index_resources",
@@ -690,7 +709,7 @@ impl App {
                     .spacing(6),
                 ),
             );
-            col = col.push(
+            fine = fine.push(
                 text(crate::i18n::tr(detail_ressources(actuel)))
                     .font(self.font)
                     .size(crate::ui::tokens::ts(12.0))
@@ -699,7 +718,7 @@ impl App {
         }
 
         // — Stockage (MLG-501) —
-        col = col.push(self.section("Stockage"));
+        fine = fine.push(self.section("Stockage"));
         {
             use crate::fileindex::Stockage;
             let actuel = self.cfg.general.index_storage;
@@ -711,7 +730,7 @@ impl App {
                     .font(self.font),
                 )
             };
-            col = col.push(
+            fine = fine.push(
                 self.field(
                     "",
                     "index_storage",
@@ -723,7 +742,7 @@ impl App {
                     .spacing(6),
                 ),
             );
-            col = col.push(
+            fine = fine.push(
                 text(crate::i18n::tr(detail_stockage(actuel)))
                     .font(self.font)
                     .size(crate::ui::tokens::ts(12.0))
@@ -731,32 +750,10 @@ impl App {
             );
         }
 
-        // — Démarrage —
-        // Quand démarre le démon d'index : avancé.
-        col = col.push(self.adv("Lancer l'index avec hyprdesk", || {
-            column![
-                self.field(
-                    "",
-                    "index_autostart",
-                    self.focusable(
-                        self.toggle(self.cfg.general.index_autostart)
-                            .on_toggle(|v| wrap(Msg::Autostart(v)))
-                    ),
-                ),
-                text("Désactivé : le démon démarre à la première recherche « :f ».")
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(12.0))
-                    .color(dim),
-            ]
-            .spacing(8)
-        }));
-
         // — Rescan —
-        // Réglages fins : configuration avancée.
-        let mut rescan = column![].spacing(10);
-        rescan = rescan.push(
+        fine = fine.push(
             self.field(
-                "",
+                "Rescan de sûreté",
                 "index_interval",
                 text_input("secondes (défaut 21600)", &s.interval_text)
                     .font(self.font)
@@ -766,13 +763,13 @@ impl App {
                     .on_input(|v| wrap(Msg::Interval(v))),
             ),
         );
-        rescan = rescan.push(
+        fine = fine.push(
             text("Réindexation complète à cet intervalle ; inotify couvre le reste.")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
         );
-        col = col.push(self.adv("Rescan de sûreté", || rescan));
+        col = col.push(self.adv("Exclusions, ressources, stockage et rescan", || fine));
 
         // — retour inline + Appliquer —
         if let Some(m) = &s.info {

@@ -2543,30 +2543,34 @@ impl App {
             self.section("Raccourcis"),
             self.add_key_bar(),
             self.key_conflicts_view(),
-            self.adv(
-                "Bureau affiché : suspendre les raccourcis de Hyprland",
-                || column![
-                    self.field(
-                        "",
-                        "suspend_binds",
-                        self.focusable(self.toggle(g.suspend_binds).on_toggle(|v| wrap(Msg::SuspendBinds(v)))),
-                    ),
-                    text("Les raccourcis de Hyprland n'agissent plus sur les fenêtres cachées derrière le bureau. Seuls restent actifs ceux de hyprdesk et ceux marqués { submap_universal = true } dans hyprland.lua.")
-                        .font(self.font)
-                        .size(crate::ui::tokens::ts(12.0))
-                        .color(dim),
-                ]
-                .spacing(6),
+            key_field(
+                0,
+                "Changer de mode (no-desktop → launcher-only → full-desktop)",
+                "keys.toggle"
             ),
-            key_field(0, "Changer de mode (no-desktop → launcher-only → full-desktop)", "keys.toggle"),
             key_field(3, "launcher-only (lanceur seul)", "keys.launcher"),
             key_field(4, "no-desktop (masquer)", "keys.hide"),
             key_field(1, crate::i18n::tr("Ouvrir les réglages"), "keys.settings"),
-            key_field(6, crate::i18n::tr("Lanceur d'applications (tous les modes)"), "keys.search"),
-            key_field(9, crate::i18n::tr("Lanceur d'applications en plein bureau (vide : le même)"), "keys.search_desktop"),
-            key_field(7, crate::i18n::tr("Fenêtres (SUPER + Tab ; avec Maj : en arrière)"), "keys.switch"),
-            key_field(8, crate::i18n::tr("Vue d'ensemble des fenêtres"), "keys.overview"),
-            key_field(17, crate::i18n::tr(crate::keymap::EXPOSE_LABEL), "keys.expose"),
+            key_field(
+                6,
+                crate::i18n::tr("Lanceur d'applications (tous les modes)"),
+                "keys.search"
+            ),
+            key_field(
+                7,
+                crate::i18n::tr("Fenêtres (SUPER + Tab ; avec Maj : en arrière)"),
+                "keys.switch"
+            ),
+            key_field(
+                8,
+                crate::i18n::tr("Vue d'ensemble des fenêtres"),
+                "keys.overview"
+            ),
+            key_field(
+                17,
+                crate::i18n::tr(crate::keymap::EXPOSE_LABEL),
+                "keys.expose"
+            ),
             key_field(
                 18,
                 crate::i18n::tr(crate::keymap::CHARACTERS_LABEL),
@@ -2587,23 +2591,11 @@ impl App {
                 crate::i18n::tr(crate::keymap::PERFMON_LABEL),
                 "keys.perfmon",
             ),
-            key_field(10, crate::i18n::tr("Ouvrir LYRA (assistant IA)"), "keys.assistant"),
-            self.adv("Vue d'ensemble par un plugin de Hyprland", || self.field(
-                "",
-                "overview_command",
-                text_input(
-                    crate::i18n::tr("vide : le sélecteur de hyprdesk"),
-                    p.keys
-                        .overview_cmd
-                        .as_deref()
-                        .unwrap_or(&g.overview_command),
-                )
-                .font(self.font)
-                .on_input(|v| wrap(Msg::OverviewCmd(v)))
-                .on_submit(wrap(Msg::OverviewCmdSubmit))
-                .padding(8)
-                .width(260),
-            )),
+            key_field(
+                10,
+                crate::i18n::tr("Ouvrir LYRA (assistant IA)"),
+                "keys.assistant"
+            ),
             key_field(5, crate::i18n::tr("Verrouiller la session"), "keys.lock"),
             text(
                 "Vide : celui de hyprland.lua (SUPER + L, posé à l'installation). \
@@ -2612,21 +2604,22 @@ impl App {
             .font(self.font)
             .size(crate::ui::tokens::ts(12.0))
             .color(dim),
-            // Le clavier va à chaque surface du shell (HIG ENT-02) : aucun de
-            // ces raccourcis ne referme ni ne bascule de mode.
-            key_field(11, crate::i18n::tr(crate::keymap::FOCUS_LABELS[0]), "keys.focus_bar"),
-            key_field(12, crate::i18n::tr(crate::keymap::FOCUS_LABELS[1]), "keys.focus_dock"),
-            key_field(13, crate::i18n::tr(crate::keymap::FOCUS_LABELS[2]), "keys.focus_notifications"),
-            key_field(14, crate::i18n::tr(crate::keymap::FOCUS_LABELS[3]), "keys.focus_settings"),
             // La boîte de dialogue « Forcer à quitter » (HIG ENT-10).
-            key_field(15, crate::i18n::tr(crate::keymap::DIALOG_LABELS[0]), "keys.force_quit"),
-            // Accès clavier complet (HIG ENT-01) : Tab atteint chaque commande.
-            key_field(16, crate::i18n::tr(crate::keymap::ACCESS_LABEL), "keys.keyboard_access"),
-            self.adv(
-                "Sortie de secours (bureau affiché)",
-                || key_field(2, "", "keys.leave"),
+            key_field(
+                15,
+                crate::i18n::tr(crate::keymap::DIALOG_LABELS[0]),
+                "keys.force_quit"
             ),
-            text("Valider avec Entrée. Vide = aucun raccourci.").font(self.font).size(crate::ui::tokens::ts(12.0)).color(dim),
+            // Accès clavier complet (HIG ENT-01) : Tab atteint chaque commande.
+            key_field(
+                16,
+                crate::i18n::tr(crate::keymap::ACCESS_LABEL),
+                "keys.keyboard_access"
+            ),
+            text("Valider avec Entrée. Vide = aucun raccourci.")
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
         ]
         .spacing(10);
         if let Some(e) = &p.keys.key_error {
@@ -2643,6 +2636,43 @@ impl App {
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
         );
+        // Le reste est affaire de réglage fin : un seul repli (MLG-620).
+        col = col.push(self.adv("Clavier vers chaque surface, suspension et sortie de secours", || column![
+            key_field(9, crate::i18n::tr("Lanceur d'applications en plein bureau (vide : le même)"), "keys.search_desktop"),
+            // Le clavier va à chaque surface du shell (HIG ENT-02) : aucun de
+            // ces raccourcis ne referme ni ne bascule de mode.
+            key_field(11, crate::i18n::tr(crate::keymap::FOCUS_LABELS[0]), "keys.focus_bar"),
+            key_field(12, crate::i18n::tr(crate::keymap::FOCUS_LABELS[1]), "keys.focus_dock"),
+            key_field(13, crate::i18n::tr(crate::keymap::FOCUS_LABELS[2]), "keys.focus_notifications"),
+            key_field(14, crate::i18n::tr(crate::keymap::FOCUS_LABELS[3]), "keys.focus_settings"),
+            self.field(
+                "Vue d'ensemble par un plugin de Hyprland",
+                "overview_command",
+                text_input(
+                    crate::i18n::tr("vide : le sélecteur de hyprdesk"),
+                    p.keys
+                        .overview_cmd
+                        .as_deref()
+                        .unwrap_or(&g.overview_command),
+                )
+                .font(self.font)
+                .on_input(|v| wrap(Msg::OverviewCmd(v)))
+                .on_submit(wrap(Msg::OverviewCmdSubmit))
+                .padding(8)
+                .width(260),
+            ),
+            self.field(
+                        "Bureau affiché : suspendre les raccourcis de Hyprland",
+                        "suspend_binds",
+                        self.focusable(self.toggle(g.suspend_binds).on_toggle(|v| wrap(Msg::SuspendBinds(v)))),
+                    ),
+                    text("Les raccourcis de Hyprland n'agissent plus sur les fenêtres cachées derrière le bureau. Seuls restent actifs ceux de hyprdesk et ceux marqués { submap_universal = true } dans hyprland.lua.")
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0))
+                        .color(dim),
+            key_field(2, "Sortie de secours (bureau affiché)", "keys.leave"),
+        ]
+        .spacing(10)));
         col.into()
     }
 

@@ -240,7 +240,7 @@ impl App {
             frame = frame.child(Node::new(Role::Heading, tr(page.label)).key("title"));
         }
         let on = self.subtab(p.tab);
-        let tabs = plugins::visible_tabs(p.tab, self.advanced());
+        let tabs = self.subtabs_shown(p.tab);
         // Tiroir large : les onglets sont sous l'entrée de la page dans la
         // navigation, absents avec elle (recherche sans correspondance).
         let shown = self.panel_width() < 640.0 || nav.iter().any(|i| i.id == p.tab);
@@ -487,7 +487,7 @@ impl App {
             .as_ref()
             .map(|p| p.search.trim().to_string())
             .unwrap_or_default();
-        let found = super::settings_search::search(&query, |id| self.setting_visible(id));
+        let found = super::settings_search::search(&query, |id| self.cfg.plugin_on(id));
         crate::ui::plugins::GROUPS
             .iter()
             .flat_map(|g| self.nav_items(g.ids, &found))
@@ -745,7 +745,6 @@ impl App {
         match (head, rest) {
             // Réglages : une page de la navigation, un onglet de la page.
             ("settings", item) => {
-                use crate::ui::plugins;
                 // Seulement ce que l'arbre montre : tiroir ouvert, page de
                 // la navigation, onglet affiché.
                 let Some(tree) = self.settings_a11y() else {
@@ -770,10 +769,7 @@ impl App {
                 let Some(pkg) = self.panel.as_ref().map(|p| p.tab) else {
                     return Task::none();
                 };
-                match plugins::visible_tabs(pkg, self.advanced())
-                    .into_iter()
-                    .find(|(id, _)| *id == t)
-                {
+                match self.subtabs_shown(pkg).into_iter().find(|(id, _)| *id == t) {
                     Some((id, _)) => self.panel_update(super::panel::PanelMsg::SubTab(pkg, id)),
                     None => Task::none(),
                 }

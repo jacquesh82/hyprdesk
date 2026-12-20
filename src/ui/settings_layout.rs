@@ -336,7 +336,7 @@ impl App {
         let fg = ink.fg;
         let on = self.subtab(pkg);
         let mut col = column![].spacing(2);
-        for (t, l) in plugins::visible_tabs(pkg, self.advanced()) {
+        for (t, l) in self.subtabs_shown(pkg) {
             let active = t == on;
             let mut tab_label = row![
                 text(crate::i18n::tr(l))
@@ -785,7 +785,7 @@ impl App {
     /// E · Recherche d'abord : l'invite, les récents, les catégories.
     fn page_recherche(&self) -> Element<'_, Msg> {
         let ink = self.ink();
-        let total = super::settings_search::total(|id| self.setting_visible(id));
+        let total = super::settings_search::total(|id| self.cfg.plugin_on(id));
         let mut col = column![
             text(crate::tr!(
                 "Tapez dans le champ « Rechercher un réglage… » : {n} réglages, trouvés par leur nom ou leur aide.",

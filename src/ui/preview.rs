@@ -2313,6 +2313,8 @@ impl Preview {
         }
         if let Some(tab) = tab {
             self.app.panel = Some(Panel::new(self.desktop));
+            // En configuration de base : les seuls réglages modifiés (MLG-620).
+            self.app.adv_reset();
             let _ = self.app.panel_update(PanelMsg::Tab(tab));
             if let Ok(v) = std::env::var("HYPRDESK_PREVIEW_SETTINGS_VUE") {
                 let vue = match v.trim() {

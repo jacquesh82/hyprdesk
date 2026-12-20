@@ -1599,9 +1599,7 @@ impl App {
                     close,
                     open,
                     Task::done(Msg::Panel(super::panel::PanelMsg::Search(q))),
-                    Task::done(Msg::Panel(super::panel::PanelMsg::SearchOpen(
-                        e.page, e.tab,
-                    ))),
+                    Task::done(Msg::Panel(super::panel::PanelMsg::SearchOpen(e))),
                 ])
             }
             SMsg::Category(c) => {
@@ -1695,7 +1693,7 @@ impl App {
                     .to_string();
                 // Même index et même filtre que le tiroir, classés pour une
                 // liste courte.
-                let found = super::settings_search::launcher(&mot, |id| self.setting_visible(id));
+                let found = super::settings_search::launcher(&mot, |id| self.cfg.plugin_on(id));
                 let Some(s) = self.search.as_mut() else {
                     return Task::none();
                 };

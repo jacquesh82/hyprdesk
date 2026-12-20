@@ -25,6 +25,20 @@ and this project adheres to
   Folders and files go to the trash in two clicks, and the figures follow.
   In the terminal, `hyprdisk --print` and `--json`.
 
+### Changed
+
+- **Settings: everyday settings first** — in every pane, what is measured in
+  pixels or milliseconds, written as a pattern or a command, or tied to rare
+  hardware now belongs to the advanced settings, in one fold at the bottom of
+  the page; accessibility and security stay in plain sight. The Hyprland
+  configuration pane is advanced as a whole. In the basic configuration, the
+  foot of a pane names what it hides and shows it in one click (MLG-620).
+- **Settings: an advanced setting in use is never out of reach** — in the basic
+  configuration, an advanced tab or section you changed stays visible, marked
+  with the flask. Search finds every setting, says which ones are advanced, and
+  opens them without turning the advanced configuration on; Hyprland's own
+  options are now searchable too (MLG-620).
+
 ### Removed
 
 - **Panorama: layout picker** — swiping up from the bottom edge no longer

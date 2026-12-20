@@ -106,6 +106,10 @@ fn preview_of(type_id: &str) -> Preview {
     }
 }
 
+/// Widgets du catalogue réservés à la configuration avancée : ils demandent
+/// une commande ou un script, ou servent un matériel rare (GPU de passthrough).
+pub const EXPERT: &[&str] = &["command", "lua", "gpu"];
+
 impl App {
     /// Aperçu d'un widget du catalogue, rien d'actionnable, sans accent : ce
     /// qu'il montrera, en données simulées réalistes, ou une forme provisoire
@@ -216,6 +220,7 @@ impl App {
 
         // -- Catalogue ---------------------------------------------------------
         let mut catalog = column![].spacing(10);
+        let mut expert = column![].spacing(10);
         for t in &self.cfg.catalog {
             // Actif = présent sur le bureau, qu'il vienne des réglages ou de hyprdesk.lua.
             let active = self
@@ -308,11 +313,14 @@ impl App {
             } else {
                 self.toggle(active).named(&t.name).into()
             };
-            catalog = catalog.push(
-                row![self.catalog_preview(&t.id), info, control]
-                    .spacing(12)
-                    .align_y(Alignment::Center),
-            );
+            let line = row![self.catalog_preview(&t.id), info, control]
+                .spacing(12)
+                .align_y(Alignment::Center);
+            if EXPERT.contains(&t.id.as_str()) {
+                expert = expert.push(line);
+            } else {
+                catalog = catalog.push(line);
+            }
         }
 
         // -- Widgets de ce bureau ---------------------------------------------
@@ -608,6 +616,10 @@ impl App {
             .font(self.font)
             .size(crate::ui::tokens::ts(12.0))
             .color(dim),
+            // Une commande, un script ou un matériel rare : avancé (MLG-620).
+            self.adv("Widgets à programmer ou propres à un matériel", || {
+                expert
+            }),
         ]
         .spacing(14)
         .into()

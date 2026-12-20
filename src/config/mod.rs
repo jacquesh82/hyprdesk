@@ -62,15 +62,21 @@ pub fn write_starter_settings(path: &Path) -> std::io::Result<PathBuf> {
 /// Réglages du bureau de départ : la configuration par défaut de chaque
 /// composant (`crate::defaults`).
 pub fn starter_settings(path: &Path) -> std::io::Result<crate::settings::Settings> {
+    Ok(crate::settings::Settings::from_config(&starter_config(
+        path,
+    )?))
+}
+
+/// Le bureau de départ, chargé comme une configuration.
+pub fn starter_config(path: &Path) -> std::io::Result<Config> {
     let sp = lua::settings_path(path);
     let base = path.parent().unwrap_or(Path::new("."));
-    let cfg = lua::load_chunks(
+    Ok(lua::load_chunks(
         &[(starter_lua(), sp.display().to_string(), Origin::Settings)],
         base,
     )
     .map_err(std::io::Error::other)?
-    .config;
-    Ok(crate::settings::Settings::from_config(&cfg))
+    .config)
 }
 
 /// Réponses aux conflits de raccourcis (une ligne par conflit répondu :
