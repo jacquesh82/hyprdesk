@@ -3,7 +3,7 @@
 <pkgmetadata>
 	<!-- maintainer-needed -->
 	<use>
-		<flag name="apps">Install HyprNote (notepad) and HyprCalc (calculator)</flag>
+		<flag name="apps">Install the applications: HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote and HyprCalc</flag>
 		<flag name="greeter">Pull in greetd, for the hyprdesk login screen (full desktop mode)</flag>
 	</use>
 	<upstream>
