@@ -81,37 +81,39 @@ impl App {
                 ]
                 .spacing(16),
             ),
-            self.field(
-                "Durée",
-                "fade_ms",
-                self.slider(
-                    &fade_spec(),
-                    g.fade_ms.min(1000) as f64,
-                    |v| format!("{} ms", v.round() as u64),
-                    SliderLook::fixed(13.0, 260, Alignment::Start),
-                ),
-            ),
-            self.section("Fonds d'écran"),
-            self.field(
-                "Fondu entre deux fonds",
-                "crossfade_ms",
-                self.slider(
-                    &SliderSpec::new(
-                        "crossfade_ms",
-                        (0.0, 3000.0),
-                        50.0,
-                        |v| wrap(Msg::CrossfadeMs(v.round() as u64)),
-                        wrap(Msg::CommitCrossfade)
-                    ),
-                    g.crossfade_ms.min(3000) as f64,
-                    |v| format!("{} ms", v.round() as u64),
-                    SliderLook::fixed(13.0, 260, Alignment::Start),
-                ),
-            ),
             text("Couleurs, opacité et flou de chaque endroit : paquet Thème.")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(Color { a: 0.6, ..fg }),
+            self.adv("Durée des fondus", || column![
+                self.field(
+                    "Apparition du bureau",
+                    "fade_ms",
+                    self.slider(
+                        &fade_spec(),
+                        g.fade_ms.min(1000) as f64,
+                        |v| format!("{} ms", v.round() as u64),
+                        SliderLook::fixed(13.0, 260, Alignment::Start),
+                    ),
+                ),
+                self.field(
+                    "Fondu entre deux fonds",
+                    "crossfade_ms",
+                    self.slider(
+                        &SliderSpec::new(
+                            "crossfade_ms",
+                            (0.0, 3000.0),
+                            50.0,
+                            |v| wrap(Msg::CrossfadeMs(v.round() as u64)),
+                            wrap(Msg::CommitCrossfade)
+                        ),
+                        g.crossfade_ms.min(3000) as f64,
+                        |v| format!("{} ms", v.round() as u64),
+                        SliderLook::fixed(13.0, 260, Alignment::Start),
+                    ),
+                ),
+            ]
+            .spacing(14)),
         ]
         .spacing(14)
         .into()

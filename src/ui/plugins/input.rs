@@ -403,7 +403,7 @@ impl App {
                     SliderLook::fixed(13.0, 260, Alignment::Center),
                 ),
             ));
-        } else {
+        } else if self.on_subtab(INFO.id, "clavier") {
             // Clavier : d'abord ce que tient hyprdesk (accès clavier,
             // raccourcis des applications), puis inputs.lua.
             col = col.push(self.keyboard_access_field());
@@ -731,6 +731,8 @@ impl App {
         match m {
             Msg::Loaded(n) => {
                 *s = *n;
+                // Options xkb posées (inputs.lua) : leur section se montre.
+                self.adv_sweep(INFO.id);
                 Task::none()
             }
             Msg::Set(i) => {

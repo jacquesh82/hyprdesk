@@ -222,43 +222,41 @@ impl App {
         .spacing(14);
         for (title, keys) in fx::GROUPS {
             col = col.push(self.section(title));
-            let mut fine = column![].spacing(14);
-            for k in *keys {
-                if fx::ADVANCED.contains(k) {
-                    fine = fine.push(self.fx_option(k));
-                    if *k == "decoration.blur.variant" {
-                        fine = fine.push(self.blur_compare());
-                    }
-                } else {
-                    col = col.push(self.fx_option(k));
-                }
-            }
-            // Réglages fins du groupe : configuration avancée.
-            if keys.iter().any(|k| fx::ADVANCED.contains(k)) {
-                col = col.push(self.adv(
-                    &crate::tr!("Réglages fins : {t}", t = crate::i18n::tr(title)),
-                    || fine,
-                ));
+            for k in keys.iter().filter(|k| !fx::ADVANCED.contains(k)) {
+                col = col.push(self.fx_option(k));
             }
         }
-        col.into()
+        // Tous les réglages fins, en un seul repli au bas de l'onglet (MLG-620).
+        col.push(self.adv("Réglages fins des effets", || self.fx_fine()))
+            .into()
+    }
+
+    /// Réglages fins des effets, sous le titre de leur groupe.
+    fn fx_fine(&self) -> Element<'_, UiMsg> {
+        let mut col = column![].spacing(14);
+        for (title, keys) in fx::GROUPS {
+            let fine: Vec<&'static str> = keys
+                .iter()
+                .copied()
+                .filter(|k| fx::ADVANCED.contains(k))
+                .collect();
+            if fine.is_empty() {
+                continue;
+            }
+            col = col.push(self.section(title));
+            for k in fine {
+                col = col.push(self.fx_option(k));
+                if k == "decoration.blur.variant" {
+                    col = col.push(self.blur_compare());
+                }
+            }
+        }
+        col.push(self.hyprset_groups("flou")).into()
     }
 
     fn fx_animations(&self) -> Element<'_, UiMsg> {
         let dim = self.ink().dim;
-        let set = &self.cfg.general.fx.anims;
-        let mut col = column![
-            self.fx_option("animations.enabled"),
-            text(crate::i18n::tr(
-                "Chaque élément hérite de son parent (Fenêtres règle l'ouverture et la \
-                 fermeture qu'on ne règle pas à part). Durée en dixièmes de seconde : plus \
-                 petite, plus rapide."
-            ))
-            .font(self.font)
-            .size(crate::ui::tokens::ts(12.0))
-            .color(dim),
-        ]
-        .spacing(14);
+        let mut col = column![self.fx_option("animations.enabled")].spacing(14);
         // Mouvement réduit : il l'emporte sur les réglages ci-dessous (HIG FON-08).
         if self.cfg.general.reduced_motion {
             col = col.push(
@@ -272,6 +270,27 @@ impl App {
                 .color(dim),
             );
         }
+        col.push(self.adv("Durée, courbe et style de chaque animation", || {
+            self.fx_elements()
+        }))
+        .into()
+    }
+
+    /// Chaque élément animé : durée, courbe, style.
+    fn fx_elements(&self) -> Element<'_, UiMsg> {
+        let dim = self.ink().dim;
+        let set = &self.cfg.general.fx.anims;
+        let mut col = column![
+            text(crate::i18n::tr(
+                "Chaque élément hérite de son parent (Fenêtres règle l'ouverture et la \
+                 fermeture qu'on ne règle pas à part). Durée en dixièmes de seconde : plus \
+                 petite, plus rapide."
+            ))
+            .font(self.font)
+            .size(crate::ui::tokens::ts(12.0))
+            .color(dim),
+        ]
+        .spacing(14);
         // Catalogue de hyprdesk, puis courbes de l'utilisateur (MLG-143).
         let curves: Vec<Choice<String>> = fx::CURVES
             .iter()

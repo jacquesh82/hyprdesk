@@ -479,27 +479,11 @@ impl App {
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
             self.field(
-                "hyprdesk gère la veille",
-                "idle_manage",
-                self.focusable(self.toggle(i.manage).on_toggle(|v| wrap(Msg::IdleManage(v)))),
-            ),
-            self.field(
                 "Retenir la veille pendant une lecture vidéo",
                 "idle_video",
                 self.focusable(self.toggle(i.video).on_toggle(|v| wrap(Msg::IdleVideo(v)))),
             ),
             text("Une lecture vidéo (mpv, VLC, SMPlayer, un navigateur…) reporte chaque étape tant qu'elle dure : le film ne s'assombrit pas, ne se verrouille pas, les écrans ne s'éteignent pas, la veille ne part pas. À la fin de la lecture ou à la pause, la veille reprend dans les secondes qui suivent. hypridle tenait déjà les lecteurs qui le demandent d'eux-mêmes (écran de veille D-Bus, portail Inhibit) ; ce réglage ajoute ceux qui ne le demandent pas. Le verrou n'attend pas une vidéo quand l'administrateur impose le verrouillage.")
-                .font(self.font)
-                .size(crate::ui::tokens::ts(12.0))
-                .color(dim),
-            // Veille des écrans (Panorama → Système, `hyprdesk screens-off`) :
-            // indépendante de hypridle.
-            self.adv("Veille des écrans : un changement de volume rallume les écrans", || self.field(
-                "",
-                "idle_wake_volume",
-                self.focusable(self.toggle(i.wake_volume).on_toggle(|v| wrap(Msg::WakeVolume(v)))),
-            )),
-            text("Veille des écrans (Panorama → Système, ou hyprdesk screens-off) : les écrans s'éteignent, la machine reste allumée. La souris et le clavier les rallument selon les réglages de Hyprland (Réveil et verrouillage).")
                 .font(self.font)
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
@@ -547,7 +531,16 @@ impl App {
             );
         }
         if !i.manage {
-            return col.push(self.lid_section()).into();
+            return col
+                .push(
+                    text("hyprdesk ne gère pas la veille : les délais se règlent dans votre configuration de hypridle.")
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(12.0))
+                        .color(dim),
+                )
+                .push(self.lid_section())
+                .push(self.idle_adv())
+                .into();
         }
         for (step, label, key, secs) in [
             (IdleStep::Dim, "Assombrir l'écran", "idle_dim", i.dim),
@@ -611,7 +604,34 @@ impl App {
                 .size(crate::ui::tokens::ts(12.0))
                 .color(dim),
         );
-        col.push(self.lid_section()).into()
+        col.push(self.lid_section()).push(self.idle_adv()).into()
+    }
+
+    /// Qui tient la veille, et ce qui rallume des écrans éteints à la main :
+    /// le repli avancé de l'onglet (MLG-620).
+    fn idle_adv(&self) -> Element<'_, UiMsg> {
+        let i = &self.cfg.general.idle;
+        let dim = self.ink().dim;
+        self.adv("Gestion par hyprdesk et réveil par le volume", || column![
+            self.field(
+                "hyprdesk gère la veille",
+                "idle_manage",
+                self.focusable(self.toggle(i.manage).on_toggle(|v| wrap(Msg::IdleManage(v)))),
+            ),
+            // Veille des écrans (Panorama → Système, `hyprdesk screens-off`) :
+            // indépendante de hypridle.
+            self.field(
+                "Veille des écrans : un changement de volume rallume les écrans",
+                "idle_wake_volume",
+                self.focusable(self.toggle(i.wake_volume).on_toggle(|v| wrap(Msg::WakeVolume(v)))),
+            ),
+            text("Veille des écrans (Panorama → Système, ou hyprdesk screens-off) : les écrans s'éteignent, la machine reste allumée. La souris et le clavier les rallument selon les réglages de Hyprland (Réveil et verrouillage).")
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim),
+            self.hyprset_groups("veille"),
+        ]
+        .spacing(14))
     }
 
     /// Capot d'un portable : ce que fait sa fermeture (`crate::lid`).

@@ -124,7 +124,7 @@ pub enum PanelMsg {
     /// Recherche d'un réglage (texte tapé).
     Search(String),
     /// Résultat choisi : paquet et onglet.
-    SearchOpen(Tab, Option<&'static str>),
+    SearchOpen(&'static super::settings_search::Entry),
     /// Retour à la liste des résultats.
     SearchBack,
     SearchClear,
@@ -599,6 +599,7 @@ impl App {
     /// Affiche un paquet dans le tiroir ouvert ; c'est désormais le dernier
     /// consulté, celui de la réouverture (HIG PAT-09).
     fn panel_show(&mut self, tab: Tab) -> Task<Msg> {
+        self.adv_arrive(tab);
         let Some(panel) = self.panel.as_mut() else {
             return Task::none();
         };
@@ -649,7 +650,7 @@ impl App {
             .is_some_and(|p| !p.search.trim().is_empty());
         ids.iter()
             .filter_map(|id| plugins::BUILTIN.iter().find(|i| i.id == *id))
-            .filter(|i| self.setting_visible(i.id))
+            .filter(|i| self.setting_visible(i.id) || (searching && self.cfg.plugin_on(i.id)))
             .filter(|i| !searching || found.iter().any(|e| e.page == i.id))
             .collect()
     }
@@ -658,7 +659,7 @@ impl App {
     /// configuration avancée suffisante. Le tiroir et le lanceur (`:r`) ont
     /// la même liste (HIG PAT-13).
     pub(in crate::ui) fn setting_visible(&self, id: &str) -> bool {
-        self.cfg.plugin_on(id) && plugins::visible(id, self.advanced())
+        self.cfg.plugin_on(id) && self.adv_page_visible(id)
     }
 
     /// Ouvre le tiroir des réglages sur l'écran principal, dans sa propre
@@ -890,6 +891,7 @@ impl App {
         let mut p = Panel::new(win);
         // Le tiroir rouvre sur le dernier paquet consulté (HIG PAT-09) ;
         // les dispositions à accueil rouvrent sur leur accueil (MLG-616).
+        self.adv_reset();
         p.tab = self.panel_restore();
         p.vue = self.vue_initiale();
         p.ouverte = crate::settings_layout::categorie_de(p.tab).map(|c| c.id);
@@ -933,6 +935,7 @@ impl App {
             k.perfmon.clone(),
         ];
         self.panel = Some(p);
+        self.adv_arrive(tab);
         let from = self
             .panel_fade
             .map(|f| f.value(std::time::Instant::now()))
@@ -1100,7 +1103,10 @@ impl App {
                 self.slider_close();
                 Task::none()
             }
-            PanelMsg::SearchOpen(pkg, tab) => {
+            PanelMsg::SearchOpen(e) => {
+                let (pkg, tab) = (e.page, e.tab);
+                // Un résultat avancé se montre, sans changer de configuration.
+                self.adv_reveal(pkg, tab, e.fold);
                 if let Some(t) = tab {
                     self.subtabs.insert(pkg, t);
                 }
@@ -1154,11 +1160,17 @@ impl App {
             PanelMsg::Tour(m) => self.tour_update(m),
             PanelMsg::Advanced(v) => {
                 self.settings.advanced_settings = Some(v);
+                // Aussitôt, sans attendre la relecture des réglages : la page
+                // affichée en dépend.
+                std::sync::Arc::make_mut(&mut self.cfg)
+                    .general
+                    .advanced_settings = v;
+                self.adv_reset();
+                let shown = self.panel.as_ref().map(|p| p.tab);
                 // Paquet affiché devenu avancé : retour au Bureau, qui reste
                 // celui de la réouverture.
-                if !v
+                if shown.is_some_and(|t| !self.adv_page_visible(t))
                     && let Some(p) = self.panel.as_mut()
-                    && !plugins::visible(p.tab, false)
                 {
                     self.panel_tab = plugins::desktop::INFO.id;
                     p.tab = plugins::desktop::INFO.id;
@@ -1405,7 +1417,7 @@ impl App {
         if self.panel_width() >= 640.0 && matches!(self.disposition(), D::Liste | D::Replis) {
             return Space::new().into();
         }
-        let tabs = plugins::visible_tabs(pkg, self.advanced());
+        let tabs = self.subtabs_shown(pkg);
         if tabs.is_empty() {
             return Space::new().into();
         }
@@ -1485,7 +1497,7 @@ impl App {
         // Entrée d'un paquet.
         // Recherche en cours : résultats, et leur nombre par paquet.
         let query = p.search.trim().to_string();
-        let found = super::settings_search::search(&query, |id| self.setting_visible(id));
+        let found = super::settings_search::search(&query, |id| self.cfg.plugin_on(id));
         let count = |id: &str| found.iter().filter(|e| e.page == id).count();
         let searching = !query.is_empty();
         let entry = |label: &'static str, icon: &'static str, tab: Tab| -> Element<'_, Msg> {
@@ -1702,7 +1714,7 @@ impl App {
             .id(SEARCH_ID)
             .on_input(|q| Msg::Panel(PanelMsg::Search(q)))
             .on_submit(match found.first() {
-                Some(e) => Msg::Panel(PanelMsg::SearchOpen(e.page, e.tab)),
+                Some(e) => Msg::Panel(PanelMsg::SearchOpen(e)),
                 None => Msg::Noop,
             })
             // Le texte s'arrête avant le glyphe.
@@ -2383,7 +2395,14 @@ impl App {
         // surbrillance — pour le voir dans son contexte.
         let accent = color(self.cfg.general.theme.accent, 1.0);
         let mut last = "";
-        let mut shown_blocks: Vec<(&str, Option<&str>, usize, Option<&str>)> = Vec::new();
+        type Block<'a> = (
+            &'a str,
+            Option<&'a str>,
+            usize,
+            Option<&'a str>,
+            Option<&'a str>,
+        );
+        let mut shown_blocks: Vec<Block<'_>> = Vec::new();
         let mut blocks = 0usize;
         for e in found.iter().take(120) {
             let Some(info) = plugins::BUILTIN.iter().find(|i| i.id == e.page) else {
@@ -2393,8 +2412,9 @@ impl App {
                 e.kind,
                 super::settings_search::Kind::Label | super::settings_search::Kind::Help
             ) && e.at.0 > 0;
-            let key = (e.page, e.tab, e.at.0, e.section.as_deref());
-            if in_block && e.section.is_some() && shown_blocks.contains(&key) {
+            let key = (e.page, e.tab, e.at.0, e.section.as_deref(), e.fold);
+            if in_block && (e.section.is_some() || e.fold.is_some()) && shown_blocks.contains(&key)
+            {
                 continue;
             }
             if e.page != last {
@@ -2409,7 +2429,7 @@ impl App {
                 Some(t) => format!("{} › {t}", crate::i18n::tr(info.label)),
                 None => crate::i18n::tr(info.label).to_string(),
             };
-            let open = Msg::Panel(PanelMsg::SearchOpen(e.page, e.tab));
+            let open = Msg::Panel(PanelMsg::SearchOpen(e));
             let hover = move |_: &iced::Theme, st: button::Status| button::Style {
                 background: Some(
                     Color {
@@ -2426,15 +2446,34 @@ impl App {
                 border: Border::default().rounded(10),
                 ..Default::default()
             };
+            // Chemin du résultat ; avancé : la fiole et le mot, pour savoir que
+            // la configuration de base ne le montre pas d'elle-même (MLG-620).
+            let advanced = e.advanced();
+            let place_line = |place: String, font: iced::Font| -> Element<'_, Msg> {
+                let mut line = row![
+                    iced::widget::text(place)
+                        .font(font)
+                        .size(crate::ui::tokens::ts(11.0))
+                        .color(ink.dim)
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center);
+                if advanced {
+                    line = line.push(plugins::adv_icon(12.0)).push(
+                        text("Avancé")
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(11.0))
+                            .color(plugins::ADV_COLOR),
+                    );
+                }
+                line.wrap().into()
+            };
             if !in_block {
                 col = col.push(
                     button(
                         column![
                             self.marked(crate::i18n::tr(&e.text), 13, fg, self.font),
-                            iced::widget::text(place)
-                                .font(self.font)
-                                .size(crate::ui::tokens::ts(11.0))
-                                .color(ink.dim),
+                            place_line(place, self.font),
                         ]
                         .spacing(2),
                     )
@@ -2450,16 +2489,11 @@ impl App {
             }
             blocks += 1;
             shown_blocks.push(key);
-            if let Some(sec) = &e.section {
+            // La section avancée, puis celle qu'elle contient.
+            for sec in [e.fold, e.section.as_deref()].into_iter().flatten() {
                 place = format!("{place} › {}", crate::i18n::tr(sec));
             }
-            let mut lines = column![
-                iced::widget::text(place)
-                    .font(self.title_font())
-                    .size(crate::ui::tokens::ts(11.0))
-                    .color(ink.dim)
-            ]
-            .spacing(3);
+            let mut lines = column![place_line(place, self.title_font())].spacing(3);
             let members = super::settings_search::block(e);
             let total = members.len();
             for m in members

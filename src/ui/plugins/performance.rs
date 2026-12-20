@@ -624,6 +624,39 @@ impl App {
                     .color(dim),
             );
         }
+        col = col.push(self.section("Processeur"));
+        col = col.push(
+            row![
+                text(
+                    "La fréquence du processeur suit le profil d'énergie du système \
+                     (power-profiles-daemon)."
+                )
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(dim)
+                .width(Length::Fill),
+                self.focusable(
+                    button(
+                        text("Profil d'énergie…")
+                            .font(self.font)
+                            .size(crate::ui::tokens::ts(12.0))
+                    )
+                    .padding([4, 10])
+                    .on_press(wrap(Msg::Energy))
+                ),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        );
+        // Un profil suffit au quotidien ; chaque effet à part est avancé (MLG-620).
+        col = col.push(self.adv("Effets un par un", || self.perf_effects()));
+        col.into()
+    }
+
+    /// Chaque effet de Hyprland : son réglage, son coût, sa valeur par profil.
+    fn perf_effects(&self) -> Element<'_, UiMsg> {
+        let dim = self.ink().dim;
+        let mut col = column![].spacing(14);
         for (title, items) in perf::GROUPS {
             col = col.push(self.section(title));
             for it in *items {
@@ -653,30 +686,6 @@ impl App {
                 );
             }
         }
-        col = col.push(self.section("Processeur"));
-        col = col.push(
-            row![
-                text(
-                    "La fréquence du processeur suit le profil d'énergie du système \
-                     (power-profiles-daemon)."
-                )
-                .font(self.font)
-                .size(crate::ui::tokens::ts(12.0))
-                .color(dim)
-                .width(Length::Fill),
-                self.focusable(
-                    button(
-                        text("Profil d'énergie…")
-                            .font(self.font)
-                            .size(crate::ui::tokens::ts(12.0))
-                    )
-                    .padding([4, 10])
-                    .on_press(wrap(Msg::Energy))
-                ),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center),
-        );
         col.into()
     }
 

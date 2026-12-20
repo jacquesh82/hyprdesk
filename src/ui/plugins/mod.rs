@@ -21,6 +21,7 @@ pub mod apps;
 pub mod apptheme;
 pub mod assistant;
 pub mod autostart;
+pub mod avance;
 pub mod backup;
 pub mod bar;
 pub mod bluetooth;
@@ -264,7 +265,7 @@ pub const GROUPS: &[Group] = &[
 pub const A_VENIR: &[&str] = &[];
 
 /// Paquets affichés seulement en configuration avancée.
-pub const ADVANCED_ONLY: &[&str] = &["share"];
+pub const ADVANCED_ONLY: &[&str] = &["share", "hyprconfig"];
 
 /// Onglets affichés seulement en configuration avancée : (paquet, onglet).
 ///
@@ -283,7 +284,6 @@ pub const ADVANCED_TABS: &[(&str, &str)] = &[
     ("assistant", "services"),
     ("performance", "hyprdesk"),
     ("animations", "courbes"),
-    ("animations", "bureau"),
     ("layouts", "custom"),
     ("windows", "comportement"),
     ("windows", "groupes"),
@@ -308,9 +308,21 @@ pub const ADVANCED_PLACES: &[(&str, &str, &str)] = &[
     ("input", "pave", "pave"),
     ("workspaces", "ecrans", "workspaces"),
     ("keys", "ensemble", "raccourcis"),
-    ("lock", "veille", "veille"),
     ("wallpaper", "", "fond"),
-    ("animations", "effets", "flou"),
+];
+
+/// Options avancées de Hyprland rangées dans la section avancée que la page a
+/// déjà, pour n'avoir qu'un repli par onglet (MLG-620) : (clé de groupe de
+/// `hyprset::GROUPS`, paquet, onglet, intitulé de la section). La page les
+/// affiche elle-même (`App::hyprset_groups`).
+pub const MERGED_GROUPS: &[(&str, &str, &str, &str)] = &[
+    ("flou", "animations", "effets", "Réglages fins des effets"),
+    (
+        "veille",
+        "lock",
+        "veille",
+        "Gestion par hyprdesk et réveil par le volume",
+    ),
 ];
 
 /// Sections du registre `hyprset` repliées dans la page d'un paquet, chacune
@@ -349,6 +361,8 @@ pub fn adv_icon<'a>(size: f32) -> Element<'a, Msg> {
 /// doit y figurer (test).
 const ADV_SOURCES: &[(&str, &str)] = &[
     ("animations", include_str!("animations.rs")),
+    ("animations", include_str!("effects.rs")),
+    ("apps", include_str!("apps.rs")),
     ("assistant", include_str!("assistant.rs")),
     ("backup", include_str!("backup.rs")),
     ("bar", include_str!("bar.rs")),
@@ -363,9 +377,11 @@ const ADV_SOURCES: &[(&str, &str)] = &[
     ("panorama", include_str!("panorama.rs")),
     ("panorama", include_str!("panorama/design.rs")),
     ("modules", include_str!("panorama/modules.rs")),
+    ("performance", include_str!("performance.rs")),
     ("plugins", include_str!("plugins.rs")),
     ("screens", include_str!("screens.rs")),
     ("theme", include_str!("theme.rs")),
+    ("widgets", include_str!("widgets.rs")),
     ("windows", include_str!("windows.rs")),
     ("windows", include_str!("../hyprlists.rs")),
     ("workspaces", include_str!("workspaces.rs")),
@@ -411,48 +427,45 @@ fn adv_titles(src: &str) -> Vec<String> {
         .collect()
 }
 
+/// Un endroit que la configuration de base masque : son identifiant (onglet,
+/// ou intitulé de la section) et son libellé (français ; traduit à l'affichage).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hidden {
+    pub id: &'static str,
+    pub label: &'static str,
+}
+
 /// Ce que la configuration de base masque dans un paquet : onglets avancés,
-/// puis sections repliées (français ; traduit à l'affichage). Relu une fois.
-pub fn adv_hidden(id: &str) -> &'static [String] {
+/// puis sections repliées. Relu une fois.
+pub fn adv_hidden(id: &str) -> &'static [Hidden] {
     use std::collections::HashMap;
     use std::sync::LazyLock;
-    static HIDDEN: LazyLock<HashMap<&'static str, Vec<String>>> = LazyLock::new(|| {
+    static HIDDEN: LazyLock<HashMap<&'static str, Vec<Hidden>>> = LazyLock::new(|| {
+        let same = |t: &'static str| Hidden { id: t, label: t };
         BUILTIN
             .iter()
             .map(|p| {
-                let group = |k: &str| {
-                    crate::hyprset::GROUPS
-                        .iter()
-                        .find(|(g, _, _)| *g == k)
-                        .map(|(_, title, _)| title.to_string())
-                };
-                let mut v: Vec<String> = tabs(p.id)
+                let mut v: Vec<Hidden> = tabs(p.id)
                     .iter()
                     .filter(|(t, _)| ADVANCED_TABS.contains(&(p.id, *t)))
-                    .map(|(_, l)| l.to_string())
+                    .map(|(id, label)| Hidden { id, label })
                     .collect();
                 for (_, src) in ADV_SOURCES.iter().filter(|(pkg, _)| *pkg == p.id) {
-                    v.extend(adv_titles(src));
+                    v.extend(adv_titles(src).into_iter().map(|t| same(t.leak())));
                 }
-                v.extend(
-                    FOLDED_GROUPS
-                        .iter()
-                        .filter(|(_, pkg, _)| *pkg == p.id)
-                        .filter_map(|(k, _, _)| group(k)),
-                );
-                v.extend(
-                    ADVANCED_PLACES
-                        .iter()
-                        .filter(|(pkg, _, _)| *pkg == p.id)
-                        .filter_map(|(_, _, k)| group(k)),
-                );
+                v.extend(avance::hypr_folds(p.id).map(|(title, _)| same(title)));
                 let mut seen = std::collections::HashSet::new();
-                v.retain(|t| seen.insert(t.clone()));
+                v.retain(|h| seen.insert(h.id));
                 (p.id, v)
             })
             .collect()
     });
     HIDDEN.get(id).map_or(&[], Vec::as_slice)
+}
+
+/// Clé d'une section dépliable : « paquet · onglet · titre ».
+pub fn adv_key(pkg: &str, tab: &str, title: &str) -> String {
+    format!("{pkg}\u{1}{tab}\u{1}{title}")
 }
 
 /// Pastille « Avancé » en tête d'une page ou d'un onglet avancé.
@@ -489,7 +502,9 @@ pub fn visible(id: &str, advanced: bool) -> bool {
     advanced || !ADVANCED_ONLY.contains(&id)
 }
 
-/// Onglets affichés d'un paquet.
+/// Onglets d'un paquet en configuration de base ou avancée, sans ce qui reste
+/// visible parce que modifié ou cherché (`App::subtabs_shown`).
+#[cfg(test)]
 pub fn visible_tabs(id: &str, advanced: bool) -> Vec<SubTab> {
     tabs(id)
         .iter()
@@ -567,7 +582,7 @@ pub fn find_tab(pkg: &str, name: &str) -> Option<&'static str> {
 impl App {
     /// Onglet affiché d'un paquet : le dernier choisi, sinon le premier.
     pub(in crate::ui) fn subtab(&self, pkg: &str) -> &'static str {
-        let t = visible_tabs(pkg, self.advanced());
+        let t = self.subtabs_shown(pkg);
         self.subtabs
             .get(pkg)
             .copied()
@@ -587,14 +602,21 @@ impl App {
         use iced::widget::{button, column, row};
         /// Intitulés nommés ; au-delà, « … ».
         const NAMED: usize = 4;
-        let hidden = adv_hidden(id);
+        // Ce qui est affiché quand même (modifié, cherché) n'est plus masqué.
+        let mut hidden: Vec<&Hidden> = adv_hidden(id)
+            .iter()
+            .filter(|h| !self.adv_visible(id, h.id))
+            .collect();
+        // La section de l'onglet affiché d'abord : c'est elle qu'on cherche là.
+        let here = self.subtab(id);
+        hidden.sort_by_key(|h| crate::ui::settings_search::fold_tab(id, h.id) != Some(here));
         if hidden.is_empty() {
             return None;
         }
         let mut names: Vec<&str> = hidden
             .iter()
             .take(NAMED)
-            .map(|t| crate::i18n::tr(t))
+            .map(|h| crate::i18n::tr(h.label))
             .collect();
         if hidden.len() > NAMED {
             names.push("…");
@@ -643,16 +665,15 @@ impl App {
         E: Into<Element<'a, Msg>>,
     {
         use iced::widget::{button, column, container, row, text};
-        if !self.advanced() {
+        // Les intitulés d'une page sont uniques.
+        let (pkg, tab) = self
+            .panel
+            .as_ref()
+            .map_or(("", ""), |p| (p.tab, self.subtab(p.tab)));
+        if !self.adv_visible(pkg, title) {
             return iced::widget::Space::new().width(0).height(0).into();
         }
-        // Clé « paquet · onglet · titre » : les intitulés d'une page sont uniques.
-        let place = self.panel.as_ref().map(|p| (p.tab, self.subtab(p.tab)));
-        let key = format!(
-            "{}\u{1}{}\u{1}{title}",
-            place.map_or("", |p| p.0),
-            place.map_or("", |p| p.1)
-        );
+        let key = adv_key(pkg, tab, title);
         let searching = self
             .panel
             .as_ref()
@@ -660,22 +681,34 @@ impl App {
         let open = searching || self.adv_open.contains(&key);
         let ink = self.ink();
         // Le triangle pointe vers l'intérieur replié, vers le bas déplié.
-        let head: Element<'_, Msg> = button(
-            row![
-                text(if open { "▾" } else { "▸" })
-                    .font(self.font)
-                    .size(crate::ui::tokens::ts(12.0))
-                    .color(ink.fg)
-                    .width(iced::Length::Fixed(12.0)),
-                self.marked(crate::i18n::tr(title), 13, ink.fg, self.font),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-        )
-        .padding([2, 4])
-        .style(button::text)
-        .on_press(Msg::Panel(super::panel::PanelMsg::AdvToggle(key)))
-        .into();
+        let mut label = row![
+            text(if open { "▾" } else { "▸" })
+                .font(self.font)
+                .size(crate::ui::tokens::ts(12.0))
+                .color(ink.fg)
+                .width(iced::Length::Fixed(12.0)),
+            self.marked(crate::i18n::tr(title), 13, ink.fg, self.font),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+        // Affichée malgré la configuration de base : la fiole le dit, et le
+        // mot si c'est parce qu'un réglage y est modifié (MLG-620).
+        if !self.advanced() {
+            label = label.push(adv_icon(13.0));
+            if self.adv_mark(pkg, title) == Some(true) {
+                label = label.push(
+                    crate::i18n::text("modifié")
+                        .font(self.font)
+                        .size(crate::ui::tokens::ts(11.0))
+                        .color(ink.dim),
+                );
+            }
+        }
+        let head: Element<'_, Msg> = button(label)
+            .padding([2, 4])
+            .style(button::text)
+            .on_press(Msg::Panel(super::panel::PanelMsg::AdvToggle(key)))
+            .into();
         // Arbre d'accessibilité (HIG ACC-01) : le triangle, déposé avant
         // le contenu ; replié, le contenu n'est pas dessiné, donc absent.
         let noted = self.a11y_note(|| {
@@ -950,25 +983,26 @@ pub(in crate::ui) fn view<'a>(app: &'a App, p: &'a Panel, id: &str) -> Element<'
             .spacing(10)
             .into();
     }
-    if !app.advanced() {
-        return match app.adv_footer(id) {
-            Some(foot) => iced::widget::column![page, foot].spacing(22).into(),
-            None => page,
-        };
-    }
     let extra: Vec<&str> = ADVANCED_PLACES
         .iter()
         .filter(|(pkg, t, _)| *pkg == id && (t.is_empty() || *t == tab))
         .map(|(_, _, k)| *k)
         .collect();
-    if extra.is_empty() {
+    // En configuration de base, `adv` n'y montre que ce qui est modifié.
+    if !extra.is_empty() {
+        let mut col = iced::widget::column![page].spacing(14);
+        for k in extra {
+            col = col.push(app.hyprset_folded(k));
+        }
+        page = col.into();
+    }
+    if app.advanced() {
         return page;
     }
-    let mut col = iced::widget::column![page].spacing(14);
-    for k in extra {
-        col = col.push(app.hyprset_folded(k));
+    match app.adv_footer(id) {
+        Some(foot) => iced::widget::column![page, foot].spacing(22).into(),
+        None => page,
     }
-    col.into()
 }
 
 /// Le corps commun des paquets « à venir » : un volet des Réglages Système
@@ -1152,7 +1186,9 @@ mod tests {
         ];
         for (k, title, _) in crate::hyprset::GROUPS {
             assert!(
-                own.contains(k) || ADVANCED_PLACES.iter().any(|(_, _, p)| p == k),
+                own.contains(k)
+                    || ADVANCED_PLACES.iter().any(|(_, _, p)| p == k)
+                    || MERGED_GROUPS.iter().any(|(p, ..)| p == k),
                 "groupe « {title} » ({k}) sans place"
             );
         }
@@ -1185,6 +1221,18 @@ mod tests {
             if ADVANCED_PLACES.iter().any(|(_, _, p)| p == k) {
                 continue;
             }
+            // Dans une section avancée de la page.
+            if let Some((_, pkg, tab, fold)) = MERGED_GROUPS.iter().find(|(g, ..)| g == k) {
+                assert!(tabs(pkg).iter().any(|(t, _)| t == tab), "{pkg}/{tab}");
+                assert!(adv_hidden(pkg).iter().any(|h| h.id == *fold), "{fold}");
+                assert!(
+                    ADV_SOURCES
+                        .iter()
+                        .any(|(p, s)| p == pkg && s.contains(&format!("hyprset_groups(\"{k}\")"))),
+                    "{k} : absent de {pkg}"
+                );
+                continue;
+            }
             let (_, pkg, tab, framed) = places
                 .iter()
                 .find(|(g, ..)| g == k)
@@ -1204,7 +1252,6 @@ mod tests {
             ("hyprconfig", "permissions"),
             ("hyprconfig", "environnement"),
             ("animations", "courbes"),
-            ("animations", "bureau"),
         ] {
             assert!(is_advanced(p, Some(t)), "{p}/{t}");
         }
@@ -1237,8 +1284,13 @@ mod tests {
         let total: usize = files
             .iter()
             // mod.rs : `adv` lui-même ; ui/hyprset.rs : le repli de
-            // `hyprset_tab`, dont les appelants encadrent eux-mêmes.
-            .filter(|f| !f.ends_with("plugins/mod.rs") && !f.ends_with("ui/hyprset.rs"))
+            // `hyprset_tab`, dont les appelants encadrent eux-mêmes ;
+            // ui/settings_search.rs : le motif que l'index recherche.
+            .filter(|f| {
+                !f.ends_with("plugins/mod.rs")
+                    && !f.ends_with("ui/hyprset.rs")
+                    && !f.ends_with("ui/settings_search.rs")
+            })
             .map(|f| adv_calls(&std::fs::read_to_string(f).unwrap()))
             .sum();
         assert_eq!(
@@ -1286,7 +1338,7 @@ mod tests {
         for id in ["bar", "launcher", "theme", "backup"] {
             assert!(!adv_hidden(id).is_empty(), "{id} : rien d'avancé");
         }
-        assert!(adv_hidden("bar").iter().any(|t| t == "Couleurs"));
+        assert!(adv_hidden("bar").iter().any(|h| h.label == "Couleurs"));
         assert!(adv_hidden("sound").is_empty());
     }
 

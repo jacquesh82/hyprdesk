@@ -774,7 +774,7 @@ version future : le module du paquet remplace l'appel `a_venir` par sa vraie pag
 « Configuration avancée » (au pied de la navigation du tiroir, une fois pour tous les paquets ; clé `advanced_settings`) : cochée,
 tout est affiché ; décochée, l'essentiel. Sont alors masqués les paquets de
 `ADVANCED_ONLY`, les onglets de `ADVANCED_TABS`, et les champs qu'une vue
-entoure de `self.adv(…)`. Rien ne disparaît de la configuration : seul
+entoure de `self.adv(…)`, sauf ceux qui sont modifiés ou cherchés (ci-dessous). Rien ne disparaît de la configuration : seul
 l'affichage change.
 
 Marquage, partout (tiroir large ou étroit) : fiole cyan (icône
@@ -788,7 +788,8 @@ intitulé (`self.adv("Titre", …)`, HIG LAY-01). Règle : un onglet fait seulem
 Hyprland, de fichiers ou de réglages d'expert est avancé (● ci-dessous) ;
 sur une page de base, les options brutes de Hyprland (`hyprset::GROUPS` hors
 `BASIC_GROUPS`) se replient derrière leurs triangles (`App::hyprset_tab`,
-`App::hyprset_folded`). Le test
+`App::hyprset_folded`), ou se rangent dans la section avancée que l'onglet a
+déjà (`MERGED_GROUPS`). Le test
 `options_brutes_marquees_avancees` le vérifie.
 
 Quotidien ou avancé (MLG-620) : un réglage est avancé s'il s'exprime en
@@ -799,16 +800,33 @@ d'un onglet tiennent dans un seul repli, en bas de la page. En configuration
 de base, le pied du volet nomme ce qui est masqué (`plugins::adv_hidden`) et
 porte « Afficher les réglages avancés ».
 
+Un réglage avancé en service reste à portée (`plugins/avance.rs`). Modifié, son
+onglet ou sa section s'affiche aussi en configuration de base, avec la fiole et
+la mention « modifié » ; trouvé par la recherche, il s'affiche jusqu'à la
+fermeture du tiroir. `avance::PLACES` dit, pour chaque endroit, comment on le
+sait modifié : des clés de `hyprdesk config` comparées au bureau de départ, ou
+un test ; `Trace::None` pour une action ou un diagnostic. Un nouvel onglet
+avancé ou un nouveau `self.adv("…")` s'y ajoute (test
+`chaque_endroit_a_sa_trace`). Le relevé se fait à l'ouverture du tiroir et à
+l'arrivée sur une page : remettre la valeur d'origine ne fait pas disparaître
+le réglage sous le curseur.
+
+La recherche (`settings_search.rs`) parcourt tout, options de Hyprland
+comprises, et marque « Avancé » ce que la configuration de base masque. Elle
+situe chaque libellé en suivant les appels entre fonctions de vue : une section
+avancée écrite `self.adv("Titre", || self.ma_vue())` est reconnue sans rien
+déclarer.
+
 ### Onglets des paquets chargés
 
 | Paquet | Onglets |
 |---|---|
-| Bureau | Affichage · Modules (widgets du bureau) · Modes imposés ● · Session ● · Dépendances ● |
-| Thème | Thèmes · Couleurs · Texte (police, taille) · Surfaces (accessibilité, bureau, verrouillage ; matériau et opacité de chaque surface en avancé) · Composants |
-| Animations | Animations · Courbes ● · Effets · Bureau ● (transitions du bureau, fondu entre fonds) |
+| Bureau | Affichage (focus, barres de titre et voile en avancé) · Modules (widgets du bureau) · Modes imposés ● · Session ● · Dépendances ● |
+| Thème | Thèmes · Couleurs · Texte (police, taille ; rendu du texte en avancé) · Surfaces (accessibilité, bureau, verrouillage ; matériau et opacité de chaque surface en avancé) · Composants (dimensions et retouches fines en avancé) |
+| Animations | Animations (durée, courbe et style de chacune en avancé) · Courbes ● · Effets (réglages fins en avancé) · Bureau (transition ; durée des fondus en avancé) |
 | Fenêtres | Apparence · Comportement ● · Règles (fenêtres ; couches et workspaces en avancé) · Groupes ● |
 | Clavier et souris | Clavier · Souris · Pavé tactile · Curseur · Gestes · Périphériques ● |
-| Configuration de Hyprland | Ménage · Environnement ● · Plugins Hyprland ● · Permissions ● · Avancé ● |
+| Configuration de Hyprland ● | Ménage · Environnement ● · Plugins Hyprland ● · Permissions ● · Avancé ● |
 | Dock | Contenu · Apparence · Modules |
 | Lanceur | Applications · Forme ● · Raccourci |
 | Barre | Général (forme, marges, couche et menus en avancé) · Modules · Couleurs ● |

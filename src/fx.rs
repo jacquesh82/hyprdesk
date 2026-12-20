@@ -268,6 +268,7 @@ pub const ADVANCED: &[&str] = &[
     "decoration.blur.noise",
     "decoration.shadow.range",
     "decoration.shadow.render_power",
+    "decoration.glow.enabled",
     "decoration.glow.range",
     "decoration.glow.render_power",
     "decoration.wobble.intensity",

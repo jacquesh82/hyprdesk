@@ -1975,6 +1975,14 @@ fn bar_color_key(key: &str) -> Option<BarColorKey<'_>> {
 /// Clés dynamiques : `apps.<rôle>`, `assign.<app>` (workspaces), `widget.<type>`
 /// (widgets), `bar.color.<emplacement>`, `bar.module_color.<module>` (barre) et
 /// `theme.effects.<endroit>.<opacity|blur|adaptive>` (thème).
+/// Valeur d'une clé dans `c`, fixe ou dynamique ; `None` : clé inconnue.
+pub fn value(key: &str, c: &Config) -> Option<String> {
+    KEYS.iter()
+        .find(|k| k.name == key)
+        .map(|k| k.value(c))
+        .or_else(|| dynamic_get(key, c))
+}
+
 fn dynamic_get(key: &str, c: &Config) -> Option<String> {
     // Raccourcis personnels (MLG-445) : tous, ou celui d'une combinaison.
     if key == "keys.custom" {

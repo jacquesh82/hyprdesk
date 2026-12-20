@@ -250,18 +250,8 @@ impl App {
             .push(self.panorama_design_input("Texte (#rrggbb, vide pour le thème)","foreground"))
             .push(self.panorama_design_input("Accent (#rrggbb, vide pour le thème)","accent"))
             .push(self.panorama_design_slider("Assombrissement de l'image","dimming",0.0,1.0,0.01))
-            .push(self.panorama_design_slider("Opacité des cartes","card_opacity",0.0,1.0,0.01))
-            .push(self.panorama_design_slider("Opacité des contours","border_opacity",0.0,1.0,0.01))
             .push(self.panorama_design_input("Police de caractères (vide pour le thème)","font_family"))
-            .push(self.section("Dimensions"));
-        for (label, key, min, max, step) in [
-            ("Arrondi des cartes", "radius", 0.0, 64.0, 1.0),
-            ("Espacement des zones", "gap", 0.0, 64.0, 1.0),
-            ("Marge du bandeau", "padding", 0.0, 64.0, 1.0),
-            ("Taille du texte", "text_scale", 0.5, 2.0, 0.05),
-        ] {
-            col = col.push(self.panorama_design_slider(label, key, min, max, step));
-        }
+            .push(self.panorama_design_slider("Taille du texte", "text_scale", 0.5, 2.0, 0.05));
         col = col
             .push(self.section("Horloge"))
             .push(self.panorama_design_choice(
@@ -282,11 +272,6 @@ impl App {
         }
         col=col.push(self.section("Mesures système"))
             .push(self.panorama_design_choice("Présentation des mesures","system_style",crate::panorama::design::SYSTEMS))
-            // Identifiants tapés à la main et durée en secondes : avancé.
-            .push(self.adv("Capteurs et historique des courbes", || column![
-                self.panorama_design_input("Mesures (cpu, ram, gpu, vram, disk, load, uptime, cpu_temp, gpu_temp)","metrics"),
-                self.panorama_design_slider("Historique des courbes (secondes)","history_seconds",15.0,600.0,1.0),
-            ].spacing(10)))
             .push(text("Les capteurs absents affichent —. Les courbes enregistrent les relevés réels pendant l'affichage.").size(crate::ui::tokens::ts(12.0)))
             .push(self.section("Lecteur et effets"))
             .push(self.panorama_design_choice("Présentation du lecteur","media_style",crate::panorama::design::MEDIA));
@@ -301,7 +286,35 @@ impl App {
                     .on_toggle(move |v| wrap(Msg::DesignFlag(key.into(), v))),
             );
         }
-        col.into()
+        // Pixels, opacités et capteurs : un seul repli, au bas (MLG-620).
+        col.push(self.adv("Marges, opacités et capteurs", || {
+            self.panorama_style_fine()
+        }))
+        .into()
+    }
+
+    /// Réglages fins du style : opacités, dimensions, capteurs.
+    fn panorama_style_fine(&self) -> Element<'_, UiMsg> {
+        column![
+            self.panorama_design_slider("Opacité des cartes", "card_opacity", 0.0, 1.0, 0.01),
+            self.panorama_design_slider("Opacité des contours", "border_opacity", 0.0, 1.0, 0.01),
+            self.panorama_design_slider("Arrondi des cartes", "radius", 0.0, 64.0, 1.0),
+            self.panorama_design_slider("Espacement des zones", "gap", 0.0, 64.0, 1.0),
+            self.panorama_design_slider("Marge du bandeau", "padding", 0.0, 64.0, 1.0),
+            self.panorama_design_input(
+                "Mesures (cpu, ram, gpu, vram, disk, load, uptime, cpu_temp, gpu_temp)",
+                "metrics"
+            ),
+            self.panorama_design_slider(
+                "Historique des courbes (secondes)",
+                "history_seconds",
+                15.0,
+                600.0,
+                1.0
+            ),
+        ]
+        .spacing(10)
+        .into()
     }
 
     /// Zones de la page réglée (vue par défaut ou page du carrousel).
