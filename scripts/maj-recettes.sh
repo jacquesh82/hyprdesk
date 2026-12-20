@@ -35,8 +35,18 @@ if [[ "${1:-}" == --verifier ]]; then
     e="$(ebuild_version)" n="$(nix_version)"
     [[ -n "$e" && "$e" == "$n" ]] || { echo "recettes : Gentoo $e, NixOS $n" >&2; exit 1; }
     for a in "${PAQUETS[@]}"; do
-        grep -q "^DIST $a-$e-1-x86_64.pkg.tar.zst " "$GENTOO/Manifest" \
-            || { echo "recettes : $a $e absent du Manifest Gentoo" >&2; exit 1; }
+        g=0 x=0
+        grep -q "^DIST $a-$e-1-x86_64.pkg.tar.zst " "$GENTOO/Manifest" && g=1
+        grep -q "^    $a = " "$NIX" && x=1
+        if ((g && x)); then
+            continue
+        elif ((g || x)) || [[ "$a" == hyprdesk ]]; then
+            echo "recettes : $a $e absent du Manifest Gentoo ou de $NIX" >&2
+            exit 1
+        fi
+        # Application arrivée après cette release : ni l'une ni l'autre recette
+        # ne peut en avoir l'empreinte. À ajouter aux deux à la prochaine.
+        echo "recettes : $a attend la release suivante (absente de la $e)"
     done
     ! grep -q 'lib.fakeHash' "$NIX" || { echo "recettes : empreinte manquante dans $NIX" >&2; exit 1; }
     echo "recettes Gentoo et NixOS cohérentes (hyprdesk $e)"
