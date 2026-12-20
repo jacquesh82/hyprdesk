@@ -9,6 +9,13 @@ restait noir, le champ du mot de passe actif mais invisible. Désormais la
 taille mémorisée est oubliée et un nouveau dessin demandé : la surface est
 reconfigurée au dessin suivant.
 
+Ajout : chaque appel au compositeur graphique passe par
+`iced_graphics::watch` (`src/multi_window.rs`,
+`src/multi_window/window_manager.rs`, MLG-698). wgpu attend sans limite la fin
+des travaux de la carte avant de refaire une surface ; si le pilote en a perdu
+un, l'écran de verrouillage est figé. `src/lock/releve.rs` s'en aperçoit et le
+remplace.
+
 ## Redessin après le chargement d'une image (MLG-596)
 
 `run_action` ignorait `window::Action::RedrawAll` et `RelayoutAll`. Le

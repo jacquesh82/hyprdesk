@@ -131,6 +131,10 @@ impl Desktop {
     }
 
     pub fn initial() -> Self {
+        // Les essais ne dépendent pas des réglages du bureau du poste.
+        if cfg!(test) {
+            return Self::default();
+        }
         Self {
             preferences: Preferences::read(&desktop::published_path()),
             ..Self::default()
@@ -189,31 +193,22 @@ pub fn resolve(request: IconRequest) -> (u64, Vec<(String, Option<Handle>)>) {
 
 /// Icône dessinée par le design actif (SmartUI), s'il en a une.
 fn design_icon(name: &str, preferences: &Preferences, apps: &Path) -> Option<Handle> {
-    load_icon(&desktop::smartui_find(
-        apps,
+    load_icon(&hyprdesk_files::icons::find_design(
         name,
-        preferences.smartui_pack,
-        preferences.smartui,
+        preferences,
+        apps,
     )?)
 }
 
+/// Design, puis thème choisi, sinon celui du système : la recherche
+/// partagée avec HyprNote (MLG-719).
 fn resolve_icon(name: &str, preferences: &Preferences, apps: &Path) -> Option<Handle> {
-    if let Some(icon) = design_icon(name, preferences, apps) {
-        return Some(icon);
-    }
-    // Sans thème imposé par hyprdesk : celui du système (comme le bureau).
-    let system = hyprdesk_files::icons::system_theme();
-    let theme = preferences
-        .icon_theme
-        .as_deref()
-        .filter(|name| *name != desktop::SMARTUI_THEME)
-        .or(system.as_deref());
-    let lookup = freedesktop_icons::lookup(name).with_size(192);
-    let path = match theme {
-        Some(theme) => lookup.with_theme(theme).find()?,
-        None => lookup.find()?,
-    };
-    load_icon(&path)
+    load_icon(&hyprdesk_files::icons::find(
+        name,
+        Some(preferences),
+        apps,
+        192,
+    )?)
 }
 
 pub fn snapshot(path: &Path, apps: &Path) -> Desktop {
@@ -341,6 +336,7 @@ mod tests {
                 index_socket: None,
                 icons_stamp: 0,
                 smartui_pack: false,
+                window_profile: None,
             }),
             generation: 7,
             ..Desktop::default()

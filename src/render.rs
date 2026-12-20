@@ -162,7 +162,7 @@ pub struct Started {
 static STARTED: OnceLock<Started> = OnceLock::new();
 static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 
-const OWN_ENV: &str = "HYPRDESK_OWN_ENV";
+pub const OWN_ENV: &str = "HYPRDESK_OWN_ENV";
 
 /// Lit les réglages et prépare le moteur, avant tout fil et toute fenêtre.
 /// `daemon` : le démon passe le moteur de rendu à iced_layershell plutôt que

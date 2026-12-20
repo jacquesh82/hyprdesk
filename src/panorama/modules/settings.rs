@@ -87,7 +87,7 @@ pub fn of(module: &str) -> &'static [Setting] {
                 key: "command",
                 label: "Commande",
                 kind: Kind::Text {
-                    placeholder: "gnome-text-editor",
+                    placeholder: super::notes::HYPRNOTE,
                 },
                 verify: None,
             },
@@ -143,6 +143,7 @@ mod tests {
             "calendar",
             "system",
             "streamdeck",
+            "quicklook",
             "inconnu",
         ] {
             assert!(of(m).is_empty(), "{m}");

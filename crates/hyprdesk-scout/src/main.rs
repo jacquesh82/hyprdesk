@@ -19,6 +19,7 @@ mod desktop;
 mod filename;
 mod fs;
 mod hyprland;
+mod info;
 mod ipc;
 mod keymap;
 mod keyring;
@@ -42,6 +43,7 @@ mod tour;
 mod udisks;
 mod ui;
 mod watch;
+mod zoom;
 
 fn main() -> std::process::ExitCode {
     let mut arguments: Vec<_> = std::env::args_os().skip(1).collect();
@@ -49,6 +51,14 @@ fn main() -> std::process::ExitCode {
     // depuis HyprFiles : rien d'autre, ni configuration ni fenêtre.
     if arguments.first().is_some_and(|arg| arg == admin::COMMAND) {
         return admin::main(arguments.split_off(1));
+    }
+    // Processus sans fenêtre qui tient les fichiers copiés (presse-papiers).
+    #[cfg(target_os = "linux")]
+    if arguments
+        .first()
+        .is_some_and(|arg| arg == hyprdesk_dnd::clipboard::COMMAND)
+    {
+        return hyprdesk_dnd::clipboard::serve();
     }
     let roots = config::Roots::new();
     // Le lecteur des sons et des vidéos de l'aperçu (MLG-463), lancé par
@@ -172,7 +182,7 @@ fn run(
     };
     let result = iced::daemon(
         move || app::App::boot(roots.clone(), request.clone(), server.clone()),
-        app::App::update,
+        app::App::step,
         app::App::view,
     )
     .title(app::App::title)
@@ -183,6 +193,7 @@ fn run(
     .font(include_bytes!("../../../assets/fonts/mindlog/Mindlog-SemiBold.ttf").as_slice())
     .default_font(iced::Font::with_name("Mindlog"))
     .run();
+    hyprdesk_files::bridge::clear_selection();
     if let Err(error) = result {
         eprintln!("hyprdesk-scout: {error}");
         return std::process::ExitCode::FAILURE;

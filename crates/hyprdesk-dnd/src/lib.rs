@@ -8,7 +8,7 @@
 //! - **source** ([`start`]) : un glissé qui offre `text/uri-list`, en copie,
 //!   sur un `wl_data_device` à lui, ouvert le temps du glissé ;
 //! - **cible** : les fichiers lâchés sur une fenêtre enregistrée arrivent en
-//!   [`Event::Received`]. Hyprland n'envoie les glisser qu'au premier
+//!   [`Event::Received`], un texte en [`Event::Text`]. Hyprland n'envoie les glisser qu'au premier
 //!   `wl_data_device` du client, celui du presse-papiers de iced : la copie
 //!   complétée de smithay-clipboard (vendor/smithay-clipboard) les reçoit et
 //!   les passe ici.
@@ -16,13 +16,24 @@
 //! Chaque fenêtre s'enregistre dès son ouverture ([`register`], avec
 //! [`handles`]) ; l'abonnement [`events`] porte la suite à l'application.
 //! Hors de Linux, tout est inerte.
+//!
+//! Le module `clipboard` copie et colle des fichiers avec les mêmes types que
+//! le glissé.
 
 use iced::futures::Stream;
 use iced::window;
 use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
+pub mod clipboard;
+#[cfg(target_os = "linux")]
 pub mod dialog;
+#[cfg(target_os = "linux")]
+mod offer;
+#[cfg(target_os = "linux")]
+mod pipe;
+#[cfg(target_os = "linux")]
+mod portal;
 #[cfg(target_os = "linux")]
 mod source;
 #[cfg(target_os = "linux")]
@@ -83,6 +94,13 @@ pub enum Event {
         window: window::Id,
         at: iced::Point,
         paths: Vec<PathBuf>,
+    },
+    /// Texte lâché sur cette fenêtre, qui n'est pas une liste de fichiers :
+    /// une sélection, un lien.
+    Text {
+        window: window::Id,
+        at: iced::Point,
+        text: String,
     },
 }
 
@@ -153,6 +171,13 @@ pub fn start(window: window::Id, paths: &[PathBuf]) -> bool {
         let _ = (window, paths);
         false
     }
+}
+
+/// Fichiers d'une clé du portail de transfert, reçue d'une application
+/// Flatpak. Attend D-Bus : hors du fil de l'interface.
+#[cfg(target_os = "linux")]
+pub fn portal_files(key: &[u8]) -> Option<Vec<PathBuf>> {
+    portal::files(key)
 }
 
 /// Abonnement aux événements de glisser-déposer.

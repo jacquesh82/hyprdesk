@@ -286,7 +286,7 @@ where
     }
 
     fn remove_compositor(&mut self) {
-        self.compositor = None;
+        iced_graphics::watch::graphics(|| self.compositor = None);
         self.clipboard = SessionLockClipboard::unconnected();
     }
 
@@ -446,11 +446,13 @@ where
                 (physical_size, window.state.viewport().scale_factor()),
             );
 
-            compositor.configure_surface(
-                &mut window.surface,
-                physical_size.width,
-                physical_size.height,
-            );
+            iced_graphics::watch::graphics(|| {
+                compositor.configure_surface(
+                    &mut window.surface,
+                    physical_size.width,
+                    physical_size.height,
+                );
+            });
         }
 
         for (idx, event) in events.into_iter().enumerate() {
@@ -480,15 +482,18 @@ where
         Self::handle_ui_state(ev, window, ui_state, false);
 
         let present_span = debug::present(iced_id);
-        match compositor.present(
-            &mut window.renderer,
-            &mut window.surface,
-            window.state.viewport(),
-            window.state.background_color(),
-            || {
-                ev.request_next_present(session_lock_id);
-            },
-        ) {
+        let presented = iced_graphics::watch::graphics(|| {
+            compositor.present(
+                &mut window.renderer,
+                &mut window.surface,
+                window.state.viewport(),
+                window.state.background_color(),
+                || {
+                    ev.request_next_present(session_lock_id);
+                },
+            )
+        });
+        match presented {
             Ok(()) => {
                 present_span.finish();
             }

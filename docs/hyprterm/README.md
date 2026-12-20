@@ -97,6 +97,10 @@ historique. Un clic sur une proposition la valide aussi.
 le copier ; s'il prolonge le mot en cours de frappe, il le finit. Sur un
 lien, Ctrl+clic ouvre toujours le lien.
 
+**Ctrl+clic sur un chemin** qui existe, ou sur un lien `file://`, le montre
+dans HyprFiles, même quand un programme a pris la souris (Claude Code en
+plein écran, vim). Ctrl+Alt+clic laisse alors le clic au programme.
+
 La liste ne s'offre qu'au shell : pas dans vim, less ou un programme lancé
 depuis lui. HyprTerm ne demande rien au shell et ne lit pas son historique.
 L'option se coupe dans **Préférences → Comportement** (Ctrl+clic sur un mot

@@ -1,7 +1,5 @@
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{Error, ErrorKind, Read, Result, Write};
-use std::mem;
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
@@ -21,6 +19,7 @@ use sctk::{
     delegate_seat, registry_handlers,
 };
 
+use sctk::reexports::calloop::timer::{TimeoutAction, Timer};
 use sctk::reexports::calloop::{LoopHandle, PostAction};
 use sctk::reexports::client::globals::GlobalList;
 use sctk::reexports::client::protocol::wl_data_device::WlDataDevice;
@@ -37,12 +36,13 @@ use sctk::reexports::protocols::wp::primary_selection::zv1::client::{
 };
 use wayland_backend::client::ObjectId;
 
-use crate::mime::{ALLOWED_MIME_TYPES, MimeType, normalize_to_lf};
+use crate::mime::{ALLOWED_MIME_TYPES, MimeType};
+use crate::{LOAD_TIMEOUT, MAX_TEXT};
 
 pub struct State {
     pub primary_selection_manager_state: Option<PrimarySelectionManagerState>,
     pub data_device_manager_state: Option<DataDeviceManagerState>,
-    pub reply_tx: Sender<Result<String>>,
+    pub reply_tx: Sender<(u64, Result<String>)>,
     pub exit: bool,
 
     registry_state: RegistryState,
@@ -68,7 +68,7 @@ impl State {
         globals: &GlobalList,
         queue_handle: &QueueHandle<Self>,
         loop_handle: LoopHandle<'static, Self>,
-        reply_tx: Sender<Result<String>>,
+        reply_tx: Sender<(u64, Result<String>)>,
     ) -> Option<Self> {
         // NOTE: while it's mutable, it's not part of the hash compute.
         #[allow(clippy::mutable_key_type)]
@@ -142,7 +142,7 @@ impl State {
     }
 
     /// Load selection for the given target.
-    pub fn load_selection(&mut self, ty: SelectionTarget) -> Result<()> {
+    pub fn load_selection(&mut self, ty: SelectionTarget, id: u64) -> Result<()> {
         let latest = self
             .latest_seat
             .as_ref()
@@ -161,13 +161,13 @@ impl State {
                     .and_then(|data| data.data().selection_offer())
                     .ok_or_else(|| Error::other("selection is empty"))?;
 
-                let mime_type =
+                let (mime_type, name) =
                     selection.with_mime_types(MimeType::find_allowed).ok_or_else(|| {
                         Error::new(ErrorKind::NotFound, "supported mime-type is not found")
                     })?;
 
                 (
-                    selection.receive(mime_type.to_string()).map_err(|err| match err {
+                    selection.receive(name).map_err(|err| match err {
                         DataOfferError::InvalidReceive => Error::other("offer is not ready yet"),
                         DataOfferError::Io(err) => err,
                     })?,
@@ -181,12 +181,12 @@ impl State {
                     .and_then(|data| data.data().selection_offer())
                     .ok_or_else(|| Error::other("selection is empty"))?;
 
-                let mime_type =
+                let (mime_type, name) =
                     selection.with_mime_types(MimeType::find_allowed).ok_or_else(|| {
                         Error::new(ErrorKind::NotFound, "supported mime-type is not found")
                     })?;
 
-                (selection.receive(mime_type.to_string())?, mime_type)
+                (selection.receive(name)?, mime_type)
             },
         };
 
@@ -195,49 +195,47 @@ impl State {
 
         let mut reader_buffer = [0; 4096];
         let mut content = Vec::new();
-        let _ = self.loop_handle.insert_source(read_pipe, move |_, file, state| {
+        let source = self.loop_handle.insert_source(read_pipe, move |_, file, state| {
             let file = unsafe { file.get_mut() };
             loop {
                 match file.read(&mut reader_buffer) {
                     Ok(0) => {
-                        let utf8 = String::from_utf8_lossy(&content);
-                        let content = match utf8 {
-                            Cow::Borrowed(_) => {
-                                // Don't clone the read data.
-                                let mut to_send = Vec::new();
-                                mem::swap(&mut content, &mut to_send);
-                                String::from_utf8(to_send).unwrap()
-                            },
-                            Cow::Owned(content) => content,
-                        };
-
-                        // Post-process the content according to mime type.
-                        let content = match mime_type {
-                            MimeType::TextPlainUtf8 | MimeType::TextPlain => {
-                                normalize_to_lf(content)
-                            },
-                            MimeType::Utf8String => content,
-                        };
-
-                        let _ = state.reply_tx.send(Ok(content));
+                        let content = mime_type.decode(std::mem::take(&mut content));
+                        let _ = state.reply_tx.send((id, Ok(content)));
+                        break PostAction::Remove;
+                    },
+                    // hyprdesk: a selection without end must not fill the memory.
+                    Ok(n) if content.len() + n > MAX_TEXT => {
+                        let err = Error::new(ErrorKind::InvalidData, "selection is too large");
+                        let _ = state.reply_tx.send((id, Err(err)));
                         break PostAction::Remove;
                     },
                     Ok(n) => content.extend_from_slice(&reader_buffer[..n]),
                     Err(err) if err.kind() == ErrorKind::WouldBlock => break PostAction::Continue,
                     Err(err) => {
-                        let _ = state.reply_tx.send(Err(err));
+                        let _ = state.reply_tx.send((id, Err(err)));
                         break PostAction::Remove;
                     },
                 };
             }
         });
 
+        // hyprdesk: nobody waits any longer for a source that does not answer;
+        // its pipe is closed.
+        if let Ok(source) = source {
+            let timer = Timer::from_duration(LOAD_TIMEOUT);
+            let _ = self.loop_handle.insert_source(timer, move |_, _, state| {
+                state.loop_handle.remove(source);
+                TimeoutAction::Drop
+            });
+        }
+
         Ok(())
     }
 
     fn send_request(&mut self, ty: SelectionTarget, write_pipe: WritePipe, mime: String) {
         // We can only send strings, so don't do anything with the mime-type.
-        if MimeType::find_allowed(&[mime]).is_none() {
+        if !ALLOWED_MIME_TYPES.contains(&mime.as_str()) {
             return;
         }
 

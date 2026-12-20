@@ -550,7 +550,7 @@ pub const DEPS: &[Dep] = &[
         name: "bsdtar",
         probe: Probe::Program(&["bsdtar"]),
         package: "libarchive",
-        feature: "HyprFiles : ouvrir et créer des archives ; import de packs d'icônes",
+        feature: "Import de packs d'icônes ; HyprFiles : ouvrir et créer des archives",
         essential: false,
     },
     Dep {
@@ -981,10 +981,20 @@ mod tests {
         assert!(vus > 30, "appels des widgets non reconnus : {vus}");
     }
 
-    /// Les paquets d'une colonne de la table, hors de ceux toujours là.
+    /// Une ligne qui n'appartient qu'à une application autonome : son paquet
+    /// la suggère, pas celui de hyprdesk (MLG-700).
+    fn d_une_application(l: &Ligne) -> bool {
+        ["HyprFiles : ", "HyprTerm : "]
+            .iter()
+            .any(|a| l.fonction.starts_with(a))
+    }
+
+    /// Les paquets d'une colonne de la table, hors de ceux toujours là et de
+    /// ceux des applications autonomes.
     fn paquets(col: impl Fn(&Ligne) -> &'static str) -> std::collections::BTreeSet<String> {
         table()
             .iter()
+            .filter(|l| !d_une_application(l))
             .map(col)
             .filter(|p| !TOUJOURS_LÀ.contains(p))
             .map(str::to_string)
@@ -1049,8 +1059,8 @@ mod tests {
         v.iter().map(|x| nom_de_paquet(x)).collect()
     }
 
-    /// `dans` ∪ `aussi` couvre la colonne, et `proposés` ne nomme rien
-    /// d'autre que la colonne.
+    /// `requis` ∪ `proposés` couvre la colonne, et `proposés` ne nomme rien
+    /// d'autre que la colonne et les applications autonomes, toutes nommées.
     fn concorde(
         quoi: &str,
         colonne: &std::collections::BTreeSet<String>,
@@ -1065,7 +1075,19 @@ mod tests {
             absents.is_empty(),
             "{quoi} : paquets de packaging/dependances.tsv absents : {absents:?}"
         );
-        let inconnus: Vec<_> = proposés.iter().filter(|p| !colonne.contains(*p)).collect();
+        let applis: std::collections::BTreeSet<&str> =
+            include_str!("../packaging/applications.tsv")
+                .lines()
+                .filter(|l| !l.starts_with('#'))
+                .filter_map(|l| l.split('\t').next())
+                .collect();
+        for a in &applis {
+            assert!(proposés.contains(*a), "{quoi} : {a} n'est pas suggéré");
+        }
+        let inconnus: Vec<_> = proposés
+            .iter()
+            .filter(|p| !colonne.contains(*p) && !applis.contains(p.as_str()))
+            .collect();
         assert!(
             inconnus.is_empty(),
             "{quoi} : paquets absents de packaging/dependances.tsv : {inconnus:?}"
@@ -1076,21 +1098,35 @@ mod tests {
     /// l'aperçu qu'il partage avec le Coup d'œil (crate `hyprdesk-preview`) :
     /// chaque ligne « Coup d'œil » de la table a son paquet Arch dans les
     /// optdepends de `packaging/hyprfiles/PKGBUILD`.
+    /// De même dans sa fonction du PKGBUILD de hyprdesk, avec ses propres
+    /// lignes (« HyprFiles : »).
     #[test]
     fn hyprfiles_propose_les_outils_de_l_apercu() {
-        let pkgbuild = include_str!("../packaging/hyprfiles/PKGBUILD");
-        let proposés = noms(&tableau_pkgbuild(pkgbuild, "optdepends"));
-        let outils: Vec<&str> = table()
-            .into_iter()
-            .filter(|l| l.fonction.starts_with("Coup d'œil :"))
-            .map(|l| l.arch)
-            .collect();
-        assert!(outils.len() >= 5, "lignes « Coup d'œil » : {outils:?}");
-        for paquet in outils {
-            assert!(
-                proposés.contains(paquet),
-                "packaging/hyprfiles/PKGBUILD : {paquet} absent des optdepends"
-            );
+        let seul = include_str!("../packaging/hyprfiles/PKGBUILD");
+        let commun = include_str!("../packaging/arch/PKGBUILD");
+        let commun = commun.split_once("\npackage_hyprfiles() {").unwrap().1;
+        let commun = commun[..commun.find("\n}").unwrap()].replace("\n  ", "\n");
+        for (quoi, pkgbuild, préfixes) in [
+            ("packaging/hyprfiles/PKGBUILD", seul, &["Coup d'œil :"][..]),
+            (
+                "packaging/arch/PKGBUILD",
+                commun.as_str(),
+                &["Coup d'œil :", "HyprFiles :"][..],
+            ),
+        ] {
+            let proposés = noms(&tableau_pkgbuild(pkgbuild, "optdepends"));
+            let outils: Vec<&str> = table()
+                .into_iter()
+                .filter(|l| préfixes.iter().any(|p| l.fonction.contains(p)))
+                .map(|l| l.arch)
+                .collect();
+            assert!(outils.len() >= 5, "lignes « Coup d'œil » : {outils:?}");
+            for paquet in outils {
+                assert!(
+                    proposés.contains(paquet),
+                    "{quoi} : {paquet} absent des optdepends"
+                );
+            }
         }
     }
 
@@ -1114,7 +1150,11 @@ mod tests {
             &noms(&opt),
         );
         // .SRCINFO reprend les optdepends du PKGBUILD, à la lettre.
+        // Ceux de hyprdesk : avant la première application (« pkgname = »).
         let src: Vec<String> = srcinfo
+            .split("\npkgname = ")
+            .next()
+            .unwrap()
             .lines()
             .filter_map(|l| l.strip_prefix("\toptdepends = "))
             .map(str::to_string)

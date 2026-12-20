@@ -506,8 +506,7 @@ impl App {
         }
         col = col.push(
             text(
-                "Sur l'écran : depuis le bord bas, glisser vers le haut ouvre le choix de la \
-                 disposition ; depuis le bord haut, glisser vers le bas masque le Panorama ; \
+                "Sur l'écran : depuis le bord haut, glisser vers le bas masque le Panorama ; \
                  depuis le bord droit, glisser vers la gauche affiche les notifications ; \
                  glisser de côté passe de la vue composée aux pages. ◀ ▶ change le widget \
                  d'une zone. En plein écran, la vidéo reste dans sa zone.",

@@ -4,20 +4,30 @@
 | --- | --- | --- |
 | Compositor | Hyprland **0.57+** | hyprdesk reads and writes Hyprland's Lua configuration (`hyprland.lua`) |
 | Architecture | x86_64, aarch64 | Release packages are x86_64; aarch64 builds from source |
-| Init and session | systemd, a regular user session | hyprdesk runs as a systemd user service |
+| Init and session | systemd, or OpenRC with elogind | Started by `hyprdesk start` from `hyprland.lua`; OpenRC tried on Artix and Gentoo |
 | Graphics | A Vulkan or GL driver | See [NVIDIA](#nvidia) below |
 | Building | Rust **1.99+**, ~4 GiB free | Only to build the repository, LYRA or myMFA |
 
 ## Distributions
 
-| Distribution | Package manager | @VERSION@ release package |
-| --- | --- | --- |
-| Arch Linux | pacman | `.pkg.tar.zst` (x86_64), or `makepkg -si` with the PKGBUILD |
-| Debian, Ubuntu | apt | `.deb` (amd64) |
-| Fedora | dnf | `.rpm` (x86_64) |
-| openSUSE | zypper | `.rpm` (x86_64) |
+Two things decide: Hyprland 0.57 or newer, and glibc 2.39 or newer for the
+release packages. Checked in December 2026:
 
-The installer works with these four package managers; on another
+| Distribution | @VERSION@ release package | Where Hyprland 0.57 comes from |
+| --- | --- | --- |
+| Arch Linux, Artix | `.pkg.tar.zst` (x86_64), or `makepkg -si` with the PKGBUILD | The distribution |
+| Debian sid | `.deb` (amd64) | The distribution |
+| Fedora 43, 44, 45 | `.rpm` (x86_64) | A COPR, such as `nett00n/hyprland` |
+| Gentoo | [`packaging/gentoo`](https://github.com/jacquesh82/hyprdesk/tree/main/packaging/gentoo) (amd64) | hyproverlay |
+| NixOS unstable | [`packaging/nix`](https://github.com/jacquesh82/hyprdesk/tree/main/packaging/nix) (x86_64) | The distribution |
+
+The `.deb` also installs on Debian 13, Debian testing, Ubuntu 24.04 and
+26.04, and the `.rpm` is made for openSUSE too, but Hyprland 0.57 has to come
+from elsewhere there. Each application (`hyprfiles`, `hyprterm`, `hyprperf`,
+`hyprstore`, `hyprnote`, `hyprcalc`) has its own package in the three formats,
+and installs without the desktop.
+
+The installer works with pacman, apt, dnf and zypper; on another
 distribution, build from source with `./scripts/install_nightly_build.sh`.
 hyprdesk is developed on Arch Linux, and every push is built and tested on
 Ubuntu by the CI. hyprdesk is not on the AUR yet.

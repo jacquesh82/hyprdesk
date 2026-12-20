@@ -342,6 +342,18 @@ pub fn load_tant_que(
     still: bool,
     garder: &dyn Fn() -> bool,
 ) -> Content {
+    load_réduit(path, icon_theme, still, garder, None)
+}
+
+/// [`load_tant_que`], ses images réduites à `côté` pour une vignette
+/// (mosaïque du Panorama, MLG-735).
+pub fn load_réduit(
+    path: &Path,
+    icon_theme: Option<&str>,
+    still: bool,
+    garder: &dyn Fn() -> bool,
+    côté: Option<u32>,
+) -> Content {
     // Sans thème d'icônes réglé, le repli des autres surfaces (`want_icon`) :
     // Adwaita, qui a dossiers et types génériques ; hicolor ne les a pas.
     let icon_theme = icon_theme.or(Some("Adwaita"));
@@ -352,6 +364,10 @@ pub fn load_tant_que(
         cache_occupation: &cache,
     };
     let a = rendu::charger_tant_que(path, still, &milieu, garder);
+    let a = match côté {
+        Some(c) => a.réduit(c),
+        None => a,
+    };
     let icon = match a.corps {
         rendu::Corps::Absent => crate::launch::lookup_icon("text-x-generic", icon_theme, ICON),
         _ if a.veut_une_icône() => crate::launch::file_image(path, icon_theme, ICON),

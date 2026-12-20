@@ -29,6 +29,7 @@ use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -170,6 +171,87 @@ pub fn show_ghost(paths: &[PathBuf]) {
     }
 }
 
+/// Mot de la sélection de HyprFiles, pour l'aperçu du Panorama (MLG-735).
+pub const SELECTION: &str = "files-selection";
+/// Chemins transmis au plus, et octets de la ligne (le démon refuse une
+/// ligne de plus de 256 Kio) : le total est dit à part.
+pub const SELECTION_MAX: usize = 200;
+const SELECTION_BYTES: usize = 192 * 1024;
+
+/// Ligne de la sélection : son nombre d'éléments, puis les premiers.
+pub fn selection_line(paths: &[PathBuf]) -> String {
+    let mut line = format!("{SELECTION} {}", paths.len());
+    for uri in paths
+        .iter()
+        .take(SELECTION_MAX)
+        .filter_map(|p| uri::from_path(p))
+    {
+        if line.len() + uri.len() + 1 > SELECTION_BYTES {
+            break;
+        }
+        line.push(' ');
+        line.push_str(&uri);
+    }
+    line
+}
+
+/// Sélection reçue : ce qui suit `files-selection `.
+pub fn parse_selection(rest: &str) -> Option<(usize, Vec<PathBuf>)> {
+    let mut words = rest.split_whitespace();
+    let total: usize = words.next()?.parse().ok()?;
+    let paths: Vec<PathBuf> = words.map(uri::to_path).collect::<Option<_>>()?;
+    Some((total.max(paths.len()), paths))
+}
+
+/// Ce processus a dit une sélection : le bureau la montre peut-être encore.
+static SAID: AtomicBool = AtomicBool::new(false);
+
+/// Dit la sélection au bureau, sans attendre : pendant un lasso ou une
+/// flèche tenue, seule la dernière part. Sans hyprdesk, rien.
+pub fn publish_selection(paths: &[PathBuf]) {
+    static SENDER: OnceLock<Mutex<Sender<String>>> = OnceLock::new();
+    if !paths.is_empty() {
+        SAID.store(true, Ordering::SeqCst);
+    }
+    let sender = SENDER.get_or_init(|| {
+        let (tx, rx) = channel::<String>();
+        std::thread::spawn(move || {
+            while let Ok(mut line) = rx.recv() {
+                std::thread::sleep(Duration::from_millis(60));
+                while let Ok(next) = rx.try_recv() {
+                    line = next;
+                }
+                send_line(&line);
+            }
+        });
+        Mutex::new(tx)
+    });
+    if let Ok(tx) = sender.lock() {
+        let _ = tx.send(selection_line(paths));
+    }
+}
+
+/// HyprFiles se ferme : plus rien de choisi, dit avant de partir (rien si
+/// ce processus n'avait rien dit : une fenêtre de choix à part). Le fil de
+/// [`publish_selection`] meurt avec le processus : ne pas compter dessus.
+pub fn clear_selection() {
+    if SAID.swap(false, Ordering::SeqCst) {
+        send_line(&selection_line(&[]));
+    }
+}
+
+/// Une ligne au démon, sa réponse lue et ignorée.
+fn send_line(line: &str) {
+    let Some(mut stream) = hyprdesk_socket().and_then(|s| UnixStream::connect(s).ok()) else {
+        return;
+    };
+    let _ = stream.set_write_timeout(Some(WAIT));
+    let _ = stream.set_read_timeout(Some(WAIT));
+    let _ = stream.write_all(format!("{line}\n").as_bytes());
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.read(&mut [0; 64]);
+}
+
 /// Socket de commande du démon hyprdesk de la session Hyprland.
 fn hyprdesk_socket() -> Option<PathBuf> {
     let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
@@ -211,4 +293,25 @@ pub fn drop_args(paths: &[PathBuf], keys: Keys, window: Option<&str>) -> Vec<OsS
     args.push("--".into());
     args.extend(paths.iter().map(|p| p.as_os_str().to_owned()));
     args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_aller_retour() {
+        let paths = vec![PathBuf::from("/tmp/a b.png"), PathBuf::from("/tmp/é.pdf")];
+        let line = selection_line(&paths);
+        let rest = line.strip_prefix("files-selection ").unwrap();
+        assert_eq!(parse_selection(rest), Some((2, paths)));
+        assert_eq!(parse_selection("0"), Some((0, Vec::new())));
+        assert_eq!(parse_selection("n"), None);
+        // Une grande sélection : bornée, son total dit.
+        let many: Vec<PathBuf> = (0..5000).map(|i| format!("/tmp/{i}").into()).collect();
+        let line = selection_line(&many);
+        assert!(line.len() < 256 * 1024);
+        let (total, shown) = parse_selection(line.split_once(' ').unwrap().1).unwrap();
+        assert_eq!((total, shown.len()), (5000, SELECTION_MAX));
+    }
 }

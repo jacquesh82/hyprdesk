@@ -1,36 +1,58 @@
 //! Vues de HyprNote : la liste des notes, l'éditeur, l'aperçu.
 
+pub mod editeur;
+pub mod fichiers;
+pub mod lecture;
+pub mod panneau;
 pub mod style;
 
 use std::time::SystemTime;
 
+use editeur::{Action, Binding, Edit};
 use hyprdesk_note::depot::{self, Erreur};
 use hyprdesk_note::texte::Prefixe;
-use iced::widget::text_editor::{self, Action, Binding, Edit};
 use iced::widget::{
-    Space, button, column, container, markdown, opaque, responsive, row, rule, scrollable, stack,
-    text, text_input,
+    Space, button, column, container, markdown, mouse_area, opaque, pin, responsive, row, rule,
+    scrollable, stack, text, text_input,
 };
 use iced::{Alignment, Element, Fill, Font, Length, Padding, font, keyboard};
 
-use crate::app::{App, CHAMP_NOTE, CHAMP_NOTES, Conflit, EDITEUR, Message, Reponse, Suite};
+use crate::app::{
+    App, CHAMP_NOTE, CHAMP_NOTES, Chemin, Commande, Conflit, EDITEUR, Message, Reponse, Sens,
+    Suite, chemin_de, formatable,
+};
 use crate::coloration::{self, Coloration, Reglages};
 use crate::config::Affichage;
 use crate::langue::{fr, t, tf};
 use style::Design;
 
-const MINDLOG: Font = Font::with_name("Mindlog");
+pub(crate) const MINDLOG: Font = Font::with_name("Mindlog");
 
 pub fn vue(app: &App) -> Element<'_, Message> {
     let fond = app.design.fond;
     let corps = responsive(|taille| {
-        let note = note(app, taille.width);
+        // Panneau des plugins à droite (MLG-714), s'il reste de la place
+        // pour écrire.
+        let ouvert = app
+            .config
+            .panneau
+            .as_deref()
+            .filter(|_| taille.width >= 620.0);
+        let large = ouvert.map_or(0.0, |_| panneau::largeur(taille.width));
+        let note = note(
+            app,
+            taille.width - if large > 0.0 { large + 12.0 } else { 0.0 },
+        );
+        let mut r = row![].spacing(12);
         if app.config.volet {
             let l = if taille.width < 720.0 { 190.0 } else { 250.0 };
-            row![volet(app, l), note].spacing(12).into()
-        } else {
-            note
+            r = r.push(volet(app, l));
         }
+        r = r.push(note);
+        if let Some(o) = ouvert {
+            r = r.push(panneau::panneau(app, o, large));
+        }
+        r.into()
     });
     let page = container(corps)
         .padding(12)
@@ -40,13 +62,152 @@ pub fn vue(app: &App) -> Element<'_, Message> {
             background: Some(fond.into()),
             ..Default::default()
         });
-    match &app.dialogue {
+    let page: Element<'_, Message> = match &app.dialogue {
         Some(_) => stack![page, opaque(dialogue(app))].into(),
         None => page.into(),
+    };
+    match app.menu_editeur {
+        Some(p) if app.dialogue.is_none() => stack![page, calque_menu(app, p)].into(),
+        _ => page,
     }
 }
 
-fn petit<'a>(
+// ---- Menu contextuel de l'éditeur (MLG-728 à MLG-731) ----
+
+const LARGEUR_MENU: f32 = 270.0;
+
+/// Le menu au point du clic droit, gardé dans la fenêtre ; un clic
+/// ailleurs le ferme.
+fn calque_menu(app: &App, p: iced::Point) -> Element<'_, Message> {
+    let fermer = Message::Commande(Commande::FermerMenu);
+    responsive(move |taille| {
+        let (carte, hauteur) = menu_editeur(app);
+        let x = p.x.min(taille.width - LARGEUR_MENU - 4.0).max(4.0);
+        let y = if p.y + hauteur > taille.height - 4.0 {
+            (p.y - hauteur).max(4.0)
+        } else {
+            p.y
+        };
+        stack![
+            mouse_area(Space::new().width(Fill).height(Fill))
+                .on_press(fermer.clone())
+                .on_right_press(fermer.clone()),
+            pin(opaque(carte)).x(x).y(y),
+        ]
+        .into()
+    })
+    .into()
+}
+
+/// Le menu et sa hauteur (pour l'ouvrir vers le haut près du bas).
+fn menu_editeur(app: &App) -> (Element<'_, Message>, f32) {
+    let d = &app.design;
+    let cmd = Message::Commande;
+    let mut hauteur = 10.0;
+    let mut c = column![].spacing(1);
+    let mut entree = |c: iced::widget::Column<'static, Message>,
+                      nom: &str,
+                      raccourci: &'static str,
+                      m: Option<Message>| {
+        hauteur += 27.0;
+        c.push(
+            button(
+                row![
+                    text(nom.to_owned()).size(13).wrapping(text::Wrapping::None),
+                    Space::new().width(Fill),
+                    text(raccourci).size(12).color(d.discret),
+                ]
+                .spacing(18)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .padding([4, 10])
+            .style(d.element(false))
+            .on_press_maybe(m),
+        )
+    };
+    let trait_ = |c: iced::widget::Column<'static, Message>| {
+        c.push(container(rule::horizontal(1)).padding([3, 6]))
+    };
+    let sel = app.selection_non_vide();
+    c = entree(
+        c,
+        t("Annuler"),
+        "Ctrl+Z",
+        app.historique.peut_annuler().then_some(Message::Annuler),
+    );
+    c = entree(
+        c,
+        t("Rétablir"),
+        "Ctrl+Maj+Z",
+        app.historique.peut_retablir().then_some(Message::Retablir),
+    );
+    c = trait_(c);
+    // « Couper » veut déjà dire « éteindre » (panneau des plugins) dans la
+    // table des traductions : le libellé de l'édition se donne ici.
+    let couper = if fr() { "Couper" } else { "Cut" };
+    c = entree(c, couper, "Ctrl+X", sel.then(|| cmd(Commande::Couper)));
+    c = entree(c, t("Copier"), "Ctrl+C", sel.then(|| cmd(Commande::Copier)));
+    c = entree(c, t("Coller"), "Ctrl+V", Some(cmd(Commande::Coller)));
+    c = trait_(c);
+    c = entree(
+        c,
+        t("Tout sélectionner"),
+        "Ctrl+A",
+        Some(cmd(Commande::ToutSelectionner)),
+    );
+    let l = app.langage();
+    let chemin = chemin_de(l);
+    if chemin.is_some() || formatable(l) {
+        c = trait_(c);
+    }
+    match chemin {
+        Some(Chemin::Json) => {
+            c = entree(
+                c,
+                t("Copier le chemin JSON"),
+                "",
+                Some(cmd(Commande::CopierChemin)),
+            );
+        }
+        Some(Chemin::Xpath) => {
+            c = entree(
+                c,
+                t("Copier le XPath"),
+                "",
+                Some(cmd(Commande::CopierChemin)),
+            );
+        }
+        None => {}
+    }
+    if formatable(l) {
+        c = entree(
+            c,
+            t("Format automatique"),
+            "Ctrl+Maj+I",
+            Some(cmd(Commande::Reformater)),
+        );
+    }
+    // La sélection verticale n'a pas d'entrée : son geste se dit ici.
+    c = trait_(c);
+    c = c.push(
+        container(
+            text(t("Sélection verticale : Alt + glisser"))
+                .size(11)
+                .color(d.discret),
+        )
+        .padding([2, 10]),
+    );
+    hauteur += 30.0;
+    let carte = container(c)
+        .padding(4)
+        .width(LARGEUR_MENU)
+        .style(d.carte())
+        .into();
+    (carte, hauteur)
+}
+
+pub(crate) fn petit<'a>(
     d: &Design,
     nom: impl text::IntoFragment<'a>,
     choisi: bool,
@@ -59,21 +220,103 @@ fn petit<'a>(
         .into()
 }
 
+// ---- Onglets ----
+
+/// Un onglet par note ouverte dans la fenêtre (affichée dès le deuxième).
+fn onglets(app: &App) -> Element<'_, Message> {
+    let d = &app.design;
+    let mut r = row![].spacing(4).align_y(Alignment::Center);
+    for (i, (nom, modifiee)) in app.titres().into_iter().enumerate() {
+        let choisi = i == app.actif;
+        let mut nom: String = nom.chars().take(28).collect();
+        if modifiee {
+            nom.insert_str(0, "● ");
+        }
+        let onglet = row![
+            button(text(nom).size(13).wrapping(text::Wrapping::None))
+                .padding([4, 9])
+                .style(d.element(choisi))
+                .on_press(Message::Onglet(i)),
+            button(text("×").size(13).line_height(1.0))
+                .padding([4, 6])
+                .style(d.element(false))
+                .on_press(Message::FermerOnglet(i)),
+        ]
+        .align_y(Alignment::Center);
+        r = r.push(onglet);
+    }
+    r = r.push(
+        button(text("+").size(14).line_height(1.0))
+            .padding([4, 9])
+            .style(d.element(false))
+            .on_press(Message::NouvelOnglet),
+    );
+    r.wrap().vertical_spacing(4).into()
+}
+
 // ---- Liste ----
 
 fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
     let d = &app.design;
+    // L'explorateur (plugin intégré, MLG-720) partage le volet : deux
+    // onglets, Notes et Fichiers.
+    let bascule = app.config.explorateur.then(|| {
+        use crate::config::Vue;
+        let onglet = |nom, v| {
+            let m = Message::Fichiers(crate::app::Geste::Vue(v));
+            petit(d, nom, app.config.vue == v, Some(m))
+        };
+        row![
+            onglet(t("Notes"), Vue::Notes),
+            onglet(t("Fichiers"), Vue::Fichiers),
+            onglet(t("Recherche"), Vue::Recherche),
+        ]
+        .spacing(2)
+        .wrap()
+    });
+    let explorateur = if app.voit_fichiers() {
+        Some(fichiers::fichiers(app))
+    } else if app.voit_recherche() {
+        Some(fichiers::recherche(app))
+    } else {
+        None
+    };
+    if let Some(e) = explorateur {
+        return container(column![bascule, e].spacing(10))
+            .padding(12)
+            .width(Length::Fixed(largeur))
+            .height(Fill)
+            .style(d.carte())
+            .into();
+    }
+    let titre: Element<'_, Message> = if bascule.is_some() {
+        Space::new().width(0).into()
+    } else {
+        text(t("Notes"))
+            .size(15)
+            .font(Font {
+                weight: font::Weight::Bold,
+                ..MINDLOG
+            })
+            .into()
+    };
     let tete = row![
-        text(t("Notes")).size(15).font(Font {
-            weight: font::Weight::Bold,
-            ..MINDLOG
-        }),
+        titre,
         Space::new().width(Fill),
+        button(text(t("Onglet")).size(13))
+            .padding([4, 8])
+            .style(d.element(false))
+            .on_press(Message::NouvelOnglet),
+        button(text(t("Fenêtre")).size(13))
+            .padding([4, 8])
+            .style(d.element(false))
+            .on_press(Message::NouvelleFenetre),
         button(text("+").size(18).line_height(1.0))
             .padding([3, 10])
             .style(d.principal())
             .on_press(Message::Aller(Suite::Nouvelle)),
     ]
+    .spacing(4)
     .align_y(Alignment::Center);
     let champ = container(
         text_input(t("Rechercher dans les notes"), &app.requete)
@@ -142,7 +385,7 @@ fn volet(app: &App, largeur: f32) -> Element<'_, Message> {
         false,
         Some(Message::OuvrirDossier),
     );
-    container(column![tete, champ, liste, pied].spacing(10))
+    container(column![bascule, tete, champ, liste, pied].spacing(10))
         .padding(12)
         .width(Length::Fixed(largeur))
         .height(Fill)
@@ -199,7 +442,30 @@ fn note(app: &App, largeur: f32) -> Element<'_, Message> {
         Affichage::Edition
     };
     let place = largeur - if app.config.volet { 250.0 } else { 0.0 };
-    let mut col = column![tete(app, place > 560.0)].spacing(8);
+    let mut col = column![].spacing(8);
+    if app.onglets.len() > 1 {
+        col = col.push(onglets(app));
+    }
+    col = col.push(tete(app, place > 560.0));
+    // Un gros fichier (MLG-711) : le lecteur, ou (MLG-712) un passage dans
+    // l'éditeur, sous un bandeau.
+    if let Some(b) = lecture::bandeau_edition(app) {
+        col = col.push(b);
+    }
+    if app.lecture.as_ref().is_some_and(|l| l.edition.is_none()) {
+        col = col.push(lecture::outils(app));
+        if let Some(e) = &app.erreur {
+            col = col.push(text(e.as_str()).size(13).color(d.danger));
+        }
+        if let Some(b) = lecture::barres(app) {
+            col = col.push(b);
+        }
+        return col
+            .push(feuille(d, lecture::vue(app)))
+            .push(pied(app))
+            .width(Fill)
+            .into();
+    }
     if affichage != Affichage::Lecture {
         col = col.push(outils(app));
     }
@@ -242,7 +508,7 @@ fn tete(app: &App, large: bool) -> Element<'_, Message> {
     let nom = row![
         petit(d, "☰", app.config.volet, Some(Message::Volet)),
         text_input(t("Sans titre"), &app.nom)
-            .on_input(Message::Nom)
+            .on_input_maybe(app.lecture.is_none().then_some(Message::Nom))
             .on_submit(Message::NomValide)
             .size(18)
             .padding([4, 6])
@@ -250,8 +516,14 @@ fn tete(app: &App, large: bool) -> Element<'_, Message> {
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-    let format = if app.note.markdown { ".md" } else { ".txt" };
-    let mut boutons = row![petit(d, format, false, Some(Message::Format))].spacing(4);
+    let mut boutons = if app.note_convertible() {
+        let format = if app.note.markdown { ".md" } else { ".txt" };
+        row![petit(d, format, false, Some(Message::Format))]
+    } else {
+        // Un autre fichier garde son extension : son langage, pour mémoire.
+        row![petit(d, app.langage().nom(), false, None)]
+    }
+    .spacing(4);
     if app.note.markdown {
         for (a, nom) in [
             (Affichage::Edition, t("Écrire")),
@@ -263,6 +535,17 @@ fn tete(app: &App, large: bool) -> Element<'_, Message> {
         }
     }
     boutons = boutons.push(petit(d, t("Corbeille"), false, Some(Message::Corbeille)));
+    // Panneaux des plugins (LYRA…), sinon la liste des plugins.
+    let ouvert = app.config.panneau.as_deref();
+    let mut panneaux = app.plugins.avec_panneau();
+    if panneaux.is_empty() {
+        panneaux.push((crate::plugins::GESTION.to_owned(), t("Plugins").to_owned()));
+    }
+    for (id, titre) in panneaux {
+        let choisi = ouvert == Some(id.as_str());
+        let m = Message::Panneau((!choisi).then_some(id));
+        boutons = boutons.push(petit(d, titre, choisi, Some(m)));
+    }
     if large {
         nom.push(boutons).into()
     } else {
@@ -302,11 +585,25 @@ fn outils(app: &App) -> Element<'_, Message> {
             r = r.push(petit(d, nom, false, Some(m)));
         }
     }
+    // Un format de données se lit toujours en chasse fixe.
+    let structure = app.langage().structure();
     r.push(petit(
         d,
         t("Chasse fixe"),
-        app.config.chasse_fixe,
-        Some(Message::ChasseFixe),
+        app.chasse_fixe(),
+        (!structure).then_some(Message::ChasseFixe),
+    ))
+    .push(petit(
+        d,
+        t("Numéros"),
+        app.config.numeros,
+        Some(Message::Numeros),
+    ))
+    .push(petit(
+        d,
+        t("À la ligne"),
+        app.config.retour,
+        Some(Message::RetourLigne),
     ))
     .wrap()
     .into()
@@ -314,7 +611,7 @@ fn outils(app: &App) -> Element<'_, Message> {
 
 fn editeur(app: &App) -> Element<'_, Message> {
     let reglages = Reglages {
-        markdown: app.note.markdown,
+        langage: app.langage(),
         motif: app
             .recherche
             .as_ref()
@@ -324,13 +621,17 @@ fn editeur(app: &App) -> Element<'_, Message> {
             .recherche
             .as_ref()
             .and_then(|r| r.trouvees.get(r.i).cloned()),
+        couleurs: app.design.syntaxe,
     };
-    text_editor::TextEditor::new(&app.contenu)
+    editeur::TextEditor::new(&app.contenu)
         .id(EDITEUR)
         .placeholder(t("Écrivez ici…"))
         .on_action(Message::Edition)
+        .on_menu(|p| Message::Commande(Commande::Menu(p)))
+        .on_bloc(|g| Message::Commande(Commande::Bloc(g)))
+        .bloc(app.bloc)
         .key_binding(touche)
-        .font(if app.config.chasse_fixe {
+        .font(if app.chasse_fixe() {
             Font::MONOSPACE
         } else {
             MINDLOG
@@ -338,6 +639,12 @@ fn editeur(app: &App) -> Element<'_, Message> {
         .size(app.config.taille)
         .line_height(1.5)
         .padding([12, 16])
+        .numeros(app.config.numeros)
+        .wrapping(if app.config.retour {
+            text::Wrapping::WordOrGlyph
+        } else {
+            text::Wrapping::None
+        })
         .height(Fill)
         .style(app.design.editeur())
         .highlight_with::<Coloration>(reglages, coloration::format)
@@ -345,14 +652,34 @@ fn editeur(app: &App) -> Element<'_, Message> {
 }
 
 /// Raccourcis propres à l'éditeur ; le reste garde son sens habituel.
-fn touche(k: text_editor::KeyPress) -> Option<Binding<Message>> {
+fn touche(k: editeur::KeyPress) -> Option<Binding<Message>> {
     use keyboard::key::Named;
-    if !matches!(k.status, text_editor::Status::Focused { .. }) {
+    if !matches!(k.status, editeur::Status::Focused { .. }) {
         return None;
     }
     let m = k.modifiers;
+    // Sélection verticale au clavier (MLG-731).
+    if m.alt() && m.shift() && !m.control() {
+        let sens = match &k.key {
+            keyboard::Key::Named(Named::ArrowUp) => Some(Sens::Haut),
+            keyboard::Key::Named(Named::ArrowDown) => Some(Sens::Bas),
+            keyboard::Key::Named(Named::ArrowLeft) => Some(Sens::Gauche),
+            keyboard::Key::Named(Named::ArrowRight) => Some(Sens::Droite),
+            _ => None,
+        };
+        if let Some(s) = sens {
+            return Some(Binding::Custom(Message::Commande(Commande::BlocClavier(s))));
+        }
+    }
     if m.control() && !m.alt() {
+        let cmd = |c| Some(Message::Commande(c));
         let message = match (k.key.to_latin(k.physical_key), m.shift()) {
+            // Presse-papiers par l'application : la sélection verticale
+            // aussi (MLG-728, MLG-731).
+            (Some('c'), false) => cmd(Commande::Copier),
+            (Some('x'), false) => cmd(Commande::Couper),
+            (Some('v'), false) => cmd(Commande::Coller),
+            (Some('i'), true) => cmd(Commande::Reformater),
             (Some('z'), false) => Some(Message::Annuler),
             (Some('z'), true) | (Some('y'), false) => Some(Message::Retablir),
             (Some('b'), false) => Some(Message::Entourer("**")),
@@ -463,6 +790,8 @@ fn pied(app: &App) -> Element<'_, Message> {
     let d = &app.design;
     let etat = if let Some(i) = &app.info {
         i.clone()
+    } else if let Some(l) = &app.lecture {
+        lecture::statut(l)
     } else if app.note.modifiee && app.note.interne {
         t("Modifiée").into()
     } else if app.note.modifiee {
@@ -485,7 +814,10 @@ fn pied(app: &App) -> Element<'_, Message> {
     } else {
         tf("{} caractères", &[&c])
     };
-    let compte = format!("{mots}, {caracteres}");
+    let compte = match &app.lecture {
+        Some(l) if l.edition.is_none() => lecture::pied(l),
+        _ => format!("{mots}, {caracteres}"),
+    };
     row![
         text(etat).size(12).color(d.discret),
         Space::new().width(Fill),

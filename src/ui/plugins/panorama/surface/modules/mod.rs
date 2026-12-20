@@ -6,6 +6,7 @@ mod hue;
 mod meteo;
 mod news;
 mod notes;
+pub(super) mod quicklook;
 mod settings;
 mod streamdeck;
 mod terminal;
@@ -39,6 +40,9 @@ impl App {
             | PMsg::YoutubeRefresh
             | PMsg::YoutubeOpen(_)
             | PMsg::YoutubeSort(_) => self.panorama_youtube_update(m),
+            PMsg::LookRead(..) | PMsg::LookFocus(_) | PMsg::LookOpen => {
+                self.panorama_look_update(m)
+            }
             PMsg::ModulesEdit(on) => {
                 self.panorama.last_press = Some(Instant::now());
                 self.panorama.modules_edit = on;
@@ -53,6 +57,7 @@ impl App {
                     "meteo" if self.panorama_meteo_shown() => self.panorama_meteo_refresh(),
                     "news" => self.panorama_news_tick(),
                     "youtube" => self.panorama_youtube_tick(),
+                    "quicklook" => self.panorama_look_tick(),
                     _ => Task::none(),
                 };
                 Task::batch([save, read])
@@ -97,6 +102,7 @@ impl App {
                 self.panorama_graph_phase(),
             ),
             "streamdeck" => self.panorama_streamdeck(screen, inner),
+            "quicklook" => self.panorama_quicklook(inner),
             _ => Space::new().into(),
         }
     }
@@ -249,7 +255,9 @@ impl App {
                     "system" | "playlist" => h * 1.4,
                     "media" | "calendar" => h * 1.15,
                     "meteo" | "streamdeck" => h.min((size.width - gap - plus).max(120.0)),
-                    "news" | "youtube" => (h * 1.6).min((size.width - gap - plus).max(120.0)),
+                    "news" | "youtube" | "quicklook" => {
+                        (h * 1.6).min((size.width - gap - plus).max(120.0))
+                    }
                     _ => h,
                 };
                 let body = self.panorama_module_body(screen, &m, Size::new(w, h));

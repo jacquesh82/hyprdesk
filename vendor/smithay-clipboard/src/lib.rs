@@ -6,7 +6,9 @@
 #![deny(clippy::all, clippy::if_not_else, clippy::enum_glob_use)]
 use std::ffi::c_void;
 use std::io::Result;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
 use sctk::reexports::calloop::channel::{self, Sender};
 use sctk::reexports::client::Connection;
@@ -18,10 +20,21 @@ mod mime;
 mod state;
 mod worker;
 
+/// hyprdesk: longest wait for the application that owns the selection. The
+/// caller is the interface thread: a frozen or hostile source must not freeze
+/// the window that pastes.
+pub const LOAD_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// hyprdesk: largest text read from a selection.
+pub const MAX_TEXT: usize = 64 << 20;
+
 /// Access to a Wayland clipboard.
 pub struct Clipboard {
     request_sender: Sender<worker::Command>,
-    request_receiver: Receiver<Result<String>>,
+    request_receiver: Receiver<(u64, Result<String>)>,
+    /// hyprdesk: number of the last request; a reply that comes after its
+    /// deadline must not answer the next one.
+    request: AtomicU64,
     clipboard_thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -45,21 +58,35 @@ impl Clipboard {
         let name = String::from("smithay-clipboard");
         let clipboard_thread = worker::spawn(name, connection, rx_chan, clipboard_reply_sender);
 
-        Self { request_receiver, request_sender, clipboard_thread }
+        Self { request_receiver, request_sender, request: AtomicU64::new(0), clipboard_thread }
     }
 
     /// Load clipboard data.
     ///
     /// Loads content from a clipboard on a last observed seat.
     pub fn load(&self) -> Result<String> {
-        let _ = self.request_sender.send(worker::Command::Load);
+        self.request(worker::Command::Load)
+    }
 
-        if let Ok(reply) = self.request_receiver.recv() {
-            reply
-        } else {
-            // The clipboard thread is dead, however we shouldn't crash downstream, so
-            // propogating an error.
-            Err(std::io::Error::other("clipboard is dead."))
+    /// Sends a load request and waits for its reply, [`LOAD_TIMEOUT`] at most.
+    fn request(&self, command: impl FnOnce(u64) -> worker::Command) -> Result<String> {
+        let id = self.request.fetch_add(1, Ordering::Relaxed) + 1;
+        let _ = self.request_sender.send(command(id));
+        let deadline = Instant::now() + LOAD_TIMEOUT;
+        loop {
+            match self.request_receiver.recv_timeout(deadline - Instant::now().min(deadline)) {
+                Ok((reply_to, reply)) if reply_to == id => return reply,
+                // Late reply to an abandoned request.
+                Ok(_) => (),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                },
+                // The clipboard thread is dead, however we shouldn't crash downstream, so
+                // propogating an error.
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(std::io::Error::other("clipboard is dead."));
+                },
+            }
         }
     }
 
@@ -75,15 +102,7 @@ impl Clipboard {
     ///
     /// Loads content from a  primary clipboard on a last observed seat.
     pub fn load_primary(&self) -> Result<String> {
-        let _ = self.request_sender.send(worker::Command::LoadPrimary);
-
-        if let Ok(reply) = self.request_receiver.recv() {
-            reply
-        } else {
-            // The clipboard thread is dead, however we shouldn't crash downstream, so
-            // propogating an error.
-            Err(std::io::Error::other("clipboard is dead."))
-        }
+        self.request(worker::Command::LoadPrimary)
     }
 
     /// Store to a primary clipboard.

@@ -117,6 +117,7 @@ pub use waycrate_xkbkeycode::xkb_keyboard;
 
 pub mod dpi;
 mod dnd;
+pub use dnd::set_dnd_portal;
 mod events;
 mod power;
 mod seat;

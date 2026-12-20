@@ -1786,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "hyprdesk"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -1794,6 +1794,8 @@ dependencies = [
  "flate2",
  "freedesktop-icons",
  "hyprdesk-auth",
+ "hyprdesk-disk",
+ "hyprdesk-dnd",
  "hyprdesk-files",
  "hyprdesk-helper",
  "hyprdesk-hote",
@@ -1845,7 +1847,7 @@ dependencies = [
 
 [[package]]
 name = "hyprdesk-auth"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "futures",
  "hyprdesk-i18n",
@@ -1867,6 +1869,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyprdesk-disk"
+version = "0.1.0"
+dependencies = [
+ "hyprdesk-i18n",
+ "hyprdesk-preview",
+ "hyprdesk-theme-client",
+ "iced",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "trash",
+ "zbus",
+]
+
+[[package]]
 name = "hyprdesk-dnd"
 version = "0.1.0"
 dependencies = [
@@ -1880,6 +1899,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-wlr",
  "zbus",
 ]
 
@@ -1887,6 +1907,8 @@ dependencies = [
 name = "hyprdesk-files"
 version = "0.1.0"
 dependencies = [
+ "freedesktop-icons",
+ "hyprdesk-theme-client",
  "serde",
  "serde_json",
  "tempfile",
@@ -1910,7 +1932,7 @@ version = "0.1.0"
 
 [[package]]
 name = "hyprdesk-i18n"
-version = "0.4.0"
+version = "0.5.2"
 dependencies = [
  "chrono",
  "toml 0.9.12+spec-1.1.0",
@@ -1960,9 +1982,15 @@ dependencies = [
 name = "hyprdesk-note"
 version = "0.1.0"
 dependencies = [
+ "hyprdesk-dnd",
+ "hyprdesk-files",
  "hyprdesk-theme-client",
+ "hyprnote-plugin",
  "iced",
+ "iced_core",
+ "iced_graphics",
  "libc",
+ "memchr",
  "serde",
  "serde_json",
  "tempfile",
@@ -2001,7 +2029,6 @@ name = "hyprdesk-scout"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "freedesktop-icons",
  "hyprdesk-dnd",
  "hyprdesk-files",
  "hyprdesk-keyring",
@@ -2091,6 +2118,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hyprnote-plugin"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "mlua",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

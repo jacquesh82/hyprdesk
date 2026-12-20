@@ -20,29 +20,33 @@ daemon draws the desktop, and small dedicated binaries handle the lock
 screen, the login screen, the polkit agent and the theme engine. You
 configure it from the drawer or in Lua.
 
-hyprdesk is now a real desktop, not a set of widgets on top of a
-compositor: it follows the [freedesktop.org](https://www.freedesktop.org)
-specifications and names itself as the session's desktop
-(`XDG_CURRENT_DESKTOP=hyprdesk:Hyprland`). It serves the interfaces apps expect
-from GNOME or KDE: the XDG portals (file dialog, screen sharing,
-screenshots, printing, global shortcuts…), notifications, the system tray,
-the polkit agent, the Secret Service, accessibility through AT-SPI, default
-apps and autostart. GTK, Qt, Electron and Flatpak apps find their dialogs
-and services in place, drawn by hyprdesk. See
-[freedesktop, served by hyprdesk](#freedesktop-served-by-hyprdesk).
+It is a real desktop, not a set of widgets on top of a compositor: it
+follows the [freedesktop.org](https://www.freedesktop.org) specifications,
+names itself as the session's desktop, and serves what apps expect from GNOME
+or KDE (portals, notifications, tray, polkit, Secret Service, AT-SPI). GTK,
+Qt, Electron and Flatpak apps find their dialogs in place, drawn by hyprdesk.
 
 Your windows stay tiled. Press `SUPER + D` and the desktop comes up over
 them; leave it and they go back where they were. hyprdesk also writes
 Hyprland's configuration for you: shortcuts, keyboard, screens, layouts.
 Hyprland checks every write, and any change can be rolled back.
 
-[Highlights](#highlights) · [Installation](#installation) · [Quick start](#quick-start) · [Configuration](#configuration) · [Theme engine](#theme-engine) · [User guide](docs/GUIDE.md) · [Contributing](#contributing)
+[Highlights](#highlights) · [Installation](#installation) · [Quick start](#quick-start) · [Configuration](#configuration) · [Themes](docs/THEMES.md) · [User guide](docs/GUIDE.md) · [Contributing](#contributing)
 
 [![Login on the hyprdesk greetd screen over a looping video, SUPER + D through dock and full desktop, a file found with the :f search, LYRA fixing a duplicate shortcut after approval, SmartUI proposing new icons, a myMFA code filled into a form, then the closing card](assets/screenshots/hyprdesk-demo.gif)](assets/screenshots/hyprdesk-demo.mp4)
 
 <sub>70-second film; click it for the video with sound.</sub>
 
-Hyprdesk includes [HyprFiles](docs/hyprfiles/README.md), its native Rust and Iced file manager, and [HyprTerm](docs/hyprterm/README.md), its terminal with kitty's engine. Both install on their own or with Hyprdesk, and each has a public mirror: [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) and [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm).
+**New in 0.5.2:** every application has [its own package](#packages) and
+installs without the desktop. HyprNote grows into a
+[text editor](#its-own-applications): tabs, a file explorer and search, syntax
+colors, files of any size, column selection, LYRA and Lua plugins. HyprFiles
+gets a Get Info window in tabs and zoom, HyprTerm hands the keyboard to the
+pane under the mouse, and Gentoo and NixOS get recipes.
+[Release notes](https://github.com/jacquesh82/hyprdesk/wiki/Release-Notes-0.5.2)
+
+Since 0.5, hyprdesk also runs [without systemd](#also-on-board), and windows
+can behave [the Windows 11 or the macOS way](#windows-your-way).
 
 ## Highlights
 
@@ -60,6 +64,25 @@ in the center, status icons, the control center and the clock on the right.
 Widgets never overlap: when the screen changes size or the Settings drawer
 opens, each one moves to the free spot nearest its anchor. A desktop icon's
 name wraps onto two lines, and the selection covers all of it.
+
+### Its own applications
+
+hyprdesk comes with native applications that share its theme. Each one has
+its own package, runs without hyprdesk, and is checked by default in the
+installer.
+
+| Application | What it does |
+| --- | --- |
+| **[HyprFiles](docs/hyprfiles/README.md)** ([repository](https://github.com/jacquesh82/hyprfiles)) | File manager: tabs, four views with zoom, thumbnails for images and videos, Quick Look, Get Info with access rights, Btrfs compression and backup, encrypted archives, and a hyprdesk, macOS, or Windows 11 behavior in one click |
+| **[HyprTerm](docs/hyprterm/README.md)** ([repository](https://github.com/jacquesh82/hyprterm)) | Terminal with kitty's engine: profiles, split tabs where the keyboard follows the mouse, command palette, sandboxed Lua plugins, images, passwords from the keyring |
+| **HyprNote** ([repository](https://github.com/jacquesh82/hyprnote)) | Text editor for notes, Markdown and configuration files: tabs and windows, file explorer and search, syntax colors (JSON, YAML, XML, TOML, INI), JSON path and XPath, auto format, column selection, files of any size (gigabytes of logs), LYRA and Lua plugins |
+| **HyprCalc** ([repository](https://github.com/jacquesh82/hyprcalc)) | Standard and scientific calculator with graphs of up to six functions, also usable from the terminal (`hyprcalc '2*(3+4)'`) |
+| **HyprDisk** | Disk usage analyzer: rings or map of any folder, file types, largest files, and the trash in two clicks; the whole tree is kept in memory, so entering a folder is immediate. Also in the terminal (`hyprdisk --print`, `--json`) |
+| **HyprPerf** ([repository](https://github.com/jacquesh82/hyprperf)) | System monitor that caps, freezes, or stops each application as a group |
+| **HyprStore** (preview) | Software center: browses and searches the pacman repositories (Arch), with AppStream descriptions and screenshots; installing comes in a later release |
+
+| ![HyprNote: a Markdown note with its text on the left and its preview on the right, next to the list of notes](packaging/miroirs/hyprnote/screenshots/split.png) | ![HyprCalc in scientific mode: the keys and the history on the left, three functions drawn in different colors on the right](packaging/miroirs/hyprcalc/screenshots/scientific.png) |
+| --- | --- |
 
 ### Hyprland, configured from Settings
 
@@ -81,16 +104,16 @@ cursors, and sounds. Seven packs ship with hyprdesk (Ardoise, Clair, Verre,
 Ambre, Encre, Forêt, Contraste élevé), and any image can become a new one.
 Packs are plain data, never code, so a `.hyprtheme` archive from someone
 else is safe to install, and your own apps can follow the palette too. See
-the [Theme engine](#theme-engine) chapter.
+[the theme engine](docs/THEMES.md).
 
 ### Panorama: a second life for strip and touch screens
 
 A very wide screen (2560×720, 1920×480…), touch or not, becomes a full
 screen of pages you swipe through. It can show a media player, video and
 music services, web radios, system graphs with a task manager, clocks, and
-touch shortcuts. Compositions are free (forest, telemetry, studio,
-cinematic) and the screen splits into up to nine zones. No strip screen?
-Reserve a Panorama band on an ordinary monitor, or try it in a window with
+touch shortcuts. A YouTube module follows the views and pace of one channel.
+Compositions are free (forest, telemetry, studio, cinematic) and the screen
+splits into up to nine zones. No strip screen? Reserve a Panorama band on an ordinary monitor, or try it in a window with
 `hyprdesk panorama preview`. A video playing in the Panorama keeps the
 session awake, picture-in-picture included.
 
@@ -129,7 +152,13 @@ for Quick Look, and `CTRL + F` to search the index.
 | --- | --- |
 | ![Quick Look on a folder: a bar by file category (images, videos, documents, code) and its largest subfolders](assets/screenshots/quick-look-folder.png) | ![hyprdesk's Open dialog for Firefox: sidebar, file list filtered to images, preview panel, and Quick Look and Search buttons](assets/screenshots/file-dialog-open.png) |
 
-### Windows and menus, the macOS way
+### Windows, your way
+
+In full desktop, pick how windows behave in **Settings → Windows → Style**:
+Hyprland, **Windows 11**, or **macOS**. Each style sets the title bars and
+their buttons, what brings a window to the front, and its keys. Snap a window
+to a half, a quarter, or the whole screen with the arrow keys, or by dragging
+its title bar to an edge. Tiled workspaces are never touched.
 
 **Exposé** (`CTRL + Down`) lays the workspace's windows out as thumbnails.
 **Hot corners** trigger an action, optionally only while a modifier is held.
@@ -152,53 +181,38 @@ area; an indicator sits in the bar while you share), **global shortcuts**
 for apps, **printing** through CUPS, background apps, and wallpaper.
 Notifications, the system tray, and the polkit agent are hyprdesk's too.
 
-Beyond the portals, hyprdesk follows the specifications a desktop is
-expected to follow. It names itself in `XDG_CURRENT_DESKTOP` (and repairs
-the variable when a login manager sets another one), reads desktop entries,
-icon themes, and the XDG base and user directories, keeps default apps in
-`hyprdesk-mimeapps.list`, and starts what `~/.config/autostart` lists. It
-serves the StatusNotifierItem tray with its menus, the Secret Service
-(through myMFA), idle inhibition, and accessibility through AT-SPI, and it
-drives media players through MPRIS. The file dialog lists recent files from
-`recently-used.xbel`, and HyprFiles follows the Trash specification and
-answers `org.freedesktop.FileManager1`, so **Show in folder** from any app
-opens it.
+Beyond the portals, hyprdesk names itself in `XDG_CURRENT_DESKTOP`, follows
+the XDG base directories, desktop entries, icon themes, default apps and
+autostart, serves the StatusNotifierItem tray, the Secret Service (through
+myMFA), idle inhibition and AT-SPI, and drives media players through MPRIS.
+HyprFiles follows the Trash specification and answers
+`org.freedesktop.FileManager1`, so **Show in folder** from any app opens it.
+Files copied or dragged pass between any apps, Flatpak sandboxes included.
 
 | ![Print dialog for a PDF: printer, pages, copies, two-sided, orientation, paper size, color, and pages per sheet, with a preview of the sheet](assets/screenshots/print-dialog.png) | ![A browser asks to add a web app launcher: icon, editable name, address, and Cancel and Add buttons](assets/screenshots/add-launcher.png) |
 | --- | --- |
 
 ### Also on board
 
-**Backup** of your home with restic, to a disk or folder, with a bar module
-and restore from Settings. **Permissions** granted to apps can be reviewed and revoked in Settings.
-
-![Settings → Backup: last backup 12 minutes ago, Back up now and Browse backups buttons, an external disk as destination, and an hourly schedule](assets/screenshots/settings-backup.png)
-
-### Login, lock, and keyring
-
-hyprdesk offers an optional greetd login screen with a video background,
-and a native lock screen with PAM and fingerprints that you enroll from
-Settings. The lock screen and the login screen are small dedicated binaries,
-so restarting or updating hyprdesk never takes them down. The optional
-**myMFA** keyring adds passwords and 2FA codes (`:2fa`, `:mdp` in the
-launcher), serves the Secret Service, and unlocks at login.
-
-### Lua all the way
-
-Settings save to `settings.lua`. For dotfiles, `hyprdesk.lua` takes
-precedence and reloads on save, and a broken line is reported with its file
-and line number. Widgets and bar modules are plain Lua files. About a dozen
-plugins ship with hyprdesk: network, Bluetooth, battery, updates with
-progress, captures, night light, GPU passthrough switch, and more.
-Those not in the default bar can be added from Settings → Bar.
-
-### Safe to try
-
-Before touching anything, the installer records your original state.
-`./scripts/uninstall.sh --restore` puts back every file, service, and
-package as it was. Each Settings page has a **Defaults…** button, and
-`hyprdesk export` packs your whole setup (hyprdesk, Hyprland, themes,
-images) into one archive to import on another machine.
+- **With or without systemd.** hyprdesk also runs on OpenRC with elogind
+  (tried on Artix and Gentoo). One startup line, `hyprdesk start`, restarts
+  the desktop after a crash and keeps its log (`hyprdesk logs`).
+- **Login, lock, and keyring.** An optional greetd login screen with a video
+  background, and a native lock screen with PAM and fingerprints. Both are
+  small dedicated binaries: restarting or updating hyprdesk never takes them
+  down. The optional **myMFA** keyring adds passwords and 2FA codes (`:2fa`,
+  `:mdp` in the launcher), serves the Secret Service, and unlocks at login.
+- **Backup** of your home with restic, to a disk or folder, with a bar
+  module and restore from Settings. **Permissions** granted to apps can be
+  reviewed and revoked there too.
+- **Lua all the way.** Settings save to `settings.lua`; `hyprdesk.lua` takes
+  precedence for dotfiles and reloads on save. Widgets and bar modules are
+  plain Lua files, and about a dozen plugins ship with hyprdesk (network,
+  Bluetooth, battery, updates, captures, night light, GPU passthrough…).
+- **Safe to try.** The installer records your original state, and
+  `./scripts/uninstall.sh --restore` puts back every file, service, and
+  package. Each Settings page has a **Defaults…** button, and
+  `hyprdesk export` packs your whole setup into one archive.
 
 <details>
 <summary>More screenshots</summary>
@@ -215,6 +229,7 @@ images) into one archive to import on another machine.
 | ![Desktop transitions and wallpaper crossfade](assets/screenshots/effects.png)                                      | ![About and system information](assets/screenshots/settings-about.png)                                   |
 | ![Telemetry composition: flip clock, player, and circular gauges](assets/screenshots/panorama-telemetry.png)        | ![Studio composition: large clock and the player](assets/screenshots/panorama-studio.png)                |
 | ![LYRA’s drawer showing a live preview and an approval prompt for a command](assets/screenshots/assistant-chat.png) | ![SmartUI icon generation settings](assets/screenshots/settings-smartui.png)                             |
+| ![Settings → Backup: last backup 12 minutes ago, Back up now and Browse backups buttons, an external disk as destination, and an hourly schedule](assets/screenshots/settings-backup.png) | |
 
 </details>
 
@@ -251,7 +266,8 @@ In both modes, the file dialog, default apps, and portals follow hyprdesk.
 Run the installer again (`--mode full|hyprland`) to switch; going back to
 *inside Hyprland* gives back your previous login manager. The assistant then
 asks for your language, keyboard, and integrations. By default it installs
-the desktop only: LYRA and myMFA stay off until you pick them.
+the desktop with its six applications, each one its own checkbox
+(`--no-hyprterm`, `--no-apps`…); LYRA and myMFA stay off until you pick them.
 
 Under Wayland the assistant is a hyprdesk window. On a first install, the
 release package is downloaded and verified first to open it, and nothing is
@@ -262,83 +278,33 @@ keyboard, theme, bar, and default apps.
 
 ### Packages
 
-| Distribution              | 0.4.0 release package                                                                                                                       |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Debian, Ubuntu (amd64)    | [hyprdesk_0.4.0-1_amd64.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.4.0/hyprdesk_0.4.0-1_amd64.deb)                   |
-| Fedora, openSUSE (x86_64) | [hyprdesk-0.4.0-1.x86_64.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.4.0/hyprdesk-0.4.0-1.x86_64.rpm)                 |
-| Arch Linux (x86_64)       | [hyprdesk-0.4.0-1-x86_64.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.4.0/hyprdesk-0.4.0-1-x86_64.pkg.tar.zst) |
+| Package | Debian, Ubuntu (amd64) | Fedora, openSUSE (x86_64) | Arch Linux (x86_64) | Repository |
+| --- | --- | --- | --- | --- |
+| **The desktop** (`hyprdesk`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprdesk-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprdesk](https://github.com/jacquesh82/hyprdesk) |
+| **HyprFiles** (`hyprfiles`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprfiles-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles) |
+| **HyprTerm** (`hyprterm`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprterm-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm) |
+| **HyprNote** (`hyprnote`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprnote-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprnote](https://github.com/jacquesh82/hyprnote) |
+| **HyprCalc** (`hyprcalc`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprcalc-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprcalc](https://github.com/jacquesh82/hyprcalc) |
+| **HyprPerf** (`hyprperf`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprperf-0.5.2-1-x86_64.pkg.tar.zst) | [jacquesh82/hyprperf](https://github.com/jacquesh82/hyprperf) |
+| **HyprStore (preview)** (`hyprstore`) | [.deb](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore_0.5.2-1_amd64.deb) | [.rpm](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1.x86_64.rpm) | [.pkg.tar.zst](https://github.com/jacquesh82/hyprdesk/releases/download/v0.5.2/hyprstore-0.5.2-1-x86_64.pkg.tar.zst) | in hyprdesk |
 
-Each release also carries `SHA256SUMS`, its Sigstore signature, and a
-CycloneDX bill of materials (`hyprdesk.cdx.json`). On Arch,
-[`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) builds the release tag
-with `makepkg -si`. It is not on the AUR yet.
+The `hyprdesk` package holds the desktop alone; each application installs
+with it or on its own
+([release page](https://github.com/jacquesh82/hyprdesk/releases/tag/v0.5.2)).
+The application repositories are mirrors of this one, with their own
+packaging and CI; so is [hyprindex](https://github.com/jacquesh82/hyprindex),
+the file index of the `hyprdesk` package. Issues and pull requests go here.
+**Updating by hand from 0.5.1? Install the applications' packages along with
+`hyprdesk`**, or it removes HyprFiles, HyprTerm, HyprPerf, and HyprStore;
+`scripts/update.sh` does it for you. **Gentoo** ([`packaging/gentoo`](packaging/gentoo))
+and **NixOS** ([`packaging/nix`](packaging/nix)) have recipes for the same
+release. The packages need Hyprland 0.57 and glibc 2.39: Arch, Artix, Debian
+13 and sid, Ubuntu 24.04 and later, Fedora 43 and later.
 
-**What gets installed.** The package puts its binaries in `/usr/bin`, a
-build of the repository in `~/.local/bin`: `hyprdesk` (the daemon and its
-commands), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
-`hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals),
-`hyprdesk-index` (the file index behind `:f`, MLG-465), and `hyprdesk-scout`, the HyprFiles file manager, with its `hyprfiles` link. The
-0.4.0 package has them all, along with the HyprTerm terminal
-(`hyprdesk-term`, `hyprterm` link). `install.sh`,
-`update.sh`, and `uninstall.sh` handle them all the same way, and the
-install report checks each one.
-
-**HyprFiles alone.** [`packaging/hyprfiles/`](packaging/hyprfiles/)
-packages `hyprdesk-scout` without the desktop: `makepkg -si` in that folder
-on Arch, or `bash packaging/hyprfiles/install.sh` after
-`cargo build --release --locked -p hyprdesk-scout` for `~/.local/bin`. The
-hyprdesk package already includes it, so the two never install side by side.
-
-**HyprTerm alone.** [`packaging/hyprterm/`](packaging/hyprterm/) does the
-same for `hyprdesk-term` and its `hyprterm` link (`makepkg -si`, or
-`bash packaging/hyprterm/install.sh` after
-`cargo build --release --locked -p hyprdesk-term`).
-
-**Public mirrors.** HyprFiles, HyprTerm and HyprIndex (the file index
-daemon, `crates/hyprdesk-index`) each have their own repository,
-[jacquesh82/hyprfiles](https://github.com/jacquesh82/hyprfiles),
-[jacquesh82/hyprterm](https://github.com/jacquesh82/hyprterm) and
-[jacquesh82/hyprindex](https://github.com/jacquesh82/hyprindex), with their
-packaging, CI and releases. This repository stays the source of truth: every
-push to `main` touching them is synced by `scripts/miroir.sh`
-(`.github/workflows/miroirs.yml`, manifests in `packaging/miroirs/`), one
-commit per sync citing the hyprdesk commit. Issues and pull requests go here.
-
-**Other components alone** (MLG-461, MLG-462). Five more binaries run without the
-hyprdesk daemon, each with its own `install.sh` and `uninstall.sh` in
-`packaging/<component>/`, built from this repository or given with
-`--binary`, with `--bin-dir`, `--dry-run`, and their dependencies from the
-table below (offered like the installer does; root steps through `pkexec`
-or `sudo`):
-
-| Component | Folder | Runs without the daemon | What the script sets up |
-| --- | --- | --- | --- |
-| Lock screen, `hyprdesk-lock` | [`packaging/lock/`](packaging/lock/) | yes: default colors and wallpaper (the daemon's `lock.json` is absent) | the binary, `/etc/pam.d/hyprdesk-lock` (never overwritten); prints the `hl.bind` and `hypridle` lines; PKGBUILD |
-| Login screen, `hyprdesk-greeter` | [`packaging/greeter/`](packaging/greeter/) | yes: greetd starts it before any session, and it opens any session | root copies in `/usr/local/bin` of `hyprdesk-greeter` and of `hyprdesk`, used only as the `greeter setup` tool (the daemon is never started); greetd, `/etc/greetd`, PAM, the switch at next boot (`--no-enable` skips it) |
-| Polkit agent, `hyprdesk-polkit` | [`packaging/polkit/`](packaging/polkit/) | yes, with its own user service or a line of `hyprland.lua` (the daemon supervises it otherwise) | the binary, `hyprdesk-polkit.service`, enabled and started; it steps aside when hyprdesk is installed; PKGBUILD |
-| Theme engine, `hyprdesk-theme-engine` | [`packaging/theme-engine/`](packaging/theme-engine/) | yes: a command line, no Lua, no iced | the binary only; PKGBUILD |
-| Portal, `hyprdesk-portal` | [`packaging/portal/`](packaging/portal/) | yes (MLG-462): it draws its own cards, file dialog and Quick Look included, at the default theme; only Wallpaper needs the desktop | the binary, its D-Bus activation, `hyprdesk.portal` (without Wallpaper), the preferences of the session's desktop (`~/.config/xdg-desktop-portal/<desktop>-portals.conf`, only when missing), then the portal restarted when no request is pending; PKGBUILD |
-
-When the hyprdesk package is installed, the scripts stop: it already
-provides these binaries. `scripts/install.sh` installs everything as
-before, and takes over a standalone polkit agent installed earlier.
-
-**Optional dependencies** come from one table,
-[`packaging/dependances.tsv`](packaging/dependances.tsv): one line per
-program, with the feature it serves and its package on each distribution.
-
-| Program     | Feature                        | Arch                | Debian, Ubuntu     | Fedora             | openSUSE        |
-| ----------- | ------------------------------ | ------------------- | ------------------ | ------------------ | --------------- |
-| `restic`    | Backup                         | `restic`            | `restic`           | `restic`           | `restic`        |
-| `tesseract` | Live Text (OCR)                | `tesseract`         | `tesseract-ocr`    | `tesseract`        | `tesseract-ocr` |
-| `soffice`   | Quick Look of office documents | `libreoffice-fresh` | `libreoffice-core` | `libreoffice-core` | `libreoffice`   |
-
-The installer and `update.sh` read it and offer what is missing
-(`--optional-deps ask|all|none`). On Arch, a package outside the official
-repositories comes with its `yay -S` or `paru -S` line when one of them is
-installed. `hyprdesk doctor`
-and the packages' dependency lists follow the same table. A missing program
-only turns off its own feature.
+[Packages, components and mirrors](docs/INSTALL.md) lists what each package
+installs, how to build one application or component alone (lock screen,
+login screen, polkit agent, portal, theme engine), the public mirrors, and
+the optional programs the installer offers.
 
 ### Update and uninstall
 
@@ -360,11 +326,7 @@ in the [user guide](docs/GUIDE.md#installation-in-detail).
 | `SUPER + ALT + D`                         | Toggle the dock and keep windows in place                                                            |
 | `SUPER + CTRL + D`                        | Hide the desktop and dock                                                                            |
 | `SUPER + SHIFT + D`                       | Open Settings                                                                                        |
-| `CTRL + F2`                               | Give the keyboard to the bar of the active screen: arrows and Tab from module to module, Enter opens, Escape gives back |
-| `CTRL + F3`                               | Give the keyboard to the dock of the active screen (hidden desktop: it appears under the windows)   |
-| `CTRL + F8`                               | Give the keyboard to the banners on screen, otherwise open the notification center                  |
-| `CTRL + F6`                               | Give the keyboard to the Settings drawer: it opens if closed, and never closes                       |
-| `CTRL + F1`                               | Toggle Full Keyboard Access: Tab reaches every control in Settings, or only text fields               |
+| `CTRL + F2` / `F3` / `F8` / `F6`          | Give the keyboard to the bar, the dock, the notifications, or Settings (`CTRL + F1`: Full Keyboard Access) |
 | `ALT + SUPER + Escape`                    | Open "Force Quit": one row per application, confirmed in two steps, then its windows are killed      |
 | `SUPER + SHIFT + L`                       | Open or close LYRA, the AI assistant                                                                 |
 | `SUPER + R`                               | `:f` searches files, `:r` settings, `:clip` the clipboard history, `:2fa`/`:mdp` the myMFA keyring   |
@@ -418,120 +380,27 @@ widgets and bar modules.
 | `hyprdesk export` / `import <archive>`           | Share or restore a whole setup (`--theme` for the theme only)  |
 | `hyprdesk check [file]`                          | Validate a Lua configuration without touching the daemon       |
 | `hyprdesk status` / `doctor`                     | Inspect the session, or diagnose missing dependencies          |
+| `hyprdesk start` / `restart` / `logs [-f]`       | Start hyprdesk, restart its daemon, or read its log            |
+| `hyprdesk window snap <left\|right\|up\|down>`     | Snap the active window in full desktop                         |
 | `hyprdesk --help`                                | See every command                                              |
-
-## Theme engine
-
-`hyprdesk-theme-engine` is a small dedicated binary that owns the theme. It
-finds the theme packs, works out the full palette, writes each app's files,
-reloads the apps, and reports what happened. Settings → Theme, the setup
-wizard, `hyprdesk config set theme.*`, and LYRA all go through it: the
-active pack is the reference, and the `theme.*` settings mirror it. A theme
-set from the command line shows up in Settings, and the other way round.
-
-### What follows the theme
-
-| App | What the engine writes | When it shows |
-| --- | --- | --- |
-| Hyprland | A generated fragment: borders, gaps, rounding, blur, animations | At once (`hyprctl reload`); `--mode hot` previews without writing |
-| hyprdesk, lock and login screens | Nothing: they read the published palette | At once |
-| GTK 3 and 4 | Your base GTK theme recoloured to the pack, installed as `hyprdesk-<pack>` | At once in open GTK 3 apps, Brave and Firefox included |
-| Qt | `qt6ct/colors/hyprdesk.conf`; pick it once in qt6ct | When the app restarts |
-| kitty, hyprlock | An included file, a sourced fragment | At once, at the next lock |
-| Fonts, icons, cursors, sounds | The GNOME settings and the hyprdesk keys | At once; cursors at the next session |
-| Any other app | A file declared by the pack (`[targets.<name>]`) | Through a bounded reload: signal, socket, gsettings |
-
-You choose which apps take the theme in **Settings → Theme modules**.
-Uninstalling removes everything the engine wrote and puts your base GTK
-theme back.
-
-### Packs
-
-Seven packs ship with hyprdesk: **Ardoise** (the default), **Clair**,
-**Verre**, **Ambre**, **Encre**, **Forêt**, and **Contraste élevé**. A pack
-is a folder with a `theme.toml` manifest and optional templates and
-wallpapers. It sets semantic colours (background, surface, text, accent,
-success, warning, danger…) for a dark and a light variant, the opacity and
-blur of each hyprdesk surface, a few Hyprland options, and the fonts, icons,
-cursors, and sounds. Missing colours are derived with readable contrast, and
-a pack can inherit from another one.
-
-```toml
-[meta]
-id = "sauge"
-name = "Sauge"
-version = "1.0.0"
-
-[inherits]
-themes = ["ardoise"]
-
-[palette]
-bg = "#18201b"
-fg = "#eef3ee"
-accent = "#8fbf9a"
-
-[variant.light]
-palette.bg = "#f3f6f2"
-palette.fg = "#18201b"
-
-[effects.bar]
-opacity = 0.80
-blur = true
-```
-
-Your packs go in `~/.local/share/hyprdesk/themes/<id>/` and win over the
-system and bundled ones. With `hyprdesk-theme-engine watch` running, the
-active theme follows each save.
-
-**A pack never runs code.** Reloads are limited to a fixed list (signal,
-kitty socket, gsettings, hyprctl), Hyprland options come from an allow-list
-and fit on one line, and rendered files are checked line by line: no
-`exec`, `source`, `bind`, or `env`. A `.hyprtheme` archive is size-bounded,
-so a pack from someone else is safe to install. If an app fails to take the
-theme, its files and settings roll back; the other apps keep the new one.
-
-### Commands
-
-```bash
-hyprdesk-theme-engine list                        # packs, origin, active one
-hyprdesk-theme-engine use verre --variant light   # switch theme
-hyprdesk-theme-engine use foret --mode dry-run    # see what would change, write nothing
-hyprdesk-theme-engine verify                      # check text and accent contrast
-hyprdesk-theme-engine recolor --from ~/Images/sea.jpg   # build a pack from an image
-hyprdesk-theme-engine install sauge.hyprtheme     # add a pack (archive or folder)
-hyprdesk-theme-engine export sauge --out sauge.hyprtheme
-hyprdesk-theme-engine palette --format css        # the palette as json, env, css, or hex
-```
-
-`HYPRDESK_THEME=clair:light` overrides the active theme for one command,
-like `GTK_THEME`. `hyprdesk-theme-engine --help` lists every command, and
-the [specification](docs/THEME-ENGINE.md) (French) covers the manifest,
-templates, and targets in full.
-
-### Your own apps
-
-After every theme change the engine publishes the resolved palette to
-`~/.local/state/hyprdesk/theme-engine/palette.json`, with a revision number
-that only moves when the colours do. Apps started from hyprdesk also get
-`HYPRDESK_BG`, `HYPRDESK_FG`, `HYPRDESK_ACCENT`, and the other `HYPRDESK_*`
-variables. A Rust app can follow the theme live with the
-`hyprdesk-theme-client` crate, which needs neither the daemon nor iced.
-[Integrating an app with the theme](docs/THEME-CLIENT.md) (French) picks the
-right channel for each kind of app.
 
 ## Documentation
 
 - [User guide](docs/GUIDE.md): every feature in detail, installer options,
   troubleshooting
+- [Packages, components and mirrors](docs/INSTALL.md)
+- [The theme engine](docs/THEMES.md): what follows the theme, packs, commands,
+  your own apps; its [specification](docs/THEME-ENGINE.md) and
+  [integrating an app with the theme](docs/THEME-CLIENT.md) (French)
 - [Panorama configuration](docs/PANORAMA.md) (French)
 - [Advanced guide](docs/ADVANCED.md): architecture and configuration
   reference
-- [Theme engine](docs/THEME-ENGINE.md) and
-  [integrating an app with the theme](docs/THEME-CLIENT.md) (French)
 - [Writing a plugin](docs/WRITING_PLUGINS.md) and
   [plugin internals](docs/PLUGINS.en.md)
 - [SDK](docs/SDK.md): every way to extend, drive and integrate with
   hyprdesk, and the [command socket](docs/CONTROL.md) reference (French)
+- [Wiki](https://github.com/jacquesh82/hyprdesk/wiki): installation,
+  compatibility, troubleshooting, and the notes of each release
 - [Changelog](CHANGELOG.md)
 
 ## Contributing
@@ -549,13 +418,16 @@ bash scripts/verify.sh
 cargo run --locked -- preview
 ```
 
-The repository is a Cargo workspace: the `hyprdesk` package (library, the
-`hyprdesk` daemon and CLI, and four dedicated binaries in `src/bin/`:
-`hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit` and
-`hyprdesk-theme-engine`), plus `crates/hyprdesk-auth`
-(PAM, fprintd), `crates/hyprdesk-i18n` (translations), and
-`crates/hyprdesk-theme-client` (the theme palette for other apps). The
-[development guide](docs/ADVANCED.md#development) and the
+The repository is a Cargo workspace. The `hyprdesk` package holds the
+daemon, its command line, and the dedicated binaries in `src/bin/`
+(`hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
+`hyprdesk-theme-engine`). Under `crates/` live the applications
+(`hyprdesk-scout` for HyprFiles, `hyprdesk-term`, `hyprdesk-perfmon`,
+`hyprdesk-store`, `hyprdesk-note`, `hyprdesk-calc`, `hyprdesk-disk`), the file index
+(`hyprdesk-index`), and the libraries they share, such as `hyprdesk-files`
+(file objects, icons, search), `hyprdesk-theme-client` (the palette for other
+apps), `hyprdesk-auth` (PAM, fprintd), and `hyprdesk-i18n` (translations).
+The [development guide](docs/ADVANCED.md#development) and the
 [contributing guide](CONTRIBUTING.md) cover builds, checks, and pull
 requests.
 

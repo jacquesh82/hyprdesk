@@ -29,6 +29,7 @@ ajoute ou retire un module) :
 | Musique | `media` | Lecture en cours (MPRIS) |
 | Plateformes vidéo | `playlist` | Services du lecteur |
 | Horloge, Calendrier, Système | `clock`, `calendar`, `system` | Widgets du Panorama |
+| Coup d'œil | `quicklook` | Aperçu des fichiers choisis dans HyprFiles ou sur le bureau |
 | StreamDeck | `streamdeck` | Pavé de touches carrées : un appui lance la commande de la touche |
 
 Un média en cours (vidéo, radio, musique) se loge sous le sélecteur de
@@ -85,6 +86,19 @@ modules, ci-dessus.
 Code : logique dans `src/panorama/modules/`, tuiles dans
 `src/ui/plugins/panorama/surface/modules/`, réglages dans
 `src/ui/plugins/panorama/modules.rs`.
+
+### Coup d'œil
+
+L'aperçu de tous les fichiers choisis dans HyprFiles ou sur le bureau, au
+choix le plus récent des deux : un seul fichier est montré en grand, plusieurs
+en mosaïque (60 vignettes au plus, le nombre total est dit). Une vignette
+touchée passe en grand, « Mosaïque » y revient, « Coup d'œil » ouvre la
+fenêtre d'aperçu, qui lit les sons et les vidéos. Les rendus sont ceux du Coup
+d'œil (images, PDF, documents, textes, vidéos, sons, dossiers) ; ils ne sont
+lus que si le module est à l'écran.
+
+HyprFiles dit sa sélection au démon par la socket de commande :
+`files-selection <total> <uri>…` (`hyprdesk_files::bridge`).
 
 ### StreamDeck
 

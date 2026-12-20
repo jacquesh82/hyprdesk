@@ -14,6 +14,7 @@ use crate::{
     preview::{self, Preview, Thumbnails},
     udisks::{self, Change as VolumeChange, Volume, VolumeId},
     watch,
+    zoom::Zoom,
 };
 use hyprdesk_theme_client::Palette;
 use iced::{
@@ -31,6 +32,7 @@ use std::{
 pub(crate) mod archive;
 mod chooser;
 mod files;
+mod info;
 mod nav;
 mod net;
 mod panel;
@@ -42,6 +44,7 @@ mod shell;
 mod state;
 mod tabs;
 mod tags;
+mod zoom;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -132,6 +135,17 @@ pub enum Message {
     Volumes(Vec<Volume>),
     VolumeReady(window::Id, VolumeId, Result<VolumeChange, String>),
     BackupReady(window::Id, Result<Vec<PathBuf>, String>),
+    /// Contenu d'une sélection multiple des Informations (MLG-732).
+    InfoSummary {
+        window: window::Id,
+        generation: u64,
+        result: Option<crate::occupancy::Occupancy>,
+    },
+    /// Un geste des Informations a fini (droits, recompression).
+    InfoDone {
+        window: window::Id,
+        result: Result<String, String>,
+    },
     BackupHistory(window::Id, u64, Result<Vec<backup::Version>, String>),
     BackupChecked(window::Id, u64, Result<Vec<PathBuf>, String>),
     BackupRestored(window::Id, u64, Result<Vec<backup::RestoreResult>, String>),
@@ -221,6 +235,7 @@ pub enum NetworkChange {
     },
 }
 
+pub use info::{page as info_page, pages as info_pages};
 pub use state::{BackupState, ClipState, NetState, StorageState};
 use state::{DragOut, NetworkJob};
 
@@ -273,6 +288,10 @@ pub struct App {
     startup_error: Option<String>,
     server: Option<Arc<ipc::Server>>,
     focused: Option<window::Id>,
+    /// Sélection dite au bureau (aperçu du Panorama, MLG-735).
+    published: HashSet<PathBuf>,
+    /// Dernière fois que le retour du clavier l'a fait redire.
+    said_again: Option<std::time::Instant>,
 }
 
 const START_SIZE: Size = Size::new(1140., 725.);
@@ -283,7 +302,7 @@ impl App {
         request: Request,
         server: Option<Arc<ipc::Server>>,
     ) -> (Self, Task<Message>) {
-        let (settings, startup_error) = Settings::load(&roots).map_or_else(
+        let (mut settings, startup_error) = Settings::load(&roots).map_or_else(
             |error| (Settings::default(), Some(error)),
             |settings| (settings, None),
         );
@@ -291,6 +310,7 @@ impl App {
             .then(|| hyprdesk_theme_client::ThemeClient::new().palette().ok())
             .flatten();
         let desktop = crate::desktop::Desktop::initial();
+        settings.follow_desktop(desktop.preferences.as_ref());
         let design =
             crate::theme::Design::new(&settings, palette.as_ref(), desktop.preferences.as_ref());
         let theme = crate::theme::theme(design);
@@ -344,6 +364,8 @@ impl App {
             startup_error,
             server,
             focused: None,
+            published: HashSet::new(),
+            said_again: None,
         };
         if matches!(request, Request::Restore) && app.settings.restore_session {
             let previous = config::read::<Vec<SavedWindow>>(&app.roots.state.join("session.json"));
@@ -771,6 +793,18 @@ impl App {
         browser: &mut Browser,
         force: bool,
     ) -> Task<Message> {
+        // Les Informations suivent la sélection (MLG-732).
+        let info = self.sync_info(id, browser);
+        let preview = self.update_preview_only(id, browser, force);
+        Task::batch([info, preview])
+    }
+
+    fn update_preview_only(
+        &mut self,
+        id: window::Id,
+        browser: &mut Browser,
+        force: bool,
+    ) -> Task<Message> {
         Self::chooser_follow(browser);
         let enabled = force
             || Self::previews_open(self.settings.inspector, browser)
@@ -802,6 +836,7 @@ impl App {
         let generation = self.id();
         tab.preview_generation = generation;
         tab.preview = None;
+        tab.magnifier = crate::zoom::Magnifier::default();
         tab.player = None;
         let cancel = Cancel::default();
         tab.preview_cancel = Some(cancel.clone());
@@ -1000,6 +1035,12 @@ impl App {
                 tab.film_scroll.offset,
                 tab.film_scroll.width.max(360.),
             ),
+            Mode::List if self.settings.row_size >= ROW_THUMBNAILS => visible(
+                slot.entries.len(),
+                list_pitch(self.settings.row_size, self.design.typography.body_size),
+                slot.scroll.offset,
+                slot.scroll.height.max(300.),
+            ),
             _ => 0..0,
         };
         if range == tab.thumbnail_range {
@@ -1070,6 +1111,39 @@ impl App {
             ))
         });
         Task::batch([worker, Task::stream(receive)])
+    }
+
+    /// `update`, puis la sélection de la fenêtre de devant dite au bureau si
+    /// elle a changé, ou si cette fenêtre vient de prendre le clavier (le
+    /// bureau a pu montrer la sienne entre-temps).
+    pub fn step(&mut self, message: Message) -> Task<Message> {
+        // Au plus une fois par seconde : lire le presse-papiers peut prendre
+        // et rendre le clavier en boucle (compositeur sans `data-control`).
+        let focus = matches!(message, Message::Focused(_))
+            && self
+                .said_again
+                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1));
+        if focus {
+            self.said_again = Some(std::time::Instant::now());
+        }
+        let task = self.update(message);
+        if let Some(paths) = self.selection_to_publish(focus) {
+            hyprdesk_files::bridge::publish_selection(&paths);
+        }
+        task
+    }
+
+    /// La sélection à dire au bureau ; `None` : rien de nouveau.
+    pub(crate) fn selection_to_publish(&mut self, again: bool) -> Option<Vec<PathBuf>> {
+        let browser = self.target_window().and_then(|id| self.browsers.get(&id));
+        let none = HashSet::new();
+        let selected = browser.map_or(&none, |b| &b.tab().slot().selected);
+        if *selected == self.published && !(again && !selected.is_empty()) {
+            return None;
+        }
+        let paths = browser.map(selected_paths).unwrap_or_default();
+        self.published = selected.clone();
+        Some(paths)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -1472,6 +1546,8 @@ impl App {
                 if let Some(browser) = self.browsers.get_mut(&id) {
                     browser.modifiers = modifiers;
                     browser.field_ctrl &= modifiers.control();
+                } else if let Some(look) = self.looks.get_mut(&id) {
+                    look.ctrl = modifiers.control();
                 }
             }
             Message::Key {
@@ -1533,6 +1609,7 @@ impl App {
                 }
             }
             Message::Desktop(desktop) => {
+                let mut view = Task::none();
                 if self.desktop.preferences != desktop.preferences {
                     self.lang = Lang::new(
                         self.settings
@@ -1543,6 +1620,7 @@ impl App {
                     .share();
                     self.desktop = desktop;
                     self.refresh_theme();
+                    view = self.follow_desktop();
                 } else {
                     self.desktop = desktop;
                 }
@@ -1556,7 +1634,7 @@ impl App {
                     .flat_map(|tab| tab.slots.iter())
                     .flat_map(|slot| slot.entries.iter().cloned())
                     .collect();
-                return self.want_entry_icons(&entries);
+                return Task::batch([view, self.want_entry_icons(&entries)]);
             }
             Message::ArchiveListed(id, generation, result) => {
                 return self.archive_listed(id, generation, result);
@@ -1695,10 +1773,19 @@ impl App {
                     }
                 });
             }
+            Message::InfoSummary {
+                window,
+                generation,
+                result,
+            } => self.info_summary(window, generation, result),
+            Message::InfoDone { window, result } => self.info_done(window, result),
             Message::BackupReady(id, result) => {
                 self.backup.busy = false;
                 match result {
-                    Ok(sources) => self.backup.sources = sources,
+                    Ok(sources) => {
+                        self.backup.sources = sources;
+                        self.backup.listed = true;
+                    }
                     Err(error) => {
                         if let Some(browser) = self.browsers.get_mut(&id) {
                             browser.status = Some(error);
@@ -2086,7 +2173,8 @@ impl App {
                     hyprdesk_files::bridge::show_ghost(&[]);
                 }
                 match outcome {
-                    hyprdesk_dnd::Event::Received { .. } => {}
+                    // Un texte n'a pas de place dans un dossier.
+                    hyprdesk_dnd::Event::Received { .. } | hyprdesk_dnd::Event::Text { .. } => {}
                     hyprdesk_dnd::Event::Dropped(id) => {
                         if self
                             .drag_out
@@ -2724,7 +2812,10 @@ impl App {
                 grid_pitch(self.settings.icon_size, self.design.typography.body_size),
             )
         } else {
-            (index, list_pitch(self.design.typography.body_size))
+            (
+                index,
+                list_pitch(self.settings.row_size, self.design.typography.body_size),
+            )
         };
         let y = reveal_offset(view.scroll.offset, view.scroll.height, row, pitch);
         view.scroll.offset = y;
@@ -2770,18 +2861,23 @@ impl App {
             .any(|job| job.outcome.is_none() && matches!(job.operation, Operation::EmptyTrash(_)))
     }
 
+    /// `show` : ouvre la fenêtre Sauvegarde ; sinon (Informations) la
+    /// liste se met à jour sans rien ouvrir.
     fn backup_selection(
         &mut self,
         id: window::Id,
         browser: &mut Browser,
         request: crate::backup::Request,
+        show: bool,
     ) -> Task<Message> {
         if !self.settings.plugins.backup || !self.backup.available || self.backup.busy {
             return Task::none();
         }
         self.backup.busy = true;
         browser.status = None;
-        browser.dialog = Some(Dialog::Backup);
+        if show {
+            browser.dialog = Some(Dialog::Backup);
+        }
         Task::perform(crate::backup::selections(request), move |result| {
             Message::BackupReady(id, result)
         })
@@ -2980,11 +3076,10 @@ impl App {
             look,
             Look {
                 browser: id,
-                zoom: 1.,
+                magnifier: crate::zoom::Magnifier::default(),
                 turns: 0,
                 full: false,
-                cursor: iced::Point::ORIGIN,
-                pan: None,
+                ctrl: browser.modifiers.control(),
             },
         );
         browser.quicklook = Some(look);
@@ -3010,29 +3105,10 @@ impl App {
             Action::Panel(PanelAction::Dismiss) | Action::Peek(PeekAction::QuickLook) => {
                 return window::close(id);
             }
-            Action::Peek(PeekAction::Zoom(amount)) => {
-                look.zoom = if amount == 0. {
-                    1.
-                } else {
-                    (look.zoom + amount).clamp(1., 4.)
-                }
+            Action::Peek(PeekAction::Magnify(_, action)) => {
+                return zoom::magnify(&mut look.magnifier, action);
             }
             Action::Peek(PeekAction::Rotate) => look.turns = (look.turns + 1) % 4,
-            Action::Peek(PeekAction::PanStart) => look.pan = Some(look.cursor),
-            Action::Peek(PeekAction::PanEnd) => look.pan = None,
-            Action::Peek(PeekAction::PanMove(point)) => {
-                look.cursor = point;
-                if let Some(from) = look.pan.replace(point) {
-                    // L'image suit la main : défiler à l'opposé du geste.
-                    return operation::scroll_by(
-                        look_scroll_id(id),
-                        AbsoluteOffset {
-                            x: from.x - point.x,
-                            y: from.y - point.y,
-                        },
-                    );
-                }
-            }
             Action::Peek(PeekAction::Fullscreen) => {
                 look.full = !look.full;
                 return window::set_mode(
@@ -3080,7 +3156,7 @@ impl App {
             }
             Action::Peek(PeekAction::LookStep(delta)) => {
                 let browser_id = look.browser;
-                look.zoom = 1.;
+                look.magnifier = crate::zoom::Magnifier::default();
                 look.turns = 0;
                 return self.with_browser(browser_id, |app, browser| {
                     app.move_cursor(browser_id, browser, delta, false)
@@ -3246,6 +3322,9 @@ impl App {
             Command::Actions => Action::Shell(ShellAction::Actions),
             Command::View(mode) => Action::Tab(TabAction::Mode(mode)),
             Command::Split => Action::Tab(TabAction::Split),
+            Command::ZoomIn => Action::Tab(TabAction::Zoom(None, Zoom::Step(1))),
+            Command::ZoomOut => Action::Tab(TabAction::Zoom(None, Zoom::Step(-1))),
+            Command::ZoomReset => Action::Tab(TabAction::Zoom(None, Zoom::Reset)),
             Command::Sidebar => Action::Shell(ShellAction::Sidebar),
             Command::Inspector => Action::Shell(ShellAction::Inspector),
         }
@@ -3317,7 +3396,18 @@ impl App {
                 Key::Named(Named::F11) => {
                     self.look_action(id, Action::Peek(PeekAction::Fullscreen))
                 }
-                _ => Task::none(),
+                _ => {
+                    let zoom = match self.settings.keymap.resolve(&key, modifiers) {
+                        Some(Command::ZoomIn) => Zoom::Step(1),
+                        Some(Command::ZoomOut) => Zoom::Step(-1),
+                        Some(Command::ZoomReset) => Zoom::Reset,
+                        _ => return Task::none(),
+                    };
+                    self.look_action(
+                        id,
+                        Action::Peek(PeekAction::Magnify(0, Magnify::Zoom(zoom))),
+                    )
+                }
             };
         }
         self.with_browser(id, |app, browser| {
@@ -3483,9 +3573,15 @@ fn events(event: Event, status: event::Status, id: window::Id) -> Option<Message
         Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
             Some(Message::Modifiers(id, modifiers))
         }
-        Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => Some(Message::Key {
-            window: id,
+        Event::Keyboard(keyboard::Event::KeyPressed {
             key,
+            modified_key,
+            physical_key,
+            modifiers,
+            ..
+        }) => Some(Message::Key {
+            window: id,
+            key: crate::keymap::pressed(key, modified_key, physical_key, modifiers),
             modifiers,
             captured: status == event::Status::Captured,
         }),
@@ -3681,22 +3777,25 @@ pub fn column_scroll_id(tab: u64) -> String {
     format!("scout-columns-{tab}")
 }
 
-/// La zone défilante de l'image agrandie d'un Coup d'œil (MLG-605).
-pub fn look_scroll_id(look: window::Id) -> String {
-    format!("scout-look-{look:?}")
-}
-
 pub fn film_id(tab: u64) -> String {
     format!("scout-film-{tab}")
 }
 
+/// Côté des vignettes d'une vue ; `icon_size` : celui des icônes de la
+/// grille.
 pub fn thumb_edge(mode: Mode, icon_size: f32) -> u32 {
-    if mode == Mode::Gallery || icon_size > 64. {
-        256
-    } else {
-        128
+    match mode {
+        Mode::Gallery => THUMB_LARGE,
+        Mode::Icons if icon_size > 64. => THUMB_LARGE,
+        _ => THUMB_SMALL,
     }
 }
+
+pub const THUMB_SMALL: u32 = 128;
+pub const THUMB_LARGE: u32 = 256;
+
+/// Icônes de la liste à partir desquelles une image y montre sa vignette.
+pub const ROW_THUMBNAILS: f32 = 32.;
 
 fn focus_input(id: String) -> Task<Message> {
     operation::focus(id.clone()).chain(operation::select_all(id))
@@ -3833,6 +3932,15 @@ pub fn palette_actions(
         ("List", Action::Tab(TabAction::Mode(Mode::List))),
         ("Columns", Action::Tab(TabAction::Mode(Mode::Columns))),
         ("Gallery", Action::Tab(TabAction::Mode(Mode::Gallery))),
+        ("Zoom in", Action::Tab(TabAction::Zoom(None, Zoom::Step(1)))),
+        (
+            "Zoom out",
+            Action::Tab(TabAction::Zoom(None, Zoom::Step(-1))),
+        ),
+        (
+            "Reset zoom",
+            Action::Tab(TabAction::Zoom(None, Zoom::Reset)),
+        ),
     ];
     let mut scored: Vec<_> = actions
         .into_iter()

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<!-- maintainer-needed -->
+	<use>
+		<flag name="apps">Install the applications: HyprFiles, HyprTerm, HyprPerf, HyprStore, HyprNote and HyprCalc</flag>
+		<flag name="greeter">Pull in greetd, for the hyprdesk login screen (full desktop mode)</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">jacquesh82/hyprdesk</remote-id>
+	</upstream>
+</pkgmetadata>

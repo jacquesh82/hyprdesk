@@ -1,0 +1,118 @@
+[Version française](INSTALL.fr.md)
+
+# Packages, components and mirrors
+
+The [README](../README.md#installation) covers the installer, which is all
+most people need. This page lists what the packages hold, how each piece
+installs on its own, and where the optional programs come from.
+
+## Release packages
+
+Each release on the
+[releases page](https://github.com/jacquesh82/hyprdesk/releases/latest)
+carries one package for the desktop and one per application, each as `.deb` (amd64), `.rpm` (x86_64) and
+`.pkg.tar.zst` (x86_64):
+
+| Package | What it holds | Needs the desktop |
+| --- | --- | --- |
+| `hyprdesk` | The desktop: daemon, lock and login screens, polkit agent, portals, theme engine, file index | — |
+| `hyprfiles` | HyprFiles, the file manager | no |
+| `hyprterm` | HyprTerm, the terminal | no |
+| `hyprperf` | HyprPerf, the system monitor | no |
+| `hyprstore` | HyprStore, the software center (preview) | no |
+| `hyprnote` | HyprNote, the text editor | no |
+| `hyprcalc` | HyprCalc, the calculator | no |
+| `hyprdisk` (after 0.5.2) | HyprDisk, the disk usage analyzer | no |
+
+Until 0.5.1, the `hyprdesk` package also held HyprFiles, HyprTerm, HyprPerf
+and HyprStore, and `hyprdesk-apps` held HyprNote and HyprCalc. **When you
+update by hand, install the packages of the applications you use along with
+`hyprdesk`**: updating `hyprdesk` alone removes the four it used to hold.
+`scripts/update.sh` does it for you.
+
+The packages need Hyprland 0.57 and glibc 2.39 or newer. Two more recipes
+install the same release: **Gentoo**, with OpenRC or systemd
+([`packaging/gentoo`](../packaging/gentoo)), and **NixOS** unstable
+([`packaging/nix`](../packaging/nix)). Each release also carries
+`SHA256SUMS`, its Sigstore signature, and a CycloneDX bill of materials
+(`hyprdesk.cdx.json`); the installer checks the signature. On Arch,
+[`packaging/arch/PKGBUILD`](../packaging/arch/PKGBUILD) builds the release
+tag with `makepkg -si`. hyprdesk is not on the AUR yet.
+
+## What gets installed
+
+The package puts its binaries in `/usr/bin`, a
+build of the repository in `~/.local/bin`: `hyprdesk` (the daemon and its
+commands), `hyprdesk-lock`, `hyprdesk-greeter`, `hyprdesk-polkit`,
+`hyprdesk-theme-engine`, `hyprdesk-portal` (the freedesktop portals),
+`hyprdesk-index` (the file index behind `:f`, MLG-465),
+`hyprdesk-screensaver`, and `hyprdesk-helper` (administrator steps). Each
+application adds its binary and a link: `hyprfiles`, `hyprterm`, `hyprperf`,
+`hyprstore`, `hyprnote`, `hyprcalc`, `hyprdisk`. `install.sh`, `update.sh`, and
+`uninstall.sh` handle them all the same way, and the install report checks
+each one.
+
+## One application, built from source
+
+Each has a folder under
+[`packaging/`](../packaging/) with an `install.sh` for `~/.local/bin`: for
+example `bash packaging/hyprfiles/install.sh` after
+`cargo build --release --locked -p hyprdesk-scout`. The list, with the crate
+of each, is in [`packaging/applications.tsv`](../packaging/applications.tsv). On
+Arch, `makepkg -si` in [`packaging/hyprfiles/`](../packaging/hyprfiles/) or
+[`packaging/hyprterm/`](../packaging/hyprterm/) builds that application alone.
+
+## Public mirrors
+
+HyprFiles, HyprTerm, HyprPerf, HyprNote, HyprCalc and
+HyprIndex (the file index daemon, `crates/hyprdesk-index`) each have their own
+repository ([hyprfiles](https://github.com/jacquesh82/hyprfiles),
+[hyprterm](https://github.com/jacquesh82/hyprterm),
+[hyprperf](https://github.com/jacquesh82/hyprperf),
+[hyprnote](https://github.com/jacquesh82/hyprnote),
+[hyprcalc](https://github.com/jacquesh82/hyprcalc),
+[hyprindex](https://github.com/jacquesh82/hyprindex)), with their
+packaging and CI. This repository stays the source of truth: every
+push to `main` touching them is synced by `scripts/miroir.sh`
+(`.github/workflows/miroirs.yml`, manifests in `packaging/miroirs/`), one
+commit per sync citing the hyprdesk commit. Issues and pull requests go here.
+
+## Other components alone
+
+Five more binaries run without the
+hyprdesk daemon, each with its own `install.sh` and `uninstall.sh` in
+`packaging/<component>/`, built from this repository or given with
+`--binary`, with `--bin-dir`, `--dry-run`, and their dependencies from the
+table below (offered like the installer does; root steps through `pkexec`
+or `sudo`):
+
+| Component | Folder | Runs without the daemon | What the script sets up |
+| --- | --- | --- | --- |
+| Lock screen, `hyprdesk-lock` | [`packaging/lock/`](../packaging/lock/) | yes: default colors and wallpaper (the daemon's `lock.json` is absent) | the binary, `/etc/pam.d/hyprdesk-lock` (never overwritten); prints the `hl.bind` and `hypridle` lines; PKGBUILD |
+| Login screen, `hyprdesk-greeter` | [`packaging/greeter/`](../packaging/greeter/) | yes: greetd starts it before any session, and it opens any session | root copies in `/usr/local/bin` of `hyprdesk-greeter` and of `hyprdesk`, used only as the `greeter setup` tool (the daemon is never started); greetd, `/etc/greetd`, PAM, the switch at next boot (`--no-enable` skips it) |
+| Polkit agent, `hyprdesk-polkit` | [`packaging/polkit/`](../packaging/polkit/) | yes, with its own user service or a line of `hyprland.lua` (the daemon supervises it otherwise) | the binary, `hyprdesk-polkit.service`, enabled and started; it steps aside when hyprdesk is installed; PKGBUILD |
+| Theme engine, `hyprdesk-theme-engine` | [`packaging/theme-engine/`](../packaging/theme-engine/) | yes: a command line, no Lua, no iced | the binary only; PKGBUILD |
+| Portal, `hyprdesk-portal` | [`packaging/portal/`](../packaging/portal/) | yes (MLG-462): it draws its own cards, file dialog and Quick Look included, at the default theme; only Wallpaper needs the desktop | the binary, its D-Bus activation, `hyprdesk.portal` (without Wallpaper), the preferences of the session's desktop (`~/.config/xdg-desktop-portal/<desktop>-portals.conf`, only when missing), then the portal restarted when no request is pending; PKGBUILD |
+
+When the hyprdesk package is installed, the scripts stop: it already
+provides these binaries. `scripts/install.sh` installs everything as
+before, and takes over a standalone polkit agent installed earlier.
+
+## Optional dependencies
+
+They come from one table,
+[`packaging/dependances.tsv`](../packaging/dependances.tsv): one line per
+program, with the feature it serves and its package on each distribution.
+
+| Program     | Feature                        | Arch                | Debian, Ubuntu     | Fedora             | openSUSE        |
+| ----------- | ------------------------------ | ------------------- | ------------------ | ------------------ | --------------- |
+| `restic`    | Backup                         | `restic`            | `restic`           | `restic`           | `restic`        |
+| `tesseract` | Live Text (OCR)                | `tesseract`         | `tesseract-ocr`    | `tesseract`        | `tesseract-ocr` |
+| `soffice`   | Quick Look of office documents | `libreoffice-fresh` | `libreoffice-core` | `libreoffice-core` | `libreoffice`   |
+
+The installer and `update.sh` read it and offer what is missing
+(`--optional-deps ask|all|none`). On Arch, a package outside the official
+repositories comes with its `yay -S` or `paru -S` line when one of them is
+installed. `hyprdesk doctor`
+and the packages' dependency lists follow the same table. A missing program
+only turns off its own feature.

@@ -7,11 +7,12 @@ hyprdesk is installed. Two modes, your choice:
   Inside Hyprland: your Hyprland session and login manager stay.
     hl.exec_cmd("hyprdesk start")   in hl.on("hyprland.start", …) of hyprland.lua
     hyprdesk snippet                (this line and the others, ready to copy)
-  Full desktop: the same, plus the hyprdesk login screen (needs greetd and cage).
+  Full desktop: the same, plus the hyprdesk login screen (needs greetd).
     sudo hyprdesk greeter setup enable
   Mode shown by hyprdesk doctor: hyprdesk config set install_mode hyprland|full
 Or, from the repository: ./scripts/install.sh --mode full|hyprland does all of it
 (under Wayland, without options: the hyprdesk install assistant).
+Applications, one package each: hyprfiles hyprterm hyprperf hyprstore hyprnote hyprcalc hyprdisk
 Optional dependencies (idle, network, screenshots…): hyprdesk doctor
 Network, Bluetooth and power widgets of the bar (hidden without their programs):
     sudo pacman -S --needed networkmanager bluez bluez-utils power-profiles-daemon python-gobject brightnessctl
@@ -21,6 +22,10 @@ EOF
 
 post_upgrade() {
   echo 'hyprdesk upgraded: hyprdesk restart'
+  # $2 : la version d'avant. Les applications ont quitté ce paquet à la 0.5.2.
+  if [ "$(vercmp "$2" 0.5.2)" -lt 0 ]; then
+    echo 'The applications now have their own packages: hyprfiles hyprterm hyprperf hyprstore hyprnote hyprcalc hyprdisk'
+  fi
 }
 
 # La ligne de démarrage et la configuration sont à l'utilisateur : rappel de ce qui reste.

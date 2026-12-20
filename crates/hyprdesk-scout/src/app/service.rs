@@ -68,7 +68,7 @@ impl App {
                 return self.save_settings(id);
             }
             ServiceAction::OpenBackup => {
-                return self.backup_selection(id, browser, crate::backup::Request::List);
+                return self.backup_selection(id, browser, crate::backup::Request::List, true);
             }
             ServiceAction::AddToBackup => {
                 let sources = selected_paths(browser);
@@ -77,6 +77,7 @@ impl App {
                         id,
                         browser,
                         crate::backup::Request::Add(sources),
+                        true,
                     );
                 }
             }
@@ -128,7 +129,12 @@ impl App {
                 }
             }
             ServiceAction::RemoveFromBackup(path) => {
-                return self.backup_selection(id, browser, crate::backup::Request::Remove(path));
+                return self.backup_selection(
+                    id,
+                    browser,
+                    crate::backup::Request::Remove(path),
+                    true,
+                );
             }
             ServiceAction::SearchBackend(backend) => {
                 self.settings.plugins.search = backend;

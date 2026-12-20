@@ -375,7 +375,9 @@ fn panes<'a>(
             .on_resize(move |g| Message::Resize(tid, g))
             .on_scroll(move |n| Message::Scroll(tid, n))
             .on_open(Message::OpenUrl)
-            .on_path(move |paths| Message::OpenPath(tid, paths))
+            .on_path(move |paths| {
+                crate::app::resolve_path(&paths, t.prompt_cwd().as_deref()).map(Message::ShowPath)
+            })
             // La liste de complétion passe avant les raccourcis.
             .on_key(move |k, p, m| {
                 app.complete_key(tid, k, m)
@@ -407,11 +409,20 @@ fn panes<'a>(
             },
             ..Default::default()
         });
-        if several && !overlay && cfg!(unix) {
-            pane_grid::Content::new(stack![framed, grip(c, id, tid, active)])
+        let body: Element<'_, Message> = if several && !overlay && cfg!(unix) {
+            stack![framed, grip(c, id, tid, active)].into()
         } else {
-            pane_grid::Content::new(framed)
-        }
+            framed.into()
+        };
+        // Le clavier suit la souris (MLG-727) : un message à l'entrée du
+        // pointeur seulement, pas à chaque mouvement.
+        let area = mouse_area(body);
+        let area = if several && app.config.focus_follows_mouse {
+            area.on_enter(Message::PaneHovered(id, pane))
+        } else {
+            area
+        };
+        pane_grid::Content::new(area)
     })
     .spacing(PANE_SPACING)
     .on_click(move |p| Message::PaneClicked(id, p))

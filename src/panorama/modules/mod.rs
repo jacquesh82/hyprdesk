@@ -13,6 +13,7 @@ pub mod hue;
 pub mod meteo;
 pub mod news;
 pub mod notes;
+pub mod quicklook;
 pub mod settings;
 pub mod streamdeck;
 pub mod terminal;
@@ -38,6 +39,7 @@ pub const CATALOGUE: &[(&str, &str, &str)] = &[
     ("calendar", "Calendrier", "x-office-calendar"),
     ("system", "Système", "computer"),
     ("streamdeck", "StreamDeck", "hyprdesk-streamdeck"),
+    (quicklook::ID, "Coup d'œil", "hyprdesk-quicklook"),
 ];
 
 /// Plugin qui porte les options des modules.

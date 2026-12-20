@@ -908,6 +908,7 @@ fn scout_reads_resolved_typography_and_validated_smartui_icons() {
         index_socket: None,
         icons_stamp: 0,
         smartui_pack: true,
+        window_profile: None,
     };
     fs::write(&desktop_file, serde_json::to_vec(&desktop).unwrap()).unwrap();
     fs::write(
@@ -1188,8 +1189,11 @@ fn lasso_finds_covered_items() {
     };
     assert!(lasso_hits(grid, columns, width, below).is_empty());
     // Liste : seules les lignes comptent.
-    let row = list_pitch(text);
-    let list = Layout::List { text_size: text };
+    let row = list_pitch(21., text);
+    let list = Layout::List {
+        icon_size: 21.,
+        text_size: text,
+    };
     let area = Rectangle {
         x: 300.,
         y: LIST_PADDING.1 + row * 2.2,

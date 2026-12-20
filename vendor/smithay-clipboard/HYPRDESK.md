@@ -23,6 +23,22 @@ ne pouvaient donc recevoir de fichiers.
   terminée (`finish`) et `DndEvent::Drop` émis avec le type, les octets lus
   et l'action.
 
+Ajout (MLG-643) : échanges avec toutes les applications, sans leur faire
+confiance.
+
+- Types de texte (`src/mime.rs`) : `TEXT` et `STRING` offerts et acceptés
+  (applications X11, Latin-1 si ce n'est pas de l'UTF-8), `text/plain` reconnu
+  quelle que soit l'écriture de son `charset`, et `text/uri-list` en dernier
+  recours (Qt copie des fichiers sans type de texte : leurs chemins, un par
+  ligne). Le type est demandé sous le nom exact de la source.
+- `Clipboard::load` attend `LOAD_TIMEOUT` (2 s) au plus : l'original attendait
+  sans fin, dans le fil de l'interface, une source figée. Les réponses portent
+  un numéro, une réponse tardive ne sert pas la demande suivante ; texte borné
+  à `MAX_TEXT`.
+- Glisser : clés du portail acceptées, `dnd::set_more_hook` pour demander un
+  second type au dépôt (chemins d'un bac à sable), lecture bornée en taille et
+  en durée (`dnd::read_bounded`).
+
 À reporter lors d'une mise à jour (ou à proposer en amont :
 Smithay/smithay-clipboard).
 

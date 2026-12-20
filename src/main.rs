@@ -469,6 +469,7 @@ fn daemon(path: PathBuf, replace: bool) -> ExitCode {
             p1 = path.display()
         )
     );
+    hyprdesk::gel::surveiller_démon();
     let r = ui::run(path);
     let reason = control::EXIT_REASON.lock().ok().and_then(|r| r.clone());
     match (r, reason) {
@@ -905,6 +906,14 @@ fn index_cli(args: &[String]) -> ExitCode {
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Processus sans fenêtre qui tient les fichiers copiés (presse-papiers,
+    // MLG-643) : rien d'autre, ni configuration ni fil.
+    if args
+        .first()
+        .is_some_and(|a| a == hyprdesk_dnd::clipboard::COMMAND)
+    {
+        return hyprdesk_dnd::clipboard::serve();
+    }
     let mut config_path = config::default_path();
     if let Some(i) = args.iter().position(|a| a == "--config" || a == "-c") {
         let Some(p) = args.get(i + 1).cloned() else {
@@ -2356,8 +2365,8 @@ fn main() -> ExitCode {
             }
         }
         c @ ("autostart" | "lid" | "power" | "window" | "hyprland-check" | "hyprland-fix"
-        | "hyprland-adopt" | "window-places" | "icons" | "app-theme" | "colors" | "launch"
-        | "ai-ask") => match cli_tools::run(c, &config_path, &args[1..]) {
+        | "hyprland-adopt" | "polkit-take" | "window-places" | "icons" | "app-theme"
+        | "colors" | "launch" | "ai-ask") => match cli_tools::run(c, &config_path, &args[1..]) {
             Some(Ok(out)) => {
                 println!("{}", out.trim_end());
                 ExitCode::SUCCESS

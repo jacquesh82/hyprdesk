@@ -49,6 +49,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("youtube", "YouTube"),
     ("terminal", "Terminal"),
     ("streamdeck", "StreamDeck"),
+    ("quicklook", "Coup d'œil"),
 ];
 
 /// Libellé d'une page (« Page » si elle est inconnue).

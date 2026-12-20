@@ -903,6 +903,9 @@ pub static OPEN_WIZARD_AT_START: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 pub fn run(config_path: PathBuf) -> Result<(), iced_layershell::Error> {
+    // Fichiers lâchés par une application Flatpak (MLG-643) : ses chemins ne
+    // s'ouvrent pas ici, le portail donne les vrais.
+    iced_layershell::reexport::set_dnd_portal(hyprdesk_dnd::portal_files);
     daemon(
         move || App::boot(config_path.clone()),
         || NAMESPACE.to_string(),
@@ -1569,17 +1572,7 @@ impl App {
             self.shown.clear();
         }
         let mut tasks = Vec::new();
-        if !self.preview
-            && (self.icons_gen == 0
-                || o.launcher.smartui != n.launcher.smartui
-                || o.icon_pack != n.icon_pack
-                || o.icon_theme != n.icon_theme
-                || o.font != n.font
-                || o.text_scale != n.text_scale
-                || o.language != n.language
-                || o.terminal != n.terminal
-                || o.apps.get("terminal") != n.apps.get("terminal"))
-        {
+        if !self.preview && (self.icons_gen == 0 || crate::desktop_context::changed(o, n)) {
             let cfg = self.cfg.clone();
             let change = crate::desktop_context::next_change();
             tasks.push(Task::perform(
@@ -2052,16 +2045,19 @@ impl App {
     /// Hyprbars : chargé en plein bureau si l'option est active, déchargé
     /// sinon (hors du fil de l'interface).
     fn sync_hyprbars(&mut self) -> Task<Msg> {
+        // Aperçu et tests : lancés depuis une session Hyprland, ils y
+        // chargeraient le plugin, que le démon n'attend pas et laisserait.
+        if self.preview {
+            return Task::none();
+        }
         let bars = crate::window_profile::prefs(&self.cfg).bars;
         // Recompilé dès que Hyprland est mis à jour, sauf chemin réglé ; rien
         // tant que le plein bureau n'a pas servi (le style par défaut a des
         // barres, même pour qui reste en mosaïque).
         crate::hyprbars_build::watch(
-            !self.preview
-                && bars
-                && (self.hyprbars_on
-                    || self.cfg.general.hyprbars
-                    || self.cfg.general.window_profile.full_desktop())
+            bars && (self.hyprbars_on
+                || self.cfg.general.hyprbars
+                || self.cfg.general.window_profile.full_desktop())
                 && self.cfg.general.hyprbars_path.trim().is_empty(),
         );
         // Plugin global : chargé dès qu'un écran est en plein bureau.
@@ -4919,6 +4915,7 @@ impl App {
             self.sync_hyprbars(),
             self.sync_desktop_focus(),
             self.sync_drag_ghost(),
+            self.panorama_look_desk(),
         ]);
         tracing::trace!(
             message = name,
@@ -5143,6 +5140,7 @@ impl App {
                 control::Command::ScreensOff => self.screens_off(),
                 control::Command::DropQuery(q) => self.desk_drop_query(q),
                 control::Command::DragGhost(q) => self.files_ghost_request(&q),
+                control::Command::FilesSelection(q) => self.panorama_look_files(&q),
                 control::Command::ColorTest => {
                     self.colors_update(if self.color_test.wins.is_empty() {
                         plugins::colors::Msg::TestOpen
@@ -8407,6 +8405,17 @@ mod regression_tests {
 
     fn app() -> App {
         App::boot_with(PathBuf::from("/tmp/hyprdesk-ui-test/config.lua"), true).0
+    }
+
+    /// Un aperçu ou un test lancé depuis une session Hyprland n'y charge pas
+    /// Hyprbars : le démon de la session ne le retirerait pas.
+    #[test]
+    fn un_apercu_ne_charge_pas_hyprbars() {
+        let mut a = app();
+        assert!(crate::window_profile::prefs(&a.cfg).bars);
+        a.test_mode(DesktopMode::FullDesktop);
+        let _ = a.sync_hyprbars();
+        assert!(!a.hyprbars_on);
     }
 
     /// Démon démarré pendant le verrou, écrans éteints (MLG-440) : le nom

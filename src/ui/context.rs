@@ -411,11 +411,6 @@ fn clip(s: &str, n: usize) -> String {
     }
 }
 
-/// `file://` d'un chemin, octets réservés encodés (RFC 3986).
-fn file_uri(p: &Path) -> String {
-    crate::filechooser::file_uri(p)
-}
-
 /// Chemin raccourci (~ pour le dossier personnel).
 fn home(p: &Path) -> String {
     let s = p.display().to_string();
@@ -596,21 +591,16 @@ fn share_targets(path: Option<&Path>) -> Vec<Share> {
 
 /// Envoie le fichier à sa destination.
 fn share(p: &Path, t: &Share) -> Result<(), String> {
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     match t {
         Share::Copy => {
-            let mut c = Command::new("wl-copy")
-                .args(["--type", "text/uri-list"])
-                .stdin(Stdio::piped())
-                .spawn()
-                .map_err(|e| e.to_string())?;
-            if let Some(i) = c.stdin.as_mut() {
-                use std::io::Write;
-                i.write_all(format!("{}\r\n", file_uri(p)).as_bytes())
-                    .map_err(|e| e.to_string())?;
-            }
-            drop(c.stdin.take());
-            c.wait().map_err(|e| e.to_string())?;
+            // Attend le presse-papiers : hors du fil de l'interface.
+            let paths = [p.to_path_buf()];
+            std::thread::spawn(move || {
+                if let Err(e) = hyprdesk_dnd::clipboard::write(&paths, false) {
+                    super::hypr::notify(0, 5000, &crate::tr!("Partage : {e}", e = e));
+                }
+            });
         }
         Share::Mail => {
             Command::new("xdg-email")
@@ -3158,10 +3148,6 @@ mod tests {
     fn partage() {
         // Un dossier se copie, il ne part pas en pièce jointe.
         assert_eq!(share_targets(Some(Path::new("/tmp"))), [Share::Copy]);
-        assert_eq!(
-            file_uri(Path::new("/home/u/Mes notes/été #1.txt")),
-            "file:///home/u/Mes%20notes/%C3%A9t%C3%A9%20%231.txt"
-        );
         assert_eq!(clip("abcdef", 4), "abc…");
         assert_eq!(clip("abc", 4), "abc");
     }
